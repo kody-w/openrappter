@@ -1,0 +1,303 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 1,
+ "utc": "2026-12-24T07:53:29.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "9b54e9bbe827326cf424949a853618d31249a001",
+  "tip": "c0807e25ee85f16ec23aafef810d47c045d8b7eb",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "08ed715522977001e0101d718cd1d58827a316e7",
+    "when": "2026-12-23T16:24:14+00:00",
+    "what": "Auto-approve works on Windows: its access list says whether the switch is private (#830)",
+    "pull": 830,
+    "files": 6,
+    "added": 180,
+    "removed": 5,
+    "says": [
+     "**Auto-approve works on Windows.** `openrappter needs auto on` was refused there, because nothing checked that the switch file is private. Its owner and access list are looked at now: it counts only while nobody but you, the system and that computer's administrators can reach it. Off until you turn it on, and it covers the same cards as elsewhere."
+    ]
+   },
+   {
+    "commit": "50787de4fa323e66d1a29791daf2fb2fae7bc013",
+    "when": "2026-12-23T17:01:17+00:00",
+    "what": "The lore: one log of everything that changes from here on, as RAPP frames taken from git (#853)",
+    "pull": 853,
+    "files": 5,
+    "added": 225,
+    "removed": 3,
+    "says": [
+     "**OpenRappter keeps its own lore.** From 23 December 2026 on, every change to it is written into one log of RAPP frames: when, what, how much, and in the words the change was announced with. It is taken from git and checked against it, and grows every night by itself. Read it with `python3 scripts/lineage.py lore read`. See [Growth](docs/growth.md#the-lore)."
+    ]
+   },
+   {
+    "commit": "d4eebac2520d9a070adb5f1c28cdd63f09414279",
+    "when": "2026-12-23T17:33:28+00:00",
+    "what": "A step of growth: proven means used (#855)",
+    "pull": 855,
+    "files": 1,
+    "added": 22,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "ed44ade92881a71973ec9117046eccce3307fe06",
+    "when": "2026-12-23T12:39:38-05:00",
+    "what": "Nobody waits for a machine that takes only proven builds, and a reminder holds up no update (#862)",
+    "pull": 862,
+    "files": 5,
+    "added": 77,
+    "removed": 23,
+    "says": [
+     "**Two machines no longer wait for each other with an update.** One that takes only proven builds saw no other machine but the one that waited for it in turn, and both stood still for most of a day. Nobody waits for such a machine now.",
+     "**A reminder no longer holds up updates.** The card that says somebody is at a machine where hands are needed kept every update there waiting for up to four hours. Its answer is heard after a restart too."
+    ]
+   },
+   {
+    "commit": "d919ca6c8d5849d04be3c8207bbeb5686becd0c0",
+    "when": "2026-12-23T18:27:12+00:00",
+    "what": "A day of trouble: every night a throwaway member is broken on purpose and has to come back by itself (#856)",
+    "pull": 856,
+    "files": 7,
+    "added": 414,
+    "removed": 1,
+    "says": [
+     "**Every night OpenRappter is broken on purpose.** A throwaway copy is asked things, told something to remember and taught an ability. Then its gateway is killed in the middle of an answer, its model goes away, its disk fills up, and an update is cut off at three moments. Each time it has to come back by itself and still know both. On its first evening it found three faults nothing else had seen: two moments at which a cut-off update leaves a machine stuck, and, where no service runs the gateway, a start on a full disk after which no update goes in. Those are next to be mended."
+    ]
+   },
+   {
+    "commit": "e6ac01612231a7f8a1c43446d432df530105b9dd",
+    "when": "2026-12-23T13:38:45-05:00",
+    "what": "A step of growth: a mended fault that comes back is mended for its whole kind (#860)",
+    "pull": 860,
+    "files": 1,
+    "added": 24,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "4b7177f8dc36306915b2a6140587220b26bfec91",
+    "when": "2026-12-23T19:23:33+00:00",
+    "what": "A step of growth: what stops the loop itself becomes a finding (#861)",
+    "pull": 861,
+    "files": 1,
+    "added": 31,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "ed8d4379cd060e602527b5b8295c8286c0c197e7",
+    "when": "2026-12-23T14:24:33-05:00",
+    "what": "Everything goes through chat, as with a Brainstem, and everyday questions are answered (#864)",
+    "pull": 864,
+    "files": 13,
+    "added": 568,
+    "removed": 38,
+    "says": [
+     "An OpenRappter answers `/chat` and `/health` as a Brainstem does: which abilities ran (`agent_logs`), which model answered, and what it can do. Whoever asks need not know which of the two it is.",
+     "Every chat through the gateway is kept in `~/.openrappter/transcripts` as the file a Brainstem exports. `openrappter rerun <file> --with <url> <url>` asks the same questions again of any OpenRappter or Brainstem and shows the answers beside the original's.",
+     "It knows the date, the time, the free space and the battery of its computer, and the weather, without a command that needs an approval.",
+     "What ran for one question is no longer mixed with what ran for another that was asked at the same time."
+    ]
+   },
+   {
+    "commit": "2643b96cead508ce55167ea8cfe02c02d37325a5",
+    "when": "2026-12-23T20:00:28+00:00",
+    "what": "The tests on a Mac run once a night, and no change waits for one (#854)",
+    "pull": 854,
+    "files": 13,
+    "added": 181,
+    "removed": 60,
+    "says": [
+     "**No change waits for a Mac any more.** The tests on a Mac run once a night on what is on `main`, not at every push and merge; GitHub gives five Macs at a time, and a change could wait an hour for one. When the night fails, nothing but the mend goes in, and the tests are asked for again by themselves. A change to the Mac app or the installer is still tried on a Mac before it goes in."
+    ]
+   },
+   {
+    "commit": "3f24ee104e591043b5980e084238ffb98642cc1e",
+    "when": "2026-12-23T15:07:44-05:00",
+    "what": "An OK that counts, a new agent with the name you gave it, and plain words when the AI is closed (#866)",
+    "pull": 866,
+    "files": 17,
+    "added": 307,
+    "removed": 36,
+    "says": [
+     "While a card waits for an answer it says that only Allow on the card counts; it used to ask for an \"OK\" in the chat, which did nothing. Asked again in other words afterwards, it makes what was approved instead of showing a new card.",
+     "A new agent gets the name the person gave it: \"called QuoteOfTheDay\" made one named CalledQuoteoftheday.",
+     "When the AI service takes no more questions for a while, OpenRappter says so with the time and answers the question then; it used to wait without a word, for hours if the service said so. It does not ask the service again before that time.",
+     "With a Claude model chosen, OpenRappter does what it says: it used to answer \"I'll read the file\" and stop there, because it read only the first part of the answer."
+    ]
+   },
+   {
+    "commit": "358593a003abffd277d9e8944863c9ae9358d475",
+    "when": "2026-12-23T20:39:25+00:00",
+    "what": "Split the gateway guard test so a busy machine can finish each part in its time limit (#863)",
+    "pull": 863,
+    "files": 1,
+    "added": 12,
+    "removed": 6,
+    "says": []
+   },
+   {
+    "commit": "f921848aed79a8116931d64a860f763c0c391aff",
+    "when": "2026-12-23T15:59:22-05:00",
+    "what": "Three hours for a machine that does not move, not a day (#872)",
+    "pull": 872,
+    "files": 4,
+    "added": 19,
+    "removed": 10,
+    "says": [
+     "**A laptop no longer holds up everybody's updates for a day.** A machine that stands first in line but is in use or asleep is waited for three hours, then the next one tries the build."
+    ]
+   },
+   {
+    "commit": "103cd89467a949c36865c56629ab764f1cc24d04",
+    "when": "2026-12-23T16:13:38-05:00",
+    "what": "An agent.py runs in OpenRappter as in a Brainstem, and the First Interview passes 7 of 7 (#869)",
+    "pull": 869,
+    "files": 16,
+    "added": 912,
+    "removed": 33,
+    "says": [
+     "An agent.py runs in OpenRappter as it does in a Brainstem. Put it in `~/.openrappter/agents` and the next message can use it, without a restart and without a Brainstem. Each call is a run of its own that is stopped after two minutes. Built-in agents keep their names, and a file that came from another computer stays off until its version is chosen. See `docs/stack.md`.",
+     "What you tell about yourself is stored as being about you (\"The user's name is Ana\"), so a new conversation knows whose name it is.",
+     "LearnNew no longer asks which service to use for something the new agent can hold itself.",
+     "Asking for \"everything you remember about me\" gives what was stored last, also when none of those words is in it, and a full stop or comma no longer hides a word from the search.",
+     "An agent with many right answers, such as one that tells jokes, is no longer turned down because a trial expected one certain word.",
+     "A new agent that answers more exactly than its trial expected (6.21371 for 6.21) passes it."
+    ]
+   },
+   {
+    "commit": "904ab1709b8b1ad53b1e91d463636bd8ca7d098d",
+    "when": "2026-12-23T21:38:28+00:00",
+    "what": "Remove the gateway functions that no program ever loaded (#859)",
+    "pull": 859,
+    "files": 24,
+    "added": 4,
+    "removed": 3317,
+    "says": [
+     "Nineteen files of gateway functions that no program ever loaded are gone, with the three test files that tested only them. They were second versions of what the gateway does itself, and some named functions it never had. What the gateway answers is unchanged."
+    ]
+   },
+   {
+    "commit": "2797c9f8b6c5acfc0d97d8cb933cf4162dc7c889",
+    "when": "2026-12-23T16:44:59-05:00",
+    "what": "The pack's tests clean up on Windows also when something still writes (#865)",
+    "pull": 865,
+    "files": 4,
+    "added": 8,
+    "removed": 7,
+    "says": []
+   },
+   {
+    "commit": "b729e7f5c6f5f7959117ce7db6e20a6b9a299a9a",
+    "when": "2026-12-23T16:45:11-05:00",
+    "what": "The test of answers during a slow scan needs no stopwatch (#867)",
+    "pull": 867,
+    "files": 1,
+    "added": 20,
+    "removed": 22,
+    "says": []
+   },
+   {
+    "commit": "47670ee3e1ab50702de51b1bbd247c40509b6222",
+    "when": "2026-12-23T17:00:29-05:00",
+    "what": "Name a gateway stall after what ran during the gap, not when it is reported (#875)",
+    "pull": 875,
+    "files": 5,
+    "added": 106,
+    "removed": 7,
+    "says": [
+     "**A gateway stall no longer blames a check-in that has already ended.** Once the first check-in had started, every later stall was put down to \"check-in\", whatever was running. Now a stall is named after what ran for most of the time the gateway did not answer: \"check-in\" when one was in progress, \"between check-ins\" otherwise."
+    ]
+   },
+   {
+    "commit": "869adc0c54dfe6e910b30b74305963c6046b9779",
+    "when": "2026-12-23T19:50:41-05:00",
+    "what": "On Windows a gateway that crashed is started again (#878)",
+    "pull": 878,
+    "files": 6,
+    "added": 256,
+    "removed": 4,
+    "says": [
+     "On Windows a gateway that crashed or was ended from outside is started again, as on a Mac and Linux, and no longer stays away until the next sign-in. `openrappter gateway stop` still stops it for good."
+    ]
+   },
+   {
+    "commit": "514479ab1e3b202ffb4b297f2a087bdd866731c6",
+    "when": "2026-12-24T02:09:41+00:00",
+    "what": "Questions for the owner go to the owner's twin first (#879)",
+    "pull": 879,
+    "files": 2,
+    "added": 11,
+    "removed": 0,
+    "says": [
+     "Sessions that build OpenRappter put their questions to the owner's twin first, where one is installed. What it leaves open, and what is reserved, still goes to the owner."
+    ]
+   },
+   {
+    "commit": "7aff7a39902866fe91ae7716730c5b71d5e8e1a7",
+    "when": "2026-12-24T02:45:37+00:00",
+    "what": "A miss on a step of growth keeps the step's text and file, and prove asks about the step (#876)",
+    "pull": 876,
+    "files": 5,
+    "added": 21,
+    "removed": 3,
+    "says": [
+     "A step of growth that an outside read found wanting is kept with its whole text and file, and `openrappter builder prove` asks the breaker about that step, with its \"Done when\" and \"Leave alone\", as the build did, and no longer as a fault."
+    ]
+   },
+   {
+    "commit": "6710dc5503115348e3bb3f73206da9e8f3da9091",
+    "when": "2026-12-23T21:50:30-05:00",
+    "what": "The gateway's tests clean up on Windows also when something still writes (#880)",
+    "pull": 880,
+    "files": 5,
+    "added": 7,
+    "removed": 4,
+    "says": [
+     "The gateway's tests clean up on Windows also when something still writes into their folder. One of them had turned `main` red."
+    ]
+   },
+   {
+    "commit": "04d06355862582176f1cae0ef75f553a251eaa69",
+    "when": "2026-12-24T00:49:03-05:00",
+    "what": "The day of trouble runs on Windows too (#881)",
+    "pull": 881,
+    "files": 6,
+    "added": 119,
+    "removed": 26,
+    "says": [
+     "The nightly day of trouble runs on Windows too: a throwaway copy is killed in the middle of an answer, loses its model and has its update cut off, and has to come back by itself.",
+     "On Windows an update that was cut short no longer makes the next one fail with \"EBUSY\". The build it had started goes on for a while and holds its folder; the next update waits for it, three minutes at most."
+    ]
+   },
+   {
+    "commit": "c0807e25ee85f16ec23aafef810d47c045d8b7eb",
+    "when": "2026-12-24T01:53:12-05:00",
+    "what": "An update names what keeps it from removing what an earlier one left (#883)",
+    "pull": 883,
+    "files": 3,
+    "added": 15,
+    "removed": 9,
+    "says": [
+     "When an update cannot remove what an earlier one left, it gives the system's reason. Only Windows, where a build can still hold the folder, waits for it."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 23,
+   "added": 3539,
+   "removed": 3614
+  }
+ },
+ "payload_hash": "4dc1be841bae4e45589dd173c7c0ffe5e48e2075d05c2f0b0cf17a12c477712e",
+ "prev": "86dac8397b2e8e71de6fa0155a0ec6ba10b91c676dfb27c448455a56f0d3b9bf",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "38f87a068943448030bbdfff8b58275e1b2f26e7d734e20a5d920306b17e2f41"
+}

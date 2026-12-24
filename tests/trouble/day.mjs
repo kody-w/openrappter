@@ -105,10 +105,11 @@ if (systemd) { // This machine is thrown away: the service of the member is a re
   Object.assign(env, { HOME: homedir(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}` });
 } else if (!windows) { rmSync(join(dir, 'bin', 'ps')); } // It only looks.
 const own = (...args) => [process.execPath, [join(ts, 'dist/index.js'), ...args], { cwd: dir, env }];
-/** What runs out of the test's folder on Windows, as [pid, command]. */
-const ours = () => JSON.parse(quiet('powershell.exe', ['-NoProfile', '-Command',
-  "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object CommandLine | ForEach-Object { ,@($_.ProcessId, $_.CommandLine) })"], { maxBuffer: 2 ** 26 }))
-  .filter(([, line]) => line.toLowerCase().includes(dir.toLowerCase()));
+/** What runs on Windows, as [pid, command, the pid that started it]. */
+const processes = () => JSON.parse(quiet('powershell.exe', ['-NoProfile', '-Command',
+  "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | ForEach-Object { ,@($_.ProcessId, \"$($_.CommandLine)\", $_.ParentProcessId) })"], { maxBuffer: 2 ** 26 }));
+/** Those out of the test's folder. */
+const ours = () => processes().filter(([, line]) => line.toLowerCase().includes(dir.toLowerCase()));
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const pid = () => { try {
   if (windows) return ours().find(([, line]) => line.includes('index.js') && line.includes('--daemon'))?.[0];
@@ -245,7 +246,12 @@ async function brokenOff(now, wait = 0) {
   if (over) throw new Error(`the update ended before it could be broken off, so this shows nothing: ${readFileSync(log, 'utf8').trim().slice(-400)}`);
   if (windows) { // It has no group to end at once: the updater first, then what it had started for the build.
     process.kill(child.pid, 'SIGKILL');
-    for (const [at, line] of ours()) if (line.includes('.update-stage')) try { process.kill(at, 'SIGKILL'); } catch { /* It ended by itself. */ }
+    const left = new Set([child.pid]), all = processes();
+    for (let n = 0; n !== left.size;) {
+      n = left.size;
+      for (const [at, , parent] of all) if (left.has(parent)) left.add(at);
+    }
+    for (const at of left) try { process.kill(at, 'SIGKILL'); } catch { /* It ended by itself. */ }
   } else process.kill(-child.pid, 'SIGKILL');
   await whole();
   // The next try goes in, whatever was left lying about.

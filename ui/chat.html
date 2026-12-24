@@ -185,6 +185,7 @@ header .btn { white-space: nowrap; flex: none; }
 #items, #plays { list-style: none; margin: 0; padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 11px; } #plays:empty { display: none; }
 #plays .row { align-items: center; justify-content: space-between; } #plays small { color: var(--muted); font-size: 13px; }
 #items .preview { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+#plays .tell { width: 100%; margin-top: 8px; }
 #items textarea { width: 100%; min-height: 110px; resize: vertical; }
 .empty { color: var(--muted); text-align: center; padding: 34px 10px; }
 
@@ -449,34 +450,53 @@ body.dragging #drop { display: grid; }
       r && r.path ? btn("Open the proof", function () { openThing(r.path); }, "quiet") : null]);
   }
 
+  // Said or typed while it works on an answer in this talk: it goes into that answer. When that is over in the same
+  // moment, it is a question of its own.
+  var running = [], cutAt = null;
+  function cutIn(run, words, opts) {
+    var m = told(words);
+    thread.appendChild(run.holder); toBottom();
+    send({ t: "budge", key: run.to.raptr ? run.to.key : "", words: words }).then(function (r) {
+      if (r.ok !== true) { ask(words, [], Object.assign({}, opts, { quiet: true, alone: true, under: m })); return; }
+      run.added.push(words);
+      if (opts.aloud) { run.opts.aloud = true; run.opts.turn = opts.turn; }
+    });
+  }
   function ask(words, files, opts) {
     opts = opts || {}; files = files || [];
     if (hurry) hurry();
+    var run = running.filter(function (x) { return x.to === now && x.open; }).pop();
+    if (run && !opts.quiet && !opts.alone && !files.length && !hand && !opts.card && opts.command == null) { cutIn(run, words, opts); return; }
     var m = null;
     if (!opts.quiet) {
       m = told(words);
       if (files.length) m.appendChild(el("div", { cls: "row" }, files.map(function (p) { return el("span", { cls: "chip", text: lastPart(p) }); })));
     }
-    var end = waiting(m), holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [end.line]), true);
+    var end = waiting(m || opts.under), holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [end.line]), true);
     var card = opts.card || hand, to = now, msg = { t: "desk", words: words, files: files };
     if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
     else if (to.old) msg = { t: "ask-helper", words: words, key: to.key };
     else if (to.outside && !files.length && opts.command == null && !opts.quiet) msg = { t: "message", words: words, assistant: to.outside };
     if (opts.command != null) msg.command = opts.command;
+    if (cutAt && cutAt.to === to && (msg.t === "desk" || msg.t === "ask-raptr")) msg.heard = cutAt.heard;
+    cutAt = null;
     others.hidden || listOthers(false); binder(false);
     here.busy++; showNow();
+    var mine_ = { to: to, holder: holder, opts: opts, added: [], open: (msg.t === "desk" || msg.t === "ask-raptr") && !files.length };
+    running.push(mine_);
     // The box stays open: the next words can be typed or said while this one is being thought about.
     var sent = send(msg);
     paces[msg.id] = end.pace;
     sent.then(function (r) {
       here.busy--; delete paces[msg.id]; end.end();
+      running.splice(running.indexOf(mine_), 1);
       if (r.raptr && to.raptr && r.raptr.key === to.key) {   // it may have learned its purpose or its name just now
         to.newborn = r.raptr.newborn; to.about = r.raptr.about;
         if (r.raptr.name !== to.name) { to.name = r.raptr.name; if (now === to) $("name").textContent = document.title = to.name; }
         if (now === to && !here.listening) box.placeholder = hint();
       }
       var stick = nearBottom();
-      answer(holder, r, function () { ask(words, files, { quiet: true, command: opts.command, card: card, aloud: opts.aloud }); });
+      answer(holder, r, function () { ask([words].concat(mine_.added).join("\n\n"), files, { quiet: true, command: opts.command, card: card, aloud: opts.aloud, turn: turn }); });
       if (stick) toBottom();
       if (opts.aloud && r.ok !== false && !r.offline && opts.turn === turn) speak(normalize(r).sentence);
       showNow();
@@ -520,9 +540,10 @@ body.dragging #drop { display: grid; }
   }
   function speak(words) {
     if (!words) return;
-    var t = turn;
+    var t = turn, to = now;
     here.speaking = true; showNow();
-    send({ t: "speak", words: words }).then(function () { if (t === turn) { here.speaking = false; showNow(); } });
+    // Cut off: the next question in this talk takes along how far it came.
+    send({ t: "speak", words: words }).then(function (r) { if (typeof r.heard === "string") cutAt = { to: to, heard: r.heard }; if (t === turn) { here.speaking = false; showNow(); } });
   }
   function release() { if (!here.listening) return; if (!latched && Date.now() - downAt < 300) { latched = true; return; } done(); }
   function press() { if (now.kind === "egg") return; if (here.listening) { if (latched) done(); return; } listen(); }
@@ -787,8 +808,17 @@ body.dragging #drop { display: grid; }
       clearTimeout(sure); stop.disabled = true; stop.textContent = "Stopping";
       send({ t: "stop-job", key: j.key }).then(function (r) { if (r.ok !== true) { sure = 0; stop.disabled = false; stop.textContent = "Stop"; toast(r.offline ? OFFLINE : "It was over already."); } });
     }, "quiet", "Stop: " + title(j.job));
+    var say = el("input", { type: "text", cls: "tell", placeholder: "Tell it something", "aria-label": "Tell it something: " + title(j.job), maxlength: "2000" });
+    say.onkeydown = function (e) {
+      var words = say.value.trim(); if (e.key !== "Enter" || e.isComposing || !words) return;
+      e.preventDefault(); say.disabled = true;
+      send({ t: "tell-job", key: j.key, words: words }).then(function (r) {
+        say.disabled = false; if (r.ok === true) say.value = "";
+        toast(r.offline ? OFFLINE : r.ok === true ? "Told it." : "It is over already."); if (!$("forYou").hidden) say.focus();
+      });
+    };
     return el("li", { cls: "box", "data-key": j.key }, [el("h3", { text: title(j.job) }), el("p", { cls: "preview" }),
-      j.cards && j.cards.length ? el("small", { text: "With " + j.cards.join(", ") }) : null, el("div", { cls: "row" }, [el("small", { cls: "is" }), stop])]);
+      j.cards && j.cards.length ? el("small", { text: "With " + j.cards.join(", ") }) : null, say, el("div", { cls: "row" }, [el("small", { cls: "is" }), stop])]);
   }
   function item(it) {
     var li = el("li", { cls: "box", "data-id": String(it.id) }), pen = null;

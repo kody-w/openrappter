@@ -1,4 +1,6 @@
-**OpenRappter 4.3.0.** You can see each long job at work, and stop it. It answers like a person: it reads, types, stops to look, types on. Give it a long job and go on talking: it works by itself, with its own deck of abilities, several jobs side by side, and shows you what came of it. And three raptrs wait for you: Rex for business, Bronto for your own life, Trike for what you build on the side.
+**OpenRappter 4.4.0.** Talk while it works: what you say goes into the answer it is working on, and when you cut its voice off, it knows how much you heard. Tell a long job something on the way. And it is never signed out while your Brainstem is signed in.
+
+**New in 4.3.0.** You can see each long job at work, and stop it. It answers like a person: it reads, types, stops to look, types on. Give it a long job and go on talking: it works by itself, with its own deck of abilities, several jobs side by side, and shows you what came of it. And three raptrs wait for you: Rex for business, Bronto for your own life, Trike for what you build on the side.
 
 **What 4 brings.** The best of every OpenRappter, in one app.
 

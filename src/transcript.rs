@@ -39,6 +39,19 @@ pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)>
     all[all.len().saturating_sub(limit)..].to_vec()
 }
 
+/// The same turns as they go back to the mind: with what its abilities did, in the form `mind::history_messages` takes.
+/// Words alone make it doubt, and then deny, that it ever looked.
+pub fn turns_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BTreeMap<String, String>> {
+    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
+        let (role, words) = (t["role"].as_str()?, t["content"].as_str()?.trim());
+        if !["user", "assistant"].contains(&role) || words.is_empty() { return None; }
+        let mut one = std::collections::BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), words.to_string())]);
+        if let Some(l) = t["agent_logs"].as_str().filter(|l| !l.is_empty()) { one.insert("agent_logs".into(), l.into()); }
+        Some(one)
+    }).collect();
+    all[all.len().saturating_sub(limit)..].to_vec()
+}
+
 /// A talk that the other side begins (a raptr that just hatched).
 pub fn begin(home: &Path, id: &str, words: &str) {
     let now = crate::hold::now_iso();

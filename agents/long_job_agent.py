@@ -46,16 +46,17 @@ class LongJobAgent(BasicAgent):
             "name": self.name,
             "description": (
                 "Do a job that takes many steps by itself in the background, on this computer, while the person goes on talking; several run at the same time. "
-                "Use it when the person asks for work that goes on until it is done, for several jobs at once, or asks how such a job stands or to stop it. "
+                "Use it when the person asks for work that goes on until it is done, for several jobs at once, or asks how such a job stands, to change something in it, or to stop it. "
                 "Never for something that can be answered now."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["start", "list", "stop", "decks"], "description": "start: begin. list: how the jobs stand. stop: end one. decks: which decks there are."},
+                    "action": {"type": "string", "enum": ["start", "list", "tell", "stop", "decks"], "description": "start: begin. list: how the jobs stand. tell: pass on what the person wants changed or added in one that is under way. stop: end one. decks: which decks there are."},
                     "jobs": {"type": "array", "items": {"type": "string"}, "description": (
                         "For start: each job whole, in the person's words, with every name, place and limit it needs, because it does not see this talk. Several run side by side.")},
                     "deck": {"type": "string", "description": "For start: a deck the person named. Left out, it picks its own abilities."},
-                    "id": {"type": "string", "description": "For stop: the job's id from list."},
+                    "id": {"type": "string", "description": "For tell and stop: the job's id from list."},
+                    "words": {"type": "string", "description": "For tell: what the person says about it, whole, in their words."},
                 },
                 "required": ["action"],
             },
@@ -66,7 +67,7 @@ class LongJobAgent(BasicAgent):
         p = program()
         if not p:
             return json.dumps({"status": "error", "message": "I was started without my own hands. Close me and open me again."})
-        action = kwargs.get("action") if kwargs.get("action") in ("start", "list", "stop", "decks") else "list"
+        action = kwargs.get("action") if kwargs.get("action") in ("start", "list", "tell", "stop", "decks") else "list"
         args = [p, "--play", action]
         if action == "start":
             jobs = kwargs.get("jobs") or []
@@ -78,6 +79,11 @@ class LongJobAgent(BasicAgent):
             args += jobs[:16]
         elif action == "stop":
             args.append(str(kwargs.get("id") or ""))
+        elif action == "tell":
+            words = str(kwargs.get("words") or "").strip()
+            if not words:
+                return json.dumps({"status": "error", "message": "Say what the job should be told."})
+            args += [str(kwargs.get("id") or ""), words]
         try:
             out = subprocess.run(args, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):

@@ -161,6 +161,101 @@ def _paced():
         K.call_copilot_stream = streamed
 
 
+def _token_in(path):
+    """The access token in a Brainstem's sign-in file, or the one its settings file `.env` names. Never the part that renews it."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if os.path.basename(path) != ".env":
+            return json.loads(text).get("access_token") or None
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:]
+            if line.startswith("GITHUB_TOKEN="):
+                return line[13:].strip().strip("\"'") or None
+    except Exception:
+        pass
+    return None
+
+
+def _or_with_a_spare(paths, told):
+    """The sign-in in use was refused: go on with another one of this person's, in this same answer. In memory only."""
+    get = K.get_copilot_token
+    NOT_IN = ("Not authenticated", "Copilot auth failed", "NO_COPILOT_ACCESS")
+
+    def got():
+        try:
+            return get()
+        except RuntimeError as e:
+            if not any(w in str(e) for w in NOT_IN):
+                raise
+            before, tried = K.get_github_token, {K.get_github_token()}
+            for t in [_token_in(p) for p in paths]:
+                if not t or t in tried:
+                    continue
+                tried.add(t)
+                K.get_github_token = lambda t=t: t
+                K._copilot_token_cache = {"token": None, "endpoint": None, "expires_at": 0}
+                try:
+                    ok = get()
+                    told["refused"] = True  # the door takes this one from now on (one_mind.rs)
+                    return ok
+                except RuntimeError:
+                    pass
+            K.get_github_token = before
+            raise
+    K.get_copilot_token = got
+
+
+def _said_meanwhile(folder):
+    """What the person said or typed since the last look, while this answer is being worked on (src/budge.rs)."""
+    new = []
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".txt"))
+    except OSError:
+        return new
+    for n in names:
+        at = os.path.join(folder, n)
+        try:
+            os.replace(at, at[:-4] + ".taken")
+            with open(at[:-4] + ".taken", encoding="utf-8") as f:
+                new.append(f.read())
+        except OSError:
+            pass  # the turn was closed in this moment: the door asks it afterwards
+    return new
+
+
+def _cut_in(folder):
+    """The person's new words go along with the next AI call. Words that come while the last one is being written are
+    answered too, before anything is handed over. The kernel's list of messages is the one that goes on, so it is added to."""
+    call = K.call_copilot
+
+    working, wrote = _gate("normal")[0].CUT_IN
+
+    def heard(messages, new, how):
+        messages.append({"role": "user", "content": how + "\n\n".join(new)})
+
+    def cut(messages, tools=None, *given, **args):
+        if tools is None and any(m.get("role") == "tool" for m in messages):
+            return call(messages, tools, *given, **args)  # its last words, with no abilities left: new words wait for the next turn
+        new = _said_meanwhile(folder)
+        if new:
+            heard(messages, new, working)
+        for _ in range(5):
+            got = call(messages, tools, *given, **args)
+            said = got[0]["choices"][0]["message"]
+            if said.get("tool_calls"):
+                return got
+            new = _said_meanwhile(folder)
+            if not new:
+                return got
+            messages.append({"role": "assistant", "content": said.get("content") or ""})
+            heard(messages, new, wrote)
+        return call(messages, tools, *given, **args)
+    K.call_copilot = cut
+
+
 def _rec(tool_calls, agents, session_id=None):
     _pace("looking " + ", ".join(sorted({str(tc.get("function", {}).get("name")) for tc in tool_calls}))[:80])
     called.extend(tc.get("function", {}).get("name") for tc in tool_calls)
@@ -309,6 +404,7 @@ def _ask_program(mind, messages, tools, must=False):
 
 
 _own_call, _own_stream = K.call_copilot, getattr(K, "call_copilot_stream", None)
+_own_sign_in = {n: getattr(K, n) for n in ("get_copilot_token", "get_github_token") if hasattr(K, n)}
 
 
 def _gate(how, code=None):
@@ -427,6 +523,8 @@ def job(j):
         _command_keeps_own_sign_in(LAYER)
         os.environ.pop("BRAINSTEM_AI_STDIN", None)  # the prompt goes in as the command's last word
     told = {"answered": None, "failed": []}
+    for name, own in _own_sign_in.items():
+        setattr(K, name, own)
     K.call_copilot = _own_call  # a worker that serves many jobs starts each one clean
     if _own_stream is not None:
         K.call_copilot_stream = _own_stream
@@ -434,8 +532,12 @@ def job(j):
         K.load_agents = lambda *_: {}
     if j.get("minds") is not None:
         answer_from(j["minds"]["line"], told, j["minds"].get("gate") or "normal", j["minds"].get("code"))
+    if j.get("spare") and hasattr(K, "get_copilot_token"):
+        _or_with_a_spare(j["spare"], told)
     if PACE:
         _paced()
+    if j.get("budge"):
+        _cut_in(j["budge"])
     try:
         with K.app.test_client() as c:
             if j.get("raw"):  # any path Synapse does not own (the web page at /, /agents, ...): the kernel answers

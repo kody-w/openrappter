@@ -81,16 +81,29 @@ fn names_a_file(words: &str, cwd: &Path) -> bool {
 
 /// One message from the window's box. The mind answers it, as through any other door; only work on a file or folder that
 /// is named goes to a helper first, and what the helper has only a question or small talk for goes to the mind too.
-pub fn answer(words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value {
+pub fn answer(words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value { answer_after(None, words, files, cwd, mind, home) }
+/// `heard`: the last answer was read aloud and cut off, and this is as much of it as the person heard.
+pub fn answer_after(heard: Option<&str>, words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value {
     // Private words go to the mind, which keeps them here; a helper might ask an AI outside.
     if crate::one_mind::private(words, &crate::pack::python_for(&front_desk().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or(".".into()))) {
-        return if files.is_empty() { ask_mind(words, mind, home) } else { ask_mind_as(words, mind, home, None, Some(&about(files))) };
+        return ask_mind_as(words, mind, home, None, note(files, heard).as_deref());
     }
     if !files.is_empty() || words.trim_start().starts_with("later ") || names_a_file(words, cwd) {
         let done = desk(words, files, cwd);
         if !done["receipt"].is_null() || done["later"].is_object() || done["card"].is_object() { return done; }
     }
-    if files.is_empty() { ask_mind(words, mind, home) } else { ask_mind_as(words, mind, home, None, Some(&about(files))) }
+    ask_mind_as(words, mind, home, None, note(files, heard).as_deref())
+}
+fn note(files: &[String], heard: Option<&str>) -> Option<String> {
+    let v: Vec<String> = [(!files.is_empty()).then(|| about(files)), heard.map(cut_off)].into_iter().flatten().collect();
+    (!v.is_empty()).then(|| v.join("; and "))
+}
+/// What it is told when the person cut its voice off. Only the end of what they heard: the whole answer is in the talk.
+pub fn cut_off(heard: &str) -> String {
+    let w: Vec<&str> = heard.split_whitespace().collect();
+    if w.is_empty() { return "the person cut you off before you had said a word of your last answer, so they heard none of it".into(); }
+    let end = w[w.len().saturating_sub(12)..].join(" ").replace(['"', '(', ')'], "");
+    format!("your last answer was read aloud and the person cut you off. They heard it as far as \"{end}\" and nothing after that. Do not begin it again; what they did not hear, they do not know")
 }
 
 fn about(files: &[String]) -> String { format!("it is about these files: {}", files.join(", ")) }
@@ -101,7 +114,6 @@ pub fn past(home: &Path) -> Value {
     json!({"turns": turns.iter().map(|(who, words)| json!({"me": who == "user", "text": words})).collect::<Vec<_>>()})
 }
 
-fn ask_mind(words: &str, mind: &str, home: &Path) -> Value { ask_mind_as(words, mind, home, None, None) }
 /// `to`: another raptr's home (herd.rs), whose talk is its own. `note`: goes along for this turn only.
 pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note: Option<&str>) -> Value {
     // The first start on a new computer: the question waits until there is something to think with.
@@ -109,8 +121,7 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     let mind = late.as_deref().unwrap_or(mind);
     let talks = to.map(|g| crate::herd::talks(home, g));
     // The mind keeps nothing between two asks, like any Brainstem: the talk so far goes along.
-    let before: Vec<_> = crate::transcript::said_before(talks.as_deref().unwrap_or(home), WINDOW, 20).into_iter()
-        .map(|(role, content)| std::collections::BTreeMap::from([("role".to_string(), role), ("content".to_string(), content)])).collect();
+    let before = crate::transcript::turns_before(talks.as_deref().unwrap_or(home), WINDOW, 20);
     let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150));
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
         Ok(r) => json!({"ok": true, "sentence": r.text}),
@@ -179,7 +190,7 @@ pub fn act(home: &Path, item: &str, what: &str, text: Option<&str>) -> bool {
 }
 
 /// The answer to `{t:"hello"}`.
-pub fn hello(home: &Path) -> Value { json!({"name": crate::name::get(home).unwrap_or_else(|| "Rappter".into()), "signed_in": crate::estate::own_signed_in(home), "inbox": inbox(home)}) }
+pub fn hello(home: &Path) -> Value { json!({"name": crate::name::get(home).unwrap_or_else(|| "Rappter".into()), "signed_in": crate::thread_bridge::signed_in(home), "inbox": inbox(home)}) }
 
 /// The script that hands a reply to the page.
 pub fn reply_script(id: &str, mut r: Value) -> String { r["id"] = json!(id); format!("window.rappter&&rappter.reply({r})") }

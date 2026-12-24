@@ -94,10 +94,10 @@ impl std::fmt::Debug for Effect {
     }
 }
 
-/// Signed in for the thread: the own Brainstem holds a sign-in, a Brainstem was chosen with `--estate use`, or a
+/// Signed in for the thread: the own Brainstem or the global one holds a sign-in, a Brainstem was chosen with `--estate use`, or a
 /// helper (Copilot CLI, Claude Code) is the mind.
 pub fn signed_in(home: &Path) -> bool {
-    crate::estate::own_signed_in(home) || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
+    crate::estate::own_signed_in(home) || crate::brainstem::signed_in() || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
 }
 
 /// Only an existing, absolute path that is a file or folder of this person's opens; nothing else is passed on.
@@ -150,7 +150,12 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
-        "jobs" | "stop-job" => {
+        // The person cuts in while an answer is being worked on (budge.rs). Not ok: there is none, so it is asked by itself.
+        "budge" => {
+            let who = m["key"].as_str().filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| crate::herd::me(home));
+            vec![reply(json!({"ok": crate::budge::say(&home.join("mind"), &who, m["words"].as_str().unwrap_or(""))}))]
+        }
+        "jobs" | "stop-job" | "tell-job" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
         }
@@ -211,8 +216,9 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let (root, words) = (home.to_owned(), aloud(m["words"].as_str().unwrap_or("")));
             vec![Effect::Background(Box::new(move |sink| {
                 crate::voice::stop();
-                let said = !words.is_empty() && crate::voice::say(&root, &words).is_ok();
-                sink(crate::chat::reply_script(&id, json!({"ok": said})));
+                let said = if words.is_empty() { Err(String::new()) } else { crate::voice::say_until(&root, &words) };
+                // `heard`: it was cut off, and this is as far as it came. The next question takes it along.
+                sink(crate::chat::reply_script(&id, match said { Ok(None) => json!({"ok": true}), Ok(Some(h)) => json!({"ok": true, "heard": h}), Err(_) => json!({"ok": false}) }));
             }))]
         }
         "need" => match (m["need"].as_str(), m["label"].as_str()) {
@@ -225,12 +231,13 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             // Words name the person's files ("plan my day from todo.txt"): they are read from the person's home,
             // never from the app's own folder.
             let words = m["words"].as_str().unwrap_or("").to_string();
+            let heard = m["heard"].as_str().map(String::from);
             let files: Vec<String> = m["files"].as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
             let cwd = files.first().map(PathBuf::from).filter(|p| p.is_absolute())
                 .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }).unwrap_or_else(crate::needs::home);
             let at = home.to_path_buf();
             vec![Effect::Background(Box::new(move |sink: &Sink| {
-                let r = paced(&at, &crate::herd::me(&at), &id, sink, || crate::chat::answer(&words, &files, &cwd, &crate::mind::own_mind_url(), &at));
+                let r = paced(&at, &crate::herd::me(&at), &id, sink, || crate::chat::answer_after(heard.as_deref(), &words, &files, &cwd, &crate::mind::own_mind_url(), &at));
                 sink(crate::chat::reply_script(&id, r))
             }))]
         }

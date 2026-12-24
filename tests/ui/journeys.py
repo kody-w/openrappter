@@ -1,7 +1,7 @@
 """Journeys through the one window (ui/chat.html), driven headless; nothing takes the person's focus. The app's side of
 the bridge is a stand-in that answers the way thread_bridge.rs does.
 Run:  HOME=$PWD/target/ui-home <python with playwright> tests/ui/journeys.py     UI_SHOTS=<folder> keeps pictures."""
-import json, os, pathlib, re, sys
+import json, os, pathlib, re, sys, time
 
 from playwright.sync_api import sync_playwright
 
@@ -40,7 +40,9 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
+  else if (m.t === 'budge') r = {ok: !f.over};
   else if (m.t === 'jobs') r = {ok: true, jobs: f.jobs || []};
+  else if (m.t === 'tell-job') r = {ok: !f.over};
   else if (m.t === 'stop-job') f.jobs = f.jobs.map(j => j.key === m.key ? {...j, is: 'stopping'} : j);
   else if (m.t === 'inbox') r = {items: f.inbox};
   else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
@@ -52,7 +54,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'keep-chat' || m.t === 'open-helper') r = {key: 'd'.repeat(32), name: 'Qwertzu', provider: 'Grok', turns: [{role: 'user', content: 'hello'}, {role: 'assistant', content: 'Hi.'}]};
   else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, about: x.about, dino: x.dino, own: x.own, newborn: x.newborn, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: x.newborn ? [{role: 'assistant', content: "Hi! I'm Fern. I just hatched.\\n\\nWhat am I here for?"}] : []}; }
   else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.heard};
-  else if (m.t === 'speak') wait = m.words ? 400 : 5;
+  else if (m.t === 'speak') { wait = m.words ? 400 : 5; if (m.words && f.cut !== undefined) r = {ok: true, heard: f.cut}; }
   if (r) setTimeout(function () { r = JSON.parse(JSON.stringify(r)); r.id = m.id; rappter.reply(r); }, wait);
 }}}};"""
 J = []
@@ -68,7 +70,8 @@ def page(ctx, **kw):
     pg.wait_for_timeout(30); return pg
 def until(pg, js):
     """The page lets no text be run as code, so the waiting is done here."""
-    for _ in range(150):
+    end = time.monotonic() + 8   # by the clock: a busy computer looks less often
+    while time.monotonic() < end:
         if pg.evaluate(js): return
         pg.wait_for_timeout(20)
     raise AssertionError("never came true: " + js)
@@ -121,10 +124,31 @@ def words_never_become_markup(ctx):
     assert pg.locator(".them img, .them b, .them script").count() == 0 and pg.inner_text(".them pre") == "<script>1</script>"
 
 @journey
-def the_next_words_can_be_typed_while_it_thinks(ctx):
-    pg = page(ctx, slow=500); ask(pg, "one", ".dots"); assert pg.inner_text("#now") == "Thinking"; shot(pg, "3-thinking")
-    ask(pg, "two", ".dots"); assert len(sent(pg, "desk")) == 2
+def what_is_typed_while_it_works_goes_into_the_answer(ctx):
+    pg = page(ctx, slow=900); ask(pg, "one", ".dots"); assert pg.inner_text("#now") == "Thinking"; shot(pg, "3-thinking")
+    ask(pg, "and two", ".dots"); pg.wait_for_timeout(60); assert len(sent(pg, "desk")) == 1 and sent(pg, "budge")[0]["words"] == "and two"
+    order = pg.evaluate("[...document.querySelectorAll('#thread > .msg')].map(m => m.className.split(' ')[1])"); assert order == ["me", "me", "them"], order
     until(pg, "!document.querySelector('.dots')"); assert pg.inner_text("#now") == "Awake"
+
+@journey
+def it_knows_how_far_its_voice_came_when_it_was_cut_off(ctx):
+    pg = page(ctx, cut="First you take the", heard="and then?")
+    for n in (0, 1):
+        pg.focus("#go"); pg.keyboard.down("Space"); pg.wait_for_timeout(380); pg.keyboard.up("Space"); until(pg, f"__sent.filter(m => m.t === 'speak' && m.words).length === {n + 1}"); pg.wait_for_timeout(500)
+        pg.evaluate("delete __f.cut")
+    ask(pg, "thanks", ".them >> nth=2"); assert [m.get("heard") for m in sent(pg, "desk")] == [None, "First you take the", None], sent(pg, "desk")
+
+@journey
+def words_that_come_a_moment_too_late_are_a_question_of_their_own(ctx):
+    pg = page(ctx, slow=600, over=True); ask(pg, "one", ".dots"); ask(pg, "two", ".dots"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2")
+    assert pg.locator(".me").count() == 2, "said once, shown once"; until(pg, "!document.querySelector('.dots')"); assert pg.inner_text("#now") == "Awake"
+
+@journey
+def cutting_in_by_voice_is_answered_aloud_and_a_retry_takes_all_the_words(ctx):
+    pg = page(ctx, slow=1200, answers=[{"ok": False, "fix": "again", "sentence": "I couldn't think just now, so nothing was done."}], heard="and on Friday"); ask(pg, "plan", ".dots")
+    pg.focus("#go"); pg.keyboard.down("Space"); pg.wait_for_timeout(380); pg.keyboard.up("Space"); until(pg, "__sent.some(m => m.t === 'budge')")
+    pg.click("text=Try again"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2"); assert sent(pg, "desk")[1]["words"] == "plan\n\nand on Friday"
+    until(pg, "__sent.some(m => m.t === 'speak' && m.words)")
 
 @journey
 def it_reads_types_stops_to_look_and_types_on_as_a_person_does(ctx):
@@ -169,6 +193,8 @@ def long_jobs_are_seen_and_stopped_from_the_window(ctx):
     tell(pg, {"type": "jobs", "n": 2}); assert pg.inner_text("#jobsBtn") == "2 jobs" and pg.inner_text("#now") == "Awake"; shot(pg, "3f-jobs")
     pg.click("#jobsBtn"); pg.wait_for_selector("#plays li >> nth=1"); t = pg.inner_text("#plays"); assert "Looking at Folder Digest" in t and "With Folder Digest, Show Page" in t and "It has just begun." in t, t
     assert pg.locator(".empty").count() == 0; plain(pg); shot(pg, "3g-jobs-open")
+    pg.fill("#plays .tell >> nth=0", "Leave out the third one"); pg.wait_for_timeout(1700); assert pg.input_value("#plays .tell >> nth=0") == "Leave out the third one", "looking again takes no words away"
+    pg.press("#plays .tell >> nth=0", "Enter"); until(pg, "document.querySelector('#plays .tell').value === ''"); assert sent(pg, "tell-job")[0] | {"id": 0} == {"id": 0, "t": "tell-job", "key": "play-1", "words": "Leave out the third one"}, sent(pg, "tell-job")
     pg.click("#plays button >> nth=0"); assert not sent(pg, "stop-job"), "one press asks"; assert pg.inner_text("#plays button >> nth=0") == "Yes, stop it"
     pg.evaluate("__f.jobs[1].last = 'The page is still empty.'"); until(pg, "/still empty/.test(document.getElementById('plays').innerText)"); assert pg.inner_text("#plays button >> nth=0") == "Yes, stop it", "looking again takes no button away"
     pg.click("#plays button >> nth=0"); assert sent(pg, "stop-job")[0]["key"] == "play-1"; until(pg, "document.querySelector('#plays .is').textContent === 'Stopping'")

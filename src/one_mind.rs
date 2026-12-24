@@ -115,6 +115,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         health: Mutex::new(None), looking: AtomicBool::new(false), stopped: AtomicBool::new(false), once: Default::default(), shelves: Mutex::new(()), signing: Mutex::new(None) });
     door.keep_in_step();
     door.sy.sweep();
+    crate::budge::sweep(&door.root);
     Ok(door)
 }
 
@@ -316,7 +317,7 @@ impl Door {
             Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
         };
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
-        let ask = Value::Object(ask.clone());
+        let mut ask = Value::Object(ask.clone());
         let home = crate::synapse::guid_home(&ask).unwrap_or_else(|| self.me.clone());
         if home != self.me {
             if !self.sy.homes_dir().join(&home).join("card.json").is_file() { return (404, json!({"error": format!("I don't have a home called {home}.")})); }
@@ -331,13 +332,20 @@ impl Door {
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
+        let tried = crate::brainstem::sign_in_in_use(&self.root);
+        job["spare"] = json!(crate::brainstem::spare_sign_ins(&self.brainstem, &self.root));
+        // The window's own talk can be cut in on (budge.rs); a job's or another program's chat cannot.
+        let turn = (rank == PERSON && ask["session_id"] == crate::chat::WINDOW).then(|| crate::budge::Turn::new(&self.root, &home)).flatten();
+        if let Some(t) = &turn { job["budge"] = json!(t.0); }
         let mut out = match self.sy.chat_with(rank, &home, ask.clone(), job) {
             Ok(v) => { self.minds.learn(&v["synapse"]["minds"]); v }
             Err(e) if e.starts_with("busy") => return (503, json!({"error": "I'm busy with other chats right now. Ask me again in a minute."})),
             Err(e) => return (500, json!({"error": e})),
         };
+        let (taken, late) = turn.map(crate::budge::Turn::end).unwrap_or_default();
         let how = out.as_object_mut().and_then(|o| o.remove("synapse")).unwrap_or(Value::Null);
         self.grow.note(&how["calls"]);
+        if how["minds"]["refused"] == true { crate::brainstem::refused(&self.brainstem, &self.root, tried); }   // another sign-in answered: that one from now on
         went.calls = how["calls"].clone();
         went.nobody = how["minds"]["answered"].is_null() && how["minds"]["failed"].as_array().is_some_and(|f| !f.is_empty());
         let code = how["status"].as_u64().unwrap_or(500) as u16;
@@ -347,7 +355,24 @@ impl Door {
             let id = named.or(out["session_id"].as_str()).unwrap_or("chat").to_string();
             // Each home's talks are its own: only the person's go in the person's folder.
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
-            crate::transcript::keep(&place, &id, named.is_none(), crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim(), &out);
+            let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
+            crate::transcript::keep(&place, &id, named.is_none(), &asked, &out);
+            // What came too late for this answer is asked right after it, and both answers go back as one.
+            if !late.is_empty() && !stop.is_some_and(Path::exists) {
+                let said = out["response"].as_str().unwrap_or("").to_string();
+                let mut before = ask["conversation_history"].as_array().cloned().unwrap_or_default();
+                before.extend([json!({"role": "user", "content": asked}), json!({"role": "assistant", "content": said})]);
+                ask["conversation_history"] = json!(before);
+                ask["user_input"] = json!(late.join("\n\n"));
+                if ask["message"].is_string() { ask["message"] = ask["user_input"].clone(); }
+                let mut then = Went::default();
+                let next = self.answer_into(ask.as_object_mut().unwrap_or(&mut Default::default()), stop, &mut then);
+                if let (Some(all), Some(new)) = (went.calls.as_array_mut(), then.calls.as_array()) { all.extend(new.iter().cloned()); }
+                let more = if next.0 == 200 { next.1["response"].as_str().unwrap_or("").to_string() } else { format!("I didn't get to this any more: \"{}\". Say it again.", late.join(" ")) };
+                out["response"] = json!(format!("{said}\n\n{more}"));
+                let logs = [out["agent_logs"].as_str().unwrap_or(""), next.1["agent_logs"].as_str().unwrap_or("")].iter().filter(|l| !l.is_empty()).copied().collect::<Vec<_>>().join("\n");
+                out["agent_logs"] = json!(logs);
+            }
         }
         (code, out)
     }
@@ -430,9 +455,13 @@ impl Door {
 
     fn look_at_health(&self) -> (u16, Value) {
         self.keep_in_step();
-        match self.sy.pass_through(&self.me, "GET", "/health", "", b"") {
-            Ok((code, _, body)) => {
-                let mut v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let look = || self.sy.pass_through(&self.me, "GET", "/health", "", b"").map(|(code, t, body)| (code, t, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)));
+        let tried = crate::brainstem::sign_in_in_use(&self.root);
+        let mut seen = look();
+        // This sign-in was refused, but the person has another one here: that one counts from now on.
+        if seen.as_ref().is_ok_and(|s| s.2["status"] == "unauthenticated") && crate::brainstem::refused(&self.brainstem, &self.root, tried) { self.keep_in_step(); seen = look(); }
+        match seen {
+            Ok((code, _, mut v)) => {
                 // Not signed in there, but another account here can answer: the mind is well.
                 if v["status"] == "unauthenticated" && self.minds.known().iter().any(|m| m.argv.is_some() && !m.here) { v["status"] = "ok".into(); }
                 *self.health.lock().unwrap() = Some((Instant::now(), code, v));

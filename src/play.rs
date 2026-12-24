@@ -33,6 +33,8 @@ pub struct Play {
     #[serde(default)] pub turns: usize,
     /// Whether an ability ran in it yet: true once one did.
     #[serde(default)] pub ran: bool,
+    /// What the person said to it while it was under way.
+    #[serde(default)] pub told: Vec<String>,
     pub made: f64,
     #[serde(default)] pub ended: Option<f64>,
 }
@@ -76,7 +78,7 @@ pub fn start(home: &Path, words: &str, with: Option<&str>) -> Result<Play, Strin
     let now = crate::jobs::now();
     let id = format!("play-{}-{}-{}", (now * 1000.0) as u64, std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
     let p = Play { id, words: words.chars().take(8000).collect(), deck: with.unwrap_or("").into(), state: "going".into(), line: "Choosing its cards".into(), made: now, ..Default::default() };
-    save(home, &p).map_err(|e| e.to_string())?;
+    save(home, &p).and_then(|_| std::fs::create_dir_all(told_at(home, &p.id))).map_err(|e| e.to_string())?;
     Ok(p)
 }
 /// It ends before its next turn, and the turn under way is called off.
@@ -98,6 +100,26 @@ JOB: DONE <the result>   the job is finished, and you checked it";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Word { Continue, Wait, Needs, Done, None }
+/// Say something to a job under way. It waits in a folder beside the job until its next turn; a job that rests or asks wakes
+/// for it. False when the job is over: the folder goes with it.
+pub fn tell(home: &Path, id: &str, words: &str) -> bool {
+    let words = words.trim();
+    if words.is_empty() || words.len() > 8000 || !get(home, id).is_some_and(|p| p.live()) || stop_at(home, id).exists() { return false; }
+    crate::kept::write_private(&told_at(home, id).join(format!("{}.txt", crate::budge::next())), words.as_bytes()).is_ok()
+}
+fn told_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.told")) }
+fn waiting(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|f| f.extension().is_some_and(|x| x == "txt")).collect();
+    v.sort(); v
+}
+/// Nothing can be said to it from here on. False when something was said in the last moment: then it is not over yet.
+fn closed(home: &Path, id: &str) -> bool {
+    let (d, over) = (told_at(home, id), dir(home).join(format!("{id}.over")));
+    if std::fs::rename(&d, &over).is_err() { return true; }
+    if !waiting(&over).is_empty() && std::fs::rename(&over, &d).is_ok() { return false; }
+    let _ = std::fs::remove_dir_all(over);
+    true
+}
 /// A reply taken apart: the words before its last line, how the job stands, and the rest of that line (and below it).
 pub fn how(said: &str) -> (String, Word, String) {
     let Some((body, last)) = said.rsplit_once("JOB:") else { return (said.trim().into(), Word::None, String::new()) };
@@ -107,10 +129,9 @@ pub fn how(said: &str) -> (String, Word, String) {
     (body.trim().trim_end_matches(['*', '`']).trim().into(), word, rest.trim().trim_matches(['*', '`']).trim().into())
 }
 /// The first two turns hold the job and its rules; of the rest the newest go along.
-pub fn sent_along(said: &[(String, String)]) -> Value {
-    let turn = |t: &(String, String)| json!({"role": t.0, "content": t.1});
-    if said.len() <= 26 { return said.iter().map(turn).collect(); }
-    said[..2].iter().chain(&said[said.len() - 24..]).map(turn).collect()
+pub fn sent_along(said: &[BTreeMap<String, String>]) -> Value {
+    let some: Vec<_> = if said.len() <= 26 { said.to_vec() } else { said[..2].iter().chain(&said[said.len() - 24..]).cloned().collect() };
+    crate::mind::history_messages(&some).into()
 }
 fn title(words: &str) -> String { let l = words.lines().next().unwrap_or("").trim(); if l.chars().count() <= 70 { l.into() } else { format!("{}...", l.chars().take(67).collect::<String>().trim_end()) } }
 
@@ -146,10 +167,12 @@ pub fn drive(door: &Arc<Door>, id: &str) {
     let Some(mut p) = get(&home, id).filter(Play::live) else { return };
     let ends = p.made + A_DAY;
     let stopped = || stop_at(&home, id).exists();
-    // Wait, but wake for a stop, for the app's end, or for an answer.
-    let rest = |secs: f64, until: Option<&Path>| {
+    let box_told = told_at(&home, id);
+    let _ = std::fs::create_dir_all(&box_told);
+    // Wait, but wake for a stop, for the app's end, for an answer, or (`hears`) for the person's words.
+    let rest = |secs: f64, until: Option<&Path>, hears: bool| {
         let end = (crate::jobs::now() + secs).min(ends);
-        while crate::jobs::now() < end && !stopped() && !door.is_stopped() && !until.is_some_and(Path::exists) { std::thread::sleep(Duration::from_millis(200)); }
+        while crate::jobs::now() < end && !(hears && !waiting(&box_told).is_empty()) && !stopped() && !door.is_stopped() && !until.is_some_and(Path::exists) { std::thread::sleep(Duration::from_millis(200)); }
     };
     let set = |p: &mut Play, state: &str, line: &str| {
         p.state = state.into();
@@ -186,16 +209,24 @@ pub fn drive(door: &Arc<Door>, id: &str) {
             said.last().map(|t| t.1.clone()).unwrap_or_default()   // it was answered while nobody was there to read it
         } else {
             let clock = format!("This is turn {}. It is {}.{more}", p.turns + 1, crate::record::local(crate::jobs::now()));
+            let new: Vec<(PathBuf, String)> = waiting(&box_told).into_iter().filter_map(|f| std::fs::read_to_string(&f).ok().map(|w| (f, w))).collect();
+            let list = |v: Vec<&str>| v.iter().map(|w| format!("\n- {w}")).collect::<String>();
+            let mut clock = clock;
+            // The talk that goes along is cut in the middle: what the person said stays in sight.
+            if said.len() > 26 && !p.told.is_empty() { clock += &format!("\n\nEarlier the person added to the job:{}\n", list(p.told.iter().map(String::as_str).collect())); }
+            if !new.is_empty() { clock += &format!("\n\nThe person says to you now:{}\nThis belongs to the job, and where the two differ, this counts. Say in this turn what you do about it.\n\n", list(new.iter().map(|n| n.1.as_str()).collect())); }
             let words = if said.is_empty() { format!("{}\n\n{clock}", HOW.replace("{words}", &p.words)) } else { format!("{clock} Go on with the job, by the same rules.") };
             let key = format!("{id}-{}-{}", p.turns, (crate::jobs::now() * 1000.0) as u64);
             // A stop calls off the turn under way, with every program it started.
             let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let watch = { let (d, o, k, s) = (Arc::clone(door), Arc::clone(&over), key.clone(), stop_at(&home, id)); std::thread::spawn(move || while !o.load(std::sync::atomic::Ordering::SeqCst) { if s.exists() { d.call_off(&k); } std::thread::sleep(Duration::from_millis(200)); }) };
-            let (code, v) = door.say(json!({"user_guid": p.home, "session_id": id, "user_input": words, "conversation_history": sent_along(&said), "priority": "background", "deck": p.deck, "idempotency_key": key}));
+            let (code, v) = door.say(json!({"user_guid": p.home, "session_id": id, "user_input": words, "conversation_history": sent_along(&crate::transcript::turns_before(&talks, id, usize::MAX)), "priority": "background", "deck": p.deck, "idempotency_key": key}));
             over.store(true, std::sync::atomic::Ordering::SeqCst); let _ = watch.join();
             if stopped() || door.is_stopped() { continue; }
             match v["response"].as_str().filter(|r| code == 200 && !r.trim().is_empty()) {
-                Some(r) => { idle = v["agent_logs"].as_str().is_none_or(|l| l.trim().is_empty()); p.ran |= !idle; r.trim().to_string() }
+                Some(r) => {
+                    for (f, w) in new { p.told.push(w); let _ = std::fs::remove_file(f); }
+                    idle = v["agent_logs"].as_str().is_none_or(|l| l.trim().is_empty()); p.ran |= !idle; r.trim().to_string() }
                 None => {
                     // Busy, or no account can answer just now: that passes. Anything else is only tried again a few times.
                     let passes = code == 503 || code == 401;
@@ -204,7 +235,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
                     eprintln!("a long job's turn failed ({code}): {why}");
                     if wrong >= 5 { return end(&home, p, "failed", &format!("It could not go on: {why}")); }
                     set(&mut p, "going", if passes { "Waiting for an AI that is free" } else { "Trying that step again" });
-                    rest(if passes { 30.0 } else { 5.0 * f64::from(wrong) }, None);
+                    rest(if passes { 30.0 } else { 5.0 * f64::from(wrong) }, None, false);
                     continue;
                 }
             }
@@ -220,9 +251,10 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         const NOT_SO: &str = " In your last turn none of your abilities ran. What you said you read, wrote or did there did not happen.";
         match word {
             Word::Done if idle && !p.ran && !doubted && deck(&home, &p.deck).is_some_and(|d| !files(&d).is_empty()) => { doubted = true; more = format!("{NOT_SO} If the job needs one, use it now. If it needs none, end with JOB: DONE again.") }
+            Word::Done if !closed(&home, id) => {}   // the person said something more in this moment
             Word::Done => { let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") }; return end(&home, p, "done", &r) }
             Word::Continue => { wrong = 0; if idle { more = NOT_SO.into(); } }
-            Word::Wait => { wrong = 0; let n: f64 = last.split_whitespace().next().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(60.0); rest(n.clamp(5.0, 3600.0), None) }
+            Word::Wait => { wrong = 0; let n: f64 = last.split_whitespace().next().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(60.0); rest(n.clamp(5.0, 3600.0), None, true) }
             Word::Needs => {
                 wrong = 0;
                 let what = if last.is_empty() { line } else { last };
@@ -235,9 +267,10 @@ pub fn drive(door: &Arc<Door>, id: &str) {
                 crate::needs::NeedsQueue::new(Some(box_.clone())).add(&n);
                 set(&mut p, "asks", &what);
                 let answer = box_.join(format!("{card}.answer.json"));
-                rest(A_DAY, Some(&answer));
+                rest(A_DAY, Some(&answer), true);
                 let a: Value = std::fs::read(&answer).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-                if a.is_null() { if !door.is_stopped() { let _ = std::fs::remove_file(box_.join(format!("{card}.json"))); } continue; }
+                if a.is_null() && door.is_stopped() { return; }   // the same card stands again after the next start
+                if a.is_null() { let _ = std::fs::remove_file(box_.join(format!("{card}.json"))); more = format!(" You had asked for: {what}."); set(&mut p, "going", "Going on"); continue; }
                 if a["label"] == "Stop the job" { return end(&home, p, "stopped", "You stopped it."); }
                 more = format!(" You had asked for: {what}. The person answered: {}. Look how it stands before you go on.", a["label"].as_str().unwrap_or(""));
                 set(&mut p, "going", "Going on");
@@ -264,6 +297,7 @@ fn end(home: &Path, mut p: Play, state: &str, line: &str) {
         crate::synapse_wake::allow_list(&mind(home)).forget(crate::synapse_wake::LOCAL_TCP, &crate::synapse_wake::door_for(&p.home));
         let _ = crate::herd::let_go(home, &p.home);
     }
+    let _ = std::fs::remove_dir_all(told_at(home, &p.id));
     p.state = state.into(); p.line = line.chars().take(400).collect(); p.ended = Some(crate::jobs::now());
     let _ = save(home, &p);
     let _ = std::fs::remove_file(stop_at(home, &p.id));
@@ -287,10 +321,11 @@ pub fn tend(door: &Arc<Door>) {
     });
 }
 
-/// The window's words about the jobs under way (`jobs`, `stop-job`): what each is about, what it does at this moment, its
+/// The window's words about the jobs under way (`jobs`, `stop-job`, `tell-job`): what each is about, what it does at this moment, its
 /// last words, and the cards in its hand.
 pub fn handle(home: &Path, m: &Value) -> Value {
     if m["t"] == "stop-job" { return json!({"ok": stop(home, m["key"].as_str().unwrap_or(""))}); }
+    if m["t"] == "tell-job" { return json!({"ok": tell(home, m["key"].as_str().unwrap_or(""), m["words"].as_str().unwrap_or(""))}); }
     let jobs: Vec<Value> = all(home).iter().filter(|p| p.live()).map(|p| {
         let (is, at) = if stop_at(home, &p.id).exists() { ("stopping".into(), String::new()) } else if p.state == "asks" { ("asks".into(), String::new()) }
             else { crate::pace::now(&mind(home), &p.home).unwrap_or(("resting".into(), String::new())) };
@@ -304,7 +339,7 @@ fn card(file: &str) -> String {
     file.trim_end_matches("_agent.py").split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|a| a.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
 }
 
-/// `openrappter --play start [--deck <name>] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play decks`: for the
+/// `openrappter --play start [--deck <name>] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play tell <id> <words>`, `--play decks`: for the
 /// LongJob ability (agents/long_job_agent.py), which only passes the person's words on.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--play")?;
@@ -321,7 +356,8 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         }
         "list" => say(json!({"jobs": all(home).iter().take(20).map(|p| json!({"id": p.id, "job": title(&p.words), "state": p.state, "last": p.line, "turns": p.turns})).collect::<Vec<_>>()}), true),
         "stop" => { let ok = rest.first().is_some_and(|id| stop(home, id)); say(json!({"stopped": ok}), ok) }
+        "tell" => { let ok = rest.len() > 1 && tell(home, rest[0], &rest[1..].join(" ")); say(json!({"told": ok}), ok) }
         "decks" => say(json!({"decks": decks(home)}), true),
-        _ => say(json!({"error": "Say start, list, stop or decks."}), false),
+        _ => say(json!({"error": "Say start, list, tell, stop or decks."}), false),
     }
 }

@@ -111,6 +111,11 @@ def private(text, strict=False):
     return None
 
 
+# What the person says while an answer is under way (worker.py puts it in so). It belongs to the question before it.
+CUT_IN = ("(I say this while you are working on it. It belongs to what I asked, and where the two differ, this counts:)\n\n",
+          "(I said this while you were writing, and I have not seen your answer above. Give me one answer to all of it:)\n\n")
+
+
 class Gate:
     def __init__(self, how="normal", code=None):
         """`code`: "files" (what was said before is source code), "all" (the question too), or None."""
@@ -123,8 +128,11 @@ class Gate:
             if m.get("role") != "user":
                 continue
             whole = m.get("content") or ""
-            _, own, _ = parts(whole)
+            cut = next((c for c in CUT_IN if whole.startswith(c)), "")
+            _, own, _ = parts(whole[len(cut):])
             why = private(own, self.how == "strict")
+            if cut and not why:
+                why = before
             # "And what should I ask the doctor about it?" goes on with a private question.
             if not why and before and len(own.split()) <= 14 and FOLLOWS.search(own):
                 why = "it goes on from something private"

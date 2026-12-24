@@ -29,6 +29,11 @@ assert "@" in json.loads(r["tool_calls"][0]["function"]["arguments"])["to"]
 h = [U("My wife has cancer, what do I say?"), A("Say you are there."), U("What is the capital of Peru?")]
 g = G.Gate(); assert g.stays(h) is None
 out = json.dumps(g.outside(h)); assert "cancer" not in out and "you are there" not in out and "Peru" in out
+# Words said while an answer is under way belong to the question before them: private with it, and private by themselves.
+for cut in G.CUT_IN:
+    assert G.Gate().stays([U("My wife has cancer, what do I say?"), U(cut + "Make it short.")])
+    assert G.Gate().stays([U("What do I say to a friend?"), U(cut + "It is because my wife has cancer.")])
+    assert G.Gate().stays([U("Plan a dinner"), U(cut + "For eight.")]) is None
 # But a question that goes on from it stays.
 on = h[:2] + [U("And how do I tell the kids about it?")]
 assert G.Gate().stays(on)

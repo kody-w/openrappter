@@ -116,6 +116,27 @@ fn it_asks_when_only_the_person_can_and_goes_on_with_the_answer() {
 }
 
 #[test]
+fn a_job_hears_what_the_person_says_to_it() {
+    let r = rig("told", 3);
+    let talk = |p: &Play| openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &p.home), &p.id, 99);
+    let p = play::start(&r.home, "count 8", None).unwrap();
+    until("its first turn", || now(&r, &p).turns >= 1);
+    assert_eq!(play::handle(&r.home, &json!({"t": "tell-job", "key": p.id, "words": " Leave out the third quote. "}))["ok"], true);
+    let e = over(&r, &p);
+    let heard = talk(&e).iter().filter(|t| t.0 == "user" && t.1.contains("- Leave out the third quote.")).count();
+    assert_eq!((e.state.as_str(), heard, &e.told), ("done", 1, &vec!["Leave out the third quote.".to_string()]), "once, and kept");
+    assert!(!play::tell(&r.home, &p.id, "too late") && !play::tell(&r.home, "../x", "x") && !play::tell(&r.home, &p.id, " "));
+    // A job that waits for the person takes their words for the answer, and its card goes.
+    let p = play::start(&r.home, "ask me", None).unwrap();
+    until("its card", || now(&r, &p).state == "asks");
+    assert!(play::tell(&r.home, &p.id, "It answered: the shed."));
+    let e = over(&r, &p);
+    assert_eq!((e.state.as_str(), std::fs::read_dir(r.home.join("needs")).unwrap().count()), ("done", 0), "{e:?}");
+    assert!(talk(&e).iter().any(|t| t.0 == "user" && t.1.contains("You had asked for: the red key.") && t.1.contains("- It answered: the shed.")));
+    assert!(std::fs::read_dir(r.home.join("mind/plays")).unwrap().flatten().all(|f| f.path().extension().is_some_and(|x| x == "json" || x == "md")), "only the job and what came of it stay");
+}
+
+#[test]
 fn a_job_can_be_stopped_in_the_middle_of_a_turn() {
     let r = rig("stop", 3);
     let p = play::start(&r.home, "forever", None).unwrap();
@@ -163,7 +184,7 @@ fn how_a_reply_says_the_job_stands() {
         ("Did it.\nJOB: CONTINUE", "Did it.", Continue, ""), ("Later.\n**JOB: WAIT 60**", "Later.", Wait, "60"), ("JOB: DONE All sorted.", "", Done, "All sorted."),
         ("x\nJOB: NEEDS your yes", "x", Needs, "your yes"), ("no line at all", "no line at all", None, ""), ("x JOB: maybe", "x JOB: maybe", None, ""), ("a\nJOB: done: 3 files\nmore", "a", Done, "3 files\nmore"),
     ] { assert_eq!(play::how(said), (body.to_string(), word, rest.to_string()), "{said}"); }
-    let talk: Vec<(String, String)> = (0..60).map(|i| ("user".into(), i.to_string())).collect();
+    let talk: Vec<std::collections::BTreeMap<String, String>> = (0..60).map(|i| [("role".to_string(), "user".to_string()), ("content".to_string(), i.to_string())].into()).collect();
     let v = play::sent_along(&talk);
     assert_eq!((v.as_array().unwrap().len(), &v[0]["content"], &v[1]["content"], &v[2]["content"], &v[25]["content"]), (26, &json!("0"), &json!("1"), &json!("36"), &json!("59")));
 }

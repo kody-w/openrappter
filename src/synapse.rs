@@ -390,6 +390,7 @@ pub struct Synapse {
     zygotes: Mutex<BTreeMap<Profile, Arc<Zygote>>>,
     home_locks: Mutex<BTreeMap<String, Arc<crate::synapse_swarm::WakeGate>>>,
     pub wakes: crate::synapse_swarm::WakeGate,
+    looks: crate::synapse_swarm::WakeGate,
     /// Worker starts that failed in a row, and what the last one said.
     bad_starts: Mutex<(u32, String)>,
 }
@@ -402,7 +403,7 @@ impl Synapse {
     pub fn new(cfg: Config) -> Arc<Self> {
         let want = cfg.spares;
         let wakes = crate::synapse_swarm::WakeGate::new(cfg.max_wakes);
-        Arc::new(Synapse { bad_starts: Default::default(), wakes, cfg, count: Mutex::new(SpareCount::new(want)), ready: Mutex::new(vec![]),
+        Arc::new(Synapse { bad_starts: Default::default(), wakes, looks: crate::synapse_swarm::WakeGate::new(2), cfg, count: Mutex::new(SpareCount::new(want)), ready: Mutex::new(vec![]),
             pinned: Mutex::new(BTreeMap::new()), log_lock: Mutex::new(()),
             clock: Mutex::new(crate::synapse_wake::IdleClock::new(600, now_secs())),
             zygotes: Mutex::new(BTreeMap::new()), home_locks: Mutex::new(BTreeMap::new()) })
@@ -708,7 +709,8 @@ impl Synapse {
         let home_line = (card.lane == Lane::Pinned && !look)
             .then(|| Arc::clone(self.home_locks.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(crate::synapse_swarm::WakeGate::new(1)))));
         let _turn = match &home_line { Some(l) => Some(l.take_as(rank, wait.max(Duration::from_secs(400)))?), None => None };
-        let _wake = self.wakes.take_as(rank, wait)
+        // A look never waits behind a chat: it has a small gate of its own, so /health answers in a full house too.
+        let _wake = if look { &self.looks } else { &self.wakes }.take_as(rank, wait)
             .inspect_err(|e| self.log("refused.busy", serde_json::json!({"home": key, "why": e})))?;
         let home = key;
         let hdir = hdir.to_path_buf();
@@ -717,7 +719,7 @@ impl Synapse {
         let mut job = job_for(card, &hdir, book, &body);
         job["hops"] = hops.into();
         if let Some(mut m) = minds {
-            for k in ["stop", "deck"] { if let Some(v) = m.as_object_mut().and_then(|m| m.remove(k)) { job[k] = v; } }
+            for k in ["stop", "deck", "budge", "spare"] { if let Some(v) = m.as_object_mut().and_then(|m| m.remove(k)) { job[k] = v; } }
             job["minds"] = m;
         }
         if let (Some(r), Some(sha)) = (&card.repo, &card.sha) {

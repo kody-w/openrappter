@@ -162,7 +162,7 @@ fn in_hand(home: &Path, id: &str, file: &str) -> Option<String> {
 }
 
 /// The person's words, for one raptr, maybe with a card.
-pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>) -> Value {
+pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Option<&str>) -> Value {
     let words = words.trim();
     let sorry = |s: &str| json!({"ok": false, "sentence": s});
     if words.is_empty() { return sorry("Say what it should do."); }
@@ -176,6 +176,7 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>) -> Value {
     let own = me(home);
     let to = if key.is_empty() { own.clone() } else { match guid(key) { Some(g) if root(home).join("homes").join(&g).is_dir() => g, _ => return sorry("That raptr is not here any more.") } };
     let note = match card { Some(f) => match in_hand(home, &to, f) { Some(n) => Some(n), None => return sorry("That card is not in the binder any more.") }, None => None };
+    let note = match (note, heard.map(crate::chat::cut_off)) { (Some(n), Some(c)) => Some(format!("{n}; and {c}")), (n, c) => n.or(c) };
     let mine = to == own;
     crate::chat::ask_mind_as(words, &crate::mind::own_mind_url(), home, (!mine).then_some(to.as_str()), note.as_deref())
 }
@@ -221,7 +222,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
         "ask-raptr" => {
-            let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str());
+            let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str(), m["heard"].as_str());
             if let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key && r["kind"] == "here") { a["raptr"] = r; }
             a
         }

@@ -86,6 +86,37 @@ fn the_sign_in_is_borrowed_and_never_the_part_that_renews_it() {
     assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-2"));
 }
 
+/// Never signed out while the person's Brainstem is signed in: when the sign-in in use is refused, the other one goes on, in
+/// the same answer, and it is the one from then on.
+#[test]
+fn a_refused_sign_in_makes_way_for_the_other_one() {
+    let r = rig("refused", 4, 5000);
+    let own = openrappter::brainstem::own_kernel(&r.home.join("mind"));
+    assert_eq!(said(r.port, "think hello"), "the sign-in says hello");
+    // An old sign-in made in OpenRappter itself, newer by the clock, but GitHub does not take it any more.
+    let old = openrappter::own_brainstem::folder(&r.home);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join(".copilot_token"), r#"{"access_token":"dead-1"}"#).unwrap();
+    assert_eq!(said(r.port, "think hello"), "the sign-in says hello");
+    assert_eq!(said(r.port, "think hello"), "the sign-in says hello");
+    assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-1"), "the good one stays");
+    assert!(std::fs::read_to_string(old.join(".copilot_token")).unwrap().contains("dead-1"), "nothing is taken away");
+    // The other way round, and by looking only: the global one was refused, the one made here is good.
+    std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"dead-2"}"#).unwrap();
+    std::fs::write(old.join(".copilot_token"), r#"{"access_token":"tok-3"}"#).unwrap();
+    std::fs::File::options().write(true).open(old.join(".copilot_token")).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(900)).unwrap();
+    let fresh = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let port = one_mind::serve(&fresh, 0).unwrap();
+    assert_eq!(MindClient::with_timeout(&format!("http://127.0.0.1:{port}"), Duration::from_secs(10)).health().unwrap().status, "ok");
+    assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-3"));
+    // A Brainstem that has its sign-in in its settings file counts too.
+    std::fs::remove_file(old.join(".copilot_token")).unwrap(); std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    std::fs::write(r.from.join(".env"), "PORT=1\nexport GITHUB_TOKEN=\"tok-4\"\n").unwrap();
+    assert_eq!(said(port, "think hello"), "the sign-in says hello");
+    assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-4"));
+    fresh.stop();
+}
+
 /// As with a Brainstem: what lies in `agents/` when the call comes in is what is loaded for that call. Nothing is kept
 /// between calls and nothing is started again, so one stateless host can be any raptr, by its GUID and the talk sent along.
 #[test]
@@ -188,7 +219,8 @@ fn health_answers_while_a_long_chat_runs() {
         std::thread::sleep(Duration::from_millis(300));
         let t = Instant::now();
         assert!(MindClient::with_timeout(&format!("http://127.0.0.1:{p}"), Duration::from_secs(5)).health().is_ok());
-        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        // Not by the clock, which a busy computer stretches: the chat holds the only seat and is still at it.
+        assert!(!long.is_finished(), "health waited for the chat: {:?}", t.elapsed());
         assert_eq!(long.join().unwrap(), "slept");
     });
 }
@@ -532,4 +564,56 @@ fn the_page_is_told_when_it_types_and_when_it_stops_to_look() {
     assert!(told.lock().unwrap().iter().any(|t| t.1 == "typing"), "{told:?}");
     assert_eq!(openrappter::pace::now(&mind, r.door.me()), None, "gone when it is over");
     assert_eq!(openrappter::pace::now(&mind, "../x"), None);
+}
+
+/// What its abilities did goes back with the talk: with the words alone it doubts, and then denies, that it ever looked.
+#[test]
+fn what_an_ability_did_goes_along_with_the_next_question() {
+    let r = rig("did", 4, 5000);
+    std::fs::write(r.home.join("mind/agents/tides_agent.py"), "class Ability:\n    def __init__(self):\n        self.name = 'Tides'\n        self.metadata = {'name': 'Tides', 'description': 'x', 'parameters': {'type': 'object', 'properties': {}}}\n    def perform(self, **k): return 'High tide is at noon.'\n").unwrap();
+    let url = format!("http://127.0.0.1:{}", r.port);
+    assert!(openrappter::chat::ask_mind_as("use Tides {}", &url, &r.home, None, None)["ok"] == true);
+    let seen = openrappter::chat::ask_mind_as("history", &url, &r.home, None, None)["sentence"].as_str().unwrap().to_string();
+    let v: Value = serde_json::from_str(&seen).unwrap();
+    assert_eq!((&v[1]["tool_calls"][0]["function"]["name"], &v[2]["role"], &v[2]["content"]), (&json!("Tides"), &json!("tool"), &json!("High tide is at noon.")), "{seen}");
+}
+
+/// The person cuts in while it works: the words go into the running answer, and when that can't take them any more they
+/// are asked right after it. Only the window's own talk can be cut in on.
+#[test]
+fn what_is_said_while_it_works_goes_into_the_answer() {
+    let seen = std::env::temp_dir().join(format!("one-mind-asked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=$(ls '{0}' | wc -l | tr -d ' '); cat > '{0}'/$n; sleep 1; echo '{{\"content\": \"answer '$n'\"}}'", seen.display());
+    let r = rig_with("cut", 4, 5000, vec![Mind { argv: Some(vec!["/bin/sh".into(), "-c".into(), script]), ..Mind::own_sign_in() }]);
+    let mind = r.home.join("mind");
+    let me = r.door.me().to_string();
+    let cut = |words: &str| { let t = Instant::now(); while !openrappter::budge::say(&mind, &me, words) { assert!(t.elapsed() < Duration::from_secs(20), "no turn to cut in on"); std::thread::sleep(Duration::from_millis(20)); } };
+    assert!(!openrappter::budge::say(&mind, &me, "nobody is working"));
+    let ask = |words: &str, talk: &str| post(r.port, json!({"user_input": words, "session_id": talk}));
+    std::thread::scope(|s| {
+        let a = s.spawn(|| ask("think about the garden", "openrappter-app"));
+        let t = Instant::now(); while std::fs::read_dir(&seen).unwrap().next().is_none() { assert!(t.elapsed() < Duration::from_secs(20)); std::thread::sleep(Duration::from_millis(20)); }
+        cut("and the roses");
+        let a = a.join().unwrap();
+        assert_eq!((a.0, a.1["response"].as_str()), (200, Some("answer 1")), "one answer, written after the words came: {a:?}");
+    });
+    assert!(!std::fs::read_to_string(seen.join("0")).unwrap().contains("roses") && std::fs::read_to_string(seen.join("1")).unwrap().contains("and the roses"));
+    let said = openrappter::transcript::said_before(&r.home, "openrappter-app", 9);
+    assert_eq!(said, vec![("user".to_string(), "think about the garden\n\nand the roses".to_string()), ("assistant".to_string(), "answer 1".to_string())]);
+    // This one asks no AI again before it ends, so the words come too late for it: they are the next question.
+    std::thread::scope(|s| {
+        let a = s.spawn(|| ask("sleep 1", "openrappter-app"));
+        cut("and the lawn");
+        let a = a.join().unwrap();
+        assert_eq!(a.1["response"], "slept\n\nyou said and the lawn", "{a:?}");
+    });
+    std::thread::scope(|s| {
+        let a = s.spawn(|| ask("sleep 1", "another program"));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!openrappter::budge::say(&mind, &me, "x"), "another program's chat is its own");
+        assert_eq!(a.join().unwrap().1["response"], "slept");
+    });
+    assert!(!openrappter::budge::say(&mind, &me, "it is over") && !openrappter::budge::say(&mind, "../x", "x"));
+    let _ = std::fs::remove_dir_all(&seen);
 }

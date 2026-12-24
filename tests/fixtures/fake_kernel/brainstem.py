@@ -31,9 +31,15 @@ class R:
     def get_json(self): return self.body
     def get_data(self): return json.dumps(self.body).encode()
 class StreamingUnsupported(Exception): pass
+def get_github_token(): return _signed_in()
+_copilot_token_cache = {"token": None, "endpoint": None, "expires_at": 0}
+def get_copilot_token():
+    tok = get_github_token()
+    if tok.startswith("dead"): raise RuntimeError("Copilot auth failed (401): Bad credentials. Sign in with GitHub to retry.")
+    return tok, "x"
 def call_copilot(messages, tools=None):
     """As the real one: the sign-in answers, or an error with a status says why not."""
-    tok = _signed_in()
+    tok, _ = get_copilot_token()
     if tok == "used-up": raise RuntimeError("429 usage limit")
     if not tok: raise RuntimeError("Not authenticated. Visit /login")
     return {"choices": [{"message": {"role": "assistant", "content": "the sign-in says " + messages[-1]["content"]}}]}, MODEL
@@ -59,7 +65,7 @@ def _chat(d):
     if said.startswith("A long job is about to begin"):
         return R(200, {"response": "tides_agent.py\n- not_there_agent.py" if "tides" in said else "NONE", "session_id": "s", "agent_logs": "", "model": MODEL, "voice_mode": False})
     if "THE JOB: " in said or (before and "THE JOB: " in before[0]["content"]):   # a long job (src/play.rs): `count <n>` or `ask`
-        job = (before[0]["content"] if before else said).split("THE JOB: ")[1].split("\n")[0]; turn = len(before) // 2 + 1
+        job = (before[0]["content"] if before else said).split("THE JOB: ")[1].split("\n")[0]; turn = sum(m["role"] == "user" for m in before) + 1
         time.sleep(0.3)
         if job.startswith("count"): last = "DONE " + ",".join(sorted(load_agents())) if turn >= int(job.split()[1]) else "CONTINUE"
         elif job.startswith("claim"): last = "DONE it is so" if "did not happen" in said else "DONE I read the tides"
@@ -89,13 +95,13 @@ def _chat(d):
         return R(200, {"response": r["choices"][0]["message"]["content"], "session_id": d.get("session_id") or "made-up", "agent_logs": "", "model": m, "voice_mode": False})
     elif word == "break": return R(502, {"error": "Copilot usage limit reached"})
     else: out = "you said " + said
-    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": "", "model": MODEL, "voice_mode": False})
+    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "", "model": MODEL, "voice_mode": False})
 class C:
     def __enter__(self): return self
     def __exit__(self, *a): return False
     def post(self, path, json=None, environ_base=None): return _chat(json)
     def open(self, path, method="GET", **k):
-        if path == "/health": return R(200, {"status": "ok" if _signed_in() else "unauthenticated", "version": "0.0.1", "model": MODEL, "agents": sorted(load_agents()), "copilot": "pending"})
+        if path == "/health": return R(200, {"status": "ok" if _signed_in() and not _signed_in().startswith("dead") else "unauthenticated", "version": "0.0.1", "model": MODEL, "agents": sorted(load_agents()), "copilot": "pending"})
         if path == "/agents": return R(200, {"files": [{"filename": os.path.basename(p)} for p in sorted(glob.glob(os.path.join(AGENTS_PATH, "*_agent.py")))]})
         return R(404, {"error": "not found"})
 class app:

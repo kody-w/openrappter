@@ -106,12 +106,39 @@ pub fn play(file: &Path) -> Result<(), String> {
         else if cfg!(windows) { Command::new("powershell").args(["-NoProfile", "-Command", "(New-Object Media.SoundPlayer $args[0]).PlaySync()"]).arg(file).stdin(Stdio::null()).spawn() }
         else { Command::new("aplay").arg("-q").arg(file).stdin(Stdio::null()).spawn() };
     *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.map_err(|_| "I made the sound but this computer has nothing to play it with.".to_string())?);
+    begins(std::fs::read(file).ok().and_then(|b| wav_seconds(&b)).unwrap_or(60.0));
     Ok(())
+}
+
+/// When the sound under way began and how many seconds it takes; and, once it was cut off, how much of it was heard (0 to 1).
+static BEGAN: Mutex<Option<(std::time::Instant, f64)>> = Mutex::new(None);
+static HEARD: Mutex<Option<f64>> = Mutex::new(None);
+fn begins(seconds: f64) { *BEGAN.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), seconds.max(0.1))); }
+/// How long a WAV sounds: its bytes, by the bytes for each second that its head names.
+pub fn wav_seconds(bytes: &[u8]) -> Option<f64> {
+    let each = u32::from_le_bytes(bytes.get(28..32)?.try_into().ok()?);
+    (is_wav(bytes) && each > 0).then(|| (bytes.len() - 44) as f64 / f64::from(each))
+}
+/// The words a person has heard when it was cut off there: whole words only. None when it was as good as over.
+pub fn heard_of(words: &str, share: f64) -> Option<String> {
+    let all: Vec<&str> = words.split_whitespace().collect();
+    let n = (all.len() as f64 * share.clamp(0.0, 1.0)).floor() as usize;
+    (n + 1 < all.len()).then(|| all[..n].join(" "))
+}
+/// Say it. When it is cut off: the words that were heard until then.
+pub fn say_until(home: &Path, text: &str) -> Result<Option<String>, String> {
+    *HEARD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    say(home, text)?;
+    Ok(HEARD.lock().unwrap_or_else(|e| e.into_inner()).take().and_then(|s| heard_of(text, s)))
 }
 
 /// Stop talking now (the person started to speak, or pressed stop).
 pub fn stop() {
-    if let Some(mut c) = NOW.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = c.kill(); let _ = c.wait(); }
+    if let Some(mut c) = NOW.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let (Ok(None), Some((at, all))) = (c.try_wait(), *BEGAN.lock().unwrap_or_else(|e| e.into_inner())) {
+            *HEARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(at.elapsed().as_secs_f64() / all);
+        }
+        let _ = c.kill(); let _ = c.wait(); }
     if let Some(mut c) = TWIN.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = c.kill(); let _ = c.wait(); }
 }
 
@@ -135,6 +162,7 @@ fn say_built_in_with(text: &str, twin: bool) -> Result<(), String> {
     // A test or a proof makes no sound: it takes as long as the words would.
     if !crate::no_ui::allowed() && cfg!(unix) {
         *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Command::new("sleep").arg(format!("{:.1}", words.split_whitespace().count() as f64 / 2.8)).spawn().ok();
+        begins(words.split_whitespace().count() as f64 / 2.8);
         wait();
         return Ok(());
     }
@@ -144,6 +172,7 @@ fn say_built_in_with(text: &str, twin: bool) -> Result<(), String> {
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "This computer has no built-in voice, so I stayed quiet.".to_string())?;
     if let Some(mut i) = child.stdin.take() { use std::io::Write; let _ = i.write_all(words.as_bytes()); }
     *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    begins(words.split_whitespace().count() as f64 / 2.8);
     if twin && cfg!(target_os = "macos") {
         std::thread::sleep(std::time::Duration::from_millis(12));
         if let Ok(mut t) = Command::new("/usr/bin/say").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {

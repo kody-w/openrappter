@@ -108,6 +108,7 @@ pub mod pack_engine;
 pub mod herd;
 pub mod play;
 pub mod pace;
+pub mod budge;
 pub mod hive;
 pub mod hold;
 pub mod verify;

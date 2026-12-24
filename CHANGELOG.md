@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.4.0
+
+- **Cut in.** Say or type more while it is still working, and it goes into the answer it is working on, as when you talk to a person. If the answer was finished in that moment, your words are answered right after it.
+- **Tell a long job something.** Each job in the list has a line to write in, and you can also just say it in the chat: "tell the roof job to leave out the third quote". It hears it at its next step, and once more before it calls itself done.
+- **It knows where you cut it off.** When you talk over its voice, your next question tells it how much of its answer you heard, so it goes on from there and does not begin again.
+- **Never signed out while your Brainstem is signed in.** OpenRappter uses the sign-in of the Brainstem on your computer from the first moment. If GitHub refuses one sign-in and you have another one here, it goes on with that one in the same answer.
+- **Fixed:** a long job that read files could begin to doubt its own work and read the same file again and again. What its abilities did now goes along with each step, and with each question in the window.
+- **Fixed:** right after a start, the app no longer waits for a running answer before it knows that all is well.
+- **Fixed:** after "Try again", a question you had spoken is answered aloud again.
+
 ## 4.3.0
 
 - **See your long jobs, and stop them.** Press "2 jobs" at the top. Each one shows what it is about, what it does at this moment, its last words and the cards in its hand. Stop asks once, then it ends.

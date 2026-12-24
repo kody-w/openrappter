@@ -101,6 +101,17 @@ pub fn data_dir() -> PathBuf {
     env("OPENRAPPTER_BRAINSTEM_DATA").map(PathBuf::from).unwrap_or_else(|| dir().join(".brainstem_data"))
 }
 
+/// The sign-in a Brainstem's folder holds: its access token, or the one its settings file `.env` names. And since when.
+fn sign_in_of(d: &Path) -> Option<(Option<std::time::SystemTime>, String)> {
+    let made = |f: &str| std::fs::metadata(d.join(f)).and_then(|m| m.modified()).ok();
+    if let Some(t) = crate::estate::access_of(d) { return Some((made(".copilot_token"), t)); }
+    let env = std::fs::read_to_string(d.join(".env")).ok()?;
+    let t = env.lines().find_map(|l| l.trim().trim_start_matches("export ").strip_prefix("GITHUB_TOKEN="))?.trim().trim_matches(['"', '\'']).to_string();
+    (!t.is_empty()).then(|| (made(".env"), t))
+}
+/// OpenRappter is signed in when the global Brainstem is: it thinks with that sign-in.
+pub fn signed_in() -> bool { sign_in_of(&dir()).is_some() }
+
 /// Whether the global Brainstem has a saved sign-in (only that the file is there; it is never read).
 pub fn has_sign_in() -> bool { dir().join(".copilot_token").is_file() || dir().join(".copilot_session").is_file() }
 
@@ -217,14 +228,33 @@ pub fn copy_kernel(from: &Path, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Sign-ins GitHub refused, by the mind that tried them. Only in memory: a renewed one is another one.
+static REFUSED: std::sync::Mutex<std::collections::BTreeSet<(PathBuf, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+fn sign_ins(from: &Path, root: &Path) -> Vec<(Option<std::time::SystemTime>, String)> { [from, root.join("brainstem").as_path()].into_iter().filter_map(sign_in_of).collect() }
+/// Where the sign-ins lie that an answer may go on with when the one in use is refused (synapse/worker.py reads them).
+pub fn spare_sign_ins(from: &Path, root: &Path) -> Vec<PathBuf> {
+    [from.to_path_buf(), root.join("brainstem")].iter().flat_map(|d| [d.join(".copilot_token"), d.join(".env")]).filter(|f| f.is_file()).collect()
+}
+/// The sign-in this mind uses at this moment.
+pub fn sign_in_in_use(root: &Path) -> Option<String> { crate::estate::access_of(&own_kernel(root)) }
+/// The sign-in `t` was refused (the one that was tried: another call may have changed over meanwhile). True when there is
+/// another one, not refused yet, to go on with.
+pub fn refused(from: &Path, root: &Path, t: Option<String>) -> bool {
+    let Some(t) = t else { return false };
+    let mut no = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if no.len() > 200 { no.clear(); }
+    no.insert((root.to_path_buf(), t));
+    sign_ins(from, root).iter().any(|(_, t)| !no.contains(&(root.to_path_buf(), t.clone())))
+}
+
 /// Follow the person's Brainstem: its access token (never the refresh token: a renewal works once, and is that Brainstem's
 /// to use) and its chosen model. Only reads there. A sign-in made in OpenRappter itself (kept beside, own_brainstem.rs)
-/// counts too; of two, the newer one. Returns the model choice as saved, to tell when it changed.
+/// counts too; of two, the newer one that GitHub has not refused. Returns the model choice as saved, to tell when it changed.
 pub fn borrow_sign_in(from: &Path, root: &Path) -> Vec<u8> {
     let own = own_kernel(root);
-    let made = |d: &Path| std::fs::metadata(d.join(".copilot_token")).and_then(|m| m.modified()).ok();
-    let here = root.join("brainstem");
-    let token = [from, here.as_path()].into_iter().filter_map(|d| crate::estate::access_of(d).map(|t| (made(d), t))).max_by_key(|(at, _)| *at).map(|(_, t)| t);
+    let no = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    let token = sign_ins(from, root).into_iter().max_by_key(|(at, t)| (!no.contains(&(root.to_path_buf(), t.clone())), *at)).map(|(_, t)| t);
+    drop(no);
     match token {
         Some(t) => if crate::estate::access_of(&own).as_deref() != Some(&t) { let _ = crate::estate::write_access(&own, &t); },
         None => { let _ = std::fs::remove_file(own.join(".copilot_token")); }   // signed out everywhere is signed out here

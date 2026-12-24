@@ -25,6 +25,7 @@ fn ask(form: &Path, values: Option<(&Map<String, Value>, &Path)>) -> Result<Vec<
     Ok(all)
 }
 const YES: [&str; 5] = ["yes", "true", "x", "on", "1"];
+fn bare(b: &[u8]) -> String { let s = String::from_utf8_lossy(b).into_owned(); let mut out = String::new(); let mut r = s.as_str(); while let Some(i) = r.find("stream") { out += &r[..i]; let j = r[i..].find("endstream").map_or(r.len(), |j| i + j + 9); out += "STREAM"; r = &r[j..]; } out += r; out.chars().take(12000).collect() }
 /// The boxes to set. One of several that goes on turns the others off.
 fn marks(fields: &[Value], values: &Map<String, Value>) -> Vec<crate::pdf_marks::Mark> {
     let one = |f: &Value, on: bool| { let r: Vec<f64> = f["rect"].as_array()?.iter().filter_map(Value::as_f64).collect(); Some(crate::pdf_marks::Mark { page: f["page"].as_u64()? as usize, rect: r.try_into().ok()?, on }) };
@@ -82,6 +83,7 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
     }
     let marks = marks(&fields, &fine);
     if !marks.is_empty() {
+        { let b = std::fs::read(&at).unwrap_or_default(); let t = crate::pdf_marks::set(&b, &marks); eprintln!("WANTED {fine:?}\nMARKS {:?}\nBEFORE {}\nSET {}", marks.iter().map(|m| (m.page, m.rect, m.on)).collect::<Vec<_>>(), bare(&b), t.as_deref().map_or("NONE".into(), bare)); if let Some(t) = t { let q = at.with_extension("look.pdf"); std::fs::write(&q, t).unwrap(); eprintln!("READ AGAIN {:?}", ask(&q, None)); let _ = std::fs::remove_file(q); } }
         if let Some(b) = std::fs::read(&at).ok().and_then(|b| crate::pdf_marks::set(&b, &marks)) { std::fs::write(&at, b).map_err(|e| e.to_string())?; after = ask(&at, None)?; }
     }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)); }

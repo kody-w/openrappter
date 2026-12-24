@@ -38,7 +38,7 @@ fn the_three_kinds_are_told_apart() {
 
 #[test]
 fn a_rapp_skill_runs_its_own_agent_and_a_tampered_one_is_refused() {
-    if openrappter::jobs::python().is_none() { eprintln!("no Python: skipped"); return; }
+    if openrappter::jobs::python().is_none() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no Python\n"); return; }
     let home = temp("rapp");
     let lines = add(&home, fixture().to_str().unwrap()).unwrap();
     assert_eq!(lines[0], "Added hello-world (rapp-skill).");
@@ -117,7 +117,7 @@ fn git(dir: &Path, args: &[&str]) { assert!(std::process::Command::new("git").ar
 /// Fetching runs against a local git remote laid out like github.com, so no network is needed.
 #[test]
 fn a_fetched_folder_is_pinned_checked_and_size_limited() {
-    if openrappter::jobs::python().is_none() || std::process::Command::new("git").arg("--version").output().is_err() { eprintln!("no git or Python: skipped"); return; }
+    if openrappter::jobs::python().is_none() || std::process::Command::new("git").arg("--version").output().is_err() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no git or Python\n"); return; }
     let base = temp("remote");
     let repo = base.join("o").join("skills-repo");
     copy(&fixture(), &repo.join("skills/hello-world"));
@@ -227,7 +227,7 @@ fn a_skill_added_before_this_fix_reaches_chat_on_the_next_ask_and_nothing_is_rep
 
 #[test]
 fn a_rapp_skill_reaches_chat_and_one_tampered_after_adding_is_taken_off() {
-    if openrappter::jobs::python().is_none() { eprintln!("no Python: skipped"); return; }
+    if openrappter::jobs::python().is_none() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no Python\n"); return; }
     let home = temp("rapp-chat");
     let agents = openrappter::shelves::agents_dir(&home);
     std::fs::create_dir_all(&agents).unwrap();

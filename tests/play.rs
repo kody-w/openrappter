@@ -1,5 +1,4 @@
 //! Long jobs with a deck of their own (src/play.rs), through the real `/chat` door and Synapse, against the stand-in kernel.
-#![cfg(unix)]
 use openrappter::minds::Mind;
 use openrappter::one_mind::{self, Door, Setup};
 use openrappter::play::{self, Play};
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant};
 struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door> }
 impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
 fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> {
-    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: "python3".into(), max_wakes: seats, wait_ms: 30_000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: if cfg!(windows) { "python" } else { "python3" }.into(), max_wakes: seats, wait_ms: 30_000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
     play::tend(&d);
     d
 }

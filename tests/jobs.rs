@@ -136,7 +136,7 @@ fn hashes(dir: &Path) -> Vec<String> {
 
 #[test]
 fn tidy_writes_a_receipt_and_undo_puts_back_every_byte() {
-    if python().is_none() { eprintln!("no Python: skipped"); return; }
+    if python().is_none() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no Python\n"); return; }
     let home = temp("tidy"); let folder = home.join("Downloads"); std::fs::create_dir_all(folder.join("kept dir")).unwrap();
     for (n, b) in [("a.pdf", "1"), ("b.png", "22"), ("c.zip", "333"), ("d.unknown", "4"), ("kept dir/in.txt", "5"), (".hidden", "6"), ("e.crdownload", "7")] { std::fs::write(folder.join(n), b).unwrap(); }
     let before = hashes(&folder);

@@ -1,0 +1,14 @@
+name: windows-try
+# Only on the branch try-windows: the chat door and long jobs on Windows, without waiting for a Mac.
+on: { push: { branches: [try-windows] } }
+permissions: { contents: read }
+concurrency: { group: windows-try, cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: "target\n~/.cargo/registry", key: "win-${{ hashFiles('Cargo.lock') }}" }
+      - run: cargo test --locked --no-fail-fast --test play --test one_mind -- --test-threads 4

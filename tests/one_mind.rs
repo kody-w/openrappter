@@ -1,5 +1,4 @@
 //! OpenRappter's own `/chat` (src/one_mind.rs), driven over real HTTP against a stand-in kernel: no AI, no network.
-#![cfg(unix)]
 use openrappter::mind::MindClient;
 use openrappter::minds::{Mind, Minds};
 use openrappter::one_mind::{self, Door, Setup};
@@ -9,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The name of Python here.
+const PY: &str = if cfg!(windows) { "python" } else { "python3" };
 const OTHER: &str = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb";
 
 struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door>, port: u16 }
@@ -22,7 +23,7 @@ fn rig_with(name: &str, max_wakes: usize, wait_ms: u64, minds: Vec<Mind>) -> Rig
     std::fs::create_dir_all(&home).unwrap();
     openrappter::synapse::copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_kernel"), &from).unwrap();
     std::fs::write(from.join(".copilot_token"), r#"{"access_token":"tok-1","refresh_token":"never-share-me"}"#).unwrap();
-    let door = one_mind::open(&Setup { home: home.clone(), brainstem: from.clone(), python: "python3".into(), max_wakes, wait_ms, minds: Some(minds) }).unwrap();
+    let door = one_mind::open(&Setup { home: home.clone(), brainstem: from.clone(), python: PY.into(), max_wakes, wait_ms, minds: Some(minds) }).unwrap();
     let port = one_mind::serve(&door, 0).unwrap();
     Rig { home, from, door, port }
 }
@@ -75,8 +76,8 @@ fn the_sign_in_is_borrowed_and_never_the_part_that_renews_it() {
     let own = openrappter::brainstem::own_kernel(&r.home.join("mind"));
     let kept = std::fs::read_to_string(own.join(".copilot_token")).unwrap();
     assert!(kept.contains("tok-1") && !kept.contains("never-share-me"), "only the access token");
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(own.join(".copilot_token")).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(own.join(".copilot_token")).unwrap().permissions().mode() & 0o777, 0o600); }
     // The person's Brainstem renewed its sign-in: the next chat uses the new one. Nothing is ever written there.
     let before = openrappter::synapse::file_set(&r.from);
     assert_eq!(said(r.port, "hello"), "you said hello");
@@ -105,7 +106,7 @@ fn a_refused_sign_in_makes_way_for_the_other_one() {
     std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"dead-2"}"#).unwrap();
     std::fs::write(old.join(".copilot_token"), r#"{"access_token":"tok-3"}"#).unwrap();
     std::fs::File::options().write(true).open(old.join(".copilot_token")).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(900)).unwrap();
-    let fresh = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let fresh = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
     let port = one_mind::serve(&fresh, 0).unwrap();
     assert_eq!(MindClient::with_timeout(&format!("http://127.0.0.1:{port}"), Duration::from_secs(10)).health().unwrap().status, "ok");
     assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-3"));
@@ -177,7 +178,7 @@ fn a_plain_soul_of_an_earlier_day_is_brought_up_to_date_and_a_changed_one_is_lef
     let now = std::fs::read_to_string(&soul).unwrap();
     for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
         std::fs::write(&soul, was).unwrap();
-        one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
+        one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
         assert_eq!(std::fs::read_to_string(&soul).unwrap(), then);
     }
 }
@@ -188,7 +189,7 @@ fn its_own_home_can_learn_and_the_next_start_keeps_everything() {
     assert_eq!(said(r.port, "learn weather"), "learned");
     assert!(said(r.port, "agents").contains("weather"), "a new agent works in the next chat");
     said(r.port, "remember tea");
-    let again = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let again = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
     let port = one_mind::serve(&again, 0).unwrap();
     assert_eq!(said(port, "recall"), "tea");
     assert!(said(port, "agents").contains("weather"));
@@ -290,7 +291,7 @@ fn the_same_send_twice_is_answered_once() {
 
 /// A stand-in account: a small program that reads the ask and prints an answer.
 fn account(name: &str, python: &str) -> Mind {
-    Mind { name: name.into(), label: name.into(), argv: Some(vec!["python3".into(), "-c".into(), format!("import sys,json,time,os\np=sys.stdin.read()\n{python}")]), env: Default::default(), here: false, reach: None }
+    Mind { name: name.into(), label: name.into(), argv: Some(vec![PY.into(), "-c".into(), format!("import sys,json,time,os\np=sys.stdin.read()\n{python}")]), env: Default::default(), here: false, reach: None }
 }
 fn sign_in(r: &Rig, token: &str) { std::fs::write(r.from.join(".copilot_token"), json!({"access_token": token}).to_string()).unwrap(); }
 
@@ -370,7 +371,7 @@ fn what_the_persons_brainstem_can_do_comes_along_and_nothing_there_changes() {
     let agents = r.from.join("agents");
     std::fs::write(agents.join("tide_agent.py"), "metadata = {\"name\": \"Tide\", \"description\": \"when the ocean tide is high\"}\n").unwrap();
     let before = openrappter::synapse::file_set(&r.from);
-    let start = || one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let start = || one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
     let d = start();
     let port = one_mind::serve(&d, 0).unwrap();
     assert!(!said(port, "agents").contains("tide"), "it waits on its shelf");
@@ -437,11 +438,11 @@ fn the_ai_here_answers_when_no_account_can_and_here_means_everything() {
 
 #[test]
 fn the_gates_own_rules_hold() {
-    let o = std::process::Command::new("python3").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/gate_test.py")).output().unwrap();
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/gate_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let o = std::process::Command::new("python3").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reach_test.py")).output().unwrap();
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reach_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(one_mind::private("my wife has cancer", Path::new("python3")) && !one_mind::private("what is the capital of Peru", Path::new("python3")));
+    assert!(one_mind::private("my wife has cancer", Path::new(PY)) && !one_mind::private("what is the capital of Peru", Path::new(PY)));
     assert!(one_mind::private("anything", Path::new("/no/python")), "when it cannot be told, it stays");
 }
 
@@ -556,7 +557,7 @@ fn the_page_is_told_when_it_types_and_when_it_stops_to_look() {
     let a = openrappter::pace::tell(&mind, r.door.me(), "7", &say, || post(r.port, json!({"user_input": "use GardenNotes {}"})));
     assert!(a.1["response"].as_str().unwrap().contains("wet"));
     assert!(told.lock().unwrap().contains(&("7".into(), "looking".into(), "Garden Notes".into())), "{told:?}");
-    let slow = Mind { argv: Some(vec!["/bin/sh".into(), "-c".into(), "cat >/dev/null; sleep 0.5; echo '{\"content\": \"hi\"}'".into()]), ..Mind::own_sign_in() };
+    let slow = account("slow", "time.sleep(0.5); print('{\"content\": \"hi\"}')");
     let r2 = rig_with("pace2", 4, 2000, vec![slow]);
     told.lock().unwrap().clear();
     let a = openrappter::pace::tell(&r2.home.join("mind"), r2.door.me(), "8", &say, || post(r2.port, json!({"user_input": "think hello"})));
@@ -584,8 +585,8 @@ fn what_an_ability_did_goes_along_with_the_next_question() {
 fn what_is_said_while_it_works_goes_into_the_answer() {
     let seen = std::env::temp_dir().join(format!("one-mind-asked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
-    let script = format!("n=$(ls '{0}' | wc -l | tr -d ' '); cat > '{0}'/$n; sleep 1; echo '{{\"content\": \"answer '$n'\"}}'", seen.display());
-    let r = rig_with("cut", 4, 5000, vec![Mind { argv: Some(vec!["/bin/sh".into(), "-c".into(), script]), ..Mind::own_sign_in() }]);
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\ntime.sleep(1); print(json.dumps({{'content':'answer %d'%n}}))", seen.display().to_string());
+    let r = rig_with("cut", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
     let mind = r.home.join("mind");
     let me = r.door.me().to_string();
     let cut = |words: &str| { let t = Instant::now(); while !openrappter::budge::say(&mind, &me, words) { assert!(t.elapsed() < Duration::from_secs(20), "no turn to cut in on"); std::thread::sleep(Duration::from_millis(20)); } };

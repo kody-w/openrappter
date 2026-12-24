@@ -97,6 +97,7 @@ pub fn answer_after(heard: Option<&str>, words: &str, files: &[String], cwd: &Pa
 /// The texts in a list the page sent.
 pub fn list(v: &Value) -> Vec<String> { v.as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }
 fn note(home: &Path, words: &str, files: &[String], heard: Option<&str>) -> Option<String> {
+    crate::given::name_folders(home, &crate::herd::me(home), words);
     let given = crate::given::hand(home, &crate::herd::me(home), &[files.to_vec(), crate::given::named(words)].concat());
     let v: Vec<String> = [(!given.is_empty()).then(|| crate::given::note(&given)), heard.map(cut_off)].into_iter().flatten().collect();
     (!v.is_empty()).then(|| v.join("; and "))
@@ -144,6 +145,10 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             if !p.is_empty() { v["pages"] = p.into(); }
             // What it drew stands under its words (ui_page.rs).
             if let (words, Some(page)) = crate::ui_page::in_talk(home, &r.raw, &r.agent_logs) { v["sentence"] = json!(words); v["page"] = page; }
+            let read = crate::filing::read_for(home, &to.map_or_else(|| crate::herd::me(home), String::from), &r.agent_logs);
+            if !read.is_empty() { v["read"] = read.into(); }
+            // What it proposes to move, with the button that does it.
+            if let Some(f) = crate::filing::fresh(home, to) { v["filing"] = f; }
             v
         }
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
@@ -176,13 +181,15 @@ fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let draft = e.refs.iter().find(|r| Path::new(r).is_file()).and_then(|r| std::fs::read_to_string(r).ok());
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
     let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join("\n").chars().take(200).collect();
-    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
+    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "filing": e.refs.first().and_then(|r| crate::play::of_result(home, r)).and_then(|j| crate::filing::of_job(home, &j)), "read": e.refs.first().map_or(vec![], |r| crate::play::read_of(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
 }
 
 /// Finished work waiting for a yes, newest first (fix-voice's inbox, read from the Record).
 pub fn inbox(home: &Path) -> Vec<Value> {
     let mut w: Vec<Value> = crate::inbox::waiting(home).iter().map(|e| item_json(home, e)).collect();
     w.reverse();
+    // Files that somebody was asked about and gave no word on. For the first minutes the question stands in the talk.
+    w.extend(crate::filing::waiting(home, 600.0).into_iter().map(|f| json!({"id": f["key"], "only": true, "filing": f})));
     w
 }
 

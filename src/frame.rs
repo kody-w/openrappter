@@ -147,13 +147,13 @@ mod tests {
     #[test]
     fn person_copy_wins_and_back_to_factory_is_one_undoable_step() {
         let h = std::env::temp_dir().join(format!("frame-test-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
-        assert_eq!(page(&h, "history").unwrap().1, false);
+        assert!(!page(&h, "history").unwrap().1);
         std::fs::create_dir_all(h.join("ui")).unwrap(); std::fs::write(h.join("ui/history.html"), "<p>mine</p>").unwrap();
         assert_eq!(page(&h, "history").unwrap(), ("<p>mine</p>".to_string(), true));
         assert!(back_to_factory(&h, "history").unwrap());
-        assert_eq!(page(&h, "history").unwrap().1, false);
+        assert!(!page(&h, "history").unwrap().1);
         assert!(undo_factory(&h, "history").unwrap());
-        assert_eq!(page(&h, "history").unwrap().1, true);
+        assert!(page(&h, "history").unwrap().1);
         assert!(page(&h, "../x").is_none() && page(&h, "nope").is_none());
         let _ = std::fs::remove_dir_all(&h);
     }

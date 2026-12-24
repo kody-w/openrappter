@@ -1,4 +1,12 @@
-**OpenRappter 4.8.0.** It draws: ask for your costs as bars, a table or a timer, and it stands under the words, in the talk and with a finished job. Hand it a PDF, a Word or Excel file or a photo, and it reads it and looks at it. Ask Rex and Bronto at once, and it finds where work and home clash. And you see where an answer is from: the pages it read stand under it, one press away.
+**OpenRappter 4.12.0.** It fills in a PDF form for you, as a copy you look at first.
+
+**New in 4.11.0.** It reads web pages that used to be empty for it: those that a program draws, like many shops. It finds a paper in a big folder by what is in it, and it knows how a price moved over the weeks.
+
+**New in 4.10.0.** It files your papers: "put these bills into a folder for their year, and name them by who and when." You see the list first and say yes; one press puts it all back.
+
+**New in 4.9.0.** It watches a folder for you: "when a new bill lands in my Downloads folder, tell me who it is from and when it is due." It tells you about bills, and leaves you in peace about the rest.
+
+**New in 4.8.0.** It draws: ask for your costs as bars, a table or a timer, and it stands under the words, in the talk and with a finished job. Hand it a PDF, a Word or Excel file or a photo, and it reads it and looks at it. Ask Rex and Bronto at once, and it finds where work and home clash. And you see where an answer is from: the pages it read stand under it, one press away.
 
 **New in 4.7.0.** It can look things up on the web, from the first day and with nothing to add: it searches, reads the pages and says where it is from. So a new OpenRappter can do a real long job: "compare what gutters cost, from three pages". And you can stay in one talk: Rappter asks Rex, Bronto or Trike for you when something is theirs.
 

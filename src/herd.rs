@@ -287,6 +287,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
         "ask-raptr" => {
+            crate::given::name_folders(home, &guid(key).unwrap_or_else(|| me(home)), m["words"].as_str().unwrap_or(""));
             let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str(), m["heard"].as_str(), &[crate::chat::list(&m["files"]), crate::given::named(m["words"].as_str().unwrap_or(""))].concat());
             if let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key && r["kind"] == "here") { a["raptr"] = r; }
             a

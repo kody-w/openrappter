@@ -1,5 +1,26 @@
 # Changelog
 
+## 4.12.0
+
+- **It fills in a PDF form.** Drop one on the window and say "fill this in, I am Ada Fern and I rent". You get a filled copy under the answer to open; your form stays as it was and nothing is sent. It writes only what you told it or what stands in your files, and names what is still empty. Signatures, passwords and the numbers of cards, accounts and identity are left to you. On a Mac, for forms with fields.
+
+## 4.11.0
+
+- **It reads pages that a program draws**, as many shops have them. On a Mac with macOS 14 or newer it opens such a page in a view you never see, with no sign-in and nothing kept, and reads what a person would see. The page can't reach your computer or your home network from there. A page that turns it away is left alone.
+- **"Is my washer still under warranty? The paper is somewhere in my Documents folder."** It searches a folder you name or drop, however deep and however many files, by what is in them, and answers with the paper it found. Everything is read on your Mac; what it could not look into, it says. A folder you only named can be searched for a quarter of an hour, one you dropped any time.
+- **"What did heating cost me from 2024 to 2026?"** It adds up over many papers, up to 60 at once, and every one of them stands under the answer to open with one press.
+- **"How did that price move?"** A planned job remembers each time it was done, not only the last, and draws the line for you. One bad morning no longer wipes out what it knew.
+
+## 4.10.0
+
+- **It files your papers, after your yes.** "Put these bills into a folder for their year, and name them by who and when." It reads them and shows you a list: old name, new name, where to. Press "Move them" or say yes. "Put back" undoes all of it. Nothing is replaced or deleted, and no AI can press the button.
+- Together with a watched folder: when a new bill lands, the proposal waits for you with the finished job.
+- **"Where is my water bill?"** It looks through what you handed it and tells you. Under the answer stand the files it is from: press one and it opens in front of you. A program that calls itself a bill never starts from there; you see the folder it lies in.
+
+## 4.9.0
+
+- **It watches a folder for you.** "When a new bill lands in my Downloads folder, tell me who it is from and when it is due." It reads what comes in, tells you about bills, and leaves you in peace about the rest. Only a folder you dropped on the window or named. If it can't look into it, it says so.
+
 ## 4.8.0
 
 - **See where it is from.** Under an answer, and under a finished job, stand the pages it read. Press one to look for yourself. The list comes from what really ran, not from what the answer says.

@@ -181,6 +181,11 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
         }
+        // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
+        "file-yes" | "file-no" | "file-back" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::filing::handle(&root, &m)))))]
+        }
         "assistants" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| {
@@ -232,6 +237,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/") || crate::chat::was_shown(u)) { return vec![Effect::OpenUrl(u.into())]; }
             vec![]
         }
+        "open-read" => m["path"].as_str().and_then(|p| crate::filing::to_open(home, p)).map(|p| vec![Effect::OpenPath(p)]).unwrap_or_else(|| vec![reply(json!({"ok": false}))]),
         // A page that came with an answer: asked for by its fingerprint, shown in a frame with no way out (ui_page.rs).
         "page" => {
             let (root, sha) = (home.to_owned(), m["sha"].as_str().unwrap_or("").to_string());

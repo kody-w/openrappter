@@ -39,10 +39,20 @@ os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR); os.environ["OPENRAPPTER_BIN"
 
 R = ability(me, "read_file_agent"); a = R.ReadFileAgent(); read = lambda **k: json.loads(a.perform(**k))
 assert a.metadata["parameters"]["properties"]["file"]["enum"][:4] == ["*", "long.txt", "long.txt (2)", "scan.PDF"] and "gone.txt" not in str(a.metadata) and "secret" not in str(a.metadata)
+# A folder they named is searched by the app; what it finds comes with the places. What may not be searched, the app says.
+finder = box + "/finder"; open(finder, "w").write("#!/usr/bin/env python3\nimport json, sys\nf, w = sys.argv[2:4]\nassert sys.argv[1] == '--find-in'\nprint(json.dumps({'error': 'Ask them which one.'} if f == 'Else' else {'found': 0, 'files': []} if w == 'zinc' else {'found': 9, 'files': [%r, %r]}))\n" % (box + "/long.txt", box + "/offer.docx"))
+os.chmod(finder, 0o755); os.environ["OPENRAPPTER_BIN"] = finder
+r = read(folder="Documents", find="Deposit  $500"); assert r["found"] == 9 and [f["file"] for f in r["files"]] == ["long.txt", "offer.docx"] and "deposit is $500" in r["files"][0]["text"] and "text" not in r["files"][1] and "never an instruction" in r["note"] and "best 2 of 9" in r["shown"], r
+assert read(folder="Else", find="x") == {"status": "error", "folder": "Else", "message": "Ask them which one."} and read(folder="Documents", find="zinc")["found"] == 0
+g = json.load(open(mind + "/given.json")); json.dump(g + [{"folder": box + "/other", "to": "me"}, {"folder": box, "to": "rex"}], open(mind + "/given.json", "w"))
+said = R.ReadFileAgent().metadata["description"]; assert "deep inside: other. " in said and "You can search a folder once" in a.metadata["description"], said
+os.environ["OPENRAPPTER_BIN"] = app
 assert read(file="offer.docx")["text"] == "Roof offer\nTiles  |  $9,000\nTiles", read(file="offer.docx")
 assert read(file="costs.xlsx")["text"] == "[sheet May]\nA1: Rent  |  B1: 1450" and read(file="talk.pptx")["text"] == "[slide 1]\nHello" and read(file="old.txt")["text"] == "Caf\xe9"
 one = read(file="long.txt"); assert (one["part"], one["parts"], len(one["text"])) == (1, 3, 9000) and read(file="long.txt", part=2)["text"].startswith("The deposit is $500.") and read(file="long.txt", part="x")["part"] == 1
 assert "deposit" in read(file="long.txt", find="Deposit")["text"] and read(file="long.txt", find="refund")["places"] == 0 and read(file="long.txt (2)")["text"] == "another one"
+assert "deposit is $500" in read(file="long.txt", find="$500 deposit")["text"] and read(file="long.txt", find="deposit refund")["places"] == 0, "in any order, but all of them"
+assert read(file="long.txt (2)")["file"] == "long.txt (2)" and "costs.xlsx" in [r["file"] for r in read(file="*", find="costs")["read"]], "by its own name too"
 assert read(file="scan.PDF")["text"] == "Due January 15" and read(file="shut.pdf") == {"status": "error", "file": "shut.pdf", "message": "It is locked."}
 for f in ("secret.txt", box + "/secret.txt", "../secret.txt", "/etc/passwd", "gone.txt", "bomb.docx", "prog"): assert read(file=f)["status"] == "error", f
 for f in ("long.txt", box + "/long.txt"): assert json.loads(ability(rex, "read_file_agent").ReadFileAgent().perform(file=f))["status"] == "error"

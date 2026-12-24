@@ -211,6 +211,19 @@ def around(text, look_for):
     return "\n".join(out), len(hit)
 
 
+def drawn(url):
+    """The words of a page that a program draws, from OpenRappter's own unseen view (`openrappter --page-in`), or None."""
+    p = program()
+    if not p:
+        return None
+    try:
+        out = subprocess.run([p, "--page-in"], input=url.encode(), capture_output=True, timeout=45)
+        page = json.loads(out.stdout.decode("utf-8", "replace")) if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return page if isinstance(page, dict) and str(page.get("text") or "").strip() else None
+
+
 def as_text(headers, body):
     kind = (headers.get_content_type() or "").lower()
     if not (kind.startswith("text/") or "json" in kind or "xml" in kind):
@@ -272,6 +285,12 @@ class WebAgent(BasicAgent):
             r = Reader(url)
             r.feed(text)
             title, text, links = " ".join(r.title.split())[:200], r.words(), r.links
+            # Next to no words, but a program that would draw some. A page that turned us away is left alone.
+            page = drawn(url) if status == 200 and len(text) < 400 and b"<script" in body.lower() else None
+            if page and len(page["text"]) > len(text):
+                url, title = str(page.get("url") or url), str(page.get("title") or title)[:200]
+                text = "\n".join(x for x in (" ".join(l.split()) for l in page["text"].split("\n")) if x)
+                links = [(str(w), str(to)) for w, to in page.get("links") or [] if str(to).startswith("http")]
         try:
             n = max(1, int(part or 1))
         except (TypeError, ValueError):

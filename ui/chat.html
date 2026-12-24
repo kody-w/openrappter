@@ -124,6 +124,7 @@ body.talking #hello { display: none; }
 .meet .small { font-size: 13.5px; } .meet:not(:last-child):not(.born) { display: none; }
 .from { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin-top: 6px; color: var(--muted); font-size: 13px; }
 .from .page { all: unset; cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 3px 0; overflow-wrap: anywhere; }
+.moves { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow-y: auto; } .moves li { display: grid; gap: 1px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .moves .was { opacity: .65; font-size: .92em; }
 .drawn { align-self: stretch; margin-top: 10px; } .drawn iframe { display: block; width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: transparent; }
 .from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -457,8 +458,9 @@ body.dragging #drop { display: grid; }
     if (how) holder.appendChild(how);
     var drawn = drawnOf(a.page);
     if (drawn) holder.appendChild(drawn);
-    var from = pagesOf(a.pages);
-    if (from) holder.appendChild(from);
+    var filing = filingOf(a.filing);
+    if (filing) holder.appendChild(filing);
+    [readOf(a.read), pagesOf(a.pages)].forEach(function (from) { if (from) holder.appendChild(from); });
     if (a.next) {
       var n = a.next, row = el("div", { cls: "row" }, [n.ask ? el("span", { text: hidePaths(n.ask) }) : null,
         btn(n.inbox ? "Look" : n.yes || "Yes", function () { row.remove(); if (n.inbox) forYou(true); else ask(n.words || n.yes || "", [], { quiet: true, command: n.command }); }),
@@ -466,6 +468,38 @@ body.dragging #drop { display: grid; }
       holder.appendChild(row);
     }
     if (a.later) { var line = el("div", { cls: "quietline" }, [el("span", { text: "I'm on it. I'll show you when it's done." })]); laters.push({ job: a.later.job, node: line }); holder.appendChild(line); }
+  }
+  // Files it would move or rename: every one is shown, and nothing happens without a yes. The way back stands there after it.
+  function filingOf(f, over) {
+    if (!f || !f.moves || !f.moves.length) return null;
+    var n = f.moves.length, same = f.moves.every(function (m) { return m.stays; }), what = same ? "Rename" : "Move", count = n + (n === 1 ? " file" : " files");
+    var head = el("h3", { text: what + " " + count + "?" }), row = el("div", { cls: "row two" });
+    var hold = el("div", { cls: "box filing" }, [head, el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, f.moves.map(function (m) {
+      return el("li", {}, [el("span", { cls: "was", text: m.from }), el("span", { text: m.from === m.to ? "" : m.to }), m.stays ? null : el("small", { text: "to " + m.in })]);
+    })), row]);
+    function say(t, after, words) {
+      row.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      return send({ t: t, key: f.key }).then(function (r) {
+        if (r.ok !== true) { row.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); toast(r.offline ? OFFLINE : "That didn't go through."); return; }
+        hold.answer = null; after(r); if (over) over();
+      });
+    }
+    function done(words, more) { head.textContent = words; row.replaceChildren.apply(row, more || []); if (more) more[0].focus(); }
+    hold.answer = function (yes) {
+      return yes ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
+        : say("file-no", function () { done("Left as they are."); });
+    };
+    row.append(btn(what + (n === 1 ? " it" : " them"), function () { hold.answer(true); }, "primary"), btn("Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
+    return hold;
+  }
+  // "Yes" to the question that stands there, typed or said, is the same as its button.
+  function answersFiling(words) {
+    var last = thread.lastElementChild, box_ = last && last.querySelector(".filing");
+    if (!box_ || !box_.answer) return false;
+    var w = words.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+    var yes = /^(yes|yeah|yep|ok|okay|sure|yes please|please do|do it|yes do it|go ahead|yes go ahead|(yes )?(move|rename) (it|them))$/.test(w), no = /^(no|nope|no thanks|don't|leave (it|them)|no leave (it|them))$/.test(w);
+    if (!yes && !no) return false;
+    box_.answer(yes); return true;
   }
   // What it drew, under its words: in a frame that reaches nothing, neither the web nor this window.
   var frames = [];
@@ -489,12 +523,30 @@ body.dragging #drop { display: grid; }
   });
   // The pages it really read, to look for oneself. The app says which: not the answer.
   function site(url) { var m = /^https?:\/\/(?:www\.)?([^\/?#:]+)/i.exec(url); return m ? m[1] : ""; }
+  // Six of them, and the rest with one press.
+  function fewThenAll(line, some, make) {
+    some.slice(0, 6).forEach(function (x) { line.appendChild(make(x)); });
+    if (some.length < 7) return;
+    var more = btn("and " + (some.length - 6) + " more", function () { var next = null; some.slice(6).forEach(function (x) { var b = make(x); line.insertBefore(b, more); next = next || b; }); more.remove(); next.focus(); }, "quiet");
+    line.appendChild(more);
+  }
   function pagesOf(all) {
     var seen = {}, some = (Array.isArray(all) ? all : []).filter(function (p) { var s = p && typeof p.url === "string" && site(p.url); if (!s || seen[p.url]) return false; seen[p.url] = 1; return true; });
     if (!some.length) return null;
     var line = el("div", { cls: "from" }, [el("span", { text: some[0].read ? "Read:" : "Found:" })]);
-    some.slice(0, 6).forEach(function (p) { var b = btn(site(p.url), function () { openThing(p.url); }, "page", "Open " + (p.title || site(p.url))); b.title = p.title || site(p.url); line.appendChild(b); });
-    if (some.length > 6) line.appendChild(el("span", { text: "and " + (some.length - 6) + " more" }));
+    fewThenAll(line, some, function (p) { var b = btn(site(p.url), function () { openThing(p.url); }, "page", "Open " + (p.title || site(p.url))); b.title = p.title || site(p.url); return b; });
+    return line;
+  }
+  // The files it read for this, each to open with one press.
+  function readOf(all) {
+    var some = (Array.isArray(all) ? all : []).filter(function (f) { return f && f.name && f.path; });
+    var both = [["Made:", true], ["From:", false]].map(function (w) { return filesLine(w[0], some.filter(function (f) { return !!f.made === w[1]; })); }).filter(Boolean);
+    return both.length ? el("div", {}, both) : null;
+  }
+  function filesLine(word, some) {
+    if (!some.length) return null;
+    var line = el("div", { cls: "from" }, [el("span", { text: word })]);
+    fewThenAll(line, some, function (f) { var b = btn(f.name, function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }, "page", "Open " + f.name); b.title = "In " + f.in; return b; });
     return line;
   }
   function howIKnow(a) {
@@ -524,6 +576,7 @@ body.dragging #drop { display: grid; }
   function ask(words, files, opts) {
     opts = opts || {}; files = files || [];
     if (hurry) hurry();
+    if (!opts.quiet && !files.length && !hand && !opts.card && opts.command == null && answersFiling(words)) return;
     var run = running.filter(function (x) { return x.to === now && x.open; }).pop();
     if (run && !opts.quiet && !opts.alone && !files.length && !hand && !opts.card && opts.command == null) { cutIn(run, words, opts); return; }
     var m = null;
@@ -940,7 +993,7 @@ body.dragging #drop { display: grid; }
       });
       (r.planned || []).forEach(function (j) {
         var li = there[j.key] || planned(j); delete there[j.key];
-        li.querySelector(".is").textContent = (j.quiet ? "Nothing new on " + j.quiet + ". " : "") + "Next: " + j.next;
+        li.querySelector(".is").textContent = (j.quiet ? "Nothing new on " + j.quiet + ". " : "") + (j.shut ? "I can\u2019t look into it. Was it moved, or not allowed?" : j.next ? "Next: " + j.next : "Watching");
         $("plays").appendChild(li);
       });
       Object.keys(there).forEach(function (k) { var had = there[k].contains(document.activeElement); there[k].remove(); if (had) $("forYouClose").focus(); });
@@ -980,6 +1033,7 @@ body.dragging #drop { display: grid; }
   }
   function item(it) {
     var li = el("li", { cls: "box", "data-id": String(it.id) }), pen = null;
+    if (it.only) { li.className = ""; li.appendChild(filingOf(it.filing, function () { items = items.filter(function (x) { return x.id !== it.id; }); $("forYouBtn").hidden = !items.length; $("forYouBtn").textContent = items.length + " for you"; })); return li; }
     var p = it.preview ? el("p", { cls: "preview", text: hidePaths(it.preview) }) : null;
     var yes = btn("Good", function () { act(it, pen ? "edit" : "approve", li, pen && pen.value); }, "primary");
     var edit = btn("Change it", function () {
@@ -989,7 +1043,7 @@ body.dragging #drop { display: grid; }
     });
     var row_ = el("div", { cls: "row" }, [yes, edit, btn("Throw away", function () { act(it, "discard", li); }, "quiet")]);
     var further = it.job ? teller(it.job, it.title, "Take it further", "It is at it again.", function () { li.remove(); setItems(items.filter(function (x) { return x.id !== it.id; })); $("forYouClose").focus(); lookAtJobs(); }) : null;
-    [el("h3", { text: title(it.title) }), p, $("forYou").hidden ? null : drawnOf(it.page), pagesOf(it.pages), further, row_].forEach(function (n) { if (n) li.appendChild(n); });
+    [el("h3", { text: title(it.title) }), p, $("forYou").hidden ? null : drawnOf(it.page), filingOf(it.filing), readOf(it.read), pagesOf(it.pages), further, row_].forEach(function (n) { if (n) li.appendChild(n); });
     return li;
   }
   function act(it, kind, li, text) {

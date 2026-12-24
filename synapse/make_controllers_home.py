@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make a sleeping home whose agents/ are read-only links to the control Brainstem's controller files.
 
-Usage: make_controllers_home.py --manifest ~/Wildhaven/brainstem-control/manifest.json \
+Usage: make_controllers_home.py --manifest <the control Brainstem>/manifest.json \
          --agents <your Brainstem>/agents --home <root>/homes/controllers
 Only files named in the manifest are linked. Nothing in the control Brainstem is moved, changed or stopped.
 Run it again to pick up new controllers.

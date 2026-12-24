@@ -106,12 +106,16 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{hold_keys, picture_in, words_in, MacSenses, Recording};
+pub use mac::{form, hold_keys, page_in, picture_in, words_in, MacSenses, Recording};
 /// The words in a PDF or a picture need the Mac's own eyes.
 #[cfg(not(target_os = "macos"))]
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path) -> bool { false }
+#[cfg(not(target_os = "macos"))]
+pub fn page_in(_: &str, _: u16, _: f64) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn form(_: &std::path::Path, _: Option<(String, &std::path::Path)>) -> Option<String> { None }
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
@@ -131,6 +135,8 @@ mod mac {
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
         fn rappter_picture_in(path: *const c_char, to: *const c_char) -> i32;
+        fn rappter_page_in(url: *const c_char, gate: u16, longest: f64) -> *mut c_char;
+        fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
     }
     /// Takes over words the Swift side made.
     unsafe fn owned(text: *mut c_char) -> String {
@@ -147,6 +153,22 @@ mod mac {
         let code = unsafe { rappter_words_in(at.as_ptr(), &mut out) };
         let words = unsafe { owned(out) };
         match code { 0 => Ok(words), 2 => Err("It is locked with a password. Open it, save it without one, and give it to me again.".into()), _ => Err("That is not a PDF or a picture I can open.".into()) }
+    }
+
+    /// The fields of a PDF form as JSON; with values and a place, a filled copy there (forms.rs).
+    pub fn form(path: &std::path::Path, fill: Option<(String, &std::path::Path)>) -> Option<String> {
+        let c = |s: String| CString::new(s).ok();
+        let at = c(path.display().to_string())?;
+        let fill = match fill { Some((v, to)) => Some((c(v)?, c(to.display().to_string())?)), None => None };
+        let (v, to) = fill.as_ref().map_or((std::ptr::null(), std::ptr::null()), |(v, t)| (v.as_ptr(), t.as_ptr()));
+        Some(unsafe { owned(rappter_form(at.as_ptr(), v, to)) })
+    }
+
+    /// What a person would see on a page, as JSON (page_in.rs). Only on the main thread.
+    pub fn page_in(url: &str, gate: u16, longest: f64) -> Option<String> {
+        let url = CString::new(url).ok()?;
+        let words = unsafe { owned(rappter_page_in(url.as_ptr(), gate, longest)) };
+        (!words.is_empty()).then_some(words)
     }
 
     /// A small copy of a picture, with nothing in it but the picture, for an AI that can look at one.

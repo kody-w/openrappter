@@ -403,11 +403,11 @@ fn chat_msg(a: &mut App, raw: &str) {
             Effect::Js(js) => chat_js(a, &js),
             Effect::Page(sha) if !openrappter::no_ui::allow_or_say(&format!("opened the page {sha} in a window")) => {}
             Effect::Page(sha) => pop_page(a, sha, None),
-            // `open -g`: the file, receipt or page opens behind; this app never takes the keyboard or the pointer.
+            // A file or receipt opens only when the person presses it, to look at it: it comes to the front.
             Effect::OpenPath(p) if !openrappter::no_ui::allow_or_say(&format!("opened {}", p.display())) => {}
             Effect::OpenUrl(u) if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) => {}
             Effect::Copy(t) if !openrappter::no_ui::allow_or_say(&format!("copied {t:?} to the clipboard")) => {}
-            Effect::OpenPath(p) => { let _ = std::process::Command::new("/usr/bin/open").arg("-g").arg(&p).spawn(); }
+            Effect::OpenPath(p) => { let _ = std::process::Command::new("/usr/bin/open").arg(&p).spawn(); }
             Effect::OpenUrl(u) => {
                 // The control panel was asked for to be looked at, so it comes to the front; a sign-in page stays behind.
                 let mut open = std::process::Command::new("/usr/bin/open");

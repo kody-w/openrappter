@@ -256,6 +256,33 @@ pub fn pages(logs: &str) -> Vec<Value> {
     all
 }
 
+/// The files that were really read for an answer, by the names ReadFile gave them. Of a search only those that held the words;
+/// of one through a folder only when none of them was then read by its name, for then that one was meant.
+pub fn files_read(logs: &str) -> Vec<String> {
+    let (mut out, mut found): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let add = |to: &mut Vec<String>, r: &Value| if let Some(f) = r["file"].as_str().filter(|_| r["text"].is_string()) { if !to.iter().any(|o| o == f) { to.push(f.into()); } };
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "ReadFile") {
+        let Ok(v) = serde_json::from_str::<Value>(result) else { continue };
+        if v["status"] != "success" || v["places"] == 0 { continue; }
+        for r in std::iter::once(&v).chain(v["read"].as_array().into_iter().flatten()) { add(&mut out, r); }
+        for r in v["files"].as_array().into_iter().flatten() { add(&mut found, r); }
+    }
+    if !found.iter().any(|f| out.contains(f)) { out.extend(found); }
+    out.truncate(100);
+    out
+}
+
+/// The files that were made for an answer: the filled copies of forms (forms.rs). Of one form only the last.
+pub fn files_made(logs: &str) -> Vec<String> {
+    let mut out: Vec<(String, String)> = vec![];
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm") {
+        let Some(f) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success").and_then(|v| v["made"].as_str().map(String::from)) else { continue };
+        let of = f.split(" filled").next().unwrap_or("").to_string();
+        out.retain(|(o, _)| *o != of); out.push((of, f));
+    }
+    out.into_iter().map(|(_, f)| f).collect()
+}
+
 /// An earlier result, no longer than `most`. A cut says that it is one: without that a mind takes back what it rightly read.
 fn as_seen(result: &str, most: usize) -> String {
     let all = result.chars().count();
@@ -284,6 +311,20 @@ mod history_tests {
         let mut m = BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), content.to_string())]);
         if let Some(l) = logs { m.insert("agent_logs".into(), l.into()); }
         m
+    }
+    #[test]
+    fn the_files_behind_an_answer_are_those_that_were_read() {
+        let logs = r#"[ReadFile] {"status": "success", "files": 3, "read": [{"file": "water.pdf", "text": "Due"}, {"file": "shut.pdf", "message": "It is locked."}]}
+[ReadFile] {"status": "error", "file": "x.pdf", "message": "no"}
+[ReadFile] {"status": "success", "file": "water.pdf", "text": "Due January 3"}
+[ReadFile] {"status": "success", "file": "none.txt", "places": 0, "text": "These words do not stand in it."}
+[Web] {"status": "success", "file": "web.txt", "text": "x"}"#;
+        assert_eq!(files_read(logs), ["water.pdf"]);
+        let search = "[ReadFile] {\"status\":\"success\",\"folder\":\"Papers\",\"found\":3,\"files\":[{\"file\":\"a.pdf\",\"text\":\"x\"},{\"file\":\"b.pdf\",\"text\":\"y\"},{\"file\":\"c.pdf\"}]}";
+        assert_eq!(files_read(search), ["a.pdf", "b.pdf"]);
+        let form = |m: &str| format!("[FillForm] {{\"status\":\"success\",\"made\":\"{m}\"}}\n");
+        assert_eq!(files_made(&format!("{}{}{}[FillForm] {{\"status\":\"success\",\"fields\":[]}}", form("lease filled.pdf"), form("tax filled.pdf"), form("lease filled 2.pdf"))), ["tax filled.pdf", "lease filled 2.pdf"]);
+        assert_eq!(files_read(&format!("{search}\n[ReadFile] {{\"status\":\"success\",\"file\":\"b.pdf\",\"text\":\"y and all\"}}")), ["b.pdf"], "the one it then read whole");
     }
     #[test]
     fn an_answer_that_ran_agents_goes_back_as_tool_calls() {
@@ -395,7 +436,7 @@ impl MindRunner {
         if let Some(s) = env.get("OPENRAPPTER_MIND").filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace)) { candidates.push(s.clone()); }
         let global = own_mind_url();
         if global != NO_MIND && !candidates.contains(&global) { candidates.push(global); }
-        Self { candidates, log: Arc::new(|_| {}), make_client: Arc::new(|url, limit| MindClient::with_timeout(url, limit)),
+        Self { candidates, log: Arc::new(|_| {}), make_client: Arc::new(MindClient::with_timeout),
             heal: Arc::new(crate::one_mind::wake) }
     }
 
@@ -531,6 +572,10 @@ pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents
 pub const WEB: (&str, &str) = ("web_agent.py", include_str!("../agents/web_agent.py"));
 /// Read a file the person handed over: a PDF, a photo, a Word or Excel file (given.rs).
 pub const READ_FILE: (&str, &str) = ("read_file_agent.py", include_str!("../agents/read_file_agent.py"));
+/// Propose where files go; the person says yes in the window (filing.rs).
+pub const FILE_AWAY: (&str, &str) = ("file_away_agent.py", include_str!("../agents/file_away_agent.py"));
+/// Fill in a PDF form the person handed over, as a copy (forms.rs).
+pub const FILL_FORM: (&str, &str) = ("fill_form_agent.py", include_str!("../agents/fill_form_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
 pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));
 /// The person's own raptr asks another one of the herd (herd.rs); no other raptr has it, so none can ask in circles.

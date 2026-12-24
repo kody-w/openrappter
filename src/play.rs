@@ -37,6 +37,8 @@ pub struct Play {
     #[serde(default)] pub ran: bool,
     /// The pages on the web it read (mind.rs, `pages`).
     #[serde(default)] pub pages: Vec<Value>,
+    /// The files it read (filing.rs, `read_for`).
+    #[serde(default)] pub read: Vec<Value>,
     /// The page it drew last (ui_page.rs).
     #[serde(default)] pub drew: Option<Value>,
     /// What the person said to it while it was under way.
@@ -126,6 +128,16 @@ fn raptr_here(home: &Path) -> String {
     let homes = mind(home).join("homes").canonicalize().ok();
     std::env::current_dir().ok().and_then(|d| d.canonicalize().ok()).filter(|d| d.parent().is_some() && d.parent() == homes.as_deref())
         .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).filter(|g| *g != crate::herd::me(home)).unwrap_or_default()
+}
+/// The raptr whose home this runs in, and the long job, when it is the home of one.
+pub fn who_here(home: &Path) -> (String, String) {
+    let g = raptr_here(home);
+    let card: Value = std::fs::read(mind(home).join("homes").join(&g).join("raptr.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let me = || crate::herd::me(home);
+    match card["play"].as_str().filter(|_| !g.is_empty()) {
+        Some(job) => (card["by"].as_str().filter(|b| !b.is_empty()).map_or_else(me, String::from), job.into()),
+        None => (if g.is_empty() { me() } else { g }, String::new()),
+    }
 }
 /// A job works beside its raptr, not in its home: the raptr can be talked to meanwhile. It takes along who that raptr is,
 /// what it remembers and its own cards.
@@ -283,6 +295,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
                 Some(r) => {
                     for (f, w) in new { p.told.push(w); let _ = std::fs::remove_file(f); }
                     idle = v["agent_logs"].as_str().is_none_or(|l| l.trim().is_empty()); p.ran |= !idle;
+                    for g in crate::filing::read_for(&home, &if p.by.is_empty() { crate::herd::me(&home) } else { p.by.clone() }, v["agent_logs"].as_str().unwrap_or("")) { if p.read.len() < 24 && !p.read.iter().any(|h| h["path"] == g["path"]) { p.read.push(g); } }
                     for g in crate::mind::pages(v["agent_logs"].as_str().unwrap_or("")) { if g["read"] == true && p.pages.len() < 24 && !p.pages.iter().any(|h| h["url"] == g["url"]) { p.pages.push(g); } }
                     if let Some(g) = crate::ui_page::in_talk(&home, r, v["agent_logs"].as_str().unwrap_or("")).1 { p.drew = Some(json!({"sha": g["sha"], "title": title(&p.words)})); }
                     crate::ui_page::without_page(r) }
@@ -315,7 +328,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
             Word::Done => { let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") };
                 // Only a job on a clock may keep to itself what it did.
                 let calm = r.strip_prefix(crate::clock::NOTHING).filter(|_| p.words.contains(crate::clock::AGAIN)).map(|r| r.trim_start_matches([':', '.', ',', ' ', '\n']).to_string());
-                p.quiet = calm.is_some();
+                p.quiet = calm.is_some() && crate::filing::of_job(&home, id).is_none();   // what waits for a yes is news
                 return end(&home, p, "done", &calm.map_or(r, |c| if c.is_empty() { "Nothing new.".into() } else { c })) }
             Word::Continue => { wrong = 0; if idle { more = NOT_SO.into(); } }
             Word::Wait => { wrong = 0; let n: f64 = last.split_whitespace().next().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(60.0); rest(n.clamp(5.0, 3600.0), None, true) }
@@ -374,6 +387,8 @@ fn end(home: &Path, mut p: Play, state: &str, line: &str) {
 
 /// The page the job behind this result drew.
 pub fn drew(home: &Path, file: &str) -> Option<Value> { of_result(home, file).and_then(|id| get(home, &id)).and_then(|p| p.drew) }
+/// The files the job behind this result read, those that are still there.
+pub fn read_of(home: &Path, file: &str) -> Vec<Value> { of_result(home, file).and_then(|id| get(home, &id)).map_or(vec![], |p| p.read.into_iter().filter(|r| r["path"].as_str().is_some_and(|p| Path::new(p).is_file())).collect()) }
 /// The pages the job behind this result read.
 pub fn pages_of(home: &Path, file: &str) -> Vec<Value> { of_result(home, file).and_then(|id| get(home, &id)).map_or(vec![], |p| p.pages) }
 
@@ -418,7 +433,7 @@ fn card(file: &str) -> String {
     file.trim_end_matches("_agent.py").split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|a| a.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
 }
 
-/// `openrappter --play start [--deck <name>] [--at 08:00 [--days <days>] [--date <date>]] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play tell <id> <words>`, `--play decks`: for the
+/// `openrappter --play start [--deck <name>] [--at 08:00 [--days <days>] [--date <date>] | --folder <name>] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play tell <id> <words>`, `--play decks`: for the
 /// LongJob ability (agents/long_job_agent.py), which only passes the person's words on.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--play")?;
@@ -428,10 +443,14 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     match what {
         "start" => {
             let mut told: BTreeMap<&str, &str> = BTreeMap::new();
-            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
+            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date", "--folder"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
             let deck = told.get("--deck").copied();
             if rest.is_empty() { return say(json!({"error": "Say what the job is."}), false); }
             let by = raptr_here(home);
+            if let Some(folder) = told.get("--folder") {
+                let made: Vec<Result<crate::clock::Clock, String>> = rest.iter().map(|w| crate::clock::watch(home, w, deck, &by, folder)).collect();
+                return say(json!({"planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when()})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), made.iter().all(Result::is_ok));
+            }
             if let Some(time) = told.get("--at") {
                 let when = crate::clock::When { time, days: told.get("--days").copied().unwrap_or(""), date: told.get("--date").copied().unwrap_or("") };
                 let now = crate::clock::now();

@@ -39,6 +39,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'first-herd') r = {ok: true, herd: f.first, fresh: f.fresh, ready: true};
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
+  else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
   else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
@@ -192,6 +193,40 @@ def a_job_on_a_clock_is_seen_done_now_and_stopped(ctx):
     assert "Every Monday at 08:00, Rex does it" in t and "Nothing new on Monday 21 December. Next: Monday 28 December" in t, t; shot(pg, "3i-planned"); plain(pg)
     pg.click("text=Do it now"); pg.wait_for_selector("#plays li >> nth=1"); assert sent(pg, "job-now")[0]["key"] == "clock-1"; tell(pg, {"type": "jobs", "n": 1, "planned": 1}); assert pg.inner_text("#jobsBtn") == "1 job"
     pg.click("[data-key=clock-1] >> text=Stop"); pg.click("text=Yes, stop it"); until(pg, "!document.querySelector('[data-key=clock-1]')"); assert sent(pg, "stop-job")[0]["key"] == "clock-1"
+
+@journey
+def a_watched_folder_says_that_it_watches_or_that_it_cannot(ctx):
+    pg = page(ctx, planned=[{"key": "clock-%d" % n, "job": "Tell me about each new bill", "when": "When something new lands in " + f, "next": "", "shut": shut} for n, f, shut in ((1, "Bills", False), (2, "Letters", True))])
+    tell(pg, {"type": "jobs", "n": 0, "planned": 2}); pg.click("#jobsBtn"); pg.wait_for_selector("#plays li >> nth=1")
+    one, two = pg.inner_text("[data-key=clock-1]"), pg.inner_text("[data-key=clock-2]")
+    assert "When something new lands in Bills" in one and "Watching" in one and "look into it" not in one, one
+    assert "I can\u2019t look into it" in two and "Watching" not in two, two; shot(pg, "3j-watched"); plain(pg)
+
+FILING = {"key": "filing-7", "by": None, "moves": [{"from": "scan0042.pdf", "to": "River Water 2027-01-03.pdf", "in": "Bills \u203a 2027", "stays": False}, {"from": "IMG_1.png", "to": "Heating 2027-01-02.png", "in": "Bills \u203a 2027", "stays": False}]}
+@journey
+def files_move_only_after_a_yes_and_come_back(ctx):
+    for how in ("press", "say", "no"):
+        pg = page(ctx, plan={"ok": True, "sentence": "I would put both into 2027.", "filing": FILING}); ask(pg, "file my bills"); pg.wait_for_selector(".filing"); t = pg.inner_text(".filing")
+        assert "Move 2 files?" in t and "scan0042.pdf" in t and "River Water 2027-01-03.pdf" in t and "to Bills \u203a 2027" in t, t
+        assert not sent(pg, "file-yes"), "nothing moves by itself"
+        if how == "press": shot(pg, "2d-filing"); plain(pg); pg.click("text=Move them")
+        else: pg.fill("#box", "Yes, move them!" if how == "say" else "no thanks"); pg.press("#box", "Enter")
+        if how == "no":
+            until(pg, "document.querySelector('.filing h3').textContent === 'Left as they are.'"); assert sent(pg, "file-no")[0]["key"] == "filing-7" and not sent(pg, "file-yes") and len(sent(pg, "desk")) == 1; continue
+        pg.wait_for_selector("text=Put back"); assert "Moved 2 files." in pg.inner_text(".filing") and sent(pg, "file-yes")[0]["key"] == "filing-7" and len(sent(pg, "desk")) == 1
+        pg.click("text=Put back"); until(pg, "document.querySelector('.filing h3').textContent === 'Put back 2 files.'"); assert len(sent(pg, "file-back")) == 1 and not pg.errors, pg.errors
+    ask(pg, "yes"); assert len(sent(pg, "desk")) == 2, "a yes with no open question is words like any other"
+
+@journey
+def the_files_behind_an_answer_open_with_one_press(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "In Bills, under 2027. It is due January 3.", "read": [{"name": "River Water 2027-01-03.pdf", "in": "Bills \u203a 2027", "path": "/Users/me/Bills/2027/River Water 2027-01-03.pdf"}]}); ask(pg, "where is my water bill")
+    pg.wait_for_selector(".from"); assert pg.inner_text(".from").split() == "From: River Water 2027-01-03.pdf".split(); shot(pg, "2e-read"); plain(pg)
+    pg.click("text=River Water 2027-01-03.pdf"); assert sent(pg, "open-read")[0]["path"].endswith("/2027/River Water 2027-01-03.pdf") and not sent(pg, "open") and not pg.errors, pg.errors
+    pg = page(ctx, plan={"ok": True, "sentence": "$2,929.20 in 2025.", "read": [{"name": f"doc{n}.pdf", "in": "Papers", "path": f"/Users/me/Papers/doc{n}.pdf"} for n in range(12)]}); ask(pg, "what did heating cost?")
+    pg.wait_for_selector(".from"); assert pg.locator(".from button").count() == 7; shot(pg, "2f-read-many"); pg.click("text=and 6 more"); assert pg.locator(".from button").count() == 12 and "more" not in pg.inner_text(".from")
+    pg.click("text=doc11.pdf"); assert sent(pg, "open-read")[0]["path"].endswith("doc11.pdf") and not pg.errors, pg.errors; plain(pg)
+    pg = page(ctx, plan={"ok": True, "sentence": "Filled in. Sign it yourself.", "read": [{"name": "lease filled.pdf", "in": "given", "path": "/Users/me/given/lease filled.pdf", "made": True}, {"name": "lease.pdf", "in": "Papers", "path": "/Users/me/Papers/lease.pdf", "made": False}]}); ask(pg, "fill in my lease form")
+    pg.wait_for_selector(".from"); assert [t.split(":")[0] for t in pg.locator(".from").all_inner_texts()] == ["Made", "From"]; shot(pg, "2g-made"); pg.click("text=lease filled.pdf"); assert sent(pg, "open-read")[0]["path"].endswith("lease filled.pdf") and not pg.errors, pg.errors
 
 @journey
 def words_that_come_a_moment_too_late_are_a_question_of_their_own(ctx):

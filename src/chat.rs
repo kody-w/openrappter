@@ -72,20 +72,28 @@ pub fn desk(words: &str, files: &[String], cwd: &Path) -> Value {
 /// The conversation of the window's own box, kept as a brainstem.json (transcript.rs).
 pub const WINDOW: &str = "openrappter-app";
 
-/// What the front desk says to words it has no helper for (packs/front_desk.py).
-fn not_for_a_helper(v: &Value) -> bool {
-    v["ok"] != true && v["receipt"].is_null() && v["sentence"].as_str().unwrap_or("").starts_with("What should I work on?")
+/// Whether the words name a file or folder that is there: only then is it work for a helper.
+fn names_a_file(words: &str, cwd: &Path) -> bool {
+    let home = crate::needs::home();
+    words.split_whitespace().map(|w| w.trim_matches(|c: char| "\"'`,;:!?()".contains(c)).trim_end_matches('.')).filter(|w| w.len() > 2 && w.contains(['.', '/']))
+        .any(|w| match w.strip_prefix("~/") { Some(r) => home.join(r).exists(), None => cwd.join(w).exists() })
 }
 
-/// One message from the window's box: a helper does it when one fits, and the mind answers everything else.
+/// One message from the window's box. The mind answers it, as through any other door; only work on a file or folder that
+/// is named goes to a helper first, and what the helper has only a question or small talk for goes to the mind too.
 pub fn answer(words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value {
     // Private words go to the mind, which keeps them here; a helper might ask an AI outside.
     if crate::one_mind::private(words, &crate::pack::python_for(&front_desk().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or(".".into()))) {
-        return if files.is_empty() { ask_mind(words, mind, home) } else { ask_mind_as(words, mind, home, None, Some(&format!("it is about these files: {}", files.join(", ")))) };
+        return if files.is_empty() { ask_mind(words, mind, home) } else { ask_mind_as(words, mind, home, None, Some(&about(files))) };
     }
-    let done = desk(words, files, cwd);
-    if files.is_empty() && not_for_a_helper(&done) { ask_mind(words, mind, home) } else { done }
+    if !files.is_empty() || words.trim_start().starts_with("later ") || names_a_file(words, cwd) {
+        let done = desk(words, files, cwd);
+        if !done["receipt"].is_null() || done["later"].is_object() || done["card"].is_object() { return done; }
+    }
+    if files.is_empty() { ask_mind(words, mind, home) } else { ask_mind_as(words, mind, home, None, Some(&about(files))) }
 }
+
+fn about(files: &[String]) -> String { format!("it is about these files: {}", files.join(", ")) }
 
 /// What was said in the window before, also before a restart.
 pub fn past(home: &Path) -> Value {
@@ -238,13 +246,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
-    fn a_mind_that_fails_is_said_plainly_and_a_helper_is_never_replaced() {
+    fn a_mind_that_fails_is_said_plainly() {
         let (url, asked) = mind("502 Bad Gateway", r#"{"error":"Copilot token expired"}"#);
         assert!(answer("asdfadsf", &[], Path::new("/"), &url, Path::new("/nowhere"))["sentence"].as_str().unwrap().contains("no AI is signed in"));
         asked.join().unwrap();
         assert!(answer("asdfadsf", &[], Path::new("/"), "http://127.0.0.1:0", Path::new("/nowhere"))["sentence"].as_str().unwrap().contains("couldn't think"));
-        assert!(!not_for_a_helper(&json!({"ok": false, "sentence": "Which file?"})));
-        assert!(!not_for_a_helper(&json!({"ok": true, "sentence": "What should I work on?"})));
+    }
+    #[test]
+    fn a_helper_only_gets_work_on_a_file_that_is_there_and_never_answers_with_a_question() {
+        let d = std::env::temp_dir().join(format!("orp-chat-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("todo.md"), "- [ ] call the bank").unwrap();
+        assert!(names_a_file("plan my week from todo.md", &d) && names_a_file("What does \"./todo.md\" say?", &d));
+        for w in ["plan my week from other.md", "How many days until 21 June 2027?", "is it 3.5 or 4/5", "Learn to count the days until a date"] { assert!(!names_a_file(w, &d), "{w}"); }
+        // The words that a helper once met with "Which file has your numbers?".
+        for w in ["Learn to count the days until a date", "How many days from 24 December 2026 until 21 June 2027?", "who are you", "what is in ./"] {
+            let (url, asked) = mind("200 OK", r#"{"response":"the mind","session_id":"openrappter-app"}"#);
+            assert_eq!(answer(w, &[], &d, &url, Path::new("/nowhere"))["sentence"], "the mind", "{w}");
+            asked.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn no_receipt_is_a_plain_failure() {

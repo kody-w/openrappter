@@ -15,11 +15,11 @@ jobs:
         env: { BOUNDARY_DENY: "${{ secrets.BOUNDARY_DENY }}" }
         run: python3 scripts/boundary_check.py "origin/${{ github.base_ref || 'main' }}"
   test:
-    strategy: { matrix: { os: [macos-latest, windows-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test
+      - run: cargo test --no-fail-fast
       - name: first-run walkthrough (empty home, no Brainstem)
         run: cargo test --release --test first_run
       - run: cargo test --all-features # PRIVATE

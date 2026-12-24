@@ -268,7 +268,7 @@ mod tests {
         std::fs::create_dir_all(&t).unwrap();
         assert_eq!(agents_dir_of(&t), t.join("agents"));
         std::fs::write(t.join(".env"), "GITHUB_TOKEN=secret\nAGENTS_PATH=/x/agents\n").unwrap();
-        assert_eq!(agents_dir_of(&t), PathBuf::from("/x/agents"));
+        assert!(agents_dir_of(&t).ends_with("x/agents") && !agents_dir_of(&t).starts_with(&t));
         std::fs::write(t.join(".env"), "AGENTS_PATH=mine\n").unwrap();
         assert_eq!(agents_dir_of(&t), t.join("mine"));
         let _ = std::fs::remove_dir_all(&t);

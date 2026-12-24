@@ -255,6 +255,7 @@ async function brokenOff(now, wait = 0) {
   } else process.kill(-child.pid, 'SIGKILL');
   await whole();
   // The next try goes in, whatever was left lying about.
+  if (windows && process.env.CI) console.log('LEFT', JSON.stringify(processes().filter(([, line]) => /node|cmd|npm|git|tsc|esbuild|conhost/i.test(line)), null, 1)); // TEMPORARY
   const again = spawnSync(update[0], update[1], { ...update[2], encoding: 'utf8', timeout: 600_000 });
   await up();
   const { build } = JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'));

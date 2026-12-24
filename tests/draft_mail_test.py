@@ -15,15 +15,15 @@ json.dump([{"to": "me-1", "path": top + "/lease.pdf"}, {"to": "rex-1", "path": t
 make = lambda **k: json.loads(D.DraftMailAgent().perform(**k))
 def mail(name): return email.message_from_bytes(open(os.path.join(lies, name), "rb").read(), policy=email.policy.default)
 
-r = make(to=["Sam Ortiz <sam@example.com>"], cc="a@b.co; c@d.co", subject="Re: Friday,\n é?", text="Hi Sam,\n\nFriday is fine.\n\nAda", files=["letter.docx", "lease.pdf"])
+r = make(to=["Sam Ortiz <sam@example.com>"], cc="ann@example.com; cy@example.com", subject="Re: Friday,\n é?", text="Hi Sam,\n\nFriday is fine.\n\nAda", files=["letter.docx", "lease.pdf"])
 assert r["made"] == "Mail Re Friday é.eml", r
-m = mail(r["made"]); assert m["X-Unsent"] == "1" and m["To"] == "sam@example.com" and m["Cc"] == "a@b.co, c@d.co" and m["Subject"] == "Re: Friday, é?"
+m = mail(r["made"]); assert m["X-Unsent"] == "1" and m["To"] == "sam@example.com" and m["Cc"] == "ann@example.com, cy@example.com" and m["Subject"] == "Re: Friday, é?"
 assert m.get_body().get_content().replace("\r", "").strip() == "Hi Sam,\n\nFriday is fine.\n\nAda" and [a.get_filename() for a in m.iter_attachments()] == ["Letter.docx", "lease.pdf"]
 v = json.loads(base64.b64decode("".join(m["X-OpenRappter-Mail"].split()))); assert v["to"] == ["sam@example.com"] and v["files"] == [lies + "/Letter.docx", top + "/lease.pdf"]
 r = make(subject="Hello", text="x"); assert "no address" in r and mail(r["made"])["To"] is None and make(subject="Hello", text="x")["made"] == "Mail Hello 2.eml"
 # No header can be slipped in, no address made of two, and no file of anybody else.
-r = make(to=["a@b.co"], subject="S\r\nBcc: x@y.co", text="x"); assert mail(r["made"])["Bcc"] is None
-for bad in (dict(to=["Sam"]), dict(to=["a@b.co\r\nBcc: x@y.co"]), dict(files=["rexs.pdf"]), dict(files=["/etc/hosts"]), dict(files=["Mail Hello.eml"])):
+r = make(to=["ann@example.com"], subject="S\r\nBcc: max@example.com", text="x"); assert mail(r["made"])["Bcc"] is None
+for bad in (dict(to=["Sam"]), dict(to=["ann@example.com\r\nBcc: max@example.com"]), dict(files=["rexs.pdf"]), dict(files=["/etc/hosts"]), dict(files=["Mail Hello.eml"])):
     assert make(**{"subject": "S", "text": "x", **bad})["status"] == "error", bad
 assert make(subject="S", text=" ")["status"] == "error"
 print("a mail is written and never sent, all right")

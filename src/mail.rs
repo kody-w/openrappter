@@ -41,15 +41,15 @@ mod tests {
     fn a_link_holds_the_whole_mail() {
         let d = Draft { to: vec!["sam.o@example.com".into()], subject: "Re: heat & rent?".into(), text: "Hi Sam,\n\nFriday: 9 am é".into(), ..Default::default() };
         assert_eq!(d.link(), "mailto:sam.o@example.com?subject=Re%3A%20heat%20%26%20rent%3F&body=Hi%20Sam%2C%0D%0A%0D%0AFriday%3A%209%20am%20%C3%A9");
-        let d = Draft { to: vec!["a@b.co?bcc=x@y.co".into()], cc: vec!["c@d.co".into(), "e@f.co".into()], ..Default::default() };
-        assert_eq!(d.link(), "mailto:a@b.co%3Fbcc%3Dx@y.co?subject=&body=&cc=c@d.co,e@f.co");
+        let d = Draft { to: vec!["ann@example.com?bcc=max@example.com".into()], cc: vec!["cy@example.com".into(), "eve@example.com".into()], ..Default::default() };
+        assert_eq!(d.link(), "mailto:ann@example.com%3Fbcc%3Dmax@example.com?subject=&body=&cc=cy@example.com,eve@example.com");
     }
     #[test]
     fn only_a_mail_made_here_opens_and_only_with_files_that_were_handed_over() {
         let h = std::env::temp_dir().join(format!("or-mail-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
         let made = h.join("given/filled"); std::fs::create_dir_all(&made).unwrap();
         for f in [made.join("Letter.docx"), h.join("key")] { std::fs::write(f, "x").unwrap(); }
-        let v = serde_json::json!({"to": ["a@b.co"], "cc": [], "subject": "S \u{e9}", "text": "T\nU", "files": [made.join("Letter.docx"), h.join("key"), made.join("gone")]});
+        let v = serde_json::json!({"to": ["ann@example.com"], "cc": [], "subject": "S \u{e9}", "text": "T\nU", "files": [made.join("Letter.docx"), h.join("key"), made.join("gone")]});
         let whole = crate::ui_page::b64_encode(v.to_string().as_bytes());
         let lines: Vec<&str> = (0..whole.len()).step_by(70).map(|i| &whole[i..whole.len().min(i + 70)]).collect();
         let b = format!("X-OpenRappter-Mail: {}\r\nX-Unsent: 1\r\n\r\nHi", lines.join("\r\n "));

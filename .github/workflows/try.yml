@@ -1,0 +1,22 @@
+name: try
+on: { push: { branches: [try-mac] } }
+jobs:
+  look:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir t && cp try_main.swift t/main.swift && python3 try_form.py t/form.pdf
+          xcrun swiftc -swift-version 5 -O -o t/try native/Form.swift native/Flat.swift t/main.swift
+          t/try t/form.pdf
+          t/try t/form.pdf '{"1":"Ada"}' t/copy.pdf
+          python3 - <<'PY'
+          import re
+          b=open('t/copy.pdf','rb').read(); print(len(b), b[-300:])
+          print(re.sub(rb'stream\r?\n.*?endstream', b'STREAM', b, flags=re.S)[:9000].decode('latin1'))
+          PY
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --lib

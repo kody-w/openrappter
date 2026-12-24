@@ -238,7 +238,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); h.canonicalize().unwrap() }
+    fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); let h = h.canonicalize().unwrap(); PathBuf::from(h.to_string_lossy().trim_start_matches(r"\\?\")) }
 
     #[test]
     fn proposed_said_yes_to_and_put_back() {

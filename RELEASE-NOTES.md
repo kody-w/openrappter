@@ -1,4 +1,6 @@
-**OpenRappter 4.12.0.** It fills in a PDF form for you, as a copy you look at first.
+**OpenRappter 4.13.0.** It fills in forms that are only paper: a scan, or a photo of the page on your table.
+
+**New in 4.12.0.** It fills in a PDF form for you, as a copy you look at first.
 
 **New in 4.11.0.** It reads web pages that used to be empty for it: those that a program draws, like many shops. It finds a paper in a big folder by what is in it, and it knows how a price moved over the weeks.
 

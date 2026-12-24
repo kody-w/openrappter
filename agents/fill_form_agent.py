@@ -1,4 +1,4 @@
-"""fill_form_agent.py: fill in a PDF form the person handed over, as a new file they look at first.
+"""fill_form_agent.py: fill in a form the person handed over, as a new file they look at first.
 
 It says what a form asks for, and writes a filled copy (src/forms.rs, on this Mac). The form itself stays as it is, nothing is
 sent anywhere, and signatures, passwords and the numbers of cards, accounts and identity are left to the person.
@@ -15,9 +15,9 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/fill_form_agent",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "display_name": "Fill Form",
-    "description": "Fill in a PDF form you hand over, as a new file you look at first.",
+    "description": "Fill in a form you hand over, as a new file you look at first.",
     "author": "OpenRappter",
     "tags": ["files"],
     "category": "productivity",
@@ -44,7 +44,7 @@ class FillFormAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Fill in a PDF form the person handed over. First call it with only `form`: it says what each field asks for. "
+                "Fill in a form the person handed over: a PDF, a scan or a photo of one, with fields or only lines to write on. First call it with only `form`: it says what each field asks for. "
                 "Then call it with `values`. Write only what the person told you or what stands in a file they gave you; invent "
                 "nothing, leave out what you don't know, and then ask for all of that in one short list. It makes a filled copy "
                 "that stands under your answer to open; nothing is sent. They sign it and check it themselves."

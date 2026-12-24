@@ -298,7 +298,7 @@ class ReadFileAgent(BasicAgent):
         if r.get("error"):
             return sorry(r["error"])
         paths, left = r.get("files") or [], r.get("not_looked_into") or 0
-        more = {"not_looked_into": "%d PDFs or pictures here were not read, so it may be in one of them. Say so." % left} if left else {}
+        more = {"not_looked_into": "%d PDFs or pictures here were not read, so it may be in one of them. Say so%s." % (left, ", and that you go on reading them now: they can ask again in some minutes" if r.get("reading_on") else "")} if left else {}
         if not paths:
             return json.dumps({"status": "success", "folder": folder, "find": find, "found": 0, "message": "No file in it holds all of these words. Try fewer words, or another word for it.", **more}, ensure_ascii=False)
         names = {p: n for n, p in given()}

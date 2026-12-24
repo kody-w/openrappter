@@ -113,17 +113,35 @@ const NAMED: f64 = 15.0 * 60.0;
 const FOUND: usize = 60;
 /// How long the PDFs and pictures are read that the Mac's index knows no words of.
 const READING: std::time::Duration = std::time::Duration::from_secs(12);
-/// What a search found: the best of them, how many there were, and how many PDFs and pictures nobody looked into.
+/// What a search found: the best of them, how many there were, how many PDFs and pictures nobody looked into, and
+/// whether they are being read now.
 #[derive(Debug, PartialEq)]
-struct Found { best: Vec<PathBuf>, all: usize, left: usize }
+struct Found { best: Vec<PathBuf>, all: usize, left: usize, on: bool }
+/// What the Mac's index holds words of.
+const KNOWS: &str = "kMDItemTextContent == \"*\"";
+/// Whether this folder may be searched: dropped on the window, or named a moment ago (by that raptr's person, or by anybody here).
+pub fn may_search(home: &Path, to: Option<&str>, at: &Path) -> bool {
+    let path = at.to_string_lossy();
+    read_list(home).iter().any(|g| to.is_none_or(|t| g["to"] == t) && g["folder"] == *path && (g["whole"] == true || crate::jobs::now() - g["at"].as_f64().unwrap_or(0.0) < NAMED))
+}
+/// The PDFs and pictures in a folder that neither the index nor we know the words of.
+pub fn not_read(home: &Path, at: &Path) -> Vec<PathBuf> {
+    let known: std::collections::BTreeSet<PathBuf> = indexed(at, KNOWS).into_iter().collect();
+    let (_, mut pdfs, pictures) = walked(at, &["\n".into()]);   // no name and no text of ours holds that, so nothing is a hit
+    pdfs.extend(pictures);
+    pdfs.retain(|p| !known.contains(p) && crate::read_before::kept(home, p).is_none());
+    pdfs
+}
+fn holds(p: &Path, words: &str, few: &[String]) -> bool {
+    let (w, name) = (words.to_lowercase(), p.file_name().unwrap_or_default().to_string_lossy().to_lowercase());
+    few.iter().all(|f| w.contains(f.as_str()) || name.contains(f.as_str()))
+}
 /// Look for words in a folder, also deep inside: by the Mac's own index of what is in the files, by the names of the files and
 /// the words of plain texts. The index can be late, and knows no scans: those PDFs are read here, and the pictures too when
 /// nothing else holds the words. The best are handed to the raptr, so that it can read them.
 fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, String> {
     let at = folder(home, to, name).ok_or("I only search a folder the person dropped on the window or names, like \"in my Documents folder\". Ask them which one.")?;
-    let path = at.to_string_lossy().into_owned();
-    let open = read_list(home).iter().any(|g| g["to"] == to && g["folder"] == path.as_str() && (g["whole"] == true || crate::jobs::now() - g["at"].as_f64().unwrap_or(0.0) < NAMED));
-    if !open { return Err("The person named this folder a while ago, for something else. Ask them whether you may search it now; when they name it again, you can.".into()); }
+    if !may_search(home, Some(to), &at) { return Err("The person named this folder a while ago, for something else. Ask them whether you may search it now; when they name it again, you can.".into()); }
     let few: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 1).take(8).map(str::to_lowercase).collect();
     if few.is_empty() { return Err("Say which words to look for.".into()); }
     // The words are letters and figures only, so none of them can end the question and begin another.
@@ -131,13 +149,16 @@ fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, Strin
     let mut all: Vec<PathBuf> = indexed(&at, &ask);
     let (hits, mut pdfs, mut pictures) = walked(&at, &few);
     all.extend(hits);
-    let known: std::collections::BTreeSet<PathBuf> = indexed(&at, "kMDItemTextContent == \"*\"").into_iter().collect();
-    for v in [&mut pdfs, &mut pictures] { v.retain(|p| !known.contains(p) && !all.contains(p)); }
+    let known: std::collections::BTreeSet<PathBuf> = indexed(&at, KNOWS).into_iter().collect();
+    for v in [&mut pdfs, &mut pictures] {
+        // What was read before answers at once.
+        v.retain(|p| !known.contains(p) && !all.contains(p) && match crate::read_before::kept(home, p) { Some(w) => { if w.is_ok_and(|w| holds(p, &w, &few)) { all.push(p.clone()); } false } None => true });
+    }
     let end = std::time::Instant::now() + READING;
     let mut left = 0;
     for v in [pdfs, pictures] {
         if v.is_empty() || (!all.is_empty() && kind(&v[0]) == Kind::Picture) { left += v.len(); continue; }
-        let (hits, rest) = read_through(v, &few, end);
+        let (hits, rest) = read_through(home, v, &few, end);
         all.extend(hits); left += rest;
     }
     let mut once = std::collections::BTreeSet::new();
@@ -153,7 +174,8 @@ fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, Strin
     all.truncate(FOUND);
     // The best comes first in the list of what was handed over, so it goes in last.
     let _ = hand(home, to, &all.iter().rev().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
-    Ok(Found { best: all, all: n, left })
+    let on = left > 0 && crate::read_before::go_on(home, &at);
+    Ok(Found { best: all, all: n, left, on })
 }
 #[derive(PartialEq)]
 enum Kind { Plain, Pdf, Picture, Other }
@@ -166,16 +188,16 @@ fn kind(p: &Path) -> Kind {
     }
 }
 /// Read these on this Mac, the newest first, four at a time, until the time is over. Those that hold the words, and how many were left.
-fn read_through(mut v: Vec<PathBuf>, few: &[String], end: std::time::Instant) -> (Vec<PathBuf>, usize) {
+pub fn read_through(home: &Path, mut v: Vec<PathBuf>, few: &[String], end: std::time::Instant) -> (Vec<PathBuf>, usize) {
     v.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());   // taken from the back
     let (n, todo, few) = (v.len(), std::sync::Arc::new(std::sync::Mutex::new(v)), std::sync::Arc::new(few.to_vec()));
     let (tell, hear) = std::sync::mpsc::channel();
     for _ in 0..4 {
-        let (todo, few, tell) = (todo.clone(), few.clone(), tell.clone());
+        let (home, todo, few, tell) = (home.to_owned(), todo.clone(), few.clone(), tell.clone());
         std::thread::spawn(move || while std::time::Instant::now() < end {
             let Some(p) = todo.lock().unwrap_or_else(|e| e.into_inner()).pop() else { return };
             let small = std::fs::metadata(&p).is_ok_and(|m| m.len() < 30 * 1024 * 1024);
-            let has = small && crate::senses::words_in(&p).is_ok_and(|w| { let w = w.to_lowercase(); let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase(); few.iter().all(|f| w.contains(f.as_str()) || name.contains(f.as_str())) });
+            let has = small && crate::read_before::words(&home, &p).is_ok_and(|w| holds(&p, &w, &few));
             if tell.send((p, small, has)).is_err() { return; }
         });
     }
@@ -221,7 +243,7 @@ pub fn find_cli(home: &Path, args: &[String]) -> Option<i32> {
     let (to, _) = crate::play::who_here(home);
     let word = |n: usize| args.get(i + n).map_or("", String::as_str);
     let (v, code) = match search(home, &to, word(1), word(2)) {
-        Ok(f) => (json!({"found": f.all, "not_looked_into": f.left, "files": f.best.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()}), 0),
+        Ok(f) => (json!({"found": f.all, "not_looked_into": f.left, "reading_on": f.on, "files": f.best.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()}), 0),
         Err(e) => (json!({"error": e}), 1),
     };
     println!("{v}");
@@ -301,7 +323,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
         return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to)) => 0, _ => 1 });
     }
     let i = args.iter().position(|a| a == "--words-in")?;
-    let r = args.get(i + 1).ok_or_else(|| "Which file?".to_string()).and_then(|f| crate::senses::words_in(Path::new(f)));
+    let r = args.get(i + 1).ok_or_else(|| "Which file?".to_string()).and_then(|f| crate::read_before::words(&crate::record::default_home(), Path::new(f)));
     let (words, code) = match r { Ok(w) => (w, 0), Err(e) => (e, 1) };
     println!("{words}");
     Some(code)

@@ -78,6 +78,8 @@ private func pdf(_ url: URL) -> (Int32, String) {
         }
     }
     if all.pageCount > mostPages { out.append("[It has \(all.pageCount) pages; these are the first \(mostPages).]") }
+    let filled = filledIn(all)
+    if !filled.isEmpty { out.append("[filled in]\n" + filled) }
     return (0, out.joined(separator: "\n\n"))
 }
 

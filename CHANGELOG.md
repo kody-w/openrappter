@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.13.0
+
+- **It fills in forms that are only paper.** A page to print, a scan, or a photo you took of it on the table: it sets the photo straight, finds the lines, the boxes to tick and the cells of a table, and writes in the right places on a copy. A long answer runs on over its lines. Look at the copy before you use it. As before, it never signs for you, and leaves the numbers of cards, accounts and identity to you.
+- **It reads a scan only once.** The words of the PDFs and pictures it read in a folder are kept on your Mac, in a place only you can read, and go when the file goes. When a search runs out of time it reads on quietly, so ask again a few minutes later and it finds more.
+- What was filled into a form can be read again: "what did I write in that application?"
+
 ## 4.12.0
 
 - **It fills in a PDF form.** Drop one on the window and say "fill this in, I am Ada Fern and I rent". You get a filled copy under the answer to open; your form stays as it was and nothing is sent. It writes only what you told it or what stands in your files, and names what is still empty. Signatures, passwords and the numbers of cards, accounts and identity are left to you. On a Mac, for forms with fields.

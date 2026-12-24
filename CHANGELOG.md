@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.1
+
+- **The menu works.** Choosing a line in the 🦖 menu (Chat, Your helpers, About and the others) could do nothing. Now each one opens, every time.
+- **Quit means quit.** After Quit the app stays closed until you open it again.
+
 ## 4.0.0
 
 - **One door.** Everything goes through `/chat`, as with a Brainstem. A fresh copy passes the Brainstem's five-minute interview.

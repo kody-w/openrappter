@@ -1,4 +1,6 @@
-**OpenRappter 4.0.0.** The best of every OpenRappter, in one app.
+**OpenRappter 4.0.1.** The 🦖 menu works again: Chat, Your helpers, About and every other line opens. Quit means quit. If you have 4.0.0, please update.
+
+**What 4 brings.** The best of every OpenRappter, in one app.
 
 - **One door.** Everything goes through `/chat`, as with a Brainstem. A fresh copy passes the Brainstem's five-minute interview.
 - **Nothing to install first.** Without a Brainstem or Python here, it fetches its own copy at the first start (about 25 MB, each file checked). Yours is used if you have one, and never changed.

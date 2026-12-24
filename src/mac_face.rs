@@ -120,7 +120,7 @@ define_class!(
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool { true }
         #[unsafe(method(cancelOperation:))]
-        fn cancel(&self, _s: Option<&AnyObject>) { with_app(close); }
+        fn cancel(&self, _s: Option<&AnyObject>) { by_person(close); }
     }
 );
 
@@ -135,14 +135,15 @@ define_class!(
         fn tick(&self, _t: &AnyObject) {
             let later: Vec<isize> = DEFERRED.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
             for tag in later { if tag == EXPORT { export_record(); } }
+            do_waiting();
             send_waiting(); look_for_left_running(); check_layers_and_updates(); with_app(|a| { rec_tick(a); dev_rec_tick(); page_tick(a); check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
             let secondary = app.currentEvent().map(|e| e.r#type() == objc2_app_kit::NSEventType::RightMouseUp
                 || e.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Control)).unwrap_or(false);
-            if secondary { with_app(more_menu); return; }
-            with_app(|a| {
+            if secondary { menu_open(); return; }
+            by_person(|a| {
                 a.pokes += 1;
                 a.poked_at = Some(Instant::now());
                 if a.open { close(a); }
@@ -150,19 +151,19 @@ define_class!(
             });
         }
         #[unsafe(method(waitingCards:))]
-        fn waiting_cards(&self, _s: &AnyObject) { with_app(|a| { open_box(a); show_waiting(a); }); }
+        fn waiting_cards(&self, _s: &AnyObject) { by_person(|a| { open_box(a); show_waiting(a); }); }
         #[unsafe(method(yourAis:))]
-        fn your_ais(&self, _s: &AnyObject) { with_app(show_ais); }
+        fn your_ais(&self, _s: &AnyObject) { by_person(show_ais); }
         #[unsafe(method(openChat:))]
-        fn open_chat(&self, _s: &AnyObject) { with_app(|a| chat_open(a, true)); }
+        fn open_chat(&self, _s: &AnyObject) { by_person(|a| chat_open(a, true)); }
         #[unsafe(method(tidyUp:))]
-        fn tidy_up(&self, _s: &AnyObject) { with_app(show_tidy); }
+        fn tidy_up(&self, _s: &AnyObject) { by_person(show_tidy); }
         #[unsafe(method(theRecord:))]
-        fn the_record(&self, _s: &AnyObject) { with_app(show_record); }
+        fn the_record(&self, _s: &AnyObject) { by_person(show_record); }
         #[unsafe(method(queryRecord:))]
         fn query_record(&self, _s: &AnyObject) { std::thread::spawn(|| { let _ = openrappter::record::query(&openrappter::record::default_home(), true); }); }
         #[unsafe(method(nameMe:))]
-        fn name_me(&self, _s: &AnyObject) { with_app(name_me); }
+        fn name_me(&self, _s: &AnyObject) { by_person(name_me); }
         #[unsafe(method(remembered:))]
         fn remembered(&self, _s: &AnyObject) { open_fact_book(); }
         #[unsafe(method(checkIn:))]
@@ -177,17 +178,17 @@ define_class!(
         #[unsafe(method(summonFromRar:))]
         fn summon_from_rar(&self, _s: &AnyObject) { summon_from_rar(); }
         #[unsafe(method(letCardsPop:))]
-        fn let_cards_pop(&self, _s: &AnyObject) { with_app(|a| { a.quiet.resume(); a.quiet.save(&creature_home()); super::log_line("cards pop up again, by the owner"); }); }
+        fn let_cards_pop(&self, _s: &AnyObject) { by_person(|a| { a.quiet.resume(); a.quiet.save(&creature_home()); super::log_line("cards pop up again, by the owner"); }); }
         #[unsafe(method(aboutPack:))]
-        fn about_pack(&self, _s: &AnyObject) { with_app(show_about); }
+        fn about_pack(&self, _s: &AnyObject) { by_person(show_about); }
         #[unsafe(method(quit:))]
-        fn quit(&self, _s: &AnyObject) { openrappter::premium::stop_pack(); std::process::exit(0); }
+        fn quit(&self, _s: &AnyObject) { stay_closed(); openrappter::premium::stop_pack(); std::process::exit(0); }
         #[unsafe(method(pressed:))]
         fn pressed(&self, sender: &NSButton) {
             let tag = sender.tag();
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
-            with_app(|a| { engaged(a); press(a, tag) });
+            by_person(move |a| { engaged(a); press(a, tag) });
         }
     }
 
@@ -233,7 +234,7 @@ define_class!(
             let body = unsafe { m.body() };
             let Ok(s) = body.downcast::<NSString>() else { return };
             let raw = s.to_string();
-            with_app(|a| frame_msg(a, &raw));
+            by_person(move |a| frame_msg(a, &raw));
         }
     }
 );
@@ -260,7 +261,7 @@ define_class!(
             let Ok(s) = body.downcast::<NSString>() else { return };
             let raw = s.to_string();
             let from = unsafe { m.webView() };
-            with_app(|a| { let to = from.and_then(|w| win_of_web(a, &w)); page_msg(a, &raw, to.as_deref()) });
+            by_person(move |a| { let to = from.and_then(|w| win_of_web(a, &w)); page_msg(a, &raw, to.as_deref()) });
         }
     }
 
@@ -296,7 +297,7 @@ impl PageBridge {
 #[tauri::command]
 fn chat_request(window: ChatWin, raw: String) -> Result<(), String> {
     if window.label() != "chat" { return Err("Unknown window".into()); }
-    window.run_on_main_thread(move || with_app(|a| chat_msg(a, &raw))).map_err(|e| e.to_string())
+    window.run_on_main_thread(move || by_person(move |a| chat_msg(a, &raw))).map_err(|e| e.to_string())
 }
 
 fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -326,7 +327,11 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 /// The one way a window comes forward. `focus`: the person asked for it, so it takes the keyboard;
 /// otherwise it is shown without ever taking focus.
 fn bring_forward(w: &NSWindow, focus: bool) {
-    if focus { w.makeKeyAndOrderFront(None); NSApplication::sharedApplication(mtm()).activate(); } else { w.orderFrontRegardless(); }
+    if focus && w.isMiniaturized() { w.deminiaturize(None); }
+    // In front first, whatever macOS says to the wish to become the active app: a window that stays behind another
+    // looks like a click that did nothing.
+    w.orderFrontRegardless();
+    if focus && openrappter::no_ui::allowed() { w.makeKeyAndOrderFront(None); NSApplication::sharedApplication(mtm()).activate(); }
 }
 
 /// The one chat window. `focus`: the person asked for it (menu), so it may come forward and take the keyboard;
@@ -336,6 +341,8 @@ fn chat_open(a: &mut App, focus: bool) {
     let Ok(ptr) = chat.ns_window() else { return };
     // The retained Tauri window outlives this main-thread borrow. Proof runs must not activate it.
     let window = unsafe { &*ptr.cast::<NSWindow>() };
+    // It comes to where the person is, also over an app that fills the screen; it does not wait in another space.
+    window.setCollectionBehavior(objc2_app_kit::NSWindowCollectionBehavior::MoveToActiveSpace | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary);
     bring_forward(window, focus);
     if std::env::var("OPENRAPPTER_WINDOW_IDS").is_ok() { println!("chat window: {}", window.windowNumber()); }
     super::log_line("the chat window opened");
@@ -791,6 +798,19 @@ impl Face {
 }
 
 fn with_app(f: impl FnOnce(&mut App)) { APP.with(|c| if let Ok(mut g) = c.try_borrow_mut() { if let Some(a) = g.as_mut() { f(a) } }); }
+type Doing = Box<dyn FnOnce(&mut App)>;
+thread_local! { static WAITING: RefCell<Vec<Doing>> = const { RefCell::new(Vec::new()) }; }
+/// What a person does (a click, a line in the menu, a word in the chat) is never dropped: when the app is busy at
+/// that moment, it is done on the next tick.
+fn by_person(f: impl FnOnce(&mut App) + 'static) {
+    if APP.with(|c| c.try_borrow_mut().is_ok()) { with_app(f); return; }
+    super::log_line("busy at a click: doing it in a moment");
+    WAITING.with(|w| w.borrow_mut().push(Box::new(f)));
+}
+fn do_waiting() {
+    if APP.with(|c| c.try_borrow_mut().is_err()) { return; }
+    for f in WAITING.with(|w| std::mem::take(&mut *w.borrow_mut())) { with_app(f); }
+}
 fn mtm() -> MainThreadMarker { MainThreadMarker::new().expect("the face runs on the main thread") }
 
 /// The icon is the creature: the dino of the old OpenRappterBar as the bar's title (14 pt, no image), one set of
@@ -1430,8 +1450,26 @@ fn find_card_proof(a: &mut App) {
 }
 
 /// Right-click or Control-click on the icon: Your AIs first, then Quit.
+/// The person closed it: it stays closed until they open it again. Whatever keeps the app open (a LaunchAgent with
+/// `PathState`) looks at this file, so a crash brings it back and Quit does not.
+fn closed_mark() -> std::path::PathBuf { creature_home().join("closed") }
+fn stay_closed() { let _ = std::fs::write(closed_mark(), "The person quit OpenRappter. It opens again when they open it.\n"); }
+
+/// The menu waits for the person, so it opens outside the app's borrow: while it was held, every line chosen in the
+/// menu found the app busy and was dropped without a word (24 December 2026).
 #[allow(deprecated)]   // the plain way to drop a menu from a status item that also opens the box on a click
-fn more_menu(a: &mut App) {
+fn menu_open() {
+    let mut made = None;
+    with_app(|a| made = Some((more_menu(a), a.item.clone(), a.dino.clone())));
+    let Some((menu, item, dino)) = made else { return };
+    OPEN_MENU.with(|m| *m.borrow_mut() = Some(menu.clone()));
+    match item {
+        Some(item) => item.popUpStatusItemMenu(&menu),
+        None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&dino)); }
+    }
+}
+
+fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
     let menu = objc2_app_kit::NSMenu::new(mtm());
     let chat = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }), Some(sel!(openChat:)), &NSString::from_str("")) };
     unsafe { chat.setTarget(Some(&a.face)); }
@@ -1474,10 +1512,7 @@ fn more_menu(a: &mut App) {
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("Quit {}", openrappter::brand::NAME)), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);
-    match &a.item {
-        Some(item) => item.popUpStatusItemMenu(&menu),
-        None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&a.dino)); }
-    }
+    menu
 }
 
 fn check_layers_and_updates() {
@@ -1815,6 +1850,44 @@ fn tell_where(a: &App) {
     let r = top(a.panel.frame()); println!("panel at {:.0},{:.0},{:.0},{:.0}", r.0, r.1, r.2, r.3); eprintln!("panel shown: {} key: {}", a.panel.isVisible(), a.panel.isKeyWindow());
 }
 
+thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
+
+/// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
+/// chooses that line while the menu is open. Then it says what is on the screen, and quits.
+fn menu_proof() {
+    let Some(pick) = std::env::var("OPENRAPPTER_MENU_DO").ok().filter(|s| !s.is_empty()) else { return };
+    let after = |secs: f64, f: Box<dyn Fn()>| {
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<NSTimer>| f());
+        // Common modes: it also fires while a menu is open.
+        unsafe { let t = NSTimer::timerWithTimeInterval_repeats_block(secs, false, &block); objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes); }
+    };
+    after(3.0, Box::new(menu_open));
+    after(4.0, Box::new(move || OPEN_MENU.with(|m| {
+        let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
+        let i = menu.indexOfItemWithTitle(&NSString::from_str(&pick));
+        println!("menu: open with {} lines, chose \"{pick}\" ({i})", menu.numberOfItems());
+        if i < 0 { menu.cancelTracking(); return; }
+        with_app(|a| println!("menu: chosen at {:.1}s", a.started.elapsed().as_secs_f64()));
+        // Real keys into the open menu: down to the line, then Return.
+        let app = NSApplication::sharedApplication(mtm());
+        let lines = (0..=i).filter(|k| menu.itemAtIndex(*k).is_some_and(|m| !m.isSeparatorItem())).count();
+        let key = |chars: &str, code: u16| for kind in [objc2_app_kit::NSEventType::KeyDown, objc2_app_kit::NSEventType::KeyUp] {
+            let c = NSString::from_str(chars);
+            if let Some(e) = objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::new(0.0, 0.0), objc2_app_kit::NSEventModifierFlags::empty(), 0.0, 0, None, &c, &c, false, code) { app.postEvent_atStart(&e, false); }
+        };
+        for _ in 0..lines { key("\u{F701}", 125); }
+        key("\r", 36);
+    })));
+    after(7.0, Box::new(|| {
+        with_app(|a| {
+            let chat = a.chat.as_ref().and_then(|c| c.ns_window().ok()).map(|p| { let w = unsafe { &*p.cast::<NSWindow>() }; w.isVisible() && w.isOnActiveSpace() }).unwrap_or(false);
+            println!("after the menu: looking at {}", a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.as_ref().map(|s| s.key()))).unwrap_or_else(|| "no sheet".into()));
+            println!("after the menu: chat {}, card {}", if chat { "shown" } else { "not shown" }, if a.panel.isVisible() { "shown" } else { "not shown" });
+        });
+        std::process::exit(0);
+    }));
+}
+
 /// The proof hooks: drive the real box and the real buttons, exactly as a click would.
 fn prove(a: &mut App) {
     // Proof only: `OPENRAPPTER_CLICK=<s>` clicks the creature once after s seconds (open the box, as the person would).
@@ -1909,8 +1982,9 @@ pub fn run() {
     // One copy per home: a second launch leaves quietly (three copies once stacked up on the owner's menu bar).
     let lock = std::fs::OpenOptions::new().create(true).write(true).open(root.join("face.lock"));
     let _held = match lock { Ok(f) => match f.try_lock() { Ok(()) => Some(f), Err(_) => { eprintln!("OpenRappter is already running here."); return; } }, Err(_) => None };
+    let _ = std::fs::remove_file(closed_mark());
     // It must never be the reason the Mac is slow: over 20% of the processor for a minute, it switches itself off.
-    openrappter::cpu_guard::watch(|| { super::log_line("over 20% of the processor for a minute: switched myself off"); openrappter::cpu_guard::disable(&home()); std::process::exit(0); });
+    openrappter::cpu_guard::watch(|| { super::log_line("over 20% of the processor for a minute: switched myself off"); openrappter::cpu_guard::disable(&home()); stay_closed(); std::process::exit(0); });
     // Decide and Ask run here, in the app's own controllers: nothing outside the app keeps them going.
     let _ = openrappter::mind::controllers_home(&root);
     openrappter::steady::keep_controllers(root.clone());
@@ -2008,8 +2082,10 @@ pub fn run() {
     // The very first launch of a new install: the welcome waits in the card (the only thing that shows unasked).
     if openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }
     click_elsewhere_closes();
+    menu_proof();
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
-    app.run(|_, _| {});
+    // Command-Q, or Quit in the window's own menu.
+    app.run(|_, e| if let tauri::RunEvent::Exit = e { stay_closed(); });
 }
 
 

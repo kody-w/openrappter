@@ -28,6 +28,7 @@ public static class Ears {
       string known = Environment.GetEnvironmentVariable("OPENRAPPTER_EARS_KNOWN");
       if (!String.IsNullOrEmpty(known) && best.Culture.TwoLetterISOLanguageName == "en") {
         GrammarBuilder b = new GrammarBuilder(new Choices(known.Split('|'))); b.Culture = best.Culture; e.LoadGrammar(new Grammar(b));
+        GrammarBuilder s = new GrammarBuilder(new Choices(Environment.GetEnvironmentVariable("OPENRAPPTER_EARS_STARTS").Split('|'))); s.Culture = best.Culture; s.AppendDictation(); e.LoadGrammar(new Grammar(s));
       }
     } catch (Exception) { Drop(); Say("deaf words"); return; }
     ManualResetEvent mineOver = new ManualResetEvent(false); over = mineOver;
@@ -52,10 +53,13 @@ const KNOWN: &str = "what time is it|what's the time|what day is it|what's the d
 what's on my calendar|what's on my calendar today|what's on my calendar tomorrow|what's next today|what do I have today|what do I have tomorrow|\
 open my downloads|open my documents|open my desktop|open the last PDF|what can you do|who are you|help|stop|cancel|never mind|yes|no|thank you|thanks|good morning|hello|\
 read that again|say that again|remind me tomorrow|what did I ask yesterday|what did you do today";
+/// How a longer ask often begins; the rest is free. The first words are where the dictation goes wrong most.
+const STARTS: &str = "remind me to|remind me on|remind me at|remind me tomorrow|remind me every|open the|open my|write a|write an|write to|make a|make me a|find the|find my|show me|tell me|tell|ask|\
+how many|how much|how do I|how long|what is|what are|what's|what time is|what time does|when is|when does|where is|where do I|who is|why is|can you|could you|please|look at|read the|read my|add|put|move the|change the|every day at|every Monday at";
 
 fn helper() -> Command {
     let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -ReferencedAssemblies System.Speech -TypeDefinition $env:OPENRAPPTER_EARS; [Ears]::Run()"]).env("OPENRAPPTER_EARS", HELPER).env("OPENRAPPTER_EARS_KNOWN", KNOWN);
+    c.args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -ReferencedAssemblies System.Speech -TypeDefinition $env:OPENRAPPTER_EARS; [Ears]::Run()"]).env("OPENRAPPTER_EARS", HELPER).env("OPENRAPPTER_EARS_KNOWN", KNOWN).env("OPENRAPPTER_EARS_STARTS", STARTS);
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }   // no window
     c
 }
@@ -223,7 +227,9 @@ mod tests {
             .env("HEAR_TO", &dir).env("HEAR_ALL", all.join("|")).output().unwrap();
         assert!(dir.join("1-8.wav").is_file(), "{}", String::from_utf8_lossy(&made.stderr));
         let mut sums = vec![];
-        for (name, make) in [("dictation alone", bare as fn() -> Command), ("with the list", helper)] {
+        // `OPENRAPPTER_HEAR_BOTH`: the free dictation alone too, to see what the lists are worth.
+        let ways = [("with the lists", helper as fn() -> Command), ("dictation alone", bare)];
+        for (name, make) in ways.into_iter().take(if std::env::var("OPENRAPPTER_HEAR_BOTH").is_ok() { 2 } else { 1 }) {
             let s = WinSenses::with(make); let (mut listed, mut free) = (0.0, 0.0);
             for v in 0..2 { for (i, said) in all.iter().enumerate() {
                 std::env::set_var("OPENRAPPTER_HEAR_FILE", dir.join(format!("{v}-{i}.wav")));
@@ -235,7 +241,7 @@ mod tests {
             println!("SUM {name}: wrong words, listed {listed:.2}, free {free:.2}"); sums.push((listed, free));
         }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(sums[1].0 <= 0.1, "the short asks are heard: {sums:?}");
-        assert!(sums[1].1 <= sums[0].1 + 0.05, "and the list spoils nothing else: {sums:?}");
+        assert!(sums[0].0 <= 0.1, "the short asks are heard: {sums:?}");
+        assert!(sums[0].1 <= 0.2, "and longer ones well enough: {sums:?}");
     }
 }

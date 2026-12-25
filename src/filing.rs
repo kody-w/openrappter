@@ -123,6 +123,12 @@ fn swap(home: &Path, to: &str, job: &str, pairs: &[Value]) -> Result<Filing, Str
     asked(home, to, job, moves, "swap")
 }
 fn kept_in(home: &Path) -> PathBuf { home.join("given").join("before") }
+/// This home as `kept` spells it (`<home>/given/before/<when>/<name>`): the ability that proposed it may have come here by
+/// another way, through a link. None: it lies elsewhere.
+fn this_home(home: &Path, kept: &Path) -> Option<PathBuf> {
+    let h = kept.ancestors().nth(4)?;
+    (kept.parent()?.parent()? == kept_in(h) && h.canonicalize().ok()? == home.canonicalize().ok()?).then(|| h.to_owned())
+}
 fn asked(home: &Path, to: &str, job: &str, moves: Vec<Move>, by: &str) -> Result<Filing, String> {
     if moves.is_empty() { return Err("They all lie there already, under these names.".into()); }
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -391,8 +397,8 @@ fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         // Changed since it was shown, or no longer given: left where it is.
         let Some(into) = to.parent() else { continue };
-        let own = f.by == "swap" && i % 2 == 0 && to.starts_with(kept_in(home));
-        let Some(base) = (if own { Some(home.to_owned()) } else { crate::given::folder_of(home, &f.to, &to) }) else { continue };
+        let own = (f.by == "swap" && i % 2 == 0).then(|| this_home(home, &to)).flatten();
+        let Some(base) = (if own.is_some() { own } else { crate::given::folder_of(home, &f.to, &to) }) else { continue };
         if std::fs::metadata(&from).map(|m| m.len()).ok() != Some(f.moves[i].size) || !no_link(&base, into) { continue; }
         let mut new: Vec<String> = into.ancestors().take_while(|a| !a.is_dir()).map(|a| a.to_string_lossy().into_owned()).collect();
         new.reverse(); f.made.extend(new);
@@ -599,6 +605,13 @@ mod tests {
         // The person went on writing in it since: theirs stays, whole.
         let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); std::fs::write(d.join("calc.py"), "older and longer").unwrap();
         assert!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"].as_str().unwrap().starts_with("Nothing changed")); assert_eq!(read("calc.py"), "older and longer");
+        // Proposed by way of a link to this home, answered without it: the same home.
+        #[cfg(unix)] {
+            let l = h.with_file_name(format!("{}-link", h.file_name().unwrap().to_string_lossy())); let _ = std::fs::remove_file(&l); std::os::unix::fs::symlink(&h, &l).unwrap();
+            let f = swap(&l, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap();
+            assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "In place. I keep yours as it was."); assert_eq!(read("calc.py"), "mended");
+            handle(&h, &json!({"t": "file-back", "key": f.id})); assert_eq!(read("calc.py"), "older and longer"); let _ = std::fs::remove_file(&l);
+        }
         // Mine is gone at the last moment: theirs goes back to its name.
         let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); std::fs::remove_file(made.join("calc.py")).unwrap();
         handle(&h, &json!({"t": "file-yes", "key": f.id})); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("older and longer", ""));

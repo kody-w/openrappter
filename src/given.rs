@@ -96,6 +96,19 @@ fn name_folders_of(mine: &Path, home: &Path, to: &str, words: &str) {
     for p in some { note_folder(&mut all, to, &p, false); }
     keep_list(home, all);
 }
+/// What `words` name of the files and folders the person handed to `from`, by name or place: another raptr that `from` asks
+/// may open these too. Never more than `from` was handed itself: these words are an AI's, not the person's.
+pub fn pass_on(home: &Path, from: &str, words: &str) -> Vec<String> {
+    let bare = |w: &str| w.trim_matches(|c: char| "\"'`,;:!?().".contains(c)).trim_end_matches(['/', '\\']).to_string();
+    let said: Vec<String> = words.split_whitespace().map(bare).collect();
+    let named = |p: &Path| { let (at, n) = (p.to_string_lossy().into_owned(), p.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        !n.is_empty() && (words.contains(&at) || said.contains(&n) || (n.contains(' ') && words.contains(&n)) || said.iter().any(|w| w.strip_prefix("~/").is_some_and(|r| p == crate::needs::home().join(r)))
+        || said.iter().any(|w| Path::new(w).is_absolute() && Path::new(w).canonicalize().is_ok_and(|c| c.to_string_lossy().trim_start_matches(r"\\?\") == at))) };
+    let all = read_list(home); let mine = || all.iter().rev().filter(|g| g["to"] == from);
+    let mut out: Vec<String> = mine().filter(|g| g["whole"] == true).filter_map(|g| g["folder"].as_str()).filter(|f| named(Path::new(f))).map(String::from).collect();
+    for f in mine().filter_map(|g| g["path"].as_str()) { if !out.iter().any(|o| Path::new(f).starts_with(o)) && named(Path::new(f)) { out.push(f.into()); } }
+    out.truncate(10); out
+}
 /// A folder the person handed to this raptr or named to it, by its name or its place. The newest first.
 pub fn folder(home: &Path, to: &str, name: &str) -> Option<PathBuf> {
     let all: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -423,6 +436,10 @@ mod tests {
         assert_eq!(hand(&h, "c", &[d.to_string_lossy().into()]), ["the folder bills with 3 files"]);
         let v: Vec<Value> = serde_json::from_slice(&std::fs::read(list(&h)).unwrap()).unwrap();
         assert_eq!(v.iter().filter(|g| g["to"] == "c").filter_map(|g| Path::new(g["path"].as_str()?).file_name()?.to_str()).collect::<Vec<_>>(), ["c.txt", "a.txt", "b.txt"]);
+        // Asked by the one it was given to, another may open it, when the words name it; nothing that the asker was not given.
+        for w in ["Run the tests in bills/ please", &format!("Look at {}.", d.display())] { assert_eq!(pass_on(&h, "c", w).len(), 1, "{w}"); }
+        assert_eq!(pass_on(&h, "a", "What does \"roof quote.txt\" say?").len(), 1); assert_eq!(pass_on(&h, "c", "Only a.txt, please."), pass_on(&h, "c", "a.txt")); assert_eq!(pass_on(&h, "c", "a.txt").len(), 1);
+        assert!(pass_on(&h, "a", "Look at bills/").is_empty() && pass_on(&h, "c", "Look at all the billses and at roof quote.txt").is_empty());
         // It may be watched, by the raptr it was given to; one that was only named holds nothing out.
         assert!(folder(&h, "c", "Bills").is_some() && folder(&h, "c", &d.to_string_lossy()).is_some() && folder(&h, "a", "bills").is_none() && folder(&h, "c", "2026").is_none());
         let n = h.join("letters"); std::fs::create_dir_all(&n).unwrap(); std::fs::write(n.join("private.txt"), "1").unwrap();

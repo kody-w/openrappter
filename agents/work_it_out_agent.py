@@ -443,5 +443,6 @@ class WorkItOutAgent(BasicAgent):
             try:
                 r = subprocess.run([program(), "--file-away", "-"], input=json.dumps({"swap": swap}).encode("utf-8"), capture_output=True, timeout=30)
                 told["window"] = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+                told["their old files"] = "are kept by you after their yes, not in their folder: nothing extra lies there, and Put back brings them back"
             except (OSError, subprocess.TimeoutExpired, ValueError):
                 pass

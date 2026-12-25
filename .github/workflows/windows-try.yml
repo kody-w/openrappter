@@ -18,7 +18,7 @@ jobs:
           [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | Format-List Id, Culture
           (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name }
       - run: cargo test --locked --lib win_ears -- --nocapture
-        continue-on-error: true
+        env: { OPENRAPPTER_HEAR_BOTH: "1" }
       - run: cargo build --locked --release --bin openrappter
       - name: hold the keys, ask, hear, cut it off
         shell: powershell

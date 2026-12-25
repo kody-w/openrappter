@@ -256,7 +256,7 @@ fn ask_cli(home: &Path, name: &str) -> i32 {
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 100_000), &mut words);
     // The door of this same home, wherever it opened.
     if let Some(p) = crate::one_mind::port_of(home).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)) { crate::brainstem::mind_is_at(p); }
-    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &[]), Err(e) => json!({"ok": false, "sentence": e}) };
+    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &crate::given::pass_on(home, &crate::play::who_here(home).0, &words)), Err(e) => json!({"ok": false, "sentence": e}) };
     println!("{}", a["sentence"].as_str().unwrap_or(""));
     i32::from(a["ok"] != true)
 }

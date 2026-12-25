@@ -13,6 +13,7 @@ Played people used 4.59.0 for three days each, and this is what stopped or annoy
 - In a talk over several days the AI is told which words are from which day. Before, it could beg pardon for a mistake it had not made.
 - Times are said as the clock of this computer says them: "Saturday 26 December at 9:00 AM" in New York, 09:00 in Berlin. A reminder in the talk reads "Reminder, 9:00 AM: call Ann", and a long one is no longer cut off in the list of what is planned.
 - Two questions in one answer ("Move 3 files?" and "Put it in place of yours?") both stand there. Before, the second one was never shown.
+- "Have another dino check it before you change anything" is done so. The dino you talk to may let another one open what you gave it, when it asks about that, and nothing else.
 - After "Put in place" each dino that was given the folder has the mended file. Before, another dino was led to the old one.
 - What came along from a Brainstem is folded away under Cards behind "Show 73", and is found by its name as before. A card with no words of its own no longer shows the next word in its file.
 

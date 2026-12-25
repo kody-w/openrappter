@@ -110,6 +110,34 @@ logo = os.path.join(home, "logo.png"); png(logo, 600, 240); hand(logo)
 for how, wide in (("logo", 135), ("photo", 468)):
     r = make(kind="word", name="Invoice", text="# Invoice 7", **{how: "logo.png"}); z = zipfile.ZipFile(os.path.join(lies, r["made"])); w = z.read("word/document.xml").decode(); xml.dom.minidom.parseString(w)
     assert '<wp:extent cx="%d"' % (wide * 12700) in w and w.index("<w:drawing>") < w.index("Invoice 7") and z.read("word/media/image1.png") == open(logo, "rb").read() and 'Id="rId3"' in z.read("word/_rels/document.xml.rels").decode(), w
+# Slides with photos: beside the lines, or over the whole slide; two in one place become two slides; the color stands in all of it.
+r = make(kind="powerpoint", name="Trip", color="blue", text="# Hills\nSummer\n[photo: logo.png]\n\n# Up\n- Early\n- Soup\n[photo: Logo.png]\n\n# Sea\n[photo: logo.png]\n[photo: logo.png]\n\n# Cost\n- Little")
+assert r["slides"] == 5 and r["photos in it"] == 4 and not [f for f in os.listdir(lies) if f.startswith("For a slide")], r
+z = zipfile.ZipFile(os.path.join(lies, r["made"])); d = {n: z.read(n) for n in z.namelist()}; assert z.testzip() is None and sum(n.startswith("ppt/media/") for n in d) == 4 and b"2B6CB0" in d["ppt/theme/theme1.xml"]
+for n in d:
+    if n.endswith((".xml", ".rels")): xml.dom.minidom.parseString(d[n])
+for n in range(1, 6):
+    page, links = d["ppt/slides/slide%d.xml" % n].decode(), d["ppt/slides/_rels/slide%d.xml.rels" % n].decode(); assert ("<p:pic>" in page) == ("/media/image%d." % n in links) == (n < 5), n
+    if n < 5: assert "ppt/media/" + re.search(r'Id="rId2"[^>]*media/([^"]+)', links).group(1) in d, links
+assert "Up" in d["ppt/slides/slide2.xml"].decode() and 'cx="12192000" cy="6858000"' not in d["ppt/slides/slide2.xml"].decode() and 'cx="12192000" cy="6858000"' in d["ppt/slides/slide3.xml"].decode()
+assert [(t, len(l), p) for t, l, _, _, p in M.slide_plan("# Hi\n[photo: a.jpg]\n#\n[photo: b.jpg]\n# \n[photo: c.jpg]\n#1 of all\n")] == [("Hi", 0, "a.jpg"), ("", 0, "b.jpg"), ("", 1, "c.jpg")]
+assert "no file" in make(kind="powerpoint", name="Trip", text="# Hi\n[photo: gone.jpg]")["message"]
+if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same slides as a PDF: a page for each, its words in real letters
+    said = "# Hills\nSummer\n[photo: logo.png]\n\n# Up\n- Early\n- Soup\n[photo: logo.png]\n\n# Cost\n| What | Cost |\n|---|---|\n| Hut | $240 |\n\n# Goodbye\nSee you"
+    r = make(kind="pdf", name="Trip", as_slides=True, color="rose", text=said); assert r["pages"] == 4 and r["photos in it"] == 2, r
+    seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdin=subprocess.DEVNULL, capture_output=True).stdout.decode()
+    tune = os.path.join(home, "tune.wav")
+    import wave
+    with wave.open(tune, "w") as w: w.setparams((1, 2, 8000, 0, "NONE", "")); w.writeframes(b"\x10\x05\xf0\xfa" * 8000)
+    json.dump([{"path": p, "to": "me"} for p in (logo, tune)], open(os.path.join(home, "mind", "given.json"), "w"))
+    f = make(kind="film", name="Trip", text=said, music="tune.wav", seconds=8); assert f["made"] == "Trip.mp4" and f["seconds"] == 8 and f["slides"] == 4 and "to the very end" in f["sound"] and not [n for n in os.listdir(lies) if ".mp4." in n] and os.stat(os.path.join(lies, "Trip.mp4")).st_mode & 0o77 == 0 and os.path.getsize(os.path.join(lies, "Trip.mp4")) > 20000, f
+    f = make(kind="film", name="Told", text="# Hills\n[photo: logo.png]\nNotes: We went up early, and it was still dark when we came to the hut.\n\n# Soup", music="tune.wav", read_aloud=True, stands=True)
+    if f["status"] == "success":   # a Mac without any voice says so instead
+        assert f["slides"] == 2 and f["seconds"] > 8 and "a voice" in f["sound"], f
+    else: assert "voice" in f["message"], f
+    assert not [n for n in os.listdir(lies) if n.startswith("Voice for")], os.listdir(lies)
+    assert "no music with that name" in make(kind="film", name="Trip", text=said, music="gone.mp3")["message"] and not os.path.exists(os.path.join(lies, "Trip 2.mp4"))
+    assert all(w in seen for w in ("Hills", "Summer", "Early", "Soup", "Hut", "$240", "Goodbye", "See you")) and "[page 4]" in seen, seen
 assert M.dots(b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08\0\xf0\x02\x58" + b"\0" * 9) == (600, 240) and M.dots(b"GIF89a") is None
 assert "not both" in make(kind="word", name="x", text="Hi", logo="logo.png", photo="logo.png")["message"] and "no file" in make(kind="word", name="x", text="Hi", logo="none.png")["message"]
 mine = os.path.join(home, "mine"); os.makedirs(mine)

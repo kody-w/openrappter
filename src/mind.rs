@@ -620,6 +620,8 @@ pub const CHANGE_FILE: (&str, &str) = ("change_file_agent.py", include_str!("../
 /// Write a mail that the person sends themselves (mail.rs).
 pub const PHOTO: (&str, &str) = ("photo_agent.py", include_str!("../agents/photo_agent.py"));
 pub const DRAFT_MAIL: (&str, &str) = ("draft_mail_agent.py", include_str!("../agents/draft_mail_agent.py"));
+/// Lots, teams, dice: drawn by the computer, never thought up.
+pub const CHANCE: (&str, &str) = ("chance_agent.py", include_str!("../agents/chance_agent.py"));
 /// Find what was said in earlier talks, and when (transcript.rs keeps them).
 pub const PAST_TALKS: (&str, &str) = ("past_talks_agent.py", include_str!("../agents/past_talks_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.

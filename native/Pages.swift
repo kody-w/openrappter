@@ -36,7 +36,7 @@ private func turned(_ l: [Line], _ i: CGImage) -> Int {
 }
 
 /// Kept as a JPEG in the PDF: as plain dots a page would weigh 20 MB.
-private func light(_ i: CGImage) -> CGImage? {
+func light(_ i: CGImage) -> CGImage? {
     let d = NSMutableData()
     guard let out = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return nil }
     CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)

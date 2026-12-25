@@ -10,6 +10,7 @@ private func runs(_ v: Any?) -> [Run] { (v as? [[Any]] ?? []).compactMap { r in 
 /// The colors of a sheet for the fridge: its headings and marks, and what stands behind the heads of a table. nil: a letter, black on white.
 private var paint: (ink: CGColor, pale: CGColor)?
 private let paints: [String: (UInt32, UInt32)] = ["green": (0x2E7D5B, 0xE4F3EA), "blue": (0x2B6CB0, 0xE3EEF9), "orange": (0xC2571A, 0xFCEBDD), "rose": (0xB83A66, 0xFBE6ED), "violet": (0x6B4FB3, 0xECE7F8)]
+func slideColors(_ name: Any?) -> (UInt32, UInt32) { paints[name as? String ?? ""] ?? (0x1E6B4C, 0xD9E2DD) }
 /// How much bigger than the words the letters of a chart for the wall may be.
 private var grown: CGFloat = 1.55
 private func color(_ x: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }
@@ -164,6 +165,11 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         guard let r = calendar(days, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "", one: v["one page"] as? Bool ?? false) else { return 1 }
         if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
         return 0
+    }
+    if let all = v["slides"] as? [[String: Any]] {
+        guard !all.isEmpty, let r = slides(all, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "", colors: slideColors(v["color"])) else { return 1 }
+        if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
+        return r["photo"] == nil ? 0 : 2
     }
     guard var blocks = v["blocks"] as? [[String: Any]] else { return 1 }
     var photo: CGImage?

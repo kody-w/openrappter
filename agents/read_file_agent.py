@@ -359,7 +359,12 @@ def slides(z):
             return "\n(speaker notes, not shown on the slide: %s)" % words if words else ""
         except Exception:
             return ""
-    return "\n\n".join("[slide %d]\n%s%s" % (i + 1, "\n".join(t for t in (_text(p) for p in _xml(z, n).iter() if _tag(p) == "p") if t.strip()), notes(n)) for i, n in enumerate(names))
+    def on(n):
+        """The words of a slide, and that a photo stands on it (with what the one who made it wrote about it)."""
+        page = _xml(z, n)
+        photos = [next((e for e in p.iter() if _tag(e) == "cNvPr"), None) for p in page.iter() if _tag(p) == "pic"]
+        return "\n".join([t for t in (_text(p) for p in page.iter() if _tag(p) == "p") if t.strip()] + ["[photo: %s]" % " ".join((e.get("descr") or e.get("name") or "").split())[:80] for e in photos if e is not None])
+    return "\n\n".join("[slide %d]\n%s%s" % (i + 1, on(n), notes(n)) for i, n in enumerate(names))
 
 
 class _Page(HTMLParser):

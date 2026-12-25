@@ -116,7 +116,7 @@ pub fn paper_cli(home: &Path, args: &[String]) -> Option<i32> {
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 8 << 20), &mut what);
     let to = PathBuf::from(args.get(i + 1).map_or("", String::as_str));
     if photo.is_some() {
-        let r = if to.extension().is_some_and(|e| e == "jpg" || e == "png") && crate::filing::made_here(home, &to) { crate::senses::photo(&what, &to) } else { None };
+        let r = if to.extension().is_some_and(|e| e == "jpg" || e == "png" || e == "mp4") && crate::filing::made_here(home, &to) { crate::senses::photo(&what, &to) } else { None };
         let r = r.unwrap_or_else(|| json!({"error": "I can do that only on a Mac for now."}).to_string());
         println!("{r}");
         return Some(i32::from(serde_json::from_str::<Value>(&r).map_or(true, |v| !v["error"].is_null())));

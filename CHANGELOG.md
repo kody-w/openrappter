@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.41.0
+
+- Films: a voice of the Mac tells them, with the music softly under it, and each slide stays until all is said. Upright films for a phone or a story.
+- Real chance: who gives whom a present (with those who shall not meet), teams, an order, a winner, dice, a coin, numbers. The computer draws; the AI does not pick.
+
+## 4.40.0
+
+- A film (MP4) from photos and a few words: the photos move slowly, one melts into the next, and music of yours plays under it and goes out softly at the end. On a Mac.
+- Slides as a PDF, in the look of the PowerPoint file. On a Mac.
+- A photo that stands is shown whole on a slide, over a soft copy of itself, instead of cut.
+- Reading a PowerPoint file tells which photo stands on which slide.
+- A form to fill in is found by its name with another apostrophe or umlaut.
+
+## 4.39.0
+
+- PowerPoint files take your photos, cut around the faces, and a color. The first slide and a closing one stand in full color.
+
 ## 4.38.0
 
 - An invitation, a greeting or a notice with your photo, upright for a chat or wide for a mail. The photo can be made paler, lighter or turned at the same time.

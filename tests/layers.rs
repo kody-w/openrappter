@@ -54,7 +54,7 @@ fn a_paid_layer_is_found_at_its_current_version() {
 #[test]
 fn a_paid_layer_joins_only_what_was_allowed_and_asks_again_for_more() {
     use openrappter::layers::*;
-    let h = std::env::temp_dir().join(format!("allow-{}", std::process::id()));
+    let h = std::env::temp_dir().join(format!("allow-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);   // an older run may have had the same number
     let v = h.join("paid-layers").join("holo").join("1.0.0"); std::fs::create_dir_all(&v).unwrap();
     std::fs::write(h.join("paid-layers").join("holo").join("current"), "1.0.0").unwrap();
     std::fs::write(v.join("run.py"), "").unwrap();

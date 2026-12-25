@@ -53,6 +53,21 @@ private func cut(_ i: CGImage, _ shape: CGFloat, _ side: String) -> (CGImage, St
     let (a, b) = (max(1, box.width.rounded(.down)), max(1, box.height.rounded(.down)))
     return i.cropping(to: CGRect(x: min(at.x.rounded(), w - a), y: min((h - at.y - box.height).rounded(), h - b), width: a, height: b)).map { ($0, why) }
 }
+/// A photo that stands, whole, in a place that lies (or the other way round): over a soft, darker copy of itself. Cut, it would lose heads or feet.
+private func laid(_ i: CGImage, _ shape: CGFloat) -> CGImage? {
+    let is_ = CGFloat(i.width) / CGFloat(i.height), lies = shape < 0.8 && is_ > shape * 1.6
+    guard lies || shape > 1.2 && is_ < shape * 0.66 else { return nil }
+    let high = lies ? Int((CGFloat(min(1080, i.width)) / shape).rounded()) : min(1080, i.height), wide = Int((CGFloat(high) * shape).rounded()), all = CGRect(x: 0, y: 0, width: wide, height: high)
+    guard let c = sheet(wide, high), let back = cut(i, shape, "")?.0 else { return nil }
+    let soft = CIImage(cgImage: back).clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: CGFloat(back.width) / 28]).cropped(to: CGRect(x: 0, y: 0, width: back.width, height: back.height))
+    if let g = made(soft) { c.draw(g, in: all) }
+    c.setFillColor(CGColor(gray: 0, alpha: 0.28)); c.fill(all)
+    let w = lies ? CGFloat(wide) : CGFloat(high) * is_, h = w / is_
+    c.draw(i, in: CGRect(x: (CGFloat(wide) - w) / 2, y: (CGFloat(high) - h) / 2, width: w, height: h))
+    return c.makeImage()
+}
+/// A photo for its place on a slide: cut to that shape around the faces, or whole when it stands.
+func around(_ path: String, _ shape: CGFloat, _ most: Int = 1920) -> CGImage? { load(path, most).flatMap { laid($0, shape) ?? cut($0, shape, "")?.0 } }
 /// How far the horizon leans, in radians; nothing when there is none or it leans on purpose.
 private func leans(_ i: CGImage) -> CGFloat? {
     let ask = VNDetectHorizonRequest()
@@ -138,7 +153,7 @@ private func change(_ v: [String: Any], _ to: URL) -> [String: Any] {
         let w = Double(i.width) / 100, h = Double(i.height) / 100, r = CGRect(x: b[0] * w, y: b[1] * h, width: (b[2] - b[0]) * w, height: (b[3] - b[1]) * h).integral
         guard r.width >= 16, r.height >= 16, let p = i.cropping(to: r) else { return ["error": "has no such part."] }; i = p
     }
-    if let s = v["shape"] as? Double, s > 0.1, s < 10 { guard let (p, why) = cut(i, CGFloat(s), v["keep"] as? String ?? "") else { return ["error": "could not be cut."] }; i = p; told["cut around"] = why }
+    if v["whole"] as? Bool == true, let s = v["shape"] as? Double, let l = laid(i, CGFloat(s)) { i = l } else if let s = v["shape"] as? Double, s > 0.1, s < 10 { guard let (p, why) = cut(i, CGFloat(s), v["keep"] as? String ?? "") else { return ["error": "could not be cut."] }; i = p; told["cut around"] = why }
     let back = v["background"] as? String ?? ""
     if !back.isEmpty { guard let f = front(i, back) else { return ["error": "has nothing that stands clearly in front, or this Mac is older than macOS 14."] }; fine(f) }
     if v["better"] as? Bool == true { fine(CIImage(cgImage: i).autoAdjustmentFilters(options: [.redEye: true]).reduce(CIImage(cgImage: i)) { $1.setValue($0, forKey: kCIInputImageKey); return $1.outputImage ?? $0 }.cropped(to: CGRect(x: 0, y: 0, width: i.width, height: i.height))) }
@@ -272,6 +287,7 @@ private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ photo: S
 public func rappterPhoto(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard let v = (try? JSONSerialization.jsonObject(with: Data(String(cString: what).utf8))) as? [String: Any] else { return nil }
     let at = URL(fileURLWithPath: String(cString: to))
+    if let f = v["film"] as? [[String: Any]] { return (try? JSONSerialization.data(withJSONObject: film(f, v, at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     if let t = v["poster"] as? String { return (try? JSONSerialization.data(withJSONObject: poster(t, CGFloat(v["shape"] as? Double ?? 0.8), v["mood"] as? String ?? "", v["photo"] as? String, v["keep"] as? String ?? "", at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     let r = (v["photos"] as? [String]).map { $0.isEmpty ? ["error": "no photos"] : collage($0, CGFloat(v["shape"] as? Double ?? 1.4), v["words"] as? String ?? "", at) } ?? change(v, at)
     return (try? JSONSerialization.data(withJSONObject: r)).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) }

@@ -108,17 +108,31 @@ pub fn folder(home: &Path, to: &str, name: &str) -> Option<PathBuf> {
 }
 
 fn read_list(home: &Path) -> Vec<Value> { std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+/// A name as the ear hears it: small letters, one kind of apostrophe, an umlaut written one way (a Mac's disk knows two).
+pub fn plain(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        let joined = match c { '\u{308}' => Some(["aeiouy", "äëïöüÿ"]), '\u{301}' => Some(["aeiouyn", "áéíóúýń"]), '\u{300}' => Some(["aeiou", "àèìòù"]), '\u{302}' => Some(["aeiou", "âêîôû"]), '\u{303}' => Some(["ano", "ãñõ"]), '\u{327}' => Some(["c", "ç"]), '\u{30a}' => Some(["a", "å"]), _ => None };
+        match joined.and_then(|[from, to]| out.chars().last().and_then(|l| from.chars().position(|f| f == l)).and_then(|n| to.chars().nth(n))) {
+            Some(one) => { out.pop(); out.push(one); }
+            None => out.push(if matches!(c, '\u{2018}' | '\u{2019}' | '`') { '\'' } else { c }),
+        }
+    }
+    out
+}
 /// A file this raptr was given, by its name as ReadFile shows it (the second of one name is `bill.pdf (2)`) or its place.
 pub fn file(home: &Path, to: &str, said: &str) -> Option<PathBuf> {
-    let mut seen: Vec<PathBuf> = vec![];
+    let (mut seen, mut near): (Vec<PathBuf>, Option<PathBuf>) = (vec![], None);
     for g in read_list(home).iter().rev().filter(|g| g["to"] == to) {
         let Some(p) = g["path"].as_str().map(PathBuf::from).filter(|p| !seen.contains(p) && p.is_file()) else { continue };
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let n = 1 + seen.iter().filter(|q| q.file_name() == p.file_name()).count();
-        if said == p.to_string_lossy() || said == if n == 1 { name } else { format!("{name} ({n})") } { return Some(p); }
+        let name = if n == 1 { name } else { format!("{name} ({n})") };
+        if said == p.to_string_lossy() || said == name { return Some(p); }
+        if near.is_none() && plain(said) == plain(&name) { near = Some(p.clone()); }   // the same name with another apostrophe or umlaut
         seen.push(p);
     }
-    None
+    near
 }
 /// How long after the person named a folder it may be searched. One they dropped on the window may be searched any time.
 const NAMED: f64 = 15.0 * 60.0;
@@ -366,6 +380,16 @@ pub fn cli(args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_is_found_with_another_apostrophe_or_umlaut() {
+        let home = std::env::temp_dir().join(format!("rappter-plain-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("mind")).unwrap();
+        let at = home.join("Grandma\u{2019}s Fru\u{308}hstu\u{308}ck.pdf"); std::fs::write(&at, "x").unwrap();
+        hand(&home, "me", &[at.to_string_lossy().into_owned()]);
+        for said in ["Grandma's Frühstück.pdf", "grandma\u{2019}s fru\u{308}hstück.pdf"] { assert!(file(&home, "me", said).is_some_and(|p| p.is_file()), "{said}"); }
+        assert!(file(&home, "me", "Grandmas Frühstück.pdf").is_none() && file(&home, "you", "Grandma's Frühstück.pdf").is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
     #[test]
     fn only_what_was_handed_over_is_on_the_list_and_each_raptr_has_its_own() {
         let h = std::env::temp_dir().join(format!("given-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);

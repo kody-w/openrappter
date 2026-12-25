@@ -510,6 +510,11 @@ fn what_goes_along_unseen_is_named_and_taken_out() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 #[test]
+fn lots_are_drawn_by_real_chance() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
 fn photos_are_put_right_as_new_ones() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/photo_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

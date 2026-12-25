@@ -4,6 +4,7 @@ The file stands under the answer, to open with one press. It lies in OpenRappter
 of the person's is ever changed or replaced. Word and Excel files are written here by hand (they are small zips of XML),
 so nothing has to be installed.
 """
+import concurrent.futures
 import decimal
 import math
 import datetime
@@ -920,18 +921,21 @@ def slide_plan(text):
     """[(title, [(level, words)], rows, notes)]: a # begins a slide; what does not fit goes on to one more of the same name."""
     plan = []
     for line in text.replace("\r\n", "\n").split("\n"):
-        head = re.match(r"\s*#{1,6}\s+(.+)", line)
+        head = re.match(r"\s*#{1,6}(?:\s+(.*)|\s*$)", line)   # one with no words: a slide without a title
         note = re.match(r"(?i)\s*(?:\*\*)?(?:speaker )?notes?:(?:\*\*)?\s*(.*)", line)
         if head or re.fullmatch(r"\s*(-{3,}|\*{3,})\s*", line):
             if head:
-                plan.append([head.group(1).strip().strip("*"), [], [], [], False])
+                plan.append([(head.group(1) or "").strip().strip("*"), [], [], [], False, []])
             continue
         if not line.strip():
             continue
         if not plan:
-            plan.append(["", [], [], [], False])
+            plan.append(["", [], [], [], False, []])
         now = plan[-1]
-        if note:
+        photo = re.fullmatch(r"(?i)\s*!?\[(?:photo|picture|image):?\s*(.+?)\s*\]\s*", line)
+        if photo:
+            now[5].append(photo.group(1))
+        elif note:
             now[3] += [note.group(1)] if note.group(1).strip() else []
             now[4] = True   # what follows is spoken too
         elif now[4]:
@@ -944,10 +948,11 @@ def slide_plan(text):
             item = re.match(r"\s*(?:[-*\u2022]|\d+[.)])\s+(.+)", bare)
             now[1].append((1 if item and len(bare) - len(bare.lstrip()) >= 2 else 0, (bare if not item or re.match(r"\s*\d", bare) else item.group(1)).strip(), bool(item)))
     out = []
-    for title, lines, rows, notes, _ in plan:
+    for title, lines, rows, notes, _, photos in plan:
+        letters = 32 if photos else 62   # beside a photo half as many stand in a line
         parts, room, now = [], 0, []
         for l in lines:
-            need = 1 + len(l[1]) // 62
+            need = 1 + len(l[1]) // letters
             if now and room + need > 12:
                 parts.append(now)
                 room, now = 0, []
@@ -956,7 +961,27 @@ def slide_plan(text):
         for i in range(1, max(len(rows), 2) if rows else 0, 11):
             parts.append(([], rows[:1] + rows[i:i + 11]))
         for n, (l, r) in enumerate(parts or [([], [])]):
-            out.append((title + (" (%d)" % (n + 1) if n and title else ""), l, r, "\n".join(notes) if n == 0 else ""))
+            shows = photos[n:n + 1] if not r else []
+            out.append((title + (" (%d)" % (n + 1) if n and title else ""), l, r, "\n".join(notes) if n == 0 else "", shows[0] if shows else None))
+        for p in photos[len(parts or [0]) if not rows else 0:]:   # more photos than places: each on a slide of its own
+            out.append(("", [], [], "", p))
+    return out
+
+
+def opens(n, many, title, lines, rows):
+    """Whether a slide stands in full color: the first one, and a last one that only says goodbye."""
+    listed = any(item for _, _, item in lines)
+    return bool(title and not rows and len(lines) <= 2 and all(len(w) < 120 for _, w, _ in lines) and (n == 1 and (not listed or many > 1 and len(lines) == 1) or n == many > 2 and lines and not listed))
+
+
+def on_paper(plan, photos):
+    """Slides for native/Slides.swift; `photos` from the name of one to its place."""
+    out = []
+    for n, (title, lines, rows, _, photo) in enumerate(plan, 1):
+        wide = max(map(len, rows)) if rows else 0
+        right = [x > 0 and len(rows) > 1 and all(MONEY.fullmatch(w) or NUMBER.fullmatch(w) or w in ("", "-") for w in (str(r[x]).replace("*", "").strip() for r in rows[1:] if x < len(r))) for x in range(wide)]
+        out.append({"title": pieces(title) if title else [], "opening": opens(n, len(plan), title, lines, rows), "lines": [{"level": l, "runs": pieces(w), "item": i} for l, w, i in lines],
+                    "rows": [[pieces(str(w)) for w in r] for r in rows], "right": right, **({"photo": photos[photo]} if photo else {})})
     return out
 
 
@@ -994,14 +1019,25 @@ def slide_table(rows, n):
             % (n, TEXT[0], TEXT[1], sum(widths), 400000 * len(rows), "".join('<a:gridCol w="%d"/>' % w for w in widths), out))
 
 
-def pptx(text):
+def shown_in(photo, at, name):
+    """A photo in its place on a slide, cut to it from the middle where it has another shape."""
+    (w, h), want = dots(photo), at[2] / at[3]
+    over, high = max(0, 1 - want * h / w), max(0, 1 - w / want / h)
+    return ('<p:pic><p:nvPicPr><p:cNvPr id="7" name="Photo" descr="%s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="%d" t="%d" r="%d" b="%d"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+            '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
+            % ((clean(name).replace('"', "&quot;"),) + (int(over * 5e4), int(high * 5e4)) * 2 + tuple(at)))
+
+
+def pptx(text, color=None, photos=None):
+    """`photos`: from the name in [photo: ...] and the shape of its place to the bytes of a JPG or PNG."""
     links = lambda *l: HEAD + '<Relationships xmlns="%s/relationships">%s</Relationships>' % (PKG, "".join('<Relationship Id="rId%d" Type="%s/%s" Target="%s"/>' % (i, REL, k, t) for i, (k, t) in enumerate(l, 1)))
     fill = lambda c: '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % c
     tree = lambda inner, name="", bg="": "<p:cSld%s>%s<p:spTree>%s%s</p:spTree></p:cSld>" % (' name="%s"' % name if name else "", bg, GROUP, inner)
     number_ = lambda n, at=None: box(n, "Number", 'type="sldNum" sz="quarter" idx="12"', '<a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US"/><a:t>%s</a:t></a:fld><a:endParaRPr lang="en-US"/></a:p>', at)
     some = "<a:p>%s</a:p>"
     # the look: a calm green for titles, dark words on white
-    colors = [("dk1", "1F2421"), ("lt1", "FFFFFF"), ("dk2", "33413A"), ("lt2", "D9E2DD"), ("accent1", "1E6B4C"), ("accent2", "C8743B"), ("accent3", "7C8B84"), ("accent4", "D9A441"), ("accent5", "3E7CB1"), ("accent6", "6BA368"), ("hlink", "1E6B4C"), ("folHlink", "7C8B84")]
+    ink, pale = PAINTS.get(color, ("1E6B4C", "D9E2DD"))
+    colors = [("dk1", "1F2421"), ("lt1", "FFFFFF"), ("dk2", "33413A"), ("lt2", pale), ("accent1", ink), ("accent2", "C8743B"), ("accent3", "7C8B84"), ("accent4", "D9A441"), ("accent5", "3E7CB1"), ("accent6", "6BA368"), ("hlink", ink), ("folHlink", "7C8B84")]
     font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>'
     plain = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
     theme = HEAD + ('<a:theme xmlns:a="%s" name="Calm"><a:themeElements><a:clrScheme name="Calm">%s</a:clrScheme><a:fontScheme name="Calm"><a:majorFont>%s</a:majorFont><a:minorFont>%s</a:minorFont></a:fontScheme><a:fmtScheme name="Calm"><a:fillStyleLst>%s</a:fillStyleLst>'
@@ -1026,22 +1062,34 @@ def pptx(text):
     for i, (kind, name, inner) in enumerate(layouts, 1):
         more.append(("ppt/slideLayouts/slideLayout%d.xml" % i, "presentationml.slideLayout", HEAD + '<p:sldLayout %s type="%s" preserve="1">%s%s</p:sldLayout>' % (NAMES, kind, tree(inner, name), SAME_COLORS)))
         rels.append(("ppt/slideLayouts/_rels/slideLayout%d.xml.rels" % i, links(("slideMaster", "../slideMasters/slideMaster1.xml"))))
-    plan = slide_plan(text)
-    for n, (title, lines, rows, notes) in enumerate(plan, 1):
-        opening = n == 1 and title and not rows and len(lines) <= 2 and not any(item for _, _, item in lines) and all(len(w) < 120 for _, w, _ in lines)
+    plan, media = slide_plan(text), []
+    whole, half = (0, 0, WIDE, HIGH), (WIDE * 54 // 100, 0, WIDE - WIDE * 54 // 100, HIGH)
+    white = fill("bg1")
+    # Even, not a fade: the previews of a Mac paint a fade in solid black.
+    band = lambda y: ('<p:sp><p:nvSpPr><p:cNvPr id="8" name="Behind the words"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+                      '<a:solidFill><a:srgbClr val="000000"><a:alpha val="45000"/></a:srgbClr></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>' % (y, WIDE, HIGH - y))
+    for n, (title, lines, rows, notes, photo) in enumerate(plan, 1):
         listed = any(item for _, _, item in lines)
-        para = lambda l: '<a:p>%s%s</a:p>' % ('<a:pPr lvl="1"/>' if l[0] else "" if opening or l[2] or not listed and len(lines) > 1 else '<a:pPr marL="0" indent="0"><a:buNone/></a:pPr>', said(l[1]))
-        need = sum(1 + len(w) // 62 for _, w, _ in lines)
+        opening = opens(n, len(plan), title, lines, rows)
+        alone = photo and (opening or not lines)   # the photo fills the slide, the title stands on it
+        look = white if opening or alone else ""
+        para = lambda l: '<a:p>%s%s</a:p>' % ('<a:pPr lvl="1"/>' if l[0] else "" if opening or l[2] or not listed and len(lines) > 1 else '<a:pPr marL="0" indent="0"><a:buNone/></a:pPr>', said(l[1], look))
+        need = sum(1 + len(w) // (32 if photo else 62) for _, w, _ in lines)
         fit = "<a:bodyPr>%s</a:bodyPr>" % ('<a:normAutofit fontScale="%d000"/>' % (85 if need < 11 else 75) if need > 8 else "<a:normAutofit/>")
-        inner = box(2, "Title", 'type="%s"' % ("ctrTitle" if opening else "title"), some % said(title) if title else "")
+        inner = box(2, "Title", 'type="%s"' % ("ctrTitle" if opening else "title"), some % said(title, look) if title else "", (EDGE, 3800000, WIDE - 2 * EDGE, 1400000) if opening and photo else None if not photo else (EDGE, 5500000, WIDE - 2 * EDGE, 1000000) if alone else (EDGE, TOP[1], half[0] - EDGE - 300000, TOP[3]))
         layout = 1 if opening else 3 if rows else 2
         if rows:
             inner += slide_table(rows, 3)
         elif not opening or lines:
-            inner += box(3, "Text", 'type="subTitle" idx="1"' if opening else 'idx="1"', "".join(map(para, lines)), fit="" if opening else fit)
-        inner += "" if opening else number_(4) % n
-        more.append(("ppt/slides/slide%d.xml" % n, "presentationml.slide", HEAD + "<p:sld %s>%s%s</p:sld>" % (NAMES, tree(inner), SAME_COLORS)))
-        rels.append(("ppt/slides/_rels/slide%d.xml.rels" % n, links(("slideLayout", "../slideLayouts/slideLayout%d.xml" % layout), *([("notesSlide", "../notesSlides/notesSlide%d.xml" % n)] if notes else []))))
+            inner += box(3, "Text", 'type="subTitle" idx="1"' if opening else 'idx="1"', "".join(map(para, lines)), (EDGE, TEXT[1], half[0] - EDGE - 300000, TEXT[3]) if photo and not opening else (EDGE, 5300000, WIDE - 2 * EDGE, 900000) if photo else None, "" if opening else fit)
+        inner += "" if opening or photo else number_(4) % n
+        if photo:
+            shown = photos(photo, whole[2] / whole[3] if alone else half[2] / half[3])
+            media.append(("ppt/media/image%d.%s" % (n, "png" if shown[:1] == b"\x89" else "jpg"), shown))
+            inner = shown_in(shown, whole if alone else half, photo) + (band(3700000 if opening else 5450000) if alone and title else "") + inner
+        ground = "<p:bg><p:bgPr>%s<a:effectLst/></p:bgPr></p:bg>" % fill("accent1") if opening else ""
+        more.append(("ppt/slides/slide%d.xml" % n, "presentationml.slide", HEAD + "<p:sld %s>%s%s</p:sld>" % (NAMES, tree(inner, bg=ground), SAME_COLORS)))
+        rels.append(("ppt/slides/_rels/slide%d.xml.rels" % n, links(("slideLayout", "../slideLayouts/slideLayout%d.xml" % layout), *([("image", "../media/" + media[-1][0].split("/")[-1])] if photo else []), *([("notesSlide", "../notesSlides/notesSlide%d.xml" % n)] if notes else []))))
         if notes:
             page = '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>'
             page += box(3, "Notes", 'type="body" idx="1"', "".join(some % said(w) for w in notes.split("\n")))
@@ -1059,7 +1107,7 @@ def pptx(text):
         NAMES, '<p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst>' % (last + 1) if spoken else "", "".join('<p:sldId id="%d" r:id="rId%d"/>' % (255 + n, 1 + n) for n in range(1, len(plan) + 1)), WIDE, HIGH))
     inner = [("rId1", "slideMaster", "slideMasters/slideMaster1.xml")] + [("rId%d" % (1 + n), "slide", "slides/slide%d.xml" % n) for n in range(1, len(plan) + 1)] + [("rId%d" % last, "theme", "theme/theme1.xml")]
     inner += [("rId%d" % (last + 1), "notesMaster", "notesMasters/notesMaster1.xml")] if spoken else []
-    return packed(package("ppt/presentation.xml", "presentationml.presentation.main", more, inner) + [("ppt/presentation.xml", show)] + rels), len(plan)
+    return packed(package("ppt/presentation.xml", "presentationml.presentation.main", more, inner) + [("ppt/presentation.xml", show)] + rels + media), len(plan)
 
 
 def program():
@@ -1186,16 +1234,21 @@ class MakeFileAgent(BasicAgent):
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound"], "description": "sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
-                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
+                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown. A line [photo: name.jpg] puts a photo they gave you on that slide: beside its lines, or over all of it when there are none (its title then stands on it); under the first title behind that. For photos shown as slides: one on each, few words."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting; =IF, =ROUND, =PMT, =SUMIF, =VLOOKUP and other plain ones too, names in English, commas between. What they may want to change (a rate, an amount, a price) stands once in a cell of its own beside the table, and formulas point at it like $H$1."},
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
+                    "as_slides": {"type": "boolean", "description": "For pdf: slides, with `text` written as for powerpoint (its [photo: ...] lines too) and `color`: for somebody without PowerPoint, or a phone. Slides you made before: the same text and color again, never photos made for it."},
+                    "music": {"type": "string", "description": "For film: a piece of music they gave you, by its name. You have none of your own: without it the film is silent; say that they can hand you one."},
+                    "read_aloud": {"type": "boolean", "description": "For film: a voice of this computer tells it, when they want it told or read to somebody. It reads the words of each slide, or what stands behind 'Notes: ' on it: write there what one would tell, one or two sentences, only what they told you or what the photo shows: it is their life, add nothing to it."},
+                    "stands": {"type": "boolean", "description": "For film: upright, for a phone, a status or a story."},
+                    "seconds": {"type": "integer", "description": "For film: how long all of it shall last, when they say so. Left out, each slide stays as long as it takes to read."},
                     "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
-                    "color": {"type": "string", "enum": ["green", "blue", "orange", "rose", "violet"], "description": "For pdf and word: always for what hangs on a wall or lies in a kitchen (a plan, a recipe, a list, a chart, a how-to, a sign for a party): headings in that color, a friendlier letter. Never for letters, bills, contracts, school tests and what goes to an office."},
+                    "color": {"type": "string", "enum": ["green", "blue", "orange", "rose", "violet"], "description": "For powerpoint: the one that suits it. For pdf and word: always for what hangs on a wall or lies in a kitchen (a plan, a recipe, a list, a chart, a how-to, a sign for a party): headings in that color, a friendlier letter. Never for letters, bills, contracts, school tests and what goes to an office."},
                     "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
                     "photo": {"type": "string", "description": "For pdf and word, with text: one photo they gave you, by its name, to stand large over the words, as on a poster."},
                     "logo": {"type": "string", "description": "For pdf and word, with text: the logo they gave you, by its name. It stands small at the top left, as on an invoice or a letter."},
@@ -1218,6 +1271,91 @@ class MakeFileAgent(BasicAgent):
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
+
+    @staticmethod
+    def told(slide):
+        """What a voice says while a slide is shown: its notes, else its words."""
+        title, lines, rows, notes, _ = slide
+        end = lambda w: w if re.search(r"[.!?:\u2026]\W*$", w) else w + "."
+        return notes.strip() or "\n".join(end(re.sub(r"\*\*?", "", w).strip()) for w in [title] + [w for _, w, _ in lines] if w.strip())
+
+    def film(self, kwargs, plan, found, more, sorry):
+        """The slides as a film; the Mac writes it (native/Film.swift)."""
+        what = {"film": on_paper(plan, found), "color": str(kwargs.get("color") or "").lower()}
+        try:
+            what["seconds"] = min(900, max(0, float(kwargs.get("seconds") or 0)))
+        except (TypeError, ValueError):
+            pass
+        if str(kwargs.get("music") or "").strip():
+            name = str(kwargs["music"]).strip()
+            at = handed().get(name)
+            if not at or not at.lower().endswith((".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".caf", ".flac")):
+                return sorry("They gave you no music with that name. Ask them to drop the piece on the window, or make the film without.")
+            what["music"] = at
+        if not program():
+            return sorry("I can make a film only on a Mac for now. Offer the photos as slides.")
+        what["stands"] = str(kwargs.get("stands")).lower() == "true"
+        voices = []
+        if str(kwargs.get("read_aloud")).lower() == "true":
+            whole = " ".join(self.told(s) for s in plan)
+            for s, slide in zip(plan, what["film"]):
+                words = self.told(s)
+                if not words:
+                    continue
+                v, f = place("Voice for a film", "m4a")
+                os.close(f)
+                voices.append((v, words, slide))
+
+            def speak(v):
+                r = subprocess.run([program(), "--sound", v[0]], input=v[1].encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+                return {} if r.returncode == 0 else json.loads(r.stdout.decode("utf-8") or "{}")
+            try:
+                with concurrent.futures.ThreadPoolExecutor(4) as few:
+                    bad = next((b for b in few.map(speak, voices) if b), None)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                bad = {}
+                voices, _ = [], [os.path.exists(v[0]) and os.remove(v[0]) for v in voices]
+            if bad or not voices:
+                for v in voices:
+                    os.path.exists(v[0]) and os.remove(v[0])
+                return sorry((bad or {}).get("error") or ("The voice of this Mac did not answer." if whole.strip() else "There are no words on the slides to read. Write 'Notes: ' lines."))
+            for v, _, slide in voices:
+                slide["voice"] = v
+        to, f = place(kwargs.get("name"), "mp4")
+        os.close(f)
+        said = {}
+        try:
+            r = subprocess.run([program(), "--photo", to], input=json.dumps(what).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300)
+            said = json.loads(r.stdout.decode("utf-8") or "{}")
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        for v in voices:
+            os.path.exists(v[0]) and os.remove(v[0])
+        if not said.get("seconds") or not os.path.getsize(to):
+            os.remove(to)
+            return sorry("One of the photos can't be opened: the one on slide %d." % (said["photo"] + 1) if isinstance(said.get("photo"), int) else said.get("error") or "The film could not be made.")
+        more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": ("a voice of this computer tells it, their music softly under it" if "music" in what else "a voice of this computer tells it") if voices else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "none: it is silent"})
+        if os.path.basename(to) != wanted(kwargs.get("name"), "mp4"):
+            more["named"] = wanted(kwargs.get("name"), "mp4")
+        return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)
+
+    def cut(self, path, shape):
+        """The bytes of a photo for a place of that shape (wide / high): on a Mac cut around the faces, elsewhere as it is."""
+        to = None
+        if program():
+            to, f = place("For a slide", "jpg")
+            os.close(f)
+        try:
+            if to and not subprocess.run([program(), "--photo", to], input=json.dumps({"photo": path, "shape": shape, "whole": True, "long": 1920}).encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode and os.path.getsize(to):
+                path = to
+            with open(path, "rb") as f:
+                data = f.read(20_000_001)
+        finally:
+            if to:
+                os.remove(to)
+        if not all(dots(data) or (0,)) or len(data) > 20e6:
+            raise ValueError("%s can't go on a slide. It takes a JPG or a PNG of up to 20 MB." % os.path.basename(path))
+        return data
 
     def photos(self, kwargs, all_, sorry):
         """Each photo, and each page of a PDF, as a JPG, in its own size or small. More than eight come in one zip."""
@@ -1361,7 +1499,7 @@ class MakeFileAgent(BasicAgent):
         if kwargs.get("pages"):
             return self.joined(kwargs, sorry)
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
-        ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt", "powerpoint": "pptx", "pptx": "pptx", "slides": "pptx"}.get(kind)
+        ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt", "powerpoint": "pptx", "pptx": "pptx", "slides": "pptx", "film": "mp4", "video": "mp4", "movie": "mp4", "mp4": "mp4"}.get(kind)
         if not ending:
             return sorry("I can make a Word file, an Excel file, a PowerPoint file, a PDF or a text file.")
         more = {}
@@ -1456,6 +1594,7 @@ class MakeFileAgent(BasicAgent):
                     if any(g["path"].lower().endswith(".pdf") for g in given):
                         return sorry("Only photos can stand over the months, no PDF.")
                     days["photos"] = [g["path"] for g in given]
+            slides_ = ending == "pdf" and (str(kwargs.get("as_slides")).lower() == "true" or bool(re.search(r"(?im)^\s*!?\[photo:.+\]\s*$", text)))
             card = {"front": text, "inside": str(kwargs.get("inside") or ""), "left": str(kwargs.get("inside_left") or "")} if ending == "pdf" and str(kwargs.get("inside") or "").strip() else None
             if card and (labels or scan or rows):
                 return sorry("A card to fold has a front and words inside, nothing else. Make the other as a file of its own.")
@@ -1480,20 +1619,37 @@ class MakeFileAgent(BasicAgent):
                 if not all(dots(image) or (0,)) or len(image) > 20e6:
                     return sorry("Word takes a JPG or a PNG of up to 20 MB there. Make it a JPG first (kind jpg, small), then use that one.")
             data = docx(text, letters, image, logo, str(kwargs.get("color") or "").lower()) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            if ending in ("pptx", "mp4") or slides_:
+                names = [n for s in slide_plan(text) for n in s[4:] if n]
+                found = {}
+                for n in names[:80]:
+                    given = page_list([n])
+                    if isinstance(given, str) or given[0]["path"].lower().endswith(".pdf"):
+                        return sorry(given if isinstance(given, str) else "On a slide goes a photo. %s is a PDF: make it a JPG first (kind jpg)." % n)
+                    found[n] = given[0]["path"]
+                if len(names) > 80:
+                    return sorry("At most 80 photos in one file.")
+                if names:
+                    more["photos in it"] = len(names)
+            if ending == "mp4":
+                return self.film(kwargs, slide_plan(text), found, more, sorry)
             if ending == "pptx":
-                data, more["slides"] = pptx(text)
+                try:
+                    data, more["slides"] = pptx(text, str(kwargs.get("color") or "").lower(), lambda n, shape: self.cut(found[n], shape))
+                except ValueError as e:
+                    return sorry(str(e))
         try:
             to, f = place(kwargs.get("name"), ending)
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(days and {"title": os.path.basename(to)[:-4], "calendar": days, "one page": str(kwargs.get("one_page")).lower() == "true", "color": kwargs.get("color") if kwargs.get("color") in ("green", "blue", "orange", "rose", "violet") else "blue"} or paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo, str(kwargs.get("color") or "").lower() or None)).encode("utf-8"), capture_output=True, timeout=60)
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps({"title": os.path.basename(to)[:-4], "slides": on_paper(slide_plan(text), found), "color": str(kwargs.get("color") or "").lower()} if slides_ else days and {"title": os.path.basename(to)[:-4], "calendar": days, "one page": str(kwargs.get("one_page")).lower() == "true", "color": kwargs.get("color") if kwargs.get("color") in ("green", "blue", "orange", "rose", "violet") else "blue"} or paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo, str(kwargs.get("color") or "").lower() or None)).encode("utf-8"), capture_output=True, timeout=60)
                 drawn = p and p.returncode == 0
                 try:
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are
                 except ValueError:
                     pass
-                if drawn and not days and 1 < more.get("pages", 1) <= 12:   # what stands where, so that nobody says "the answers are on page 2" when they are not
+                if drawn and not days and not slides_ and 1 < more.get("pages", 1) <= 12:   # what stands where, so that nobody says "the answers are on page 2" when they are not
                     seen = subprocess.run([program(), "--words-in", to], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
                     sheets_ = re.split(r"(?m)^\[page (\d+)\]\n", seen)
                     more["each page"] = {n: "%s ... %s" % (w.strip().split("\n")[0][:60], w.strip().split("\n")[-1][:60]) for n, w in zip(sheets_[1::2], sheets_[2::2]) if w.strip()}
@@ -1502,7 +1658,7 @@ class MakeFileAgent(BasicAgent):
                     more["the code"] = "I read it again on the finished sheet, and it works. It says: " + seen.split("[a code to scan stands on it, and says: ", 1)[1].split("]\n")[0].strip().rstrip("]")[:300] if "[a code to scan stands on it, and says: " in seen else "I could NOT read it on the finished sheet: say so, and offer fewer on a sheet."
                 if not drawn or not os.path.getsize(to):
                     os.remove(to)
-                    return sorry("I could not make that code." if p and p.returncode == 1 and scan else "That photo can't be opened." if p and p.returncode == 1 and photo else "I can make a PDF only on a Mac for now. Offer a Word file.")
+                    return sorry("I could not make that code." if p and p.returncode == 1 and scan else "That photo can't be opened." if p and (p.returncode == 1 and photo or p.returncode == 2 and slides_) else "I can make a PDF only on a Mac for now. Offer a Word file.")
         except (OSError, subprocess.TimeoutExpired) as e:
             return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
         if os.path.basename(to) != wanted(kwargs.get("name"), ending):   # that name was taken: made again in one answer, only this one is shown (files_made in src/mind.rs)

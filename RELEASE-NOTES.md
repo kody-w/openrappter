@@ -1,4 +1,10 @@
-**OpenRappter 4.38.0.** Invitations with your own photo: it fills the top and runs out into a color, and the words stand below, so nobody is covered.
+**OpenRappter 4.41.0.** A film can be told by a voice, for somebody who can't read well any more, and it can stand upright for a phone. And lots, teams, dice and coins are drawn by real chance.
+
+**New in 4.40.0.** A little film from your photos, with your own music under it. And slides as a PDF, for somebody who only has a phone.
+
+**New in 4.39.0.** Slides with your photos: beside the words or filling the slide, in a color that suits them.
+
+**New in 4.38.0.** Invitations with your own photo: it fills the top and runs out into a color, and the words stand below, so nobody is covered.
 
 **New in 4.37.0.** Calendars to hang up: a full sheet for each month with room to write, or the whole year on one, with your birthdays and vacations in it, and your photos over the months if you like. Word files can have color now too.
 

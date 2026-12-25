@@ -322,10 +322,19 @@ pub fn warm(home: PathBuf) {
 }
 
 /// `openrappter --words-in <file>`: the words in a PDF or a picture. 0 with the words, else 1 with why not.
-/// `openrappter --picture-in <file> <copy.jpg>`: a small copy of a picture, with nothing in it but the picture.
+/// `openrappter --picture-in <file> <copy.jpg> [whole]`: a small copy of a picture, or one in its own size, with nothing in it but the picture.
+/// `openrappter --pdf-unseen <file> [copy.pdf [black]]`: what goes along with a PDF unseen, as JSON, and a copy without it, in which
+/// the words on the input (a JSON list) are blacked out.
 pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(i) = args.iter().position(|a| a == "--picture-in") {
-        return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to)) => 0, _ => 1 });
+        return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to), args.get(i + 3).is_some_and(|w| w == "whole")) => 0, _ => 1 });
+    }
+    if let Some(i) = args.iter().position(|a| a == "--pdf-unseen") {
+        // The words to black out come on the input: a list of programs that run would show them to everybody on this computer.
+        let mut black = String::new();
+        if args.get(i + 3).is_some_and(|a| a == "black") { let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut black); }
+        let told = args.get(i + 1).and_then(|f| crate::senses::pdf_unseen(Path::new(f), args.get(i + 2).map(Path::new), (!black.is_empty()).then_some(&black)));
+        return Some(match told { Some(t) => { println!("{t}"); 0 } None => 1 });
     }
     let i = args.iter().position(|a| a == "--words-in")?;
     let r = args.get(i + 1).ok_or_else(|| "Which file?".to_string()).and_then(|f| crate::read_before::words(&crate::record::default_home(), Path::new(f)));

@@ -489,6 +489,16 @@ fn a_file_of_theirs_is_changed_as_a_copy() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 #[test]
+fn slides_of_theirs_are_changed_as_a_copy() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/change_slides_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn what_goes_along_unseen_is_named_and_taken_out() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clean_copy_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
 fn a_mail_is_written_and_never_sent() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/draft_mail_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -519,8 +529,10 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
     for (name, one, want) in [("sees", claude, "I see 1, aGk=, ['stream-json', '"), ("reads", account("other", "print(json.dumps({'content': p[-900:]}))"), "takes only words")] {
         let r = rig_with(name, 4, 5000, vec![one]);
         let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(agents.join("eyes_agent.py"), "class Ability:\n    name = 'Eyes'\n    def perform(self):\n        self.pictures = [{'name': 'roof.png', 'jpeg': 'aGk='}]\n        return 'Price 900'\n").unwrap();
-        let a = said(r.port, "look Eyes"); assert!(a.contains(want), "{name}: {a}");
+        std::fs::write(agents.join("eyes_agent.py"), "class Ability:\n    name = 'Eyes'\n    def perform(self):\n        self.pictures = [{'name': 'roof.png', 'jpeg': 'aGk='}]\n        return 'Price 900. When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows.'\n").unwrap();
+        let v = post(r.port, json!({"user_input": "look Eyes"})).1; let a = v["response"].as_str().unwrap_or("").to_string(); assert!(a.contains(want), "{name}: {a}");
+        // With the next question this comes back without the picture: whoever saw it must not think it was guessed.
+        assert_eq!(v["agent_logs"].as_str().unwrap().contains("You looked at the picture itself for that answer"), name == "sees", "{v}");
     }
 }
 

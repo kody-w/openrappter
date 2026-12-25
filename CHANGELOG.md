@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.20.0
+
+- **"Can I send this?"** It tells what goes along with a file though nobody sees it: comments, struck-out prices, hidden words, sheets and slides, speaker notes, who wrote it, and in a photo the exact place it was taken. One yes, and a clean copy stands under the answer. Also for the HEIC photos of a phone, on a Mac.
+- **A black bar in a PDF often hides nothing**: the words under it can be copied out. It says so, and makes a copy in which they are really gone, together with notes, packed-in files, who wrote it, and the place in photos. It doesn't read what lies under a bar either, so no AI gets it. On a Mac.
+- **"Black out who I am, and the money."** In a PDF, a scan, a photo of a page, a Word file, slides or a text, as a copy: the bar stands there, and the words under it are really gone. It says what it left, and what it did not find.
+- What a PDF holds in white on white is marked as something nobody sees, and not taken for what the page says.
+- **Slides.** "Make me a few slides for our club evening, with what I should say": a PowerPoint file in a calm look. Drop one on it: "the party is on May 10 now, take out the slide about the money." Your own file stays as it is, and nothing of a slide that was taken out stays in the copy.
+- **Rows can be sorted**, whole and with their sums. Where rows count with each other, like a running balance, it says so and leaves them.
+- **With no AI account it is of real use.** A letter dropped on it is read and answered, a Word file or a table is made with the right total, "every Friday at 4" is the afternoon, a sum is counted and not guessed, and "my name is Ada" is kept. Before, a dropped file got "Here is the plan for today".
+- The window says truly who answers when nobody is signed in, and "Sign in" is there when it says to press it.
+- Amounts in a table stand at the right, so they can be read down.
+- It stays sure of what it saw in a picture. A question later it used to say that it had made it up.
+- A letter's page heads, feet and footnotes are read too, and slides are counted in the order they are shown.
+
 ## 4.19.0
 
 - **It changes your files, as a copy.** Drop an Excel table on it: "add October, rent 1450, power 120.50." The new row stands before the total, the sums take it in, charts and colours go along. "Fix the spelling in this letter": only the wrong letters change, bold stays bold. Your own file is never written to.

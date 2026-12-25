@@ -6,12 +6,15 @@ and the sums, charts and marks that end there take it in. Standard library only.
 """
 import csv
 import datetime
+import html
 import importlib.util
 import io
 import json
 import os
 import posixpath
 import re
+import subprocess
+import tempfile
 import zipfile
 from xml.dom import minidom
 
@@ -95,7 +98,7 @@ class Packed:
         self.z = zipfile.ZipFile(path)
         if sum(i.file_size for i in self.z.infolist()) > MOST:
             raise Sorry("That file is too big for me to change.")
-        self.names, self.open, self.gone = self.z.namelist(), {}, set()
+        self.names, self.open, self.gone, self.born = self.z.namelist(), {}, set(), []
 
     def xml(self, name):
         if name not in self.open:
@@ -106,6 +109,35 @@ class Packed:
                 raise Sorry("That is not a plain document.")
             self.open[name] = minidom.parseString(data)
         return self.open[name]
+
+    def raw(self, name):
+        return self.open[name].toxml(encoding="UTF-8") if name in self.born else self.z.read(name)
+
+    def bear(self, name, doc, kind=None):
+        """A part that was not there before."""
+        self.names.append(name)
+        self.born.append(name)
+        self.open[name] = doc
+        if kind:
+            all_ = self.xml("[Content_Types].xml").documentElement
+            e = new(all_, "Override")
+            e.setAttribute("PartName", "/" + name)
+            e.setAttribute("ContentType", kind)
+            all_.appendChild(e)
+
+    def tidy_up(self):
+        """What nothing leads to any more goes too: the pictures and notes of a slide that was taken out."""
+        reached, todo = set(), [p for _, p in self.links("").values()]
+        while todo:
+            n = todo.pop()
+            if n in self.names and n not in reached:
+                reached.add(n)
+                todo += [p for _, p in self.links(n).values()]
+        for n in [n for n in self.names if not n.endswith(("/", ".rels")) and n != "[Content_Types].xml" and n not in reached and n not in self.gone]:
+            self.drop(n)
+        for n in [n for n in self.names if n.endswith(".rels") and n != "_rels/.rels"]:
+            if posixpath.join(posixpath.dirname(posixpath.dirname(n)), posixpath.basename(n)[:-5]) in self.gone:
+                self.gone.add(n)
 
     def links(self, name):
         """Where a part's links lead: {id: (kind, part)}"""
@@ -124,7 +156,7 @@ class Packed:
             if e.getAttribute("PartName") == "/" + name:
                 e.parentNode.removeChild(e)
         for rel in [n for n in self.names if n.endswith(".rels")]:
-            if posixpath.basename(name) in self.z.read(rel).decode("utf-8", "replace"):
+            if posixpath.basename(name) in self.raw(rel).decode("utf-8", "replace"):
                 for r in under(self.xml(rel), "Relationship"):
                     if posixpath.basename(r.getAttribute("Target")) == posixpath.basename(name):
                         r.parentNode.removeChild(r)
@@ -136,6 +168,9 @@ class Packed:
                 if i.filename in self.gone:
                     continue
                 to.writestr(i, self.open[i.filename].toxml(encoding="UTF-8") if i.filename in self.open else self.z.read(i.filename), compress_type=i.compress_type)
+            for n in self.born:
+                if n not in self.gone:
+                    to.writestr(n, self.raw(n))
         return out.getvalue()
 
 
@@ -185,6 +220,15 @@ def words_of(e):
 SAME = [("'\u2018\u2019\u02bc", "['\u2018\u2019\u02bc]"), ("\"\u201c\u201d\u201e", "[\"\u201c\u201d\u201e]"), ("-\u2010\u2011\u2013\u2014", "[-\u2010\u2011\u2013\u2014]")]
 
 
+def whole(text, find):
+    """Where the words stand as whole words, in any case (to black them out)."""
+    return [(m.start(), m.end()) for m in re.finditer(WHOLE(find), text, re.I)]
+
+
+def WHOLE(find):
+    return r"(?<![^\W_])" + r"\s+".join(map(re.escape, find.split())) + r"(?![^\W_])"
+
+
 def spots(text, find):
     """Where the words stand; when not letter for letter, then with any spaces, quotes and dashes."""
     out = [(m.start(), m.end()) for m in re.finditer(re.escape(find), text)]
@@ -228,7 +272,7 @@ class Line:
     def __init__(self, p, para="p"):
         self.p, self.at, self.text = p, [], ""
         for e in under(p, "t", "tab", "br", "cr", "rPh"):
-            if (over(e, para) if e.localName != "rPh" else None) is not p or over(e, "tabs") or over(e, "rPh"):
+            if (over(e, para) if e.localName != "rPh" else None) is not p or over(e, "tabs") or over(e, "tabLst") or over(e, "rPh"):
                 continue
             s = words_of(e) if e.localName == "t" else "\t" if e.localName == "tab" else "\n"
             self.at += [(e if e.localName == "t" else None, i) for i in range(len(s))]
@@ -261,9 +305,11 @@ class Line:
 def swap(lines, c, told):
     """find -> replace over the lines."""
     find, to = str(c["find"]), str(c.get("replace") or "")
-    found = [(l, spots(l.text, find)) for l in lines]
+    found = [(l, (whole if c.get("black") else spots)(l.text, find)) for l in lines]
     many = sum(len(s) for l, s in found if not over(l.p, "Fallback"))
     if not many:
+        if c.get("black"):   # inside a longer one that is black already, or in a part that `clean` takes out
+            return
         raise Sorry("'%s' does not stand in the file. Read it and take the words as they stand there; one line at a time." % find[:100])
     if many > 1 and not c.get("everywhere"):
         raise Sorry("'%s' stands there %d times. Take more words around the right one, or say everywhere." % (find[:100], many))
@@ -289,8 +335,18 @@ class Word:
     def lines(self):
         return [Line(p) for n in self.parts for p in under(self.z.xml(n), "p")]
 
+    def body(self):
+        """Where lines and rows may come and go."""
+        return [self.main]
+
+    def places(self):
+        return [(l.text, l.p) for m in self.body() for l in map(Line, under(m, "p")) if not over(l.p, "Fallback")]
+
     def rows(self):
-        return [("  |  ".join(" ".join(" ".join(Line(p).text for p in under(c, "p")).split()) for c in kids(r, "tc")), r) for r in under(self.main, "tr")]
+        return [("  |  ".join(" ".join(" ".join(Line(p).text for p in under(c, "p")).split()) for c in kids(r, "tc")), r) for m in self.body() for r in under(m, "tr")]
+
+    def in_cell(self, tc):
+        return kids(tc, "p")
 
     def fill(self, p, words):
         """The paragraph says this now, in the look its first words have."""
@@ -333,15 +389,15 @@ class Word:
                 if len(cells) > len(there):
                     raise Sorry("That table has %d columns." % len(there))
                 for i, tc in enumerate(there):
-                    ps = kids(tc, "p")
+                    ps = self.in_cell(tc)
                     for p in ps[1:]:
-                        tc.removeChild(p)
+                        p.parentNode.removeChild(p)
                     self.fill(ps[0], "" if i >= len(cells) or cells[i] is None else str(cells[i]))
                 row.parentNode.insertBefore(fresh, row.nextSibling)
                 first.after_it = fresh
                 told.append("new row: " + " | ".join("" if x is None else str(x) for x in cells)[:200])
             return
-        p = first = one_of([(l.text, l.p) for l in map(Line, under(self.main, "p")) if not over(l.p, "Fallback")], said, "line")
+        p = first = one_of(self.places(), said, "line")
         p = getattr(p, "after_it", None) or p
         like = p
         style = next((s.getAttribute(s.prefix + ":val") for s in under(p, "pStyle")), "")
@@ -386,10 +442,10 @@ class Word:
                 raise Sorry("That is the only row of its table.")
             row.parentNode.removeChild(row)
         else:
-            p = one_of([(l.text, l.p) for l in map(Line, under(self.main, "p")) if not over(l.p, "Fallback")], said, "line")
+            p = one_of(self.places(), said, "line")
             if under(p, "drawing", "pict", "object"):
                 raise Sorry("There is a picture in that line. Take out its words with find and replace.")
-            if under(p, "sectPr") or p.parentNode.localName == "tc" and len(kids(p.parentNode, "p")) < 2:
+            if under(p, "sectPr") or p.parentNode.localName in ("tc", "txBody") and len(kids(p.parentNode, "p")) < 2:
                 self.fill(p, "")
             else:
                 p.parentNode.removeChild(p)
@@ -408,6 +464,241 @@ class Word:
                 self.remove(c, told)
             else:
                 raise Sorry("In a Word file a change is find and replace, after and add, or remove.")
+        return told, {}
+
+
+# --- PowerPoint ---
+
+SLIDE = re.compile(r"(?i)^\W*slide\s+(\d+)\W*$")
+
+
+class PowerPoint(Word):
+    """Words, lines and table rows as in Word, on one slide or all; and whole slides, which come, go and move."""
+
+    def __init__(self, z):
+        self.z = z
+        top = next((p for k, p in z.links("").values() if k == "officeDocument"), "")
+        if top not in z.names or not under(z.xml(top), "sldIdLst"):
+            raise Sorry("There are no slides in that file that I can read.")
+        self.top, self.show, links = top, z.xml(top), z.links(top)
+        self.list = under(self.show, "sldIdLst")[0]
+        self.slides = [(links[self.rel(e)][1], e) for e in kids(self.list, "sldId") if self.rel(e) in links]   # in the order they are shown, as ReadFile counts them
+        self.only, self.out = None, set()
+        self.fields = [(f, Line(f, "fld").text) for n, _ in self.slides for f in under(z.xml(n), "fld")]
+
+    @staticmethod
+    def rel(e, name="id"):
+        return next((a.value for a in e.attributes.values() if a.prefix and a.localName == name), "")
+
+    def number(self, said):
+        m = SLIDE.match(str(said)) or re.fullmatch(r"\s*(\d+)\s*", str(said))
+        n = int(m.group(1)) if m else 0
+        if not 1 <= n <= len(self.slides):
+            raise Sorry("There is no slide %s. There are %d." % (str(said).strip()[:40], len(self.slides)))
+        if n in self.out:
+            raise Sorry("Slide %d is taken out already." % n)
+        return n
+
+    def body(self):
+        parts = [n for i, (n, _) in enumerate(self.slides, 1) if i not in self.out and self.only in (None, i)]
+        return [self.z.xml(p) for n in parts for p in [n] + [p for k, p in self.z.links(n).values() if k == "notesSlide" and p in self.z.names]]   # with what the speaker says
+
+    def lines(self):
+        return [Line(p) for m in self.body() for p in under(m, "p")]
+
+    def in_cell(self, tc):
+        return under(tc, "p")
+
+    def fill(self, p, words):
+        look = next((r for r in under(p, "rPr") if under(r.parentNode, "t")), None)
+        end = next(iter(kids(p, "endParaRPr")), None)
+        run = new(p, "r")
+        if look is not None or end is not None:
+            fresh = new(p, "rPr")
+            for a in (look if look is not None else end).attributes.values():
+                if a.localName not in ("err", "dirty"):
+                    fresh.setAttribute(a.name, a.value)
+            for e in kids(look if look is not None else end):
+                if e.localName not in ("hlinkClick", "hlinkMouseOver", "extLst"):
+                    fresh.appendChild(e.cloneNode(True))
+            run.appendChild(fresh)
+        run.appendChild(new(p, "t", words.replace("**", "")))
+        for e in kids(p):
+            if e.localName not in ("pPr", "endParaRPr"):
+                p.removeChild(e)
+        if words:
+            p.insertBefore(run, end)
+
+    def fresh(self, e):
+        if e.localName == "tr" and any(c.getAttribute("rowSpan") not in ("", "1") or c.getAttribute("vMerge") in ("1", "true") for c in kids(e, "tc")):
+            raise Sorry("There are joined cells in that row, so I cannot take it as a pattern.")
+        e = e.cloneNode(True)
+        for x in kids(e, "extLst"):   # its own number
+            e.removeChild(x)
+        return e
+
+    @staticmethod
+    def shape(slide, *kinds):
+        """The first box for this: ("title", "ctrTitle"), or ("", "obj", "body") for the text."""
+        for s in under(slide, "sp"):
+            ph = under(s, "ph")
+            if ph and (ph[0].getAttribute("type") or "") in kinds and kids(s, "txBody"):
+                return s
+        return None
+
+    def add(self, c, told):
+        after = SLIDE.match(str(c["after"]))
+        if after:
+            return self.new_slide(0 if int(after.group(1)) == 0 else self.number(c["after"]), c["add"], told)
+        if isinstance(c["add"], list):
+            tr = one_of(self.rows(), str(c["after"]), "row of a table")
+            super().add(c, told)
+            frame, k = over(tr, "graphicFrame"), len(c["add"]) if c["add"] and all(isinstance(r, list) for r in c["add"]) else 1
+            for ext in [e for x in kids(frame, "xfrm") for e in kids(x, "ext")] if frame is not None else []:
+                if ext.getAttribute("cy").isdigit() and tr.getAttribute("h").isdigit():
+                    ext.setAttribute("cy", str(int(ext.getAttribute("cy")) + k * int(tr.getAttribute("h"))))
+            return
+        p = one_of(self.places(), str(c["after"]), "line")
+        box = over(p, "sp")
+        if box is None or box is not self.shape(over(p, "sld") or box.ownerDocument, "title", "ctrTitle"):
+            return super().add(c, told)
+        text = self.shape(box.ownerDocument, "", "obj", "body", "subTitle")   # under a title is where its text begins
+        if text is None:
+            raise Sorry("That slide has only a title. Add a slide with the lines instead.")
+        first = under(text, "p")[0]
+        for words in str(c["add"]).replace("\r\n", "\n").split("\n"):
+            line = self.fresh(first)
+            self.fill(line, words)
+            first.parentNode.insertBefore(line, first)
+            told.append("new line: " + words[:200])
+
+    def remove(self, c, told):
+        said = str(c["remove"])
+        if not SLIDE.match(said):
+            tr = one_of(self.rows(), said, "row of a table") if "|" in said else None
+            if tr is not None:
+                self.fresh(tr)   # it says so when cells are joined
+            return super().remove(c, told)
+        n = self.number(said)
+        if len(self.slides) - len(self.out) < 2:
+            raise Sorry("That is the only slide.")
+        part, entry = self.slides[n - 1]
+        for other, _ in self.slides:   # links that jump to it
+            ids = [i for i, (k, p) in self.z.links(other).items() if p == part] if other != part else []
+            for e in under(self.z.xml(other), "hlinkClick", "hlinkMouseOver") if ids else []:
+                if self.rel(e) in ids:
+                    e.parentNode.removeChild(e)
+        for e in self.entries(entry) + [e for l in under(self.show, "custShow") for e in under(l, "sld") if self.rel(e) == self.rel(entry)]:
+            e.parentNode.removeChild(e)
+        self.out.add(n)
+        self.z.drop(part)
+        for extra in ("docProps/app.xml", "docProps/thumbnail.jpeg"):   # they hold its title, or a picture of it
+            self.z.drop(extra)
+        told.append("slide %d taken out" % n)
+
+    def entries(self, entry):
+        """A slide's place in the order, and in its section."""
+        return [entry] + [e for l in under(self.show, "sectionLst") for e in under(l, "sldId") if e.getAttribute("id") == entry.getAttribute("id")]
+
+    def put_after(self, entry, n):
+        """Entry comes after slide n, 0 for the front; in the section of the one it stands beside."""
+        beside = self.slides[n - 1][1] if n else next(e for e in kids(self.list, "sldId") if e is not entry)
+        beside = getattr(beside, "last_new", beside) if n else beside   # several new ones keep the order they were said in
+        moved_ = self.entries(entry)
+        for e in moved_[1:]:
+            e.parentNode.removeChild(e)
+        beside.parentNode.insertBefore(entry, beside.nextSibling if n else beside)
+        for e in self.entries(beside)[1:2]:
+            other = moved_[1] if len(moved_) > 1 else new(e, "sldId")
+            other.setAttribute("id", entry.getAttribute("id"))
+            e.parentNode.insertBefore(other, e.nextSibling if n else e)
+        if n:
+            self.slides[n - 1][1].last_new = entry
+
+    def move(self, c, told):
+        n, to = self.number(c["move"]), SLIDE.match(str(c.get("after")))
+        if not to:
+            raise Sorry("Say after which slide it goes (\"slide 2\"), or \"slide 0\" for the front.")
+        to = 0 if int(to.group(1)) == 0 else self.number(c["after"])
+        if to != n:
+            self.put_after(self.slides[n - 1][1], to)
+            told.append("slide %d now stands %s" % (n, "after slide %d" % to if to else "first"))
+
+    def new_slide(self, n, add, told):
+        words = [str(w) for w in add if w is not None] if isinstance(add, list) else str(add).replace("\r\n", "\n").split("\n")
+        words = [re.sub(r"^\s*[-*\u2022]\s+", "", w).strip() for w in words if w.strip()]
+        if not words:
+            raise Sorry("Say what stands on the new slide: its title first, then its lines.")
+        near = sorted((i for i in range(1, len(self.slides) + 1) if i not in self.out), key=lambda i: abs(i - n))
+        like = next((self.slides[i - 1][0] for i in near if self.shape(self.z.xml(self.slides[i - 1][0]), "title") is not None and self.shape(self.z.xml(self.slides[i - 1][0]), "", "obj", "body") is not None), None)
+        if like is None:
+            raise Sorry("No slide here has a title with text under it, so I have no look for a new one.")
+        doc = minidom.parseString(self.z.xml(like).toxml(encoding="UTF-8"))
+        title, text = self.shape(doc, "title"), self.shape(doc, "", "obj", "body")
+        tree = title.parentNode if title.parentNode is text.parentNode else None
+        if tree is None:
+            raise Sorry("The slides here are built in a way I cannot copy.")
+        for e in kids(tree):
+            foot = [p.getAttribute("type") for p in under(e, "ph")][:1]
+            if e not in (title, text) and e.localName not in ("nvGrpSpPr", "grpSpPr") and foot not in (["sldNum"], ["ftr"], ["dt"]):
+                tree.removeChild(e)
+        for e in under(doc, "timing", "creationId", "extLst"):
+            e.parentNode is not None and e.parentNode.removeChild(e)
+        for e in under(text, "normAutofit"):
+            for a in list(e.attributes.keys()):
+                e.removeAttribute(a)
+        for box, lines in ((title, words[:1]), (text, words[1:] or [""])):
+            ps = under(box, "p")
+            first = next((p for p in ps if Line(p).text.strip()), ps[0])
+            for w in lines:
+                line = self.fresh(first)
+                self.fill(line, w)
+                ps[0].parentNode.insertBefore(line, ps[0])
+            for p in ps:
+                p.parentNode.removeChild(p)
+        doc.documentElement.removeAttribute("show") if doc.documentElement.hasAttribute("show") else None
+        at = posixpath.dirname(like)
+        k = 1 + max([int(m.group(1)) for m in (re.fullmatch(re.escape(at) + r"/slide(\d+)\.xml", x) for x in self.z.names) if m] or [0])
+        part, rels = "%s/slide%d.xml" % (at, k), posixpath.join(at, "_rels", posixpath.basename(like) + ".rels")
+        used = {a.value for e in under(doc, *{x.localName for x in doc.getElementsByTagName("*")}) for a in e.attributes.values() if a.prefix and "relationships" in (a.namespaceURI or "")}
+        links = minidom.parseString(self.z.xml(rels).toxml(encoding="UTF-8"))
+        for r in under(links, "Relationship"):
+            if r.getAttribute("Type").rsplit("/", 1)[-1] != "slideLayout" and r.getAttribute("Id") not in used:
+                r.parentNode.removeChild(r)
+        self.z.bear(part, doc, "application/vnd.openxmlformats-officedocument.presentationml.slide+xml")
+        self.z.bear("%s/_rels/slide%d.xml.rels" % (at, k), links)
+        all_ = self.z.xml(posixpath.join(posixpath.dirname(self.top), "_rels", posixpath.basename(self.top) + ".rels")).documentElement
+        ids = {r.getAttribute("Id") for r in kids(all_)}
+        rid = next("rId%d" % i for i in range(1, 100000) if "rId%d" % i not in ids)
+        r = new(all_, "Relationship")
+        same = next(x for x in kids(all_) if x.getAttribute("Type").endswith("/slide"))
+        for a, v in (("Id", rid), ("Type", same.getAttribute("Type")), ("Target", posixpath.relpath(part, posixpath.dirname(self.top)))):
+            r.setAttribute(a, v)
+        all_.appendChild(r)
+        entry = kids(self.list, "sldId")[0].cloneNode(False)
+        entry.setAttribute("id", str(1 + max([255] + [int(e.getAttribute("id")) for e in under(self.show, "sldId") if e.getAttribute("id").isdigit()])))
+        entry.setAttribute(next(a.name for a in entry.attributes.values() if a.prefix and a.localName == "id"), rid)
+        self.put_after(entry, n)
+        told.append("new slide %s: %s" % ("after slide %d" % n if n else "at the front", " / ".join(words))[:300])
+
+    def work(self, changes):
+        told = []
+        for c in changes:
+            self.only = self.number(c["slide"]) if c.get("slide") not in (None, "") else None
+            if "move" in c:
+                self.move(c, told)
+            elif any(k in c for k in ("find", "remove")) or "after" in c and "add" in c:
+                told += super().work([c])[0]
+            else:
+                raise Sorry("In a PowerPoint file a change is find and replace, after and add, remove, or move and after.")
+        for f, was in self.fields:   # a day that sets itself would come back
+            if f.parentNode is not None and Line(f, "fld").text != was:
+                run = new(f, "r")
+                for e in kids(f, "rPr", "t"):
+                    run.appendChild(e)
+                f.parentNode.replaceChild(run, f)
+        if self.out:
+            self.z.tidy_up()
         return told, {}
 
 
@@ -581,7 +872,7 @@ class Excel:
     def which(self, c):
         said = str(c.get("sheet") or "")
         if not said:
-            if len(self.sheets) > 1 and ("cell" in c or "after" in c or "remove" in c):
+            if len(self.sheets) > 1 and any(k in c for k in ("cell", "after", "remove", "sort")):
                 raise Sorry("Say which sheet: %s." % ", ".join(self.sheets))
             return next(iter(self.sheets))
         hit = next((n for n in self.sheets if n.lower() == said.lower()), None)
@@ -871,6 +1162,50 @@ class Excel:
         self.shift(sheet, axis, self.now(sheet, axis, int(said) if axis == 0 else count(said)), -1)
         told.append("taken out: %s %s" % ("row" if axis == 0 else "column", said))
 
+    def sort(self, c, told):
+        """Rows in a new order, each whole: what a formula takes from its own row goes along. The total stays below."""
+        sheet, by, m = self.which(c), str(c["sort"]).strip().upper(), re.fullmatch(r"\s*(\d+)\s*[:-]\s*(\d+)\s*", str(c.get("rows") or ""))
+        if not re.fullmatch(r"[A-Z]{1,3}", by) or not m:
+            raise Sorry("To sort, say the column (\"B\") and the rows without the heads and the total (\"2:9\").")
+        x = self.now(sheet, 1, count(by))
+        first, last = self.now(sheet, 0, int(m.group(1))), self.now(sheet, 0, int(m.group(2)))
+        rows, root = self.grid(sheet), self.z.xml(self.sheets[sheet])
+        inside = lambda ref: any(first <= (e.n[0] or 0) <= last for e in map(Spot, ref.split(":")))
+        links = self.z.links(self.sheets[sheet]).values()
+        if any(inside(e.getAttribute("ref")) for e in under(root, "mergeCell")) or any(inside(e.getAttribute("ref")) for k, p in links if k in ("comments", "threadedComment") for e in under(self.z.xml(p), "comment", "threadedComment")):
+            raise Sorry("There are joined cells or notes in those rows, so I cannot sort them. Excel can.")
+        there = [y for y in sorted(rows) if first <= y <= last]
+        for y in there:
+            for cell in rows[y][1].values():
+                for s, r in refs(self.formula(cell), sheet):
+                    if s == sheet and first <= (Spot(r.split(":")[0]).n[0] or 0) <= last and Spot(r.split(":")[0]).n[0] != y:
+                        raise Sorry("Those rows count with each other, like a balance. Sorted, they would be wrong.")
+        down = c.get("down") is True
+
+        def key(y):
+            cell = rows[y][1].get(x)
+            words = self.text(cell) if cell is not None else ""
+            v = self.value(cell) if words is None else None
+            return (0, v, "") if v is not None else (1, 0, words.lower()) if words else (2, 0, "")
+        full = [y for y in there if key(y)[0] < 2]
+        order = sorted(full, key=key, reverse=down) + [y for y in there if key(y)[0] == 2]
+        box = rows[there[0]][0].parentNode if there else None
+        was = {y: rows.pop(y) for y in there}
+        behind = was[there[-1]][0].nextSibling if there else None
+        for y in there:
+            box.removeChild(was[y][0])
+        for to, y in zip(there, order):
+            r, line = was[y]
+            r.setAttribute("r", str(to))
+            for col, cell in line.items():
+                cell.setAttribute("r", letters(col) + str(to))
+                for f in kids(cell, "f"):
+                    write(f, carried(words_of(f), to - y, 0))
+                self.dirty.add((sheet, to, col))
+            box.insertBefore(r, behind)
+            rows[to] = (r, line)
+        told.append("rows %s to %s sorted by %s%s" % (m.group(1), m.group(2), by, ", the greatest first" if down else ""))
+
     def work(self, changes):
         for name in self.sheets:
             self.grid(name)
@@ -897,12 +1232,62 @@ class Excel:
                 told.append("%s: '%s' -> '%s'" % (said, "" if was is None else was, "" if v is None else v))
             elif "after" in c and "add" in c:
                 self.add(c, told)
+            elif "sort" in c:
+                self.sort(c, told)
             elif "remove" in c:
                 self.remove(c, told)
             else:
-                raise Sorry("In an Excel file a change is cell and to, after and add, remove, or find and replace.")
+                raise Sorry("In an Excel file a change is cell and to, after and add, remove, sort and rows, or find and replace.")
         self.heads()
         return told, self.recount(before)
+
+    def without_hidden(self, told):
+        """Hidden sheets go. What counted with them keeps the figure it shows now."""
+        book = next(n for n in self.z.names if n.endswith("workbook.xml"))
+        root, links = self.z.xml(book), self.z.links(book)
+        all_ = under(root, "sheet")
+        out = [e for e in all_ if e.getAttribute("state") in ("hidden", "veryHidden")]
+        rows = sorted((s, y) for s in self.sheets for y, (r, line) in self.grid(s).items() if r.getAttribute("hidden") in ("1", "true") and line and s not in [e.getAttribute("name") for e in out])
+        cols = [s for s in self.sheets if s not in [e.getAttribute("name") for e in out] and any(c.getAttribute("hidden") in ("1", "true") for c in under(self.z.xml(self.sheets[s]), "col"))]
+        if out:
+            names = [e.getAttribute("name") for e in out]
+            hits = lambda f: any(s in names for s, _ in refs(f, "")) or any(re.search(r"(?i)(?<![\w.])%s(?![\w.(])" % re.escape(w), f) for w in named)
+            named = []
+            order = [all_.index(e) for e in all_ if e not in out]
+            for d in under(root, "definedName"):
+                own = d.getAttribute("localSheetId")
+                if any(s in names for s, _ in refs(words_of(d), "")) or own and int(own) not in order:
+                    named.append(d.getAttribute("name"))
+                    d.parentNode.removeChild(d)
+                elif own:
+                    d.setAttribute("localSheetId", str(order.index(int(own))))
+            fixed = 0
+            for s in [s for s in self.sheets if s not in names]:
+                for y, (r, line) in self.grid(s).items():
+                    for cell in line.values():
+                        f = self.formula(cell)
+                        if f and hits(f):
+                            if any(e.getAttribute("t") == "array" or e.getAttribute("ref") for e in kids(cell, "f")):
+                                raise Sorry("The sheet %s counts with a hidden one in a way I cannot loosen." % s)
+                            for e in kids(cell, "f"):
+                                cell.removeChild(e)
+                            fixed += 1
+                for e in [e for e in under(self.z.xml(self.sheets[s]), "dataValidation", "cfRule") if any(hits(words_of(f)) for f in under(e, "formula", "formula1", "formula2"))]:
+                    e.parentNode.removeChild(e)
+            for e in out:
+                part = links[PowerPoint.rel(e)][1]
+                e.parentNode.removeChild(e)
+                self.sheets.pop(e.getAttribute("name"), None)
+                self.z.drop(part)
+            for v in under(root, "workbookView"):
+                for a in ("activeTab", "firstSheet"):
+                    v.hasAttribute(a) and v.removeAttribute(a)
+            self.z.drop("xl/calcChain.xml")
+            self.z.drop("docProps/app.xml")   # it lists the sheets by name
+            told.append("the hidden sheets: " + ", ".join(names) + ("; %d figures that counted with them stand there as plain figures now" % fixed if fixed else ""))
+        if rows or cols:
+            raise Sorry("There are hidden %s in it. They may count in the sums, so ask the person: take them out (remove), or show them?" % " and ".join(
+                (["rows (%s)" % ", ".join("%s %d" % r for r in rows[:20])] if rows else []) + (["columns in " + ", ".join(cols)] if cols else [])))
 
     def heads(self):
         """A table's list of columns says what its head cells say, or Excel calls the file broken."""
@@ -1055,7 +1440,9 @@ class Text:
             lines = self.text.split("\n")
             if "find" in c:
                 find, to = str(c["find"]), str(c.get("replace") or "")
-                s = spots(self.text, find)
+                s = (whole if c.get("black") else spots)(self.text, find)
+                if not s and c.get("black"):
+                    continue
                 if not s:
                     raise Sorry("'%s' does not stand in the file. Read it and take the words as they stand there." % find[:100])
                 if len(s) > 1 and not c.get("everywhere"):
@@ -1093,13 +1480,286 @@ class Text:
             return self.text.replace("\n", self.end).encode("utf-8-sig")
 
 
+# --- without what nobody sees ---
+
+def gone(e):
+    e.parentNode is not None and e.parentNode.removeChild(e)
+
+
+def unwrap(e):
+    while e.firstChild:
+        e.parentNode.insertBefore(e.firstChild, e)
+    gone(e)
+
+
+def clean(kind, z, told):
+    """A copy that says no more than one sees: no comments, hidden words, sheets or slides, struck-out words, speaker notes, names of who wrote it."""
+    n0 = len(told)
+    on = ("1", "true")
+
+    def dropped(pattern, says):
+        parts = [n for n in z.names if re.fullmatch(pattern, n) and n not in z.gone]
+        for n in parts:
+            z.drop(n)
+        if parts:
+            told.append(says)
+    if isinstance(kind, PowerPoint):
+        hidden = [i for i, (n, _) in enumerate(kind.slides, 1) if i not in kind.out and z.xml(n).documentElement.getAttribute("show") in ("0", "false")]
+        for i in hidden:
+            kind.remove({"remove": "slide %d" % i}, told)
+        dropped(r"ppt/notesSlides/[^/]+\.xml", "the speaker notes")
+        dropped(r"ppt/(comments/[^/]+|commentAuthors|authors)\.xml", "the comments")
+    elif isinstance(kind, Word):
+        struck = marked = hidden = 0
+        for n in kind.parts:
+            doc = z.xml(n)
+            for e in under(doc, "commentRangeStart", "commentRangeEnd"):
+                gone(e)
+            for e in under(doc, "commentReference"):
+                gone(e.parentNode if e.parentNode.localName == "r" and not under(e.parentNode, "t") else e)
+            for e in under(doc, "rPrChange", "pPrChange", "sectPrChange", "tblPrChange", "trPrChange", "tcPrChange", "tblGridChange", "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"):
+                gone(e)
+            for p in under(doc, "p"):   # a paragraph whose end was struck out runs on into the next
+                mark = [d for pr in kids(p, "pPr") for r in kids(pr, "rPr") for d in kids(r, "del", "moveFrom")]
+                nxt = p.nextSibling
+                while nxt is not None and nxt.nodeType != nxt.ELEMENT_NODE:
+                    nxt = nxt.nextSibling
+                if mark:
+                    struck += 1
+                    gone(mark[0])
+                    if nxt is not None and nxt.localName == "p":
+                        for e in [e for e in kids(p) if e.localName != "pPr"]:
+                            nxt.insertBefore(e, next((x for x in kids(nxt) if x.localName != "pPr"), None))
+                        gone(p)
+            for r in under(doc, "tr"):
+                if any(kids(pr, "del") for pr in kids(r, "trPr")):
+                    struck += 1
+                    gone(r)
+            for e in under(doc, "del", "moveFrom"):
+                if e.parentNode is not None:
+                    struck += 1
+                    gone(e)
+            for e in under(doc, "ins", "moveTo"):
+                if e.parentNode is not None:
+                    marked += 1
+                    gone(e) if e.parentNode.localName in ("rPr", "trPr") else unwrap(e)
+            for r in under(doc, "r"):
+                v = [x for pr in kids(r, "rPr") for x in kids(pr, "vanish")]
+                if v and v[0].getAttribute(v[0].prefix + ":val") not in ("0", "false", "off"):
+                    hidden += 1
+                    gone(r)
+        told += [w for k, w in ((struck, "the struck-out words"), (marked, "the marks on what is new; the words stay"), (hidden, "the hidden words")) if k]
+        dropped(r"word/(comments\w*|people)\.xml", "the comments")
+    elif isinstance(kind, Excel):
+        kind.without_hidden(told)
+        for n in z.names:
+            if re.fullmatch(r"xl/worksheets/[^/]+\.xml", n) and n not in z.gone and any(k in ("comments", "threadedComment") for k, _ in z.links(n).values()):
+                drawn = {i for i, (k, p) in z.links(n).items() if k == "vmlDrawing"}
+                for e in under(z.xml(n), "legacyDrawing"):
+                    if PowerPoint.rel(e) in drawn:
+                        gone(e)
+                for p in [p for k, p in z.links(n).values() if k == "vmlDrawing"]:
+                    z.drop(p)
+        dropped(r"xl/(comments\d*|comments/[^/]+|threadedComments/[^/]+|persons/[^/]+)\.xml", "the notes on the cells")
+    who = 0
+    for n, tags in (("docProps/core.xml", ("creator", "lastModifiedBy")), ("docProps/app.xml", ("Company", "Manager"))):
+        for e in under(z.xml(n), *tags) if n in z.names and n not in z.gone else []:
+            who += bool(words_of(e).strip())
+            write(e, "")
+    if who:
+        told.append("the names of who wrote it")
+    dropped(r"docProps/custom\.xml", "the file's own labels")
+    if len(told) == n0:
+        raise Sorry("There is nothing in it that one does not see. Their own file can go as it is.")
+    told[n0:] = ["taken out: " + w for w in told[n0:]]
+    z.tidy_up()
+
+
+BAR = "\u2588" * 5
+
+
+def to_black(changes):
+    """The words that are to be really gone, the longest first, so that a part of one is not taken out before the whole."""
+    out = []
+    for c in changes:
+        w = c.get("black_out")
+        out += [str(x).strip() for x in (w if isinstance(w, list) else [w]) if x is not None and str(x).strip()]
+    return sorted(dict.fromkeys(out), key=len, reverse=True)
+
+
+def in_black(words, there):
+    """The changes that black them out. Words that stand nowhere are told, and stop nothing, as long as one was found."""
+    if words and not there:
+        raise Sorry("None of these words stands in it: %s. Read it and take them as they stand there." % ", ".join("'%s'" % w[:60] for w in words[:10]))
+    return [{"find": w, "replace": BAR, "everywhere": True, "black": True} for w in words if w in there]
+
+
+def still_there(pack, words):
+    """Where in a finished copy a blacked-out word stands all the same: a title, a picture's name, the note of a chart."""
+    out = {}
+    for n in pack.names:
+        if n.endswith((".xml", ".rels")):
+            raw = pack.raw(n)
+            flat = html.unescape(re.sub(r"<[^>]*>", "", raw.decode("utf-8", "replace")) + " " + " ".join(re.findall(r'"([^"<>]*)"', raw.decode("utf-8", "replace")))).lower()
+            for w in words:
+                if re.search(WHOLE(w.lower()), flat):
+                    out.setdefault(w, []).append(n)
+    return out
+
+
+def by_program(path, black):
+    """What the app's own program tells of a PDF, and the clean copy it makes; of a photo only with words to black out."""
+    made = counter()
+    p = made and made.program()
+    with tempfile.TemporaryDirectory(prefix="openrappter-pdf-") as at:
+        to = os.path.join(at, "copy")
+        try:
+            r = p and subprocess.run([p, "--pdf-unseen", path, to] + (["black"] if black else []), input=json.dumps(black).encode() if black else b"", capture_output=True, timeout=170)
+            told = json.loads(r.stdout.decode("utf-8", "replace")) if r and r.returncode == 0 else None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            told = None
+        if told is None:
+            raise Sorry("I could not make such a copy of this file here. That works on a Mac only.")
+        if told.get("error"):
+            raise Sorry(told["error"])
+        with open(to, "rb") as f:
+            data = f.read()
+    return told, data
+
+
+def in_black_told(told, black):
+    out = []
+    if black:
+        did = told.get("blacked") or []
+        if not any(b["times"] for b in did):
+            raise Sorry("None of these words stands in it: %s. Read it and take them as they stand there." % ", ".join("'%s'" % w[:60] for w in black[:10]))
+        out += ["blacked out, really gone: '%s', %d times, on page %s" % (b["words"][:100], b["times"], ", ".join(map(str, b["pages"]))) for b in did if b["times"]]
+        missing = [b["words"][:60] for b in did if not b["times"]]
+        if missing:
+            out.append("NOT found, so not blacked out: %s. Say so." % ", ".join("'%s'" % w for w in missing))
+        out.append("The person should look at every page of the copy before it goes out: the same name can stand there in another spelling, or in a picture.")
+    return out
+
+
+def pdf_clean(path, changes):
+    """A PDF drawn anew, without what nobody sees. Pages with covered words become a picture: only that is sure to hold nothing of them."""
+    black = to_black(changes)
+    if not all(c.get("clean") or c.get("black_out") for c in changes):
+        raise Sorry("In a PDF I can only black out words (black_out) and take out what goes along unseen (clean). To change its words, offer to write it anew with MakeFile; a form is filled in with FillForm.")
+    told, data = by_program(path, black)
+    out = in_black_told(told, black)
+    if black:
+        out.append("These pages are pictures now: they look the same, but their words can no longer be searched or copied.")
+    out.append("taken out: who wrote it and with what program")
+    if told.get("notes"):
+        out.append("taken out: notes (%d)" % len(told["notes"]))
+    if told.get("files"):
+        out.append("taken out: files packed into it (%d)" % told["files"])
+    if told.get("photos"):
+        out.append("taken out: what the camera wrote into the photos, the place and the time")
+    if told.get("covered"):
+        pages = [c["page"] for c in told["covered"]]
+        out.append("really gone now: words that could not be seen but be copied out, on page %s. %s a picture now: it looks the same, but its words can no longer be searched or copied." % (", ".join(map(str, pages)), "These pages are" if len(pages) > 1 else "That page is"))
+    lost = [w for w in told.get("lost", []) if w != "the signature"]
+    if lost:
+        out.append("the copy no longer has: " + ", ".join(lost) + ". Say so.")
+    return (out, {}), data, "the signature" in told.get("lost", []), []
+
+
+class Photo:
+    """A photo without what the camera wrote into it. The picture itself is not touched, and it stays upright."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(path, "rb") as f:
+            self.raw = f.read()
+
+    def drawn(self):
+        made = counter()
+        p = made and made.program()
+        with tempfile.TemporaryDirectory(prefix="openrappter-photo-") as at:
+            to = os.path.join(at, "photo.jpg")
+            try:
+                ok = bool(p) and subprocess.run([p, "--picture-in", self.path, to, "whole"], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            if not ok or not os.path.isfile(to):
+                raise Sorry("I can do that for JPEG and PNG photos. This one has to be saved as a JPEG first.")
+            with open(to, "rb") as f:
+                return self.jpeg(f.read())
+
+    def work(self, changes):
+        black = to_black(changes)
+        if not all(c.get("clean") or c.get("black_out") for c in changes):
+            raise Sorry("On a photo I can only black out words (black_out) and take out what the camera wrote into it (clean).")
+        if black:
+            told, self.raw = by_program(self.path, black)
+            return in_black_told(told, black) + ["what the camera wrote into it is not in the copy"], {}
+        d = self.raw
+        if d.startswith(b"\xff\xd8"):
+            out = self.jpeg(d)
+        elif d.startswith(b"\x89PNG"):
+            out, at = d[:8], 8
+            while at + 8 <= len(d):
+                n = int.from_bytes(d[at:at + 4], "big") + 12
+                if d[at + 4:at + 8] not in (b"eXIf", b"tEXt", b"iTXt", b"zTXt", b"tIME"):
+                    out += d[at:at + n]
+                at += n
+        else:   # HEIC, as phones make it: the app draws it anew as a JPEG
+            out = self.drawn()
+        if out == d:
+            raise Sorry("The camera wrote nothing into it that I would have to take out.")
+        self.raw = out
+        return ["taken out: where and when it was taken, and with what camera"], {}
+
+    @staticmethod
+    def jpeg(d):
+        out, at, turned = d[:2], 2, 1
+        while at + 4 <= len(d) and d[at] == 0xFF:
+            mark = d[at + 1]
+            if mark == 0xFF:
+                at += 1
+                continue
+            if mark == 0xD9:
+                break
+            n = 2 + int.from_bytes(d[at + 2:at + 4], "big")
+            part = d[at:at + n]
+            if mark == 0xE1 and part[4:10] == b"Exif\0\0":
+                t = part[10:]
+                end = "little" if t[:2] == b"II" else "big"
+                num = lambda a, k: int.from_bytes(t[a:a + k], end)
+                first = num(4, 4)
+                for i in range(min(num(first, 2), 200)):
+                    if num(first + 2 + 12 * i, 2) == 0x0112:
+                        turned = num(first + 10 + 12 * i, 2)
+            keep = not (0xE1 <= mark <= 0xEF or mark == 0xFE) or mark == 0xEE or mark == 0xE2 and part[4:15] == b"ICC_PROFILE"
+            out += part if keep else b""
+            at += n
+            if mark == 0xDA:   # the picture itself, up to the next mark
+                a = at
+                while a + 1 < len(d) and not (d[a] == 0xFF and d[a + 1] != 0 and not 0xD0 <= d[a + 1] <= 0xD7):
+                    a = d.find(b"\xff", a + 1)
+                    if a < 0:
+                        a = len(d)
+                out += d[at:a]
+                at = a
+        out += b"\xff\xd9"   # and nothing behind it: phones put a second picture there, with the place in it
+        if 2 <= turned <= 8:
+            exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0" + bytes([turned]) + b"\0\0\0\0\0\0"
+            out = out[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + out[2:]
+        return out
+
+    def whole(self):
+        return self.raw
+
+
 class ChangeFileAgent(BasicAgent):
     def __init__(self):
         self.name = "ChangeFile"
         self.metadata = {
             "name": self.name,
             "description": (
-                "Change a Word, Excel or text file the person gave you, or one you made: correct it, fill in, add a line, a row or a column. A changed copy stands "
+                "Change a Word, Excel, PowerPoint or text file the person gave you, or one you made: correct it, fill in, add a line, a row or a column. A changed copy stands "
                 "under your answer; it keeps its looks, and their own file stays as it was. Read the file first (ReadFile) and take words and places as they stand "
                 "there. Change only what they asked for. Say in a sentence or two what is different, not the whole text."
             ),
@@ -1113,15 +1773,22 @@ class ChangeFileAgent(BasicAgent):
                         "items": {
                             "type": "object",
                             "properties": {
-                                "find": {"type": "string", "description": "Words as they stand there, enough to be the only ones; or a whole table row in Word, a | b."},
+                                "find": {"type": "string", "description": "Words as they stand there, enough to be the only ones; or a whole table row in Word and PowerPoint, a | b."},
                                 "replace": {"type": "string", "description": "What stands there instead; empty takes them out."},
                                 "everywhere": {"type": "boolean", "description": "Each place where it stands."},
-                                "after": {"type": "string", "description": "Where something new goes: in Excel after this row (\"12\") or column (\"D\"), before the total; else after the line, or the table row, with these words."},
-                                "add": {"description": "What is new: in Excel, and for a row of a table in Word, a list of its cells from the first on. In Excel null takes on the formula of the row before; sums take the new one in by themselves. Else the new lines as text.", "anyOf": [{"type": "string"}, {"type": "array", "items": {}}]},
-                                "remove": {"type": "string", "description": "A row (\"12\") or column (\"D\") in Excel; else the line, or the table row (a | b), with these words."},
+                                "after": {"type": "string", "description": "Where something new goes: in Excel after this row (\"12\") or column (\"D\"), before the total; else after the line, or the table row, with these words. PowerPoint: \"slide 2\" for a whole new slide after it, \"slide 0\" for the front."},
+                                "add": {"description": "What is new: in Excel, and for a row of a table in Word, a list of its cells from the first on. In Excel null takes on the formula of the row before; sums take the new one in by themselves. A new slide: a list, its title first, then its lines. Else the new lines as text.", "anyOf": [{"type": "string"}, {"type": "array", "items": {}}]},
+                                "remove": {"type": "string", "description": "A row (\"12\") or column (\"D\") in Excel; else the line, or the table row (a | b), with these words; in PowerPoint also a whole \"slide 4\"."},
                                 "cell": {"type": "string", "description": "Excel: B5"},
                                 "to": {"description": "What the cell holds then: a number, words, a day as 2026-10-01, or a formula like =SUM(B2:B9).", "anyOf": [{"type": "string"}, {"type": "number"}]},
+                                "sort": {"type": "string", "description": "Excel: the column to sort by (\"B\")."},
+                                "rows": {"type": "string", "description": "With sort: which rows, without the heads and the total, like 2:9."},
+                                "down": {"type": "boolean", "description": "With sort: the greatest or newest first."},
                                 "sheet": {"type": "string", "description": "Excel, when there are several."},
+                                "clean": {"type": "boolean", "description": "true, alone: a copy to send, without what goes along unseen (ReadFile names it): comments, struck-out and hidden words, hidden sheets and slides, speaker notes, who wrote it; in a photo the place and the time; in a PDF notes, words under a black bar and packed-in files too."},
+                                "black_out": {"type": "array", "items": {"type": "string"}, "description": "Words that nobody who gets the copy may ever read (names, prices, numbers), each as it stands there: a black bar, and the words under it are really gone. Name every spelling. In a PDF, a scan, a photo, Word, PowerPoint and texts; Excel: words only, for a number set its cell to \u2588\u2588\u2588."},
+                                "slide": {"type": "integer", "description": "PowerPoint: only on this slide."},
+                                "move": {"type": "string", "description": "PowerPoint: \"slide 4\"; it goes to where `after` says."},
                             },
                         },
                     },
@@ -1148,18 +1815,40 @@ class ChangeFileAgent(BasicAgent):
             return sorry("I have no file called '%s'. Ask the person to drop it on the window." % name[:100])
         ending = os.path.splitext(path)[1].lower()
         try:
-            if ending in (".docx", ".xlsx"):
+            if ending in (".docx", ".xlsx", ".pptx"):
                 pack = Packed(path)
-                kind = (Word if ending == ".docx" else Excel)(pack)
-                told, counted = kind.work(changes)
+                kind = {".docx": Word, ".xlsx": Excel, ".pptx": PowerPoint}[ending](pack)
+                black = to_black(changes)
+                rest = [c for c in changes if not c.get("clean") and not c.get("black_out")] + in_black(black, still_there(pack, black))
+                told, counted = kind.work(rest) if rest else ([], {})
+                if black or len(rest) < len(changes):
+                    try:
+                        clean(kind, pack, told)
+                    except Sorry:   # nothing goes along unseen: only the person's wish alone would then be nothing to do
+                        if not rest:
+                            raise
                 open_ = getattr(kind, "open", [])
                 data = pack.whole()
+                left = still_there(Packed(io.BytesIO(data)), black) if black else {}
+                missing = [w[:60] for w in black if not any(c.get("find") == w for c in rest)]
+                if missing:
+                    told.append("NOT found, so not blacked out: %s. Say so." % ", ".join("'%s'" % w for w in missing))
+                if left:
+                    told.append("NOT gone everywhere, say so: " + "; ".join("'%s' still stands in a part I did not reach (%s)" % (w[:60], ", ".join(n[:3])) for w, n in left.items()))
                 signed = any(n.startswith("_xmlsignatures/") for n in pack.names)
+            elif ending in (".jpg", ".jpeg", ".png", ".heic", ".heif"):
+                photo = Photo(path)
+                (told, counted), data, signed, open_ = photo.work(changes), photo.whole(), False, []
+                path = path if ending in (".jpg", ".jpeg", ".png") and not (ending == ".png" and data[:2] == b"\xff\xd8") else os.path.splitext(path)[0] + ".jpg"
+            elif ending == ".pdf":
+                (told, counted), data, signed, open_ = pdf_clean(path, changes)
             elif ending in TEXTS:
                 text = Text(path)
+                black = to_black(changes)
+                changes = [c for c in changes if not c.get("black_out")] + in_black(black, {w: 1 for w in black if whole(text.text, w)})
                 (told, counted), data, signed, open_ = text.work(changes), text.whole(), False, []
             else:
-                return sorry("I can change Word (.docx), Excel (.xlsx) and text files. For this one, offer to write it anew with MakeFile.")
+                return sorry("I can change Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and text files, and make a clean copy of a photo or a PDF. For this one, offer to write it anew with MakeFile.")
             to, f = place(path)
             with os.fdopen(f, "wb") as out:
                 out.write(data)

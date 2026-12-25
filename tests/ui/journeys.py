@@ -35,7 +35,7 @@ HOST = """window.__sent = []; window.__f = %s;
 window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   var m = JSON.parse(s), f = __f, r = {ok: true}, wait = 5; __sent.push(m);
   if (f.lost) throw new Error('gone');
-  if (m.t === 'hello') r = {name: 'Rappter', signed_in: f.signed_in, inbox: f.inbox};
+  if (m.t === 'hello') r = {name: 'Rappter', signed_in: f.signed_in, small: f.small, inbox: f.inbox};
   else if (m.t === 'first-herd') r = {ok: true, herd: f.first, fresh: f.fresh, ready: true};
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
@@ -187,6 +187,12 @@ def a_table_is_a_table(ctx):
     assert pg.locator(".them td strong").count() == 1 and pg.locator(".them i").count() == 0 and "a | b\n|not one|" in pg.inner_text(".them") and "---" not in pg.inner_text(".them"); shot(pg, "2d-table"); plain(pg)
 
 @journey
+def amounts_stand_at_the_right(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "Your bills:\n\n| Bill | Due | Year | Phone | Amount | Change |\n|---|---|---|---|---|---|\n| Power | 2027-01-05 | 2026 | 617-555-0100 | $98.40 | -3% |\n| Rent | 2027-01-01 | 2027 | 617-555-0101 | $1,450.00 | - |\n| **Total** | | | | **$1,548.40** | 2% |"}); ask(pg, "bills"); until(pg, "document.querySelector('.them td')")
+    assert pg.locator(".them th.num").all_inner_texts() == ["Amount", "Change"] and pg.locator(".them td.num").count() == 6
+    right = pg.evaluate("[...document.querySelectorAll('.them tbody tr')].map(r => Math.round(r.children[4].getBoundingClientRect().right))"); assert len(set(right)) == 1; shot(pg, "2e-amounts"); plain(pg)
+
+@journey
 def what_is_typed_while_it_works_goes_into_the_answer(ctx):
     pg = page(ctx, slow=900); ask(pg, "one", ".dots"); assert pg.inner_text("#now") == "Thinking"; shot(pg, "3-thinking")
     ask(pg, "and two", ".dots"); pg.wait_for_timeout(60); assert len(sent(pg, "desk")) == 1 and sent(pg, "budge")[0]["words"] == "and two"
@@ -330,6 +336,15 @@ def not_signed_in_has_one_button(ctx):
     assert pg.inner_text("#now") == "Awake" and not pg.is_visible(".wrong") and "You're signed in." in pg.inner_text("#thread")
     pg = page(ctx, signed_in=False); ask(pg, "plan my week")
     until(pg, "document.getElementById('now').innerText === 'Awake' && !document.querySelector('.wrong')")   # an answer came, so it can think
+
+@journey
+def the_small_ai_of_this_computer_says_so_and_offers_a_better_one(ctx):
+    pg = page(ctx, signed_in=False, small=True, plan={"ok": True, "sentence": "With an AI account I can do more. Press **Sign in**."})
+    assert pg.inner_text("#now") == "Awake" and pg.locator(".wrong").count() == 0 and "It is private" in pg.inner_text("#signline") and pg.is_visible("text=What should I work on?") and pg.locator("#herd .other").count() == 4; shot(pg, "5b-small"); plain(pg)
+    pg.click("text=Sign in for a better one"); assert len(sent(pg, "signin")) == 1
+    ask(pg, "What can you do?"); until(pg, "[...document.querySelectorAll('.them button')].some(b => b.innerText === 'Sign in')")
+    shot(pg, "5c-small-offers"); pg.get_by_role("button", name="Sign in", exact=True).click(); assert len(sent(pg, "signin")) == 2 and sent(pg, "signin")[1]["action"] == "creature:sign-in"
+    tell(pg, {"type": "auth", "signed_in": True}); assert pg.locator("#signline").count() == 0
 
 @journey
 def hold_and_talk(ctx):

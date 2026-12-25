@@ -126,7 +126,152 @@ def word(z):
             out.append("  |  ".join(" ".join(_text(c).split()) for c in e if _tag(c) == "tc"))
         elif _tag(e) == "p" and id(e) not in in_a_table:
             out.append(_text(e))
+    for kind, says in (("header", "at the top of the pages"), ("footer", "at the foot of the pages"), ("footnotes", "footnote"), ("endnotes", "endnote")):
+        for n in sorted(n for n in z.namelist() if re.fullmatch(r"word/%s\d*\.xml" % kind, n)):
+            for part in [_xml(z, n)] if "notes" not in kind else [e for e in _xml(z, n) if e.get(next((k for k in e.attrib if k.endswith("}type")), ""), "normal") == "normal"]:
+                words = "\n".join(w for w in (_text(p) for p in part.iter() if _tag(p) == "p") if w.strip())
+                if words and "[%s: %s]" % (says, words) not in out:
+                    out.append("[%s: %s]" % (says, words))
     return "\n".join(out)
+
+
+def _on(e, tag):
+    """Whether this mark stands in the look: <w:vanish/>, but not <w:vanish w:val="0"/>."""
+    return any(_tag(x) == tag and next((v for k, v in x.attrib.items() if k.endswith("}val")), "1") not in ("0", "false", "off") for x in e)
+
+
+def exif(data):
+    """What a camera wrote into a photo: {"place": True, "camera": .., "taken": ..}. The place itself is not told: it can be a home."""
+    # The word stands in a HEIC's own list of parts too; the one that counts is followed by the camera's data.
+    here = re.search(rb"(?:Exif\0\0|eXIf)(?=II\*\0|MM\0\*)", data[:4000000]) or data[4:8] == b"ftyp" and re.search(rb"(?=II\*\0\x08\0\0\0|MM\0\*\0\0\0\x08)", data[:4000000])
+    d = data[here.end():here.end() + 400000] if here else b""
+    end = {b"II*\0": "little", b"MM\0*": "big"}.get(d[:4])
+    if not end:
+        return {}
+    num = lambda a, k: int.from_bytes(d[a:a + k], end)
+
+    def entries(a):
+        return {num(a + 2 + 12 * i, 2): (num(a + 6 + 12 * i, 4), a + 10 + 12 * i) for i in range(min(num(a, 2), 200))} if 0 < a < len(d) else {}
+
+    def words(e):
+        n, a = e
+        a = a if n <= 4 else num(a, 4)
+        return d[a:a + min(n, 100)].split(b"\0")[0].decode("latin-1").strip()
+    first, out = entries(num(4, 4)), {}
+    if 0x8825 in first and {2, 4} & set(entries(num(first[0x8825][1], 4))):
+        out["place"] = True
+    if 0x0110 in first:
+        out["camera"] = words(first[0x0110])
+    inner = entries(num(first[0x8769][1], 4)) if 0x8769 in first else {}
+    if 0x9003 in inner:
+        out["taken"] = words(inner[0x9003])
+    return out
+
+
+def in_pdf(path):
+    p, cut = program(), lambda w: " ".join(str(w).split())[:300]
+    if not p:
+        return []
+    r = subprocess.run([p, "--pdf-unseen", path], stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    told = json.loads(r.stdout.decode("utf-8", "replace") or "{}") if r.returncode == 0 else {}
+    out = ["who wrote it: " + cut(told["who"])] if told.get("who") else []
+    out += ["a note%s on page %s: %s" % (" by " + cut(n["by"]) if n.get("by") else "", n["page"], cut(n["words"])) for n in told.get("notes", [])]
+    for c in told.get("covered", []):   # what they are is not told: somebody covered them so that nobody reads them
+        out.append("words on page %s that cannot be seen (covered, or without a color), but anyone can copy them out: %s" % (c["page"], c["words"]))
+    if told.get("photos"):
+        with open(path, "rb") as f:
+            seen = []
+            for at in told["photos"]:
+                f.seek(at)
+                seen.append(exif(f.read(500000)))
+        if any(e.get("place") for e in seen):
+            out.append("the exact place where a photo in it was taken (photos with one: %d)" % sum(1 for e in seen if e.get("place")))
+        elif any(seen):
+            out.append("in a photo: " + ", ".join(w for w in next(([e.get("camera"), e.get("taken")] for e in seen if e)) if w))
+    return out + (["files packed into it: %s" % told["files"]] if told.get("files") else [])
+
+
+def unseen(path):
+    """What goes along with the file though nobody sees it when they look at it: a list of plain lines."""
+    out, cut = [], lambda w: " ".join(str(w).split())[:300]
+    low = path.lower()
+    if low.endswith((".jpg", ".jpeg", ".heic", ".heif", ".png")):
+        with open(path, "rb") as f:
+            told = exif(f.read(MOST))
+        if told.get("place"):
+            out.append("the exact place where the photo was taken")
+        if told.get("camera") or told.get("taken"):
+            out.append("the camera and the time: " + ", ".join(w for w in (told.get("camera"), told.get("taken")) if w))
+        return out
+    if low.endswith(".pdf"):
+        return in_pdf(path)
+    if not low.endswith((".docx", ".xlsx", ".xlsm", ".pptx")):
+        return out
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        who = lambda e: next((v for k, v in e.attrib.items() if k.endswith("author") or k == "author"), "")
+        if "docProps/core.xml" in names:
+            people = list(dict.fromkeys(cut(e.text) for e in _xml(z, "docProps/core.xml") if _tag(e) in ("creator", "lastModifiedBy") and (e.text or "").strip()))
+            if people:
+                out.append("who wrote it: " + ", ".join(people))
+        if "docProps/app.xml" in names:
+            firm = [cut(e.text) for e in _xml(z, "docProps/app.xml") if _tag(e) in ("Company", "Manager") and (e.text or "").strip()]
+            if firm:
+                out.append("the firm: " + ", ".join(firm))
+        if low.endswith(".docx"):
+            for n in [n for n in names if n == "word/comments.xml"]:
+                out += ["a comment%s: %s" % (" by " + who(c) if who(c) else "", cut(_text(c))) for c in _xml(z, n) if _tag(c) == "comment"]
+            for n in [n for n in names if re.fullmatch(r"word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml", n)]:
+                for e in _xml(z, n).iter():
+                    if _tag(e) in ("del", "moveFrom"):
+                        gone = "".join(t.text or "" for t in e.iter() if _tag(t) in ("delText", "t"))
+                        if gone.strip():
+                            out.append("struck out, but still in it%s: %s" % (" (by %s)" % who(e) if who(e) else "", cut(gone)))
+                    elif _tag(e) == "ins" and _text(e).strip():
+                        out.append("marked as new%s: %s" % (" (by %s)" % who(e) if who(e) else "", cut(_text(e))))
+                    elif _tag(e) == "r" and any(_tag(p) == "rPr" and _on(p, "vanish") for p in e) and _text(e).strip():
+                        out.append("hidden words: " + cut(_text(e)))
+        elif "xl/workbook.xml" in names:
+            hidden = [cut(e.get("name")) for e in _xml(z, "xl/workbook.xml").iter() if _tag(e) == "sheet" and e.get("state") in ("hidden", "veryHidden")]
+            if hidden:
+                out.append("hidden sheets: " + ", ".join(hidden))
+            for name, n in _sheets(z):
+                on = ("1", "true")
+                rows, cols = [], []
+                for e in _xml(z, n).iter():
+                    if _tag(e) == "row" and e.get("hidden") in on and any(_tag(c) == "c" and len(c) for c in e):
+                        rows.append(e.get("r"))
+                    elif _tag(e) == "col" and e.get("hidden") in on:
+                        a, b = int(e.get("min") or 1), int(e.get("max") or 1)
+                        cols += [("" if i < 27 else chr(64 + (i - 1) // 26)) + chr(65 + (i - 1) % 26) for i in range(a, min(b, a + 30, 702) + 1)]
+                if rows:
+                    out.append("hidden rows in %s: %s" % (name, ", ".join(rows[:40])))
+                if cols:
+                    out.append("hidden columns in %s: %s" % (name, ", ".join(cols[:40])))
+            for n in [n for n in names if re.fullmatch(r"xl/(comments\d*|comments/comment\d+|threadedComments/threadedComment\d+)\.xml", n)]:
+                out += ["a note at %s: %s" % (c.get("ref"), cut(_text(c) or "".join(t.text or "" for t in c.iter() if _tag(t) == "text"))) for c in _xml(z, n).iter() if _tag(c) in ("comment", "threadedComment")]
+        elif "ppt/presentation.xml" in names:
+            shown = slides(z).split("\n\n[slide ")
+            for n, s in enumerate(shown, 1):
+                if "\n(speaker notes, not shown on the slide: " in s:
+                    out.append("speaker notes on slide %d" % n)
+            order = [m for m in re.findall(r"ppt/slides/slide\d+\.xml", " ".join(names))]
+            hidden = sum(_xml(z, n).get("show") in ("0", "false") for n in dict.fromkeys(order))
+            if hidden:
+                out.append("%d hidden slide%s" % (hidden, "s" if hidden > 1 else ""))
+            for n in [n for n in names if re.fullmatch(r"ppt/comments/[^/]+\.xml", n)]:
+                out += ["a comment: " + cut("".join(t.text or "" for t in c.iter() if _tag(t) in ("text", "t"))) for c in _xml(z, n) if _tag(c) == "cm"]
+    many = list(dict.fromkeys(out))
+    return many[:25] + (["and %d more" % (len(many) - 25)] if len(many) > 25 else [])
+
+
+def goes_along(path):
+    """For the answer: only when there is something, and never in the way of the words."""
+    try:
+        found = unseen(path)
+    except Exception:
+        return {}
+    return {"goes along unseen": found} if found else {}
 
 
 def _days(z):
@@ -193,7 +338,22 @@ def excel(z):
 
 def slides(z):
     names = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
-    return "\n\n".join("[slide %d]\n%s" % (i + 1, "\n".join(t for t in (_text(p) for p in _xml(z, n).iter() if _tag(p) == "p") if t.strip())) for i, n in enumerate(names))
+    try:   # in the order they are shown, which the files' own numbers do not tell
+        to = {r.get("Id"): "ppt/" + r.get("Target", "") if not r.get("Target", "").startswith("/") else r.get("Target")[1:] for r in _xml(z, "ppt/_rels/presentation.xml.rels").iter() if _tag(r) == "Relationship"}
+        shown = [to.get(next((v for k, v in e.attrib.items() if k.endswith("}id")), "")) for e in _xml(z, "ppt/presentation.xml").iter() if _tag(e) == "sldId" and any(k.endswith("}id") for k in e.attrib)]
+        names = [n for n in shown if n in names] or names
+    except Exception:
+        pass
+    def notes(n):
+        """What the speaker says there; it is not shown, but it goes along with the file."""
+        try:
+            rel = next(r.get("Target") for r in _xml(z, "ppt/slides/_rels/%s.rels" % n.rsplit("/", 1)[1]).iter() if (r.get("Type") or "").endswith("/notesSlide"))
+            boxes = [s for s in _xml(z, "ppt/notesSlides/" + rel.rsplit("/", 1)[-1]).iter() if _tag(s) == "sp" and any(_tag(e) == "ph" and e.get("type") == "body" for e in s.iter())]
+            words = "\n".join(t for s in boxes for t in (_text(p) for p in s.iter() if _tag(p) == "p") if t.strip())
+            return "\n(speaker notes, not shown on the slide: %s)" % words if words else ""
+        except Exception:
+            return ""
+    return "\n\n".join("[slide %d]\n%s%s" % (i + 1, "\n".join(t for t in (_text(p) for p in _xml(z, n).iter() if _tag(p) == "p") if t.strip()), notes(n)) for i, n in enumerate(names))
 
 
 class _Page(HTMLParser):
@@ -427,7 +587,7 @@ class ReadFileAgent(BasicAgent):
             if find:
                 spots = places(words, find)[:3 if len(files) < 9 else 1] or ([words[:450]] if named(f[0], find) else [])
                 return {"file": f[0], "text": "\n...\n".join(spots)} if spots else None
-            return dict({"file": f[0], "text": words[:room]}, **({"cut": "It goes on: read it by its name for the rest."} if len(words) > room else {}))
+            return dict({"file": f[0], "text": words[:room]}, **goes_along(f[1]), **({"cut": "It goes on: read it by its name for the rest."} if len(words) > room else {}))
         with ThreadPoolExecutor(4) as many:
             got = [r for r in many.map(one, files) if r]
         out = {"status": "success", "files": len(files), "read": got}
@@ -477,18 +637,22 @@ class ReadFileAgent(BasicAgent):
             words, why = words_in(path)
         except OSError:
             words, why = None, "It can't be opened."
-        if why:
-            return sorry(why)
+        if why:   # what goes along with it can be told all the same
+            return json.dumps(dict(json.loads(sorry(why)), **goes_along(path)), ensure_ascii=False)
         words = tidy(words)
-        picture = path.lower().endswith(SEEN[1:])
+        picture = path.lower().endswith(SEEN[1:]) or not words and path.lower().endswith(".pdf")   # a photo or a drawing saved as a PDF
         if picture:
             seen = look(path)
             self.pictures = [{"name": os.path.basename(path), "jpeg": seen}] if seen else []
         if not words and not (picture and self.pictures):
-            return sorry("There are no words in it that I can read.")
+            return json.dumps(dict(json.loads(sorry("There are no words in it that I can read.")), **goes_along(path)), ensure_ascii=False)
         out = {"status": "success", "file": known}
         if picture:
             out["note"] = "Read off a picture: a letter or a figure can be missing or wrong. When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows."
+        along = goes_along(path)
+        if along:
+            out.update(along)
+            out["about that"] = "Whoever gets the file can find it. Speak of it only when they want to send or show the file, or ask; ChangeFile makes a copy without it."
         if not words:
             return json.dumps(dict(out, text=""), ensure_ascii=False)
         if find:

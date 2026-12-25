@@ -106,16 +106,18 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{days, form, hold_keys, mail, page_in, paper, picture_in, words_in, MacSenses, Recording};
+pub use mac::{days, form, hold_keys, mail, page_in, paper, pdf_unseen, picture_in, words_in, MacSenses, Recording};
 /// The words in a PDF or a picture need the Mac's own eyes.
 #[cfg(not(target_os = "macos"))]
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
 #[cfg(not(target_os = "macos"))]
-pub fn picture_in(_: &std::path::Path, _: &std::path::Path) -> bool { false }
+pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn page_in(_: &str, _: u16, _: f64, _: f64) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
 pub fn paper(_: &str, _: &std::path::Path) -> bool { false }
+#[cfg(not(target_os = "macos"))]
+pub fn pdf_unseen(_: &std::path::Path, _: Option<&std::path::Path>, _: Option<&str>) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
 pub fn days(_: &str, _: &str, _: bool) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -138,11 +140,12 @@ mod mac {
         fn rappter_type(words: *const c_char) -> i32;
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
-        fn rappter_picture_in(path: *const c_char, to: *const c_char) -> i32;
+        fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32) -> i32;
         fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
+        fn rappter_pdf_unseen(path: *const c_char, to: *const c_char, black: *const c_char) -> *mut c_char;
         fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
     }
     /// Takes over words the Swift side made.
@@ -171,6 +174,16 @@ mod mac {
         Some(unsafe { owned(rappter_form(at.as_ptr(), v, to)) })
     }
 
+    /// What goes along with a PDF unseen, as JSON; with a place, a clean copy there, in which the words of a JSON list are blacked out (native/Unseen.swift).
+    pub fn pdf_unseen(path: &std::path::Path, to: Option<&std::path::Path>, black: Option<&str>) -> Option<String> {
+        let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
+        let at = c(path)?;
+        let to = match to { Some(t) => Some(c(t)?), None => None };
+        let black = match black { Some(b) => Some(CString::new(b).ok()?), None => None };
+        let p = |s: &Option<CString>| s.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
+        Some(unsafe { owned(rappter_pdf_unseen(at.as_ptr(), p(&to), p(&black))) })
+    }
+
     /// What stands in this Mac's calendars from one day to another (native/Days.swift), as JSON.
     pub fn days(from: &str, to: &str, ask: bool) -> Option<String> {
         let (from, to) = (CString::new(from).ok()?, CString::new(to).ok()?);
@@ -195,10 +208,10 @@ mod mac {
     }
 
     /// A small copy of a picture, with nothing in it but the picture, for an AI that can look at one.
-    pub fn picture_in(path: &std::path::Path, to: &std::path::Path) -> bool {
+    pub fn picture_in(path: &std::path::Path, to: &std::path::Path, whole: bool) -> bool {
         let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
         let (Some(from), Some(to)) = (c(path), c(to)) else { return false };
-        unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr()) == 0 }
+        unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr(), i32::from(whole)) == 0 }
     }
 
     static KEYS: OnceLock<Mutex<Sender<(TalkMode, bool)>>> = OnceLock::new();
@@ -285,8 +298,8 @@ mod mac {
         assert_eq!(words_in(&d.join("a.pdf")).unwrap().trim(), "The deposit is 500 dollars");
         assert!(words_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png"))).is_ok());
         let small = d.join("small.jpg");
-        assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
-        assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg")));
+        assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small, false) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
+        assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg"), true));
         assert!(words_in(&d.join("a.txt")).unwrap_err().contains("not a PDF") && words_in(&d.join("none")).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

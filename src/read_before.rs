@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Goes up when the reader (native/Read.swift) finds more than before: then everything is read anew.
-const READER: u32 = 1;
+const READER: u32 = 2;
 const LONGEST: Duration = Duration::from_secs(600);
 
 fn dir(home: &Path) -> PathBuf { home.join("given").join("words") }

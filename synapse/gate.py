@@ -256,12 +256,70 @@ LATER = re.compile(r"""(?ix)\bin\s+the\s+background\b
 ASKS = re.compile(r"(?i)^(?:what|when|who|where|how|why|is|are|do|does|did|was|were|which)\b|\?\s*$")
 
 
+# Something about themselves that stays so, and nothing asked: that is to be remembered.
+TELLS = re.compile(r"(?i)^\W*(?:(?:hi|hey|hello)\W+)?(?:my (?:\w+ )?(?:name|birthday|address|\w+'s (?:name|birthday)) is|my (?:wife|husband|partner|son|daughter|mother|father|mom|dad|sister|brother|dog|cat|boss|doctor)s? (?:is|are) (?:called|named)|i(?:'m| am) called|call me|i live in|i was born)\s+(?!not\b)\w")
+# What the window says beside the words when a file came with them (src/given.rs, `note`).
+WITH_FILE = re.compile(r"the person handed you with this: (.+?)\. Read it with ReadFile")
+A_FILE = re.compile(r"(?i)\b(?:write|make|create|draft|turn|put|give|save)\b.{0,300}\b(?:as|in|into)\s+(?:a|an)?\s*(?:word|excel|powerpoint|pdf|text)\b|\b(?:write|make|create)\b.{0,40}\b(?:word|excel|powerpoint|pdf)\s+(?:file|document|table|sheet|slides?|presentation)\b")
+
+
+def in_rows(args):
+    """A table as the small AI hands it over, with every line put into one long row: one line each again, and the total
+    under them, counted over all of them."""
+    if isinstance(args.get("sheets"), list):   # it hands the same table over in both places
+        args = {**args, "sheets": [in_rows(s) if isinstance(s, dict) else s for s in args["sheets"]]}
+    rows = args.get("rows")
+    if not isinstance(rows, list) or len(rows) < 2 or not all(isinstance(r, list) for r in rows):
+        return args
+    wide = len(rows[0])
+    if wide < 2 or not all(isinstance(h, str) and h.strip() for h in rows[0]) or all(len(r) <= wide for r in rows[1:]):
+        return args
+    formula = lambda v: isinstance(v, str) and v.strip().startswith("=")
+    count = lambda v: isinstance(v, (int, float)) or isinstance(v, str) and re.fullmatch(r"\s*[$\u20ac\u00a3]?-?\d[\d,]*(?:\.\d+)?\s*", v) is not None
+    lines, total = [], False
+    for r in rows[1:]:
+        cells = [v for v in r if not formula(v) and v not in (None, "")]
+        total = total or len(cells) < len(r) and any(map(formula, r))
+        if cells and str(cells[-1]).strip().lower() in ("total", "sum"):
+            cells, total = cells[:-1], True
+        if len(cells) % wide:
+            return args   # not to be told apart: as it came
+        lines += [cells[i:i + wide] for i in range(0, len(cells), wide)]
+    if any(list(map(count, r)) != list(map(count, lines[0])) for r in lines):
+        return args
+    if total and lines:
+        numbers = [i for i in range(1, min(wide, 26)) if all(count(r[i]) for r in lines)]
+        lines.append(["Total"] + ["=SUM(%s2:%s%d)" % (chr(65 + i), chr(65 + i), len(lines) + 1) if i in numbers else None for i in range(1, wide)])
+    return {**args, "rows": [rows[0]] + lines}
+
+
+def only_that_file(messages):
+    """After a file was read: its words cut to what the small AI can hold, and none of the older talk."""
+    at = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
+    out = [m for m in messages[:at] if m.get("role") == "system"]
+    for m in messages[at:]:
+        if m.get("role") == "tool" and isinstance(m.get("content"), str):
+            try:
+                r = json.loads(m["content"])
+                words = r.get("text") or r.get("message") or ""
+                m = {**m, "content": _own_words(words, 5000) + ("\n(There is more in the file.)" if len(words) > 5000 or r.get("parts", 1) > 1 else "")}
+            except (ValueError, AttributeError):
+                m = {**m, "content": m["content"][:5000]}
+        out.append(m)
+    return out
+
+
 def surely(tools, asked):
     """What this can only mean: the one ability, and what of its arguments is certain. The small AI has nothing to choose
     then, and for how the jobs stand nothing to do at all."""
     asked = asked.strip()
     name, sure = None, {}
-    if REMEMBER.search(asked):
+    handed = WITH_FILE.search(asked)
+    if handed and ";" not in handed.group(1) and not handed.group(1).startswith("the folder "):
+        name, sure = "ReadFile", {"file": handed.group(1)}
+    elif A_FILE.search(asked):
+        name = "MakeFile"
+    elif REMEMBER.search(asked) or TELLS.search(asked) and "?" not in asked and len(asked) < 300 and not re.search(r"(?i)\bcall me (?:back|at|when|in|on|later|a\b|if|tomorrow)|\b(?:write|make|find|help|tell|show|send|remind)\b", asked):
         name = "ManageMemory"
     elif JOBS.search(asked):
         name, sure = "LongJob", {"action": "list"}
@@ -270,6 +328,62 @@ def surely(tools, asked):
         if not re.search(r"(?i)\bevery\b|\beach\b|\d", asked):   # no time in it: there is nothing to fill in
             sure["jobs"] = [asked]
     return [t for t in tools or [] if (t.get("function") or t).get("name") == name], sure
+
+
+def clock(asked):
+    """The time as a person means it: "at 4" to water the plants is no time at night. None when they named none."""
+    t = asked.lower()
+    m = re.search(r"\bat\s+(\d{1,2})(?:[:.](\d\d))?\s*(a\.?m\b|p\.?m\b)?|\b(\d{1,2})(?:[:.](\d\d))?\s*(a\.?m|p\.?m)\b", t)
+    if not m:
+        return "12:00" if re.search(r"\b(?:at )?noon\b", t) else "00:00" if re.search(r"\bmidnight\b", t) else None
+    h, minute, half = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(4), m.group(5), m.group(6))
+    h, minute = int(h), int(minute or 0)
+    if h > 23 or minute > 59:
+        return None
+    if half:
+        h = h % 12 + (12 if half[0] == "p" else 0)
+    elif len(m.group(1) or "") < 2 or h in (10, 11, 12):   # 04:00 is said by who counts to 24
+        if re.search(r"\b(?:evening|afternoon|tonight)\b", t) or h >= 6 and re.search(r"\bnight\b", t):
+            h = h % 12 + 12
+        elif 1 <= h <= 6 and not re.search(r"\b(?:morning|night|early|dawn)\b", t) and not (h == 6 and re.search(r"\b(?:wake|get me up)\b", t)):
+            h += 12
+    return "%02d:%02d" % (h, minute)
+
+
+def sum_of(asked):
+    """A sum in so many words, counted here: the small AI is no counter. None when it is anything else."""
+    t = re.sub(r"(?i)^\W*(?:please\s+)?(?:what(?:'s| is| are)|how much (?:is|are)|calculate|count)\s+", "", asked.strip()).rstrip(" ?.!=").lower()
+    t = re.sub(r"(?<=\d),(?=\d{3}\b)|[$\u20ac\u00a3]", "", t)
+    for a, b in ((r"%\s*of\b", "/100*"), (r"\bper ?cent of\b", "/100*"), (r"\btimes\b|\bmultiplied by\b|(?<=\d)\s*x\s*(?=\d)|\u00d7", "*"), (r"\bplus\b", "+"), (r"\bminus\b", "-"), (r"\bdivided by\b|\u00f7", "/")):
+        t = re.sub(a, b, t)
+    t = t.replace(" ", "")
+    if not re.fullmatch(r"[\d.()+*/-]{3,80}", t) or not re.search(r"\d[+*/-]+\(*\d", t) or "**" in t or "//" in t or re.fullmatch(r"\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|24/7|\d{3}-\d{3,4}(-\d{4})?", t):
+        return None
+    try:
+        v = eval(compile(t, "sum", "eval"), {"__builtins__": {}}, {})   # nothing but digits and + - * / ( ) gets here
+    except (SyntaxError, ZeroDivisionError, TypeError, ValueError, OverflowError):
+        return None
+    if isinstance(v, complex) or abs(v) >= 1e15:
+        return None
+    n = format(round(v, 6), ",.6f").rstrip("0").rstrip(".")
+    return "That is **%s**%s." % (n, "" if abs(round(v, 6) - v) < 1e-9 else ", rounded")
+
+
+BIGGER = "With an AI account I can do much more, and quicker. Press **Sign in** for GitHub Copilot. If Claude Code is signed in on this computer, I use it by myself. What you told me stays with me."
+CAN_DO = re.compile(r"(?i)^\W*(?:(?:hi|hey|hello|ok|so)\W+)?(?:what (?:can|could|do) you do(?: for me)?|what are you able to do|how (?:can|could) you help(?: me)?|what are you(?: good)? for|help(?: me)?)\W*$")
+BETTER = re.compile(r"(?i)\b(?:better|smarter|bigger|faster|quicker|good)\b.{0,30}\b(?:answers?|ai|model|brain)\b.{0,30}\?|\b(?:how|where)\b.{0,20}\b(?:sign|log) (?:you )?in\b|\bwhy are you (?:so )?(?:slow|dumb|stupid|small|bad)\b")
+
+
+def about_itself(asked):
+    """What it can do with no account, and what an account adds. The small AI knows neither."""
+    if len(asked) > 120:
+        return None
+    if re.fullmatch(r"(?i)\W*(?:ok(?:ay)?\W+)?(?:(?:many )?thanks?(?: you)?(?: (?:so|very) much| a lot)?|thx|great|perfect|nice)\W*", asked):
+        return "You're welcome."
+    if CAN_DO.search(asked):
+        return ("Just now the small AI on this computer answers. What you tell it stays here; only a search on the web goes out. With it I can:\n\n- **remember** what you tell me\n- **remind** you: \"every Friday at 4: water the plants\"\n"
+                "- **read** a letter or a file you drop here, and say what it is about\n- **write** a short letter as a Word file\n- **find** pages on the web, in their own words\n\n" + BIGGER)
+    return "The small AI on this computer answers now. It is private, but it is no expert.\n\n" + BIGGER if BETTER.search(asked) else None
 
 
 def with_their_words(args, sure, asked):
@@ -282,6 +396,8 @@ def with_their_words(args, sure, asked):
     jobs = [j.strip() for j in args.get("jobs") or [] if isinstance(j, str) and j.strip()]
     if not jobs or any(sum(w in said for w in words(j)) < 0.8 * len(words(j)) for j in jobs):
         jobs = [asked]
+    if args.get("time") and clock(asked):
+        args["time"] = clock(asked)
     args.pop("deck", None) if str(args.get("deck") or "").lower() not in asked.lower() or "deck" not in said else None
     return {**args, "jobs": jobs}
 
@@ -341,7 +457,13 @@ def told_plainly(name, result):
     if name == "ManageMemory":
         m = re.search(r'(?s)stored .*?: "(.+)"\s*$', result)
         return "I'll remember that: %s" % m.group(1) if m else None
-    if not isinstance(r, dict) or not isinstance(r.get("message"), str):
+    if isinstance(r, dict) and r.get("status") == "success" and r.get("made"):
+        if name == "DraftMail":
+            return "The mail is written. Press it below: it opens in your mail program. Look at it, %sand send it." % ("fill in who it goes to " if r.get("no address") else "")
+        if name == "ChangeFile":
+            return "The changed copy stands below. Your own file is as it was.\n\n" + "\n".join("- " + str(c) for c in (r.get("changed") or [])[:12])
+        return "It is written: press **%s** below to open it. The small AI on this computer wrote it, so read it through before you use it." % r["made"] if name == "MakeFile" else None
+    if not isinstance(r, dict) or not isinstance(r.get("message"), str) or name in ("MakeFile", "ChangeFile", "DraftMail"):
         return None
     if name == "TakeBack":
         return r["message"]

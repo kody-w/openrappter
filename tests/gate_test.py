@@ -124,4 +124,35 @@ for q in ("I have diabetes, is a banana okay?", "What is my daughter called?", "
 assert G.did_not_look("a banana?", "Here is what I found, in its own words.\n- **Mayo Clinic**: x", "x") and G.did_not_look("a banana?", "See https://made-up.org", "x")
 few, _ = G.for_the_small_one([U("find a page"), A(G.told_plainly("Web", page(query="q", results=[{"title": "T", "url": "https://t.com", "words": "w"}]))), U("and now?")], None)
 assert "own words" not in json.dumps(few), few
+# With no account: times as people mean them, sums counted, and what it is said plainly.
+for said, is_ in (("every Friday at 4 water the plants", "16:00"), ("every day at 7", "07:00"), ("at 7 in the evening", "19:00"), ("tomorrow at 6 in the morning", "06:00"), ("at 5pm", "17:00"), ("at 12 am", "00:00"), ("every day at 04:00", "04:00"),
+                  ("at 8:30 p.m. call Ann", "20:30"), ("wake me at 6", "06:00"), ("at 11 at night", "23:00"), ("at noon", "12:00"), ("every Monday", None), ("at 14:15", "14:15"), ("at 3:30", "15:30"), ("at 12", "12:00")):
+    assert G.clock(said) == is_, (said, G.clock(said))
+assert G.with_their_words({"action": "start", "time": "04:00", "jobs": ["water the plants"]}, {}, "every Friday at 4 water the plants")["time"] == "16:00"
+for said, is_ in (("How much is 17.5% of 1240?", "217"), ("what is 17 times 23", "391"), ("12 + 30", "42"), ("$1,450 x 12", "17,400"), ("(3+4)*2 =", "14"), ("10 divided by 4", "2.5"), ("what's 1/3", None), ("10 / 3?", "3.333333"), ("0.1+0.2", "0.3")):
+    got = G.sum_of(said); assert got is not None and (is_ is None or "**%s**" % is_ in got), (said, got)
+for said in ("2026-12-24", "555-1234", "24/7", "9**9", "how much is a flight to Rome?", "1/0", "12", "call 617-555-0100", "is 3 + 4 enough for us?", "__import__"): assert G.sum_of(said) is None, said
+for said in ("What can you do?", "hi, what can you do for me?", "Help!", "How do I get better answers from you?", "how do I sign in?", "Why are you so slow?"): assert "Sign in" in (G.about_itself(said) or ""), said
+for said in ("What can you do about my rent?", "help me write a letter", "What is a better way to cook rice?", "good morning"): assert G.about_itself(said) is None, said
+made = lambda name, **k: G.told_plainly(name, json.dumps({"status": "success", "made": "Letter.docx", **k}))
+assert "Letter.docx" in made("MakeFile") and "who it goes to" in made("DraftMail", **{"no address": "x"}) and "- new row 4" in made("ChangeFile", changed=["new row 4"]) and G.told_plainly("MakeFile", '{"status": "error", "message": "Hand me the text"}') is None
+tools = [{"function": {"name": n}} for n in ("MakeFile", "ReadFile", "LongJob", "ManageMemory")]
+only = lambda asked: ([t["function"]["name"] for t in G.surely(tools, asked)[0]], G.surely(tools, asked)[1])
+assert only("Write my landlord a letter that the heating is broken, as a Word file.")[0] == ["MakeFile"] and only("Make me an Excel table of my costs")[0] == ["MakeFile"] and only("what is a pdf file?")[0] == [] and only("write a poem about a word")[0] == []
+note = "What does it say? (Note: the person handed you with this: letter 2.v1.txt. Read it with ReadFile before you say what is in it)"
+assert only(note) == (["ReadFile"], {"file": "letter 2.v1.txt"}) and only(note.replace("letter 2", "a.txt; letter 2"))[0] == [] and only(note.replace("letter 2.v1.txt", "the folder bills with 3 files"))[0] == []
+got = G.only_that_file([{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old"}, {"role": "user", "content": "q"}, {"role": "tool", "content": json.dumps({"text": "Long. " * 2000})}])
+assert [m["role"] for m in got] == ["system", "user", "tool"] and len(got[-1]["content"]) < 5100 and "more in the file" in got[-1]["content"]
+for said in ("My name is Ada and I have two cats, Mio and Pip.", "hi, my name is Ada", "Call me Ada", "I live in Boston", "My daughter's birthday is May 3", "My dog is called Rex."): assert only(said)[0] == ["ManageMemory"], said
+for said in ("Call me back at 5", "My name is Ada, what is yours?", "My name is Ada. Write a letter to my landlord.", "I live in fear of my inbox, help", "my birthday is not a good day", "I have a headache"): assert only(said)[0] == [], said
+assert G.about_itself("ok, thank you so much!") == G.about_itself("thanks") == "You're welcome." and G.about_itself("thanks, and what is due today?") is None
+rows = lambda *r: G.in_rows({"rows": [["Item", "Amount"], *r]})["rows"][1:]
+want = [["Rent", 1200], ["Phone", 40], ["Food", 350], ["Total", "=SUM(B2:B4)"]]
+assert rows(["Rent", 1200, "Phone", 40, "Food", 350, "=SUM(B2:B9)"]) == rows(["Rent", 1200, "Phone", 40, "Food", 350, "Total", "=SUM(B2:B9)"]) == want
+assert rows(["Rent", 1200, "Phone", 40]) == [["Rent", 1200], ["Phone", 40]]
+for same in ([["Rent", 1200], ["Total", "=SUM(B2:B2)"]], [["Rent", 1200, "Phone"]], [["Rent", 1200, 40, "Phone"]]): assert rows(*same) == same
+assert G.in_rows({"text": "a"}) == {"text": "a"} and G.in_rows({"rows": "a|b"}) == {"rows": "a|b"}
+one = [["Item", "Amount"], ["Rent", "1200", "Phone", "40", "=SUM(B2:B9)"]]; two = G.in_rows({"rows": one, "sheets": [{"name": "Costs", "rows": one}]})
+assert two["rows"] == two["sheets"][0]["rows"] == [["Item", "Amount"], ["Rent", "1200"], ["Phone", "40"], ["Total", "=SUM(B2:B3)"]], two
+assert rows(["Rent", "home", "Phone", "40"]) == [["Rent", "home", "Phone", "40"]]
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))

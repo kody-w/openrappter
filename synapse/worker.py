@@ -139,6 +139,8 @@ def _beside(name):
 
 ADDRESSES = _beside("addresses.py")   # an address made up after something from outside was read opens nothing
 GIVEN = None                          # who gave which address, in this one chat
+ONLY_ITS_WORDS = "When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows."   # agents/read_file_agent.py
+LOOKED = "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again."
 PICTURES = []                         # what abilities looked at in this chat, for an AI that can look too
 
 
@@ -667,7 +669,9 @@ def answer_from(minds, told, how="normal", code=None):
             return ask(words, tools=tools)
         _says_it_has_a_picture()
         try:
-            return ask(_with_pictures(sent), tools=tools)
+            got = ask(_with_pictures(sent), tools=tools)
+            told["looked"] = True
+            return got
         except Exception:
             return ask(words, tools=tools)   # this one can't look: then by the words
 
@@ -701,17 +705,23 @@ def answer_from(minds, told, how="normal", code=None):
         begun = at < 0 or len(messages) > at + 1   # an ability already ran for this
         few, short = rules.for_the_small_one(messages, tools)
         ran = [c["function"]["name"] for x in messages[at + 1:] for c in x.get("tool_calls") or []]
-        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack", "Web"}:
+        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack", "Web", "MakeFile", "ChangeFile", "DraftMail"}:
             results = [x.get("content") or "" for x in messages[at + 1:] if x.get("role") == "tool"]
             words = rules.told_plainly(ran[-1], results[-1]) if len(ran) == 1 and results else None
             if words:
                 return {"choices": [{"index": 0, "message": {"role": "assistant", "content": words}, "finish_reason": "stop"}]}, m.get("label") or m["name"]
             return _ask_program(m, few, [], must=True)   # done; it only says so
         asked = str(messages[at].get("content") or "")
+        theirs = rules.parts(asked)[1].strip()
+        plain = None if begun else rules.sum_of(theirs) or rules.about_itself(theirs)
+        if plain:
+            return {"choices": [{"index": 0, "message": {"role": "assistant", "content": plain}, "finish_reason": "stop"}]}, m.get("label") or m["name"]
         only, sure = ([], {}) if begun else rules.surely(tools, asked)
-        if only and (sure.get("action") == "list" or sure.get("jobs")):
+        if only and (sure.get("action") == "list" or sure.get("jobs") or sure.get("file")):
             return {"choices": [{"index": 0, "message": {"role": "assistant", "content": None, "tool_calls": [{"id": "call_sure", "type": "function",
-                    "function": {"name": "LongJob", "arguments": json.dumps(sure)}}]}, "finish_reason": "tool_calls"}]}, m.get("label") or m["name"]
+                    "function": {"name": (only[0].get("function") or only[0])["name"], "arguments": json.dumps(sure)}}]}, "finish_reason": "tool_calls"}]}, m.get("label") or m["name"]
+        if ran == ["ReadFile"]:   # it has read what was handed over: now it answers, from that and nothing else
+            return _ask_program(m, rules.only_that_file(few), [], must=True)
         picked = None
         if not only:
             picked = _ask_program(m, few, short)
@@ -722,6 +732,8 @@ def answer_from(minds, told, how="normal", code=None):
         try:
             full = _ask_program(m, few, only, must=True)
             for c in full[0]["choices"][0]["message"].get("tool_calls") or []:
+                if c["function"]["name"] == "MakeFile":
+                    c["function"]["arguments"] = json.dumps(rules.in_rows(json.loads(c["function"]["arguments"])))
                 if c["function"]["name"] == "LongJob":
                     c["function"]["arguments"] = json.dumps(rules.with_their_words(json.loads(c["function"]["arguments"]), sure, asked))
             return full
@@ -845,6 +857,9 @@ def job(j):
             else:
                 r = c.post("/chat", json=j["body"], environ_base={"REMOTE_ADDR": "127.0.0.1"})
                 res = {"status": r.status_code, "kernel_response": r.get_json()}
+                if told.get("looked") and isinstance(res["kernel_response"], dict) and isinstance(res["kernel_response"].get("agent_logs"), str):
+                    # The next question brings this result back, but not the picture: it must not take its own eyes for a guess.
+                    res["kernel_response"]["agent_logs"] = res["kernel_response"]["agent_logs"].replace(ONLY_ITS_WORDS, LOOKED)
     finally:
         K._tlog_save()
     res.update({"agents_called": list(called), "worker_pid": os.getpid(), "rand": random.getrandbits(32),

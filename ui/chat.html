@@ -87,7 +87,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6p
 #hello > .face, .meet > .face, .meet > .nest .face { width: 92px; height: 92px; font-size: 54px; margin-bottom: 8px; }
 #hello h1, .meet h1 { font-size: 25px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
 #hello p, .meet p { margin: 0; color: var(--muted); }
-body.talking #hello { display: none; }
+body.talking #hello { display: none; } #signline.small { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; }
 #herd { display: flex; justify-content: center; gap: 12px; margin-top: 30px; width: 100%; max-width: 480px; } #herd:empty { display: none; }
 #herd .other { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 7px; padding: 16px 8px 13px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: center; transition: transform .18s, border-color .18s; }
 #herd .other:hover { transform: translateY(-3px); border-color: var(--accent); }
@@ -100,7 +100,7 @@ body.talking #hello { display: none; }
 .words .item { display: block; padding-left: 1em; text-indent: -1em; } .words .item.num { padding-left: 1.25em; text-indent: -1.25em; } .words .item.gap { margin-top: .45em; }
 .words code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
 .table { overflow-x: auto; margin: 6px 0; white-space: normal; } .table table { border-collapse: collapse; }
-.table th, .table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); min-width: 60px; } .table th { font-weight: 600; } .table tr:last-child td { border-bottom: 0; }
+.table th, .table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); min-width: 60px; } .table th { font-weight: 600; } .table tr:last-child td { border-bottom: 0; } .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .words pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; }
 /* Waiting looks like a person at the other end: read, typing, stopped to look at something, typing on. The room stays, so nothing jumps. */
 .wait { height: 38px; display: flex; align-items: center; gap: 10px; }
@@ -307,7 +307,13 @@ body.dragging #drop { display: grid; }
   }
   function cells(line) { return line.trim().replace(/\\\|/g, "\u0001").replace(/^\||\|$/g, "").split("|").map(function (c) { return c.replace(/\u0001/g, "|").trim(); }); }
   function table(rows) {
-    var row = function (r, tag) { return el("tr", null, rows[0].map(function (_, n) { return inline(el(tag, tag === "th" ? { scope: "col" } : null), r[n] || ""); })); };
+    // A column of amounts stands at the right, so that it can be read down; dates, years and phone numbers are no amounts.
+    var amount = /^[-+\u2212(]?\s*(?:[$\u20ac\u00a3]\s*)?[-\u2212]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|\u20ac)?\)?$/;
+    var right = rows[0].map(function (_, n) {
+      var full = rows.slice(1).map(function (r) { return (r[n] || "").replace(/\*\*/g, "").trim(); }).filter(function (w) { return w && !/^[-\u2013\u2014]$/.test(w); });
+      return n > 0 && full.length > 1 && full.every(function (w) { return amount.test(w); }) && !full.every(function (w) { return /^(?:19|20)\d\d$/.test(w); });
+    });
+    var row = function (r, tag) { return el("tr", null, rows[0].map(function (_, n) { var o = tag === "th" ? { scope: "col" } : {}; if (right[n]) o.cls = "num"; return inline(el(tag, o), r[n] || ""); })); };
     return el("div", { cls: "table" }, [el("table", null, [el("thead", null, [row(rows[0], "th")]), el("tbody", null, rows.slice(1).map(function (r) { return row(r, "td"); }))])]);
   }
   function shown(text) {
@@ -472,6 +478,7 @@ body.dragging #drop { display: grid; }
     if (c && (c.title || c.preview || c.open)) holder.appendChild(el("div", { cls: "box" }, [
       c.title ? el("h3", { text: hidePaths(c.title) }) : null, c.preview ? el("p", { cls: "preview", text: clip(hidePaths(c.preview), 6, 480) }) : null,
       c.open ? el("div", { cls: "row" }, [btn("Open", function () { openThing(c.open); }, "primary")]) : null]));
+    if (here.small && /\*\*Sign in\*\*/.test(a.sentence || "")) holder.appendChild(el("div", { cls: "row" }, [btn("Sign in", signIn, "primary")]));   // it says to press it, so it is there
     var how = howIKnow(a);
     if (how) holder.appendChild(how);
     var drawn = drawnOf(a.page);
@@ -1163,7 +1170,14 @@ body.dragging #drop { display: grid; }
     if (card_ && thread.contains(card_)) card_.replaceChildren(b); else card_ = add(el("div", { cls: "msg them" }, [b]));
     if (c.done) { card_ = null; signed(true); }
   }
-  function signed(yes) { here.out = !yes; showNow(); var l = $("signline"); if (yes && l) l.remove(); if (!yes && !l) add(el("div", { cls: "msg them", id: "signline" }, [wrong("I'm not signed in yet, so I can't think.", btn("Sign in", signIn, "primary"))])); }
+  function signed(yes) {
+    here.out = !yes && !here.small; showNow();
+    var l = $("signline"); if (yes) { here.small = false; if (l) l.remove(); }
+    if (yes || l) return;
+    // With the small AI it is a quiet line under the herd: the welcome stays the first thing to see.
+    if (here.small) $("hello").appendChild(el("div", { id: "signline", cls: "small" }, [el("p", { text: "The small AI on this computer answers for now. It is private, but it knows less." }), btn("Sign in for a better one", signIn)]));
+    else add(el("div", { cls: "msg them", id: "signline" }, [wrong("I'm not signed in yet, so I can't think.", btn("Sign in", signIn, "primary"))]));
+  }
 
   // ---------- what the app tells ----------
   window.rappter = {
@@ -1236,6 +1250,7 @@ body.dragging #drop { display: grid; }
     if (r.name) { ME.name = r.name; if (now === ME) $("name").textContent = document.title = r.name; }
     ME.outside = r.assistant || null;
     if (r.getting) thread.appendChild(el("div", { cls: "quietline", text: r.getting }));
+    here.small = r.small === true;
     if (r.signed_in === false) signed(false);
     setItems(Array.isArray(r.inbox) ? r.inbox : []);
     // What was said before stands above, one scroll up; the first thing to see is one calm line.

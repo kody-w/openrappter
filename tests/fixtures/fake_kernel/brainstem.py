@@ -105,7 +105,7 @@ def _chat(d):
         out = call_copilot([{"role": "system", "content": "Soul."}, {"role": "user", "content": rest}], tools=[{"type": "function", "function": {"name": "ManageMemory"}}])[0]["choices"][0]["message"]["content"]
     elif word == "break": return R(502, {"error": "Copilot usage limit reached"})
     else: out = "you said " + said
-    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "", "model": MODEL, "voice_mode": False})
+    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "[%s] %s" % (f["function"]["name"], back) if word == "look" else "", "model": MODEL, "voice_mode": False})
 class C:
     def __enter__(self): return self
     def __exit__(self, *a): return False

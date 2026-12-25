@@ -61,6 +61,24 @@ private func drawn(_ page: PDFPage) -> CGImage? {
     return page.thumbnail(of: NSSize(width: box.width * scale, height: box.height * scale), for: .mediaBox).cgImage(forProposedRect: nil, context: nil, hints: nil)
 }
 
+/// Somebody laid a bar over these words so that nobody reads them: they are not read here either. What stands there without a
+/// color is marked, for no person ever saw it on the page; a whole layer of such words (under a scan) is left as it is.
+private func asSeen(_ page: PDFPage, _ words: String) -> String {
+    let whole = (page.string ?? "") as NSString
+    guard !words.isEmpty, words == whole.trimmingCharacters(in: .whitespacesAndNewlines) else { return words }
+    let hidden = unseenWords(page), clear = hidden.filter { !$0.dark }.reduce(0) { $0 + $1.at.length }
+    let few = clear * 4 < words.count * 3
+    var runs: [(at: NSRange, dark: Bool)] = []
+    for one in hidden where one.dark || few {
+        if let last = runs.last, last.dark == one.dark, case let gap = NSRange(location: NSMaxRange(last.at), length: one.at.location - NSMaxRange(last.at)), whole.rangeOfCharacter(from: .alphanumerics, options: [], range: gap).length == 0 {
+            runs[runs.count - 1].at = NSUnionRange(last.at, one.at)
+        } else { runs.append(one) }
+    }
+    let left = NSMutableString(string: whole)
+    for one in runs.reversed() { left.replaceCharacters(in: one.at, with: one.dark ? "[blacked out]" : "[written so that nobody sees it on the page: \(whole.substring(with: one.at))]") }
+    return left.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 private func pdf(_ url: URL) -> (Int32, String) {
     guard let all = PDFDocument(url: url) else { return (1, "") }
     if all.isLocked { return (2, "") }
@@ -74,6 +92,7 @@ private func pdf(_ url: URL) -> (Int32, String) {
                 let seen = lines(image, .up)
                 if seen.count > words.count { words = seen }
             }
+            words = asSeen(page, words)
             if !words.isEmpty { out.append(all.pageCount > 1 ? "[page \(n + 1)]\n\(words)" : words) }
         }
     }
@@ -100,14 +119,14 @@ private func picture(_ url: URL) -> (Int32, String) {
 }
 
 /// A small copy of a picture for an AI that can look at it: the right way up, and nothing in it but the picture (no place, no
-/// camera, no name). 0 written, 1 not a picture.
-@_cdecl("rappter_picture_in") public func rappterPictureIn(_ path: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
+/// camera, no name). `whole`: in its own size, to hand on. 0 written, 1 not a picture.
+@_cdecl("rappter_picture_in") public func rappterPictureIn(_ path: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>, _ whole: Int32) -> Int32 {
     autoreleasepool {
-        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1568] as [CFString: Any]
+        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: whole == 0 ? 1568 : 16000] as [CFString: Any]
         guard let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: String(cString: path)) as CFURL, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary),
               let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: String(cString: to)) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
-        CGImageDestinationAddImage(out, redrawn(small, 1), [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        CGImageDestinationAddImage(out, redrawn(small, 1), [kCGImageDestinationLossyCompressionQuality: whole == 0 ? 0.8 : 0.93] as CFDictionary)
         return CGImageDestinationFinalize(out) ? 0 : 1
     }
 }

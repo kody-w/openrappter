@@ -147,6 +147,8 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             h["assistant"] = assistant(home);
             if let Some(w) = crate::own_brainstem::words() { h["getting"] = json!(w); }
             let signed_in = h["signed_in"] == json!(true);
+            // With no account the AI of this computer itself may answer: then it can think, only not as well.
+            if !signed_in { h["small"] = json!(crate::here_mind::ready()); }
             let mut all = vec![reply(h)];
             // Another account of the person's may answer (Claude Code): then nothing needs signing in. Finding out takes a moment.
             if !signed_in { let root = home.to_owned(); all.push(Effect::Background(Box::new(move |sink| if crate::minds::outside(&root) { sink(crate::chat::event_script(&json!({"type": "auth", "signed_in": true}))) }))); }

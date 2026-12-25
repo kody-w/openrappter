@@ -396,6 +396,165 @@ def paper(text, rows, title):
     return {"title": title, "blocks": out}
 
 
+# --- slides ---
+
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+NAMES = 'xmlns:a="%s" xmlns:r="%s" xmlns:p="%s"' % (A, REL, P)
+GROUP = ('<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/>'
+         '<a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>')
+SAME_COLORS = "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"
+COLORS = 'bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" ' + " ".join('%s="%s"' % (c, c) for c in ["accent%d" % i for i in range(1, 7)] + ["hlink", "folHlink"])
+WIDE, HIGH, EDGE = 12192000, 6858000, 838200
+TOP, TEXT = (EDGE, 420000, WIDE - 2 * EDGE, 1000000), (EDGE, 1600000, WIDE - 2 * EDGE, 4550000)
+
+
+def slide_plan(text):
+    """[(title, [(level, words)], rows, notes)]: a # begins a slide; what does not fit goes on to one more of the same name."""
+    plan = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        head = re.match(r"\s*#{1,6}\s+(.+)", line)
+        note = re.match(r"(?i)\s*(?:\*\*)?(?:speaker )?notes?:(?:\*\*)?\s*(.*)", line)
+        if head or re.fullmatch(r"\s*(-{3,}|\*{3,})\s*", line):
+            if head:
+                plan.append([head.group(1).strip().strip("*"), [], [], [], False])
+            continue
+        if not line.strip():
+            continue
+        if not plan:
+            plan.append(["", [], [], [], False])
+        now = plan[-1]
+        if note:
+            now[3] += [note.group(1)] if note.group(1).strip() else []
+            now[4] = True   # what follows is spoken too
+        elif now[4]:
+            now[3].append(line.strip())
+        elif line.strip().startswith("|") and line.count("|") > 1:
+            if not re.fullmatch(r"[\s|:-]+", line):
+                now[2].append(cells(line))
+        else:
+            bare = line.expandtabs(4)
+            item = re.match(r"\s*(?:[-*\u2022]|\d+[.)])\s+(.+)", bare)
+            now[1].append((1 if item and len(bare) - len(bare.lstrip()) >= 2 else 0, (bare if not item or re.match(r"\s*\d", bare) else item.group(1)).strip(), bool(item)))
+    out = []
+    for title, lines, rows, notes, _ in plan:
+        parts, room, now = [], 0, []
+        for l in lines:
+            need = 1 + len(l[1]) // 62
+            if now and room + need > 12:
+                parts.append(now)
+                room, now = 0, []
+            room, now = room + need, now + [l]
+        parts = [(p, []) for p in parts + ([now] if now else [])]
+        for i in range(1, max(len(rows), 2) if rows else 0, 11):
+            parts.append(([], rows[:1] + rows[i:i + 11]))
+        for n, (l, r) in enumerate(parts or [([], [])]):
+            out.append((title + (" (%d)" % (n + 1) if n and title else ""), l, r, "\n".join(notes) if n == 0 else ""))
+    return out
+
+
+def said(line, look=""):
+    return "".join('<a:r><a:rPr lang="en-US"%s%s dirty="0"%s<a:t>%s</a:t></a:r>' % (' b="1"' if b else "", ' i="1"' if i else "", ">%s</a:rPr>" % look if look else "/>", clean(w)) for w, b, i in pieces(line))
+
+
+def box(n, name, ph, paras, at=None, fit=""):
+    place_ = '<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>' % at if at else ""
+    return ('<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph %s/></p:nvPr></p:nvSpPr><p:spPr>%s</p:spPr><p:txBody>%s<a:lstStyle/>%s</p:txBody></p:sp>'
+            % (n, name, ph, place_, fit or "<a:bodyPr/>", paras or '<a:p><a:endParaRPr lang="en-US"/></a:p>'))
+
+
+def slide_table(rows, n):
+    wide = max(len(r) for r in rows)
+    rows = [list(r) + [""] * (wide - len(r)) for r in rows]
+    most = [min(max(len(str(r[x])) for r in rows) + 3, 40) for x in range(wide)]
+    full = min(TEXT[2], max(sum(most) * 150000, TEXT[2] // 2))
+    widths = [full * m // sum(most) for m in most]
+    right = [x > 0 and len(rows) > 1 and all(MONEY.fullmatch(w) or NUMBER.fullmatch(w) or w in ("", "-") for w in (str(r[x]).replace("*", "").strip() for r in rows[1:])) for x in range(wide)]
+    line = lambda side, c: '<a:ln%s w="%d">%s</a:ln%s>' % (side, 9525 if c else 0, '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % c if c else "<a:noFill/>", side)
+    out = ""
+    for y, r in enumerate(rows):
+        out += '<a:tr h="400000">'
+        for x, w in enumerate(r):
+            look = '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % ("bg1" if y == 0 else "tx1")
+            words = said(str(w), look).replace('lang="en-US"', 'lang="en-US" sz="1800"').replace(' b="1"', "")
+            words = words.replace('sz="1800"', 'sz="1800" b="1"') if y == 0 or "**" in str(w) else words
+            out += ('<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="%s"/>%s<a:endParaRPr lang="en-US" sz="1800"/></a:p></a:txBody><a:tcPr anchor="ctr">%s%s</a:tcPr></a:tc>'
+                    % ("r" if right[x] else "l", words, line("L", "") + line("R", "") + line("T", "") + line("B", "bg2"),
+                       '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>' if y == 0 else "<a:noFill/>"))
+        out += "</a:tr>"
+    return ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="%d" y="%d"/>'
+            '<a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>%s</a:tblGrid>%s</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
+            % (n, TEXT[0], TEXT[1], sum(widths), 400000 * len(rows), "".join('<a:gridCol w="%d"/>' % w for w in widths), out))
+
+
+def pptx(text):
+    links = lambda *l: HEAD + '<Relationships xmlns="%s/relationships">%s</Relationships>' % (PKG, "".join('<Relationship Id="rId%d" Type="%s/%s" Target="%s"/>' % (i, REL, k, t) for i, (k, t) in enumerate(l, 1)))
+    fill = lambda c: '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % c
+    tree = lambda inner, name="", bg="": "<p:cSld%s>%s<p:spTree>%s%s</p:spTree></p:cSld>" % (' name="%s"' % name if name else "", bg, GROUP, inner)
+    number_ = lambda n, at=None: box(n, "Number", 'type="sldNum" sz="quarter" idx="12"', '<a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US"/><a:t>%s</a:t></a:fld><a:endParaRPr lang="en-US"/></a:p>', at)
+    some = "<a:p>%s</a:p>"
+    # the look: a calm green for titles, dark words on white
+    colors = [("dk1", "1F2421"), ("lt1", "FFFFFF"), ("dk2", "33413A"), ("lt2", "D9E2DD"), ("accent1", "1E6B4C"), ("accent2", "C8743B"), ("accent3", "7C8B84"), ("accent4", "D9A441"), ("accent5", "3E7CB1"), ("accent6", "6BA368"), ("hlink", "1E6B4C"), ("folHlink", "7C8B84")]
+    font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>'
+    plain = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+    theme = HEAD + ('<a:theme xmlns:a="%s" name="Calm"><a:themeElements><a:clrScheme name="Calm">%s</a:clrScheme><a:fontScheme name="Calm"><a:majorFont>%s</a:majorFont><a:minorFont>%s</a:minorFont></a:fontScheme><a:fmtScheme name="Calm"><a:fillStyleLst>%s</a:fillStyleLst>'
+                    '<a:lnStyleLst>%s</a:lnStyleLst><a:effectStyleLst>%s</a:effectStyleLst><a:bgFillStyleLst>%s</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>'
+                    % (A, "".join('<a:%s><a:srgbClr val="%s"/></a:%s>' % (n, v, n) for n, v in colors), font, font, plain * 3, ('<a:ln w="9525">%s</a:ln>' % plain) * 3, "<a:effectStyle><a:effectLst/></a:effectStyle>" * 3, plain * 3))
+    level = lambda n, size: ('<a:lvl%dpPr marL="%d" indent="-285750" algn="l"><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:spcBef><a:spcPts val="%d"/></a:spcBef><a:buClr><a:schemeClr val="accent1"/></a:buClr><a:buFont typeface="Arial"/><a:buChar char="\u2022"/>'
+                             '<a:defRPr sz="%d">%s<a:latin typeface="+mn-lt"/></a:defRPr></a:lvl%dpPr>' % (n, 285750 + 457200 * (n - 1), 1000 if n == 1 else 500, size, fill("tx1"), n))
+    styles = ('<p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600" b="1">%s<a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>%s</p:bodyStyle><p:otherStyle/></p:txStyles>'
+              % (fill("accent1"), level(1, 2400) + level(2, 2000)))
+    foot = (WIDE - EDGE - 1200000, 6300000, 1200000, 340000)
+    small = number_(9, foot).replace("<a:lstStyle/>", '<a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1200">%s</a:defRPr></a:lvl1pPr></a:lstStyle>' % fill("accent3")) % "\u2039#\u203a"
+    master = HEAD + ('<p:sldMaster %s>%s<p:clrMap %s/><p:sldLayoutIdLst>%s</p:sldLayoutIdLst>%s</p:sldMaster>' % (
+        NAMES, tree(box(2, "Title", 'type="title"', some % said("Title"), TOP, '<a:bodyPr anchor="b"><a:normAutofit/></a:bodyPr>') + box(3, "Text", 'type="body" idx="1"', some % said("Text"), TEXT, "<a:bodyPr><a:normAutofit/></a:bodyPr>") + small,
+                    bg="<p:bg><p:bgPr>%s<a:effectLst/></p:bgPr></p:bg>" % fill("bg1")),
+        COLORS, "".join('<p:sldLayoutId id="%d" r:id="rId%d"/>' % (2147483649 + i, 1 + i) for i in range(3)), styles))
+    first = box(2, "Title", 'type="ctrTitle"', some % said("Title"), (EDGE, 1700000, WIDE - 2 * EDGE, 1700000), '<a:bodyPr anchor="b"><a:normAutofit/></a:bodyPr>').replace("<a:lstStyle/>", '<a:lstStyle><a:lvl1pPr><a:defRPr sz="5400"/></a:lvl1pPr></a:lstStyle>')
+    first += box(3, "Under the title", 'type="subTitle" idx="1"', some % said("Text"), (EDGE, 3600000, WIDE - 2 * EDGE, 1300000)).replace("<a:lstStyle/>", '<a:lstStyle><a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400">%s</a:defRPr></a:lvl1pPr></a:lstStyle>' % fill("dk2").replace("dk2", "tx2"))
+    layouts = [("title", "Title", first), ("obj", "Title and text", box(2, "Title", 'type="title"', some % said("Title")) + box(3, "Text", 'idx="1"', some % said("Text")) + number_(4) % "\u2039#\u203a"),
+               ("titleOnly", "Title only", box(2, "Title", 'type="title"', some % said("Title")) + number_(4) % "\u2039#\u203a")]
+    more, rels = [("ppt/slideMasters/slideMaster1.xml", "presentationml.slideMaster", master), ("ppt/theme/theme1.xml", "theme", theme)], []
+    rels.append(("ppt/slideMasters/_rels/slideMaster1.xml.rels", links(*[("slideLayout", "../slideLayouts/slideLayout%d.xml" % i) for i in (1, 2, 3)], ("theme", "../theme/theme1.xml"))))
+    for i, (kind, name, inner) in enumerate(layouts, 1):
+        more.append(("ppt/slideLayouts/slideLayout%d.xml" % i, "presentationml.slideLayout", HEAD + '<p:sldLayout %s type="%s" preserve="1">%s%s</p:sldLayout>' % (NAMES, kind, tree(inner, name), SAME_COLORS)))
+        rels.append(("ppt/slideLayouts/_rels/slideLayout%d.xml.rels" % i, links(("slideMaster", "../slideMasters/slideMaster1.xml"))))
+    plan = slide_plan(text)
+    for n, (title, lines, rows, notes) in enumerate(plan, 1):
+        opening = n == 1 and title and not rows and len(lines) <= 2 and not any(item for _, _, item in lines) and all(len(w) < 120 for _, w, _ in lines)
+        listed = any(item for _, _, item in lines)
+        para = lambda l: '<a:p>%s%s</a:p>' % ('<a:pPr lvl="1"/>' if l[0] else "" if opening or l[2] or not listed and len(lines) > 1 else '<a:pPr marL="0" indent="0"><a:buNone/></a:pPr>', said(l[1]))
+        need = sum(1 + len(w) // 62 for _, w, _ in lines)
+        fit = "<a:bodyPr>%s</a:bodyPr>" % ('<a:normAutofit fontScale="%d000"/>' % (85 if need < 11 else 75) if need > 8 else "<a:normAutofit/>")
+        inner = box(2, "Title", 'type="%s"' % ("ctrTitle" if opening else "title"), some % said(title) if title else "")
+        layout = 1 if opening else 3 if rows else 2
+        if rows:
+            inner += slide_table(rows, 3)
+        elif not opening or lines:
+            inner += box(3, "Text", 'type="subTitle" idx="1"' if opening else 'idx="1"', "".join(map(para, lines)), fit="" if opening else fit)
+        inner += "" if opening else number_(4) % n
+        more.append(("ppt/slides/slide%d.xml" % n, "presentationml.slide", HEAD + "<p:sld %s>%s%s</p:sld>" % (NAMES, tree(inner), SAME_COLORS)))
+        rels.append(("ppt/slides/_rels/slide%d.xml.rels" % n, links(("slideLayout", "../slideLayouts/slideLayout%d.xml" % layout), *([("notesSlide", "../notesSlides/notesSlide%d.xml" % n)] if notes else []))))
+        if notes:
+            page = '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>'
+            page += box(3, "Notes", 'type="body" idx="1"', "".join(some % said(w) for w in notes.split("\n")))
+            more.append(("ppt/notesSlides/notesSlide%d.xml" % n, "presentationml.notesSlide", HEAD + "<p:notes %s>%s%s</p:notes>" % (NAMES, tree(page), SAME_COLORS)))
+            rels.append(("ppt/notesSlides/_rels/notesSlide%d.xml.rels" % n, links(("notesMaster", "../notesMasters/notesMaster1.xml"), ("slide", "../slides/slide%d.xml" % n))))
+    spoken = any(s[3] for s in plan)
+    if spoken:
+        page = ('<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm>'
+                '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>')
+        page += box(3, "Notes", 'type="body" sz="quarter" idx="3"', some % said("Notes"), (685800, 4400550, 5486400, 3600450))
+        more += [("ppt/notesMasters/notesMaster1.xml", "presentationml.notesMaster", HEAD + "<p:notesMaster %s>%s<p:clrMap %s/></p:notesMaster>" % (NAMES, tree(page, bg='<p:bg><p:bgPr>%s<a:effectLst/></p:bgPr></p:bg>' % fill("bg1")), COLORS)), ("ppt/theme/theme2.xml", "theme", theme)]
+        rels.append(("ppt/notesMasters/_rels/notesMaster1.xml.rels", links(("theme", "../theme/theme2.xml"))))
+    last = 2 + len(plan)
+    show = HEAD + ('<p:presentation %s saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>%s<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>' % (
+        NAMES, '<p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst>' % (last + 1) if spoken else "", "".join('<p:sldId id="%d" r:id="rId%d"/>' % (255 + n, 1 + n) for n in range(1, len(plan) + 1)), WIDE, HIGH))
+    inner = [("rId1", "slideMaster", "slideMasters/slideMaster1.xml")] + [("rId%d" % (1 + n), "slide", "slides/slide%d.xml" % n) for n in range(1, len(plan) + 1)] + [("rId%d" % last, "theme", "theme/theme1.xml")]
+    inner += [("rId%d" % (last + 1), "notesMaster", "notesMasters/notesMaster1.xml")] if spoken else []
+    return packed(package("ppt/presentation.xml", "presentationml.presentation.main", more, inner) + [("ppt/presentation.xml", show)] + rels), len(plan)
+
+
 def program():
     # Only OpenRappter's own program, named by itself. Never whatever else shares the name.
     p = os.environ.get("OPENRAPPTER_BIN")
@@ -425,7 +584,7 @@ def place(name, ending):
     """A new file beside no other of its name, where everything lies that is made for the person to look at (src/forms.rs)."""
     folder = os.path.join(os.environ.get("OPENRAPPTER_HOME") or os.path.expanduser("~/.openrappter"), "given", "filled")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    stem = "".join(c if c.isalnum() or c in " ._-" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pdf|csv|txt|md)$", "", str(name or "").strip()))
+    stem = "".join(c if c.isalnum() or c in " ._-" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md)$", "", str(name or "").strip()))
     stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
     if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
         stem = "My " + stem
@@ -444,16 +603,16 @@ class MakeFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, either as a PDF to hand on, plain text. "
+                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, plain text. "
                 "It stands under your answer and opens with one press, so give no path, and don't repeat all of it in your answer. "
                 "To change one, make it again whole; the older one stays. It does not fill in a form they gave you (FillForm does), nor change a file of theirs."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "pdf", "text"]},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "text"]},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
-                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table."},
+                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table. For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
@@ -467,9 +626,9 @@ class MakeFileAgent(BasicAgent):
     def perform(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words})
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
-        ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt"}.get(kind)
+        ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt", "powerpoint": "pptx", "pptx": "pptx", "slides": "pptx"}.get(kind)
         if not ending:
-            return sorry("I can make a Word file, an Excel file, a PDF or a text file.")
+            return sorry("I can make a Word file, an Excel file, a PowerPoint file, a PDF or a text file.")
         more = {}
         if ending == "xlsx":
             try:
@@ -503,6 +662,8 @@ class MakeFileAgent(BasicAgent):
             if len(text) + sum(len(str(c)) for r in rows for c in r) > MOST:
                 return sorry("That is too much for one file.")
             data = docx(text) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            if ending == "pptx":
+                data, more["slides"] = pptx(text)
         try:
             to, f = place(kwargs.get("name"), ending)
             with os.fdopen(f, "wb") as out:

@@ -49,4 +49,28 @@ if os.environ.get("OPENRAPPTER_BIN"):
     data = open(os.path.join(lies, r["made"]), "rb").read(); assert data.startswith(b"%PDF") and len(data) > 1000
 else:
     assert r["status"] == "error" and set(os.listdir(lies)) == had
+# Photos and pages of other PDFs, into one: what the person handed over, by its name, in the order asked for.
+import subprocess
+raptr = os.path.join(home, "mind", "homes", "me"); os.makedirs(raptr); os.chdir(raptr)
+def hand(*paths): json.dump([{"path": p, "to": "me"} for p in paths], open(os.path.join(home, "mind", "given.json"), "w"))
+mine = os.path.join(home, "mine"); os.makedirs(mine)
+for n in ("a.pdf", "b.PDF", "note.docx", "p.jpg"): open(os.path.join(mine, n), "w").write("x")
+hand(*[os.path.join(mine, n) for n in ("a.pdf", "b.PDF", "note.docx", "p.jpg")])
+there = lambda n: os.path.realpath(os.path.join(mine, n))
+got = [dict(x, path=os.path.realpath(x["path"])) for x in M.page_list([{"file": "b.pdf", "pages": "3 - 1, 7"}, "a.pdf", {"file": "p.jpg", "pages": "4"}])]
+assert got == [{"path": there("b.PDF"), "pages": [3, 2, 1, 7]}, {"path": there("a.pdf"), "pages": []}, {"path": there("p.jpg"), "pages": []}], got
+for bad, why in (([{"file": "/etc/passwd"}], "no file"), (["note.docx"], "neither"), ([{"file": "a.pdf", "pages": "all"}], "like 1-3"), ([{}], "no file"), ("[", "as a list")):
+    r = make(kind="pdf", name="X", pages=bad); assert r["status"] == "error" and why in r["message"], r
+if os.environ.get("OPENRAPPTER_BIN"):
+    words = lambda p: subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", p], stdout=subprocess.PIPE).stdout.decode()
+    one = make(kind="pdf", name="One", text="# Letter to the gardener\n\n# Fourteen rose bushes please\n\n# On the third of March"); two = make(kind="pdf", name="Two", text="\n".join("Point %d of the list." % k for k in range(1, 90)))
+    photo = os.path.join(mine, "photo.jpg"); subprocess.run(["/usr/bin/sips", "-s", "format", "jpeg", "-r", "180", os.path.join(lies, one["made"]), "--out", photo], stdout=subprocess.DEVNULL, check=True)
+    before = open(photo, "rb").read(); hand(photo, os.path.join(mine, "a.pdf"))
+    r = make(kind="pdf", name="All", pages=[{"file": "two.pdf", "pages": "2"}, {"file": "photo.jpg"}, {"file": "two.pdf", "pages": "1"}]); assert r["status"] == "success" and r["pages"] == 3 and "[page 2]\nLetter to the gardener" in r["reads now"], r
+    w = words(os.path.join(lies, r["made"])); assert -1 < w.index("Point 60") < w.index("rose bushes") < w.index("Point 2 of"), w
+    assert open(photo, "rb").read() == before and b"photo.jpg" not in open(os.path.join(lies, r["made"]), "rb").read()
+    n = len(os.listdir(lies))
+    for bad, why in (([{"file": "two.pdf", "pages": "9"}], "no page 9"), (["a.pdf"], "a.pdf: It can't be opened")):
+        r = make(kind="pdf", name="No", pages=bad); assert r["status"] == "error" and why in r["message"], r
+    assert len(os.listdir(lies)) == n, "nothing is left behind"
 print("files are made, all right")

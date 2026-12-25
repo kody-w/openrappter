@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.22.0
+
+- **"Make one PDF of these photos."** Each photo of a sheet is cut out, turned upright and set straight, the shadow goes, the paper is white, and one can search the PDF and mark words in it. It puts the pages of a letter in the right order by reading them. Pages of other PDFs go in too: join them, take some out, put them in another order. The files themselves stay as they were. (On a Mac.)
+
 ## 4.21.0
 
 - **"They sent me the contract again. What did they change?"** It lays the two versions side by side, sentence by sentence, in Word, Excel, PDF and text, also over dozens of pages: what changed, what is gone, what is new, what only moved or got another number. Until now it compared by eye, and in a long one it could miss something.

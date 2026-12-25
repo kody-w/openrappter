@@ -90,10 +90,16 @@ private final class Paper {
     func done() { c.endPDFPage(); c.closePDF() }
 }
 
-/// 0: the PDF stands at `to`.
+/// 0: the PDF stands at `to`. With "pages" it is made of photos and pages of other PDFs (native/Pages.swift), and says on the output how that went.
 @_cdecl("rappter_paper")
 public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
-    guard let d = String(cString: what).data(using: .utf8), let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let blocks = v["blocks"] as? [[String: Any]],
+    guard let d = String(cString: what).data(using: .utf8), let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return 1 }
+    if let all = v["pages"] as? [[String: Any]] {
+        let r = pages(all, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "")
+        if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
+        return r["error"] == nil ? 0 : 1
+    }
+    guard let blocks = v["blocks"] as? [[String: Any]],
           let p = Paper(URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "") else { return 1 }
     for b in blocks { autoreleasepool {
         let all = runs(b["runs"]), n = b["n"] as? Int ?? 0

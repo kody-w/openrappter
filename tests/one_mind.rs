@@ -18,6 +18,9 @@ impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remo
 fn rig(name: &str, max_wakes: usize, wait_ms: u64) -> Rig { rig_with(name, max_wakes, wait_ms, vec![Mind::own_sign_in()]) }
 fn rig_with(name: &str, max_wakes: usize, wait_ms: u64, minds: Vec<Mind>) -> Rig {
     let base = std::env::temp_dir().join(format!("one-mind-{name}-{}", std::process::id()));
+    // They run side by side: two with one name would clear each other's folder away.
+    static NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    { let mut n = NAMES.lock().unwrap_or_else(|e| e.into_inner()); assert!(!n.contains(&name.to_string()), "two rigs are called {name}"); n.push(name.to_string()); }
     let _ = std::fs::remove_dir_all(&base);
     let (home, from) = (base.join("home"), base.join("global"));
     std::fs::create_dir_all(&home).unwrap();
@@ -718,7 +721,7 @@ fn whoever_sends_a_talk_along_gets_a_mind_that_knows_what_ran() {
 
 #[test]
 fn what_is_said_while_it_works_goes_into_the_answer() {
-    let seen = std::env::temp_dir().join(format!("one-mind-asked-{}", std::process::id()));
+    let seen = std::env::temp_dir().join(format!("cut-in-asked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
     let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\ntime.sleep(1); print(json.dumps({{'content':'answer %d'%n}}))", seen.display().to_string());
     let r = rig_with("cut", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);

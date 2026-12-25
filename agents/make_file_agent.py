@@ -5,6 +5,7 @@ of the person's is ever changed or replaced. Word and Excel files are written he
 so nothing has to be installed.
 """
 import datetime
+import importlib.util
 import io
 import json
 import os
@@ -568,6 +569,46 @@ def program():
     return p if os.path.isfile(p) else None
 
 
+def handed():
+    """The files the person gave this raptr and those made for them, by the names ReadFile uses (the file beside this one knows them)."""
+    try:
+        at = os.path.join(os.path.dirname(os.path.abspath(__file__)), "change_file_agent.py")
+        spec = importlib.util.spec_from_file_location("openrappter_handed", at)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m.files_here()
+    except Exception:
+        return {}
+
+
+PICTURES = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp", ".gif", ".bmp")
+
+
+def page_list(given):
+    """What the AI hands over as pages: [{"path", "pages"}] in order, or the words that say what is wrong."""
+    given = json.loads(given) if isinstance(given, str) and given.strip().startswith("[") else given
+    out, files = [], handed()
+    for g in given if isinstance(given, list) else [given]:
+        g = {"file": g} if isinstance(g, str) else g if isinstance(g, dict) else {}
+        name = str(g.get("file") or "").strip()
+        path = files.get(name.lower())
+        if not path:
+            return "I have no file '%s'. There are: %s." % (name[:80], "; ".join(os.path.basename(p) for p in files.values())[:600] or "none")
+        ending = os.path.splitext(path)[1].lower()
+        if ending != ".pdf" and ending not in PICTURES:
+            return "Pages come from photos and PDFs. '%s' is neither: make a PDF with its words as text first." % name[:80]
+        which = []
+        for part in re.split(r"[,;\s]+", re.sub(r"\s*[-\u2013]\s*", "-", str(g.get("pages") or "").strip())):
+            m = re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part)
+            if part and not m:
+                return "Say pages like 1-3, 5."
+            if m:
+                a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+                which += range(a, b + 1) if a <= b else range(a, b - 1, -1)
+        out.append({"path": path, "pages": which if ending == ".pdf" else []})
+    return out or "Say which files, in order."
+
+
 def read_rows(given):
     """Rows as the AI may hand them: a list of lists, a list of {"name": value}, or that as text."""
     if isinstance(given, str):
@@ -603,7 +644,7 @@ class MakeFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, plain text. "
+                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, plain text. "
                 "It stands under your answer and opens with one press, so give no path, and don't repeat all of it in your answer. "
                 "To change one, make it again whole; the older one stays. It does not fill in a form they gave you (FillForm does), nor change a file of theirs."
             ),
@@ -615,6 +656,8 @@ class MakeFileAgent(BasicAgent):
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table. For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
+                    "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
+                              "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders. Look at the photos first (ReadFile) to get the order right."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
                 },
@@ -623,8 +666,40 @@ class MakeFileAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
+    def joined(self, kwargs, sorry):
+        """One PDF of photos and pages of others."""
+        try:
+            all_ = page_list(kwargs["pages"])
+        except ValueError:
+            all_ = "Hand me the pages as a list."
+        if isinstance(all_, str):
+            return sorry(all_)
+        if not program():
+            return sorry("I can make a PDF only on a Mac for now.")
+        try:
+            to, f = place(kwargs.get("name"), "pdf")
+            os.close(f)
+            p = subprocess.run([program(), "--paper", to], input=json.dumps({"title": os.path.basename(to)[:-4], "pages": all_}).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
+        try:
+            told = json.loads(p.stdout.decode("utf-8"))
+        except ValueError:
+            told = {}
+        if p.returncode or not os.path.getsize(to):
+            os.remove(to)
+            at = told.get("at")
+            return sorry("%s%s" % ("%s: " % os.path.basename(all_[at]["path"]) if isinstance(at, int) and at < len(all_) else "", told.get("error") or "I can make a PDF only on a Mac for now."))
+        try:   # read as it stands now: a sentence that runs over two photos only makes sense in order
+            reads = subprocess.run([program(), "--words-in", to], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace").strip()
+        except (OSError, subprocess.TimeoutExpired):
+            reads = ""
+        return json.dumps({"status": "success", "made": os.path.basename(to), "pages": told.get("pages"), "reads now": reads[:6000], "note": "Go by `reads now` for the order and for what it says. It stands under your answer. They open it with one press. The photos of sheets were cut out, set straight and can be searched; their own files stay as they were."}, ensure_ascii=False)
+
     def perform(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words})
+        if kwargs.get("pages"):
+            return self.joined(kwargs, sorry)
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
         ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt", "powerpoint": "pptx", "pptx": "pptx", "slides": "pptx"}.get(kind)
         if not ending:

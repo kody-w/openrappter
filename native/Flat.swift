@@ -120,27 +120,33 @@ func sheet(_ image: CGImage) -> PDFDocument? {
     return PDFDocument(data: data as Data)
 }
 
-/// Pages that are only a picture, set straight: the sheet cut out of a photo, and turned until its words lie flat.
+/// A picture of a page, set straight: the sheet cut out of a photo, and turned until its words lie flat. Nil when it already is.
+private func level(_ big: CGImage, _ dots: Dots) -> CGImage? {
+    var pic = CIImage(cgImage: big)
+    var changed = false
+    let edges = VNDetectDocumentSegmentationRequest()
+    if (try? VNImageRequestHandler(cgImage: dots.image).perform([edges])) != nil, let q = edges.results?.first, q.confidence > 0.8, q.boundingBox.width * q.boundingBox.height < 0.93, q.boundingBox.width * q.boundingBox.height > 0.25 {
+        let e = pic.extent, at = { (p: CGPoint) in CIVector(x: p.x * e.width, y: p.y * e.height) }
+        pic = pic.applyingFilter("CIPerspectiveCorrection", parameters: ["inputTopLeft": at(q.topLeft), "inputTopRight": at(q.topRight), "inputBottomLeft": at(q.bottomLeft), "inputBottomRight": at(q.bottomRight)]); changed = true
+    }
+    let now = !changed ? dots : CIContext().createCGImage(pic, from: pic.extent).flatMap(sheet).flatMap { $0.page(at: 0).flatMap(Dots.init) }
+    if let turn = now?.turn(), abs(turn) > 0.0015 {
+        let e = pic.extent
+        pic = pic.clampedToExtent().transformed(by: CGAffineTransform(translationX: e.midX, y: e.midY).rotated(by: turn).translatedBy(x: -e.midX, y: -e.midY)).cropped(to: e); changed = true
+    }
+    return changed ? CIContext().createCGImage(pic, from: pic.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) : nil
+}
+/// The same for a photo (native/Pages.swift).
+func flat(_ photo: CGImage) -> CGImage? { sheet(photo).flatMap { $0.page(at: 0).flatMap(Dots.init) }.flatMap { level(photo, $0) } }
+
+/// Pages that are only a picture, set straight.
 func straight(_ doc: PDFDocument) {
     for n in 0..<min(doc.pageCount, 12) {
         guard let page = doc.page(at: n), (page.string ?? "").count <= 20, let dots = Dots(page) else { continue }
         let s = size(page), (w, h) = (Int(s.width * 3), Int(s.height * 3))
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { continue }
         c.setFillColor(gray: 1, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: w, height: h)); c.scaleBy(x: 3, y: 3); page.draw(with: .cropBox, to: c)
-        guard let big = c.makeImage() else { continue }
-        var pic = CIImage(cgImage: big)
-        var changed = false
-        let edges = VNDetectDocumentSegmentationRequest()
-        if (try? VNImageRequestHandler(cgImage: dots.image).perform([edges])) != nil, let q = edges.results?.first, q.confidence > 0.8, q.boundingBox.width * q.boundingBox.height < 0.93, q.boundingBox.width * q.boundingBox.height > 0.25 {
-            let e = pic.extent, at = { (p: CGPoint) in CIVector(x: p.x * e.width, y: p.y * e.height) }
-            pic = pic.applyingFilter("CIPerspectiveCorrection", parameters: ["inputTopLeft": at(q.topLeft), "inputTopRight": at(q.topRight), "inputBottomLeft": at(q.bottomLeft), "inputBottomRight": at(q.bottomRight)]); changed = true
-        }
-        let now = !changed ? dots : CIContext().createCGImage(pic, from: pic.extent).flatMap(sheet).flatMap { $0.page(at: 0).flatMap(Dots.init) }
-        if let turn = now?.turn(), abs(turn) > 0.0015 {
-            let e = pic.extent
-            pic = pic.clampedToExtent().transformed(by: CGAffineTransform(translationX: e.midX, y: e.midY).rotated(by: turn).translatedBy(x: -e.midX, y: -e.midY)).cropped(to: e); changed = true
-        }
-        guard changed, let made = CIContext().createCGImage(pic, from: pic.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)), let leaf = sheet(made)?.page(at: 0) else { continue }
+        guard let big = c.makeImage(), let made = level(big, dots), let leaf = sheet(made)?.page(at: 0) else { continue }
         doc.removePage(at: n); doc.insert(leaf, at: n)
     }
 }

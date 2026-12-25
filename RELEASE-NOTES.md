@@ -1,4 +1,6 @@
-**OpenRappter 4.21.0.** "They sent me the contract again. What did they change?" It lays both versions side by side and names every difference, also over dozens of pages.
+**OpenRappter 4.22.0.** "Make one PDF of these photos." Cut out, upright, white paper, in the right order, and one can search it. Pages of other PDFs go in too.
+
+**New in 4.21.0.** "They sent me the contract again. What did they change?" It lays both versions side by side and names every difference, also over dozens of pages.
 
 **New in 4.20.0.** "Can I send this?" It tells what goes along with a file though nobody sees it (comments, old prices, speaker notes, where a photo was taken) and makes a clean copy. It blacks out names and prices so that they are really gone. It makes slides, and changes yours. And with no AI account at all it now reads what you drop, makes files with the right totals, and keeps what you tell it.
 

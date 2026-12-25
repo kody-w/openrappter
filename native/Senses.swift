@@ -5,6 +5,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Carbon
+import NaturalLanguage
 import ScreenCaptureKit
 import Speech
 import Vision
@@ -225,4 +226,49 @@ private func insert(_ text: String) -> Bool {
     guard wait.wait(timeout: .now() + 20) == .success else { return 2 }
     out.pointee = copied(found.value.1)
     return found.value.0
+}
+
+// ---- The voice that reads a text (src/aloud.rs). ----
+
+/// "de" and the name of a voice, on two lines. No name: the voice the Mac speaks with is right. "?": there is none.
+@_cdecl("rappter_voice_for")
+public func rappterVoiceFor(_ words: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    let r = NLLanguageRecognizer(); r.processString(String(String(cString: words).replacingOccurrences(of: #"\[\[[^\]]*\]\]"#, with: "", options: .regularExpression).prefix(20_000)))
+    let own = String((NSSpeechSynthesizer.attributes(forVoice: NSSpeechSynthesizer.defaultVoice)[.localeIdentifier] as? String ?? "en").prefix(2))
+    // A few words may look like any language: then it is the Mac's own.
+    guard let l = r.dominantLanguage?.rawValue, r.languageHypotheses(withMaximum: 1).values.first ?? 0 > 0.6 else { return copied("\(own)\n") }
+    let lang = String(l.prefix(2))
+    if lang == own { return copied("\(lang)\n") }
+    let toys = ["Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley"]
+    let all = NSSpeechSynthesizer.availableVoices.map { ($0.rawValue, NSSpeechSynthesizer.attributes(forVoice: $0)) }.filter { ($0.1[.localeIdentifier] as? String ?? "").prefix(2) == lang }
+    let good = { (v: (String, [NSSpeechSynthesizer.VoiceAttributeKey: Any])) -> Int in
+        let name = v.1[.name] as? String ?? "", id = v.0.lowercased()
+        return (id.contains("premium") ? 4 : id.contains("enhanced") ? 3 : 0) + (toys.contains { name.hasPrefix($0) } ? 0 : 2)
+    }
+    guard let best = all.max(by: { good($0) < good($1) }), let name = best.1[.name] as? String else { return copied("\(lang)\n?") }
+    return copied("\(lang)\n\(name)")
+}
+
+/// The same words slower or faster, at the same pitch: `say -r` bends the newer voices only a little. 0: it stands at `to`.
+@_cdecl("rappter_pace")
+public func rappterPace(_ from: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>, _ pace: Float) -> Int32 {
+    do {
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: String(cString: from))), form = file.processingFormat
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode(), bend = AVAudioUnitTimePitch()
+        bend.rate = pace; bend.overlap = 16
+        engine.attach(player); engine.attach(bend)
+        engine.connect(player, to: bend, format: form); engine.connect(bend, to: engine.mainMixerNode, format: form)
+        // Counted, not played: no loudspeaker is touched.
+        try engine.enableManualRenderingMode(.offline, format: form, maximumFrameCount: 4096)
+        try engine.start(); player.scheduleFile(file, at: nil); player.play()
+        guard let b = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096) else { return 1 }
+        let out = try AVAudioFile(forWriting: URL(fileURLWithPath: String(cString: to)), settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: form.sampleRate, AVNumberOfChannelsKey: form.channelCount])
+        let all = AVAudioFramePosition(Double(file.length) / Double(pace))
+        while engine.manualRenderingSampleTime < all {
+            guard try engine.renderOffline(min(4096, AVAudioFrameCount(all - engine.manualRenderingSampleTime)), to: b) == .success else { return 1 }
+            try out.write(from: b)
+        }
+        player.stop(); engine.stop()
+        return 0
+    } catch { return 1 }
 }

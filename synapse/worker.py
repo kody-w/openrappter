@@ -945,7 +945,7 @@ def answer_from(minds, told, how="normal", code=None):
         begun = at < 0 or len(messages) > at + 1   # an ability already ran for this
         few, short = rules.for_the_small_one(messages, tools)
         ran = [c["function"]["name"] for x in messages[at + 1:] for c in x.get("tool_calls") or []]
-        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack", "Web", "MakeFile", "ChangeFile", "DraftMail"}:
+        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack", "Web", "MakeFile", "ChangeFile", "DraftMail", "Photo"}:
             results = [x.get("content") or "" for x in messages[at + 1:] if x.get("role") == "tool"]
             words = rules.told_plainly(ran[-1], results[-1]) if len(ran) == 1 and results else None
             if words:

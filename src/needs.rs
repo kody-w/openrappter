@@ -82,6 +82,8 @@ impl Need {
     /// never goes stale; only the person's press (or "Later") moves it.
     /// The keeper's questions (keeper.rs) are decisions too: only the person, or an AI answering for them, settles one.
     pub fn is_decision(&self) -> bool { matches!(self.source.as_deref(), Some("decide") | Some(crate::keeper::CARD_SOURCE)) }
+    /// Something they asked to be reminded of (clock.rs): it stays until they have seen it, however long they are away.
+    pub fn reminds(&self) -> bool { [crate::clock::TIMER, crate::clock::REMINDS].contains(&self.source.as_deref().unwrap_or("")) }
     /// Shows only when the person opens the box (quiet suggestions and decisions).
     pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
@@ -256,7 +258,7 @@ impl NeedsQueue {
                 continue;
             }
             if n.is_gateway() && n.expires.map(|e| e <= now()).unwrap_or(false) { continue; }
-            if !n.is_gateway() && !n.is_door() && !n.is_optional_permission() && !n.is_decision() && older(f, 2 * 86400) { shelve(f); continue; }
+            if !n.is_gateway() && !n.is_door() && !n.is_optional_permission() && !n.is_decision() && !n.reminds() && older(f, 2 * 86400) { shelve(f); continue; }
             if self.snoozed.contains(&n.id) || n.is_stale(now()) { continue; }
             found.push(n);
         }
@@ -295,7 +297,7 @@ impl NeedsQueue {
         let mut open: Vec<Need> = vec![];
         for n in kept {
             // A suggestion is never answered for the person: it goes stale instead.
-            let pick = if n.is_gateway() || n.is_door() || n.is_optional_permission() || n.waits_for_click() { None } else { n.default_option().cloned() };
+            let pick = if n.is_gateway() || n.is_door() || n.is_optional_permission() || n.waits_for_click() || n.reminds() { None } else { n.default_option().cloned() };
             if let Some(opt) = pick {
                 let c = self.first_seen.get(&n.id).copied().unwrap_or(t);
                 let wait = if n.opts.len() == 1 { 30.0 } else { 600.0 };

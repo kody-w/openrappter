@@ -109,10 +109,18 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
 
 /// `openrappter --paper <new.pdf>`: draw what stands on the input there (agents/make_file_agent.py). Only where such files are made.
 pub fn paper_cli(home: &Path, args: &[String]) -> Option<i32> {
-    let i = args.iter().position(|a| a == "--paper")?;
+    if let Some(code) = crate::aloud::cli(home, args) { return Some(code); }
+    let photo = args.iter().position(|a| a == "--photo");   // `--photo <new.jpg>`: a photo changed, or several as one (agents/photo_agent.py)
+    let i = photo.or_else(|| args.iter().position(|a| a == "--paper"))?;
     let mut what = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 8 << 20), &mut what);
     let to = PathBuf::from(args.get(i + 1).map_or("", String::as_str));
+    if photo.is_some() {
+        let r = if to.extension().is_some_and(|e| e == "jpg" || e == "png") && crate::filing::made_here(home, &to) { crate::senses::photo(&what, &to) } else { None };
+        let r = r.unwrap_or_else(|| json!({"error": "I can do that only on a Mac for now."}).to_string());
+        println!("{r}");
+        return Some(i32::from(serde_json::from_str::<Value>(&r).map_or(true, |v| !v["error"].is_null())));
+    }
     Some(i32::from(!(to.extension().is_some_and(|e| e == "pdf") && crate::filing::made_here(home, &to) && crate::senses::paper(&what, &to))))
 }
 

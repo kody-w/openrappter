@@ -75,6 +75,7 @@ pub fn approval_words(who: &str, what: &str) -> String {
 /// The words to say aloud for a card that needs the person's OK ("Mail wants to send a text for you."), or None
 /// for any other card. It asks for a press on screen; a spoken answer never counts.
 pub fn card_words(need: &crate::needs::Need) -> Option<String> {
+    if need.reminds() { return Some(need.title.clone()); }
     if need.source.as_deref() != Some("doors") { return None; }
     let (who, what) = need.title.split_once(" wants to ")?;
     Some(approval_words(who, what))

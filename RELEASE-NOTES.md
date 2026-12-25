@@ -1,4 +1,6 @@
-**OpenRappter 4.32.0.** Five shots of one scene? They stand side by side, the best is marked, and you say which stay.
+**OpenRappter 4.33.0.** "Make a collage of the nice ones for grandma." "In ten minutes tell me to take the bread out." "Read this to me, I want to hear it in the car." And your logo on an invoice.
+
+**New in 4.32.0.** Five shots of one scene? They stand side by side, the best is marked, and you say which stay.
 
 **New in 4.31.0.** On a new Mac it sets itself up with you, one step at a time, and wakes when you say "Wake up". Hundreds of photos or papers get names that say what they are, in half a minute. Birthday cards to print and fold.
 

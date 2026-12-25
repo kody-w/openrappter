@@ -32,14 +32,14 @@ private func code(_ says: String) -> CGImage? {
 }
 
 private final class Paper {
-    let c: CGContext, page: CGSize, edge: CGFloat, z: CGFloat, sign: Bool, photo: CGImage?; var y: CGFloat = 0, n = 0, broke = false, numbered = true
+    let c: CGContext, page: CGSize, edge: CGFloat, z: CGFloat, sign: Bool, photo: CGImage?, logo: Bool; var y: CGFloat = 0, n = 0, broke = false, numbered = true
     /// Columns beside each other (a long list on one page), and a chart to write in that takes the rest of its sheet.
     let columns: Int; var column = 0, fills = false
     var wide: CGFloat { (page.width - 2 * edge - CGFloat(columns - 1) * 28) / CGFloat(columns) }
     var left: CGFloat { edge + CGFloat(column) * (wide + 28) }
     /// `z`: how much bigger than usual the letters are. `to` nil: only to see how many pages it takes.
-    init?(_ to: URL?, title: String, z: CGFloat = 1, edge: CGFloat = 72, sign: Bool = false, down: CGFloat = 0, photo: CGImage? = nil, columns: Int = 1) {
-        self.columns = columns
+    init?(_ to: URL?, title: String, z: CGFloat = 1, edge: CGFloat = 72, sign: Bool = false, down: CGFloat = 0, photo: CGImage? = nil, logo: Bool = false, columns: Int = 1) {
+        self.columns = columns; self.logo = logo
         self.z = z; self.edge = edge; self.sign = sign; self.photo = photo
         let us = Locale.current.measurementSystem == .us
         let up = us ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842)
@@ -126,6 +126,10 @@ private final class Paper {
     /// The photo over the words, no higher than half the sheet.
     func picture() {
         guard let i = photo else { return }
+        if logo {   // of a letter or an invoice: small, at the left, where the words begin
+            let k = min(200 / CGFloat(i.width), 54 / CGFloat(i.height)), w = CGFloat(i.width) * k, h = CGFloat(i.height) * k
+            c.draw(i, in: CGRect(x: left, y: y - h, width: w, height: h)); y -= h + 16; return
+        }
         let k = min(wide / CGFloat(i.width), (page.height - 2 * edge) * (sign ? 0.55 : 0.42) / CGFloat(i.height)), w = CGFloat(i.width) * k, h = CGFloat(i.height) * k
         c.draw(i, in: CGRect(x: (page.width - w) / 2, y: y - h, width: w, height: h)); y -= h + 14
     }
@@ -162,12 +166,13 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
     var z = CGFloat(min(max((v["letters"] as? NSNumber)?.doubleValue ?? 11, 8), 36) / 11); let edge: CGFloat = one || z > 1.3 ? 54 : 72
     // A chart with boxes to tick or empty places to write in takes the whole sheet when it stands at the end of it.
     let fills = one && blocks.last?["k"] as? String == "table" && (blocks.last?["rows"] as? [[[String: Any]]] ?? []).dropFirst().joined().contains { let t = runs($0["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces); return t.isEmpty || t == "\u{2610}" }
+    let logo = v["logo"] as? Bool ?? false
     var columns = 1
     if one {   // as big as it can be on one page, but never too small to read
         let most = z
         func fit(_ columns: Int) -> CGFloat {
             var z = most
-            while z * 11 > 8, let t = Paper(nil, title: title, z: z, edge: edge, photo: photo, columns: columns) { draw(blocks, t, fills); if t.n == 1 { return z }; z -= 0.5 / 11 }
+            while z * 11 > 8, let t = Paper(nil, title: title, z: z, edge: edge, photo: photo, logo: logo, columns: columns) { draw(blocks, t, fills); if t.n == 1 { return z }; z -= 0.5 / 11 }
             return 0
         }
         let (a, b) = (fit(1), photo == nil && !blocks.contains { $0["k"] as? String == "table" } ? fit(2) : 0)
@@ -178,7 +183,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         z = 16
         while z > 1, let t = Paper(nil, title: title, z: z, edge: 48, sign: true, photo: photo) { draw(blocks, t); if t.n == 1, !t.broke { down = max(0, (t.y - 48) / 2); break }; z *= 0.97 }
     }
-    guard let p = Paper(URL(fileURLWithPath: String(cString: to)), title: title, z: z, edge: sign ? 48 : edge, sign: sign, down: down, photo: photo, columns: columns) else { return 1 }
+    guard let p = Paper(URL(fileURLWithPath: String(cString: to)), title: title, z: z, edge: sign ? 48 : edge, sign: sign, down: down, photo: photo, logo: logo && !sign, columns: columns) else { return 1 }
     draw(blocks, p, fills)
     if let j = try? JSONSerialization.data(withJSONObject: ["pages": p.n, "letters": Double((z * 110).rounded() / 10)]) { FileHandle.standardOutput.write(j) }
     return 0

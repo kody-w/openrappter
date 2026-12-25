@@ -58,6 +58,17 @@ else:
 import subprocess
 raptr = os.path.join(home, "mind", "homes", "me"); os.makedirs(raptr); os.chdir(raptr)
 def hand(*paths): json.dump([{"path": p, "to": "me"} for p in paths], open(os.path.join(home, "mind", "given.json"), "w"))
+# A logo stands small at the top left, a photo as wide as the words; in a Word file and, further down, in a PDF.
+import struct, zlib
+def png(at, w, h):
+    part = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+    open(at, "wb").write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + b"\x20\x60\x40" * w) * h)) + part(b"IEND", b""))
+logo = os.path.join(home, "logo.png"); png(logo, 600, 240); hand(logo)
+for how, wide in (("logo", 135), ("photo", 468)):
+    r = make(kind="word", name="Invoice", text="# Invoice 7", **{how: "logo.png"}); z = zipfile.ZipFile(os.path.join(lies, r["made"])); w = z.read("word/document.xml").decode(); xml.dom.minidom.parseString(w)
+    assert '<wp:extent cx="%d"' % (wide * 12700) in w and w.index("<w:drawing>") < w.index("Invoice 7") and z.read("word/media/image1.png") == open(logo, "rb").read() and 'Id="rId3"' in z.read("word/_rels/document.xml.rels").decode(), w
+assert M.dots(b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08\0\xf0\x02\x58" + b"\0" * 9) == (600, 240) and M.dots(b"GIF89a") is None
+assert "not both" in make(kind="word", name="x", text="Hi", logo="logo.png", photo="logo.png")["message"] and "no file" in make(kind="word", name="x", text="Hi", logo="none.png")["message"]
 mine = os.path.join(home, "mine"); os.makedirs(mine)
 for n in ("a.pdf", "b.PDF", "note.docx", "p.jpg"): open(os.path.join(mine, n), "w").write("x")
 hand(*[os.path.join(mine, n) for n in ("a.pdf", "b.PDF", "note.docx", "p.jpg")])
@@ -106,6 +117,17 @@ if sys.platform == "darwin":
     long = make(kind="pdf", name="Sign", text="# Donaudampfschifffahrtsgesellschaft", sign=True); assert long["pages"] == 1 and "Donaudampfschifffahrtsgesellschaft" in words(os.path.join(lies, long["made"])), long
     r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["status"] == "error", r
     hand(big); r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["pages"] == 1 and b"/Image" in open(os.path.join(lies, r["made"]), "rb").read(), r
+    hand(logo); r = make(kind="pdf", name="Invoice", text="# Invoice 7\nFor garden work", logo="logo.png"); at = os.path.join(lies, "look.bmp"); assert r["pages"] == 1, r
+    subprocess.run(["/usr/bin/sips", "-s", "format", "bmp", os.path.join(lies, r["made"]), "--out", at], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True); b = open(at, "rb").read(); os.remove(at)
+    begins, w, h, deep = struct.unpack("<I", b[10:14])[0], *struct.unpack("<ii", b[18:26]), b[28] // 8; line = (w * deep + 3) // 4 * 4
+    dot = lambda x, y: (lambda o: b[o:o + deep])(begins + (y if h < 0 else abs(h) - 1 - y) * line + x * deep)
+    assert dot(80, 80) == dot(200, 120) != dot(10, 10) == dot(215, 80) == dot(80, 135), "72 to 207 across, 54 high"
+    # Read aloud into a file: words handed in, and a file whose words go to nobody.
+    tale = os.path.join(mine, "tale.txt"); open(tale, "w").write("# The garden\n\nBulbs go in before the first frost. " * 4); hand(tale)
+    r = make(kind="sound", name="Garden", pages=["tale.txt"]); assert r["made"] == "Garden.m4a" and r["language"] == "en" and "frost" not in json.dumps(r) and open(os.path.join(lies, r["made"]), "rb").read(12)[4:8] == b"ftyp", r
+    slow = make(kind="sound", name="Garden", pages=["tale.txt"], speed=0.6); assert slow["made"] == "Garden 2.m4a" and 1.4 < int(slow["long"][2:4]) / int(r["long"][2:4]) < 1.9, (r, slow)
+    r = make(kind="sound", name="Garten", text="Die Zwiebeln kommen vor dem ersten Frost in die Erde, und danach wird alles mit Laub bedeckt."); assert r["language"] == "de" and "Mac speaks" not in r["voice"], r
+    had = set(os.listdir(lies)); assert all(make(kind="sound", name="x", **b)["status"] == "error" for b in (dict(text=" "), dict(pages=["none.txt"]), dict(text="x" * 200001), dict(text="---"))) and set(os.listdir(lies)) == had
     broken = os.path.join(mine, "broken.jpg"); open(broken, "w").write("no picture"); hand(broken); r = make(kind="pdf", name="Lost", text="Hello", photo="broken.jpg"); assert "can't be opened" in r["message"], r
     # Several on a sheet, to cut out.
     r = make(kind="pdf", name="Jars", labels=["#Plum jam\nAugust 2026", "# Quince jelly", "# Apple butter with cinnamon"], on_a_sheet=8); assert r["pages"] == 1 and r["on a sheet"] == 8 and r["letters"] > 11, r

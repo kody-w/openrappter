@@ -73,6 +73,7 @@ pub mod tell;
 pub mod inbox;
 pub mod kept;
 pub mod abilities;
+pub mod aloud;
 pub mod accounts;
 pub mod shelf;
 pub mod shelves;

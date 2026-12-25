@@ -106,7 +106,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{alike, days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, small, words_in, MacSenses, Recording};
+pub use mac::{alike, days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, small, voice_for, words_in, MacSenses, Recording};
 #[cfg(target_os = "macos")]
 pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
@@ -122,6 +122,12 @@ pub fn small(_: &std::path::Path, _: &std::path::Path, _: i32) -> bool { false }
 pub fn overview(_: &str, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn page_in(_: &str, _: u16, _: f64, _: f64) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn photo(_: &str, _: &std::path::Path) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn pace(_: &std::path::Path, _: &std::path::Path, _: f64) -> bool { false }
+#[cfg(not(target_os = "macos"))]
+pub fn voice_for(_: &str) -> Option<(String, String)> { None }
 #[cfg(not(target_os = "macos"))]
 pub fn paper(_: &str, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
@@ -154,6 +160,9 @@ mod mac {
         fn rappter_small(path: *const c_char, to: *const c_char, most: i32) -> i32;
         fn rappter_overview(json: *const c_char, to: *const c_char) -> i32;
         fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
+        fn rappter_voice_for(words: *const c_char) -> *mut c_char;
+        fn rappter_pace(from: *const c_char, to: *const c_char, pace: f32) -> i32;
+        fn rappter_photo(what: *const c_char, to: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
@@ -214,6 +223,26 @@ mod mac {
     pub fn days(from: &str, to: &str, ask: bool) -> Option<String> {
         let (from, to) = (CString::new(from).ok()?, CString::new(to).ok()?);
         Some(unsafe { owned(rappter_days(from.as_ptr(), to.as_ptr(), ask as i32)) })
+    }
+
+    /// The language of a text, and the voice of this Mac that reads it: nothing when it is the one the Mac speaks with, `?` when there is none.
+    pub fn voice_for(words: &str) -> Option<(String, String)> {
+        let w = CString::new(words.replace('\0', "")).ok()?;
+        let said = unsafe { owned(rappter_voice_for(w.as_ptr())) };
+        said.split_once('\n').map(|(l, v)| (l.into(), v.into()))
+    }
+
+    /// A spoken file slower or faster, at the same pitch.
+    pub fn pace(from: &std::path::Path, to: &std::path::Path, pace: f64) -> bool {
+        let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
+        let (Some(from), Some(to)) = (c(from), c(to)) else { return false };
+        unsafe { rappter_pace(from.as_ptr(), to.as_ptr(), pace as f32) == 0 }
+    }
+
+    /// A photo changed, or several laid out as one, as a new picture there (native/Photo.swift): JSON in, JSON out.
+    pub fn photo(what: &str, to: &std::path::Path) -> Option<String> {
+        let (w, t) = (CString::new(what).ok()?, CString::new(to.display().to_string()).ok()?);
+        Some(unsafe { owned(rappter_photo(w.as_ptr(), t.as_ptr())) }).filter(|t| !t.is_empty())
     }
 
     /// Draw a letter or a table as a PDF (native/Paper.swift).

@@ -1064,7 +1064,9 @@ fn refresh(a: &mut App, focus: bool) {
     // The opening is on the screen: one thing at a time.
     if !a.open && opening::busy(a) { a.panel.orderOut(None); return; }
     // Quiet (quiet.rs): nothing shows by itself; it waits for a click on the creature.
-    if a.quiet.quiet && !a.open { a.panel.orderOut(None); return; }
+    // But what they asked to be reminded of shows at its time.
+    let reminds = v.need.as_ref().is_some_and(|n| n.reminds());
+    if a.quiet.quiet && !a.open && !reminds { a.panel.orderOut(None); return; }
     // One place to look: while the person is in the window, the card that asks waits there.
     if a.perm.is_none() && !a.open && CHAT_FRONT.load(std::sync::atomic::Ordering::SeqCst) { a.panel.orderOut(None); return; }
     if !a.open && !a.panel.isVisible() { a.unasked = true; }

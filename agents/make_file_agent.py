@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import zipfile
 
@@ -47,7 +48,7 @@ def packed(parts):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, words in parts:
-            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), words.encode("utf-8"), zipfile.ZIP_DEFLATED)
+            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), words if isinstance(words, bytes) else words.encode("utf-8"), zipfile.ZIP_DEFLATED)
     return out.getvalue()
 
 
@@ -57,7 +58,7 @@ def package(main, kind, more=(), inner=()):
     folder, name = main.split("/")
     links = "".join('<Relationship Id="%s" Type="%s/%s" Target="%s"/>' % (i, REL, what, to) for i, what, to in inner)
     return [("[Content_Types].xml", HEAD + '<Types xmlns="%s/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-             '<Default Extension="xml" ContentType="application/xml"/>%s</Types>' % (PKG, types)),
+             '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>%s</Types>' % (PKG, types)),
             ("_rels/.rels", HEAD + '<Relationships xmlns="%s/relationships"><Relationship Id="rId1" Type="%s/officeDocument" Target="%s"/></Relationships>' % (PKG, REL, main)),
             ("%s/_rels/%s.rels" % (folder, name), HEAD + '<Relationships xmlns="%s/relationships">%s</Relationships>' % (PKG, links))] + [(n, w) for n, _, w in more]
 
@@ -180,8 +181,37 @@ def sheet_size():
     return (12240, 15840) if land in ("US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "PR", "DO", "SV", "NI", "HN") else (11906, 16838)
 
 
-def docx(text, letters=11):
+def dots(data):
+    """How wide and how high a PNG or a JPEG is, or nothing."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 24:
+        return struct.unpack(">II", data[16:24])
+    at = 2
+    while data[:2] == b"\xff\xd8" and at + 9 < len(data) and data[at] == 0xFF:
+        mark, long_ = data[at + 1], struct.unpack(">H", data[at + 2:at + 4])[0]
+        if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            high, wide = struct.unpack(">HH", data[at + 5:at + 9])
+            return wide, high
+        at += 2 + long_
+    return None
+
+
+def drawing(size, small):
+    """A picture at the top of a Word file: a logo small at the left, a photo as wide as the words and no higher than a third of the page."""
+    w, h = size
+    k = min(200 / w, 54 / h) if small else min(468 / w, 270 / h)
+    w, h = int(w * k * 12700), int(h * k * 12700)
+    return ('<w:p><w:pPr>%s<w:spacing w:after="200"/></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="%d" cy="%d"/>'
+            '<wp:docPr id="1" name="Picture 1"/><a:graphic xmlns:a="%s"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            '<pic:nvPicPr><pic:cNvPr id="1" name="Picture 1"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="%s" r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
+            % ("" if small else '<w:jc w:val="center"/>', w, h, A, REL, w, h))
+
+
+def docx(text, letters=11, photo=None, small=False):
     body, starts = word(text)
+    look = photo and ("png" if photo[:1] == b"\x89" else "jpg")
+    if look:
+        body = [drawing(dots(photo), small)] + list(body)
     lists = len(starts)
     size = lambda n, before: '<w:style w:type="paragraph" w:styleId="Heading%d"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="80"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr><w:b/><w:sz w:val="%d"/></w:rPr></w:style>' % (n, n, before, n - 1, round({1: 34, 2: 28, 3: 24}[n] * letters / 11))
     styles = HEAD + ('<w:styles xmlns:w="%s"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="%d"/></w:rPr></w:rPrDefault>'
@@ -194,7 +224,8 @@ def docx(text, letters=11):
     page = '<w:sectPr><w:pgSz w:w="%d" w:h="%d"/>' % sheet_size() + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
     kind = "wordprocessingml.%s"
     return packed(package("word/document.xml", kind % "document.main", [("word/styles.xml", kind % "styles", styles), ("word/numbering.xml", kind % "numbering", numbers)],
-                          [("rId1", "styles", "styles.xml"), ("rId2", "numbering", "numbering.xml")])
+                          [("rId1", "styles", "styles.xml"), ("rId2", "numbering", "numbering.xml")] + ([("rId3", "image", "media/image1." + look)] if look else []))
+                  + ([("word/media/image1." + look, photo)] if look else [])
                   + [("word/document.xml", HEAD + '<w:document xmlns:w="%s"><w:body>%s%s</w:body></w:document>' % (W, "".join(body), page))])
 
 
@@ -410,7 +441,7 @@ def short(text):
 BOX = re.compile(r"\s*(?:\u2610|\[ ?\])\s+(?=\S)")
 
 
-def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None):
+def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None, logo=False):
     """What native/Paper.swift draws."""
     out, counted = [], 0
     text = short(text) if sign else text
@@ -427,7 +458,7 @@ def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labe
             out.append({"k": kind, "n": n, "runs": pieces(what)})
     if rows:
         out.append({"k": "table", "rows": [[{"runs": [(w, False, False)] if w else [], "right": r} for w, r in line] for line in shown(rows)]})
-    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"scan": scan} if scan else {}),
+    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"logo": True} if logo else {}), **({"scan": scan} if scan else {}),
             **({"labels": [paper(l, [], "", sign=True)["blocks"] for l in labels], "on a sheet": sheet} if labels else {}),
             **({"card": {k: paper(w, [], "", sign=True)["blocks"] for k, w in card.items() if w.strip()}} if card else {})}
 
@@ -606,14 +637,38 @@ def program():
 
 def handed():
     """The files the person gave this raptr and those made for them, by the names ReadFile uses (the file beside this one knows them)."""
+    m = beside("change_file_agent.py")
     try:
-        at = os.path.join(os.path.dirname(os.path.abspath(__file__)), "change_file_agent.py")
-        spec = importlib.util.spec_from_file_location("openrappter_handed", at)
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
         return m.files_here()
     except Exception:
         return {}
+
+
+def beside(name):
+    """The ability in the file beside this one, for what it knows."""
+    try:
+        spec = importlib.util.spec_from_file_location("openrappter_" + name[:-3], os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except Exception:
+        return None
+
+
+LISTEN = 200000   # letters, about three hours
+
+
+def which_pages(given):
+    """The pages of "1-3, 5", or None when that says nothing."""
+    which = []
+    for part in re.split(r"[,;\s]+", re.sub(r"\s*[-\u2013]\s*", "-", str(given or "").strip())):
+        m = re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part)
+        if part and not m:
+            return None
+        if m:
+            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+            which += range(a, b + 1) if a <= b else range(a, b - 1, -1)
+    return which
 
 
 PICTURES = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp", ".gif", ".bmp")
@@ -632,14 +687,9 @@ def page_list(given):
         ending = os.path.splitext(path)[1].lower()
         if ending != ".pdf" and ending not in PICTURES:
             return "Pages come from photos and PDFs. '%s' is neither: make a PDF with its words as text first." % name[:80]
-        which = []
-        for part in re.split(r"[,;\s]+", re.sub(r"\s*[-\u2013]\s*", "-", str(g.get("pages") or "").strip())):
-            m = re.fullmatch(r"(\d{1,4})(?:-(\d{1,4}))?", part)
-            if part and not m:
-                return "Say pages like 1-3, 5."
-            if m:
-                a, b = int(m.group(1)), int(m.group(2) or m.group(1))
-                which += range(a, b + 1) if a <= b else range(a, b - 1, -1)
+        which = which_pages(g.get("pages"))
+        if which is None:
+            return "Say pages like 1-3, 5."
         out.append({"path": path, "pages": which if ending == ".pdf" else []})
     return out or "Say which files, in order."
 
@@ -683,14 +733,14 @@ class MakeFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, photos as JPG or smaller, plain text. "
+                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, photos as JPG or smaller, plain text, a text read aloud as a sound file. "
                 "It stands under your answer and opens with one press, so give no path, and don't repeat all of it in your answer. "
                 "To change one, make it again whole; the older one stays. It does not fill in a form they gave you (FillForm does), nor change a file of theirs."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text"]},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound"], "description": "sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table. For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
@@ -700,12 +750,14 @@ class MakeFileAgent(BasicAgent):
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
                     "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
                     "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
-                    "photo": {"type": "string", "description": "For pdf with text: one photo they gave you, by its name, to stand over the words, as on a poster."},
+                    "photo": {"type": "string", "description": "For pdf and word, with text: one photo they gave you, by its name, to stand large over the words, as on a poster."},
+                    "logo": {"type": "string", "description": "For pdf and word, with text: the logo they gave you, by its name. It stands small at the top left, as on an invoice or a letter."},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "For pdf, in place of text: small ones to cut out, several on a sheet: labels for jars, name cards, place cards, small flyers. The words of each, # for its big line; one alone is repeated until the sheet is full. All get letters of one size. `photo` stands in each."},
                     "on_a_sheet": {"type": "integer", "description": "With labels: how many on one sheet, 1 to 24. 4 for flyers, 8 to 10 for name cards, 21 or 24 for small labels."},
                     "scan": {"type": "string", "description": "For pdf with text or labels, in place of a photo: a code for phones to scan (QR), and what it says: a whole address (https://...), or a Wi-Fi as WIFI:T:WPA;S:its name;P:its password;; . Only what the person gave you, never an address you made up."},
                     "inside": {"type": "string", "description": "For pdf: makes a card to fold, for a birthday, a thank you or an invitation: these words stand inside, on the right. `text` is its front then (a few words, # for the big line, an emoji alone on a line for a picture), with `photo` over them. One sheet, printed on one side, folded twice."},
                     "inside_left": {"type": "string", "description": "With inside: words for the left side, like a poem. Mostly left out."},
+                    "speed": {"type": "number", "description": "For sound: 1 is normal, 0.75 slow, 0.6 very slow, 1.3 fast."},
                     "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide)."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
@@ -793,8 +845,67 @@ class MakeFileAgent(BasicAgent):
             reads = ""
         return json.dumps({"status": "success", "made": os.path.basename(to), "pages": told.get("pages"), **size, **({"reads now": reads if len(reads) <= 6000 else reads[:6000] + " [... I stopped reading here; the file goes on, all of it is there]"} if reads else {}), "note": ("Go by `reads now` for the order and for what it says. " if reads else "") + ("Its pictures are coarser now, its words the same. " if size else "") + "It stands under your answer. They open it with one press. The photos of sheets were cut out, set straight and can be searched; their own files stay as they were."}, ensure_ascii=False)
 
+    def aloud(self, kwargs, sorry):
+        """A text, or files they gave, read into a sound file by this computer. The words of a file go to nobody."""
+        if not program():
+            return sorry("I can do that only on a Mac for now.")
+        text, names = str(kwargs.get("text") or ""), []
+        if kwargs.get("pages"):
+            try:
+                given = json.loads(kwargs["pages"]) if isinstance(kwargs["pages"], str) and kwargs["pages"].strip().startswith("[") else kwargs["pages"]
+            except ValueError:
+                return sorry("Hand me the files as a list.")
+            files, reader, text = handed(), beside("read_file_agent.py"), ""
+            for g in given if isinstance(given, list) else [given]:
+                g = g if isinstance(g, dict) else {"file": str(g)}
+                name = str(g.get("file") or "").strip()
+                path = files.get(name.lower())
+                if not path or not reader:
+                    return sorry("I have no file '%s'. There are: %s." % (name[:80], "; ".join(os.path.basename(p) for p in files.values())[:600] or "none"))
+                if path.lower().endswith(reader.HEARD):
+                    return sorry("%s is a sound already." % os.path.basename(path))
+                words, why = reader.words_in(path)
+                if words is None or not words.strip():
+                    return sorry("%s: %s" % (os.path.basename(path), why or "There are no words in it."))
+                want = which_pages(g.get("pages"))
+                if want is None:
+                    return sorry("Say pages like 1-3, 5.")
+                if want and re.search(r"(?m)^\[page \d+\]$", words):
+                    parts = re.split(r"(?m)^\[page (\d+)\]$\n?", words)
+                    by = dict(zip(map(int, parts[1::2]), parts[2::2]))
+                    if not all(n in by for n in want):
+                        return sorry("%s has %d pages." % (os.path.basename(path), len(by)))
+                    words = "\n".join(by[n] for n in want)
+                text += words.strip() + "\n\n"
+                names.append(os.path.basename(path))
+        if not text.strip():
+            return sorry("Hand me the words, or a file they gave you.")
+        if len(text) > LISTEN:
+            return sorry("That is about %d hours of listening, too much for one file. Offer it in parts, by its pages (about %d letters are three hours; it has %d)." % (round(len(text) / 60000), LISTEN, len(text)))
+        try:
+            to, f = place(kwargs.get("name") or os.path.splitext(names[0] if names else "To listen to")[0], "m4a")
+            os.close(f)
+            p = subprocess.run([program(), "--sound", to, str(kwargs.get("speed") or 1)], input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=330)
+        except subprocess.TimeoutExpired:
+            os.remove(to)
+            return sorry("It took too long. Offer it in parts.")
+        except OSError as e:
+            return sorry("I could not write the file (%s)." % (e.strerror or type(e).__name__))
+        try:
+            told = json.loads(p.stdout.decode("utf-8"))
+        except ValueError:
+            told = {}
+        if p.returncode or not os.path.getsize(to):
+            os.remove(to)
+            return sorry(told.get("error") or "I can do that only on a Mac for now.")
+        s = int(told.get("seconds") or 0)
+        return json.dumps({"status": "success", "made": os.path.basename(to), "long": "%d:%02d minutes" % divmod(s, 60) if s < 3600 else "%d:%02d hours" % divmod(s // 60, 60), "size": megabytes(os.path.getsize(to)),
+                           "language": told.get("language"), "voice": told.get("voice"), "note": "It stands under your answer, one press plays it. AirDrop or a mail to themselves brings it to the phone. You have not heard it."}, ensure_ascii=False)
+
     def perform(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words})
+        if str(kwargs.get("kind")).lower() in ("sound", "audio", "m4a", "mp3"):
+            return self.aloud(kwargs, sorry)
         if kwargs.get("pages"):
             return self.joined(kwargs, sorry)
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
@@ -829,9 +940,11 @@ class MakeFileAgent(BasicAgent):
                 rows = read_rows(kwargs.get("rows")) if ending == "pdf" and kwargs.get("rows") else []
             except ValueError:
                 return sorry("Hand me the rows as a list of lists.")
-            photo = None
-            if ending == "pdf" and kwargs.get("photo"):
-                given = page_list([str(kwargs["photo"])])
+            photo, logo = None, bool(kwargs.get("logo")) and not kwargs.get("photo")
+            if kwargs.get("logo") and kwargs.get("photo"):
+                return sorry("A logo or a photo, not both on one sheet yet. Ask which.")
+            if ending in ("pdf", "docx") and (kwargs.get("photo") or logo):
+                given = page_list([str(kwargs.get("photo") or kwargs["logo"])])
                 if isinstance(given, str):
                     return sorry(given)
                 photo = given[0]["path"]
@@ -875,7 +988,13 @@ class MakeFileAgent(BasicAgent):
                 letters = min(36, max(8, round(float(kwargs.get("letters") or 11))))
             except (TypeError, ValueError):
                 letters = 11
-            data = docx(text, letters) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            image = None
+            if photo and ending == "docx":
+                with open(photo, "rb") as f:
+                    image = f.read(20_000_001)
+                if not all(dots(image) or (0,)) or len(image) > 20e6:
+                    return sorry("Word takes a JPG or a PNG of up to 20 MB there. Make it a JPG first (kind jpg, small), then use that one.")
+            data = docx(text, letters, image, logo) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
             if ending == "pptx":
                 data, more["slides"] = pptx(text)
         try:
@@ -883,7 +1002,7 @@ class MakeFileAgent(BasicAgent):
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card)).encode("utf-8"), capture_output=True, timeout=60)
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo)).encode("utf-8"), capture_output=True, timeout=60)
                 drawn = p and p.returncode == 0
                 try:
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are

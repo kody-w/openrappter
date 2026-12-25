@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.33.0
+
+- **"In ten minutes tell me to take the bread out."** It counts the minutes itself, to the second, and says it on a card and aloud, once. The card stays until you have seen it, and has a button for ten minutes more. "Every weekday at 7:40 remind me to feed the cat" works the same way. No AI is needed when the time comes. Before, "in two minutes" could go off at once.
+- **"Read this to me, I want to hear it in the car."** A text, a Word file or pages of a PDF become a sound file, read by your Mac's voice, slower or faster as you like, and by a voice of its own language when it is in another. The words stay on your computer. (On a Mac.)
+- **Photos put right.** "Make a collage of the nice ones for grandma", "crop this to a square for my profile", "take the background away", "a little lighter", "black and white", "write Happy birthday Ben on it": new pictures, yours stay as they are, all of it done on your Mac. It looks at what came out before it says that it is good. (On a Mac.)
+- **Your logo on an invoice or a letter** stands small at the top left, in a PDF and in a Word file. A photo can stand over the words of a Word file too.
+
 ## 4.32.0
 
 - **"So many of these photos look the same. Keep the best of each."** Five shots of one scene, a small copy, a blurred one: they stand side by side, the best is marked, and a tap changes which stay. 300 photos in ten seconds, compared on your Mac; no AI account gets them for that. Two bills that look the same are left alone. The others go into the folder Alike, nothing is deleted, and one press puts them back. (On a Mac.)

@@ -30,6 +30,10 @@ pub struct Clock {
     #[serde(default)] pub seen: Vec<String>,
     /// Each time it was done: the day, and the job of that day (play.rs).
     #[serde(default)] pub times: Vec<(String, String)>,
+    /// Only to be told at that time ("Take the bread out"): no AI and no job, a card with these words.
+    #[serde(default)] pub say: bool,
+    /// "In two minutes": the very second, counted here. An AI that works out the clock time is a minute off, or too late.
+    #[serde(default)] pub due: f64,
 }
 /// How many times are remembered, one line each.
 const TIMES: usize = 60;
@@ -148,12 +152,55 @@ pub fn plan(home: &Path, words: &str, deck: Option<&str>, by: &str, w: &When, no
     save(home, &c).map_err(|e| e.to_string())?;
     Ok(c)
 }
+/// So many minutes from now, once.
+pub fn soon(home: &Path, words: &str, deck: Option<&str>, by: &str, minutes: &str) -> Result<Clock, String> {
+    let m: f64 = minutes.trim().replace(',', ".").parse().ok().filter(|m: &f64| *m > 0.0 && *m <= 60.0 * 24.0 * 366.0).ok_or("Say the minutes as a number, like 20.")?;
+    let due = crate::jobs::now() + m * 60.0;
+    let at = crate::record::local(due);
+    // Kept like one for a day and a time, so that it shows and stops like any other.
+    let mut c = plan(home, words, deck, by, &When { time: at.get(11..16).unwrap_or(""), days: "", date: "" }, &now())?;
+    c.due = due; c.date = at.get(..10).unwrap_or("").into();
+    save(home, &c).map_err(|e| e.to_string())?;
+    Ok(c)
+}
+/// Only to be told these words then.
+pub fn only_say(home: &Path, mut c: Clock) -> Result<Clock, String> { c.say = true; save(home, &c).map_err(|e| e.to_string())?; Ok(c) }
+/// The card of a reminder, and the button for ten more minutes.
+pub const REMINDS: &str = "reminder";
+/// One that was counted in minutes, as in a kitchen: it is also said aloud when the voice is off for the rest.
+pub const TIMER: &str = "timer";
+pub const AGAIN_SOON: &str = "remind-again:";
+fn tell(home: &Path, c: &Clock) {
+    use crate::needs::{Need, NeedOption, NeedsQueue};
+    let (_, hour) = now();
+    let late = if c.due > 0.0 { crate::jobs::now() - c.due > 300.0 } else { hour > c.time && secs_of(&hour) - secs_of(&c.time) > 300 };
+    let words: String = c.words.chars().take(400).collect();
+    // Its own name each time: yesterday's "OK" is no answer to today's.
+    let card = Need::new(&format!("reminder-{}-{}", c.id, (crate::jobs::now() * 1000.0) as u64), &words, vec![NeedOption::new("OK").rec().action("remind-ok"), NeedOption::new("In 10 minutes").action(&format!("{AGAIN_SOON}{words}"))])
+        .source(if c.due > 0.0 { TIMER } else { REMINDS }).created(crate::jobs::now());
+    let card = Need { ctx: late.then(|| format!("This was for {}. This computer slept, or I was closed.", c.time)), ..card };
+    NeedsQueue::new(Some(home.join("needs"))).add(&card);
+    // The talk it was asked in knows that it was said.
+    let to = if c.by.is_empty() { home.to_owned() } else { crate::herd::talks(home, &c.by) };
+    crate::transcript::add(&to, crate::chat::WINDOW, &format!("(At {hour} you reminded them, as they had asked: {words})"));
+}
+fn secs_of(t: &str) -> i64 { t.split_once(':').map_or(0, |(h, m)| h.parse::<i64>().unwrap_or(0) * 3600 + m.parse::<i64>().unwrap_or(0) * 60) }
+/// A button on such a card. True when it was one.
+pub fn apply(home: &Path, action: &str) -> bool {
+    if let Some(words) = action.strip_prefix(AGAIN_SOON) { let _ = soon(home, words, None, "", "10").and_then(|c| only_say(home, c)); return true; }
+    action == "remind-ok"
+}
+/// Now, whatever its time: a job starts, words are said.
+pub fn at_once(home: &Path, id: &str) -> bool {
+    match get(home, id) { Some(c) if c.say => { tell(home, &c); true } Some(_) => run(home, id).is_some(), None => false }
+}
 /// No more of it. A job it started goes on; that one has its own stop.
 pub fn stop(home: &Path, id: &str) -> bool { get(home, id).is_some() && std::fs::remove_file(at(home, id)).is_ok() }
 
 impl Clock {
     fn due(&self, (today, hour): &(String, String)) -> bool {
         if !self.folder.is_empty() { return false; }
+        if self.due > 0.0 { return crate::jobs::now() >= self.due; }
         if self.days.is_empty() { return (today.as_str(), hour.as_str()) >= (self.date.as_str(), self.time.as_str()); }
         self.last != *today && *hour >= self.time && self.days.contains(&crate::factbook::weekday(today))
     }
@@ -231,6 +278,7 @@ pub fn tick(home: &Path, now: &(String, String)) -> usize {
         done.last = now.0.clone();
         if save(home, &done).is_err() { return false; }
         // The one before is still at it: one is enough.
+        if c.say { tell(home, c); if c.days.is_empty() { let _ = std::fs::remove_file(at(home, &c.id)); } return true; }
         let started = !crate::play::get(home, &c.play).is_some_and(|p| p.live()) && run(home, &c.id).is_some();
         if c.days.is_empty() { let _ = std::fs::remove_file(at(home, &c.id)); }
         started
@@ -322,6 +370,43 @@ mod tests {
         assert_eq!((c.date.as_str(), c.when().as_str()), ("2027-01-01", "Once, Friday 1 January at 09:30"), "today it is over, so tomorrow");
         assert_eq!((tick(&h, &t("2026-12-31", "23:59")), tick(&h, &t("2027-01-03", "07:00")), tick(&h, &t("2027-01-03", "07:01"))), (0, 1, 0), "late, but once");
         assert!(all(&h).is_empty());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// "In two minutes tell me to take the bread out": counted here, said once, on a card that stays until it is seen.
+    #[test]
+    fn in_some_minutes_they_are_told() {
+        let h = home("soon"); let set = |c: &Clock, due: f64| save(&h, &Clock { due, ..c.clone() }).unwrap();
+        let c = only_say(&h, soon(&h, "Take the bread out", None, "", "2").unwrap()).unwrap();
+        assert!((c.due - crate::jobs::now() - 120.0).abs() < 5.0 && c.say && c.days.is_empty(), "{c:?}");
+        // The clock time says nothing: it is not over because that minute has begun.
+        assert_eq!(tick(&h, &t("2099-01-01", "23:59")), 0);
+        set(&c, crate::jobs::now() - 1.0);
+        assert_eq!((tick(&h, &now()), tick(&h, &now()), crate::play::all(&h).len()), (1, 0, 0), "once, and no job for it");
+        assert!(all(&h).is_empty());
+        let cards = |id: &str| std::fs::read_dir(h.join("needs")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("reminder-{id}-")))
+            .map(|e| serde_json::from_slice::<crate::needs::Need>(&std::fs::read(e.path()).unwrap()).unwrap()).collect::<Vec<_>>();
+        let card = |id: &str| cards(id).remove(0);
+        let n = card(&c.id);
+        assert_eq!((n.title.as_str(), n.ctx.as_deref(), crate::narrate::card_words(&n).as_deref()), ("Take the bread out", None, Some("Take the bread out")));
+        // Nobody was there for an hour: it is still there. Other cards take their own answer after ten minutes.
+        let mut q = crate::needs::NeedsQueue::new(Some(h.join("needs")));
+        q.add(&crate::needs::Need { created: Some(crate::jobs::now() - 3600.0), ..n.clone() }); q.reload_now();
+        assert_eq!(q.needs.len(), 1);
+        // Ten minutes more, by its button.
+        assert!(apply(&h, n.opts[1].action.as_deref().unwrap()) && apply(&h, "remind-ok") && !apply(&h, "jobs:undo:1"));
+        let more = all(&h).remove(0);
+        assert!(more.say && more.words == "Take the bread out" && more.due - crate::jobs::now() > 590.0);
+        // The computer slept: said late, and said that it is late.
+        set(&more, crate::jobs::now() - 1000.0); assert_eq!(tick(&h, &now()), 1);
+        assert!(card(&more.id).ctx.unwrap().starts_with("This was for "));
+        for bad in ["", "0", "-3", "soon", "nan", "inf", "9999999"] { assert!(soon(&h, "x", None, "", bad).is_err(), "{bad}"); }
+        assert!(all(&h).is_empty());
+        // Every morning, only told: no job and no AI, and it comes again.
+        let c = only_say(&h, plan(&h, "Take your pills", None, "", &w("08:00", "every day", ""), &t("2026-12-24", "10:00")).unwrap()).unwrap();
+        assert_eq!((tick(&h, &t("2026-12-25", "08:00")), tick(&h, &t("2026-12-25", "08:01")), tick(&h, &t("2026-12-26", "08:00")), crate::play::all(&h).len()), (1, 0, 1, 0));
+        assert_eq!(cards(&c.id).len(), 2, "each its own card, whatever was pressed on the one before");
+        assert!(at_once(&h, &c.id) && stop(&h, &c.id) && !at_once(&h, &c.id));
         let _ = std::fs::remove_dir_all(&h);
     }
 

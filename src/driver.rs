@@ -486,7 +486,8 @@ impl Driver {
                                     // Never for a gateway card: its action is for whoever asked there.
                                     if let (Some(action), Some(home), false) = (option.action.clone(), job_home.clone(), need.is_gateway()) {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
-                                        if crate::nightly::is_own_card(&action) {
+                                        if crate::clock::apply(&home, &action) {}
+                                        else if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
                                             std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::feed::apply(&home, &crate::needs::home(), &action)).or_else(|| crate::nightly::apply(&home, &action)); });
                                         }
@@ -512,8 +513,10 @@ impl Driver {
                     let ids: Vec<String> = cards.needs.iter().map(|n| n.id.clone()).collect();
                     if ids == seen { break; }
                     // A new card that needs an OK is read aloud (voice on only); it waits in line like any reply.
-                    if job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) {
-                        for n in cards.needs.iter().filter(|n| !seen.contains(&n.id)) { if let Some(w) = crate::narrate::card_words(n) { speaker.lock().unwrap().push(&w); } }
+                    // One counted in minutes ("in ten minutes tell me…") is said in any case: they stand in the kitchen.
+                    let voice = job_home.as_ref().is_some_and(|h| crate::voice::is_on(h));
+                    {
+                        for n in cards.needs.iter().filter(|n| voice || n.source.as_deref() == Some(crate::clock::TIMER)).filter(|n| !seen.contains(&n.id)) { if let Some(w) = crate::narrate::card_words(n) { speaker.lock().unwrap().push(&w); } }
                     }
                     seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
                 }

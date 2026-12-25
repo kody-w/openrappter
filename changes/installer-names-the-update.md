@@ -1,6 +1,6 @@
 ### Changed
 
-- When the installer leaves an existing OpenRappter alone, it now says how to update it: `openrappter update`. Its own step for restarting a gateway is gone: it could never run.
+- When the installer leaves an existing OpenRappter checkout alone, it now says how to update it: `openrappter update`. The step in `install.sh` that should restart a gateway is gone: it waited for a file that nothing writes.
 
 ### Fixed
 

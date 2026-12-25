@@ -57,7 +57,7 @@ The current `"files": ["dist/", "bin/"]` includes compiled test files in the npm
 - Backup old launchers when switching methods
 
 ### 2.5 Gateway Daemon Restart
-Left out: the installer does not touch a home in which a gateway runs. `openrappter update` updates such a one and restarts its gateway.
+Left out: it waited for a file that nothing writes. `openrappter update` updates a home in use and restarts its gateway.
 
 ### 2.6 Doctor/Migration
 **Function:** `run_doctor_if_available`

@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { note } from '../findings/index.js';
 import { hearComplaints, redact } from '../findings/complaints.js';
 import { addVisit } from '../visits/index.js';
+import { endWhenFrozen } from '../infra/frozen.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
 import { allowGateway } from './lease.js';
@@ -175,10 +176,12 @@ function lanReady() {
 /**
  * What this gateway says goes wrong is heard, and a crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
  * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
+ * One that freezes instead ends itself.
  */
 export function recordCrashes() {
   const home = homeDir();
   hearComplaints(home);
+  endWhenFrozen(home);
   process.on('uncaughtException', (error: unknown) => {
     try {
       console.error('Gateway crashed:', error);

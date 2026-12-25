@@ -100,4 +100,27 @@ assert time.time() - t < 1.1, "side by side"
 assert (two["status"], two["message"], [x["status"] for x in two["answers"]], two["answers"][0]["message"]) == ("success", "1 of 2 answered.", ["success", "error"], "Rex heard: a\n\nc"), two
 assert ask(raptr="Rex", words="hi")["message"] == "Rex heard: hi" and ask(asks='[{"raptr": "Rex", "words": "hi"}]')["raptr"] == "Rex"
 for bad in ({}, {"asks": []}, {"asks": ["x"]}, {"asks": [{"raptr": "Rex"}]}, {"asks": [{"raptr": str(i), "words": "x"} for i in range(9)]}): assert ask(**bad)["status"] == "error", bad
+# Two versions side by side: every difference, also when the lines of a PDF break elsewhere and the pages' feet moved.
+S, D = R.sentences, R.compared
+old = ["1. The works end by 30 June.", "2. The owner pays 48,000 dollars, in three parts.", "3. The gate stays green.", "4. 5 years of warranty.", "5. Either side may end it."]
+new = ["1. The works end by 31 July.", "2. The owner pays 48,000 dollars, in three parts.", "3. 2 years of warranty.", "4. Either side may end it.", "5. Disputes go to an arbitrator."]
+got = D(S("\n".join(old)), S("\n".join(new))); assert [sorted(d)[0] for d in got] == ["now", "after", "now", "after", "like"] and got[1]["gone"] == old[2] and got[2] == {"was": old[3], "now": new[2]} and got[3]["new"] == new[4] and got[4]["only other numbers"] == 1, got
+assert D(["5 years of it."], ["2 years of it."]) == [{"was": "5 years of it.", "now": "2 years of it."}] and D(["A \u201cb\u201d \u2013 c."], ['A "b" - c.']) == []
+assert [sorted(d) for d in D(["A one two.", "B three four.", "C five six."], ["B three four.", "C five six.", "A one two."])] == [["moved", "note"]]
+def wrap(each, wide, page):
+    out, l, n = ["[page 1]"], "", 1
+    for w in " ".join(each).split():
+        if len(l) + len(w) > wide:
+            out.append(l); l = ""
+            if len(out) % page == 0: out += ["Fern / Reed", str(n), "", "[page %d]" % (n + 1)]; n += 1
+        l += " " * bool(l) + w
+    return "\n".join(out + [l])
+long_ = ["%d. The matter called %s is settled within %d days." % (k, "abcdefghij"[k % 10] * 3, k * 7 % 31) for k in range(1, 400)]; other = list(long_); other[250] = other[250].replace("days", "months")
+got = D(S(wrap(long_, 80, 40), True), S(wrap(other, 61, 33), True)); assert got == [{"was": long_[250], "now": other[250]}], got
+assert D(S("[sheet May]\nA1: Rent  |  B1: 1450\nA2: Power  |  B2: 120"), S("[sheet May]\nA1: Rent  |  B1: 1450\nA2: Water  |  B2: 40\nA3: Power  |  B3: 120")) == [{"new": "A2: Water | B2: 40", "after": "A1: Rent | B1: 1450"}]
+open(box + "/v1.txt", "w").write("We build it.\nThe price is 900 dollars."); open(box + "/v2.txt", "w").write("We build it.\nThe price is 950 dollars.\nCash only.")
+g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/v%d.txt" % n, "to": "me"} for n in (1, 2)], open(mind + "/given.json", "w"))
+R = ability(me, "read_file_agent"); r = json.loads(R.ReadFileAgent().perform(file="v2.txt", older="v1.txt"))
+assert r["differences"] == 2 and r["all of them"][0] == {"was": "The price is 900 dollars.", "now": "The price is 950 dollars."} and "complete" in r["note"], r
+assert json.loads(R.ReadFileAgent().perform(file="v2.txt", older="secret.txt"))["status"] == "error"
 os.chdir("/"); shutil.rmtree(box); print("ok")

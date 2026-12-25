@@ -663,13 +663,19 @@ pub fn wake() -> bool {
     true
 }
 
+/// The gate's text goes in by the input, with its length before it, and the words behind it: a command line holds 32,767 letters on
+/// Windows, and the gate is longer.
+const FROM_INPUT: &str = "import sys\nexec(compile(sys.stdin.buffer.read(int(sys.stdin.buffer.readline())), 'gate.py', 'exec'))";
+
 /// Why these words may only be answered on this computer (synapse/gate.py), for whoever would hand them to anything but
 /// `/chat`. When it cannot be told, they are treated as private.
 pub fn private(words: &str, python: &Path) -> bool {
     let run = || -> std::io::Result<String> {
-        let mut c = std::process::Command::new(python).args(["-I", "-c", GATE]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+        let mut c = std::process::Command::new(python).args(["-I", "-c", FROM_INPUT]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null()).spawn()?;
-        c.stdin.take().unwrap().write_all(words.as_bytes())?;
+        let mut to = c.stdin.take().unwrap();
+        to.write_all(format!("{}\n{GATE}{words}", GATE.len()).as_bytes())?;
+        drop(to);
         Ok(String::from_utf8_lossy(&c.wait_with_output()?.stdout).trim().to_string())
     };
     !matches!(run().as_deref(), Ok("may go"))

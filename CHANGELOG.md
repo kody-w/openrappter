@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.21.0
+
+- **"They sent me the contract again. What did they change?"** It lays the two versions side by side, sentence by sentence, in Word, Excel, PDF and text, also over dozens of pages: what changed, what is gone, what is new, what only moved or got another number. Until now it compared by eye, and in a long one it could miss something.
+- On Windows every question counted as private and got no account's answer: the privacy check had grown too long for a Windows command line. It goes in another way now. (Only in 4.20.0, which was never handed out.)
+- An update that broke off could leave a file behind that stopped every later one. It is cleared away now.
+
 ## 4.20.0
 
 - **"Can I send this?"** It tells what goes along with a file though nobody sees it: comments, struck-out prices, hidden words, sheets and slides, speaker notes, who wrote it, and in a photo the exact place it was taken. One yes, and a clean copy stands under the answer. Also for the HEIC photos of a phone, on a Mac.

@@ -72,12 +72,12 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
         let mnt = dir.join("mnt");
         if !run(Command::new("hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mnt).arg(dir.join(&dmg))) { return Err("couldn't open the download".into()); }
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         let copied = run(Command::new("ditto").arg(mnt.join("OpenRappter.app")).arg(&staged));
         let _ = run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt));
-        if !copied { let _ = std::fs::remove_dir_all(&staged); return Err("couldn't copy the new app".into()); }
+        if !copied { openrappter::swap::clear(&staged); return Err("couldn't copy the new app".into()); }
         let done = openrappter::swap::try_new(&openrappter::record::default_home(), &staged, app, tag);
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         done
     })();
     let _ = std::fs::remove_dir_all(&dir);
@@ -208,11 +208,12 @@ fn update() -> bool {
     if let Some(from) = args.iter().position(|a| a == "--from").and_then(|i| args.get(i + 1)) {
         let Some(app) = this_app() else { eprintln!("This is not running from an app, so there is nothing to replace."); std::process::exit(1) };
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
+        if !std::path::Path::new(from).join("Contents/MacOS").is_dir() { eprintln!("Nothing was changed: hand me the whole app, a folder that ends in .app."); std::process::exit(1); }
         let copied = std::process::Command::new("/usr/bin/ditto").arg(from).arg(&staged).status().is_ok_and(|s| s.success())
             && std::process::Command::new("/usr/bin/codesign").args("--verify --deep --strict".split(' ')).arg(&staged).status().is_ok_and(|s| s.success());
         let done = if copied { openrappter::swap::try_new(&openrappter::record::default_home(), &staged, &app, "The app you gave me") } else { Err("that is not a whole app".into()) };
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         if let Err(e) = done { eprintln!("Nothing was changed: {e}."); std::process::exit(1); }
         if !try_it(&app, "The app you gave me") { std::process::exit(1); }
         return true;

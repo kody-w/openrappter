@@ -470,6 +470,7 @@ fn the_gates_own_rules_hold() {
     }
     assert!(one_mind::private("my wife has cancer", Path::new(PY)) && !one_mind::private("what is the capital of Peru", Path::new(PY)));
     assert!(one_mind::private("anything", Path::new("/no/python")), "when it cannot be told, it stays");
+    assert!(!one_mind::private("caf\u{e9} \u{1f996}\nwhere is the nearest one?", Path::new(PY)) && one_mind::private("r\u{e9}sum\u{e9}: my wife has cancer", Path::new(PY)));
 }
 
 /// Where they live now takes the place of where they lived; the old line is put aside, not deleted.
@@ -751,4 +752,15 @@ fn what_is_said_while_it_works_goes_into_the_answer() {
     });
     assert!(!openrappter::budge::say(&mind, &me, "it is over") && !openrappter::budge::say(&mind, "../x", "x"));
     let _ = std::fs::remove_dir_all(&seen);
+}
+
+/// A command line holds 32,767 letters on Windows. A program's text that is handed over there has to stay well below, or go in by
+/// the input as the gate does.
+#[test]
+fn no_long_text_is_handed_over_on_a_command_line() {
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/helpers")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "py")) {
+        assert!(f.metadata().unwrap().len() < 20_000, "{:?} goes on a command line", f.path());
+    }
+    let all = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/one_mind.rs")).unwrap();
+    assert!(!all.contains("\"-c\", GATE") && !all.contains("arg(GATE)") && !all.contains("arg(WORKER)"));
 }

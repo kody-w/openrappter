@@ -67,6 +67,9 @@ fn exchange(staged: &Path, app: &Path, keep: Option<&Path>) -> Result<(), String
 /// The program inside an app.
 pub fn program(app: &Path) -> PathBuf { app.join("Contents").join("MacOS").join("openrappter") }
 
+/// Take away what an update left half done, whatever it is: a single file in its place once stopped every later update.
+pub fn clear(staged: &Path) { let _ = std::fs::remove_dir_all(staged); let _ = std::fs::remove_file(staged); }
+
 /// Does the new app start at all? Asked before anything is moved.
 fn starts(app: &Path) -> Result<(), String> {
     let mut c = Command::new(program(app)).arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())

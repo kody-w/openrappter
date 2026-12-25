@@ -810,7 +810,7 @@ def short(text):
 BOX = re.compile(r"\s*(?:\u2610|\[ ?\])\s+(?=\S)")
 
 
-def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None, logo=False):
+def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None, logo=False, color=None):
     """What native/Paper.swift draws."""
     out, counted = [], 0
     text = short(text) if sign else text
@@ -827,7 +827,7 @@ def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labe
             out.append({"k": kind, "n": n, "runs": pieces(what)})
     if rows:
         out.append({"k": "table", "rows": [[{"runs": [(w, False, False)] if w else [], "right": r} for w, r in line] for line in shown(rows)]})
-    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"logo": True} if logo else {}), **({"scan": scan} if scan else {}),
+    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"logo": True} if logo else {}), **({"color": color} if color else {}), **({"scan": scan} if scan else {}),
             **({"labels": [paper(l, [], "", sign=True)["blocks"] for l in labels], "on a sheet": sheet} if labels else {}),
             **({"card": {k: paper(w, [], "", sign=True)["blocks"] for k, w in card.items() if w.strip()}} if card else {})}
 
@@ -1118,6 +1118,7 @@ class MakeFileAgent(BasicAgent):
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
                     "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
+                    "color": {"type": "string", "enum": ["green", "blue", "orange", "rose", "violet"], "description": "For pdf: always for what hangs on a wall or lies in a kitchen (a plan, a recipe, a list, a chart, a how-to, a sign for a party): headings in that color, a friendlier letter. Never for letters, bills, contracts, school tests and what goes to an office."},
                     "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
                     "photo": {"type": "string", "description": "For pdf and word, with text: one photo they gave you, by its name, to stand large over the words, as on a poster."},
                     "logo": {"type": "string", "description": "For pdf and word, with text: the logo they gave you, by its name. It stands small at the top left, as on an invoice or a letter."},
@@ -1383,7 +1384,7 @@ class MakeFileAgent(BasicAgent):
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo)).encode("utf-8"), capture_output=True, timeout=60)
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo, str(kwargs.get("color") or "").lower() or None)).encode("utf-8"), capture_output=True, timeout=60)
                 drawn = p and p.returncode == 0
                 try:
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are

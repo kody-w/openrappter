@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.36.0
+
+- Sheets for the fridge have color and a friendlier letter: plans, recipes, lists, chore charts. A chart fills its sheet, with boxes big enough to tick. Letters and bills stay black on white.
+
 ## 4.35.0
 
 - Excel files with `IF`, `ROUND`, `PMT`, `SUMIF` and other functions: such formulas stood there as plain words in a new file, and a loan table showed `=PMT(...)` where the payment belongs. Now they count, a phone's preview shows what comes out, and it tells you the values that stand in the file.

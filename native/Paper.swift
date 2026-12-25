@@ -7,18 +7,26 @@ import Foundation
 private typealias Run = (text: String, bold: Bool, leaning: Bool)
 private func runs(_ v: Any?) -> [Run] { (v as? [[Any]] ?? []).compactMap { r in r.count == 3 ? (r[0] as? String ?? "", r[1] as? Bool ?? false, r[2] as? Bool ?? false) : nil } }
 
-private func words(_ all: [Run], size: CGFloat, bold: Bool = false, indent: CGFloat = 0, mark: String = "", hang: CGFloat = 18, right: Bool = false, mid: Bool = false, font: String = "Helvetica") -> NSAttributedString {
-    let base = CTFontCreateWithName(font as CFString, size, nil), out = NSMutableAttributedString()
+/// The colors of a sheet for the fridge: its headings and marks, and what stands behind the heads of a table. nil: a letter, black on white.
+private var paint: (ink: CGColor, pale: CGColor)?
+private let paints: [String: (UInt32, UInt32)] = ["green": (0x2E7D5B, 0xE4F3EA), "blue": (0x2B6CB0, 0xE3EEF9), "orange": (0xC2571A, 0xFCEBDD), "rose": (0xB83A66, 0xFBE6ED), "violet": (0x6B4FB3, 0xECE7F8)]
+/// How much bigger than the words the letters of a chart for the wall may be.
+private var grown: CGFloat = 1.55
+private func color(_ x: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }
+
+private func words(_ all: [Run], size: CGFloat, bold: Bool = false, head: Bool = false, indent: CGFloat = 0, mark: String = "", hang: CGFloat = 18, right: Bool = false, mid: Bool = false, font: String = "Helvetica") -> NSAttributedString {
+    let base = CTFontCreateWithName((paint != nil && font == "Helvetica" ? "Avenir Next" : font) as CFString, size, nil), out = NSMutableAttributedString()
     var first = indent - (mark.isEmpty ? 0 : hang), rest = indent, gap: CGFloat = 2.5, side = mid ? CTTextAlignment.center : right ? .right : .natural
     var stop = [CTTextTabCreate(.left, Double(indent), nil)] as CFArray
     let style = withUnsafePointer(to: &first) { a in withUnsafePointer(to: &rest) { b in withUnsafePointer(to: &gap) { c in withUnsafePointer(to: &side) { d in withUnsafePointer(to: &stop) { e in
         CTParagraphStyleCreate([CTParagraphStyleSetting(spec: .firstLineHeadIndent, valueSize: MemoryLayout<CGFloat>.size, value: a), CTParagraphStyleSetting(spec: .headIndent, valueSize: MemoryLayout<CGFloat>.size, value: b),
             CTParagraphStyleSetting(spec: .lineSpacingAdjustment, valueSize: MemoryLayout<CGFloat>.size, value: c), CTParagraphStyleSetting(spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: d),
             CTParagraphStyleSetting(spec: .tabStops, valueSize: MemoryLayout<CFArray>.size, value: e)], 5) } } } } }
-    for r in (mark.isEmpty ? [] : [(mark + "\t", bold, false)]) + all {
+    for (k, r) in ((mark.isEmpty ? [] : [(mark + "\t", bold || paint != nil, false)]) + all).enumerated() {
         var t: CTFontSymbolicTraits = []; if r.bold || bold { t.insert(.traitBold) }; if r.leaning { t.insert(.traitItalic) }
         let font = t.isEmpty ? base : CTFontCreateCopyWithSymbolicTraits(base, size, nil, t, [.traitBold, .traitItalic]) ?? base
         out.append(NSAttributedString(string: r.text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTParagraphStyleAttributeName as String): style]))
+        if let p = paint, head || !mark.isEmpty && k == 0 { out.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String), value: p.ink, range: NSRange(location: out.length - (r.text as NSString).length, length: (r.text as NSString).length)) }
     }
     return out
 }
@@ -34,7 +42,7 @@ private func code(_ says: String) -> CGImage? {
 private final class Paper {
     let c: CGContext, page: CGSize, edge: CGFloat, z: CGFloat, sign: Bool, photo: CGImage?, logo: Bool; var y: CGFloat = 0, n = 0, broke = false, numbered = true
     /// Columns beside each other (a long list on one page), and a chart to write in that takes the rest of its sheet.
-    let columns: Int; var column = 0, fills = false
+    let columns: Int; var column = 0, fills = false, broad = false
     var wide: CGFloat { (page.width - 2 * edge - CGFloat(columns - 1) * 28) / CGFloat(columns) }
     var left: CGFloat { edge + CGFloat(column) * (wide + 28) }
     /// `z`: how much bigger than usual the letters are. `to` nil: only to see how many pages it takes.
@@ -85,11 +93,15 @@ private final class Paper {
         let pad: CGFloat = 5 * min(z, 1.4)
         var size: CGFloat = (many > 7 ? 8 : many > 5 ? 9 : 10.5) * z
         // Big letters never break a word in two: a table gets smaller ones when its longest words want more than there is.
-        if z > 1 {
+        if z > 1 || broad {
             func longest(_ k: Int) -> CGFloat { rows.indices.map { r in k < rows[r].count ? rows[r][k].all.flatMap { x in x.text.split(separator: " ").map { CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(words([(String($0), true, false)], size: size)), nil, nil, nil)) } }.max() ?? 0 : 0 }.max() ?? 0 }
             while size > 8, (0..<many).map({ longest($0) + 2 * pad + 4 }).reduce(0, +) > wide { size -= 1 }
+            // A chart for the wall is read from afar: as big as its longest words allow.
+            while broad, size < 11 * grown * z, (0..<many).map({ longest($0) + 2 * pad + 8 }).reduce(0, +) < wide * 0.94 { size += 0.5 }
         }
-        func text(_ r: Int, _ k: Int) -> NSAttributedString { let l = rows[r]; return k < l.count ? words(l[k].all, size: size, bold: r == 0, right: l[k].right) : NSAttributedString() }
+        func text(_ r: Int, _ k: Int) -> NSAttributedString { let l = rows[r]; guard k < l.count else { return NSAttributedString() }
+            let box = broad && r > 0 && l[k].all.map(\.text).joined().trimmingCharacters(in: .whitespaces) == "\u{2610}"
+            return words(l[k].all, size: size * (box ? 1.5 : 1), bold: r == 0, head: box, right: l[k].right, mid: box || broad && k > 0 && !l[k].right) }
         // Each column as wide as its words want, shared out when they want more than there is.
         var want = (0..<many).map { k in min(260 * z, (rows.indices.map { r in CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text(r, k)), nil, nil, nil)) }.max() ?? 0) + 2 * pad + 2) }
         let all = want.reduce(0, +)
@@ -102,18 +114,18 @@ private final class Paper {
             for r in rows { for x in r where !x.all.isEmpty { write(words(x.all, size: 11 * z), before: 0, after: 3) }; y -= 6 }
             return
         }
-        if fills {   // as wide as the sheet, and its lines as high as there is room, up to an inch
-            let now = want.reduce(0, +), room = (y - 6 - edge - 12 - deep[0]) / CGFloat(max(rows.count - 1, 1))
-            if now < wide { let more = (wide - now) / CGFloat(many); want = want.map { $0 + more } }
+        if broad { let now = want.reduce(0, +); if now < wide { let more = (wide - now) / CGFloat(many); want = want.map { $0 + more } } }   // as wide as the sheet
+        if fills {   // and its lines as high as there is room, up to an inch
+            let room = (y - 6 - edge - 12 - deep[0]) / CGFloat(max(rows.count - 1, 1))
             for r in 1..<max(rows.count, 1) { deep[r] = max(deep[r], min(room, 72)) }
         }
         func row(_ r: Int) {
             var x = left
             for k in 0..<many {
                 let box = CGRect(x: x, y: y - deep[r], width: want[k], height: deep[r]), s = text(r, k)
-                if r == 0 { c.setFillColor(gray: 0.95, alpha: 1); c.fill(box); c.setFillColor(gray: 0, alpha: 1) }
+                if r == 0 { c.setFillColor(paint?.pale ?? CGColor(gray: 0.95, alpha: 1)); c.fill(box); c.setFillColor(gray: 0, alpha: 1) }
                 c.setStrokeColor(gray: 0.75, alpha: 1); c.setLineWidth(0.5); c.stroke(box)
-                if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: box.insetBy(dx: pad, dy: fills ? max(pad - 0.5, (box.height - high(s, box.width - 2 * pad)) / 2 - 0.5) : pad - 0.5), transform: nil), nil), c) }
+                if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: box.insetBy(dx: pad, dy: broad ? max(pad - 0.5, (box.height - high(s, box.width - 2 * pad)) / 2 - 0.5) : pad - 0.5), transform: nil), nil), c) }
                 x += want[k]
             }
             y -= deep[r]
@@ -147,6 +159,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         return r["error"] == nil ? 0 : 1
     }
     guard var blocks = v["blocks"] as? [[String: Any]] else { return 1 }
+    if let p = paints[v["color"] as? String ?? ""] { paint = (color(p.0), color(p.1)) }
     var photo: CGImage?
     if let at = v["photo"] as? String { photo = picture(URL(fileURLWithPath: at)); if photo == nil { return 2 } }
     if let says = v["scan"] as? String { photo = code(says); if photo == nil { return 2 } }
@@ -165,15 +178,20 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
     }
     var z = CGFloat(min(max((v["letters"] as? NSNumber)?.doubleValue ?? 11, 8), 36) / 11); let edge: CGFloat = one || z > 1.3 ? 54 : 72
     // A chart with boxes to tick or empty places to write in takes the whole sheet when it stands at the end of it.
-    let fills = one && blocks.last?["k"] as? String == "table" && (blocks.last?["rows"] as? [[[String: Any]]] ?? []).dropFirst().joined().contains { let t = runs($0["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces); return t.isEmpty || t == "\u{2610}" }
+    let fills = one && open(blocks.last)
     let logo = v["logo"] as? Bool ?? false
     var columns = 1
     if one {   // as big as it can be on one page, but never too small to read
         let most = z
         func fit(_ columns: Int) -> CGFloat {
             var z = most
-            while z * 11 > 8, let t = Paper(nil, title: title, z: z, edge: edge, photo: photo, logo: logo, columns: columns) { draw(blocks, t, fills); if t.n == 1 { return z }; z -= 0.5 / 11 }
+            while z * 11 > 8, let t = Paper(nil, title: title, z: z, edge: edge, photo: photo, logo: logo, columns: columns) { draw(blocks, t, fills, wall: one); if t.n == 1 { return z }; z -= 0.5 / 11 }
             return 0
+        }
+        if blocks.contains(where: open) {   // several charts share the page: their letters grow only as far as all of it still fits
+            var best: (CGFloat, CGFloat) = (0, 1)
+            for g in [1.55, 1.3, 1.15, 1] as [CGFloat] { grown = g; let a = fit(1); if a > best.0 { best = (a, g) }; if a >= most * 0.85 { break } }
+            grown = best.1
         }
         let (a, b) = (fit(1), photo == nil && !blocks.contains { $0["k"] as? String == "table" } ? fit(2) : 0)
         if a == 0 && b == 0 { z = 8.0 / 11 } else if a < most, b > a * 1.15 { z = b; columns = 2 } else { z = a }
@@ -183,7 +201,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         let heads = blocks.indices.filter { $0 > 0 && blocks[$0]["k"] as? String == "head" }.sorted { (blocks[$0]["n"] as? Int ?? 1, -$0) < (blocks[$1]["n"] as? Int ?? 1, -$1) }
         for i in heads {
             var set = blocks; set.insert(["k": "page"], at: i)
-            if let t = Paper(nil, title: title, z: z, edge: edge, logo: logo, columns: 2) { draw(set, t, fills); if t.n == 1 { blocks = set; break } }
+            if let t = Paper(nil, title: title, z: z, edge: edge, logo: logo, columns: 2) { draw(set, t, fills, wall: one); if t.n == 1 { blocks = set; break } }
         }
     }
     // Parts that each begin a page: a little smaller when that keeps every one on its own page.
@@ -198,7 +216,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         while z > 1, let t = Paper(nil, title: title, z: z, edge: 48, sign: true, photo: photo) { draw(blocks, t); if t.n == 1, !t.broke { down = max(0, (t.y - 48) / 2); break }; z *= 0.97 }
     }
     guard let p = Paper(URL(fileURLWithPath: String(cString: to)), title: title, z: z, edge: sign ? 48 : edge, sign: sign, down: down, photo: photo, logo: logo && !sign, columns: columns) else { return 1 }
-    draw(blocks, p, fills)
+    draw(blocks, p, fills, wall: one)
     if let j = try? JSONSerialization.data(withJSONObject: ["pages": p.n, "letters": Double((z * 110).rounded() / 10)]) { FileHandle.standardOutput.write(j) }
     return 0
 }
@@ -286,14 +304,24 @@ private func labels(_ all: [[[String: Any]]], on p: Paper, many: Int, _ photo: C
     return (11 * z, room)
 }
 
-private func draw(_ blocks: [[String: Any]], _ p: Paper, _ fills: Bool = false) {
+/// A table with boxes to tick or empty places to write in.
+private func open(_ b: [String: Any]?) -> Bool {
+    b?["k"] as? String == "table" && (b?["rows"] as? [[[String: Any]]] ?? []).dropFirst().joined().contains { let t = runs($0["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces); return t.isEmpty || t == "\u{2610}" }
+}
+
+private func draw(_ blocks: [[String: Any]], _ p: Paper, _ fills: Bool = false, wall: Bool = false) {
     let z = p.z
     p.picture()
     for (k, b) in blocks.enumerated() { autoreleasepool {
-        p.fills = fills && k == blocks.count - 1
+        p.fills = fills && k == blocks.count - 1; p.broad = p.fills || wall && open(b)
         let all = runs(b["runs"]), n = b["n"] as? Int ?? 0
         switch b["k"] as? String {
-        case "head": p.write(words(all, size: [18, 14.5, 12.5][min(max(n, 1), 3) - 1] * z, bold: true, mid: p.sign), before: 10 * z, after: 5 * z, needs: p.sign ? 0 : 70 * z)
+        case "head":
+            let title = paint != nil && !p.sign && k == 0
+            p.write(words(all, size: (title ? 24 : [18, 14.5, 12.5][min(max(n, 1), 3) - 1]) * z, bold: true, head: true, mid: p.sign), before: 10 * z, after: (title ? 3 : 5) * z, needs: p.sign ? 0 : 70 * z)
+            if title, let ink = paint?.ink {   // a short bar under it
+                p.c.setFillColor(ink); p.c.addPath(CGPath(roundedRect: CGRect(x: p.left, y: p.y - 4 * z, width: 46 * z, height: 3.5 * z), cornerWidth: 1.7 * z, cornerHeight: 1.7 * z, transform: nil)); p.c.fillPath(); p.c.setFillColor(gray: 0, alpha: 1); p.y -= 14 * z
+            }
         case "item": p.write(words(all, size: 11 * z, indent: (22 + 18 * CGFloat(n)) * z, mark: b["mark"] as? String ?? "\u{2022}", hang: 18 * z), before: 0, after: 3 * z)
         case "rule": p.line()
         case "page": if p.y < p.page.height - p.edge { p.turn() }

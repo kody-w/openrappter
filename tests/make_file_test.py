@@ -155,6 +155,14 @@ if sys.platform == "darwin":
     r = make(kind="pdf", name="Test", text="# Test\n1. a\n2. b\n---\n[new page]\n---\n# Answers\n1. c"); assert r["pages"] == 2 and r["each page"]["1"].startswith("Test ... 2") and r["each page"]["2"].startswith("Answers"), r
     r = make(kind="pdf", name="Test", text="# Test\n" + "\n\n".join("%d. Problem" % n for n in range(1, 25)) + "\n[new page]\n# Answers"); assert r["pages"] == 2 and 8.8 <= r["letters"] < 11, r
     assert '<w:br w:type="page"/>' in inside(make(kind="word", name="Test", text="a\n[new page]\nb")["made"])["word/document.xml"]
+    # A sheet for the fridge has color; a letter has none.
+    def colored(**k):
+        r = make(kind="pdf", name="Sheet", text="# Who does what\n- One\n- Two", **k); at = os.path.join(lies, "look.bmp"); assert r["pages"] == 1, r
+        subprocess.run(["/usr/bin/sips", "-s", "format", "bmp", os.path.join(lies, r["made"]), "--out", at], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True); b = open(at, "rb").read(); os.remove(at)
+        begins, deep = struct.unpack("<I", b[10:14])[0], b[28] // 8; return sum(max(b[o:o + 3]) - min(b[o:o + 3]) > 40 for o in range(begins, len(b) - deep, deep))
+    assert colored(color="green") > 300 and colored() == 0 == colored(color="plaid")
+    chart = "| Chore | Mon | Tue | Wed | Thu | Fri | Sat | Sun |\n|---|\n" + "".join("| %s | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 |\n" % j for j in ("Make bed", "Load or empty the dishwasher", "Take out the trash", "Tidy the bedroom", "Vacuum one room"))
+    r = make(kind="pdf", name="Chores", text="# Our chores\n## Ana\n" + chart + "## Ben\n" + chart + "## Me\n" + chart, one_page=True, color="green"); assert r["pages"] == 1 and r["letters"] >= 8, "three charts on one sheet: %s" % r
     # Names each on one line, all of one size; and a list is not torn over two columns when its heading can begin the second.
     r = make(kind="pdf", name="Cards", labels=["Ana Bell", "Tom Reed", "Joe Park", "Mia Hill", "Sam Cole"]); assert r["pages"] == 1 and 24 < r["letters"] < 60, r
     seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdout=subprocess.PIPE).stdout.decode(); assert all(n in seen for n in ("Tom Reed", "Joe Park", "Sam Cole")), seen

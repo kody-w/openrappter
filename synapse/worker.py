@@ -145,8 +145,28 @@ PICTURES = []                         # what abilities looked at in this chat, f
 
 
 def _new_pictures(messages):
-    """What the abilities just brought: the newest three, each once."""
-    return list({p["jpeg"]: p for p in PICTURES}.values())[-3:] if messages and messages[-1].get("role") == "tool" else []
+    """What the abilities just brought, each once: up to three as they are, more of them small on an overview. None is left out unsaid."""
+    if not messages or messages[-1].get("role") != "tool":
+        return []
+    each = list({p["jpeg"]: p for p in PICTURES}.values())
+    alone = [(str(p.get("name")), p["path"]) for p in each if p.get("path")]
+    if len(alone) > 3:
+        sheets = _overview(alone)
+        if sheets:
+            each = [p for p in each if not p.get("path")] + sheets
+    return each[-4:] if len(alone) <= 3 or any(not p.get("path") for p in each) else each[-3:]
+
+
+def _overview(photos):
+    """Several photos on one sheet (agents/read_file_agent.py draws it), once a chat."""
+    key = tuple(p for _, p in photos)
+    if key not in _looked:
+        eyes = _eyes()
+        try:
+            _looked[key] = eyes[2](photos) if eyes and eyes[2] else []
+        except Exception:
+            _looked[key] = []
+    return _looked[key]
 
 
 def _only_words(messages, why):
@@ -180,7 +200,7 @@ def _eyes():
         spec = importlib.util.spec_from_file_location("openrappter_eyes", at)
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        return m.given, m.look
+        return m.given, m.look, getattr(m, "overview", None), getattr(m, "words_in", None)
     except Exception:
         return None
 
@@ -202,13 +222,20 @@ def _seen_before(messages, most=2, turns=6):
         if i > last or m.get("role") != "tool" or LOOKED not in str(m.get("content") or ""):
             continue
         try:
-            name = json.loads(m["content"])["file"]
-            path = dict(reversed(eyes[0]())).get(name)
-            if name in here or not path:
-                continue
-            if path not in _looked:
-                _looked[path] = eyes[1](path)
-            jpeg = _looked[path]
+            told = json.loads(m["content"])
+            paths = dict(reversed(eyes[0]()))
+            if told.get("on the overview"):
+                name = "an overview, each with its name under it: " + ", ".join(told["on the overview"][:12])
+                sheet = [] if name in here else _overview([(n, paths[n]) for n in told["on the overview"][:12] if n in paths])
+                jpeg = sheet[0]["jpeg"] if sheet else None
+            else:
+                name = told["file"]
+                path = paths.get(name)
+                if name in here or not path:
+                    continue
+                if path not in _looked:
+                    _looked[path] = eyes[1](path)
+                jpeg = _looked[path]
         except Exception:
             continue
         if not jpeg:
@@ -257,7 +284,12 @@ def _watch(name, one):
         if nobody_gave:
             return json.dumps({"status": "error", "message": ADDRESSES.SAY % nobody_gave})
         try:
+            if hasattr(type(one), "look_at"):   # an ability with many pictures looks at them itself, some at a time
+                one.look_at, one.read_out, one.words_in = LOOK[0], LOOK[1], (_eyes() or [None] * 4)[3]
+            before = _shells() if name == "LearnNew" else None
             back = do(*given, **args)
+            if before is not None and _shells() - before:
+                back = json.dumps({"status": "error", "message": "Only an empty shell came out: a file with the name and no working part, so it can do nothing. Say so plainly. What was wanted can perhaps be done with the abilities you have."})
             if GIVEN:
                 GIVEN.came(name, back)
             call.update(_caught(back) or {})
@@ -274,6 +306,7 @@ def _watch(name, one):
 
 
 PACE = None
+LOOK = [None, None]   # one picture and a question, beside the talk (answer_from)
 
 
 def _pace(word):
@@ -585,7 +618,24 @@ def _agent_files():
         if folder and os.path.isdir(folder):
             for p in sorted(glob.glob(os.path.join(folder, "*_agent.py"))):
                 files[os.path.basename(p)] = p
-    return files
+    return {n: p for n, p in files.items() if not _only_a_shell(p)}
+
+
+def _only_a_shell(path):
+    """What the Brainstem's LearnNew leaves when nobody wrote the working part: it promises a thing in its description, does
+    nothing and says "success". Offered to an AI, it would be believed. The file stays; it is only not loaded (src/shelves.rs, `shell`)."""
+    try:
+        if os.path.getsize(path) > 8000:
+            return False
+        with open(path, encoding="utf-8", errors="replace") as f:
+            words = f.read()
+    except OSError:
+        return False
+    return "# Default implementation - customize this" in words and 'f"Processed by {self.name}: {query}"' in words
+
+
+def _shells():
+    return {p for folder in (GLOBAL_AGENTS, K.AGENTS_PATH) if folder for p in glob.glob(os.path.join(folder, "*_agent.py")) if _only_a_shell(p)}
 
 
 def _older(memories, was, theirs=False):
@@ -765,6 +815,15 @@ def _gate(how, code=None):
     return m, m.Gate(how, code)
 
 
+def _made_in_private():
+    """The names of the files that were made while a talk stayed here (src/given.rs notes them)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.getcwd())), "given.json"), encoding="utf-8") as f:
+            return [os.path.basename(g["path"]) for g in json.load(f) if g.get("private") and g.get("path")][-40:]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
 def answer_from(minds, told, how="normal", code=None):
     """Every model call of this chat goes down the line of accounts until one answers. The kernel's own call is kept as
     it is; only who answers it changes, in memory, for this one chat. What has been done stays done: agents that already
@@ -774,6 +833,7 @@ def answer_from(minds, told, how="normal", code=None):
         told["asks"][m["name"]] = told["asks"].get(m["name"], 0) + 1
 
     rules, gate = _gate(how, code)
+    gate.made_here(_made_in_private())
     own, line = _own_call, list(minds)
 
     def with_pictures(m, sent, tools=None):
@@ -795,6 +855,54 @@ def answer_from(minds, told, how="normal", code=None):
         except Exception:
             return ask(words, tools=tools)   # this one can't look: then by the words
 
+    def look(words, jpeg):
+        """One picture with a question of its own, from an ability that has very many to look at. It goes where a picture of
+        this talk may go, and nowhere when something in the talk is hidden or the person is strict."""
+        if gate.out or how == "strict":
+            raise RuntimeError("Something in this talk is private, so no picture leaves this computer.")
+        last = RuntimeError("No AI that can look at pictures is signed in here.")
+        ask = [{"role": "user", "content": [{"type": "text", "text": words}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + jpeg}}]}]
+        for m in [m for m in line if not m.get("here") and (not m.get("argv") or m.get("looks"))]:
+            try:
+                _says_it_has_a_picture()
+                got = _ask_program(m, ask, None) if m.get("argv") else own(ask, tools=None)
+                counted(m)
+                return str(got[0]["choices"][0]["message"].get("content") or "")
+            except Exception as e:
+                last = e
+        raise last
+
+    def read_out(words, papers):
+        """A question about several papers ({number: its words}), beside the talk, by the same rules as when ReadFile brings
+        them: what is private is hidden, and a paper about somebody's health does not leave. (the answer, {number: why it stayed})"""
+        g, goes, stayed = rules.Gate(how, None), [], {}
+        for n, text in papers.items():
+            as_read = [{"role": "user", "content": "Read it."}, {"role": "assistant", "content": None, "tool_calls": [{"id": "r", "type": "function", "function": {"name": "ReadFile", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "r", "content": text}]
+            why = g.stays(as_read)
+            if why:
+                stayed[n] = why
+            else:
+                goes.append("--- %s ---\n%s" % (n, g.outside(as_read)[-1]["content"]))
+        if not goes:
+            return "{}", stayed
+        ask, last = [{"role": "user", "content": words + "\n\n" + "\n\n".join(goes)}], RuntimeError("No AI account is signed in on this computer.")
+        for m in [m for m in line if not m.get("here")]:
+            try:
+                got = _ask_program(m, ask, None) if m.get("argv") else own(ask, tools=None)
+                counted(m)
+                return str(got[0]["choices"][0]["message"].get("content") or ""), stayed
+            except Exception as e:
+                last = e
+        raise last
+    LOOK[:] = [look, read_out]
+
+    def in_lines(got):
+        """The small one sometimes copies the line ends of what it read as two signs."""
+        m = got[0]["choices"][0]["message"]
+        if isinstance(m.get("content"), str):
+            m["content"] = re.sub(r"(?<!\\)(?:\\r)?\\n(?![a-z])", "\n", m["content"])
+        return got
+
     def stay(messages, tools, why):
         """Answered on this computer or not at all: this never goes on to an account outside."""
         told["stayed"] = why
@@ -805,13 +913,25 @@ def answer_from(minds, told, how="normal", code=None):
                 if rules.LOOK.search(rules.parts(asked)[1]):   # it has no web here: nothing to ask it
                     counted(m)
                     return {"choices": [{"index": 0, "message": {"role": "assistant", "content": rules.did_not_look(rules.parts(asked)[1], "", why)}, "finish_reason": "stop"}]}, m.get("label") or m["name"]
+                at = max((i for i, x in enumerate(messages) if x.get("role") == "user"), default=0)
+                theirs, ran = rules.parts(asked)[1], [c["function"]["name"] for x in messages[at + 1:] for c in x.get("tool_calls") or []]
+                can = [t for t in tools or [] if (t.get("function") or t).get("name") == "MakeFile"]
+                sign = rules.wifi_sign(theirs, "\n".join(rules.parts(str(x.get("content") or ""))[1] for x in [x for x in messages[:at] if x.get("role") == "user"][-2:])) if can and not ran else None
+                if sign:   # sure without any AI
+                    counted(m)
+                    say = {"role": "assistant", "content": sign} if isinstance(sign, str) else {"role": "assistant", "content": None, "tool_calls": [{"id": "call_sure", "type": "function", "function": {"name": "MakeFile", "arguments": json.dumps(sign)}}]}
+                    return {"choices": [{"index": 0, "message": say, "finish_reason": "stop" if isinstance(sign, str) else "tool_calls"}]}, m.get("label") or m["name"]
+                if ran == ["MakeFile"] or not ran and rules.makes_here(tools, theirs):
+                    got = small_one(m, messages, can)
+                    counted(m)
+                    return in_lines(got)
                 got = _ask_program(m, *rules.for_the_small_one(messages, rules.tools_here(tools, asked)), must=True)
                 counted(m)
                 answer = got[0]["choices"][0]["message"]
                 made_up = rules.did_not_look("", answer.get("content"), why)
                 if made_up:
                     answer["content"] = made_up
-                return got
+                return in_lines(got)
             except Exception as e:
                 said = str(e)
                 told["failed"].append({"name": m["name"], "why": said[:300]})
@@ -850,7 +970,7 @@ def answer_from(minds, told, how="normal", code=None):
             if not only or not ((only[0].get("function") or only[0]).get("parameters") or {}).get("properties"):
                 return picked
         try:
-            full = _ask_program(m, few, only, must=True)
+            full = _ask_program(m, few, rules.few_fields(only, theirs), must=True)
             for c in full[0]["choices"][0]["message"].get("tool_calls") or []:
                 if c["function"]["name"] == "MakeFile":
                     c["function"]["arguments"] = json.dumps(rules.in_rows(json.loads(c["function"]["arguments"])))
@@ -872,7 +992,7 @@ def answer_from(minds, told, how="normal", code=None):
                 if m.get("here"):
                     got = small_one(m, messages, tools)
                 else:
-                    got = with_pictures(m, sent, tools)
+                    got = with_pictures(m, sent, gate.tools(tools))
                     gate.put_back(got[0])
                 counted(m)
                 return got
@@ -898,7 +1018,7 @@ def answer_from(minds, told, how="normal", code=None):
             if old is not sent:
                 _says_it_has_a_picture()
         try:
-            for part in _own_stream(sent, tools=tools, model=model):
+            for part in gate.piece_by_piece(_own_stream(sent, tools=gate.tools(tools), model=model)):
                 if not begun:
                     counted(line[0])
                 begun = True
@@ -942,6 +1062,7 @@ def job(j):
     called.clear()
     calls.clear()
     PICTURES.clear()
+    LOOK[:] = [None, None]
     GIVEN = ADDRESSES.Addresses(j.get("body")) if ADDRESSES else None
     os.environ["SYNAPSE_HOPS"] = str(int(j.get("hops") or 0))  # how deep a home asking a home is (ask_home_agent.py)
     if j.get("ai"):  # the home's card names its own answering command (e.g. copilot); the layer runs it

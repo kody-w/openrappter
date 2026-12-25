@@ -76,10 +76,44 @@ call = {"role": "assistant", "content": None, "tool_calls": [{"id": "1", "functi
 g = G.Gate(); m = [U("read config"), call, {"role": "tool", "tool_call_id": "1", "content": "password: hunter2horse9"}]
 assert g.stays(m) is None and "hunter2" not in json.dumps(g.outside(m))
 m[2]["content"] = "Patient: my biopsy is on Monday"; assert G.Gate().stays(m)
+# A letter says "your"; a contract that names such things as well does not.
+for t in ("your blood test shows that your diabetes is under control", '{"text": "Hill Clinic\\nPatient: Ada Fern\\nGlucose 99"}', "We planned your knee surgery for May 3", "Your prescription is ready"):
+    m[2]["content"] = t; assert G.Gate().stays(m), t
+for t in ("You can end this contract if your medical condition no longer allows training", "Ask your doctor before you start", "Your test results are in the learning app", "This policy pays for your medications up to $500"):
+    m[2]["content"] = t; assert G.Gate().stays(m) is None, t
+# One such letter among many papers stays here, and the question about the others goes out.
+many = [{"file": "bill%d.pdf" % n, "text": "Water, $%d" % n} for n in range(5)] + [{"file": "letter.pdf", "text": "Dear Ada, your biopsy was clear."}]
+m[2]["content"] = json.dumps({"read": many}); g = G.Gate(); sent = json.dumps(g.outside(m))
+assert g.stays(m) is None and "biopsy" not in sent and "Water, $4" in sent and "letter.pdf" in sent, sent
+m[2]["content"] = json.dumps({"read": many[-1:]}); assert G.Gate().stays(m)
+m[2]["content"] = "Patient: my biopsy is on Monday"
 call["tool_calls"][0]["function"]["name"] = "HackerNews"; assert G.Gate().stays(m) is None
 assert G.Gate("here").stays([U("hi")]) and G.Gate("strict").stays([U("mail a@example.com")])
 assert G.tools_here([{"function": {"name": "ManageMemory"}}, {"function": {"name": "Web"}}], "remember my pin is 4411") == [{"function": {"name": "ManageMemory"}}]
 assert G.tools_here([{"function": {"name": "ManageMemory"}}], "what is it") == []
+# A Wi-Fi sign is made here without any AI; its password never leaves, and a question about it makes none.
+w = G.wifi_sign("a sign for the guest room with our wifi. it is called Fern House, the password is blue-door-7")
+assert w["scan"] == "WIFI:T:WPA;S:Fern House;P:blue-door-7;;" and w["text"] == "# Wi-Fi\nFern House\nPassword: blue-door-7" and w["sign"], w
+assert G.wifi_sign("the password is a:b;c!", "a sign with our wifi, the network is Oak")["scan"] == "WIFI:T:WPA;S:Oak;P:a\\:b\\;c!;;"
+assert "What is your Wi-Fi called?" in G.wifi_sign("the password is blue-door-7", "a sign for our wifi")
+assert G.wifi_sign("what is the wifi password on the card?") is None and G.wifi_sign("my password is hunter22 for the bank") is None
+# One password is one value, wherever it stands in what an ability hands back.
+g = G.Gate(); s = g.outside([{"role": "user", "content": "read it"}, {"role": "tool", "content": json.dumps({"text": "Wi-Fi\nPassword: blue-door-7\n[a code, and says: the Wi-Fi Fern, password: blue-door-7]"})}])
+assert list(g.back.values()) == ["blue-door-7"] and "blue" not in str(s), g.back
+# A file made in private has a number out there and no name; it comes back whole, also when the answer comes in pieces.
+g = G.Gate(); g.made_here(["My HIV letter.docx", "Müller \"x\".pdf"])
+t = g.tools([{"function": {"name": "ReadFile", "description": "They have: My HIV letter.docx; bill.pdf", "enum": ["My HIV letter.docx", "Müller \"x\".pdf"]}}]); assert "HIV" not in str(t) and "[FILE_1].docx; bill.pdf" in t[0]["function"]["description"] and t[0]["function"]["enum"][1] == "[FILE_2].pdf", t
+sent = g.outside([{"role": "user", "content": "my hiv letter please, as a Word file"}, {"role": "tool", "tool_call_id": "1", "content": '{"status": "success", "made": "My HIV letter.docx"}'}, {"role": "assistant", "content": "It is written."}, {"role": "user", "content": "what did you make?"}])
+assert "HIV" not in str(sent) and "A file was made there: [FILE_1].docx" in sent[1]["content"], sent
+back = g.put_back({"choices": [{"message": {"content": "**[FILE_1].docx**", "tool_calls": [{"function": {"arguments": '{"file": "[FILE_2].pdf"}'}}]}}]})["choices"][0]["message"]
+assert back["content"] == "**My HIV letter.docx**" and json.loads(back["tool_calls"][0]["function"]["arguments"])["file"] == "Müller \"x\".pdf", back
+got = list(g.piece_by_piece([("delta", c) for c in "I made [FILE_1].docx, [x] and [1]."] + [("done", {"message": {"content": "[FILE_1].docx"}})]))
+assert "".join(w for k, w in got if k == "delta") == "I made My HIV letter.docx, [x] and [1]." and got[-1][1]["message"]["content"] == "My HIV letter.docx", got
+many = [{"function": {"name": "MakeFile", "parameters": {"type": "object", "properties": dict.fromkeys(["kind", "name", "text", "rows", "sheets", "letters", "photo"], {}), "required": ["kind"]}}}]
+f = lambda asked: G.few_fields(many, asked)[0]["function"]["parameters"]
+assert f("a letter as a Word file")["required"] == ["kind", "name", "text"] == list(f("a letter as a Word file")["properties"]) and f("my costs as an Excel table")["required"] == ["kind", "name", "rows"]
+file_ = [{"function": {"name": "MakeFile"}}, {"function": {"name": "Web"}}]
+assert G.makes_here(file_, "write a letter to my doctor about my surgery as a Word file") == file_[:1] and G.makes_here(file_, "my son has a surgery on Monday") == []
 T = [{"function": {"name": n, "description": "d" * 400, "parameters": {"properties": {"a": {"type": "string", "description": "x" * 300}}}}} for n in ("ManageMemory", "LongJob", "ShowPage", "Web")]
 name = lambda q: [t["function"]["name"] for t in G.surely(T, q)[0]]
 for q in ("Remember that Ada is my daughter.", "my pin is 4411, save it", "Please don't forget the milk", "Can you remember that I like tea?", "I like tea. Remember that.", "Ada likes tea remember"):

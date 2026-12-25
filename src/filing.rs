@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 
 const MOST: usize = 100;
+/// A whole folder sorted by one rule: as many as a long trip has photos.
+const WHOLE: usize = 1000;
 const KEPT: usize = 200;
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -26,6 +28,8 @@ struct Filing {
     #[serde(default)] made: Vec<String>,
     /// It stood under an answer already.
     #[serde(default)] shown: bool,
+    /// The rule a whole folder was sorted by.
+    #[serde(default)] by: String,
     at: f64,
 }
 
@@ -88,6 +92,9 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
         if at == from { continue; }
         moves.push(Move { from: from.to_string_lossy().into(), to: free(&at, &moves).to_string_lossy().into(), size: std::fs::metadata(&from).map(|m| m.len()).unwrap_or(0), done: false });
     }
+    asked(home, to, job, moves, "")
+}
+fn asked(home: &Path, to: &str, job: &str, moves: Vec<Move>, by: &str) -> Result<Filing, String> {
     if moves.is_empty() { return Err("They all lie there already, under these names.".into()); }
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let before = all(home);
@@ -96,9 +103,192 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
     for o in before.iter().skip(KEPT) { let _ = std::fs::remove_file(dir(home).join(format!("{}.json", o.id))); }
     let mut n = (crate::jobs::now() * 1000.0) as u64;
     while dir(home).join(format!("filing-{n}.json")).exists() { n += 1; }
-    let f = Filing { id: format!("filing-{n}"), to: to.into(), job: job.into(), state: "asked".into(), moves, made: vec![], shown: false, at: crate::jobs::now() };
+    let f = Filing { id: format!("filing-{n}"), to: to.into(), job: job.into(), state: "asked".into(), moves, made: vec![], shown: false, by: by.into(), at: crate::jobs::now() };
     save(home, &f).map_err(|e| e.to_string())?;
     Ok(f)
+}
+
+/// When a photo was taken, as its camera wrote it into it: `2026-07-12`.
+fn taken(p: &Path) -> Option<String> {
+    use std::io::Read;
+    let e = p.extension()?.to_string_lossy().to_lowercase();
+    let most = match e.as_str() { "jpg" | "jpeg" | "tif" | "tiff" | "png" => 256 << 10, "heic" | "heif" | "dng" => 4 << 20, _ => return None };
+    let mut b = vec![]; std::fs::File::open(p).ok()?.take(most).read_to_end(&mut b).ok()?;
+    let has = |a: usize, w: &[u8]| b.get(a..a + w.len()) == Some(w);
+    // The word stands in a HEIC's own list of parts too; the one that counts is followed by the camera's data.
+    let at = (0..b.len()).find(|&a| [&b"Exif\0\0II*\0"[..], b"Exif\0\0MM\0*"].iter().any(|w| has(a, w))).map(|a| a + 6)
+        .or_else(|| (0..b.len()).find(|&a| [&b"eXIfII*\0"[..], b"eXIfMM\0*"].iter().any(|w| has(a, w))).map(|a| a + 4))
+        .or_else(|| (has(0, b"II*\0") || has(0, b"MM\0*")).then_some(0))?;
+    let d = &b[at..]; let little = d.starts_with(b"II");
+    let num = |a: usize, k: usize| -> Option<usize> { let w = d.get(a..a.checked_add(k)?)?; let f = |n: usize, x: &u8| n << 8 | *x as usize; Some(if little { w.iter().rev().fold(0, f) } else { w.iter().fold(0, f) }) };
+    let find = |list: usize, tag: usize| (0..num(list, 2)?.min(200)).map(|i| list + 2 + 12 * i).find(|a| num(*a, 2) == Some(tag)).and_then(|a| num(a + 8, 4));
+    let first = num(4, 4)?;
+    let when = find(first, 0x8769).and_then(|inner| find(inner, 0x9003)).or_else(|| find(first, 0x0132))?;
+    day_in(&String::from_utf8_lossy(d.get(when..when + 10)?))
+}
+/// A day written in a name or by a camera: `IMG_20260712_101500`, `Screenshot 2026-07-12`, `2026:07:12`.
+fn day_in(words: &str) -> Option<String> {
+    let b = words.as_bytes();
+    (0..b.len()).find_map(|a| {
+        if a > 0 && b[a - 1].is_ascii_digit() { return None; }
+        let n = |from: usize, k: usize| b.get(from..from + k).filter(|w| w.iter().all(u8::is_ascii_digit)).and_then(|w| std::str::from_utf8(w).ok()?.parse::<u32>().ok());
+        let gap = usize::from(matches!(b.get(a + 4), Some(b'-' | b'_' | b':' | b'.')));
+        let (y, m, d) = (n(a, 4)?, n(a + 4 + gap, 2)?, n(a + 6 + 2 * gap, 2)?);
+        if gap == 1 && b.get(a + 7) != b.get(a + 4) || b.get(a + 8 + 2 * gap).is_some_and(u8::is_ascii_digit) { return None; }
+        ((1990..2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)).then(|| format!("{y}-{m:02}-{d:02}"))
+    })
+}
+/// The day of a file, and what tells it: its camera (0), its name (1), or its date on the disk (2).
+fn day_of(p: &Path, zone: i64) -> Option<(usize, String)> {
+    if let Some(d) = taken(p) { return Some((0, d)); }
+    if let Some(d) = p.file_name().and_then(|n| day_in(&n.to_string_lossy())) { return Some((1, d)); }
+    // Copying a file makes it look new, but never older than it is: the earlier of the two dates.
+    let m = std::fs::metadata(p).ok()?;
+    let s = [m.created().ok(), m.modified().ok()].into_iter().flatten().filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).filter(|s| *s > 0.0).fold(f64::MAX, f64::min);
+    (s < f64::MAX).then(|| (2, crate::record::at(s, zone)[..10].to_string()))
+}
+fn sort_of(p: &Path) -> &'static str {
+    match p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().as_str() {
+        "jpg" | "jpeg" | "png" | "heic" | "heif" | "gif" | "tif" | "tiff" | "webp" | "bmp" | "dng" | "raw" => "Pictures",
+        "mov" | "mp4" | "m4v" | "avi" | "mkv" | "3gp" => "Films",
+        "m4a" | "mp3" | "wav" | "aif" | "aiff" | "flac" | "aac" | "ogg" | "opus" => "Sounds",
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "pages" => "Papers",
+        "xls" | "xlsx" | "csv" | "ods" | "numbers" => "Tables",
+        "ppt" | "pptx" | "key" | "odp" => "Slides",
+        "zip" | "dmg" | "pkg" | "exe" | "msi" | "gz" | "tar" | "7z" => "Programs and archives",
+        _ => "Other",
+    }
+}
+/// Every file that lies right in a folder the person handed over or just named, into one folder in it for each day, month,
+/// year or kind. No AI has to look at them for that, so nothing is guessed or left out. With what the days were read from.
+fn propose_all(home: &Path, to: &str, job: &str, folder: &str, by: &str) -> Result<(Filing, Value), String> {
+    let base = given_folder(home, to, folder)?;
+    if by == "doubles" { return doubles(home, to, job, &base); }
+    if !["day", "month", "year", "kind"].contains(&by) { return Err("Sort by day, month, year, kind or doubles.".into()); }
+    let mut there: Vec<PathBuf> = std::fs::read_dir(&base).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); !n.starts_with('.') && ![".part", ".download", ".crdownload"].iter().any(|e| n.ends_with(e)) && n != "desktop.ini" && n != "thumbs.db" })).collect();
+    // Doubles that still wait for a yes keep their own list: this one is about the rest.
+    let wait: std::collections::BTreeSet<String> = all(home).into_iter().filter(|f| f.state == "asked" && f.to == to && f.by == "doubles").flat_map(|f| f.moves).map(|m| m.from).collect();
+    let before = there.len(); there.retain(|p| !wait.contains(&*p.to_string_lossy())); let waiting = before - there.len();
+    there.sort();
+    let left = there.len().saturating_sub(WHOLE); there.truncate(WHOLE);
+    let (mut moves, mut into, mut from) = (vec![], std::collections::BTreeMap::<String, usize>::new(), [0usize; 3]);
+    let zone = crate::record::offset();
+    for p in &there {
+        let of = if by == "kind" { sort_of(p).to_string() } else {
+            let Some((k, day)) = day_of(p, zone) else { continue };
+            from[k] += 1;
+            day[..match by { "year" => 4, "month" => 7, _ => 10 }].to_string()
+        };
+        let d = base.join(&of);
+        if !no_link(&base, &d) { return Err(format!("{of} in that folder leads somewhere else.")); }
+        *into.entry(of).or_default() += 1;
+        moves.push(Move { from: p.to_string_lossy().into(), to: free(&d.join(p.file_name().unwrap_or_default()), &[]).to_string_lossy().into(), size: std::fs::metadata(p).map(|m| m.len()).unwrap_or(0), done: false });
+    }
+    if moves.is_empty() { return Err("No files lie right in that folder. What lies in folders inside it stays there.".into()); }
+    let mut told = json!({"files": moves.len(), "into": into});
+    if by != "kind" { told["days were read"] = json!({"from the camera's own note": from[0], "from the name": from[1], "from the file's date, which can be the day it was copied": from[2]}); }
+    if waiting > 0 { told["not in it"] = json!(format!("{waiting} doubles: they wait for a yes on their own list, which still stands.")); }
+    if left > 0 { told["not in it yet"] = json!(format!("{left} more. When these have moved, sort it again for the rest.")); }
+    Ok((asked(home, to, job, moves, by)?, told))
+}
+
+/// What stands in it, as one number: the same only for files that are the same byte for byte.
+fn print_of(p: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let (mut f, mut h, mut b) = (std::fs::File::open(p).ok()?, ring::digest::Context::new(&ring::digest::SHA256), vec![0u8; 1 << 20]);
+    loop { match f.read(&mut b).ok()? { 0 => return Some(h.finish().as_ref().to_vec()), n => h.update(&b[..n]) } }
+}
+/// Files that are there twice, in a folder and those right in it: one of each stays where it is, the others go into `Doubles`.
+/// Nothing is deleted; whoever wants the room empties that folder.
+fn doubles(home: &Path, to: &str, job: &str, base: &Path) -> Result<(Filing, Value), String> {
+    let away = base.join("Doubles");
+    if !no_link(base, &away) { return Err("Doubles in that folder leads somewhere else.".into()); }
+    let mut by_size = std::collections::BTreeMap::<u64, Vec<PathBuf>>::new();
+    for p in within_two(base).into_iter().filter(|p| !p.starts_with(&away)) { let n = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0); if n > 0 { by_size.entry(n).or_default().push(p); } }
+    let (mut moves, mut same, mut room): (Vec<Move>, Vec<Value>, u64) = (vec![], vec![], 0);
+    for (size, few) in by_size.into_iter().rev().filter(|(_, v)| v.len() > 1) {
+        let mut alike = std::collections::BTreeMap::<Vec<u8>, Vec<PathBuf>>::new();
+        for p in few { if let Some(k) = print_of(&p) { alike.entry(k).or_default().push(p); } }
+        for mut v in alike.into_values().filter(|v| v.len() > 1) {
+            // The one with the plainest name stays (`bill.pdf`, not `bill (1).pdf`), and of two of those the one somebody put in a folder.
+            v.sort_by_key(|p| (p.file_name().map_or(0, |n| n.to_string_lossy().chars().count()), std::cmp::Reverse(p.components().count()), p.clone()));
+            let name = |p: &PathBuf| p.strip_prefix(base).unwrap_or(p).to_string_lossy().into_owned();
+            if same.len() < 40 { same.push(json!({"stays": name(&v[0]), "goes": v[1..].iter().take(10).map(name).collect::<Vec<_>>()})); }
+            for p in &v[1..] {
+                if moves.len() == WHOLE { break; }
+                room += size;
+                moves.push(Move { from: p.to_string_lossy().into(), to: free(&away.join(p.file_name().unwrap_or_default()), &moves).to_string_lossy().into(), size, done: false });
+            }
+        }
+    }
+    if moves.is_empty() { return Err("No file in it is there twice: I compared every one byte for byte. Photos that only look alike are not found this way.".into()); }
+    let told = json!({"files": moves.len(), "into": "Doubles", "room they take": format!("{:.1} MB", room as f64 / 1e6), "same byte for byte": same, "say": "One of each stays. Nothing is deleted: they go into the folder Doubles, which the person can empty."});
+    Ok((asked(home, to, job, moves, "doubles")?, told))
+}
+/// What can be looked at or read for its name.
+const SPEAKS: [&str; 4] = ["Pictures", "Papers", "Tables", "Slides"];
+/// A name for each photo and paper, as an AI that looked at them says what it is (agents/file_away_agent.py, `names`): each
+/// stays in its folder, a photo with its day before or after those words. `names`: [[path, words, it is a paper], …].
+fn named(home: &Path, to: &str, job: &str, folder: &str, names: &[Value], day: &str) -> Result<(Filing, Value), String> {
+    let base = given_folder(home, to, folder)?;
+    let (there, zone): (std::collections::BTreeSet<PathBuf>, i64) = (within_two(&base).into_iter().filter(|p| SPEAKS.contains(&sort_of(p))).collect(), crate::record::offset());
+    let mut moves: Vec<Move> = vec![]; let mut some = vec![];
+    for n in names.iter().take(WHOLE) {
+        let (Some(from), Some(words)) = (n[0].as_str().map(PathBuf::from), n[1].as_str().and_then(|w| plain(w.trim_start_matches(['.', '/', '\\', '-', ' '])))) else { continue };
+        if !there.contains(&from) || moves.iter().any(|m| Path::new(&m.from) == from) { continue; }
+        let when = if day == "none" || n[2] == true { None } else { day_of(&from, zone).map(|(_, d)| d) };
+        let words = match when { Some(d) if day == "after" => format!("{words} {d}"), Some(d) => format!("{d} {words}"), None => words };
+        let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let at = from.with_file_name(format!("{words}{ext}"));
+        if at == from { continue; }
+        let at = free(&at, &moves);
+        if some.len() < 60 { some.push(json!([from.file_name().unwrap_or_default().to_string_lossy(), at.file_name().unwrap_or_default().to_string_lossy()])); }
+        moves.push(Move { from: from.to_string_lossy().into(), to: at.to_string_lossy().into(), size: std::fs::metadata(&from).map(|m| m.len()).unwrap_or(0), done: false });
+    }
+    let told = json!({"files": moves.len(), "some of them": some});
+    Ok((asked(home, to, job, moves, "names")?, told))
+}
+fn given_folder(home: &Path, to: &str, folder: &str) -> Result<PathBuf, String> {
+    crate::given::folder(home, to, folder).filter(|d| crate::given::may_search(home, Some(to), d)).ok_or("That folder was not handed to me. Ask the person to drop it on the window.".into())
+}
+/// The files in a folder and in those right in it: nothing hidden, no links.
+fn within_two(base: &Path) -> Vec<PathBuf> {
+    let real = |d: &Path| { let mut v: Vec<(PathBuf, bool)> = std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).filter_map(|e| Some((e.path(), e.file_type().ok()?))).filter(|(_, t)| t.is_file() || t.is_dir()).map(|(p, t)| (p, t.is_dir())).collect(); v.sort(); v };
+    // A folder with an ending, like `Notes.app` or `Talk.key`, is one thing and no folder of the person's.
+    let (mut all, whole) = (vec![], |p: &Path| p.extension().is_some_and(|e| ["app", "key", "pages", "numbers", "photoslibrary", "bundle", "framework", "rtfd", "logicx", "band"].iter().any(|x| e.eq_ignore_ascii_case(x))));
+    for (p, is_dir) in real(base) { if !is_dir { all.push(p); } else if !whole(&p) { all.extend(real(&p).into_iter().filter(|(_, d)| !d).map(|(p, _)| p)); } }
+    all.truncate(4 * WHOLE); all
+}
+/// As many photos as an AI sees at once, small on three sheets (agents/read_file_agent.py, `overview`).
+const AT_ONCE: usize = 36;
+/// The photos in a folder the person gave, and in the folders right in it, of one day (`2026-07-12`), month or year (or `*`),
+/// in the order they were taken: that part of them, handed to the raptr to look at, and how many there are of all.
+fn photos(home: &Path, to: &str, folder: &str, day: &str, part: usize) -> Result<(Vec<PathBuf>, usize), String> {
+    let mut all = within_two(&given_folder(home, to, folder)?);
+    all.retain(|p| sort_of(p) == "Pictures");
+    let (day, zone) = (day.trim().trim_matches('*').to_string(), crate::record::offset());
+    if !day.is_empty() { all.retain(|p| day_of(p, zone).is_some_and(|(_, d)| d.starts_with(&day))); }
+    let n = all.len();
+    let few: Vec<PathBuf> = all.into_iter().skip(part.saturating_sub(1).saturating_mul(AT_ONCE)).take(AT_ONCE).collect();
+    let _ = crate::given::hand(home, to, &few.iter().rev().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
+    Ok((few, n))
+}
+/// `openrappter --photos-in <folder> <day or *> <part>`: for the ReadFile ability.
+fn photos_cli(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--photos-in")?;
+    let word = |n: usize| args.get(i + n).map_or("", String::as_str);
+    if word(3) == "all" {   // only which there are, papers too: to look at some at a time, for a name each
+        let r = given_folder(home, &crate::play::who_here(home).0, word(1)).map(|d| within_two(&d).into_iter().filter(|p| SPEAKS.contains(&sort_of(p))).collect::<Vec<_>>());
+        println!("{}", match &r { Ok(v) => json!({"files": v.iter().take(WHOLE).map(|p| json!([p.to_string_lossy(), sort_of(p)])).collect::<Vec<_>>(), "more": v.len().saturating_sub(WHOLE)}), Err(e) => json!({"error": e}) });
+        return Some(i32::from(r.is_err()));
+    }
+    let (v, code) = match photos(home, &crate::play::who_here(home).0, word(1), word(2), word(3).parse().unwrap_or(1)) {
+        Ok((few, n)) => (json!({"photos": n, "parts": n.div_ceil(AT_ONCE), "files": few.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()}), 0),
+        Err(e) => (json!({"error": e}), 1),
+    };
+    println!("{v}");
+    Some(code)
 }
 
 /// Move one file without ever putting it over another.
@@ -220,7 +410,7 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
         Some((n, s)) => json!({"ok": true, "n": n, "sentence": format!("{did} {}. {} stayed: changed, gone, or something else has that name.", files(n), files(s))}),
     };
     match m["t"].as_str() {
-        Some("file-yes") => say(yes(home, id), "Moved"),
+        Some("file-yes") => { let named = get(home, id).is_some_and(|f| f.moves.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent())); say(yes(home, id), if named { "Renamed" } else { "Moved" }) }
         Some("file-back") => say(back(home, id), "Put back"),
         Some("file-no") => {
             let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -233,11 +423,17 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
 
 /// `openrappter --file-away <moves as JSON>`: for the FileAway ability, which only proposes.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    if let Some(code) = photos_cli(home, args) { return Some(code); }
     let i = args.iter().position(|a| a == "--file-away")?;
-    let moves: Vec<Value> = args.get(i + 1).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    // Many names are too long for a command line: `-` reads them from the input.
+    let piped = if args.get(i + 1).is_some_and(|a| a == "-") { std::io::read_to_string(std::io::stdin()).ok() } else { None };
+    let said: Value = piped.as_ref().or(args.get(i + 1)).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     let (to, job) = crate::play::who_here(home);
-    let (v, code) = match propose(home, &to, &job, &moves) {
-        Ok(f) => (json!({"asked": f.moves.len(), "moves": shown(home, &f)["moves"], "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't. Say in one line what you propose, not that it is done.{}", if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
+    let what = if let Some(names) = said["names"].as_array() { named(home, &to, &job, said["folder"].as_str().unwrap_or(""), names, said["day"].as_str().unwrap_or("")) }
+        else if said.is_object() { propose_all(home, &to, &job, said["folder"].as_str().unwrap_or(""), said["by"].as_str().unwrap_or("")) }
+        else { propose(home, &to, &job, said.as_array().map_or(&[], |v| v)).map(|f| { let v = shown(home, &f)["moves"].clone(); (f, v) }) };
+    let (v, code) = match what {
+        Ok((f, told)) => (json!({"asked": f.moves.len(), "moves": told, "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't. Say in one line what you propose, not that it is done.{}", if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
         Err(e) => (json!({"error": e}), 1),
     };
     println!("{v}");
@@ -259,6 +455,20 @@ mod tests {
         assert!(to_open(&h, under[0]["path"].as_str().unwrap()).unwrap().ends_with("Letter.docx"));
         assert!(crate::given::file(&h, "a", "Letter.docx").is_some() && crate::given::file(&h, "b", "Letter.docx").is_none());
         assert!(!crate::given::was_given(&h, &h.join("key").canonicalize().unwrap()));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    #[test]
+    fn every_photo_of_a_folder_gets_a_name() {
+        let h = home("names"); let d = h.join("Bills"); std::fs::create_dir_all(d.join("Lake")).unwrap();
+        for n in ["IMG_20260712_1.jpg", "IMG_20260712_2.jpg", "Lake/IMG_20260713_3.JPG", "note.txt"] { std::fs::write(d.join(n), "x").unwrap(); }
+        crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let names = [json!([p("IMG_20260712_1.jpg"), "Boat"]), json!([p("IMG_20260712_2.jpg"), "Boat"]), json!([p("Lake/IMG_20260713_3.JPG"), "../Tent: night"]), json!([p("note.txt"), "Pine School - Note", true]), json!(["/etc/hosts", "x"])];
+        let (f, told) = named(&h, "a", "", "Bills", &names, "").unwrap();
+        assert_eq!(told["some of them"], json!([["IMG_20260712_1.jpg", "2026-07-12 Boat.jpg"], ["IMG_20260712_2.jpg", "2026-07-12 Boat (2).jpg"], ["IMG_20260713_3.JPG", "2026-07-13 Tent- night.JPG"], ["note.txt", "Pine School - Note.txt"]]));
+        assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "Renamed 4 files.");
+        assert!(d.join("Lake/2026-07-13 Tent- night.JPG").is_file() && d.join("Pine School - Note.txt").is_file());
+        assert!(named(&h, "b", "", "Bills", &names, "").is_err(), "nobody gave it to another one");
         let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
@@ -289,6 +499,52 @@ mod tests {
         assert_eq!(say("file-back")["sentence"], "Put back 2 files.");
         assert!(d.join("scan1.pdf").exists() && d.join("scan2.pdf").exists() && !d.join("2027").exists() && d.join("keep.txt").exists());
         assert_eq!(handle(&h, &json!({"t": "file-yes", "key": "../../x"}))["ok"], false);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_whole_folder_by_day_and_back() {
+        let h = home("whole"); let d = h.join("Bills"); std::fs::create_dir_all(d.join("Old")).unwrap(); std::fs::write(d.join("Old/x.jpg"), "x").unwrap();
+        // A photo with the day in it, as cameras write it, and one that only looks like one.
+        let mut exif = b"\xff\xd8\xff\xe1\0\0Exif\0\0".to_vec();
+        for n in [&b"II*\0\x08\0\0\0"[..], b"\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0", b"\x01\0\x03\x90\x02\0\x14\0\0\0\x2c\0\0\0\0\0\0\0", b"2026:07:12 10:05:00\0"] { exif.extend_from_slice(n); }
+        std::fs::write(d.join("IMG_1.jpg"), &exif).unwrap(); std::fs::write(d.join("cut.jpg"), &exif[..40]).unwrap();
+        for n in 0..260 { std::fs::write(d.join(format!("IMG_202607{:02}_{n:06}.jpg", 13 + n % 3)), "p").unwrap(); }
+        for n in [".hidden", "film.mov.part"] { std::fs::write(d.join(n), "x").unwrap(); }
+        assert!(propose_all(&h, "a", "", "Bills", "day").is_err(), "nobody gave it");
+        assert!(crate::given::hand(&h, "a", &[d.to_string_lossy().into()])[0].contains("FileAway"), "too many to read, and still to be sorted");
+        assert!(propose_all(&h, "a", "", "Bills", "smell").is_err() && propose_all(&h, "b", "", "Bills", "day").is_err());
+        let (f, told) = propose_all(&h, "a", "", "bills", "day").unwrap();
+        assert_eq!((f.moves.len(), &told["into"]["2026-07-12"], &told["into"]["2026-07-13"], &told["days were read"]["from the name"]), (262, &json!(1), &json!(87), &json!(260)), "{told}");
+        assert!(!d.join("2026-07-12").exists());
+        assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "Moved 262 files.");
+        assert!(d.join("2026-07-12/IMG_1.jpg").exists() && d.join("Old/x.jpg").exists() && d.join(".hidden").exists() && d.join("film.mov.part").exists());
+        assert!(propose_all(&h, "a", "", "Bills", "day").unwrap_err().contains("No files lie right in"));
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["sentence"], "Put back 262 files."); assert!(d.join("IMG_1.jpg").exists() && !d.join("2026-07-12").exists());
+        // To look at: those of one day, as many as go on an overview, and they are handed over by that.
+        let (few, n) = photos(&h, "a", "Bills", "2026-07-13", 3).unwrap(); assert_eq!((few.len(), n), (87 - 72, 87));
+        assert!(crate::given::was_given(&h, &few[0]) && photos(&h, "b", "Bills", "*", 1).is_err());
+        assert_eq!(photos(&h, "a", "Bills", "*", 1).map(|(f, n)| (f.len(), n)), Ok((36, 263)), "also what lies in a folder in it");
+        let (_, told) = propose_all(&h, "a", "", "Bills", "kind").unwrap(); assert_eq!(told["into"], json!({"Pictures": 262}));
+        assert_eq!(propose_all(&h, "a", "", "Bills", "month").unwrap().1["into"]["2026-07"].as_u64().unwrap() >= 261, true);
+        for (w, is) in [("2026-07-12 bill", Some("2026-07-12")), ("Screenshot 2026-13-12", None), ("a 120260712", None), ("202607123", None), ("Müller_20260712", Some("2026-07-12")), ("2026-0712", None)] { assert_eq!(day_in(w).as_deref(), is, "{w}"); }
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn what_is_there_twice_goes_into_a_folder_of_its_own() {
+        let h = home("doubles"); let d = h.join("Bills"); std::fs::create_dir_all(d.join("Old")).unwrap();
+        for (n, w) in [("bill.pdf", "water 1"), ("bill (1).pdf", "water 1"), ("Old/bill.pdf", "water 1"), ("other.pdf", "water 2"), ("empty.txt", ""), ("empty 2.txt", "")] { std::fs::write(d.join(n), w).unwrap(); }
+        crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
+        let (f, told) = propose_all(&h, "a", "", "Bills", "doubles").unwrap();
+        assert_eq!((f.moves.len(), told["same byte for byte"][0]["stays"].as_str()), (2, Some(d.join("Old/bill.pdf").strip_prefix(&d).unwrap().to_str().unwrap())), "{told}");
+        let (k, told) = propose_all(&h, "a", "", "Bills", "kind").unwrap();   // the rest, while the doubles wait
+        assert!(k.moves.len() == 3 && told["not in it"].as_str().unwrap().starts_with("2 doubles"), "{told}");
+        assert_eq!(handle(&h, &json!({"t": "file-no", "key": k.id}))["ok"], true);
+        assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "Moved 2 files.");
+        assert!(d.join("Old/bill.pdf").exists() && !d.join("bill.pdf").exists() && d.join("other.pdf").exists() && d.join("empty 2.txt").exists() && d.join("Doubles/bill (1).pdf").exists() && std::fs::read_dir(d.join("Doubles")).unwrap().count() == 2);
+        assert!(propose_all(&h, "a", "", "Bills", "doubles").unwrap_err().contains("byte for byte"));
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["sentence"], "Put back 2 files."); assert!(d.join("bill.pdf").exists() && !d.join("Doubles").exists());
         let _ = std::fs::remove_dir_all(&h);
     }
 

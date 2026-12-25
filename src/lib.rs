@@ -18,6 +18,7 @@ pub mod ui_page;
 pub mod chat;
 mod helpers;
 pub mod onboard;
+pub mod opening;
 pub mod page_window;
 pub mod quiet;
 pub mod steady;

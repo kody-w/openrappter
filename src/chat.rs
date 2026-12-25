@@ -216,6 +216,8 @@ pub fn hello(home: &Path) -> Value { json!({"name": crate::name::get(home).unwra
 /// The script that hands a reply to the page.
 pub fn reply_script(id: &str, mut r: Value) -> String { r["id"] = json!(id); format!("window.rappter&&rappter.reply({r})") }
 pub fn event_script(ev: &Value) -> String { format!("window.rappter&&rappter.event({ev})") }
+/// The event in such a script, for another page of ours (the opening's).
+pub fn event_in(js: &str) -> Option<Value> { serde_json::from_str(js.strip_prefix("window.rappter&&rappter.event(")?.strip_suffix(')')?).ok() }
 
 #[cfg(test)]
 mod tests {

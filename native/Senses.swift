@@ -18,6 +18,9 @@ private final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { v
 
 public typealias KeyCallback = @convention(c) (UInt32, Bool) -> Void
 private var onKey: KeyCallback?
+private var askKey = false
+/// 1 when Option Space is ours; another program may have it.
+@_cdecl("rappter_ask_key") public func rappterAskKey() -> Int32 { askKey ? 1 : 0 }
 
 /// Option Space (1), Control Option Space (2), Option Shift Space (3). Main thread. How many the system took.
 @_cdecl("rappter_keys") public func rappterKeys(_ callback: @escaping KeyCallback) -> Int32 {
@@ -36,7 +39,7 @@ private var onKey: KeyCallback?
     for (id, more) in [(UInt32(1), 0), (2, controlKey), (3, shiftKey)] {
         var ref: EventHotKeyRef?
         if RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | more), EventHotKeyID(signature: 0x5250_5054, id: id),
-                               GetApplicationEventTarget(), 0, &ref) == noErr { taken += 1 }
+                               GetApplicationEventTarget(), 0, &ref) == noErr { taken += 1; if id == 1 { askKey = true } }
     }
     return taken
 }

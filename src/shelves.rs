@@ -41,6 +41,12 @@ pub fn agent_name(p: &Path) -> String {
         .unwrap_or_else(|| p.file_name().map(|f| f.to_string_lossy().trim_end_matches("_agent.py").to_string()).unwrap_or_default())
 }
 
+/// Only a shell: made once by the Brainstem's LearnNew, with a description and no working part. No chat loads it
+/// (synapse/worker.py, `_only_a_shell`), so none is brought down either. The file stays where it is.
+pub fn shell(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() <= 8000) && std::fs::read_to_string(p).is_ok_and(|t| t.contains("# Default implementation - customize this") && t.contains("f\"Processed by {self.name}: {query}\""))
+}
+
 /// One ability: its file, the shelf it lives on (None = loaded), and its name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ability { pub file: String, pub shelf: Option<String>, pub name: String }
@@ -172,6 +178,7 @@ pub fn bring_for(home: &Path, agents: &Path, ask: &str, room: usize) -> Vec<Stri
     if words.is_empty() { return vec![]; }
     let mut scored: Vec<(usize, Ability)> = list(agents).into_iter().filter_map(|a| {
         let shelf = a.shelf.clone()?;
+        if shell(&path_of(agents, &shelf, &a.file)) { return None; }
         let text = words_of(&path_of(agents, &shelf, &a.file));
         let s = words.iter().filter(|w| text.contains(w.as_str())).count();
         (s > 0).then_some((s, a))
@@ -348,8 +355,10 @@ pub fn before_ask(home: &Path, ask: &str) -> Vec<String> {
 
 /// The plain line Find shows: "I have 43 abilities: 6 ready, 37 on the shelf."
 pub fn line(agents: &Path) -> String {
-    let all = list(agents); let ready = all.iter().filter(|a| a.shelf.is_none()).count();
-    format!("I have {} abilities: {} ready, {} on the shelf.", all.len(), ready, all.len() - ready)
+    let (empty, all): (Vec<_>, Vec<_>) = list(agents).into_iter().partition(|a| shell(&match &a.shelf { Some(s) => path_of(agents, s, &a.file), None => agents.join(&a.file) }));
+    let ready = all.iter().filter(|a| a.shelf.is_none()).count();
+    let more = match empty.len() { 0 => String::new(), 1 => " One more is only an empty shell.".into(), n => format!(" {n} more are only empty shells.") };
+    format!("I have {} abilities: {} ready, {} on the shelf.{more}", all.len(), ready, all.len() - ready)
 }
 
 #[cfg(test)]
@@ -358,6 +367,15 @@ mod tests {
     fn nest(tag: &str) -> (PathBuf, PathBuf) {
         let t = std::env::temp_dir().join(format!("shelves-{tag}-{}-{}", std::process::id(), now()));
         let _ = std::fs::remove_dir_all(&t); let a = t.join("agents"); std::fs::create_dir_all(&a).unwrap(); (t, a)
+    }
+    #[test]
+    fn an_empty_shell_is_never_brought_down() {
+        let (home, a) = nest("shell"); let on = a.join("Mine"); std::fs::create_dir_all(&on).unwrap();
+        let shell_ = "class A:\n    metadata = {\"name\": \"Janitor\", \"description\": \"cleans the downloads folder\"}\n    def perform(self, query=''):\n        # Default implementation - customize this\n        return f\"Processed by {self.name}: {query}\"\n";
+        std::fs::write(on.join("janitor_agent.py"), shell_).unwrap(); agent(&on, "sweeper_agent.py", "Sweeper", "sorts the downloads folder");
+        assert_eq!(bring_for(&home, &a, "clean my downloads folder please", 5), ["sweeper_agent.py"]);
+        assert!(on.join("janitor_agent.py").is_file()); assert_eq!(line(&a), "I have 1 abilities: 1 ready, 0 on the shelf. One more is only an empty shell.");
+        let _ = std::fs::remove_dir_all(&home);
     }
     fn agent(dir: &Path, file: &str, name: &str, desc: &str) {
         std::fs::create_dir_all(dir).unwrap();

@@ -378,6 +378,7 @@ impl Door {
             // Each home's talks are its own: only the person's go in the person's folder.
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
             let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
+            if how["minds"]["stayed"].is_string() { crate::given::made_in_private(&self.home, &home, &crate::mind::files_made(out["agent_logs"].as_str().unwrap_or(""))); }
             crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
             if rank == PERSON { self.grow.asked_again(&format!("{home} {id}"), &asked, &out, &went.calls); }
             // What came too late for this answer is asked right after it, and both answers go back as one.

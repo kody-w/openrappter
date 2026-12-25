@@ -106,12 +106,16 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{days, form, hold_keys, mail, page_in, paper, pdf_unseen, picture_in, words_in, MacSenses, Recording};
+pub use mac::{days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, words_in, MacSenses, Recording};
+#[cfg(target_os = "macos")]
+pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
 #[cfg(not(target_os = "macos"))]
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs, pictures or recordings yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> bool { false }
+#[cfg(not(target_os = "macos"))]
+pub fn overview(_: &str, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn page_in(_: &str, _: u16, _: f64, _: f64) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -129,6 +133,7 @@ mod mac {
     use std::sync::{Mutex, OnceLock};
     extern "C" {
         fn rappter_keys(on: extern "C" fn(u32, bool)) -> i32;
+        fn rappter_ask_key() -> i32;
         fn rappter_may_hear() -> i32;
         fn rappter_listen(id: i64, partial: extern "C" fn(i64, *const c_char)) -> i32;
         fn rappter_heard(id: i64) -> *mut c_char;
@@ -141,6 +146,7 @@ mod mac {
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
         fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32, page: i32) -> i32;
+        fn rappter_overview(json: *const c_char, to: *const c_char) -> i32;
         fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
@@ -216,6 +222,12 @@ mod mac {
         unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr(), i32::from(whole), page as i32) == 0 }
     }
 
+    /// Up to twelve pictures on one sheet, their names under them. `json`: [[path, name], ...].
+    pub fn overview(json: &str, to: &std::path::Path) -> bool {
+        let (Ok(json), Ok(to)) = (CString::new(json), CString::new(to.display().to_string())) else { return false };
+        unsafe { rappter_overview(json.as_ptr(), to.as_ptr()) == 0 }
+    }
+
     static KEYS: OnceLock<Mutex<Sender<(TalkMode, bool)>>> = OnceLock::new();
     extern "C" fn key(id: u32, pressed: bool) {
         let mode = match id { 1 => TalkMode::Ask, 2 => TalkMode::Dictate, 3 => TalkMode::Screen, _ => return };
@@ -227,6 +239,9 @@ mod mac {
         if !crate::no_ui::allowed() || KEYS.set(Mutex::new(to)).is_err() { return 0; }
         unsafe { rappter_keys(key) }
     }
+
+    /// Option Space is this program's (another one may have taken it first).
+    pub fn ask_key_taken() -> bool { unsafe { rappter_ask_key() == 1 } }
 
     static PARTIAL: Mutex<Option<Words>> = Mutex::new(None);
     extern "C" fn partial(id: i64, words: *const c_char) {

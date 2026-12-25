@@ -429,6 +429,9 @@ fn main() {
     quiet_when_cut_short();
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    // Asked by a copy that runs already (mac_opening.rs): macOS tells a program about the screen only when it starts.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--may-see") { println!("{}", if mac::opening::may_see() { "yes" } else { "no" }); return; }
     if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

@@ -130,6 +130,27 @@ os.makedirs(box + "/filled", exist_ok=True); open(box + "/filled/Plan.txt", "w")
 r = json.loads(R.ReadFileAgent().perform(file="*")); assert "Plan.txt" not in [x["file"] for x in r["read"]] and "v1.txt" in [x["file"] for x in r["read"]], r
 assert json.loads(R.ReadFileAgent().perform(file="Plan.txt"))["text"] == "made here"
 json.dump(g, open(mind + "/given.json", "w"))
+# A folder of photos: all of them small on an overview with their names, twelve on a sheet; none when their words say it all.
+real, sheets, seen_, run = R.given, [], R.words_in, subprocess.run
+R.given = lambda: [("P%d.jpg" % n, "/trip/P%d.jpg" % n) for n in range(40)]; R.words_in = lambda p, deep=0: ("", None); R.program = lambda: "app"
+class Drawn: returncode, stdout = 0, b""
+def draws(c, **k):
+    assert c[1] == "--overview" and "P" not in "".join(c[3:]); sheets.append(json.loads(k["input"])); open(c[2], "wb").write(b"jpg"); return Drawn
+R.subprocess.run = draws; a = R.ReadFileAgent(); r = json.loads(a.perform(file="*")); R.subprocess.run = run
+assert [len(s) for s in sheets] == [12, 12, 12] and sheets[0][1] == ["/trip/P1.jpg", "P1.jpg"] and len(a.pictures) == 3 and "P0.jpg" in a.pictures[0]["name"], sheets
+assert len(r["on the overview"]) == 36 and "guess nothing" in r["note"] and "4 more photos are not on it" in r["note"], r["note"]
+R.words_in = lambda p, deep=0: ("Total 67.50 paid by card, thank you, come again", None); a = R.ReadFileAgent(); r = json.loads(a.perform(file="*")); assert not a.pictures and "on the overview" not in r
+# A day out of a folder of any size: the app picks its photos, and tells how many parts there are.
+R.words_in, R.program = (lambda p, deep=0: ("", None)), lambda: "app"
+def picks(c, **k):
+    if c[1] == "--photos-in":
+        assert c[2:] == ["Lake", "2026-08-01", "2"]; Drawn.stdout = json.dumps({"photos": 40, "parts": 2, "files": ["/trip/P1.jpg", "/trip/P2.jpg"]}).encode(); return Drawn
+    return draws(c, **k)
+R.subprocess.run = picks; a = R.ReadFileAgent(); r = json.loads(a.perform(folder="Lake", day="2026-08-01", part=2))
+assert r["photos of that time"] == 40 and r["parts"] == 2 and r["on the overview"] == ["P1.jpg", "P2.jpg"] and len(a.pictures) == 1, r
+def none(c, **k): Drawn.stdout = b'{"photos": 0, "parts": 0, "files": []}'; return Drawn
+R.subprocess.run = none; assert "No photos of that day" in json.loads(R.ReadFileAgent().perform(folder="Lake", day="2030"))["message"]; R.subprocess.run = run
+R.given, R.words_in = real, seen_
 # A recording: listened to by the app, and told as something heard, not seen; larger than a paper may be.
 open(box + "/memo.m4a", "wb").write(b"x"); g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/memo.m4a", "to": "me"}], open(mind + "/given.json", "w"))
 asked, run, size, R.program = [], subprocess.run, os.path.getsize, lambda: "app"

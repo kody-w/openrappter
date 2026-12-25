@@ -54,6 +54,26 @@ private func lines(_ image: CGImage, _ way: CGImagePropertyOrientation) -> Strin
     return rows.map { $0.sorted { $0.0.minX < $1.0.minX }.map(\.1).joined(separator: "  |  ") }.joined(separator: "\n")
 }
 
+/// What the codes on it say that one scans with a phone, each once: where it leads can be known before anybody opens it.
+private func codes(_ image: CGImage, _ way: CGImagePropertyOrientation) -> [String] {
+    let ask = VNDetectBarcodesRequest(); ask.symbologies = [.qr, .aztec, .dataMatrix, .pdf417]
+    guard (try? VNImageRequestHandler(cgImage: image, orientation: way).perform([ask])) != nil else { return [] }
+    var out: [String] = []
+    for one in ask.results ?? [] {
+        guard var says = one.payloadStringValue, !says.isEmpty else { continue }
+        if says.uppercased().hasPrefix("WIFI:") {   // said so that a password is known as one (synapse/gate.py keeps those here)
+            var part: [String: String] = [:], key = "", now = "", plain = false, inKey = true
+            for c in says.dropFirst(5) {
+                if plain { now.append(c); plain = false } else if c == "\\" { plain = true } else if c == ":", inKey { key = now.uppercased(); now = ""; inKey = false } else if c == ";" { if !inKey { part[key] = now }; now = ""; inKey = true } else { now.append(c) }
+            }
+            says = "the Wi-Fi " + (part["S"] ?? "?") + (part["P"].map { ", password: " + $0 } ?? ", no password")
+        }
+        let line = "[a code to scan stands on it, and says: " + says.split(whereSeparator: \.isNewline).joined(separator: "; ").prefix(1200) + "]"
+        if !out.contains(line) { out.append(line) }
+    }
+    return Array(out.prefix(20))
+}
+
 private func drawn(_ page: PDFPage) -> CGImage? {
     let box = page.bounds(for: .mediaBox), side = max(box.width, box.height)
     guard side > 0 else { return nil }
@@ -96,6 +116,7 @@ private func pdf(_ url: URL) -> (Int32, String) {
                 }
             }
             words = asSeen(page, words)
+            if all.pageCount <= 6, let image = drawn(page) { words = ([words] + codes(image, .up)).filter { !$0.isEmpty }.joined(separator: "\n") }
             if !words.isEmpty { out.append(all.pageCount > 1 ? "[page \(n + 1)\(read ? ", read off a picture" : "")]\n\(words)" : read ? "[read off a picture]\n\(words)" : words) }
         }
     }
@@ -110,7 +131,7 @@ private func picture(_ url: URL) -> (Int32, String) {
     guard let from = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(from, 0, nil) else { return (1, "") }
     let facts = CGImageSourceCopyPropertiesAtIndex(from, 0, nil) as? [CFString: Any]
     let way = (facts?[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
-    return (0, lines(image, way))
+    return (0, ([lines(image, way)] + codes(image, way)).filter { !$0.isEmpty }.joined(separator: "\n"))
 }
 
 /// 0 read (the words may be none), 1 not a PDF, a picture or a recording, 2 locked with a password, 3 this Mac can't listen, 5 no sound. Free the words.
@@ -151,4 +172,30 @@ private func picture(_ url: URL) -> (Int32, String) {
         CGImageDestinationAddImage(out, redrawn(small, 1), [kCGImageDestinationLossyCompressionQuality: whole == 0 ? 0.8 : 0.93] as CFDictionary)
         return CGImageDestinationFinalize(out) ? 0 : 1
     }
+}
+
+/// Up to twelve pictures small on one sheet, each with its name under it: so an AI sees a whole trip at once.
+/// `json`: [[path, name], ...]. 0 written, 1 when none of them could be drawn.
+@_cdecl("rappter_overview") public func rappterOverview(_ json: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
+    guard let all = (try? JSONSerialization.jsonObject(with: Data(String(cString: json).utf8))) as? [[String]], !all.isEmpty else { return 1 }
+    let few = all.filter { $0.count == 2 }.prefix(12), over = few.count > 6 ? 4 : few.count > 4 ? 3 : 2, down = (few.count + over - 1) / over
+    let wide = 1568 / over, high = wide * 3 / 4 + 30, (w, h) = (wide * over, high * down)
+    guard h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return 1 }
+    c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    var drawn = 0
+    for (n, one) in few.enumerated() { autoreleasepool {
+        let box = CGRect(x: n % over * wide, y: h - (n / over + 1) * high, width: wide, height: high)
+        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: wide] as [CFString: Any]
+        if let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: one[0]) as CFURL, nil), let i = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary) {
+            let room = CGSize(width: box.width - 12, height: box.height - 38), k = min(room.width / CGFloat(i.width), room.height / CGFloat(i.height)), s = CGSize(width: CGFloat(i.width) * k, height: CGFloat(i.height) * k)
+            c.draw(i, in: CGRect(x: box.midX - s.width / 2, y: box.maxY - 4 - room.height / 2 - s.height / 2, width: s.width, height: s.height)); drawn += 1
+        }
+        let look: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 17), .foregroundColor: NSColor.black]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: one[1], attributes: look))
+        let cut = CTLineCreateTruncatedLine(line, Double(wide - 12), .middle, CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: look))) ?? line
+        c.textPosition = CGPoint(x: box.midX - CGFloat(CTLineGetTypographicBounds(cut, nil, nil, nil)) / 2, y: box.minY + 10); CTLineDraw(cut, c)
+    } }
+    guard drawn > 0, let i = c.makeImage(), let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: String(cString: to)) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
+    CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    return CGImageDestinationFinalize(out) ? 0 : 1
 }

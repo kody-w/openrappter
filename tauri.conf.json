@@ -1,7 +1,7 @@
 {
   "productName": "OpenRappter",
   "identifier": "com.airaptr.openrappter",
-  "build": { "frontendDist": ["ui/chat.html"] },
+  "build": { "frontendDist": ["ui/chat.html", "ui/opening.html"] },
   "app": {
     "windows": [],
     "security": {

@@ -11,6 +11,8 @@ Download the latest release from the [releases page](https://github.com/kody-w/o
 
 ## 2. Sign in
 
+On a new Mac, [the opening](opening.md) walks you through this and the rest. By hand:
+
 Click the creature and choose **Sign me in**. A GitHub page opens with a code on your clipboard; paste it there. You
 need a GitHub account with access to GitHub Copilot; your password never passes through OpenRappter.
 

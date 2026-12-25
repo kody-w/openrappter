@@ -149,6 +149,8 @@ def word(text):
             body.append(para(runs(what), '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="%d"/></w:numPr><w:spacing w:after="40"/>' % (len(starts) + 1)))
         elif kind == "head":
             body.append(para(runs(what), '<w:pStyle w:val="Heading%d"/>' % n))
+        elif kind in ("item", "line") and BOX.match(what):   # a box to tick, and no dot before it
+            body.append(para(runs("\u2610\u00a0\u00a0" + BOX.sub("", what)), '<w:spacing w:after="40"/><w:ind w:left="%d" w:hanging="360"/>' % (360 + 360 * n)))
         elif kind == "item":
             body.append(para(runs(what), '<w:numPr><w:ilvl w:val="%d"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="40"/>' % n))
         elif kind == "rule":
@@ -156,6 +158,26 @@ def word(text):
         else:
             body.append(para(runs(what)))
     return body, starts
+
+
+def sheet_size():
+    """Width and height of the paper here, in twentieths of a point: Letter in the Americas that use it, A4 everywhere else.
+    The computer is asked for its region; when it does not say, Letter."""
+    where = ""
+    try:
+        if os.name == "nt":
+            import ctypes
+            into = ctypes.create_unicode_buffer(16)
+            if ctypes.windll.kernel32.GetLocaleInfoEx(None, 0x100A, into, 16) and into.value in ("1", "9"):   # what the region prints on
+                where = "US" if into.value == "1" else "DE"
+        elif os.path.exists("/usr/bin/defaults") and not os.environ.get("LC_PAPER"):
+            where = subprocess.run(["/usr/bin/defaults", "read", "-g", "AppleLocale"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5).stdout.decode("utf-8", "replace")
+    except (OSError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    where = where or os.environ.get("LC_PAPER") or os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+    told = re.search(r"rg=([A-Za-z]{2})", where) or re.search(r"[_-]([A-Z]{2})(?:[.@].*)?$", where.strip()) or re.fullmatch(r"([A-Z]{2})", where)
+    land = told.group(1).upper() if told else "US"
+    return (12240, 15840) if land in ("US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "PR", "DO", "SV", "NI", "HN") else (11906, 16838)
 
 
 def docx(text, letters=11):
@@ -169,7 +191,7 @@ def docx(text, letters=11):
     kinds = ['<w:abstractNum w:abstractNumId="0">%s%s</w:abstractNum>' % (level(0, "bullet", "\u2022"), level(1, "bullet", "\u2013"))]
     kinds += ['<w:abstractNum w:abstractNumId="%d">%s</w:abstractNum>' % (n + 1, level(0, "decimal", "%1.", starts[n])) for n in range(lists)]
     numbers = HEAD + '<w:numbering xmlns:w="%s">%s%s</w:numbering>' % (W, "".join(kinds), "".join('<w:num w:numId="%d"><w:abstractNumId w:val="%d"/></w:num>' % (n + 1, n) for n in range(lists + 1)))
-    page = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
+    page = '<w:sectPr><w:pgSz w:w="%d" w:h="%d"/>' % sheet_size() + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
     kind = "wordprocessingml.%s"
     return packed(package("word/document.xml", kind % "document.main", [("word/styles.xml", kind % "styles", styles), ("word/numbering.xml", kind % "numbering", numbers)],
                           [("rId1", "styles", "styles.xml"), ("rId2", "numbering", "numbering.xml")])
@@ -380,9 +402,18 @@ def shown(rows):
     return out
 
 
-def paper(text, rows, title, letters=11, one=False, sign=False, photo=None):
+def short(text):
+    """The words of a sign or a label: # makes a big line without a space after it too, and a number is never broken in two."""
+    return re.sub(r"(?<=\d) (?=\d)", "\u00a0", re.sub(r"(?m)^(\s*#{1,3})(?=[^\s#\d])", r"\1 ", text))
+
+
+BOX = re.compile(r"\s*(?:\u2610|\[ ?\])\s+(?=\S)")
+
+
+def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None):
     """What native/Paper.swift draws."""
     out, counted = [], 0
+    text = short(text) if sign else text
     for kind, n, what in blocks(text) if text.strip() else []:
         if kind == "table":
             right = [all(number(r[c].replace("**", "")) is not None for r in what[1:] if c < len(r) and r[c]) and len(what) > 1 for c in range(max(len(r) for r in what))]
@@ -390,11 +421,15 @@ def paper(text, rows, title, letters=11, one=False, sign=False, photo=None):
         elif kind in ("number", "first number"):
             counted = n if kind == "first number" else counted + 1
             out.append({"k": "item", "n": 0, "mark": "%d." % counted, "runs": pieces(what)})
+        elif BOX.match(what) and kind in ("item", "line"):   # a box to tick stands in place of the dot
+            out.append({"k": "item", "n": n if kind == "item" else 0, "mark": "\u2610", "runs": pieces(BOX.sub("", what))})
         else:
             out.append({"k": kind, "n": n, "runs": pieces(what)})
     if rows:
         out.append({"k": "table", "rows": [[{"runs": [(w, False, False)] if w else [], "right": r} for w, r in line] for line in shown(rows)]})
-    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {})}
+    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"scan": scan} if scan else {}),
+            **({"labels": [paper(l, [], "", sign=True)["blocks"] for l in labels], "on a sheet": sheet} if labels else {}),
+            **({"card": {k: paper(w, [], "", sign=True)["blocks"] for k, w in card.items() if w.strip()}} if card else {})}
 
 
 # --- slides ---
@@ -663,9 +698,14 @@ class MakeFileAgent(BasicAgent):
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
-                    "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list for the fridge: with `letters` at most that big, smaller when it must be."},
+                    "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
                     "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
                     "photo": {"type": "string", "description": "For pdf with text: one photo they gave you, by its name, to stand over the words, as on a poster."},
+                    "labels": {"type": "array", "items": {"type": "string"}, "description": "For pdf, in place of text: small ones to cut out, several on a sheet: labels for jars, name cards, place cards, small flyers. The words of each, # for its big line; one alone is repeated until the sheet is full. All get letters of one size. `photo` stands in each."},
+                    "on_a_sheet": {"type": "integer", "description": "With labels: how many on one sheet, 1 to 24. 4 for flyers, 8 to 10 for name cards, 21 or 24 for small labels."},
+                    "scan": {"type": "string", "description": "For pdf with text or labels, in place of a photo: a code for phones to scan (QR), and what it says: a whole address (https://...), or a Wi-Fi as WIFI:T:WPA;S:its name;P:its password;; . Only what the person gave you, never an address you made up."},
+                    "inside": {"type": "string", "description": "For pdf: makes a card to fold, for a birthday, a thank you or an invitation: these words stand inside, on the right. `text` is its front then (a few words, # for the big line, an emoji alone on a line for a picture), with `photo` over them. One sheet, printed on one side, folded twice."},
+                    "inside_left": {"type": "string", "description": "With inside: words for the left side, like a poem. Mostly left out."},
                     "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide)."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
@@ -797,7 +837,37 @@ class MakeFileAgent(BasicAgent):
                 photo = given[0]["path"]
                 if photo.lower().endswith(".pdf"):
                     return sorry("The photo has to be a picture. For a page of a PDF make it a JPG first (kind jpg).")
-            if not text.strip() and not rows:
+            scan = str(kwargs.get("scan") or "").strip() if ending == "pdf" else ""
+            wifi = re.fullmatch(r"(?is)(WIFI:.*?S:.*?;P:)(.*?)(;;?)", scan)
+            if wifi and ";H:" not in wifi.group(2).upper():   # a password with ; in it ends there for a phone, unless it is marked
+                scan = wifi.group(1) + re.sub(r'(?<!\\)([;,":])', r"\\\1", wifi.group(2)) + ";;"
+            if scan and photo:
+                return sorry("A photo or a code to scan, not both on one sheet. Ask which, or make two.")
+            if len(scan.encode("utf-8")) > 1200:
+                return sorry("That is too long for a code to scan. An address works best.")
+            labels, sheet = kwargs.get("labels") if ending == "pdf" else None, 0
+            if labels:
+                try:
+                    labels = json.loads(labels) if isinstance(labels, str) and labels.strip().startswith("[") else labels
+                except ValueError:
+                    pass
+                labels = [str(l) for l in (labels if isinstance(labels, list) else [labels]) if str(l).strip()][:600]
+                if sum(map(len, labels)) > MOST:
+                    return sorry("That is too much for one file.")
+                try:
+                    sheet = min(24, max(0, int(kwargs.get("on_a_sheet") or 0)))
+                except (TypeError, ValueError):
+                    sheet = 0
+            card = {"front": text, "inside": str(kwargs.get("inside") or ""), "left": str(kwargs.get("inside_left") or "")} if ending == "pdf" and str(kwargs.get("inside") or "").strip() else None
+            if card and (labels or scan or rows):
+                return sorry("A card to fold has a front and words inside, nothing else. Make the other as a file of its own.")
+            if card:   # "- Miro" under a line is who says it, not a list
+                card = {k: re.sub(r"(?m)^\s*[-\u2013\u2014]\s+", "\u2013\u00a0", w) for k, w in card.items()}
+            if card and sum(map(len, card.values())) > 3000:
+                return sorry("That is too much for a card. Keep it short.")
+            if card:
+                more["how to fold"] = "Print it on one side, at full size. Fold the top half to the back, then the left half to the back: the front is in front, the words are inside."
+            if not text.strip() and not rows and not labels and not card:
                 return sorry("Hand me the words that shall stand in it.")
             if len(text) + sum(len(str(c)) for r in rows for c in r) > MOST:
                 return sorry("That is too much for one file.")
@@ -813,15 +883,18 @@ class MakeFileAgent(BasicAgent):
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo)).encode("utf-8"), capture_output=True, timeout=60)
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card)).encode("utf-8"), capture_output=True, timeout=60)
                 drawn = p and p.returncode == 0
                 try:
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are
                 except ValueError:
                     pass
+                if drawn and scan and more.get("pages", 9) <= 6:   # read again as a phone would: no sign goes out with a dead code
+                    seen = subprocess.run([program(), "--words-in", to], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
+                    more["the code"] = "I read it again on the finished sheet, and it works. It says: " + seen.split("[a code to scan stands on it, and says: ", 1)[1].split("]\n")[0].strip().rstrip("]")[:300] if "[a code to scan stands on it, and says: " in seen else "I could NOT read it on the finished sheet: say so, and offer fewer on a sheet."
                 if not drawn or not os.path.getsize(to):
                     os.remove(to)
-                    return sorry("That photo can't be opened." if p and p.returncode == 1 and photo else "I can make a PDF only on a Mac for now. Offer a Word file.")
+                    return sorry("I could not make that code." if p and p.returncode == 1 and scan else "That photo can't be opened." if p and p.returncode == 1 and photo else "I can make a PDF only on a Mac for now. Offer a Word file.")
         except (OSError, subprocess.TimeoutExpired) as e:
             return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
         return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)

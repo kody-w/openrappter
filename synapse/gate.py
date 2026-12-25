@@ -9,6 +9,7 @@ rules of OpenRappter's own:
 - What the app itself adds to a question (how long to answer, what is remembered, a card's note) is not the person's
   words: it does not decide, and loses its private parts like anything else.
 - Source code (grow.rs) is not somebody's talk: only real keys and secrets written into it are hidden, and put back.
+- A file made in private goes by no name out there: [FILE_1].pdf, put back like the rest.
 - E-mail addresses, phone and account numbers go out as placeholders, and are put back in the answer and in what an
   agent is asked to do.
 How strict: "normal"; "strict" (a contact detail alone also keeps the question here); "here" (nothing ever goes out).
@@ -43,6 +44,10 @@ ILL = (r"(?:diagnos(?:is|ed)|surgery|chemo\w*|cancer|tumou?r|hiv|aids|pregnan\w+
        r"psychiatr\w+|depress(?:ed|ion)|anxiety|bipolar|suicid\w+|diabet\w+|medications?|prescri(?:bed|ption)|biopsy|blood (?:test|pressure|sugar)|std|"
        r"disability|addict(?:ed|ion)|sober|symptoms?|seizures?|dementia|alzheimer\w*|medical (?:records?|history|condition))")
 HEALTH = re.compile(r"\b(?i:" + WHO[3:-1].replace("|[A-Z][a-z]+(?:'s|’s)", "") + r")\b[^.?!\n]{0,60}\b(?i:" + ILL + r")\b|\b[A-Z][a-z]+(?:'s|’s)\b[^.?!\n]{0,40}\b(?i:" + ILL + r")\b")
+# In a letter it is "your": a doctor's, a laboratory's, a clinic's. Narrower, for contracts and offers speak of "your medical condition" too.
+A_LETTER = re.compile(r"(?i)\byour\s+(?:[\w'’-]+\s+){0,3}?(?:diagnosis|surgery|chemo\w*|cancer|tumou?r|hiv|pregnancy|miscarriage|transplant|dialysis|rehab|depression|anxiety|diabetes|"
+                      r"prescriptions?|biopsy|blood (?:tests?|pressure|sugar|results?)|(?:lab(?:oratory)?|x-?ray|mri|ct|pathology) (?:scan |test )?(?:results?|reports?)|(?:test|scan) (?:results?|reports?) from the (?:lab|clinic|doctor|hospital)|"
+                      r"seizures?|dementia|mammogram|colonoscopy|ultrasound|cholesterol|medical records?)\b|^\s*patient(?:['’]s)?(?: name| id| no\.?| number)?\s*[:#]|\bdate of birth\b[^\n]{0,80}\bpatient\b", re.M)
 SAID_SO = re.compile(r"(?i)^\s*private(?:ly)?\s*[:,.!-]|\bbetween (?:us|you and me)\b|\boff the record\b|\bthis is (?:private|confidential|a secret)\b|"
                      r"\bkeep (?:this|it|that) (?:private|secret|to yourself|here|on (?:this|my) (?:mac|computer|laptop|machine))\b|"
                      r"\b(?:don'?t|don’t|do not|never) (?:send|share|upload) (?:this|it|that)\b")
@@ -96,7 +101,11 @@ def hidden(text):
     """Values that never leave, whoever wrote them: (value, kind)."""
     out = [(m.group(0), k) for k, rx in MUST_STAY for m in rx.finditer(text)]
     out += [(m.group(0), "CARD") for m in CARD.finditer(text) if _luhn(m.group(0))]
-    out += [(m.group(1).rstrip(".,;:!?)\"'"), "SECRET") for m in SECRET.finditer(text) if _secretish(m.group(1))]
+    # In what an ability hands back (JSON) the next line begins with a written-out \\n: that is not part of the password.
+    said = [m.group(1) for m in SECRET.finditer(text)]
+    if text.lstrip().startswith("{"):
+        said = [re.split(r"""\\[nrt"]""", v)[0] for v in said]
+    out += [(v.rstrip(".,;:!?)]}\"'"), "SECRET") for v in said if _secretish(v)]
     return out
 
 
@@ -123,10 +132,77 @@ CUT_IN = ("(I say this while you are working on it. It belongs to what I asked, 
           "(I said this while you were writing, and I have not seen your answer above. Give me one answer to all of it:)\n\n")
 
 
+def told_in(text):
+    """What an ability brought is often JSON: its line ends are written out there."""
+    return text.replace("\\n", "\n").replace('": "', '": \n')
+
+
+def about_health(text):
+    return bool(HEALTH.search(text) or A_LETTER.search(told_in(text)))
+
+
+def some_apart(text):
+    """Several files read at once, and a few of them about somebody's health: those stay here, and the question about all
+    the others can still go out. When it is most of them, or one alone was read, the whole question stays (`stays`)."""
+    if not about_health(text):
+        return text
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return text
+    for k in ("files", "read") if isinstance(d, dict) else ():
+        all_ = d.get(k)
+        if isinstance(all_, list) and len(all_) > 3 and all(isinstance(x, dict) for x in all_):
+            theirs = [about_health(json.dumps(x, ensure_ascii=False)) for x in all_]
+            if sum(theirs) * 2 < len(all_):
+                d[k] = [dict({f: x[f] for f in ("file", "in") if f in x}, text=ONE_STAYS) if no else x for x, no in zip(all_, theirs)]
+                return json.dumps(d, ensure_ascii=False)
+    return text
+
+
+ONE_STAYS = "(Not read out: it is about somebody's health, so it stays on this computer. Say so when it matters. They can ask about it by its name alone; then the AI on this computer answers.)"
+
+
 class Gate:
     def __init__(self, how="normal", code=None):
         """`code`: "files" (what was said before is source code), "all" (the question too), or None."""
-        self.how, self.code, self.out, self.back, self.n = how, code, {}, {}, {}
+        self.how, self.code, self.out, self.back, self.n, self.files = how, code, {}, {}, {}, {}
+
+    def made_here(self, names):
+        """The files that were made in private: outside they have a number and their kind, and no name."""
+        for n in names:
+            self.files.setdefault(n, "[FILE_%d]%s" % (len(self.files) + 1, re.search(r"(?:\.\w{1,5})?$", n).group()))
+
+    def _unnamed(self, text, back=False):
+        for n in sorted(self.files, key=len, reverse=True):
+            if back:
+                text = text.replace(self.files[n], n)
+            else:
+                text = text.replace(n, self.files[n]).replace(json.dumps(n)[1:-1], self.files[n]).replace(json.dumps(n, ensure_ascii=False)[1:-1], self.files[n])
+        return text
+
+    def tools(self, tools):
+        """What the abilities say of themselves names the files the person has."""
+        return json.loads(self._unnamed(json.dumps(tools, ensure_ascii=False))) if tools and self.files else tools
+
+    def piece_by_piece(self, parts):
+        """The names put back in an answer that comes a few letters at a time: "[FI" waits for the rest of it."""
+        held = ""
+        for kind, what in parts:
+            if kind == "delta" and self.files:
+                held += what
+                at = held.rfind("[")
+                cut = at if at >= 0 and len(held) - at < 20 and re.fullmatch(r"\[(?:F(?:I(?:L(?:E(?:_(?:\d+(?:\](?:\.\w{0,5})?)?)?)?)?)?)?)?", held[at:]) else len(held)
+                what, held = self._unnamed(held[:cut], back=True), held[cut:]
+                if what:
+                    yield kind, what
+                continue
+            if held:
+                yield "delta", self._unnamed(held, back=True)
+                held = ""
+            if kind == "done" and self.files:
+                what = dict(what, message=self.put_back({"choices": [{"message": dict(what.get("message") or {})}]})["choices"][0]["message"])
+            yield kind, what
 
     def turns(self, messages):
         """Which of the person's turns are private, by their place: a turn that goes on from a private one is too."""
@@ -162,7 +238,7 @@ class Gate:
             return turns[last]
         names = {c.get("id"): (c.get("function") or {}).get("name", "") for m in messages for c in m.get("tool_calls") or []}
         for m in messages[last:]:   # what an agent just read to answer this one
-            if m.get("role") == "tool" and not WEB.search(names.get(m.get("tool_call_id"), "")) and HEALTH.search(m.get("content") or ""):
+            if m.get("role") == "tool" and not WEB.search(names.get(m.get("tool_call_id"), "")) and about_health(some_apart(m.get("content") or "")):
                 return "it is about somebody's health"
         return None
 
@@ -177,7 +253,7 @@ class Gate:
         return text
 
     def _lines(self, text):
-        return "\n".join(STAYED if (HEALTH.search(l) or SAID_SO.search(l)) else l for l in text.split("\n"))
+        return "\n".join(STAYED if (about_health(l) or SAID_SO.search(l)) else l for l in text.split("\n"))
 
     def outside(self, messages):
         """The same messages without what may not leave."""
@@ -187,6 +263,8 @@ class Gate:
         hide = False
         for i, m in enumerate(copy):
             role, text = m.get("role"), m.get("content")
+            if role == "tool" and isinstance(text, str):
+                text = m["content"] = some_apart(text)
             if role == "user" and i < last:
                 hide = bool(turns.get(i))   # and so is the answer to it
             elif i >= last:
@@ -195,7 +273,10 @@ class Gate:
                 if self.code and role != "system" and (i < last or self.code == "all"):
                     m["content"] = self._mask(text, code=True)
                 elif hide and role != "system":
-                    m["content"] = STAYED
+                    m["content"] = STAYED + (" It did not work." if role == "tool" and re.search(r'"status": ?"error"', text) else "")
+                    there = [self.files[n] for n in self.files if n in text or json.dumps(n)[1:-1] in text]
+                    if role == "tool" and there:
+                        m["content"] += " A file was made there: %s." % ", ".join(there)
                 elif i < last:
                     m["content"] = self._mask(self._lines(text))
                 elif i == last:
@@ -207,13 +288,25 @@ class Gate:
                 f = c.get("function") or {}
                 if isinstance(f.get("arguments"), str):
                     f["arguments"] = "{}" if hide else self._mask(f["arguments"])
+        if self.files:
+            for m in copy:
+                if isinstance(m.get("content"), str):
+                    m["content"] = self._unnamed(m["content"])
+                for c in m.get("tool_calls") or []:
+                    f = c.get("function") or {}
+                    if isinstance(f.get("arguments"), str):
+                        f["arguments"] = self._unnamed(f["arguments"])
         if self.out:
             at = next((i + 1 for i, m in enumerate(copy) if m.get("role") == "system"), 0)
             copy.insert(at, {"role": "system", "content": NOTE})
         return copy
 
     def restore(self, text, inside_json=False):
-        if not isinstance(text, str) or not self.back:
+        if not isinstance(text, str):
+            return text
+        for n, out in self.files.items():
+            text = text.replace(out, json.dumps(n)[1:-1] if inside_json else n)
+        if not self.back:
             return text
         def put(m):
             v = self.back.get("[%s_%s]" % (m.group(1).upper(), m.group(2)))
@@ -261,6 +354,47 @@ TELLS = re.compile(r"(?i)^\W*(?:(?:hi|hey|hello)\W+)?(?:my (?:\w+ )?(?:name|birt
 # What the window says beside the words when a file came with them (src/given.rs, `note`).
 WITH_FILE = re.compile(r"the person handed you with this: (.+?)\. Read it with ReadFile")
 A_FILE = re.compile(r"(?i)\b(?:write|make|create|draft|turn|put|give|save)\b.{0,300}\b(?:as|in|into)\s+(?:a|an)?\s*(?:word|excel|powerpoint|pdf|text)\b|\b(?:write|make|create)\b.{0,40}\b(?:word|excel|powerpoint|pdf)\s+(?:file|document|table|sheet|slides?|presentation)\b")
+
+
+WIFI = re.compile(r"(?i)\b(?:wi-?\s?fi|wlan)\b")
+ON_PAPER = re.compile(r"(?i)\b(?:signs?|posters?|cards?|labels?|sheets?|notes?|qr|to scan)\b")
+WIFI_NAME = re.compile(r"""(?i)\b(?:called|named|ssid(?:\s+is)?|name(?:\s+is)?|network(?:\s+is)?)\b[\s:]*["\u201c]?([^"\u201d\n]+?)["\u201d]?\s*(?=[,.;\n]|\b(?:and|with)\b|\b(?:the |its )?password\b|$)""")
+WIFI_WORD = re.compile(r"""(?i)\bpass(?:word|code|phrase)\b\s*(?:is\b|=|:)?\s*:?\s*(?:["\u201c]([^"\u201d\n]+)["\u201d]|(\S+))""")
+
+
+def wifi_sign(asked, before=""):
+    """A sign that brings guests into the Wi-Fi: what MakeFile needs for it, or the words that ask for what is missing, or
+    None. The password makes the question private, and for this one no AI is needed at all."""
+    if not (WIFI.search(before + " " + asked) and ON_PAPER.search(before + " " + asked)) or ASKS.search(asked.strip()) and not re.match(r"(?i)\s*(?:can|could|would|will|please)\b", asked):
+        return None
+    word = WIFI_WORD.search(asked)
+    word = word and (word.group(1) or word.group(2).rstrip(".,;)"))
+    if not word or word.lower() in ABOUT:
+        return None
+    names = [m.group(1).strip() for m in WIFI_NAME.finditer(before + "\n" + asked) if m.group(1).strip().lower() not in ABOUT | {"is"}]
+    if not names:
+        return "What is your Wi-Fi called? Tell me its name and the password in one message, and I make the sign. Both stay on this computer."
+    safe = lambda t: re.sub(r'([\\;,:"])', r"\\\1", t)
+    return {"kind": "pdf", "name": "Wi-Fi sign", "sign": True, "text": "# Wi-Fi\n%s\nPassword: %s" % (names[-1], word), "scan": "WIFI:T:WPA;S:%s;P:%s;;" % (safe(names[-1]), safe(word))}
+
+
+def few_fields(only, asked):
+    """MakeFile for the small AI: only what this file needs. With every field before it, it fills in the odd ones and forgets the words."""
+    out = []
+    for t in only:
+        f = t.get("function") or t
+        p = f.get("parameters") or {}
+        if f.get("name") == "MakeFile" and "text" in (p.get("properties") or {}):
+            table = re.search(r"(?i)\bexcel\b|\bspread ?sheet\b", asked)
+            keep = ["kind", "name", "rows"] if table else ["kind", "name", "text"]
+            t = {"type": "function", "function": {**f, "parameters": {**p, "properties": {k: v for k, v in p["properties"].items() if k in keep}, "required": [k for k in keep if k in p["properties"]]}}}
+        out.append(t)
+    return out
+
+
+def makes_here(tools, asked):
+    """A file may be made of something private too: it is written on this computer and goes nowhere."""
+    return [t for t in tools or [] if (t.get("function") or t).get("name") == "MakeFile"] if A_FILE.search(asked) else []
 
 
 def in_rows(args):
@@ -462,6 +596,9 @@ def told_plainly(name, result):
             return "The mail is written. Press it below: it opens in your mail program. Look at it, %sand send it." % ("fill in who it goes to " if r.get("no address") else "")
         if name == "ChangeFile":
             return "The changed copy stands below. Your own file is as it was.\n\n" + "\n".join("- " + str(c) for c in (r.get("changed") or [])[:12])
+        if name == "MakeFile" and r.get("the code"):
+            return ("The sign is ready: press **%s** below. Whoever points a phone at the code is in your Wi-Fi; the name and the password stand on it too. Both stayed on this computer." % r["made"]
+                    if "it works" in r["the code"] else "The sign is written (**%s**), but I could not read the code on it again. Try it with your phone before you hang it up." % r["made"])
         return "It is written: press **%s** below to open it. The small AI on this computer wrote it, so read it through before you use it." % r["made"] if name == "MakeFile" else None
     if not isinstance(r, dict) or not isinstance(r.get("message"), str) or name in ("MakeFile", "ChangeFile", "DraftMail"):
         return None

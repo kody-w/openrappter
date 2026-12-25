@@ -17,6 +17,11 @@ def inside(name):
     return {n: z.read(n).decode() for n in z.namelist()}
 
 letter = "# Heating\n\nDear Mr. Ortiz,\n\nIt is **cold** & <wet>, 2 * 3 * 4.\n\n1. Bedroom\n2. Bath\n\nThen:\n\n3. Call\n\n- one\n\n| What | Cost |\n|---|---|\n| Heater | $40 |\n\nSam\x07"
+# The sheet of the country: A4 in Europe, Letter in the US.
+for where, wide in (("de_DE.UTF-8", 11906), ("en_US.UTF-8", 12240), ("fr_CA", 12240), ("en_GB", 11906), ("en_US@rg=dezzzz", 11906), ("zh-Hans_CN", 11906), ("C.UTF-8", 12240)):
+    os.environ["LC_PAPER"] = where
+    assert os.name == "nt" or M.sheet_size()[0] == wide, where
+del os.environ["LC_PAPER"]
 r = make(kind="word", name="Letter to the landlord.docx", text=letter)
 assert r["made"] == "Letter to the landlord.docx", r
 d = inside(r["made"]); doc = d["word/document.xml"]
@@ -102,5 +107,24 @@ if sys.platform == "darwin":
     r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["status"] == "error", r
     hand(big); r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["pages"] == 1 and b"/Image" in open(os.path.join(lies, r["made"]), "rb").read(), r
     broken = os.path.join(mine, "broken.jpg"); open(broken, "w").write("no picture"); hand(broken); r = make(kind="pdf", name="Lost", text="Hello", photo="broken.jpg"); assert "can't be opened" in r["message"], r
+    # Several on a sheet, to cut out.
+    r = make(kind="pdf", name="Jars", labels=["#Plum jam\nAugust 2026", "# Quince jelly", "# Apple butter with cinnamon"], on_a_sheet=8); assert r["pages"] == 1 and r["on a sheet"] == 8 and r["letters"] > 11, r
+    w = " ".join(words(os.path.join(lies, r["made"])).split()); assert "#" not in w and all(x in w for x in ("Plum jam August 2026", "Quince jelly", "Apple butter")), w
+    hand(big); r = make(kind="pdf", name="Flyer", labels=["# Have you seen Miro?\nCall 555 0142"], on_a_sheet=4, photo="Big.png"); w = words(os.path.join(lies, r["made"])).replace("\u00a0", " "); assert r["pages"] == 1 and w.count("555 0142") == 4, w
+    r = make(kind="pdf", name="Guests", labels=["Guest %d" % n for n in range(30)], on_a_sheet=9); assert r["pages"] == 3 and r["on a sheet"] == 10 and "Guest 29" in words(os.path.join(lies, r["made"])), r
+    # A code to scan, read again on the finished sheet; a Wi-Fi in it with its password named as one.
+    r = make(kind="pdf", name="Menu", text="# Our menu", sign=True, scan="https://example.com/menu?table=4"); w = words(os.path.join(lies, r["made"])); assert "it works" in r["the code"] and "and says: https://example.com/menu?table=4]" in w and "Our menu" in w.replace("\n", " "), (r, w)
+    r = make(kind="pdf", name="Wifi", text="# Wi-Fi for guests", sign=True, scan="WIFI:T:WPA;S:Fern House;P:blue\\;door 7;;"); w = words(os.path.join(lies, r["made"])); assert "says: the Wi-Fi Fern House, password: blue;door 7]" in w, (r, w)
+    r = make(kind="pdf", name="Wifi", text="# Wi-Fi", sign=True, scan="WIFI:T:WPA;S:Oak;P:a;b,c;;"); assert r["the code"].endswith("It says: the Wi-Fi Oak, password: a;b,c"), r
+    r = make(kind="pdf", name="Tables", labels=["# Table %d" % n for n in range(1, 13)], scan="https://example.com/menu", on_a_sheet=12); assert "it works" in r["the code"] and r["pages"] == 1, r
+    assert "not both" in make(kind="pdf", name="No", text="Hello", photo="Big.png", scan="https://example.com")["message"] and "too long" in make(kind="pdf", name="No", text="Hello", scan="x" * 1300)["message"]
+    # A card to fold: one sheet, its inside on its head in the upper half.
+    r = make(kind="pdf", name="Card", text="# Happy 80th, Rose!", inside="Dear Rose,\n80 years of roses.\n\nWith love, Sam", photo="Big.png"); assert r["pages"] == 1 and r["letters"] > 12 and "Fold the top half" in r["how to fold"], r
+    assert "Happy 80th" in words(os.path.join(lies, r["made"])).replace("\n", " ") and "nothing else" in make(kind="pdf", name="Card", text="x", inside="y", labels=["z"])["message"]
+    # Boxes to tick stand in place of the dots; a long list gets two columns before its letters get small; a chart takes its sheet.
+    long = "# Packing\n" + "\n".join("## Bag %d\n" % n + "\n".join("- [ ] thing %d" % k for k in range(9)) for n in range(6))
+    r = make(kind="pdf", name="Pack", text=long, letters=13, one_page=True); w = words(os.path.join(lies, r["made"])); assert r["pages"] == 1 and r["letters"] > 10 and "\u2022" not in w and "Bag 5" in w, (r, w[:300])
+    r = make(kind="pdf", name="Chart", text="# Chores", rows=[["", "Mon", "Tue"], ["Ana", "\u2610", "\u2610"], ["Ben", "", ""]], letters=20, one_page=True); assert r["pages"] == 1 and r["letters"] == 20, r
+    r = make(kind="word", name="Pack", text=long); z = zipfile.ZipFile(os.path.join(lies, r["made"])).read("word/document.xml").decode(); assert "\u2610" in z and "<w:numPr>" not in z, z[:600]
     for odd in ("huge", 900, -3): assert make(kind="pdf", name="Odd", text="Hello", letters=odd)["status"] == "success"
 print("files are made, all right")

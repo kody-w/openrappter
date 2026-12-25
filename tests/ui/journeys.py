@@ -255,6 +255,11 @@ def files_move_only_after_a_yes_and_come_back(ctx):
         pg.wait_for_selector("text=Put back"); assert "Moved 2 files." in pg.inner_text(".filing") and sent(pg, "file-yes")[0]["key"] == "filing-7" and len(sent(pg, "desk")) == 1
         pg.click("text=Put back"); until(pg, "document.querySelector('.filing h3').textContent === 'Put back 2 files.'"); assert len(sent(pg, "file-back")) == 1 and not pg.errors, pg.errors
     ask(pg, "yes"); assert len(sent(pg, "desk")) == 2, "a yes with no open question is words like any other"
+    # A whole trip: a line for each day, and its photos under it.
+    trip = [{"from": f"IMG_{n}.jpg", "to": f"IMG_{n}.jpg", "in": f"Trip \u203a 2026-07-{12 + n % 3}", "stays": False} for n in range(262)]
+    pg = page(ctx, plan={"ok": True, "sentence": "All 262 photos, one folder for each day.", "filing": dict(FILING, moves=trip)}); ask(pg, "sort them by day"); pg.wait_for_selector(".filing")
+    assert pg.locator(".moves li").count() == 3 and "Move 262 files?" in pg.inner_text(".filing") and "88 files to Trip \u203a 2026-07-12" in pg.inner_text(".filing") and "IMG_3.jpg" not in pg.inner_text(".moves"), pg.inner_text(".filing")
+    pg.click(".moves summary >> nth=0"); assert "IMG_3.jpg" in pg.inner_text(".moves"); plain(pg); pg.click(".moves summary >> nth=0"); shot(pg, "2d-filing-many")
 
 @journey
 def the_files_behind_an_answer_open_with_one_press(ctx):

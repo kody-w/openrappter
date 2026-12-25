@@ -1,5 +1,39 @@
 # Changelog
 
+## 4.31.0
+
+- **A real opening.** On a new Mac, OpenRappter sets itself up with you, one thing at a time, while the night over its volcano turns to day. Say "Wake up" and it wakes.
+- **Drag it into the list.** For clicking, typing and seeing your screen, System Settings opens with a small tile in front. Drag the tile into the list. It notices by itself and goes on.
+- **"Not now" is an answer.** Whatever you put off stays off, and it never nags. The menu has "Turn on access" or "Finish setting up" when you want it.
+- **It goes on where you were.** Close it, or let the Mac restart it, and it opens at the same step.
+- **Try it before you need it.** Ask something, let it read a window, let it type for you, each with its own keys.
+- If you have used OpenRappter before, you will not see it.
+- **A card to fold.** "A birthday card for grandma Rose, she turns 80", "one for my brother with this photo of his cat": front, inside and back on one sheet, printed on one side and folded twice. It says how to fold it. (On a Mac.)
+- **"Give every photo in this folder a name that says what is on it"**, for hundreds at once: 240 in half a minute, one list to say yes to. The same for papers ("by who sent it, what it is and its date"), scans and photographed ones too: 120 in half a minute. What it could not make out is named to you, not passed over.
+- **A doctor's letter stays on your computer** also when it says "your" blood test and not "my". Among many papers only that one stays, and it says so; ask about it by its name, and the AI on your computer answers.
+- A Word file is on the paper of your country: A4 in Europe, Letter in the US.
+
+## 4.30.0
+
+- **A whole trip, sorted.** "Sort our photos into folders by day": also 300 of them, in seconds, by the day the camera wrote into each. By month, year or kind of file too ("sort my Downloads by kind"). The list shows one line for each folder; nothing moves before your yes, and one press puts all of it back.
+- "What is on the photos of the first day?" works in a folder of any size. (Looking at photos: on a Mac.)
+- **"Is anything in this folder twice?"** Compared byte for byte: one of each stays, the others go into a folder called Doubles after your yes. Nothing is ever deleted.
+- An ability that is only an empty shell (a name, a promise and no working part) is no longer offered to the AI, so it can't say that such a one did something.
+
+## 4.29.0
+
+- **Lists to tick off, and charts for the fridge.** Real boxes in place of dots; a long packing list gets two columns before its letters get small; a chart takes the whole width, with room to write in. (PDF on a Mac; the boxes in Word files everywhere.)
+- **A whole folder of photos at once.** "Which one is the restaurant bill?", "sort them into folders by day", "give them names that say what is on them": it sees all of them on an overview, up to 36, and asks before anything moves. Before, it looked at three and left out the rest without a word. (On a Mac.)
+- A file made of something private keeps its name to itself: the AI accounts outside see "[FILE_1].docx", you see the real name. And asked "what did you make today?", it can tell you now.
+- A code to scan tells what it says after it was read again, so a wrong password on a sign is noticed.
+
+## 4.28.0
+
+- **"Labels for my jam jars, six of each."** Several on one sheet, to cut out along fine lines: labels, place cards, name cards, small flyers with a photo. All in letters of one size, as big as every one of them holds. (On a Mac.)
+- **A code to scan.** "A sign for our tables that people scan to see the menu." "A sign for the guest room with our Wi-Fi." It reads the code again on the finished sheet before it says that it works. The Wi-Fi sign is made without any AI account: name and password stay on your computer. (On a Mac.)
+- **"Where does this code lead?"** Hand it a photo of a code before you scan it: it tells you the address, and what to look out for. (On a Mac.)
+- What is private can become a file now, too: a letter to your doctor is written by the AI on your Mac, as a Word file or a PDF. Before, it could only say the words.
+
 ## 4.27.0
 
 - **"What's the weather tomorrow?"** It knows now, for any town, by the hour for today and tomorrow and up to 16 days on. No account and no key; only the name of the town goes out. (From Open-Meteo.)

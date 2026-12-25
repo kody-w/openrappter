@@ -194,6 +194,16 @@ pub fn claude_argv(program: &Path) -> Vec<String> {
 /// Whether an account other than the Brainstem's own sign-in can answer here.
 pub fn outside(home: &Path) -> bool { crate::no_ui::allowed() && discover(home).iter().any(|m| m.argv.is_some() && !m.here) }
 
+/// Who can think here without anything being set up, by the names people know. Takes as long as `outside`.
+pub fn signed_in(home: &Path) -> Vec<String> {
+    if !crate::no_ui::allowed() { return vec![]; }
+    let mut names: Vec<String> = helpers(home).into_iter().map(|m| m.label).collect();
+    if crate::estate::own_signed_in(home) || crate::brainstem::signed_in() || crate::estate::chosen(home).is_some() { names.insert(0, "GitHub Copilot".into()); }
+    if let Some(k) = crate::helper_mind::chosen(home) { names.insert(0, k.label().into()); }
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|n| seen.insert(n.clone()));
+    names
+}
 /// The accounts here that are a program of their own, like Claude Code (look_up.rs).
 pub fn helpers(home: &Path) -> Vec<Mind> { if crate::no_ui::allowed() { discover(home).into_iter().filter(|m| m.argv.is_some() && !m.here).collect() } else { vec![] } }
 

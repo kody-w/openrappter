@@ -42,18 +42,31 @@ pub fn hand(home: &Path, to: &str, files: &[String]) -> Vec<String> {
             match in_folder(&p) {
                 Some(v) if !v.is_empty() => { names.push(format!("the folder {name} with {} file{}", v.len(), if v.len() == 1 { "" } else { "s" })); v }
                 Some(_) => { names.push(format!("the folder {name}, which is empty")); vec![] }
-                None => { names.push(format!("the folder {name}, which holds over {IN_A_FOLDER} files: too many to read, so ask for the ones that matter")); vec![] }
+                None => { names.push(format!("the folder {name}, which holds over {IN_A_FOLDER} files: too many to read one by one, so ask for the ones that matter; FileAway can still sort all of them by day, month, year or kind, and ReadFile can search it")); vec![] }
             }
         } else { continue };
         for p in some {
             // As the person knows it: without Windows' long form.
             let path = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            let private = all.iter().any(|g| g["path"] == path.as_str() && g["private"] == true);
             all.retain(|g| !(g["path"] == path.as_str() && g["to"] == to));
-            all.push(json!({"path": path, "to": to, "at": crate::jobs::now()}));
+            let mut one = json!({"path": path, "to": to, "at": crate::jobs::now()});
+            if private { one["private"] = json!(true); }
+            all.push(one);
         }
     }
     if !names.is_empty() { keep_list(home, all); }
     names
+}
+/// These were made while the talk stayed on this computer: no AI outside gets to know their names (synapse/gate.py, `made_here`).
+pub fn made_in_private(home: &Path, to: &str, names: &[String]) {
+    let at: Vec<String> = names.iter().filter(|n| Path::new(n).file_name().is_some_and(|f| f == n.as_str())).map(|n| home.join("given").join("filled").join(n).to_string_lossy().into_owned()).collect();
+    if hand(home, to, &at).is_empty() { return; }
+    let there: Vec<String> = at.iter().filter_map(|p| std::fs::canonicalize(p).ok()).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()).collect();
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = read_list(home);
+    for g in all.iter_mut().filter(|g| there.iter().any(|p| g["path"] == p.as_str())) { g["private"] = json!(true); }
+    keep_list(home, all);
 }
 fn keep_list(home: &Path, mut all: Vec<Value>) {
     let from = all.len().saturating_sub(KEPT);
@@ -324,11 +337,17 @@ pub fn warm(home: PathBuf) {
 
 /// `openrappter --words-in <file>`: the words in a PDF, a picture or a recording. 0 with the words, else 1 with why not.
 /// `openrappter --picture-in <file> <copy.jpg> [whole] [page=2]`: a small copy of a picture, or one in its own size, with nothing in it but the picture; or that page of a PDF, drawn.
+/// `openrappter --overview <sheet.jpg>`: up to twelve pictures on one sheet, [[path, name], ...] on the input.
 /// `openrappter --pdf-unseen <file> [copy.pdf [black]]`: what goes along with a PDF unseen, as JSON, and a copy without it, in which
 /// the words on the input (a JSON list) are blacked out.
 pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(i) = args.iter().position(|a| a == "--picture-in") {
         return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to), args[i + 3..].iter().any(|w| w == "whole"), args[i + 3..].iter().find_map(|w| w.strip_prefix("page=")?.parse().ok()).unwrap_or(0)) => 0, _ => 1 });
+    }
+    if let Some(i) = args.iter().position(|a| a == "--overview") {
+        let mut which = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut which);
+        return Some(i32::from(!args.get(i + 1).is_some_and(|to| crate::senses::overview(&which, Path::new(to)))));
     }
     if let Some(i) = args.iter().position(|a| a == "--pdf-unseen") {
         // The words to black out come on the input: a list of programs that run would show them to everybody on this computer.

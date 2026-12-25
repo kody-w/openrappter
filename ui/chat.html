@@ -496,11 +496,20 @@ body.dragging #drop { display: grid; }
     if (a.later) { var line = el("div", { cls: "quietline" }, [el("span", { text: "I'm on it. I'll show you when it's done." })]); laters.push({ job: a.later.job, node: line }); holder.appendChild(line); }
   }
   // Files it would move or rename: every one is shown, and nothing happens without a yes. The way back stands there after it.
+  // Very many: one line for each folder, and its files under it when one opens it.
+  function byFolder(moves) {
+    var at = {}, order = [];
+    moves.forEach(function (m) { if (!at[m.in]) { at[m.in] = []; order.push(m.in); } at[m.in].push(m); });
+    return order.map(function (d) {
+      var few = at[d], names = few.map(function (m) { return el("div", { cls: "was", text: m.from === m.to ? m.from : m.from + " as " + m.to }); });
+      return el("li", {}, [el("details", {}, [el("summary", { text: few.length + (few.length === 1 ? " file" : " files") + " to " + d })].concat(names))]);
+    });
+  }
   function filingOf(f, over) {
     if (!f || !f.moves || !f.moves.length) return null;
     var n = f.moves.length, same = f.moves.every(function (m) { return m.stays; }), what = same ? "Rename" : "Move", count = n + (n === 1 ? " file" : " files");
     var head = el("h3", { text: what + " " + count + "?" }), row = el("div", { cls: "row two" });
-    var hold = el("div", { cls: "box filing" }, [head, el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, f.moves.map(function (m) {
+    var hold = el("div", { cls: "box filing" }, [head, el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
       return el("li", {}, [el("span", { cls: "was", text: m.from }), el("span", { text: m.from === m.to ? "" : m.to }), m.stays ? null : el("small", { text: "to " + m.in })]);
     })), row]);
     function say(t, after, words) {
@@ -523,7 +532,7 @@ body.dragging #drop { display: grid; }
     var last = thread.lastElementChild, box_ = last && last.querySelector(".filing");
     if (!box_ || !box_.answer) return false;
     var w = words.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
-    var yes = /^(yes|yeah|yep|ok|okay|sure|yes please|please do|do it|yes do it|go ahead|yes go ahead|(yes )?(move|rename) (it|them))$/.test(w), no = /^(no|nope|no thanks|don't|leave (it|them)|no leave (it|them))$/.test(w);
+    var yes = /^(yes|yeah|yep|ok|okay|sure|yes please|please do|do it|yes do it|go ahead|yes go ahead|(yes )?((move|rename) (it|them|all|all of them)|all|all of them))$/.test(w), no = /^(no|nope|no thanks|don't|leave (it|them)|no leave (it|them))$/.test(w);
     if (!yes && !no) return false;
     box_.answer(yes); return true;
   }

@@ -1,4 +1,12 @@
-**OpenRappter 4.27.0.** It knows the weather for any town. It makes signs and posters that can be read from the street, with your photo, and letters as big as you want. And a photo you showed it stays before its eyes.
+**OpenRappter 4.31.0.** On a new Mac it sets itself up with you, one step at a time, and wakes when you say "Wake up". Hundreds of photos or papers get names that say what they are, in half a minute. Birthday cards to print and fold.
+
+**New in 4.30.0.** Hundreds of photos sorted by day in seconds, a messy folder sorted by kind, and what is there twice put aside. Always with your yes, and one press puts it all back.
+
+**New in 4.29.0.** A whole folder of photos at once: which one is the bill, sorted by day, named by what is on them. Lists to tick off and charts for the fridge.
+
+**New in 4.28.0.** Labels, place cards and small flyers, several on a sheet to cut out. Signs with a code to scan, for your menu or your Wi-Fi. And it tells you where a code leads before you scan it.
+
+**New in 4.27.0.** It knows the weather for any town. It makes signs and posters that can be read from the street, with your photo, and letters as big as you want. And a photo you showed it stays before its eyes.
 
 **New in 4.26.0.** Open the window after some hours, and one quiet line says what happened while you were away. Nothing happened, nothing is said.
 

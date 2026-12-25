@@ -30,10 +30,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "mac_opening.rs"]
+pub(crate) mod opening;
+
 const WIDTH: f64 = 360.0;
 const ASK: isize = 51;
 const STEER: isize = 52;
-const OPEN: isize = 53;
+const TILE: isize = 53;
 const FIX: isize = 54;
 const DONE: isize = 55;
 const DETAILS: isize = 56;
@@ -90,6 +93,8 @@ struct App {
     steady: Steady,
     /// The one chat window (chat.rs, ui/chat.html) once opened, and how many finished items wait in its inbox.
     chat: Option<ChatWin>, chat_badge: usize, chat_seen: Vec<String>,
+    /// The opening (opening.rs, ui/opening.html): how far it got, its window and its tile.
+    opening: opening::State,
 }
 #[derive(Default)]
 struct Steady { shown_need: Option<String>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
@@ -140,7 +145,7 @@ define_class!(
             let later: Vec<isize> = DEFERRED.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
             for tag in later { if tag == EXPORT { export_record(); } }
             do_waiting();
-            send_waiting(); look_for_left_running(); check_layers_and_updates(); with_app(|a| { rec_tick(a); dev_rec_tick(); page_tick(a); check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+            send_waiting(); look_for_left_running(); check_layers_and_updates(); with_app(|a| { rec_tick(a); dev_rec_tick(); page_tick(a); check_perms(a); opening::tick(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -161,6 +166,8 @@ define_class!(
         fn your_ais(&self, _s: &AnyObject) { by_person(show_ais); }
         #[unsafe(method(openChat:))]
         fn open_chat(&self, _s: &AnyObject) { by_person(|a| chat_open(a, true)); }
+        #[unsafe(method(openSetup:))]
+        fn open_setup(&self, _s: &AnyObject) { by_person(|a| { let step = a.opening.plan.from_menu(perms::opened(&a.root)).to_string(); opening::open(a, Some(&step)); }); }
         #[unsafe(method(tidyUp:))]
         fn tidy_up(&self, _s: &AnyObject) { by_person(show_tidy); }
         #[unsafe(method(theRecord:))]
@@ -307,6 +314,7 @@ fn chat_request(window: ChatWin, raw: String) -> Result<(), String> {
 
 fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    let _ = opening::HANDLE.set(app.handle().clone());
     let chat = tauri::WebviewWindowBuilder::new(app, "chat", tauri::WebviewUrl::App("chat.html".into()))
         .title(openrappter::brand::NAME)
         .inner_size(640., 720.).min_inner_size(380., 420.).center()
@@ -327,6 +335,7 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = CHAT_WIN.set(chat.clone());
         a.chat = Some(chat);
         if std::env::var("OPENRAPPTER_CHAT").is_ok() { chat_open(a, false); }
+        opening::first(a);
     });
     Ok(())
 }
@@ -1052,6 +1061,8 @@ fn refresh(a: &mut App, focus: bool) {
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
+    // The opening is on the screen: one thing at a time.
+    if !a.open && opening::busy(a) { a.panel.orderOut(None); return; }
     // Quiet (quiet.rs): nothing shows by itself; it waits for a click on the creature.
     if a.quiet.quiet && !a.open { a.panel.orderOut(None); return; }
     // One place to look: while the person is in the window, the card that asks waits there.
@@ -1132,16 +1143,9 @@ fn refresh(a: &mut App, focus: bool) {
             }
         }
     } else if let Some(show) = a.perm {
-        // "Open the rappter": the one time it asks, saying plainly what each thing lets it do. Or, after that, the
-        // one card for the first thing macOS took away.
+        // The one card for the first thing macOS took away.
         match show {
-            Show::Open => {
-                put_label(&mut parts, &mut spec, "Open the rappter", 17.0, true, 1);
-                put_label(&mut parts, &mut spec, "macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3);
-                for p in perms::ALL { put_label(&mut parts, &mut spec, &format!("{}: lets me {}.{}", p.name(), p.lets_me(), if p == Perm::Microphone { " Optional; everything else works without it." } else { "" }), 13.0, false, 3); }
-                put_button(a, &mut parts, &mut spec, "Open the rappter", OPEN, true);
-                put_button(a, &mut parts, &mut spec, "Later", LATER, false);
-            }
+            Show::Open => {}   // the opening has a window of its own (mac_opening.rs)
             Show::Fix(p) => {
                 let (t, line) = perms::fix_words(p);
                 let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); spec.push(serde_json::json!({"kind": "label", "text": "Needs you", "size": 12, "tone": "attention"}));
@@ -1554,6 +1558,12 @@ fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
     let chat = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }), Some(sel!(openChat:)), &NSString::from_str("")) };
     unsafe { chat.setTarget(Some(&a.face)); }
     menu.addItem(&chat);
+    // Something in the opening is left to do: it says so here, first, and nowhere else.
+    if let Some(words) = a.opening.plan.menu_words(perms::opened(&a.root), granted(a)) {
+        let it = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(words), Some(sel!(openSetup:)), &NSString::from_str("")) };
+        unsafe { it.setTarget(Some(&a.face)); }
+        menu.insertItem_atIndex(&it, 0);
+    }
     let cards = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Waiting cards"), Some(sel!(waitingCards:)), &NSString::from_str("")) };
     unsafe { cards.setTarget(Some(&a.face)); }
     menu.addItem(&cards);
@@ -1690,7 +1700,7 @@ fn engaged(a: &mut App) {
 /// A button or box on the card, by its tag (the native card's buttons and the HTML card's both come here).
 fn press(a: &mut App, tag: isize) {
     acted(a);
-    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); refresh(a, true) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
+    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == TILE { opening::tile_later(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); refresh(a, true) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
 }
 
 /// The app's own actions (the right-click menu's items), asked in words or tapped on the Ask home. True when done.
@@ -1849,6 +1859,7 @@ fn update_now(tag: &str) {
 
 /// What the creature has right now: faked for proofs, else read without ever prompting.
 fn granted(a: &App) -> Granted {
+    if let Some(f) = std::env::var("OPENRAPPTER_PERMS_FAKE").ok().as_deref().and_then(|f| f.strip_prefix('@')) { return Granted::parse(&std::fs::read_to_string(f).unwrap_or_default()); }
     if let Some(g) = a.perms_fake { return g; }
     #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrusted() -> bool; }
     #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGPreflightScreenCaptureAccess() -> bool; }
@@ -1861,17 +1872,12 @@ fn granted(a: &App) -> Granted {
 fn check_perms(a: &mut App) {
     if a.perms_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false) { return; }
     a.perms_at = Some(Instant::now());
-    let show = perms::what_to_show_unless(perms::opened(&a.root), granted(a), &a.perms_later);
-    if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
-}
-
-/// The one button (the old Swift Setup pattern): ask macOS for ONE thing at a time, its own box first. The next
-/// missing one comes as its own card, so boxes never pile up. The microphone is optional and never asked here.
-fn open_rappter(a: &mut App) {
-    let _ = perms::mark_opened(&a.root);
+    // What was put off in the opening is not asked for again; it stays in the menu. While the opening shows, it asks.
     let g = granted(a);
-    if let Some(p) = [Perm::Screen, Perm::Accessibility].into_iter().find(|p| !g.has(*p)) { ask_for(a, p); }
-    a.perms_at = None; check_perms(a);
+    if a.opening.plan.noticed(g) { a.opening.plan.save(&a.root); }
+    let later: Vec<Show> = a.perms_later.iter().copied().chain(a.opening.plan.put_off().into_iter().map(Show::Fix)).collect();
+    let show = perms::what_to_show_unless(perms::opened(&a.root), g, &later).filter(|s| *s != Show::Open && !opening::busy(a));
+    if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
 }
 
 /// Ask for one thing, as Setup.swift did: microphone = macOS's box the first time; typing = macOS's box and its
@@ -1911,7 +1917,7 @@ fn ask_mic() {
 }
 
 /// The one fix card's button: ask for that one thing (ask_for).
-fn fix_perm(a: &mut App) { if let Some(Show::Fix(p)) = a.perm { ask_for(a, p); } }
+fn fix_perm(a: &mut App) { if let Some(Show::Fix(p)) = a.perm { opening::access(a, p); } }
 fn open_url(u: &str) { if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) { return; } let _ = std::process::Command::new("/usr/bin/open").arg(u).spawn(); }
 
 /// Proof: `OPENRAPPTER_WINDOW_IDS=1` prints the creature's own window numbers when what is shown changes, so a
@@ -1982,13 +1988,6 @@ fn prove(a: &mut App) {
         if let Some(n) = std::env::var("OPENRAPPTER_POKE").ok().and_then(|s| s.parse::<u32>().ok()) { if a.poked_at.is_none() && a.started.elapsed() > Duration::from_secs(2) { a.pokes = n; a.poked_at = Some(Instant::now()); } }
         let lived = a.shot.contains("little life") || std::env::var("OPENRAPPTER_MOOD_SHOTS").is_err();
         if a.proof.exit && ((lived && a.started.elapsed() > Duration::from_secs(12)) || a.started.elapsed() > Duration::from_secs(100)) { std::process::exit(0); }
-        return;
-    }
-    // `OPENRAPPTER_PRESS="Open the rappter"` presses the one button on the opening screen (with OPENRAPPTER_PERMS_FAKE,
-    // so macOS is never really asked); the run then quits once nothing is left to show.
-    if a.proof.press.as_deref() == Some("Open the rappter") {
-        if a.perm == Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) { open_rappter(a); }
-        else if a.perm != Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) && a.proof.exit { println!("after opening: {:?}", a.perm); std::process::exit(0); }
         return;
     }
     // `OPENRAPPTER_PRESS="Earlier asks"`: open past asks and print the list page; press Older and print it; open the
@@ -2107,6 +2106,7 @@ pub fn run() {
     let held = std::sync::atomic::AtomicBool::new(false);
     let keys = openrappter::senses::follow_keys(move |e| {
         use std::sync::atomic::Ordering::SeqCst;
+        if opening::key(&e) { return; }
         let down = match e { CreatureEvent::KeyDown(TalkMode::Ask) => true, CreatureEvent::KeyUp(TalkMode::Ask) => false, e => return tell(e) };
         let here = if down { CHAT_FRONT.load(SeqCst) } else { held.load(SeqCst) };
         held.store(down && here, SeqCst);
@@ -2120,7 +2120,7 @@ pub fn run() {
     if own { openrappter::given::warm(root.clone()); }
 
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![chat_request])
+        .invoke_handler(tauri::generate_handler![chat_request, opening::opening_request])
         // The pages it drew, for the frames in the window (ui_page.rs, `PLACE`): only a kept page that passed its check.
         .register_asynchronous_uri_scheme_protocol("drawn", |ctx, ask, answer| {
             let sha = if ctx.webview_label() == "chat" { ask.uri().path().trim_start_matches('/').to_string() } else { String::new() };
@@ -2185,9 +2185,10 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_badge: 0, chat_seen: vec![] }));
-    // The very first launch of a new install: the welcome waits in the card (the only thing that shows unasked).
-    if openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_badge: 0, chat_seen: vec![], opening: opening::State::load(&root) }));
+    // The very first launch of a new install is the opening's (mac_opening.rs, `first`); it opens when the app is ready.
+    // Where nothing may surface, the welcome waits in the card as before.
+    if !openrappter::no_ui::allowed() && openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }
     click_elsewhere_closes();
     menu_proof();
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }

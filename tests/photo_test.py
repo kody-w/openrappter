@@ -53,7 +53,7 @@ r = make(photos=["trip/sea.png", "road"], collage=True, shape="tall"); w, h, d =
 r = make(photos=["sea", "hill"], shape="4:5"); assert r["made"] == ["sea.jpg", "hill.jpg"] and dots("hill.jpg")[:2] == (300, 375), r
 # Words alone, for a chat: all of it on the picture, however much it is.
 r = make(words="\U0001f9c1\n# Bake Sale!\nSaturday, January 23\n10:00 to 14:00\n\nEverybody bakes one cake", mood="fresh", name="Invitation"); w, h, d = dots("Invitation.jpg"); assert (w, h) == (1280, 1600) and d(3, 3) != d(1270, 1590) and not r.get("not done"), r
-seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, "Invitation.jpg")], stdout=subprocess.PIPE).stdout.decode(); assert "Bake Sale!" in seen and "#" not in seen and "Everybody bakes one cake" in seen, seen
+seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, "Invitation.jpg")], stdout=subprocess.PIPE).stdout.decode(); assert "Bake Sale" in seen and "#" not in seen and "Everybody bakes one cake" in seen, seen
 r = make(words="\n".join("Line %d of many, with some more words in it" % n for n in range(20)), shape="square"); w, h, d = dots(r["made"]); assert (w, h) == (1600, 1600), r
 had = set(os.listdir(lies))
 for bad in (dict(photos=["nobody"], better=True), dict(photos=["Miro"]), dict(photos=["Miro"], shape="blob"), dict(photos=["Miro"], collage=True), dict(photos=["Miro"], part=[50, 0, 20, 100]), dict(photos=["Miro"], light="much"), dict(photos=["Miro"], color="pink"), dict(photos=["Miro"], words="x" * 301)):

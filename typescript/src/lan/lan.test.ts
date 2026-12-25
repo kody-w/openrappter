@@ -725,6 +725,17 @@ describe('LAN peers', () => {
     const quiet = await packChecks(home, { ...fake, find: async () => [] }, 0);
     expect(quiet[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(quiet[1].message).toContain('not advertising on the network');
+    // Identified itself, then did not answer in time: slow, not gone.
+    const hold = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse) { return this; });
+    const late = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const control = new AbortController();
+      setTimeout(() => control.abort(), 1500);
+      return control.signal;
+    });
+    const busy = await packChecks(home, fake, 0);
+    late.mockRestore();
+    hold.mockRestore();
+    expect(busy[1]).toMatchObject({ name: 'Pack: B', status: 'warn', message: 'there, but too slow to answer' });
     // Gone: a warning, not a crash.
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await b.stop();

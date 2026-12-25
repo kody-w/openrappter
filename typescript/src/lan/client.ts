@@ -25,7 +25,7 @@ export function unreachable(error: unknown) {
     'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }
 
-/** The connection was taken, then nothing came: the machine is on, but it or its gateway is stuck. */
+/** Something took the connection and then said nothing: most likely a stuck gateway or machine, but it has not proven who it is. */
 export const mute = (error: unknown) => (error as { mute?: boolean } | null)?.mute === true;
 
 export const slow = (error: unknown) => (error as { slow?: boolean } | null)?.slow === true;

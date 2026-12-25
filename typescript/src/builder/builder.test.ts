@@ -616,18 +616,23 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(Date.now() - started).toBeLessThan(18_000);
   });
 
-  it('takes the program down with it when it is killed outright', async () => {
-    // A real second process runs run(), is killed with no chance to clean up, and must not leave the program behind.
-    const pids = join(root, 'pids');
-    const file = join(root, 'long.sh');
-    writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
-    const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
-      `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
-    await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000 });
-    const pid = Number(readFileSync(pids, 'utf8'));
-    expect(() => process.kill(pid, 0)).not.toThrow();
-    parent.kill('SIGKILL');
-    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 15_000 });
+  it('takes the program down with it when it is killed outright, also at the moment the program starts', async () => {
+    // Real second processes run run(), are killed with no chance to clean up, and must not leave the program behind.
+    await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+      const pids = join(root, `pids${i}`), file = join(root, `long${i}.sh`);
+      writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
+      const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
+        `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
+      await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000, interval: 1 });
+      const pid = Number(readFileSync(pids, 'utf8'));
+      parent.kill('SIGKILL');
+      await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 15_000 });
+    }));
+  });
+
+  it('says when a program could not be started', async () => {
+    expect(await run([join(root, 'no-such-program')], root, 10_000)).toMatchObject({ code: null, out: expect.stringContaining('no-such-program') });
+    expect(await run([process.execPath, '-e', 'process.stdin.on("end",()=>process.exit(3)).resume()'], root, 10_000)).toMatchObject({ code: 3 }); // Nothing to read, and its own code.
   });
 
   it('cleans up when it is stopped by hand, and does not count that as a try', async () => {

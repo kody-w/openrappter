@@ -12,6 +12,7 @@ import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
+import { redact } from '../findings/complaints.js';
 import { closeFinding, findings, note, settle } from '../findings/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
@@ -1224,7 +1225,8 @@ function trialsIn(copy: string): string[] {
 /**
  * A session that tries to break what is in `dir`, in a copy of its own: nothing it does or leaves running can get into what was
  * read and checked. Asked twice at most. Its word that it tried is not enough: once, every command it gave was refused, and it
- * answered that all was well.
+ * answered that all was well. Why an attempt does not count goes to the log of this machine: a spent account, a refused
+ * command and a trial that does not run look the same in the pull request.
  */
 async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: string, text: string, until: number) {
   try {
@@ -1241,6 +1243,9 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
       // That all is well counts only from one that tried: the tests it left are run once more, and must be tests.
       const left = trialsIn(copy).filter(file => !before.includes(file)).map(file => file.split('\0')[0]);
       if (answer?.tried.length && left.length && await deps.trials(copy, left, Math.min(10 * minute, Math.max(minute, until - Date.now())))) return answer;
+      const why = code !== 0 ? `it ended with ${code ?? 'no code'}` : !answer ? 'it gave no answer in the form asked for' : !answer.tried.length ? 'it named nothing it tried'
+        : !left.length ? 'it left no test' : 'the tests it left do not run';
+      deps.log(`Attempt ${time + 1} to break it does not count: ${why}. Its last words: ${redact(tail(out)).replace(/\s+/g, ' ').slice(-400) || 'none'}`);
     }
   } finally { clearTrials(home); }
 }

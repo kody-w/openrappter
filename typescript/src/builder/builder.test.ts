@@ -1804,6 +1804,18 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect([readFileSync(join(root, 'tries'), 'utf8'), readFileSync(join(root, 'rounds'), 'utf8')]).toEqual(['xx', 'x']);
   });
 
+  it.each([
+    ['a session that could not work', `console.log('You have hit your limit');process.exit(1)`, 'it ended with 1. Its last words: You have hit your limit'],
+    ['an answer in no form', `console.log('I could not.')`, 'it gave no answer in the form asked for. Its last words: I could not.'],
+    ['a word without a test', `console.log(JSON.stringify({ok:true,tried:['a: b'],problems:[]}))`, 'it left no test'],
+  ])('leaves the reason in the log for %s, and not in the pull request', async (_, body, why) => {
+    const lines: string[] = [];
+    breaker(body);
+    expect(await build(home, { ...deps(), log: line => { lines.push(line); } }, { asked: true })).toMatchObject({ status: 'draft' });
+    expect(lines.filter(line => line.includes(why))).toHaveLength(2);
+    expect(words).not.toContain('last words');
+  });
+
   it('is heard when it names a fault without a list of what it tried, and may lock a folder', async () => {
     writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
     breaker(`fs.mkdirSync('locked/in',{recursive:true});fs.writeFileSync('locked/in/x','x');fs.chmodSync('locked',0);fs.writeFileSync('trial.test.ts','x');

@@ -19,18 +19,18 @@ async function live(statement: string) {
      endWhenFrozen(${JSON.stringify(home)},2000,100);const hold=ms=>{const end=Date.now()+ms;while(Date.now()<end);};
      await new Promise(r=>setTimeout(r,1500));${statement}`],
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, OPENRAPPTER_HOME: home } });
-  let out = '';
+  let out = '', said = ''; // Apart: a newer Node has warnings of its own to print.
   child.stdout.on('data', data => { out += data; });
-  child.stderr.on('data', data => { out += data; });
+  child.stderr.on('data', data => { said += data; });
   const timer = setTimeout(() => child.kill('SIGKILL'), 50_000);
   const [code, signal] = await new Promise<[number | null, string | null]>(done => child.once('close', (c, s) => done([c, s])));
   clearTimeout(timer);
-  return { code, signal, out };
+  return { code, signal, out, said };
 }
 
 it('ends a process that never comes round again, and the next run says so once', async () => {
-  const { code, signal, out } = await live(`execFileSync(process.execPath,['-e','setTimeout(()=>{},20000)']);console.log('came round')`);
-  expect(out).toBe('');
+  const { code, signal, out, said } = await live(`execFileSync(process.execPath,['-e','setTimeout(()=>{},20000)']);console.log('came round')`);
+  expect(out, said).toBe('');
   if (process.platform === 'win32') expect(code).toBe(1);
   else expect(signal).toBe('SIGKILL');
   expect(existsSync(join(home, 'gateway-froze.json'))).toBe(true);

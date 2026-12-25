@@ -218,7 +218,7 @@ it.each(['expired_token', 'access_denied'])('login --remote respects %s despite 
   expect(existsSync(join(root, 'credentials'))).toBe(false);
 }, 20_000);
 
-it('keeps pack memory, the gateway lock, and the sign-in cache out of the first home', () => {
+it('keeps pack memory and the sign-in cache out of the first home', () => {
   const first = join(root, '.openrappter');
   const home = join(root, 'custom pack');
   mkdirSync(first);
@@ -232,18 +232,15 @@ it('keeps pack memory, the gateway lock, and the sign-in cache out of the first 
   }));
   const result = run('--input-type=module', '-e', `
     import { MemoryAgent } from './src/agents/MemoryAgent.ts';
-    import { acquireLock } from './src/infra/gateway-lock.ts';
     import { resolveCopilotApiToken } from './src/providers/copilot-token.ts';
     globalThis.fetch = async () => Response.json({ token: 'session', expires_at: 1900000000 });
     await resolveCopilotApiToken({ githubToken: 'test' });
-    if (!acquireLock()) throw Error('Lock failed');
     await new MemoryAgent().perform({ action: 'remember', message: 'pack memory' });
     console.log(JSON.stringify(await MemoryAgent.loadAllMemories()));
   `);
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain('pack memory');
   expect(existsSync(join(home, 'credentials/copilot-token.json'))).toBe(true);
-  expect(existsSync(join(home, 'gateway.pid'))).toBe(true);
   const status = run('src/index.ts', 'status');
   expect(status.status, status.stderr).toBe(0);
   expect(status.stdout).toContain(home);

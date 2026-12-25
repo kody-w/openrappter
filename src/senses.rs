@@ -23,6 +23,8 @@ pub trait Senses: Send + Sync {
     fn over_done(&self) {}
     fn type_words(&self, words: &str) -> bool;
     fn read_window(&self) -> Result<String, CreatureFailure>;
+    /// The picture `read_window` just took, as a JPEG in base64: handed over once, and kept nowhere.
+    fn window_picture(&self) -> Option<String> { None }
 }
 
 pub struct NoSenses;
@@ -106,7 +108,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{alike, days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, small, voice_for, words_in, MacSenses, Recording};
+pub use mac::{alike, days, form, hold_keys, look, mail, mark, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, small, voice_for, words_in, MacSenses, Recording};
 #[cfg(target_os = "macos")]
 pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
@@ -114,6 +116,11 @@ pub use mac::ask_key_taken;
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs, pictures or recordings yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> bool { false }
+/// The buttons of other programs are seen on a Mac only.
+#[cfg(not(target_os = "macos"))]
+pub fn look(_: i32) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn mark(_: &serde_json::Value, _: f64, _: fn()) -> i32 { 2 }
 #[cfg(not(target_os = "macos"))]
 pub fn alike(_: &str) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -154,6 +161,7 @@ mod mac {
         fn rappter_free(text: *mut c_char);
         fn rappter_type(words: *const c_char) -> i32;
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
+        fn rappter_window_picture() -> *mut c_char;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
         fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32, page: i32) -> i32;
         fn rappter_alike(json: *const c_char) -> *mut c_char;
@@ -165,6 +173,8 @@ mod mac {
         fn rappter_photo(what: *const c_char, to: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
+        fn rappter_look(only: i32) -> *mut c_char;
+        fn rappter_mark(pid: i32, window: i32, name: *const c_char, menu: i32, x: f64, y: f64, w: f64, h: f64, seconds: f64, shown: extern "C" fn()) -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
         fn rappter_pdf_unseen(path: *const c_char, to: *const c_char, black: *const c_char) -> *mut c_char;
         fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
@@ -217,6 +227,18 @@ mod mac {
         let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
         let (Some(from), Some(to)) = (c(path), c(to)) else { return false };
         unsafe { rappter_small(from.as_ptr(), to.as_ptr(), most) == 0 }
+    }
+
+    /// What can be pressed in the front window, and its menus (native/Show.swift), as JSON. `only`: of this program, for a trial; 0 is any.
+    pub fn look(only: i32) -> Option<String> { Some(unsafe { owned(rappter_look(only)) }).filter(|t| !t.is_empty()) }
+    /// A mark on one of them, on the main thread, until `seconds` are over or it changes. `shown` once it stands.
+    pub fn mark(m: &serde_json::Value, seconds: f64, shown: fn()) -> i32 {
+        static SHOWN: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+        extern "C" fn stands() { if let Some(f) = SHOWN.get() { f(); } }
+        let _ = SHOWN.set(shown);
+        let (n, i) = (|k: &str| m[k].as_f64().unwrap_or(0.0), |k: &str| m[k].as_i64().unwrap_or(0) as i32);
+        let Ok(name) = CString::new(m["name"].as_str().unwrap_or("")) else { return 2 };
+        unsafe { rappter_mark(i("pid"), i("window"), name.as_ptr(), (m["menu"] == true) as i32, n("x"), n("y"), n("w"), n("h"), seconds, stands) }
     }
 
     /// What stands in this Mac's calendars from one day to another (native/Days.swift), as JSON.
@@ -347,6 +369,7 @@ mod mac {
             let words = unsafe { owned(out) };
             match code { 0 => Ok(words), 1 => Err(CreatureFailure::Unavailable), _ => Err(CreatureFailure::NothingToRead) }
         }
+        fn window_picture(&self) -> Option<String> { Some(unsafe { owned(rappter_window_picture()) }).filter(|p| !p.is_empty()) }
     }
     #[cfg(test)]
     #[test]

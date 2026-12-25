@@ -18,7 +18,7 @@ impl Perm {
         match self {
             Perm::Microphone => "hear you when you hold the keys and talk",
             Perm::Screen => "look at your screen when you ask about what's on it",
-            Perm::Accessibility => "hear the hold keys from any app, and type or click for you when you ask",
+            Perm::Accessibility => "hear the hold keys from any app, and type for you when you ask",
         }
     }
     /// The word used in `OPENRAPPTER_PERMS_FAKE` and in logs.

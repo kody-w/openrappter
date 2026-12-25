@@ -179,7 +179,7 @@ fn a_plain_soul_of_an_earlier_day_is_brought_up_to_date_and_a_changed_one_is_lef
     let guid = std::fs::read_to_string(r.home.join("mind/me.guid")).unwrap();
     let soul = r.home.join("mind/homes").join(guid.trim()).join("soul.md");
     let now = std::fs::read_to_string(&soul).unwrap();
-    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
+    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), (now.split("From this chat you don't see").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
         std::fs::write(&soul, was).unwrap();
         one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
         assert_eq!(std::fs::read_to_string(&soul).unwrap(), then);
@@ -510,6 +510,12 @@ fn what_goes_along_unseen_is_named_and_taken_out() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 #[test]
+fn a_button_is_shown_and_never_guessed() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/show_where_test.py")).env("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
 fn lots_are_drawn_by_real_chance() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -554,6 +560,42 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
         let v = post(r.port, json!({"user_input": "look Eyes"})).1; let a = v["response"].as_str().unwrap_or("").to_string(); assert!(a.contains(want), "{name}: {a}");
         // With the next question this comes back without the picture: whoever saw it must not think it was guessed.
         assert_eq!(v["agent_logs"].as_str().unwrap().contains("You looked at the picture itself for that answer"), name == "sees", "{v}");
+    }
+}
+
+/// The picture of the window in front goes along with the one question it was taken for: by the rule for a photo that was
+/// handed over, never into the chat's words, and to nobody when something in the window is private.
+#[test]
+fn the_window_is_looked_at_and_not_only_read() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; t='%d %s %s' % (len(c)-1, 'the window in front' in c[0]['text'], \"can't see the picture\" in c[0]['text']); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (name, one, sees) in [("window", claude, true), ("window-words", account("other", see), false)] {
+        let r = rig_with(name, 4, 5000, vec![one]);
+        let ask = |words: &str, w: Value| { let v = post(r.port, json!({"user_input": words, "window": w})); assert_eq!(v.0, 200, "{}", v.1); v.1["response"].as_str().unwrap_or("").to_string() };
+        let picture = json!({"name": "the window in front", "jpeg": "/9j/aGk="});
+        assert_eq!(ask("think which bar is the tallest", picture.clone()), if sees { "1 True False" } else { "0 True True" }, "{name}");
+        let private = ask("think Card 4111 1111 1111 1111", picture);
+        assert!(private.starts_with("I kept that on this computer") && private.ends_with("Nothing was sent anywhere."), "{name}: neither the words nor the picture: {private}");
+        assert_eq!(ask("think and now", json!({"name": "x", "jpeg": "GIF8 not one"})), "0 False False", "{name}: only a picture is taken for one");
+        assert_eq!(ask("think and now", Value::Null), "0 False False", "{name}: the next question has none of it");
+        // Nothing of it is written down, in no file of its home.
+        let mut dirs = vec![r.home.clone()];
+        while let Some(d) = dirs.pop() { for f in std::fs::read_dir(d).unwrap().flatten() { let p = f.path();
+            if p.is_dir() { dirs.push(p); } else if let Ok(b) = std::fs::read(&p) { assert!(!b.windows(8).any(|w| w == b"/9j/aGk="), "{} holds the picture", p.display()); } } }
+    }
+}
+
+/// An account that answers with nothing when three come at once gets the newest two and hears which one is missing; one that
+/// lets none through is told so, and not that it can only read.
+#[test]
+fn three_pictures_that_come_back_empty_go_again_as_two() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; n=len(c)-1; w=c[0]['text']; n > MOST and sys.exit('Model x returned no choices: {}'); t='%d %s %s' % (n, 'Not along this time, and seen by you only if you saw it a moment ago: 0.' in w, 'did not get through just now' in w and 'takes only words' not in w); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    for (name, most, want) in [("few", "2", "2 True False"), ("nothing", "0", "0 False True")] {
+        let mut claude = account("claude-x", &see.replace("MOST", most)); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+        let r = rig_with(name, 4, 5000, vec![claude]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(3)]\n        return 'seen'\n").unwrap();
+        assert_eq!(said(r.port, "look Photos"), want, "{name}");
     }
 }
 

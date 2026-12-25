@@ -98,12 +98,12 @@ assert json.loads(a.perform(file="scan 2.png"))["status"] == "success" and json.
 # Several raptrs at once, each asked once; one that fails does not take the others along.
 import time
 home("trike", {"name": "Trike", "for": "Side venture"}); H = ability(me, "herd_agent"); h = H.HerdAgent(); ask = lambda **k: json.loads(h.perform(**k))
-assert h.metadata["parameters"]["properties"]["asks"]["items"]["properties"]["raptr"]["enum"] == ["Rex", "Trike"], "a home at work on a job is none of them"
-t = time.time(); two = ask(asks=[{"raptr": "Rex", "words": "a"}, {"raptr": "Trike", "words": "b"}, {"raptr": "Rex", "words": "c"}])
+assert h.metadata["parameters"]["properties"]["asks"]["items"]["properties"]["dino"]["enum"] == ["Rex", "Trike"], "a home at work on a job is none of them"
+t = time.time(); two = ask(asks=[{"dino": "Rex", "words": "a"}, {"dino": "Trike", "words": "b"}, {"dino": "Rex", "words": "c"}])
 assert time.time() - t < 1.1, "side by side"
 assert (two["status"], two["message"], [x["status"] for x in two["answers"]], two["answers"][0]["message"]) == ("success", "1 of 2 answered.", ["success", "error"], "Rex heard: a\n\nc"), two
-assert ask(raptr="Rex", words="hi")["message"] == "Rex heard: hi" and ask(asks='[{"raptr": "Rex", "words": "hi"}]')["raptr"] == "Rex"
-for bad in ({}, {"asks": []}, {"asks": ["x"]}, {"asks": [{"raptr": "Rex"}]}, {"asks": [{"raptr": str(i), "words": "x"} for i in range(9)]}): assert ask(**bad)["status"] == "error", bad
+assert ask(raptr="Rex", words="hi")["message"] == "Rex heard: hi" and ask(asks='[{"dino": "Rex", "words": "hi"}]')["dino"] == "Rex"
+for bad in ({}, {"asks": []}, {"asks": ["x"]}, {"asks": [{"dino": "Rex"}]}, {"asks": [{"dino": str(i), "words": "x"} for i in range(9)]}): assert ask(**bad)["status"] == "error", bad
 # Two versions side by side: every difference, also when the lines of a PDF break elsewhere and the pages' feet moved.
 S, D = R.sentences, R.compared
 old = ["1. The works end by 30 June.", "2. The owner pays 48,000 dollars, in three parts.", "3. The gate stays green.", "4. 5 years of warranty.", "5. Either side may end it."]

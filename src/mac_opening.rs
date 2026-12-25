@@ -384,7 +384,7 @@ fn show_tile(a: &mut App, p: Perm) {
     let title = words("Drag me into the list", 17.0, true, r(108.0, 66.0, 280.0, 24.0), false);
     let text = words(match p {
         Perm::Screen => "This turns on \u{201c}See your screen\u{201d}. If your Mac offers \u{201c}Quit & Reopen\u{201d}, choose it.",
-        _ => "This turns on \u{201c}Click and type\u{201d}. Am I in the list already? Then turn on my switch.",
+        _ => "This turns on \u{201c}Type for you\u{201d}. Am I in the list already? Then turn on my switch.",
     }, 13.0, false, r(108.0, 24.0, 290.0, 38.0), true);
     let later = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str("Not now"), Some(&a.face), Some(sel!(pressed:)), mtm()) };
     later.setTag(TILE); later.setBordered(false); later.setFrame(r(410.0, 40.0, 76.0, 30.0));

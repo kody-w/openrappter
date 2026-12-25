@@ -99,7 +99,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -138,9 +138,9 @@ fn own_home(openrappter: &Path, root: &Path) -> std::io::Result<String> {
         // A rappter that came after the mind was made gives its soul once, while the home still has the plain one.
         let kernel = crate::brainstem::own_kernel(root);
         let (has, bare, now) = (std::fs::read(dir.join("soul.md")).ok(), std::fs::read(kernel.join("soul.md")).ok(), plain_soul(&kernel).ok());
-        // A plain one from before WINDOW was written is brought up to date.
-        let before = bare.clone().map(|mut b| { b.extend_from_slice(WHO.as_bytes()); b });
-        if has.is_some() && [&bare, &before, &now].contains(&&has) {
+        // A plain one from before WINDOW or KEYS was written is brought up to date.
+        let earlier = |parts: &[&str]| bare.clone().map(|mut b| { for p in parts { b.extend_from_slice(p.as_bytes()); } b });
+        if has.is_some() && [&bare, &earlier(&[WHO]), &earlier(&[WHO, WINDOW]), &now].contains(&&has) {
             let theirs = std::fs::read(crate::rappter::soul_file(openrappter)).ok().filter(|s| !s.trim_ascii().is_empty());
             if let Some(s) = theirs.or(now).filter(|s| Some(s) != has.as_ref()) { std::fs::write(dir.join("soul.md"), s)?; }
         }
@@ -162,12 +162,21 @@ pub fn hatch(openrappter: &Path, more: &str) -> std::io::Result<String> {
     Ok(guid)
 }
 
+/// A JPEG in base64, of a size that a window's picture has.
+fn is_jpeg(p: &str) -> bool { p.starts_with("/9j/") && p.len() < 6_000_000 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) }
+
 /// Without a rappter of the person's own: the Brainstem's soul as it is, and after it who this one is.
 const WHO: &str = "\n\n## Who you are here\n\nIn this home you are OpenRappter, the person's own assistant on this computer: the small dinosaur at the top of their \
 screen. You run on a Brainstem. When asked who you are, say that you are their OpenRappter.\n";
 /// Its window has none of the Brainstem page's buttons.
 const WINDOW: &str = "There is no VS Code button and no transcript to export here. When something you learned goes wrong, offer to take it back or to learn it again.\n";
-fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; s.extend_from_slice(WHO.as_bytes()); s.extend_from_slice(WINDOW.as_bytes()); Ok(s) }
+/// How somebody shows it the window they are in: from the chat alone it sees none.
+#[cfg(target_os = "macos")]
+const KEYS: &str = "From this chat you don't see what is on their screen. When they want you to look at the window they are in, tell them the keys: hold Option, Shift and Space, \
+ask, and let go. Then you get that one window, for that one question, and it is not kept.\n";
+#[cfg(not(target_os = "macos"))]
+const KEYS: &str = "From this chat you don't see what is on their screen. They can drop a picture of it here.\n";
+fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; for more in [WHO, WINDOW, KEYS] { s.extend_from_slice(more.as_bytes()); } Ok(s) }
 
 fn furnish(openrappter: &Path, root: &Path, guid: &str, more: &str) -> std::io::Result<()> {
     let dir = root.join("homes").join(guid);
@@ -238,7 +247,10 @@ impl Door {
             _ => {}
         }
         let key = ["idempotency_key", "idempotencyKey"].iter().filter_map(|k| ask.remove(*k)).find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from));
-        let Some(key) = key else { return self.think(ask, None) };
+        // The picture of the window in front (native/Senses.swift) goes along with this one question, and is no part of its words.
+        let window = ask.remove("window").filter(|w| w["jpeg"].as_str().is_some_and(is_jpeg));
+        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); } ask };
+        let Some(key) = key else { return self.think(with(ask), None) };
         // The same send again (a lost connection, a second tap) gets the first answer; it is not asked or written down twice.
         let asked = Value::Object(ask.clone()).to_string();
         let slot = {
@@ -252,7 +264,7 @@ impl Door {
         if let Some(a) = first.as_ref() { return a.clone(); }
         let stop = self.stop_sign(&key);
         let _ = std::fs::remove_file(&stop);
-        let mut a = self.think(ask, Some(&stop));
+        let mut a = self.think(with(ask), Some(&stop));
         if std::fs::remove_file(&stop).is_ok() && a.0 != 200 { a = (499, json!({"error": "It was called off."})); }
         // A failure is not an answer: the next try may ask again.
         if a.0 == 200 { *first = Some(a.clone()); }
@@ -323,6 +335,7 @@ impl Door {
             None | Some(Value::Null) => None,
             Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
         };
+        let window = ask.remove("window");
         // Files the caller hands over (given.rs). A path in the words alone opens nothing here: an AI may have written them.
         let files = ask.remove("files").map(|f| crate::chat::list(&f)).unwrap_or_default();
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
@@ -346,6 +359,7 @@ impl Door {
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
+        if let Some(w) = window { job["window"] = w; }
         // What the window told them when they came back (away.rs), so that they can ask about it.
         let told = (rank == PERSON && ask["session_id"] == crate::chat::WINDOW).then(|| crate::away::told(self.home(), crate::jobs::now())).flatten();
         if let Some((line, _)) = &told { job["told"] = json!(line); }

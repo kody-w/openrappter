@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.53.0
+
+- The question about the window in front (Option, Shift and Space) takes the picture of that window along, not only its words: a chart, a photo or a red light can be asked about. It goes by the rule for a photo somebody hands over, only to its own mind, only with this question, and is written down nowhere, held by tests (card "It Looks, Not Only Reads").
+- Asked in the chat, it knows these keys and says that it doesn't see the screen from there.
+- "Where is ...?" in a program that hides its window: it says that it can't see into it, not that the button isn't there (card "Show Me Where").
+
+## 4.52.0
+
+- "Where do I turn on subtitles?": a green mark on the button in the window in front, found by its name. It never presses, takes no keyboard, lets clicks through, and goes when the window moves, scrolls or changes. Two of one name: it asks which. The AI gets names of buttons and menus only, never what stands in the window (card "It does your work"; rival card "Show Me Where").
+- It no longer says that it can click: it types for you, held by a test (card "No promise it can't keep"; rival card "It Says Click, and Can't").
+
+## 4.51.0
+
+- A new dino gets a shape nobody here has: stegosaurus, pteranodon and ankylosaurus came along (card "The Fourth Dino").
+- "Dino" everywhere a person or the AI reads it, held by a test (card "Dinos, not raptrs").
+- When an account sends back nothing for many pictures, they go again as the newest two, then one; if none gets through, it says that instead of "I can only read words" (card "It can see").
+
 ## 4.50.0
 
 - "My mail says it is too big": a film is made small enough (under 17 MB), weighed, and pressed again until it is.

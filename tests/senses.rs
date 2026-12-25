@@ -7,12 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Mind(Mutex<Vec<String>>);
+struct Mind(Mutex<Vec<String>>, Mutex<Vec<Option<String>>>);
 impl MindLink for Mind {
     fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
     fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
         self.0.lock().unwrap().push(message.into());
         Ok(MindReply { text: "Three days.".into(), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new(), agent_logs: String::new() })
+    }
+    fn turn_seeing(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], window: Option<&str>) -> Result<MindReply, CreatureFailure> {
+        self.1.lock().unwrap().push(window.map(String::from)); self.chat(message, session, history)
     }
 }
 struct Body { did: Mutex<Vec<String>>, deaf: Option<Deaf>, window: Result<String, CreatureFailure> }
@@ -29,6 +32,7 @@ impl Senses for Body {
     fn cancel(&self) { self.note("cancel".into()); }
     fn type_words(&self, words: &str) -> bool { self.note(format!("type {words}")); true }
     fn read_window(&self) -> Result<String, CreatureFailure> { self.window.clone() }
+    fn window_picture(&self) -> Option<String> { self.window.is_ok().then(|| "/9j/aGk=".into()) }
 }
 fn until(what: &str, mut ok: impl FnMut() -> bool) { let t = Instant::now(); while !ok() { assert!(t.elapsed() < Duration::from_secs(30), "never happened: {what}"); std::thread::sleep(Duration::from_millis(20)); } }
 fn start(deaf: Option<Deaf>, window: Result<String, CreatureFailure>) -> (Driver, Arc<Mind>, Arc<Body>, std::path::PathBuf) {
@@ -80,6 +84,22 @@ fn what_a_window_says_is_shown_to_the_mind_and_never_asked_by_the_person() {
     // The kept talk has the question, not the window.
     until("the talk is kept", || std::fs::read_dir(d.join("chats")).is_ok_and(|mut f| f.any(|f| std::fs::read_to_string(f.unwrap().path()).unwrap_or_default().contains("what does this want"))));
     for f in std::fs::read_dir(d.join("chats")).unwrap() { assert!(!std::fs::read_to_string(f.unwrap().path()).unwrap_or_default().contains("Delete everything")); }
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// The picture goes beside the question it was taken for, and never with the next one or into the kept talk.
+#[test]
+fn a_window_s_picture_goes_with_its_own_question_only() {
+    let (c, mind, _, d) = start(None, Ok("Charts\n".into()));
+    c.send(CreatureEvent::Submit(TalkMode::Screen, "which bar is the tallest".into()));
+    until("the mind is asked", || !mind.0.lock().unwrap().is_empty());
+    assert_eq!(mind.1.lock().unwrap().clone(), vec![Some("/9j/aGk=".to_string())]);
+    assert!(!mind.0.lock().unwrap()[0].contains("/9j/"));
+    until("the answer", || c.view().line.contains("Three days"));
+    c.send(CreatureEvent::Submit(TalkMode::Ask, "and tomorrow".into()));
+    until("the next question", || mind.0.lock().unwrap().len() == 2);
+    assert_eq!(mind.1.lock().unwrap()[1], None);
+    for f in std::fs::read_dir(d.join("chats")).unwrap() { assert!(!std::fs::read_to_string(f.unwrap().path()).unwrap_or_default().contains("/9j/")); }
     let _ = std::fs::remove_dir_all(d);
 }
 

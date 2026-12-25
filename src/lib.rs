@@ -53,6 +53,7 @@ pub mod report;
 pub mod words;
 pub mod driver;
 pub mod dates;
+pub mod show_where;
 pub mod device;
 pub mod jobs;
 pub mod nightly;

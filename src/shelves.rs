@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Always loaded: the kernel's own and OpenRappter's own hands.
-pub const CORE: [&str; 20] = ["chance_agent.py", "photo_agent.py", "change_file_agent.py", "draft_mail_agent.py", "past_talks_agent.py", "make_file_agent.py", "read_file_agent.py", "file_away_agent.py", "fill_form_agent.py", "calendar_agent.py", "take_back_agent.py", "lead_agent.py", "long_job_agent.py", "web_agent.py", "basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "shelf_agent.py", "controller_shelf_agent.py", "show_page_agent.py"];
+pub const CORE: [&str; 21] = ["show_where_agent.py", "chance_agent.py", "photo_agent.py", "change_file_agent.py", "draft_mail_agent.py", "past_talks_agent.py", "make_file_agent.py", "read_file_agent.py", "file_away_agent.py", "fill_form_agent.py", "calendar_agent.py", "take_back_agent.py", "lead_agent.py", "long_job_agent.py", "web_agent.py", "basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "shelf_agent.py", "controller_shelf_agent.py", "show_page_agent.py"];
 /// How many abilities may be loaded at once, beyond the core (see `docs/shelves.md` for why this number).
 pub const CAP: usize = 12;
 /// Unused this many days: back on the shelf.

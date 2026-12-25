@@ -285,7 +285,7 @@ fn mend(door: &Arc<Door>, f: &Value) -> Result<(String, Value), Stop> {
     let homes = mind.join("homes");
     let place = file.parent().ok_or_else(|| left("it is not one of my abilities"))?;
     // Only where every step has a way back (abilities.rs): the shared abilities and the person's own.
-    if !door.learned().dirs().iter().any(|d| d == place) && place.parent().and_then(Path::parent) == Some(&homes) { return Err(left("it belongs to another raptr, where I have no way back")); }
+    if !door.learned().dirs().iter().any(|d| d == place) && place.parent().and_then(Path::parent) == Some(&homes) { return Err(left("it belongs to another dino, where I have no way back")); }
     let ours = door.learned().dirs().iter().any(|d| d == place);
     if !ours || !short.ends_with("_agent.py") { return Err(left("it is not one of my abilities")); }
     if crate::shelves::CORE.contains(&short.as_str()) { return Err(left("it comes with the app, so it is mended there")); }

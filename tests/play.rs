@@ -284,12 +284,12 @@ fn one_raptr_asks_another_and_it_stays_with_that_one() {
     assert_eq!(ask("rex", "hello"), (0, "you said hello".into()));
     assert_eq!(openrappter::herd::open(&r.home, &rex)["turns"].as_array().unwrap().len(), 2, "it stands in Rex's own talk");
     let (code, said) = ask("Nobody", "hello");
-    assert!(code == 1 && said.contains("no raptr called Nobody") && said.contains("The others are Rex."), "{said}");
+    assert!(code == 1 && said.contains("no dino called Nobody") && said.contains("The others are Rex."), "{said}");
     // The ability knows who is there by itself, each time it is loaded.
     let look = "import sys, json, importlib.util as u\nclass B:\n    def __init__(self, name=None, metadata=None): pass\nimport types\nm = types.ModuleType('basic_agent'); m.BasicAgent = B; sys.modules['basic_agent'] = m\ns = u.spec_from_file_location('h', sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h)\nprint(json.dumps(h.HerdAgent().metadata))";
     let o = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c", look]).arg(file(r.door.me())).output().unwrap();
     let m: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
-    assert_eq!(m["parameters"]["properties"]["asks"]["items"]["properties"]["raptr"]["enum"], json!(["Rex"]));
+    assert_eq!(m["parameters"]["properties"]["asks"]["items"]["properties"]["dino"]["enum"], json!(["Rex"]));
     assert!(m["description"].as_str().unwrap().contains("Rex: business"), "{m}");
 }
 

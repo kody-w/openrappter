@@ -383,7 +383,7 @@ var screens = {
     }
     function open(kind) { send({ t: "access", kind: kind }); }
     var w = all ? W.control : later ? W.later : W.access;
-    show(copy(w), h(".card.large.in.d2", null, row("ax", "Click and type", "Only when you ask for something", "Off. I can answer, but not type for you."), row("screen", "See your screen", "To read the window you ask about", "Off. I can’t read what is on your screen.")),
+    show(copy(w), h(".card.large.in.d2", null, row("ax", "Type for you", "Only when you ask for something", "Off. I can answer, but not type for you."), row("screen", "See your screen", "To read the window you ask about", "Off. I can’t read what is on your screen.")),
       all ? foot(main(me.only ? "Done" : "Continue", after)) : later ? foot(h("button.btn.second", { onclick: after }, me.only ? "Close" : "Continue for now")) : foot(link("Not now", function () { send({ t: "not-now" }); go("access", "later"); }), main("Open System Settings", function () { open(p.ax ? "screen" : "ax"); })));
   },
   shortcut: function () {

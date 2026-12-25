@@ -1,4 +1,10 @@
-**OpenRappter 4.50.0.** A film too big for a mail becomes small enough. Subtitles under a film, as it is said or in another language. A part cut out of a film keeps its shape.
+**OpenRappter 4.53.0.** Hold Option, Shift and Space and ask "which bar is the tallest?": it now looks at the window in front of you, and doesn't only read the words in it. That one window, for that one question, and it is not kept. When something private stands in it, nothing leaves your computer. On a Mac.
+
+**New in 4.52.0.** "Where do I turn on subtitles?": it puts a green mark on the button in the window in front of you, and you press it. The mark goes as soon as the window changes. On a Mac.
+
+**New in 4.51.0.** They are dinos, and now of six kinds: a new one hatches as a stegosaurus, a pteranodon or an ankylosaurus, a shape you do not have yet. Several pictures at once are seen more reliably.
+
+**New in 4.50.0.** A film too big for a mail becomes small enough. Subtitles under a film, as it is said or in another language. A part cut out of a film keeps its shape.
 
 **New in 4.49.0.** "Only the part where Ben tries it": it cuts a part out of a film. It tells silence, music and talking apart. Tickets with lines to write on have large letters.
 

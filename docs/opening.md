@@ -9,7 +9,7 @@ you try each one. It takes a few minutes, and you can skip every step.
 2. **Let me hear you.** One button. macOS asks twice: for the microphone, and for turning speech into words.
 3. **Say "Wake up".** Proof that it hears you. The words are recognized on your Mac, and nothing said here goes to an AI.
 4. **Choose who thinks for me.** An AI you are signed in to already, GitHub Copilot, or Apple's own on this Mac.
-5. **Let me help on screen.** Two lists in System Settings: Accessibility (click and type) and Screen Recording (see
+5. **Let me help on screen.** Two lists in System Settings: Accessibility (type for you) and Screen Recording (see
    your screen). The window makes way for a small tile. Drag it into the list, or press it to see the app in Finder and
    use the + below the list. It notices when the switch is on.
 6. **Call me from anywhere.** Hold Option and Space. If another program has those keys, it shows the menu bar instead.

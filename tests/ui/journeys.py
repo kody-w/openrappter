@@ -479,7 +479,7 @@ def it_hatches_and_asks_what_it_is_for(ctx):
     assert pg.get_attribute("#box", "placeholder") == "Tell Fern what it is for" and pg.evaluate("document.activeElement.id") == "box"
     assert pg.input_value("#box") == "half" and not sent(pg, "desk") and not sent(pg, "ask-raptr"), "words typed meanwhile wait for the newborn"
     ask(pg, "You're for my garden", ".msg:last-child .words"); until(pg, "/What grows/.test(document.getElementById('thread').innerText)"); assert pg.get_attribute("#box", "placeholder") == "Ask me anything"
-    pg = page(ctx); pg.click("#who"); pg.click("text=New raptr"); pg.wait_for_selector(".nest.rock"); pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
+    pg = page(ctx); pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(".nest.rock"); pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
     pg.wait_for_timeout(3600); assert pg.inner_text("#name") == "Rappter" and not pg.errors
 
 @journey

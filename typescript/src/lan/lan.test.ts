@@ -725,6 +725,27 @@ describe('LAN peers', () => {
     const quiet = await packChecks(home, { ...fake, find: async () => [] }, 0);
     expect(quiet[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(quiet[1].message).toContain('not advertising on the network');
+    // On a later line of OpenRappter, which names no build: not older, and no help in proving one.
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port }, update: { mode: 'auto', onlyProven: true } }));
+    const out = 'f'.repeat(40);
+    put(home, 'update/state.json', JSON.stringify({ checked: { at: Date.now(), target: out, behind: 1, ahead: 0, newer: [out] } }));
+    const says = async (told: object) => {
+      const real = ServerResponse.prototype.end;
+      const other = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse, body?: unknown) {
+        return real.call(this, JSON.stringify({ ...JSON.parse(String(body)), build: undefined, ...told }), 'utf8');
+      });
+      const [, update, member] = await packChecks(home, fake, 0);
+      other.mockRestore();
+      return { update, member };
+    };
+    const later = await says({ version: '99.1.0' });
+    expect(later.member).toMatchObject({ name: 'Pack: B', status: 'pass', message: 'Answering; runs OpenRappter 99.1.0, a later line that names no build' });
+    expect(later.update).toMatchObject({ name: 'Update', status: 'warn' });
+    expect(later.update.detail).toContain('takes none by itself');
+    expect((await says({ version: '1.0.0' })).member).toMatchObject({ status: 'warn', message: expect.stringContaining('an older OpenRappter') });
+    expect((await says({ version: '99.1.0', build: 'abcdef12' })).update.detail).toContain('once the pack has proven it');
+    rmSync(join(home, 'update'), { recursive: true });
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
     // Identified itself, then did not answer in time: slow, not gone.
     const hold = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse) { return this; });
     const late = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {

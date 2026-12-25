@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeFinding, findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followMain, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps, type Ran } from './index.js';
 import { toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
@@ -1244,6 +1244,75 @@ describe('merging its own', () => {
     expect(needsPerson(['typescript/src/lan/wake.ts', 'typescript/src/lanes.ts'], { mergePaths: ['typescript/src/lan/'] })).toEqual(['typescript/src/lanes.ts']);
     const moved = { at: 1, tries: 1, outcome: 'opened' as const, subject: 'x', why: '', pr: 7, head, approved: true, files: ['typescript/src/lan/gate.ts', 'typescript/src/tui/a.ts'], based: 0 };
     expect(holdsMerge({ ...buildSettings(home), mode: 'merge' }, moved, green as never)).toBe('a person merges changes to typescript/src/lan/gate.ts');
+  });
+});
+
+describe('what fails on main on GitHub', () => {
+  const gh = (run: object, jobs: object[], logs: Record<string, string>): Deps => ({ ...deps(), gh: async (...args) => {
+    calls.push(args);
+    if (args[1] === 'list') return JSON.stringify([run]);
+    if (args.includes('--json')) return JSON.stringify({ jobs });
+    return logs[args[args.indexOf('--job') + 1]];
+  } });
+  const at = (text: string) => text.split('\n').map(row => `TypeScript\tRun npm test\t2026-12-23T10:00:00.0000000Z ${row}`).join('\n');
+  const failing = at('⎯⎯ Failed Tests 2 ⎯⎯\n FAIL  src/a.test.ts > waits\nError: x\n FAIL  src/b.test.ts > answers\nError: y\n Test Files  2 failed | 9 passed (11)');
+  const ran = [{ conclusion: 'failure' }];
+
+  it('files one finding of kind test per test file that failed, with the test and the check, and not when nothing ran', async () => {
+    const jobs = [{ databaseId: 1, name: 'TypeScript (Node 20)', conclusion: 'failure', steps: ran }, { databaseId: 2, name: 'TypeScript (Node 22)', conclusion: 'failure', steps: ran },
+      { databaseId: 3, name: 'Python (3.12)', conclusion: 'cancelled', steps: ran }, { databaseId: 4, name: 'Boundary check', conclusion: 'failure', steps: [] }];
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, jobs, { 1: failing, 2: failing, 3: failing, 4: failing });
+    expect(await followMain(home, api)).toEqual(['main: src/a.test.ts fails on main on GitHub', 'main: src/b.test.ts fails on main on GitHub']);
+    const a = findings(home).find(f => f.subject === 'src/a.test.ts fails on main on GitHub')!;
+    expect(a).toMatchObject({ kind: 'test', count: 1, detail: 'Failed in the check TypeScript (Node 20), TypeScript (Node 22) of CI run 9 on main: src/a.test.ts > waits' });
+    expect(calls.filter(c => c.includes('--job')).map(c => c[c.indexOf('--job') + 1])).toEqual(['1', '2']);
+    expect(await followMain(home, api)).toEqual([]); // The same run counts once.
+    noteShaky(home, [], []); // All passing here says nothing about another system.
+    expect(next(findings(home).filter(f => f.subject.endsWith('on GitHub')), buildState(home))).toMatchObject({ kind: 'test', count: 1 }); // It is built.
+    expect(findings(home).find(f => f.id === a.id)!.count).toBe(1);
+    await followMain(home, gh({ databaseId: 10, conclusion: 'success' }, [], {}));
+    expect(findings(home).filter(f => f.kind === 'test')).toEqual([]);
+  });
+
+  it('is looked at every two hours by itself, also when there is nothing else to do', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now, true);
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 2 * hour });
+    try { await followMain(home, gh({ databaseId: 9, conclusion: 'success' }, [], {})); } finally { vi.useRealTimers(); }
+    tendBuilder(home, start, now + 3 * hour, true); // It has looked.
+    expect(start).toHaveBeenCalledTimes(1);
+    tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
+    expect(start).toHaveBeenCalledTimes(2);
+    configure({ mode: 'off' });
+    tendBuilder(home, start, now + 9 * hour, true);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits two hours again also when it could not look', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now - 2 * hour, true);
+    const none: Deps = { ...deps(), gh: async () => { throw new Error('spawn gh ENOENT'); } };
+    expect(await followMain(home, none)).toEqual([expect.stringContaining('spawn gh ENOENT')]);
+    const out = { ...deps(), gh: async () => { throw Object.assign(new Error('Command failed'), { stderr: 'gh: Bad credentials (HTTP 401)' }); } };
+    expect((await followMain(home, out))[0]).toMatch(/^main: could not look \(gh is not signed in to GitHub: /);
+    expect(buildState(home).mainRun).toBeUndefined();
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2.1 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no private text into a finding', async () => {
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, [{ databaseId: 1, name: 'TypeScript', conclusion: 'failure', steps: ran }],
+      { 1: at('⎯⎯ Failed Tests 1 ⎯⎯\n FAIL  src/a.test.ts > reaches Kitchen-Box\nError: x\n Test Files  1 failed | 9 passed (10)') });
+    await followMain(home, api);
+    expect(findings(home).map(f => f.detail)).toEqual(['Failed in the check TypeScript of CI run 9 on main']);
   });
 });
 

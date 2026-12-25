@@ -73,6 +73,9 @@ describe('the builder that starts by itself', () => {
     // Once it can go about its work, that is over.
     closeFinding(home, id);
     await command('tick');
+    expect(buildState(home).stuck?.why).toContain('gh is not where it looks'); // It cannot see main without it.
+    writeFileSync(join(home, 'gh'), '#!/bin/sh\necho "[]"\n', { mode: 0o755 });
+    await command('tick');
     expect(buildState(home).stuck).toBeUndefined();
   }, 30_000);
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { steps, upNext } from '../builder/growth.js';
-import { build, buildSettings, buildState, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, stillSignedOut, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followMain, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, stillSignedOut, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings } from '../findings/pack.js';
 import { resources } from '../lan/homeostasis.js';
@@ -99,12 +99,15 @@ export function registerBuilderCommand(program: Command): void {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     let blind = '';
-    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) {
+    const say = (text: string) => {
       deps.log(text);
       if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.';
       // From its start: further on there can be the subject of a fault, which says anything.
-      else if (/^#\d+: could not look \(gh is not signed in/.test(text)) blind = 'gh is not signed in to GitHub. On this machine run: gh auth login.';
-    }
+      else if (/^(#\d+|main): could not look \(gh is not signed in/.test(text)) blind = 'gh is not signed in to GitHub. On this machine run: gh auth login.';
+    };
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) say(text);
+    // What fails on main is a finding too, or nobody but a person reading failed runs sees it.
+    for (const text of await followMain(home, deps)) say(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;

@@ -1563,10 +1563,15 @@ fn menu_open() {
     with_app(|a| made = Some((more_menu(a), a.item.clone(), a.dino.clone())));
     let Some((menu, item, dino)) = made else { return };
     OPEN_MENU.with(|m| *m.borrow_mut() = Some(menu.clone()));
+    let how = std::env::var("OPENRAPPTER_MENU_HOW").unwrap_or_default();
+    let t = Instant::now(); println!("trial: opening by {how:?}");
     match item {
+        Some(item) if how == "click" => { item.setMenu(Some(&menu)); if let Some(b) = item.button(mtm()) { unsafe { b.performClick(None); } } item.setMenu(None); }
+        Some(_) if how == "view" => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, dino.bounds().size.height + 5.0), Some(&dino)); }
         Some(item) => item.popUpStatusItemMenu(&menu),
         None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&dino)); }
     }
+    println!("trial: it was open for {:.2}s", t.elapsed().as_secs_f64());
 }
 
 fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
@@ -1934,6 +1939,17 @@ fn tell_where(a: &App) {
 
 thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
 
+fn right_click() {
+    #[repr(C)] #[derive(Clone, Copy)] struct P { x: f64, y: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" {
+        fn CGEventCreateMouseEvent(s: *const std::ffi::c_void, kind: u32, at: P, button: u32) -> *mut std::ffi::c_void; fn CGEventPost(tap: u32, e: *mut std::ffi::c_void); }
+    let mut at = None;
+    with_app(|a| if let (Some(s), Some(w)) = (NSScreen::mainScreen(mtm()), a.dino.window()) { let f = w.frame(); at = Some(P { x: f.origin.x + f.size.width / 2.0, y: s.frame().size.height - f.origin.y - f.size.height / 2.0 }); });
+    let Some(at) = at else { println!("trial: no icon"); return };
+    println!("trial: a real right click at {:.0},{:.0}", at.x, at.y);
+    std::thread::spawn(move || for k in [5u32, 3, 4] { unsafe { CGEventPost(0, CGEventCreateMouseEvent(std::ptr::null(), k, at, 1)); } std::thread::sleep(Duration::from_millis(60)); });
+}
+
 /// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
 /// chooses that line while the menu is open. Then it says what is on the screen, and quits. `?` only tells the lines.
 fn menu_proof() {
@@ -1949,9 +1965,9 @@ fn menu_proof() {
             std::process::exit(0);
         }));
     }
-    after(3.0, Box::new(|| { menu_open(); with_app(|a| println!("trial: menu_open came back at {:.1}s", a.started.elapsed().as_secs_f64())); }));
+    after(3.0, Box::new(|| { if std::env::var("OPENRAPPTER_MENU_OPEN").as_deref() == Ok("mouse") { right_click(); return; } menu_open(); with_app(|a| println!("trial: menu_open came back at {:.1}s", a.started.elapsed().as_secs_f64())); }));
     for s in [3.6, 4.3, 5.0] { after(s, Box::new(move || OPEN_MENU.with(|m| if let Some(m) = m.borrow().as_ref() { println!("trial: at {s} the line under the light is {:?}", m.highlightedItem().map(|i| i.title().to_string())); }))); }
-    after(4.0, Box::new(move || OPEN_MENU.with(|m| {
+    after(4.6, Box::new(move || OPEN_MENU.with(|m| {
         let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
         let i = menu.indexOfItemWithTitle(&NSString::from_str(&pick));
         println!("menu: open with {} lines, chose \"{pick}\" ({i})", menu.numberOfItems());

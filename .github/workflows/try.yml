@@ -9,13 +9,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sw_vers; cargo build --locked --bin openrappter 2>&1 | tail -2; mkdir -p shots
-          for by in keys now send cg item; do
+          for open in call mouse; do for how in status click view; do for by in keys cg; do
             H=$(mktemp -d); mkdir -p "$H/.openrappter/onboarding"; echo opened > "$H/.openrappter/opened"; echo 1 > "$H/.openrappter/onboarding/welcomed"
-            (sleep 3.7; screencapture -x shots/$by.png) &
-            env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$H" TMPDIR="$TMPDIR" USER="$USER" LANG=en_US.UTF-8 OPENRAPPTER_LAN_ALONE=1 OPENRAPPTER_NO_SIDE_EFFECTS=1 OPENRAPPTER_MENU_BY=$by OPENRAPPTER_MENU_DO=Chat target/debug/openrappter > out.txt 2>&1 & P=$!
+            (sleep 4.4; screencapture -x shots/$open-$how-$by.png) &
+            env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$H" TMPDIR="$TMPDIR" USER="$USER" LANG=en_US.UTF-8 OPENRAPPTER_LAN_ALONE=1 OPENRAPPTER_NO_SIDE_EFFECTS=1 OPENRAPPTER_MENU_OPEN=$open OPENRAPPTER_MENU_HOW=$how OPENRAPPTER_MENU_BY=$by OPENRAPPTER_MENU_DO=Chat target/debug/openrappter > out.txt 2>&1 & P=$!
             for i in $(seq 40); do kill -0 $P 2>/dev/null || break; sleep 0.5; done; kill $P 2>/dev/null || true
-            echo "===== $by"; cat out.txt
-          done
+            echo "===== $open $how $by"; grep -E "trial:|menu: |chat" out.txt || cat out.txt
+          done; done; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "shots-${{ matrix.on }}", path: shots }

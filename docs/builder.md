@@ -24,6 +24,8 @@ Ctrl-C stops a build and frees what it held.
 **Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
 pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
 It uses the sign-in `gh` keeps; a `GITHUB_TOKEN` in the environment, often one for Copilot only, counts where `gh` keeps none.
+When `gh` has lost its sign-in, `openrappter builder` and `openrappter doctor` say so from the second try in a row on,
+until `gh` is signed in again.
 It runs on macOS and Linux; repairing needs git 2.38 or newer.
 
 ## Whose faults

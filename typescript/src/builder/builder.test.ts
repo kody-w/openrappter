@@ -1669,6 +1669,9 @@ describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
     const no = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'HTTP 401: Bad credentials' }); } };
     expect(await build(home, no, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('Bad credentials') });
     expect(await build(home, { ...deps(), gh: async () => 'READ' }, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('it says READ') });
+    // Without a network nobody knows that, so it is not said.
+    const offline = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'error connecting to api.github.com' }); } };
+    expect(await build(home, offline, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('gh could not tell whether it may push') });
   });
 });
 

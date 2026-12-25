@@ -98,7 +98,8 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     dog?.on('error', () => undefined);
     dog?.stdin.on('error', () => undefined);
     // The program waits until its watchdog knows it: were we killed in between, nobody would end it. If we are, `read` finds nothing and it never starts.
-    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    // At a lower priority, which all it starts takes over: the owner's gateway runs here too, and a trial may keep every core busy.
+    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec nice -n 10 "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
       : spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdin?.on('error', () => undefined);
     let out = '';
@@ -620,6 +621,8 @@ unless it is the fault the change was to fix.\n` : ''}${there && `\nWhat was fou
 
 Do not commit, push or open anything on GitHub, contact any program already running here (an OpenRappter may be, on
 ports 18790 and 18791: use stand-ins for every network step), or touch files outside this folder.
+This machine is in use. Stand in for a busy one with delays, or with at most one endless program for each core and for
+under a minute. Never fill its memory or its disk, and end everything you start.
 Report what you saw happen in a run, or what is certain from the code, and say which of the two it is. A thing that is as it
 was before the change is not a defect of the change. No style remarks. Finding nothing after trying is a good answer; an
 answer without a run is none.

@@ -107,6 +107,8 @@ the flag, npm's `ignore-scripts` setting makes a rebuild print success and build
 
 - A copy installed by the installer (a git checkout). A copy with no checkout is told to run the installer again.
   It never takes a build by itself, so it tells the pack that it is updated by hand, and no member waits for it.
+- No task that runs there. A restart would cut it off, so a build waits until it ends. After an hour the machine says so to
+  the pack, and goes on looking after itself. After three hours no member waits for it any more.
 - git, node and npm on the path, as the installer set them up.
 - A gateway run from source (`npm run dev`, a workbench) never updates itself, and tells the pack so in the same way.
   `openrappter pack` on that machine does not know it, and still shows the machine itself as one that follows.

@@ -1563,15 +1563,10 @@ fn menu_open() {
     with_app(|a| made = Some((more_menu(a), a.item.clone(), a.dino.clone())));
     let Some((menu, item, dino)) = made else { return };
     OPEN_MENU.with(|m| *m.borrow_mut() = Some(menu.clone()));
-    let how = std::env::var("OPENRAPPTER_MENU_HOW").unwrap_or_default();
-    let t = Instant::now(); println!("trial: opening by {how:?}");
     match item {
-        Some(item) if how == "click" => { item.setMenu(Some(&menu)); if let Some(b) = item.button(mtm()) { unsafe { b.performClick(None); } } item.setMenu(None); }
-        Some(_) if how == "view" => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, dino.bounds().size.height + 5.0), Some(&dino)); }
         Some(item) => item.popUpStatusItemMenu(&menu),
         None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&dino)); }
     }
-    println!("trial: it was open for {:.2}s", t.elapsed().as_secs_f64());
 }
 
 fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
@@ -1939,15 +1934,21 @@ fn tell_where(a: &App) {
 
 thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
 
+/// Proof only, on a computer nobody sits at (`OPENRAPPTER_MENU_MOUSE`): a real right click on the dino. macOS 26 shuts a menu
+/// at once that was opened without one, and then the check said of every line that nothing happens (25 December 2026).
 fn right_click() {
-    #[repr(C)] #[derive(Clone, Copy)] struct P { x: f64, y: f64 }
+    #[repr(C)] #[derive(Clone, Copy)] struct At { x: f64, y: f64 }
     #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" {
-        fn CGEventCreateMouseEvent(s: *const std::ffi::c_void, kind: u32, at: P, button: u32) -> *mut std::ffi::c_void; fn CGEventPost(tap: u32, e: *mut std::ffi::c_void); }
+        fn CGEventCreateMouseEvent(source: *const std::ffi::c_void, kind: u32, at: At, button: u32) -> *mut std::ffi::c_void;
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
+    }
     let mut at = None;
-    with_app(|a| if let (Some(s), Some(w)) = (NSScreen::mainScreen(mtm()), a.dino.window()) { let f = w.frame(); at = Some(P { x: f.origin.x + f.size.width / 2.0, y: s.frame().size.height - f.origin.y - f.size.height / 2.0 }); });
-    let Some(at) = at else { println!("trial: no icon"); return };
-    println!("trial: a real right click at {:.0},{:.0}", at.x, at.y);
-    std::thread::spawn(move || for k in [5u32, 3, 4] { unsafe { CGEventPost(0, CGEventCreateMouseEvent(std::ptr::null(), k, at, 1)); } std::thread::sleep(Duration::from_millis(60)); });
+    with_app(|a| if let (Some(s), Some(w)) = (NSScreen::mainScreen(mtm()), a.dino.window()) {
+        let f = w.frame(); at = Some(At { x: f.origin.x + f.size.width / 2.0, y: s.frame().size.height - f.origin.y - f.size.height / 2.0 });
+    });
+    let Some(at) = at else { println!("menu: no dino to click"); return };
+    // The pointer goes there, then the right button down and up.
+    std::thread::spawn(move || for kind in [5, 3, 4] { unsafe { CGEventPost(0, CGEventCreateMouseEvent(std::ptr::null(), kind, at, 1)); } std::thread::sleep(Duration::from_millis(60)); });
 }
 
 /// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
@@ -1965,31 +1966,20 @@ fn menu_proof() {
             std::process::exit(0);
         }));
     }
-    after(3.0, Box::new(|| { if std::env::var("OPENRAPPTER_MENU_OPEN").as_deref() == Ok("mouse") { right_click(); return; } menu_open(); with_app(|a| println!("trial: menu_open came back at {:.1}s", a.started.elapsed().as_secs_f64())); }));
-    for s in [3.6, 4.3, 5.0] { after(s, Box::new(move || OPEN_MENU.with(|m| if let Some(m) = m.borrow().as_ref() { println!("trial: at {s} the line under the light is {:?}", m.highlightedItem().map(|i| i.title().to_string())); }))); }
-    after(4.6, Box::new(move || OPEN_MENU.with(|m| {
+    after(3.0, Box::new(|| if std::env::var("OPENRAPPTER_MENU_MOUSE").is_ok() { right_click() } else { menu_open() }));
+    after(4.0, Box::new(move || OPEN_MENU.with(|m| {
         let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
         let i = menu.indexOfItemWithTitle(&NSString::from_str(&pick));
         println!("menu: open with {} lines, chose \"{pick}\" ({i})", menu.numberOfItems());
         if i < 0 { menu.cancelTracking(); return; }
         with_app(|a| println!("menu: chosen at {:.1}s", a.started.elapsed().as_secs_f64()));
-        let by = std::env::var("OPENRAPPTER_MENU_BY").unwrap_or_default();
-        let stamp = if by == "now" { objc2_foundation::NSProcessInfo::processInfo().systemUptime() } else { 0.0 };
+        // Real keys into the open menu: down to the line, then Return.
         let app = NSApplication::sharedApplication(mtm());
         let lines = (0..=i).filter(|k| menu.itemAtIndex(*k).is_some_and(|m| !m.isSeparatorItem())).count();
         let key = |chars: &str, code: u16| for kind in [objc2_app_kit::NSEventType::KeyDown, objc2_app_kit::NSEventType::KeyUp] {
             let c = NSString::from_str(chars);
-            if let Some(e) = objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::new(0.0, 0.0), objc2_app_kit::NSEventModifierFlags::empty(), stamp, 0, None, &c, &c, false, code) { if by == "send" { app.sendEvent(&e); } else { app.postEvent_atStart(&e, false); } }
+            if let Some(e) = objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(kind, NSPoint::new(0.0, 0.0), objc2_app_kit::NSEventModifierFlags::empty(), 0.0, 0, None, &c, &c, false, code) { app.postEvent_atStart(&e, false); }
         };
-        println!("trial: by {by}, lines {lines}");
-        if by == "cg" {
-            #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" {
-                fn CGEventCreateKeyboardEvent(s: *const std::ffi::c_void, code: u16, down: bool) -> *mut std::ffi::c_void; fn CGEventPost(tap: u32, e: *mut std::ffi::c_void); fn CGPreflightPostEventAccess() -> bool; }
-            unsafe { println!("trial: may post {}", CGPreflightPostEventAccess());
-                std::thread::spawn(move || { for c in std::iter::repeat_n(125u16, lines).chain([36]) { for d in [true, false] { CGEventPost(0, CGEventCreateKeyboardEvent(std::ptr::null(), c, d)); std::thread::sleep(Duration::from_millis(40)); } } }); }
-            return;
-        }
-        if by == "item" { menu.cancelTracking(); menu.performActionForItemAtIndex(i); return; }
         for _ in 0..lines { key("\u{F701}", 125); }
         key("\r", 36);
     })));

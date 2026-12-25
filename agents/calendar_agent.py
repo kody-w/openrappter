@@ -51,8 +51,9 @@ class CalendarAgent(BasicAgent):
                 "that they press it, never that it is in the calendar already. Take the days from what they said or from a file "
                 "they gave (ReadFile first); invent no day and no hour, and leave out what you don't know. All dates in one call. "
                 "To change some, make only those again; when one moves to another day, with `was_day`. "
-                "A reminder that should reach their phone, or find them away from this computer, belongs here too, with `remind_minutes` "
-                "(0 is at the time itself): a calendar their phone shares shows it there. A planned job of yours only speaks on this computer."
+                "Just asked to remind them, you do it yourself with LongJob's `remind`, not here: then nothing is left for them to press. "
+                "One that shall ring on their phone too is LongJob's `remind` with `phone`; only when that says it can't, it belongs here, with "
+                "`remind_minutes` (0 is at the time itself): a calendar their phone shares shows it there."
             ),
             "parameters": {
                 "type": "object",

@@ -6,11 +6,12 @@ behind it and a copy's own `/chat` behind that. For trials with a real AI, by ha
     python real_window.py PORT type "What is on today?"      types it, sends it and waits for the answer
     python real_window.py PORT drop FILE "What is this?"     the same with a file dropped into the window
     python real_window.py PORT press "Move them" [2]         presses what bears that name (the 2nd of them)"""
-import http.server, json, os, pathlib, queue, subprocess, sys, threading, time, urllib.request
+import atexit, http.server, json, os, pathlib, queue, signal, subprocess, sys, threading, time, urllib.request
 
 BROWSERS = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]   # as in journeys.py
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HOST = """window.__out = []; window.webkit = {messageHandlers: {rappter: {postMessage: s => { __out.push(s); }}}};"""
+LATER = " window.Date = class extends Date { constructor(...a) { a.length ? super(...a) : super(Date.now()); } static now() { return performance.timeOrigin + performance.now() + %d; } };"
 SEEN = """() => { const on = e => e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && e.getBoundingClientRect().width > 0;
   const name = e => (e.innerText || e.getAttribute('aria-label') || e.title || e.placeholder || '').trim().replace(/\\s+/g, ' ');
   const all = [...document.querySelectorAll('button,summary,a[href],select,input:not([type=file]),textarea')].filter(e => on(e) && !e.disabled && !e.closest('[inert]'));
@@ -18,16 +19,25 @@ SEEN = """() => { const on = e => e.checkVisibility({visibilityProperty: true, o
           fields: all.filter(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)).map(name)}; }"""
 
 
+def done(p):
+    """It gets a moment to put its things away, and is gone afterwards in any case: the next one needs its port."""
+    p.terminate()
+    try: p.wait(8)
+    except subprocess.TimeoutExpired: p.kill(); p.wait()
+
+
 def serve(program, behind, home, port):
     from playwright.sync_api import sync_playwright
     theirs = os.path.expanduser("~/.brainstem")
-    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG", "DYLD_INSERT_LIBRARIES", "LATER_BY") if k in os.environ}
-    env.update(HOME=home, OPENRAPPTER_NO_SIDE_EFFECTS="1", OPENRAPPTER_LAN_ALONE="1", OPENRAPPTER_OWN_PORT=str(port), OPENRAPPTER_DAYS_FAKE=os.path.join(home, ".days.json"),
+    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
+    env.update(HOME=home, OPENRAPPTER_NO_SIDE_EFFECTS="1", OPENRAPPTER_LAN_ALONE="1", OPENRAPPTER_OWN_PORT=str(port), OPENRAPPTER_DAYS_FAKE=os.path.join(home, ".days.json"), OPENRAPPTER_REMINDERS_FAKE=os.path.join(home, ".reminders.json"),
                OPENRAPPTER_BRAINSTEM_DIR=os.environ.get("OPENRAPPTER_BRAINSTEM_DIR", theirs + "/src/rapp_brainstem"), OPENRAPPTER_PYTHON=os.environ.get("OPENRAPPTER_PYTHON", theirs + "/venv/bin/python"))
     os.path.exists(env["OPENRAPPTER_DAYS_FAKE"]) or open(env["OPENRAPPTER_DAYS_FAKE"], "w").write("[]")
-    import atexit
+    # A trial may let the copy live some seconds later (LATER), with a library that moves its clock (LATER_LIB); the page's clock goes along.
+    later = int(os.environ.get("LATER") or 0)
+    if later: env.update(DYLD_INSERT_LIBRARIES=os.environ["LATER_LIB"], LATER_BY=str(later))
     mind = subprocess.Popen([program, "--mind-serve", "--port", str(port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    atexit.register(mind.kill)
+    atexit.register(mind.kill); signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     for _ in range(80):
         try: urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=5).read(); break
         except OSError: time.sleep(0.5)
@@ -46,7 +56,7 @@ def serve(program, behind, home, port):
 
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=next((b for b in BROWSERS if os.path.exists(b)), None), headless=True); pg = browser.new_page(viewport={"width": 440, "height": 760}); pg.set_default_timeout(4000)
-        pg.add_init_script(HOST); pg.goto((ROOT / "ui" / "chat.html").as_uri())
+        pg.add_init_script(HOST + (LATER % (later * 1000) if later else "")); pg.goto((ROOT / "ui" / "chat.html").as_uri())
 
         def turn(ms=60):
             """One look at both sides: what the page says goes back, what comes back goes into the page."""
@@ -101,7 +111,7 @@ def serve(program, behind, home, port):
                 try: answer.put({"text": do(m)})
                 except Exception as e: answer.put({"text": "That did not work: %s" % str(e).splitlines()[0]})
         finally:
-            browser.close(); back.terminate(); mind.terminate(); mind.wait()
+            back.kill(); done(mind); browser.close()
 
 
 def ask(port, **m):

@@ -39,7 +39,7 @@ that takes less than a minute on a good line, once.
 | **One door** | Everything goes through `/chat`, asked and answered exactly as a [Brainstem](https://github.com/kody-w/rapp-installer) does it. |
 | **All your AI accounts** | A GitHub Copilot sign-in and Claude Code, whichever has room. When one does not answer, the next one goes on. |
 | **Private stays home** | A password, a key, a bank number, or anything you call private goes to no account. Apple's model on your Mac answers. [How far that goes](docs/privacy.md) |
-| **Talk over it** | Start talking and it stops. Say "stop" and it is quiet. (Mac) |
+| **Talk over it** | Start talking and it stops. Say "stop" and it is quiet. (Mac) On Windows, hold Ctrl, Alt and Space: it stops and listens. |
 | **Teach it, take it back** | "Learn to ..." makes a new ability, tried before it stays. "Undo what you learned" takes it back. |
 | **It mends itself** | What breaks in a chat is mended in a copy, tried in a sandbox, read by a second AI, and only then put in place. `openrappter --grow` shows what it did, `--grow off` stops it. (Mac) |
 | **Your computers as a pack** | Any of them can lead: `openrappter --pack join`, then `openrappter --lead swarm "..."`. A question can be answered from any of them. |

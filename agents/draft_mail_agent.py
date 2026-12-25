@@ -97,7 +97,7 @@ class DraftMailAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Write a mail for the person, when they want to write to somebody or answer a mail they gave you. It stands under your answer: pressed, "
+                "Write a mail for the person, when they want to write to somebody or answer a mail they gave you. It stands under your answer, there to read: pressed, "
                 "it opens in their own mail program, filled in, and they send it. You cannot send anything, so never say that you did. "
                 "Say in a sentence what it says; show the whole text only when they ask."
             ),

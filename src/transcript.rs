@@ -42,6 +42,11 @@ pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)>
     all[all.len().saturating_sub(limit)..].to_vec()
 }
 
+/// The note of a reminder (clock.rs) is written for the mind; the person reads "Reminder, 9:00 AM: call Ann".
+fn a_reminder(note: &str) -> Option<String> {
+    let (at, words) = note.strip_prefix("(At ")?.strip_suffix(')')?.split_once(" you reminded them, as they had asked: ")?;
+    Some(format!("Reminder, {at}: {words}"))
+}
 /// The talk as a window shows it: words without marks, and the page that came with an answer.
 pub fn shown_before(app: &Path, home: &Path, id: &str, limit: usize) -> Vec<Value> {
     let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().into_iter()
@@ -50,7 +55,7 @@ pub fn shown_before(app: &Path, home: &Path, id: &str, limit: usize) -> Vec<Valu
         let said = t["content"].as_str().unwrap_or("").trim();
         if t["role"] == "user" { return json!({"role": "user", "content": said}); }
         let (words, page) = crate::ui_page::in_talk(app, said, t["agent_logs"].as_str().unwrap_or(""));
-        let mut one = json!({"role": "assistant", "content": words});
+        let mut one = json!({"role": "assistant", "content": a_reminder(&words).unwrap_or(words)});
         if let Some(p) = page { one["page"] = p; }
         one
     }).collect()
@@ -59,12 +64,35 @@ pub fn shown_before(app: &Path, home: &Path, id: &str, limit: usize) -> Vec<Valu
 /// The same turns as they go back to the mind: with what its abilities did, in the form `mind::history_messages` takes.
 /// Words alone make it doubt, and then deny, that it ever looked.
 pub fn turns_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BTreeMap<String, String>> {
+    let zone = crate::record::offset();
+    let mut turns = plain_before(home, id, limit);
+    with_days(&mut turns, &crate::record::at(crate::jobs::now(), zone)[..10], zone);
+    turns
+}
+
+/// One talk goes on over many days. Without a date it took what was said yesterday for today's, and begged pardon for a
+/// reminder that had come at the right time. So where a day begins its date stands before the first words of the person (or a reminder's own line, clock.rs);
+/// a talk that is all from today stays as it is.
+fn with_days(turns: &mut [std::collections::BTreeMap<String, String>], today: &str, zone: i64) {
+    let days: Vec<Option<String>> = turns.iter_mut().map(|t| t.remove("at").and_then(|a| crate::hold::parse_iso(&a)).map(|s| crate::record::at(s, zone)[..10].to_string())).collect();
+    if days.iter().flatten().all(|d| d == today) { return; }
+    let mut last = String::new();
+    for (t, day) in turns.iter_mut().zip(days) {
+        let Some(day) = day.filter(|d| *d != last && (t["role"] == "user" || t["content"].starts_with("(At "))) else { continue };
+        let words = t["content"].clone();
+        t.insert("content".into(), format!("[{}{}]\n{words}", if day == today { "Today, " } else { "" }, crate::clock::spoken(&day)));
+        last = day;
+    }
+}
+
+fn plain_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BTreeMap<String, String>> {
     let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
         let (role, words) = (t["role"].as_str()?, t["content"].as_str()?.trim());
         if !["user", "assistant"].contains(&role) || words.is_empty() { return None; }
         let mut one = std::collections::BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), words.to_string())]);
         if let Some(l) = t["agent_logs"].as_str().filter(|l| !l.is_empty()) { one.insert("agent_logs".into(), l.into()); }
         if t["calls"].is_array() { one.insert("calls".into(), t["calls"].to_string()); }
+        if let Some(at) = t["timestamp"].as_str() { one.insert("at".into(), at.into()); }
         Some(one)
     }).collect();
     all[all.len().saturating_sub(limit)..].to_vec()
@@ -120,4 +148,22 @@ fn drop_oldest_alone(dir: &Path) {
     if alone.len() <= MOST_ALONE { return; }
     alone.sort();
     for (_, p) in &alone[..alone.len() - MOST_ALONE] { let _ = std::fs::remove_file(p); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_talk_over_days_says_which_day_was_which() {
+        let turn = |role: &str, words: &str, at: &str| std::collections::BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), words.to_string()), ("at".to_string(), at.to_string())]);
+        let talk = || vec![turn("user", "remind me tomorrow", "2026-12-25T17:00:00+00:00"), turn("assistant", "I will.", "2026-12-25T17:00:00+00:00"),
+            turn("assistant", "(At 09:00 you reminded them, as they had asked: rent)", "2026-12-26T14:00:00+00:00"), turn("user", "thanks", "2026-12-27T03:30:00+00:00"), turn("user", "and now", "2026-12-27T15:00:00+00:00")];
+        let said = |today: &str| { let mut t = talk(); with_days(&mut t, today, -5 * 3600); t.iter().map(|x| x["content"].clone()).collect::<Vec<_>>() };
+        assert_eq!(said("2026-12-27"), ["[Friday 25 December]\nremind me tomorrow", "I will.", "[Saturday 26 December]\n(At 09:00 you reminded them, as they had asked: rent)", "thanks", "[Today, Sunday 27 December]\nand now"]);
+        let mut one = talk()[..2].to_vec();
+        with_days(&mut one, "2026-12-25", -5 * 3600);
+        assert_eq!(one[0]["content"], "remind me tomorrow", "a talk that is all from today stays as it is");
+        assert!(one.iter().all(|t| !t.contains_key("at")), "the time itself goes to no AI");
+    }
 }

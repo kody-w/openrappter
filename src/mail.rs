@@ -31,6 +31,11 @@ impl Draft {
         if !self.cc.is_empty() { out += &format!("&cc={}", who(&self.cc)); }
         out
     }
+    /// For the window: what it says, and the names of what goes along.
+    pub fn shown(&self) -> Value {
+        let names: Vec<String> = self.files.iter().filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned())).collect();
+        serde_json::json!({"to": self.to, "cc": self.cc, "subject": self.subject, "text": self.text.chars().take(20_000).collect::<String>(), "files": names})
+    }
     pub fn json(&self) -> String { serde_json::json!({"to": self.to, "cc": self.cc, "subject": self.subject, "text": self.text, "files": self.files}).to_string() }
 }
 
@@ -59,6 +64,7 @@ mod tests {
         // Pressed in the window: the mail program with it filled in; one from elsewhere never opens by itself.
         std::fs::create_dir_all(h.join("mind")).unwrap(); 
         let under = crate::filing::read_for(&h, "a", "[DraftMail] {\"status\":\"success\",\"made\":\"Mail.eml\"}"); assert_eq!(under.len(), 1);
+        assert_eq!(under[0]["mail"], serde_json::json!({"to": ["ann@example.com"], "cc": [], "subject": "S \u{e9}", "text": "T\nU", "files": ["Letter.docx"]}), "it is read in the window first");
         let press = |p: PathBuf| format!("{:?}", crate::thread_bridge::handle(&h, &serde_json::json!({"t": "open-read", "id": 1, "path": p}).to_string()));
         let on = press(PathBuf::from(under[0]["path"].as_str().unwrap())); eprintln!("{on}"); assert!(on.starts_with("[Mail(") || on.starts_with("[OpenPath(") && !cfg!(target_os = "macos"), "{on}");
         assert!(!press(h.join("Mail.eml")).contains("Mail("));

@@ -1,4 +1,6 @@
-**OpenRappter 4.59.0.** Ask "How often did you interrupt me this week?" and it tells you, from a count kept only on your computer.
+**OpenRappter 4.60.0.** Hand over a table and ask "what did I spend at each shop?": on a Mac it works the figures out with a small program on a copy, and doesn't add up in its head. Name a folder with code and it runs the tests, mends the fault, runs them again, and asks before the mended file takes the place of yours. A mail it wrote can be read in the chat first. "Remind me on the 1st of every month" works. And on Windows you can talk to it: hold Ctrl, Alt and Space.
+
+**New in 4.59.0.** Ask "How often did you interrupt me this week?" and it tells you, from a count kept only on your computer.
 
 **New in 4.58.0.** On a Mac without an account, Apple's own model answers again where it had stopped with an error. When GitHub no longer accepts your sign-in, it says so and shows one button. And a card that does something waits until you press it.
 
@@ -126,5 +128,5 @@
 
 **Install on a Mac:** `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. Apple has not checked this app. If you download the .dmg yourself, macOS asks you to allow it under System Settings, Privacy & Security. For the same reason OpenRappter 3.9 can't update itself to this one: use the line above.
 
-**Windows and Linux:** the front door, the abilities and the packs, with GitHub Copilot or Claude Code signed in. Talking, mending itself and Apple's model are only on a Mac. The Windows file is not signed.
+**Windows and Linux:** the front door, the abilities and the packs, with GitHub Copilot or Claude Code signed in. On Windows you can talk to it too (Windows' own recognizer, which gets more words wrong than a Mac's); on Linux you type. Mending itself and Apple's model are only on a Mac. The Windows file is not signed.
 

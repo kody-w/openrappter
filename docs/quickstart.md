@@ -7,7 +7,7 @@ Download the latest release from the [releases page](https://github.com/kody-w/o
 - **Mac:** in Terminal: `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. Or download `OpenRappter-mac.dmg`,
   drag OpenRappter into Applications and open it; Apple has not checked this file, so the first time macOS asks you to
   allow it under System Settings, Privacy & Security. The dinosaur sits at the top of your screen.
-- **Windows:** `openrappter-windows-x64.zip`. Unpack it and double-click `openrappter.exe`. It sits by the clock.
+- **Windows:** `openrappter-windows-x64.zip`. Unpack it and double-click `openrappter.exe`. It sits by the clock. Hold Ctrl, Alt and Space to talk, or click it and type.
 
 ## 2. Sign in
 

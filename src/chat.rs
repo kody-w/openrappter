@@ -144,7 +144,8 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             let read = crate::filing::read_for(home, &to.map_or_else(|| crate::herd::me(home), String::from), &r.agent_logs);
             if !read.is_empty() { v["read"] = read.into(); }
             // What it proposes to move, with the button that does it.
-            if let Some(f) = crate::filing::fresh(home, to) { v["filing"] = f; }
+            let f = crate::filing::all_fresh(home, to);
+            if !f.is_empty() { v["filing"] = f.into(); }
             // The button it would press, and the yes that is needed for it.
             if let Some(p) = crate::press::fresh(home) { v["press"] = p; }
             // The small AI here answered because GitHub no longer accepts the sign-in: that is said, with the button.

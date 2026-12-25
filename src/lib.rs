@@ -47,6 +47,8 @@ pub mod rappter;
 pub mod cards;
 pub mod seed;
 pub mod senses;
+pub mod win_ears;
+pub mod phone;
 pub mod builtins;
 pub mod app_action;
 pub mod space;

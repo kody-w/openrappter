@@ -118,13 +118,17 @@ fn builder(home: &Path, g: &str, on: bool) { let b = crate::grow::Grow::new(home
 /// What an ability says it does: the first words after "description" in its file.
 fn does(file: &Path) -> String {
     let t = std::fs::read_to_string(file).unwrap_or_default();
-    let Some(at) = t.find("\"description\"") else { return String::new() };
-    let rest = &t[at + 13..];
-    let Some(q) = rest.find('"') else { return String::new() };
-    let mut out = String::new();
-    let mut c = rest[q + 1..].chars();
-    while let Some(x) = c.next() { match x { '"' | '\n' => break, '\\' => { if let Some(n) = c.next() { out.push(if n == 'n' { ' ' } else { n }); } } x => out.push(x) } }
-    short(&plain(&out, 400))
+    // Only words that stand right behind it: after a variable or an empty one the next pair of quotes belongs to
+    // something else, and the card said "author".
+    let said = t.match_indices("\"description\"").find_map(|(at, w)| {
+        let rest = t[at + w.len()..].trim_start().strip_prefix(':')?.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+        let q = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let mut c = rest.trim_start_matches(q).chars();
+        let mut out = String::new();
+        while let Some(x) = c.next() { match x { x if x == q || x == '\n' => break, '\\' => { if let Some(n) = c.next() { out.push(if n == 'n' { ' ' } else { n }); } } x => out.push(x) } }
+        Some(out).filter(|o| o.trim().len() > 2)
+    });
+    short(&plain(&said.unwrap_or_default(), 400))
 }
 /// What fits on a card: whole sentences, else whole words.
 fn short(t: &str) -> String {
@@ -149,7 +153,7 @@ pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     let mut all: Vec<Value> = [&own, &dir].into_iter().flat_map(|d| crate::shelves::list(d).into_iter().map(move |a| (d, a)))
         .filter(|(_, a)| a.file != "basic_agent.py" && seen.insert(a.file.clone()))
         .map(|(d, a)| { let f = match &a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) };
-            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file)}) }).collect();
+            json!({"file": a.file, "name": if a.file == "controller_shelf_agent.py" { "Other Helpers".into() } else { spaced(&a.name) }, "about": if a.file == "controller_shelf_agent.py" { "Finds a helper that is already on this computer when none of the others can do the job.".into() } else { does(&f) }, "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file), "ours": crate::shelves::CORE.contains(&a.file.as_str())}) }).collect();
     all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
     all
 }
@@ -252,7 +256,7 @@ fn ask_cli(home: &Path, name: &str) -> i32 {
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 100_000), &mut words);
     // The door of this same home, wherever it opened.
     if let Some(p) = crate::one_mind::port_of(home).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)) { crate::brainstem::mind_is_at(p); }
-    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &[]), Err(e) => json!({"ok": false, "sentence": e}) };
+    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &crate::given::pass_on(home, &crate::play::who_here(home).0, &words)), Err(e) => json!({"ok": false, "sentence": e}) };
     println!("{}", a["sentence"].as_str().unwrap_or(""));
     i32::from(a["ok"] != true)
 }
@@ -329,6 +333,18 @@ mod tests {
         std::fs::write(h.join("mind/agents/Sea/whale_agent.py"), "x = {\"name\": \"Whale\", \"description\": \"Whales.\"}\n").unwrap();
         h
     }
+    #[test]
+    fn a_card_says_what_it_does_and_never_the_next_word_in_quotes() {
+        let f = std::env::temp_dir().join(format!("orp-does-{}_agent.py", std::process::id()));
+        for (file, says) in [("x = {\"description\": \"Adds up.\"}", "Adds up."), ("m = {\"description\": \"\",\n \"author\": \"kw\"}\ny = {\"description\": (\n  \"Counts the days.\"\n)}", "Counts the days."),
+            ("m = {\"description\": __doc__, \"author\": \"kw\"}", ""), ("m = {'x': 1, \"description\" : 'It\\'s warm.'}", "It's warm.")] {
+            std::fs::write(&f, file).unwrap(); assert_eq!(does(&f), says, "{file}");
+        }
+        std::fs::write(&f, "self.name = '{Name}'\n").unwrap();
+        assert!(!crate::shelves::agent_name(&f).contains('{'), "a pattern to fill in is no name");
+        let _ = std::fs::remove_file(&f);
+    }
+
     #[test]
     fn a_card_never_breaks_off_in_a_word() {
         assert_eq!(short("Undo it."), "Undo it.");

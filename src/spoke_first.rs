@@ -46,7 +46,7 @@ pub fn answer_at(home: &Path, asked: &str, now: f64, zone: i64) -> Option<String
     let when = |e: &Event| {
         let d = e.day().to_string();
         let name = if d == day(0) { "today".to_string() } else if d == day(1) { "yesterday".into() } else { crate::clock::spoken(&d).split(' ').next().unwrap_or("").to_string() };
-        format!("{name} at {}", e.time.get(11..16).unwrap_or(""))
+        format!("{name} at {}", crate::clock::hour(e.time.get(11..16).unwrap_or("")))
     };
     for e in shown.iter().rev().take(5) { say += &format!("\n- {}: \"{}\"", when(e), e.what); }
     if shown.len() > 5 { say += &format!("\n- and {} before that", shown.len() - 5); }

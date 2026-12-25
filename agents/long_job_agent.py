@@ -56,12 +56,13 @@ class LongJobAgent(BasicAgent):
                     "action": {"type": "string", "enum": ["start", "list", "tell", "stop", "decks"], "description": "start: begin. list: how the jobs stand, and for a planned one what came of it each time (`before`: day and note), as for \"how did that price move?\". tell: pass on what the person wants changed or added in one that is under way, or take a finished one further with all it knew. stop: end one. decks: which decks there are."},
                     "jobs": {"type": "array", "items": {"type": "string"}, "description": (
                         "For start: each job whole, in the person's words, with every name, place and limit it needs, because it does not see this talk. Several run side by side.")},
-                    "remind": {"type": "string", "description": "For start, in place of jobs: at that time they are only told these words, on a card and aloud, like 'Take the bread out'. With in_minutes, or a time. When it must reach their phone, use the calendar."},
+                    "remind": {"type": "string", "description": "For start, in place of jobs: at that time they are only told these words, on a card and aloud, like 'Take the bread out'. With in_minutes, or a time."},
+                    "phone": {"type": "boolean", "description": "With remind: it shall ring on their phone too, because they said so or will be away from this computer. The answer's `phone` says whether that worked; pass that on."},
                     "in_minutes": {"type": "number", "description": "For start: so many minutes from now; half a minute is 0.5. It is counted here, so never work out a clock time from it yourself."},
                     "deck": {"type": "string", "description": "For start: a deck the person named. Left out, it picks its own abilities."},
                     "time": {"type": "string", "description": "For start, when the person names a time: like 08:00. Left out, it begins now. Never put the time into jobs."},
-                    "days": {"type": "string", "description": "With time, when it comes again and again: every day, weekdays, or like Monday, Thursday."},
-                    "date": {"type": "string", "description": "With time, when it is for one day: like 2026-12-28. Left out with no days, it is the next time it is that late."},
+                    "days": {"type": "string", "description": "With time, when it comes again and again: every day, weekdays, like Monday, Thursday, or a day of the month: the 1st of every month, last day of the month. Every year: `every year`, with `date`."},
+                    "date": {"type": "string", "description": "With time, when it is for one day, or for that day of every year: like 2026-12-28. Left out with no days, it is the next time it is that late."},
                     "folder": {"type": "string", "description": "For start, in place of a time: the job is done each time something new lands in this folder. Its name or place, as the person said it. In jobs, say what to do with the new file."},
                     "id": {"type": "string", "description": "For tell and stop: the job's id from list."},
                     "words": {"type": "string", "description": "For tell: what the person says about it, whole, in their words."},
@@ -84,6 +85,8 @@ class LongJobAgent(BasicAgent):
             if remind and not remind.startswith("--"):
                 jobs = [remind[:400]]
                 args += ["--only", "say"]
+                if kwargs.get("phone") in (True, "true", "yes"):
+                    args += ["--phone", "yes"]
             if not jobs:
                 return json.dumps({"status": "error", "message": "Say what the job is."})
             if isinstance(kwargs.get("deck"), str) and kwargs["deck"].strip():

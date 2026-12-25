@@ -1,21 +1,33 @@
 name: try
+# Only on the branch try-mac: a reminder in the real Reminders of a Mac that belongs to nobody.
 on: { push: { branches: [try-mac] } }
+permissions: { contents: read }
+concurrency: { group: try-mac, cancel-in-progress: true }
 jobs:
-  look:
-    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-15] } }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 40
+  reminders:
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          sw_vers; cargo build --locked --bin openrappter 2>&1 | tail -2; mkdir -p shots
-          for open in call mouse; do for how in status click view; do for by in keys cg; do
-            H=$(mktemp -d); mkdir -p "$H/.openrappter/onboarding"; echo opened > "$H/.openrappter/opened"; echo 1 > "$H/.openrappter/onboarding/welcomed"
-            (sleep 4.4; screencapture -x shots/$open-$how-$by.png) &
-            env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$H" TMPDIR="$TMPDIR" USER="$USER" LANG=en_US.UTF-8 OPENRAPPTER_LAN_ALONE=1 OPENRAPPTER_NO_SIDE_EFFECTS=1 OPENRAPPTER_MENU_OPEN=$open OPENRAPPTER_MENU_HOW=$how OPENRAPPTER_MENU_BY=$by OPENRAPPTER_MENU_DO=Chat target/debug/openrappter > out.txt 2>&1 & P=$!
-            for i in $(seq 40); do kill -0 $P 2>/dev/null || break; sleep 0.5; done; kill $P 2>/dev/null || true
-            echo "===== $open $how $by"; grep -E "trial:|menu: |chat" out.txt || cat out.txt
-          done; done; done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "shots-${{ matrix.on }}", path: shots }
+      - run: cargo build --locked --release --bin openrappter
+      - name: leave for this throwaway computer only
+        run: |
+          swiftc t/readback.swift -o /tmp/readback
+          DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          for c in "$PWD/target/release/openrappter" /tmp/readback /private/tmp/readback /bin/bash /opt/hca/hosted-compute-agent /usr/local/opt/runner/provisioner/provisioner; do
+            sqlite3 "$DB" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) VALUES('kTCCServiceReminders','$c',1,2,3,1,'UNUSED',0)" || sudo sqlite3 "$DB" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier,flags) VALUES('kTCCServiceReminders','$c',1,2,3,1,'UNUSED',0)"
+          done
+          killall tccd || true; sleep 2; /tmp/readback
+      - name: put there, read back, taken out
+        run: |
+          mkdir -p /tmp/h; P="$PWD/target/release/openrappter"; go() { HOME=/tmp/h "$P" --play "$@"; }
+          go start --only say --phone yes --at 18:30 --date 2027-03-05 "Call the dentist" | tee one.json
+          go start --only say --phone yes --at 08:00 --days "Monday, Thursday" "Put the bins out"
+          go start --only say --phone yes --at 09:00 --days "every day" "Water the plants"
+          go start --only say --phone yes --at 09:00 --days "last day of the month" "Pay the rent"
+          go start --only say --phone yes --at 09:00 --days "every year" --date 2027-03-05 "Anna's birthday"
+          go start --only say --phone yes --in 20 "Take the bread out"
+          /tmp/readback | tee there.txt
+          go stop "$(python3 -c "import json;print(json.load(open('one.json'))['planned'][0]['id'])")"
+          /tmp/readback | tee after.txt
+          test "$(grep -c '^there:' there.txt)" = 6 && test "$(grep -c '^there:' after.txt)" = 5 && ! grep -q dentist after.txt

@@ -35,6 +35,10 @@ jobs:
       - name: every line of the dino's menu does something, chosen with real keys
         if: runner.os == 'macOS'
         run: bash scripts/try-menu.sh target/release/openrappter
+      - name: on Windows too, hold the keys, ask for the time, hear it, cut it off halfway
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\try-windows-voice.ps1 (Resolve-Path target\release\openrappter.exe)
       - name: the Windows download carries no kernel copy (one brain, ADR 0001)
         if: runner.os == 'Windows'
         shell: bash

@@ -596,6 +596,8 @@ def told_plainly(name, result):
             return "The mail is written. Press it below: it opens in your mail program. Look at it, %sand send it." % ("fill in who it goes to " if r.get("no address") else "")
         if name == "ChangeFile":
             return "The changed copy stands below. Your own file is as it was.\n\n" + "\n".join("- " + str(c) for c in (r.get("changed") or [])[:12])
+        if name == "WorkItOut":
+            return None
         if name == "MakeFile" and r.get("the code"):
             return ("The sign is ready: press **%s** below. Whoever points a phone at the code is in your Wi-Fi; the name and the password stand on it too. Both stayed on this computer." % r["made"]
                     if "it works" in r["the code"] else "The sign is written (**%s**), but I could not read the code on it again. Try it with your phone before you hang it up." % r["made"])

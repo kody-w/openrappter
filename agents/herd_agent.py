@@ -16,7 +16,7 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/herd_agent",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "display_name": "Herd",
     "description": "Ask one or more dinos of the herd on this computer, with what it knows and its own cards.",
     "author": "OpenRappter",
@@ -83,7 +83,10 @@ class HerdAgent(BasicAgent):
             "description": (
                 "Ask one or several of the person's dinos on this computer; several are asked at the same time. Each has its own memory and its own cards, and you do not know what they know. "
                 "The others are: " + who + ". "
-                "Use it when the person names one of them, or asks or tells you something that plainly belongs to what one or more of them are for. "
+                "Each can work things out and run tests as you can, and opens the files and folders the person gave you when your words name them. "
+                "Use it when the person names one of them, or asks or tells you something that plainly belongs to what one or more of them are for, "
+                "and when they want a check by somebody other than you: then ask one before you do that work yourself, with the name of the file or folder and what to check, and never what you expect to come out. "
+                "If the person wants a dino of its own for that, they hatch it with New dino, under your name at the top. "
                 "For anything else answer yourself. Say in your answer which dino each thing came from, and where two of them do not agree, say so."),
             "parameters": {
                 "type": "object",

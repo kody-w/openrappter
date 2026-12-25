@@ -1400,53 +1400,6 @@ resolve_npm_conflicts() {
     fi
 }
 
-# ── Gateway Daemon Restart ─────────────────────────────────
-detect_and_restart_gateway() {
-    local pid_file="$INSTALL_DIR/gateway.pid"
-    if [[ ! -f "$pid_file" ]]; then
-        return 0
-    fi
-
-    local pid
-    pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -z "$pid" ]]; then
-        return 0
-    fi
-
-    # Check if process is still alive
-    if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pid_file"
-        return 0
-    fi
-
-    ui_info "Gateway daemon running (PID $pid)"
-
-    if [[ "$OPT_NO_PROMPT" == "true" ]]; then
-        ui_info "Restarting gateway (--no-prompt)"
-        kill "$pid" 2>/dev/null || true
-        sleep 1
-        # The gateway will auto-start on next openrappter invocation
-        rm -f "$pid_file"
-        ui_success "Gateway stopped (will auto-start on next use)"
-        return 0
-    fi
-
-    if [[ -n "$GUM" ]] && gum_is_tty; then
-        local choice
-        choice="$(ui_choose "Restart gateway daemon?" "Yes (recommended)" "No")" || true
-        if [[ "$choice" == "Yes (recommended)" ]]; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            rm -f "$pid_file"
-            ui_success "Gateway stopped (will auto-start on next use)"
-        else
-            ui_info "Gateway left running (you may want to restart it manually)"
-        fi
-    else
-        ui_info "Restart the gateway manually if needed: kill $pid"
-    fi
-}
-
 # ── Doctor/Migration ────────────────────────────────────────
 run_doctor_if_available() {
     local bin
@@ -2658,7 +2611,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -2899,11 +2852,6 @@ main() {
 
     # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
-
-    # Gateway restart on upgrades
-    if [[ "$is_upgrade" == "true" ]]; then
-        detect_and_restart_gateway
-    fi
 
     # Doctor/migration check on upgrades
     if [[ "$is_upgrade" == "true" ]]; then

@@ -69,7 +69,7 @@ export interface Deps {
 // Watches one program from outside. When its time is up, when it is told to (its input closes), or when this process
 // ends in any way (its input closes then too), it ends the program with everything that program started: a tool can put
 // itself in a group of its own, so descendants are found by parent first and ended with the group.
-// It is started first and told what to watch at once, so the time a program runs unwatched is as short as it can be.
+// It is started first and told what to watch before the program may begin, so no program runs unwatched.
 const watchdog = `const {execFileSync}=require('child_process');let root=0;
 const end=()=>{if(!root)process.exit();const all=[];try{const kids={};for(const row of execFileSync('/bin/ps',['-axo','pid=,ppid='],{encoding:'utf8',timeout:5000}).split('\\n')){
 const [pid,up]=row.trim().split(/\\s+/).map(Number);if(pid)(kids[up]??=[]).push(pid)}
@@ -96,7 +96,10 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     const dog = group ? spawn(process.execPath, ['-e', watchdog, String(ms + 30_000)], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: {} }) : undefined;
     dog?.on('error', () => undefined);
     dog?.stdin.on('error', () => undefined);
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // The program waits until its watchdog knows it: were we killed in between, nobody would end it. If we are, `read` finds nothing and it never starts.
+    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdin?.on('error', () => undefined);
     let out = '';
     const add = (chunk: string) => { out = (out + chunk).slice(-400_000); };
     child.stdout.setEncoding('utf8').on('data', add);
@@ -112,6 +115,7 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
       fallback = setTimeout(() => { alone(); child.stdout.destroy(); child.stderr.destroy(); }, 10_000); // Should the watchdog itself be gone.
     };
     if (child.pid) dog?.stdin.write(String(child.pid));
+    child.stdin?.end('\n');
     const timer = setTimeout(kill, ms);
     running.add(kill);
     const end = () => { clearTimeout(timer); clearTimeout(fallback); running.delete(kill); if (!late) dog?.kill('SIGKILL'); };
@@ -121,7 +125,8 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
       fallback ??= setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000);
     });
     child.on('error', error => { end(); done({ code: null, out: error.message }); });
-    child.on('close', code => { end(); done({ code: late ? null : code, out: late ? `${out}\n${stopping ? 'Stopped by hand' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
+    // 126 and 127 are the shell's word that it could not start the program.
+    child.on('close', code => { end(); done({ code: late || group && (code === 126 || code === 127) ? null : code, out: late ? `${out}\n${stopping ? 'Stopped by hand' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
 }
 

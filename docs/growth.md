@@ -147,7 +147,8 @@ Something robust takes a blow and is as it was. Something antifragile is better 
 robust; one that adds features when nothing happened just gets bigger. So growth feeds on what hurt:
 
 - **Food.** A job the person asked for that failed or was slow, a fault a copy recorded, a change taken back, a check that went
-  red on `main`. A step of growth names the event it answers. What the person asked for by name counts too.
+  red on `main`, or a fault that the nightly [day of trouble](homeostasis.md#a-day-of-trouble) found in a throwaway copy. A step of growth names
+  the event it answers. What the person asked for by name counts too.
 - **Gain.** Mending it is half. The step also leaves a test or guard that catches the whole kind, or takes away the part that
   broke when nobody uses it. The same kind of fault twice means the first answer was too small.
 - **Less before more.** What is not there cannot break. Taking away is proposed on the same road as any change, and what

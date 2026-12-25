@@ -441,6 +441,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--may-see") { println!("{}", if mac::opening::may_see() { "yes" } else { "no" }); return; }
     if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::did::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -551,6 +552,7 @@ fn main() {
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::did::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

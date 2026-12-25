@@ -20,6 +20,10 @@ impl Abilities {
     fn file(&self) -> PathBuf { self.root.join("learned.json") }
     fn read(&self) -> Vec<Value> { std::fs::read(self.file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
     fn write(&self, v: &[Value]) -> bool { crate::kept::write_private(&self.file(), serde_json::to_string_pretty(v).unwrap_or_default().as_bytes()).is_ok() }
+    /// The steps that are in use, the oldest first: its number, the names, and when (did.rs).
+    pub fn steps(&self) -> Vec<(u64, Vec<String>, f64)> {
+        self.read().iter().filter(|v| v["state"] != "taken back").filter_map(|v| Some((v["n"].as_u64()?, v["files"].as_array()?.iter().filter_map(|f| f["name"].as_str().map(String::from)).collect(), v["at"].as_f64().unwrap_or(0.0)))).collect()
+    }
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> { self.one.lock().unwrap_or_else(|e| e.into_inner()) }
 
     /// The ability files as they are now, also those on a shelf (a folder down).

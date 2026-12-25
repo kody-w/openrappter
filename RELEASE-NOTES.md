@@ -1,4 +1,6 @@
-**OpenRappter 4.63.0.** "Update my backlog.txt" changes that file, after one press: see line by line what changes, and "Put back" undoes it. A morning job knows what you told it to remember, and its card stands there whole.
+**OpenRappter 4.64.0.** Ask "What did you do today?" and see everything it changed, planned, learned and remembered, with a button on each line that takes it back.
+
+**New in 4.63.0.** "Update my backlog.txt" changes that file, after one press: see line by line what changes, and "Put back" undoes it. A morning job knows what you told it to remember, and its card stands there whole.
 
 **New in 4.62.0.** What it makes is yours: press "Put in Bakery" under a file, or say "put it next to idea.txt", and a copy lies in your own folder. Nothing there is replaced. The files it made yesterday are still in the talk today.
 

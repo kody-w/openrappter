@@ -412,11 +412,15 @@ fn go(from: &Path, to: &Path) -> Result<(), ()> {
     if std::fs::copy(from, to).is_ok_and(|n| n == size) && std::fs::remove_file(from).is_ok() { return Ok(()); }
     let _ = std::fs::remove_file(to); Err(())
 }
+fn alike_to_the_byte(a: &Path, b: &Path) -> bool {
+    let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
+    size(a).is_some() && size(a) == size(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
+}
 /// The person said yes to what they saw. How many moved, and how many could not.
 fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = get(home, id).filter(|f| f.state == "asked")?;
-    f.state = "moved".into();
+    f.state = "moved".into(); f.at = crate::jobs::now();
     for i in 0..f.moves.len() {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         // Changed since it was shown, or no longer given: left where it is.
@@ -452,6 +456,8 @@ fn back(home: &Path, id: &str) -> Option<(usize, usize)> {
         if !f.moves[i].done { continue; }
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         crate::clock::known(home, &from);
+        // A copy that was put there: it goes when it is still the same, for the one here is kept. Changed by them since: it is theirs.
+        if f.by == "keep" { if alike_to_the_byte(&from, &to) && std::fs::remove_file(&to).is_ok() { crate::given::moved(home, &to, &from); f.moves[i].done = false; n += 1; } else { stuck += 1; } continue; }
         if go(&to, &from).is_err() { stuck += 1; continue; }
         if f.by != "swap" { crate::given::moved(home, &to, &from); }
         f.moves[i].done = false; n += 1;
@@ -487,17 +493,51 @@ fn keep(home: &Path, to: &str, name: &str, into: &str, pressed: bool) -> Result<
     if !pressed && !from.extension().is_some_and(|e| PLAIN.contains(&e.to_string_lossy().to_lowercase().as_str())) { return Err(format!("{name} could be a program, so the person puts it there themselves, with the button under it.")); }
     let dir = if into.trim().is_empty() { beside(home, to) } else { crate::given::folder(home, to, into).ok_or(format!("{into} was not handed to me or named by its place. Leave `into` out to put it beside the file they gave, or ask them to drop that folder on the window."))? };
     if !dir.is_dir() { return Err("That folder is not there any more.".into()); }
-    let same = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len()) == std::fs::metadata(&from).ok().map(|m| m.len()) && std::fs::read(p).ok() == std::fs::read(&from).ok();
+    let same = |p: &Path| alike_to_the_byte(p, &from);
     let name = from.file_name().unwrap_or_default();
     let at = if same(&dir.join(name)) { dir.join(name) } else {
         let at = free(&dir.join(name), &[]);
         let no = || format!("I could not write into {}.", dir.file_name().unwrap_or_default().to_string_lossy());
         let mut new = std::fs::OpenOptions::new().write(true).create_new(true).open(&at).map_err(|_| no())?;
         if std::fs::File::open(&from).and_then(|mut f| std::io::copy(&mut f, &mut new)).is_err() { let _ = std::fs::remove_file(&at); return Err(no()); }
+        // With a way back, like all that is done in their folders (did.rs).
+        let size = std::fs::metadata(&at).map(|m| m.len()).unwrap_or(0);
+        noted(home, to, Move { from: from.to_string_lossy().into(), to: at.to_string_lossy().into(), size, done: true });
         at
     };
     crate::given::hand(home, to, &[at.to_string_lossy().into_owned()]);
     Ok(at)
+}
+fn noted(home: &Path, to: &str, m: Move) {
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut n = (crate::jobs::now() * 1000.0) as u64;
+    while dir(home).join(format!("filing-{n}.json")).exists() { n += 1; }
+    let _ = save(home, &Filing { id: format!("filing-{n}"), to: to.into(), job: String::new(), state: "moved".into(), moves: vec![m], made: vec![], shown: true, by: "keep".into(), alike: vec![], at: crate::jobs::now() });
+}
+/// What lies somewhere else now because of it: its id, the raptr, the words, when, and where the one file lies (did.rs).
+pub fn did(home: &Path) -> Vec<(String, String, String, f64, String)> {
+    all(home).into_iter().filter(|f| f.state == "moved").filter_map(|f| {
+        let step = if f.by == "swap" { 2 } else { 1 };
+        let done: Vec<&Move> = f.moves.iter().step_by(step).filter(|m| m.done).collect();
+        let first = done.first()?; let (from, to) = (Path::new(&first.from), Path::new(&first.to));
+        let names = done.iter().take(3).map(|m| named_dir(Path::new(&m.from))).collect::<Vec<_>>().join(", ") + &if done.len() > 3 { format!(" and {} more", done.len() - 3) } else { String::new() };
+        let there = named_dir(to.parent().unwrap_or(to));
+        let what = if f.by == "swap" { format!("Changed {names}") } else if f.by == "keep" { format!("Put {} in {there}", named_dir(to)) }
+            else if from.parent() == to.parent() && done.len() == 1 { format!("Renamed {} to {}", named_dir(from), named_dir(to)) }
+            else if done.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent()) { format!("Renamed {names}") }
+            else if done.iter().all(|m| Path::new(&m.to).parent() == to.parent()) { format!("Moved {names} to {there}") } else { format!("Moved {names} into folders") };
+        let lies = if done.len() == 1 { if f.by == "swap" { first.from.clone() } else { first.to.clone() } } else { String::new() };
+        Some((f.id.clone(), f.to.clone(), what, f.at, lies))
+    }).collect()
+}
+/// The papers written here since then that still lie only here: name and time.
+pub fn made_since(home: &Path, since: f64) -> Vec<(String, f64)> {
+    let put: Vec<String> = all(home).into_iter().filter(|f| f.state == "moved").flat_map(|f| f.moves).filter(|m| m.done).map(|m| named_dir(Path::new(&m.from))).collect();
+    std::fs::read_dir(home.join("given").join("filled")).into_iter().flatten().flatten().filter_map(|e| {
+        let n = e.file_name().to_string_lossy().into_owned(); let m = e.metadata().ok().filter(|m| m.is_file())?;
+        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+        (t >= since && !n.starts_with('.') && !put.contains(&n)).then_some((n, t))
+    }).collect()
 }
 fn named_dir(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
 
@@ -597,6 +637,10 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
                 _ => "In place, but not all of them. I keep yours as they were.".to_string() }})
         }
         Some("file-yes") => { let named = get(home, id).is_some_and(|f| f.moves.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent())); say(yes(home, id), if named { "Renamed" } else { "Moved" }) }
+        // Two moves for each file of theirs: to the person it is one file that is as it was.
+        Some("file-back") if get(home, id).is_some_and(|f| f.by == "swap") => match back(home, id) {
+            Some((n, 0)) if n > 0 => json!({"ok": true, "n": n, "sentence": if n == 2 { "Yours is back as it was." } else { "Yours are back as they were." }}),
+            Some((n, _)) => json!({"ok": true, "n": n, "sentence": "Not all of it could go back: something else lies there now. Nothing is lost."}), None => json!({"ok": false}) },
         Some("file-back") => say(back(home, id), "Put back"),
         Some("file-no") => {
             let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -656,6 +700,12 @@ mod tests {
         for bad in ["../../key", "key", "gone.txt", "Go.command"] { assert!(keep(&h, "a", bad, "", false).is_err(), "{bad}"); }
         crate::given::hand(&h, &crate::herd::me(&h), &[out.join("idea.txt").to_string_lossy().into()]);
         let v = handle(&h, &json!({"t": "keep-made", "key": "", "names": ["Go.command"]})); assert_eq!((&v["ok"], &v["in"]), (&json!(true), &json!(there)), "{v}"); assert!(out.join("Go.command").is_file());
+        // It is on the list of what was done, and goes back: while it is as it was put there, for the one here is kept.
+        let put = || did(&h).into_iter().find(|d| d.2.starts_with("Put Go.command in ")).map(|d| d.0);
+        let id = put().unwrap(); std::fs::write(out.join("Go.command"), "theirs now").unwrap();
+        assert!(handle(&h, &json!({"t": "file-back", "key": id}))["sentence"].as_str().is_some() && out.join("Go.command").is_file(), "changed by them: it stays");
+        std::fs::remove_file(out.join("Go.command")).unwrap(); assert_eq!(handle(&h, &json!({"t": "keep-made", "key": "", "names": ["Go.command"]}))["ok"], true);
+        let id = put().unwrap(); assert_eq!(handle(&h, &json!({"t": "file-back", "key": id}))["ok"], true); assert!(!out.join("Go.command").exists() && h.join("given/filled/Go.command").is_file());
         assert_eq!(handle(&h, &json!({"t": "keep-made", "key": "", "names": ["../../key"]}))["ok"], false);
         let _ = std::fs::remove_dir_all(&h); let _ = std::fs::remove_dir_all(&out);
     }

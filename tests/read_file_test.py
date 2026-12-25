@@ -35,7 +35,7 @@ os.makedirs(box + "/other"); open(box + "/other/long.txt", "w").write("another o
 for_me = ["prog", "old.txt", "bomb.docx", "talk.pptx", "costs.xlsx", "offer.docx", "shut.pdf", "scan.PDF", "other/long.txt", "long.txt"]
 json.dump([{"path": "%s/%s" % (box, f), "to": "me"} for f in for_me] + [{"path": box + "/secret.txt", "to": "rex"}, {"path": box + "/gone.txt", "to": "me"}], open(mind + "/given.json", "w"))
 # In place of the app: it reads PDFs and pictures, and asks a raptr.
-app = box + "/app"; open(app, "w").write('#!/usr/bin/env python3\nimport sys, time\nif sys.argv[1] == "--picture-in":\n    if "blank" in sys.argv[2]: sys.exit(1)\n    open(sys.argv[3], "w").write("small"); sys.exit(0)\nif sys.argv[1] == "--herd-ask":\n    time.sleep(0.6); w = sys.stdin.read(); print(sys.argv[2] + " heard: " + w); sys.exit(sys.argv[2] == "Trike")\nprint("Due January 15" if "scan" in sys.argv[2] else "It is locked."); sys.exit("scan" not in sys.argv[2])\n')
+app = box + "/app"; open(app, "w").write('#!/usr/bin/env python3\nimport sys, time\nif sys.argv[1] == "--picture-in":\n    if "blank" in sys.argv[2]: sys.exit(1)\n    open(sys.argv[3], "w").write("small"); sys.exit(0)\nif sys.argv[1] == "--herd-ask":\n    w = sys.stdin.read(); log = sys.argv[0] + ".log"; open(log, "a").write("in\\n"); end = time.time() + 20\n    while w != "hi" and open(log).read().count("in") < 2 and time.time() < end: time.sleep(0.05)\n    open(log, "a").write("out\\n"); print(sys.argv[2] + " heard: " + w); sys.exit(sys.argv[2] == "Trike")\nprint("Due January 15" if "scan" in sys.argv[2] else "It is locked."); sys.exit("scan" not in sys.argv[2])\n')
 os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR); os.environ["OPENRAPPTER_BIN"] = app
 
 R = ability(me, "read_file_agent"); a = R.ReadFileAgent(); read = lambda **k: json.loads(a.perform(**k))
@@ -96,11 +96,10 @@ R.words_in = lambda p: ("", None)
 assert json.loads(a.perform(file="scan 2.png"))["status"] == "success" and json.loads(a.perform(file="blank.jpg"))["status"] == "error" and a.pictures == []
 
 # Several raptrs at once, each asked once; one that fails does not take the others along.
-import time
 home("trike", {"name": "Trike", "for": "Side venture"}); H = ability(me, "herd_agent"); h = H.HerdAgent(); ask = lambda **k: json.loads(h.perform(**k))
 assert h.metadata["parameters"]["properties"]["asks"]["items"]["properties"]["dino"]["enum"] == ["Rex", "Trike"], "a home at work on a job is none of them"
-t = time.time(); two = ask(asks=[{"dino": "Rex", "words": "a"}, {"dino": "Trike", "words": "b"}, {"dino": "Rex", "words": "c"}])
-assert time.time() - t < 1.1, "side by side"
+two = ask(asks=[{"dino": "Rex", "words": "a"}, {"dino": "Trike", "words": "b"}, {"dino": "Rex", "words": "c"}])
+assert open(app + ".log").read().split()[:2] == ["in", "in"], "side by side: the second begins before the first is done"
 assert (two["status"], two["message"], [x["status"] for x in two["answers"]], two["answers"][0]["message"]) == ("success", "1 of 2 answered.", ["success", "error"], "Rex heard: a\n\nc"), two
 assert ask(raptr="Rex", words="hi")["message"] == "Rex heard: hi" and ask(asks='[{"dino": "Rex", "words": "hi"}]')["dino"] == "Rex"
 for bad in ({}, {"asks": []}, {"asks": ["x"]}, {"asks": [{"dino": "Rex"}]}, {"asks": [{"dino": str(i), "words": "x"} for i in range(9)]}): assert ask(**bad)["status"] == "error", bad

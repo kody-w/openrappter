@@ -56,6 +56,7 @@ pub mod report;
 pub mod words;
 pub mod driver;
 pub mod dates;
+pub mod did;
 pub mod press;
 pub mod show_where;
 pub mod spoke_first;

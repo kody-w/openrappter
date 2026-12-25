@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.64.0
+
+What it did, in one place, with the way back on each line (card "Undo Everything"). Two of four played people had looked for it.
+
+- **Ask "What did you do today?"** (or press the name at the top, then "What I did"). You see the files it changed, moved or put
+  somewhere, its plans, what it learned, what it remembered and the jobs it finished. A line that can be taken back has its button:
+  Put back, Stop, Take back or Forget. Something forgotten can be remembered again.
+- It needs no AI and no internet for that. Other words, like "is there a history or an undo button?", bring the same list.
+- What came of a job can be read again, also after you said Good to it. A file on the list opens.
+- A file it put into your folder for you can be taken out again. If you changed it since, it stays.
+- A button it pressed in another program stands on the list too, without a way back: there is none.
+- "While you were away I finished ..." no longer comes for something you had already said Good to.
 ## 4.63.0
 
 Four new played people used 4.62.0 for three days (card "Would They Keep It?"). This is what stopped or annoyed them.

@@ -519,6 +519,11 @@ fn a_letter_and_a_table_become_files() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 #[test]
+fn what_it_did_is_shown_and_nothing_goes_back_by_itself() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/take_back_test.py")).env("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
 fn a_file_of_theirs_is_changed_as_a_copy() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/change_file_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -762,6 +767,17 @@ fn what_it_learned_can_be_taken_back_and_what_breaks_it_is_taken_back_by_itself(
     said(r.port, "learn broken def (");
     assert!(log().contains("it cannot be read"), "{}", log());
     assert!(std::fs::read_dir(&agents).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("broken")));
+}
+
+/// "What did you do today?" is answered from what is kept here, without an AI; another program that asks gets its own answer.
+#[test]
+fn what_it_did_is_told_without_an_ai() {
+    let r = rig("didtoday", 4, 5000);
+    let ask = |here: bool| post(r.port, json!({"user_input": "What did you do today?", "here": here})).1;
+    assert!(ask(true)["response"].as_str().unwrap().starts_with("Today I changed nothing"));
+    said(r.port, "learn tide");
+    let a = ask(true); assert!(a["response"].as_str().unwrap().contains("Learned: ") && a["model"] == "this computer", "{a}");
+    assert_ne!(ask(false)["model"], "this computer");
 }
 
 #[test]

@@ -95,6 +95,12 @@ fn row(first: &Value, times: u64, h: &mut Hands) -> Value {
     json!({"pressed": did, "of": times})
 }
 
+/// Pressed is pressed: it stands in the Record, and in the list of what was done (did.rs), without a way back.
+fn wrote(home: &Path, r: &Value, name: &str, app: &str) {
+    let n = r["pressed"].as_u64().unwrap_or(0);
+    if n > 0 { let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", crate::did::PRESSED, &format!("Pressed \"{name}\" in {app}{}", if n > 1 { format!(", {n} times") } else { String::new() }))); }
+}
+
 fn cannot(look: &Value) -> Option<Value> {
     if look["here"] == false { return Some(json!({"error": "Pressing a button works on a Mac so far."})); }
     if look["need"] == "accessibility" { return Some(json!({"error": "I may not press anything in other programs yet. The person can turn it on in System Settings, Privacy & Security, Accessibility: OpenRappter."})); }
@@ -119,6 +125,7 @@ fn wish(home: &Path, names: &[String], which: usize, times: u64, h: &mut Hands) 
     if harmless(t) {
         let mut r = row(&what, times.clamp(1, MOST), h);
         r["name"] = said["name"].clone(); r["app"] = said["app"].clone();
+        wrote(home, &r, r["name"].as_str().unwrap_or(""), r["app"].as_str().unwrap_or(""));
         return r;
     }
     match ask(home, what, false) {
@@ -137,7 +144,7 @@ fn answered(home: &Path, id: &str, yes: bool, h: &mut Hands) -> Value {
     let now = (h.look)();
     if now["need"] == "unlocked" { return json!({"ok": true, "sentence": LOCKED}); }
     if cannot(&now).is_none() && unchanged(was, &now) {
-        let r = row(was, 1, h);
+        let r = row(was, 1, h); wrote(home, &r, name, app);
         if r["pressed"] == 1 { return json!({"ok": true, "pressed": true, "sentence": if r["nothing_seen"] == true { format!("Pressed \"{name}\" in {app}, once. I can't see that anything changed.") } else { format!("Pressed \"{name}\" in {app}.") }}); }
         return json!({"ok": true, "sentence": format!("Nothing was pressed. {}", r["stopped"].as_str().unwrap_or(""))});
     }

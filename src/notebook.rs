@@ -128,6 +128,11 @@ impl Notebook {
         out
     }
 
+    /// What it kept from this day on: the line's id, its words said to the person, and the day (did.rs).
+    pub fn since(&self, day: &str) -> Vec<(String, String, String)> {
+        self.raw().into_iter().filter_map(|(k, v)| { let d = v["date"].as_str().filter(|d| *d >= day)?.to_string(); Some((k, to_you(v["message"].as_str()?), d)) }).collect()
+    }
+
     /// Change a line. Emptying a line forgets it. The rest of that memory is kept as it was.
     pub fn fix(&self, id: &str, text: &str) -> Result<(), String> {
         let t = text.trim();

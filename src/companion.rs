@@ -37,7 +37,7 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     // The time and the date come from this device's clock, never a model (it has none and would guess).
     if let Some(t) = crate::still::clock(asked, crate::driver::clock_words()) { return Turn::Local(t); }
     // "Open my downloads": this computer does it alone.
-    if let Some(t) = crate::at_once::answer(asked) { return Turn::Local(t); }
+    if let Some(t) = crate::did::answer(home, "", asked).or_else(|| crate::at_once::answer(asked)) { return Turn::Local(t); }
     // The rappter's cards and decks: shown and changed only through the keeper (cards.rs).
     if let Some(t) = crate::cards::answer(asked) { return Turn::Local(t); }
     if let Some(n) = crate::name::from_words(asked) {

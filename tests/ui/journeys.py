@@ -41,7 +41,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'press-yes') r = window.PRESSED || {ok: true, sentence: 'Pressed.'}; else if (m.t === 'press-no') r = {ok: true, sentence: 'Nothing was pressed.'};
-  else if (m.t === 'keep-made') r = {ok: true, in: 'Bakery', sentence: 'In Bakery.'}; else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
+  else if (m.t === 'keep-made') r = {ok: true, in: 'Bakery', sentence: 'In Bakery.'}; else if (m.t === 'did-back' && m.read) r = {ok: true, text: 'Two claims **do not match**.'}; else if (m.t === 'did-back') r = m.key[0] === 'k' ? {ok: true, sentence: 'Forgotten.', back: {message: 'x'}, line: 'a'} : {ok: true, sentence: 'Put back 1 file.'}; else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
   else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
@@ -676,6 +676,20 @@ def opened(p):
         except Exception as e: print("did not open:", exe or "playwright's own", "-", str(e).split("\n")[0][:120], flush=True)
     sys.exit("0 journeys tried: no browser opened")
 
+@journey
+def what_it_did_stands_there_with_a_way_back(ctx):
+    did = [{"key": "filing-7", "what": "Changed backlog.txt", "when": "10:03 AM", "back": "Put back"}, {"key": "", "what": "Made: Letter.docx", "when": "9:40 AM", "back": "", "look": "/Users/me/.openrappter/given/filled/Letter.docx"},
+           {"key": "", "what": "Done: Check update.md", "when": "9:10 AM", "back": "", "look": "play-3"},
+           {"key": "known-a", "what": "Remembered: You sell boats.", "when": "Thursday 24 December", "back": "Forget"}]
+    pg = page(ctx, plan={"ok": True, "sentence": "In the last seven days I did these 4 things:", "did": did}); pg.click("#who"); pg.click("text=What I did"); pg.wait_for_selector(".did")
+    assert sent(pg, "desk")[0]["words"] == "What did you do this week?" and pg.locator(".did li").count() == 4 and pg.locator(".did li > button").count() == 2 and "10:03 AM" in pg.inner_text(".did"), pg.inner_text(".did")
+    assert not sent(pg, "did-back"), "nothing goes back by itself"
+    pg.click("text=Done: Check update.md"); pg.wait_for_selector(".came"); assert "do not match" in pg.inner_text(".came") and "**" not in pg.inner_text(".came") and sent(pg, "did-back")[0]["read"] is True
+    shot(pg, "2f-did"); plain(pg); pg.click("text=Done: Check update.md"); assert pg.locator(".came").count() == 0
+    pg.click("text=Made: Letter.docx"); assert sent(pg, "open-read")[0]["path"].endswith("filled/Letter.docx"); pg.evaluate("__sent.length = 0")
+    pg.click(".did >> text=Put back"); until(pg, "document.querySelector('.did li').textContent.includes('Put back 1 file.')"); assert sent(pg, "did-back")[0]["key"] == "filing-7" and pg.locator(".did li > button").count() == 1
+    pg.click(".did >> text=Forget"); until(pg, "document.querySelector('.did').textContent.includes('Forgotten.')"); pg.click(".did >> text=Remember it again")
+    until(pg, "document.querySelector('.did').textContent.includes('I remember it again.')"); assert sent(pg, "known-back")[0]["line"] == "a" and pg.locator(".did li > button").count() == 0 and not pg.errors, pg.errors
 def main():
     good, only = 0, sys.argv[1:]
     todo = [f for f in J if not only or f.__name__ in only]

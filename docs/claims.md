@@ -30,10 +30,12 @@ score is 68 or more, also for four who were kept aside and tried once, after the
 | 4.60.0, after more mends | one of them again, the least content | 1 of 1 | 55.0 |
 | 4.60.0, last build | the four kept aside | 3 of 4 | 82.5 |
 | 4.62.0 | four new ones, of a second eight drawn by lot | 2 of 4 | 80.0 |
+| 4.63.0 | the same four, after what stopped them was mended | 4 of 4 | 88.8 |
 
 The second eight were drawn by lot from the 18 left whose task a chat window can do at all. Two of the first four of them did
 not reach their goal: a morning job said "0 open errands" when there were four, and "don't change anything" still brought a
-question about putting a file in place. Both are mended in 4.63.0; the four that are left have not used it yet.
+question about putting a file in place. Both are mended in 4.63.0, and with it the same four reached theirs; that they did is no proof for
+new ones. The four that are left have not used it yet.
 
 **Not reached by the first eight:** seven of eight, not all. The eighth got there in part: files the app had made could not be put into her own
 folder, and their buttons were gone from the talk the next day. One run each, and models are kinder than people: this shows

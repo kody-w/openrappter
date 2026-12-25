@@ -253,7 +253,7 @@ impl Door {
             let words = ask["user_input"].as_str().unwrap_or("").trim().to_string();
             let home = crate::synapse::guid_home(&Value::Object(ask.clone())).unwrap_or_else(|| self.me.clone());
             let lives = home == self.me || self.sy.homes_dir().join(&home).join("card.json").is_file();
-            if let Some(said) = lives.then(|| crate::at_once::answer(&words)).flatten() {
+            if let Some(said) = lives.then(|| crate::did::answer(&self.home, &home, &words).or_else(|| crate::at_once::answer(&words))).flatten() {
                 let id = ask.get("session_id").and_then(Value::as_str).unwrap_or(crate::chat::WINDOW).to_string();
                 let out = json!({"response": said, "session_id": id, "agent_logs": "", "model": "this computer"});
                 let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };

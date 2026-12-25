@@ -170,6 +170,7 @@ fn parted(said: &str) -> (String, String) {
 }
 fn result_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.md")) }
 /// What came of a job that was finished.
+pub fn card_of(home: &Path, id: &str) -> Option<String> { get(home, id)?; std::fs::read_to_string(result_at(home, id)).ok().map(|t| t.trim().chars().take(20_000).collect::<String>()).filter(|t| !t.is_empty()) }
 pub fn came_of(home: &Path, id: &str) -> Option<String> { get(home, id).filter(|p| p.state == "done")?; std::fs::read_to_string(result_at(home, id)).ok().map(|t| format!("{}\n{}", t.trim(), std::fs::read_to_string(next_at(home, id)).unwrap_or_default()).trim().chars().take(2000).collect()).filter(|t: &String| !t.is_empty()) }
 /// The job a finished piece of work came from, when it is one.
 pub fn of_result(home: &Path, file: &str) -> Option<String> {

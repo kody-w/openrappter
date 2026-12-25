@@ -27,6 +27,12 @@ assert r["made"] == "Letter to the landlord.docx", r
 d = inside(r["made"]); doc = d["word/document.xml"]
 assert "<w:b/></w:rPr><w:t xml:space=\"preserve\">cold<" in doc and "&amp; &lt;wet&gt;, 2 * 3 * 4." in doc and "|" not in doc and "Heading1" in doc and "\x07" not in doc
 assert d["word/numbering.xml"].count("<w:num ") == 3 and '<w:start w:val="3"/>' in d["word/numbering.xml"], "the second list goes on at 3"
+assert make(kind="text", name="Grandma's list: 'new'", text="Hi")["made"] == "Grandma\u2019s list new.txt"
+assert "named" not in make(kind="text", name="List", text="Hi") and make(kind="text", name="List.txt", text="Hi")["named"] == "List.txt"
+# Color for the kitchen wall, none in a letter; the size also stands where the previews of a Mac and a phone look for it.
+assert "w:color w:val" not in d["word/styles.xml"] + doc and "w:shd" not in doc and '<w:name w:val="Normal"/><w:rPr>' in d["word/styles.xml"]
+c = inside(make(kind="word", name="Chores", color="green", letters=20, text="# Chores\n\n| Who | What |\n|---|---|\n| Ana | Dishes |\n\n1. Go\n- Rest")["made"])
+assert c["word/document.xml"].count('w:fill="E4F3EA"') == 2 and "2E7D5B" in c["word/numbering.xml"] and c["word/styles.xml"].count('<w:sz w:val="40"/>') == 2 and c["word/styles.xml"].count("2E7D5B") == 4
 # Made again: a new file, the older one stays.
 assert make(kind="word", name="Letter to the landlord", text="New.")["made"] == "Letter to the landlord 2.docx" and "Ortiz" in inside("Letter to the landlord.docx")["word/document.xml"]
 
@@ -40,6 +46,14 @@ assert "02139" in at("D2") and "inlineStr" in at("D3"), "codes stay as they were
 for c in ("E3", "E4", "E5", "E6"): assert "<f>" not in at(c), "no formula but plain sums: " + at(c)
 r = make(kind="excel", name="Costs", rows=[["What", "Month", "Year", "Share"], ["Rent", "$1,450", "=B2*12", "=B2/B4"], ["Power", "$88.50", "=B3*12", "=B3/B4"], ["All", "=SUM(B2:B3)", "=SUM(C2:C3)", None]])
 sheet = inside(r["made"])["xl/worksheets/sheet1.xml"]; assert 's="2"' in at("C2") and 's="2"' in at("C4") and "s=" not in at("D2"), "counted out of amounts, it is one too; a share is none"
+# A calendar: the days are counted by the program, what comes every year comes in each, and nothing is lost without a word.
+v, tell = M.months({"from": "2027-01", "months": 14, "days": [{"day": "03-14", "says": "Ana"}, {"day": "2027-12-28", "until": "01-03", "says": "Snow"}, {"day": "02-29", "says": "Leo"}, {"day": "2029-05-01", "says": "Late"}, {"day": "2027-07-05", "until": "2027-07-16", "says": "Lake"}], "week": "sunday"})
+assert [(m["from"], m["to"], m["says"]) for m in v["marks"]] == [("2027-02-28", "2027-02-28", "Leo"), ("2027-03-14", "2027-03-14", "Ana"), ("2027-07-05", "2027-07-16", "Lake"), ("2027-12-28", "2028-01-03", "Snow"), ("2028-02-29", "2028-02-29", "Leo")] and v["first"] == 1, v
+assert tell["these days stand in it"][1] == "Sunday 14 March 2027: Ana" and tell["not in these months, left out"] == ["2029-05-01: Late"], tell
+assert [m["from"] for m in M.months({"from": "2027", "months": 1, "days": [{"day": "12-28", "until": "01-03", "says": "Snow"}]})[0]["marks"]] == ["2026-12-28"], "what began the year before reaches in"
+for bad in ({"from": "soon"}, {"from": "2027-13"}, {"from": "2027-01", "months": 99}, {"from": "2027-01", "days": [{"day": "2027-02-30", "says": "x"}]}, {"from": "2027-01", "days": [{"day": "2027-05-03", "until": "2027-05-01", "says": "x"}]}, "words"):
+    assert make(kind="pdf", name="Year", calendar=bad)["status"] == "error", bad
+assert make(kind="word", name="Year", calendar={"from": "2027-01"})["status"] == "error"
 # What Excel counts is counted here too, and no formula stands there as words.
 def comes(f, rows=()): return M.Sums([["Head"] * 5] + [list(r) for r in rows] + [[f]]).result(len(rows) + 1, 0)
 table = [["Ana", 78, 85, "2027-01-31", "8:15"], ["Ben", 62, None, "2027-02-28", "17:10"], ["ana", "$1,000", 3, "x", "0:30"]]
@@ -163,6 +177,10 @@ if sys.platform == "darwin":
     assert colored(color="green") > 300 and colored() == 0 == colored(color="plaid")
     chart = "| Chore | Mon | Tue | Wed | Thu | Fri | Sat | Sun |\n|---|\n" + "".join("| %s | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 | \u2610 |\n" % j for j in ("Make bed", "Load or empty the dishwasher", "Take out the trash", "Tidy the bedroom", "Vacuum one room"))
     r = make(kind="pdf", name="Chores", text="# Our chores\n## Ana\n" + chart + "## Ben\n" + chart + "## Me\n" + chart, one_page=True, color="green"); assert r["pages"] == 1 and r["letters"] >= 8, "three charts on one sheet: %s" % r
+    days = [{"day": "03-14", "says": "Ana"}, {"day": "2027-07-05", "until": "2027-07-16", "says": "Lake"}]
+    read = lambda n: subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, n)], stdout=subprocess.PIPE).stdout.decode()
+    r = make(kind="pdf", name="Year", calendar={"from": "2027-01", "days": days}); assert r["pages"] == 12 and "March" in read(r["made"]) and read(r["made"]).count("Lake") == 2, "a longer time says its name in each of its weeks: %s" % r
+    r = make(kind="pdf", name="Year", one_page=True, calendar={"from": "2027-01", "days": days, "language": "de"}); assert r["pages"] == 1 and "M\u00e4rz" in read(r["made"]) and "Lake" in read(r["made"]), r
     # Names each on one line, all of one size; and a list is not torn over two columns when its heading can begin the second.
     r = make(kind="pdf", name="Cards", labels=["Ana Bell", "Tom Reed", "Joe Park", "Mia Hill", "Sam Cole"]); assert r["pages"] == 1 and 24 < r["letters"] < 60, r
     seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdout=subprocess.PIPE).stdout.decode(); assert all(n in seen for n in ("Tom Reed", "Joe Park", "Sam Cole")), seen
@@ -176,6 +194,8 @@ if sys.platform == "darwin":
     # Several on a sheet, to cut out.
     r = make(kind="pdf", name="Jars", labels=["#Plum jam\nAugust 2026", "# Quince jelly", "# Apple butter with cinnamon"], on_a_sheet=8); assert r["pages"] == 1 and r["on a sheet"] == 8 and r["letters"] > 11, r
     w = " ".join(words(os.path.join(lies, r["made"])).split()); assert "#" not in w and all(x in w for x in ("Plum jam August 2026", "Quince jelly", "Apple butter")), w
+    hand(big); r = make(kind="pdf", name="Year", calendar={"from": "2027-01", "months": 2, "photos": ["Big.png"]}); assert r["pages"] == 2 and "Januar" in words(os.path.join(lies, r["made"])) and b"/Image" in open(os.path.join(lies, r["made"]), "rb").read(), r
+    assert "no file" in make(kind="pdf", name="Year", calendar={"from": "2027-01", "photos": ["none.png"]})["message"] and "one_page" in make(kind="pdf", name="Year", one_page=True, calendar={"from": "2027-01", "photos": ["Big.png"]})["message"]
     hand(big); r = make(kind="pdf", name="Flyer", labels=["# Have you seen Miro?\nCall 555 0142"], on_a_sheet=4, photo="Big.png"); w = words(os.path.join(lies, r["made"])).replace("\u00a0", " "); assert r["pages"] == 1 and w.count("555 0142") == 4, w
     r = make(kind="pdf", name="Guests", labels=["Guest %d" % n for n in range(30)], on_a_sheet=9); assert r["pages"] == 3 and r["on a sheet"] == 10 and "Guest 29" in words(os.path.join(lies, r["made"])), r
     # A code to scan, read again on the finished sheet; a Wi-Fi in it with its password named as one.

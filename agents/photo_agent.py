@@ -84,10 +84,10 @@ class PhotoAgent(BasicAgent):
                 "type": "object",
                 "properties": {
                     "photos": {"type": "array", "items": {"type": "string"}, "description": "Their names, as you know them, also of those in a folder they named; one made here before too. [\"*\"] is all they gave. For a collage: in the order they shall stand. Left out: a picture of `words` alone."},
-                    "mood": {"type": "string", "enum": list(MOODS), "description": "Colors of a picture of words alone."},
+                    "mood": {"type": "string", "enum": list(MOODS), "description": "Colors of a picture of words alone. With one photo and `words`: an invitation, a greeting or a notice with their photo; it fills the upper part and runs out into this color, and the words stand under it, hiding nothing. Take that for every invitation with a photo."},
                     "collage": {"type": "boolean", "description": "All of them as one picture, each whole. `words` stand under it then, `shape` is that of the whole (landscape when left out)."},
                     "shape": {"type": "string", "description": "Cut to square, 4:5, 16:9, 3:2, 9:16 ... It keeps the faces, else what draws the eye. square for a profile."},
-                    "keep": {"type": "string", "enum": ["left", "right", "top", "bottom", "middle"], "description": "With shape: the side to keep, only when they say so or the cut was wrong."},
+                    "keep": {"type": "string", "enum": ["left", "right", "top", "bottom", "middle"], "description": "With shape or mood: the side of the photo to keep, only when they say so or the cut was wrong."},
                     "part": {"type": "array", "items": {"type": "number"}, "description": "Cut out this part: left, top, right, bottom, each from 0 to 100 of the picture. To cut something off at an edge or to come closer to one thing you saw."},
                     "turn": {"type": "string", "enum": ["right", "left", "over", "mirror"], "description": "A quarter clockwise, a quarter against it, upside down, or left and right changed over."},
                     "level": {"type": "boolean", "description": "Set a leaning horizon straight."},
@@ -97,6 +97,7 @@ class PhotoAgent(BasicAgent):
                     "background": {"type": "string", "enum": ["none", "white", "blur"], "description": "What stands behind the person or the thing in front: gone (see-through), white, or out of focus."},
                     "words": {"type": "string", "description": "To stand on the photo, or under a collage. Only what they want to read there. For a picture of words alone, short lines: an emoji alone on a line stands large, the first line of words is the title."},
                     "where": {"type": "string", "enum": ["bottom", "top", "middle", "under"], "description": "Where on the photo the words stand: where they hide nothing. When they would hide something anywhere: under, on a white band of their own."},
+                    "size": {"type": "string", "enum": ["small", "large"], "description": "Of the words on a photo, only when they say so or it came out wrong."},
                     "long_side": {"type": "integer", "description": "At most so many dots long, when they name a size (a profile: 1080)."},
                     "name": {"type": "string", "description": "What the new picture is called."},
                 },
@@ -104,6 +105,37 @@ class PhotoAgent(BasicAgent):
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
+
+    def asked(self, kwargs, form=None):
+        """What shall be done with a photo, as native/Photo.swift takes it, or the words that say what is wrong."""
+        what = {"keep": str(kwargs.get("keep") or "")}
+        if form:
+            what["shape"] = form
+        for k in ("level", "better"):
+            if str(kwargs.get(k)).lower() == "true":
+                what[k] = True
+        for k, allowed in (("turn", ("right", "left", "over", "mirror")), ("background", ("none", "white", "blur"))):
+            if str(kwargs.get(k) or "").lower() in allowed:
+                what[k] = str(kwargs[k]).lower()
+        color = str(kwargs.get("color") or "").lower()
+        if color:
+            if color not in COLORS:
+                return "Colors: %s." % ", ".join(COLORS)
+            what["colour"] = {"stronger": "strong", "paler": "pale"}.get(color, color)
+        try:
+            if kwargs.get("light") not in (None, ""):
+                what["light"] = max(-1.0, min(1.0, float(kwargs["light"])))
+            if kwargs.get("long_side"):
+                what["long"] = max(16, min(6000, int(kwargs["long_side"])))
+            part = kwargs.get("part")
+            part = [float(x) for x in (json.loads(part) if isinstance(part, str) else part)] if part else None
+        except (TypeError, ValueError):
+            return "Give light, long_side and part as numbers."
+        if part:
+            if len(part) != 4 or not (0 <= part[0] < part[2] <= 100 and 0 <= part[1] < part[3] <= 100):
+                return "part is left, top, right, bottom, each from 0 to 100."
+            what["part"] = part
+        return what
 
     def perform(self, **kwargs):
         self.pictures = []
@@ -125,24 +157,35 @@ class PhotoAgent(BasicAgent):
         text = str(kwargs.get("words") or "").strip()
         drawn = bool(text) and not want and not whole
         if drawn:
-            paths = [""]
+            paths = [None]
         elif want in (["*"], []):
             paths = handed
         else:
-            missing = [w for w in want if w.lower() not in names]
+            heard = {reader.plain(n): p for n, p in reversed(list(names.items()))}   # with another apostrophe or umlaut too
+            found = [names.get(w.lower()) or heard.get(reader.plain(w)) for w in want]
+            missing = [w for w, p in zip(want, found) if not p]
             if missing:
                 return sorry("I have no photo called %s. There are: %s." % ("; ".join(missing)[:200], "; ".join(os.path.basename(p) for p in handed[:60]) or "none; they can drop one on the window"))
-            paths = [names[w.lower()] for w in want]
+            paths = found
         if not paths:
             return sorry("They have not given you a photo yet. They can drop one on the window or paste it.")
+        if text and kwargs.get("mood") and not whole and len(paths) == 1:   # an invitation with their photo
+            drawn = True
         if len(text) > (900 if drawn else 300):
             return sorry("That is too much to stand on a picture. Keep it under %d letters." % (900 if drawn else 300))
         form = shape(kwargs.get("shape"))
         if kwargs.get("shape") and not form:
             return sorry("Say the shape like square, 4:5 or 16:9.")
+        first = None
         if drawn:
             mood = str(kwargs.get("mood") or "warm").lower()
-            jobs = [({"poster": re.sub(r"(?m)^\s*#+\s*|\*\*", "", text.replace("\r", "")), "shape": form or 0.8, "mood": mood if mood in MOODS else "warm"}, kwargs.get("name") or "Picture", "jpg")]
+            before = self.asked(kwargs) if paths[0] else {}   # a photo paler, turned or lighter first, then the words under it
+            if isinstance(before, str):
+                return sorry(before)
+            if before.get("background") == "none":
+                before["background"] = "white"
+            first = before if set(before) - {"keep"} else None
+            jobs = [({"poster": re.sub(r"(?m)^\s*#+\s*|\*\*", "", text.replace("\r", "")), "shape": form or 0.8, "mood": mood if mood in MOODS else "warm", **({"photo": paths[0], "keep": before["keep"]} if paths[0] else {})}, kwargs.get("name") or "Picture", "jpg")]
         elif whole:
             if not 2 <= len(paths) <= LAID:
                 return sorry("A collage takes 2 to %d photos, and these are %d. %s" % (LAID, len(paths), "Choose the best with them." if len(paths) > LAID else ""))
@@ -150,47 +193,32 @@ class PhotoAgent(BasicAgent):
         else:
             if len(paths) > MANY:
                 return sorry("At most %d at once, and these are %d." % (MANY, len(paths)))
-            what = {"words": text, "where": str(kwargs.get("where") or "bottom"), "keep": str(kwargs.get("keep") or "")}
-            if form:
-                what["shape"] = form
-            for k in ("level", "better"):
-                if str(kwargs.get(k)).lower() == "true":
-                    what[k] = True
-            for k, allowed in (("turn", ("right", "left", "over", "mirror")), ("background", ("none", "white", "blur"))):
-                if str(kwargs.get(k) or "").lower() in allowed:
-                    what[k] = str(kwargs[k]).lower()
-            color = str(kwargs.get("color") or "").lower()
-            if color:
-                if color not in COLORS:
-                    return sorry("Colors: %s." % ", ".join(COLORS))
-                what["colour"] = {"stronger": "strong", "paler": "pale"}.get(color, color)
-            try:
-                if kwargs.get("light") not in (None, ""):
-                    what["light"] = max(-1.0, min(1.0, float(kwargs["light"])))
-                if kwargs.get("long_side"):
-                    what["long"] = max(16, min(6000, int(kwargs["long_side"])))
-                part = kwargs.get("part")
-                part = [float(x) for x in (json.loads(part) if isinstance(part, str) else part)] if part else None
-            except (TypeError, ValueError):
-                return sorry("Give light, long_side and part as numbers.")
-            if part:
-                if len(part) != 4 or not (0 <= part[0] < part[2] <= 100 and 0 <= part[1] < part[3] <= 100):
-                    return sorry("part is left, top, right, bottom, each from 0 to 100.")
-                what["part"] = part
-            if not text and not set(what) - {"words", "where", "keep"}:
+            what = self.asked(kwargs, form)
+            if isinstance(what, str):
+                return sorry(what)
+            what.update({"words": text, "where": str(kwargs.get("where") or "bottom"), "big": {"small": 0.45, "large": 1.5}.get(str(kwargs.get("size") or "").lower(), 1)})
+            if not text and not set(what) - {"words", "where", "keep", "big"}:
                 return sorry("Say what shall be done with it.")
             clear = what.get("background") == "none"
             jobs = [(dict(what, photo=p), kwargs.get("name") if len(paths) == 1 and kwargs.get("name") else os.path.splitext(os.path.basename(p))[0], "png" if clear else "jpg") for p in paths]
-        made, told, wrong = [], [], []
+        made, told, wrong, half = [], [], [], None
         for what, name, ending in jobs:
             to = None
             try:
                 to, f = maker.place(name, ending)
                 os.close(f)
+                if first:
+                    half, f = maker.place("First step", "jpg")
+                    os.close(f)
+                    subprocess.run([maker.program(), "--photo", half], input=json.dumps(dict(first, photo=paths[0])).encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                    what = dict(what, photo=half)
                 p = subprocess.run([maker.program(), "--photo", to], input=json.dumps(what).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
                 r = json.loads(p.stdout.decode("utf-8"))
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 r = {"error": "could not be done."}
+            if half:
+                os.remove(half)
+                half, what = None, dict(what, photo=paths[0])
             if r.get("error") or not os.path.getsize(to):
                 if to and os.path.isfile(to):
                     os.remove(to)

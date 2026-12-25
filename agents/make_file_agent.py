@@ -216,17 +216,24 @@ def drawing(size, small):
             % ("" if small else '<w:jc w:val="center"/>', w, h, A, REL, w, h))
 
 
-def docx(text, letters=11, photo=None, small=False):
+PAINTS = {"green": ("2E7D5B", "E4F3EA"), "blue": ("2B6CB0", "E3EEF9"), "orange": ("C2571A", "FCEBDD"), "rose": ("B83A66", "FBE6ED"), "violet": ("6B4FB3", "ECE7F8")}   # as in native/Paper.swift
+
+
+def docx(text, letters=11, photo=None, small=False, color=None):
     body, starts = word(text)
+    ink, pale = PAINTS.get(color, (None, None))
+    if ink:   # the first row of a table stands on the pale color
+        body = [re.sub(r"(<w:tbl>.*?<w:tr>)(.*?)(</w:tr>)", lambda m: m.group(1) + m.group(2).replace("</w:tcPr>", '<w:shd w:val="clear" w:color="auto" w:fill="%s"/></w:tcPr>' % pale) + m.group(3), b, flags=re.S) for b in body]
     look = photo and ("png" if photo[:1] == b"\x89" else "jpg")
     if look:
         body = [drawing(dots(photo), small)] + list(body)
     lists = len(starts)
-    size = lambda n, before: '<w:style w:type="paragraph" w:styleId="Heading%d"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="80"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr><w:b/><w:sz w:val="%d"/></w:rPr></w:style>' % (n, n, before, n - 1, round({1: 34, 2: 28, 3: 24}[n] * letters / 11))
-    styles = HEAD + ('<w:styles xmlns:w="%s"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="%d"/></w:rPr></w:rPrDefault>'
-                     '<w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>%s</w:styles>'
-                     % (W, letters * 2, "".join(size(n, b) for n, b in ((1, 240), (2, 200), (3, 160)))))
-    level = lambda n, kind, mark, start=1: '<w:lvl w:ilvl="%d"><w:start w:val="%d"/><w:numFmt w:val="%s"/><w:lvlText w:val="%s"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr></w:lvl>' % (n, start, kind, mark, 720 * (n + 1) - 360 * n)
+    face = '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>'
+    size = lambda n, before: '<w:style w:type="paragraph" w:styleId="Heading%d"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/>%s<w:spacing w:before="%d" w:after="80"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr>%s<w:b/>%s<w:sz w:val="%d"/></w:rPr></w:style>' % (n, n, '<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="4" w:color="%s"/></w:pBdr>' % ink if ink and n == 1 else "", before, n - 1, face, '<w:color w:val="%s"/>' % ink if ink else "", round({1: 44 if ink else 34, 2: 28, 3: 24}[n] * letters / 11))
+    styles = HEAD + ('<w:styles xmlns:w="%s"><w:docDefaults><w:rPrDefault><w:rPr>%s<w:sz w:val="%d"/></w:rPr></w:rPrDefault>'
+                     '<w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>%s<w:sz w:val="%d"/></w:rPr></w:style>%s</w:styles>'   # said twice: the previews of a Mac and a phone read only the style
+                     % (W, face, letters * 2, face, letters * 2, "".join(size(n, b) for n, b in ((1, 240), (2, 200), (3, 160)))))
+    level = lambda n, kind, mark, start=1: '<w:lvl w:ilvl="%d"><w:start w:val="%d"/><w:numFmt w:val="%s"/><w:lvlText w:val="%s"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr>%s</w:lvl>' % (n, start, kind, mark, 720 * (n + 1) - 360 * n, '<w:rPr><w:b/><w:color w:val="%s"/></w:rPr>' % ink if ink else "")
     kinds = ['<w:abstractNum w:abstractNumId="0">%s%s</w:abstractNum>' % (level(0, "bullet", "\u2022"), level(1, "bullet", "\u2013"))]
     kinds += ['<w:abstractNum w:abstractNumId="%d">%s</w:abstractNum>' % (n + 1, level(0, "decimal", "%1.", starts[n])) for n in range(lists)]
     numbers = HEAD + '<w:numbering xmlns:w="%s">%s%s</w:numbering>' % (W, "".join(kinds), "".join('<w:num w:numId="%d"><w:abstractNumId w:val="%d"/></w:num>' % (n + 1, n) for n in range(lists + 1)))
@@ -810,6 +817,70 @@ def short(text):
 BOX = re.compile(r"\s*(?:\u2610|\[ ?\])\s+(?=\S)")
 
 
+def months(v):
+    """A calendar as native/Paper.swift draws it, and what to tell of its special days. ValueError with words for the person."""
+    v = json.loads(v) if isinstance(v, str) else v
+    if not isinstance(v, dict):
+        raise ValueError("Say with which month the calendar begins, like {\"from\": \"2027-01\"}.")
+    at = re.fullmatch(r"(\d{4})(?:-(\d{1,2}))?(?:-\d{1,2})?", str(v.get("from") or "").strip())
+    if not at or not 1 <= int(at.group(2) or 1) <= 12 or not 1900 <= int(at.group(1)) <= 2200:
+        raise ValueError("Say with which month the calendar begins, like 2027-01.")
+    year, month = int(at.group(1)), int(at.group(2) or 1)
+    try:
+        many = int(v.get("months") or 12)
+    except (TypeError, ValueError):
+        many = 12
+    if not 1 <= many <= 24:
+        raise ValueError("A calendar has 1 to 24 months.")
+    last = (year * 12 + month - 1) + many - 1
+    begins, after = datetime.date(year, month, 1), datetime.date((last + 1) // 12, (last + 1) % 12 + 1, 1)
+
+    def when(t, y):
+        m = re.fullmatch(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})", str(t or "").strip().lstrip("-"))
+        if not m:
+            raise ValueError("I can't read the day %s. Hand me 2027-03-14, or 03-14 for every year." % t)
+        y, mo, d = int(m.group(1) or y), int(m.group(2)), int(m.group(3))
+        if (mo, d) == (2, 29) and not m.group(1) and (y % 4 or not y % 100 and y % 400):   # a birthday on a day that this year lacks
+            d = 28
+        try:
+            return datetime.date(y, mo, d), bool(m.group(1))
+        except ValueError:
+            raise ValueError("There is no day %s." % t)
+    marks, outside = [], []
+    for x in (v.get("days") or [])[:400]:
+        says = " ".join(str(x.get("says") or "").split())[:80] if isinstance(x, dict) else ""
+        if not says:
+            continue
+        found = False
+        for y in range(year - 1, after.year + 1):
+            a, fixed = when(x.get("day"), y)
+            b, set_ = when(x["until"], a.year) if x.get("until") else (a, True)
+            if b < a:
+                if set_:
+                    raise ValueError("%s ends before it begins." % says)
+                b = when(x["until"], a.year + 1)[0]   # from Christmas into the new year
+            if a < after and b >= begins:
+                marks.append((a, b, says))
+                found = True
+            if fixed:
+                break
+        if not found:
+            outside.append("%s: %s" % (x.get("day"), says))
+    marks.sort()
+    out = {"year": year, "month": month, "months": many, "marks": [{"from": a.isoformat(), "to": b.isoformat(), "says": s} for a, b, s in marks]}
+    if re.fullmatch(r"[A-Za-z]{2,3}([-_][A-Za-z]{2,4})?", str(v.get("language") or "")):
+        out["language"] = v["language"]
+    if str(v.get("week")).lower() in ("monday", "sunday", "saturday"):
+        out["first"] = {"sunday": 1, "monday": 2, "saturday": 7}[str(v["week"]).lower()]
+    tell = {"these days stand in it": ["%s %d %s: %s" % (DAYS[a.weekday()], a.day, a.strftime("%B %Y"), s) + (" (until %s %s)" % (DAYS[b.weekday()], b.isoformat()) if b > a else "") for a, b, s in marks[:40]]} if marks else {}
+    if outside:
+        tell["not in these months, left out"] = outside[:12]
+    return out, tell
+
+
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
 def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None, logo=False, color=None):
     """What native/Paper.swift draws."""
     out, counted = [], 0
@@ -1079,14 +1150,20 @@ def read_rows(given):
     return [[c if isinstance(c, (int, float, bool, type(None))) else str(c) for c in r] for r in given if isinstance(r, list) and r]
 
 
+def wanted(name, ending):
+    """The name a file gets when no other has it."""
+    stem = "".join(c if c.isalnum() or c in " ._-\u2019" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip)$", "", re.sub(r"(?<=\w)['`\u2018](?=\w)", "\u2019", str(name or "").strip())))
+    stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
+    if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
+        stem = "My " + stem
+    return stem + "." + ending
+
+
 def place(name, ending):
     """A new file beside no other of its name, where everything lies that is made for the person to look at (src/forms.rs)."""
     folder = os.path.join(os.environ.get("OPENRAPPTER_HOME") or os.path.expanduser("~/.openrappter"), "given", "filled")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    stem = "".join(c if c.isalnum() or c in " ._-" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip)$", "", str(name or "").strip()))
-    stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
-    if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
-        stem = "My " + stem
+    stem = wanted(name, ending)[:-len(ending) - 1]
     n = 1
     while True:
         to = os.path.join(folder, stem + (" %d" % n if n > 1 else "") + "." + ending)
@@ -1118,13 +1195,18 @@ class MakeFileAgent(BasicAgent):
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
                     "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
-                    "color": {"type": "string", "enum": ["green", "blue", "orange", "rose", "violet"], "description": "For pdf: always for what hangs on a wall or lies in a kitchen (a plan, a recipe, a list, a chart, a how-to, a sign for a party): headings in that color, a friendlier letter. Never for letters, bills, contracts, school tests and what goes to an office."},
+                    "color": {"type": "string", "enum": ["green", "blue", "orange", "rose", "violet"], "description": "For pdf and word: always for what hangs on a wall or lies in a kitchen (a plan, a recipe, a list, a chart, a how-to, a sign for a party): headings in that color, a friendlier letter. Never for letters, bills, contracts, school tests and what goes to an office."},
                     "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
                     "photo": {"type": "string", "description": "For pdf and word, with text: one photo they gave you, by its name, to stand large over the words, as on a poster."},
                     "logo": {"type": "string", "description": "For pdf and word, with text: the logo they gave you, by its name. It stands small at the top left, as on an invoice or a letter."},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "For pdf, in place of text: small ones to cut out, several on a sheet: labels for jars, name cards, place cards, small flyers. The words of each, # for its big line; one alone is repeated until the sheet is full. All get letters of one size. `photo` stands in each."},
                     "on_a_sheet": {"type": "integer", "description": "With labels: how many on one sheet, 1 to 24. 4 for flyers, 8 to 10 for name cards, 21 or 24 for small labels."},
                     "scan": {"type": "string", "description": "For pdf with text or labels, in place of a photo: a code for phones to scan (QR), and what it says: a whole address (https://...), or a Wi-Fi as WIFI:T:WPA;S:its name;P:its password;; . Only what the person gave you, never an address you made up."},
+                    "calendar": {"type": "object", "properties": {"from": {"type": "string", "description": "The first month, like 2027-01."}, "months": {"type": "integer", "description": "How many, 12 when left out."},
+                                                                  "days": {"type": "array", "items": {"type": "object", "properties": {"day": {"type": "string", "description": "2027-03-14; for what comes every year, a birthday, 03-14"}, "until": {"type": "string", "description": "The last day of something longer, like a vacation."}, "says": {"type": "string", "description": "A few words, like: Ana's birthday"}}, "required": ["day", "says"]}},
+                                                                  "week": {"type": "string", "enum": ["monday", "sunday"], "description": "Only if they say how the week begins, else as on this computer."}, "language": {"type": "string", "description": "Theirs, like en or de."},
+                                                                  "photos": {"type": "array", "items": {"type": "string"}, "description": "For a photo calendar: photos they gave you, by name, one over each month in this order; fewer begin again."}},
+                                 "description": "For pdf, in place of text: every calendar to print or hang up, and never a table for it. The program counts the days. A sheet for each month with room to write, their special days in it; with one_page all months on one sheet. Public holidays only if they ask, and then only those you are sure of."},
                     "inside": {"type": "string", "description": "For pdf: makes a card to fold, for a birthday, a thank you or an invitation: these words stand inside, on the right. `text` is its front then (a few words, # for the big line, an emoji alone on a line for a picture), with `photo` over them. One sheet, printed on one side, folded twice."},
                     "inside_left": {"type": "string", "description": "With inside: words for the left side, like a poem. Mostly left out."},
                     "speed": {"type": "number", "description": "For sound: 1 is normal, 0.75 slow, 0.6 very slow, 1.3 fast."},
@@ -1353,6 +1435,27 @@ class MakeFileAgent(BasicAgent):
                     sheet = min(24, max(0, int(kwargs.get("on_a_sheet") or 0)))
                 except (TypeError, ValueError):
                     sheet = 0
+            days = None
+            if kwargs.get("calendar"):
+                if ending != "pdf":
+                    return sorry("A calendar is made as a PDF. Take kind pdf.")
+                try:
+                    days, told_ = months(kwargs["calendar"])
+                except (ValueError, AttributeError, TypeError) as e:
+                    return sorry(str(e) if type(e) is ValueError else "I can't read that calendar. Hand me from, months and days.")
+                if days["months"] > 12 and str(kwargs.get("one_page")).lower() == "true":
+                    return sorry("At most 12 months fit on one sheet. Make a file for each year.")
+                more.update(told_)
+                pics = kwargs["calendar"].get("photos") if isinstance(kwargs["calendar"], dict) else json.loads(kwargs["calendar"]).get("photos")
+                if pics:
+                    if str(kwargs.get("one_page")).lower() == "true":
+                        return sorry("Photos stand over the months when each has a sheet of its own. Leave out one_page.")
+                    given = page_list([str(p) for p in (pics if isinstance(pics, list) else [pics])][:24])
+                    if isinstance(given, str):
+                        return sorry(given)
+                    if any(g["path"].lower().endswith(".pdf") for g in given):
+                        return sorry("Only photos can stand over the months, no PDF.")
+                    days["photos"] = [g["path"] for g in given]
             card = {"front": text, "inside": str(kwargs.get("inside") or ""), "left": str(kwargs.get("inside_left") or "")} if ending == "pdf" and str(kwargs.get("inside") or "").strip() else None
             if card and (labels or scan or rows):
                 return sorry("A card to fold has a front and words inside, nothing else. Make the other as a file of its own.")
@@ -1362,7 +1465,7 @@ class MakeFileAgent(BasicAgent):
                 return sorry("That is too much for a card. Keep it short.")
             if card:
                 more["how to fold"] = "Print it on one side, at full size. Fold the top half to the back, then the left half to the back: the front is in front, the words are inside."
-            if not text.strip() and not rows and not labels and not card:
+            if not text.strip() and not rows and not labels and not card and not days:
                 return sorry("Hand me the words that shall stand in it.")
             if len(text) + sum(len(str(c)) for r in rows for c in r) > MOST:
                 return sorry("That is too much for one file.")
@@ -1376,7 +1479,7 @@ class MakeFileAgent(BasicAgent):
                     image = f.read(20_000_001)
                 if not all(dots(image) or (0,)) or len(image) > 20e6:
                     return sorry("Word takes a JPG or a PNG of up to 20 MB there. Make it a JPG first (kind jpg, small), then use that one.")
-            data = docx(text, letters, image, logo) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            data = docx(text, letters, image, logo, str(kwargs.get("color") or "").lower()) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
             if ending == "pptx":
                 data, more["slides"] = pptx(text)
         try:
@@ -1384,13 +1487,13 @@ class MakeFileAgent(BasicAgent):
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo, str(kwargs.get("color") or "").lower() or None)).encode("utf-8"), capture_output=True, timeout=60)
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(days and {"title": os.path.basename(to)[:-4], "calendar": days, "one page": str(kwargs.get("one_page")).lower() == "true", "color": kwargs.get("color") if kwargs.get("color") in ("green", "blue", "orange", "rose", "violet") else "blue"} or paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo, labels, sheet, scan, card, logo, str(kwargs.get("color") or "").lower() or None)).encode("utf-8"), capture_output=True, timeout=60)
                 drawn = p and p.returncode == 0
                 try:
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are
                 except ValueError:
                     pass
-                if drawn and 1 < more.get("pages", 1) <= 12:   # what stands where, so that nobody says "the answers are on page 2" when they are not
+                if drawn and not days and 1 < more.get("pages", 1) <= 12:   # what stands where, so that nobody says "the answers are on page 2" when they are not
                     seen = subprocess.run([program(), "--words-in", to], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
                     sheets_ = re.split(r"(?m)^\[page (\d+)\]\n", seen)
                     more["each page"] = {n: "%s ... %s" % (w.strip().split("\n")[0][:60], w.strip().split("\n")[-1][:60]) for n, w in zip(sheets_[1::2], sheets_[2::2]) if w.strip()}
@@ -1402,4 +1505,6 @@ class MakeFileAgent(BasicAgent):
                     return sorry("I could not make that code." if p and p.returncode == 1 and scan else "That photo can't be opened." if p and p.returncode == 1 and photo else "I can make a PDF only on a Mac for now. Offer a Word file.")
         except (OSError, subprocess.TimeoutExpired) as e:
             return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
+        if os.path.basename(to) != wanted(kwargs.get("name"), ending):   # that name was taken: made again in one answer, only this one is shown (files_made in src/mind.rs)
+            more["named"] = wanted(kwargs.get("name"), ending)
         return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)

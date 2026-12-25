@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.38.0
+
+- An invitation, a greeting or a notice with your photo, upright for a chat or wide for a mail. The photo can be made paler, lighter or turned at the same time.
+- Words on a photo can be small or large.
+
+## 4.37.0
+
+- Calendars to print: a sheet for each month, or up to twelve months on one. The program counts the days itself; birthdays come every year, a vacation is shaded across its days, in your language. With photos you hand over it is a photo calendar.
+- Word files for the kitchen wall in color. Their font and size now also show in the previews of a Mac.
+- A file is found by its name when the apostrophe or an umlaut is written another way. When a file had to be made twice, only the good one stands under the answer.
+
 ## 4.36.0
 
 - Sheets for the fridge have color and a friendlier letter: plans, recipes, lists, chore charts. A chart fills its sheet, with boxes big enough to tick. Letters and bills stay black on white.

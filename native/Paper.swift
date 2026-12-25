@@ -42,16 +42,16 @@ private func code(_ says: String) -> CGImage? {
 private final class Paper {
     let c: CGContext, page: CGSize, edge: CGFloat, z: CGFloat, sign: Bool, photo: CGImage?, logo: Bool; var y: CGFloat = 0, n = 0, broke = false, numbered = true
     /// Columns beside each other (a long list on one page), and a chart to write in that takes the rest of its sheet.
-    let columns: Int; var column = 0, fills = false, broad = false
+    var tabled: CGFloat = 0; let columns: Int; var column = 0, fills = false, broad = false
     var wide: CGFloat { (page.width - 2 * edge - CGFloat(columns - 1) * 28) / CGFloat(columns) }
     var left: CGFloat { edge + CGFloat(column) * (wide + 28) }
     /// `z`: how much bigger than usual the letters are. `to` nil: only to see how many pages it takes.
-    init?(_ to: URL?, title: String, z: CGFloat = 1, edge: CGFloat = 72, sign: Bool = false, down: CGFloat = 0, photo: CGImage? = nil, logo: Bool = false, columns: Int = 1) {
+    init?(_ to: URL?, title: String, z: CGFloat = 1, edge: CGFloat = 72, sign: Bool = false, down: CGFloat = 0, photo: CGImage? = nil, logo: Bool = false, columns: Int = 1, lying: Bool = false) {
         self.columns = columns; self.logo = logo
         self.z = z; self.edge = edge; self.sign = sign; self.photo = photo
         let us = Locale.current.measurementSystem == .us
         let up = us ? CGSize(width: 612, height: 792) : CGSize(width: 595, height: 842)
-        page = sign && photo == nil ? CGSize(width: up.height, height: up.width) : up   // a sign lies on its side
+        page = lying || sign && photo == nil ? CGSize(width: up.height, height: up.width) : up   // a sign lies on its side
         var box = CGRect(origin: .zero, size: page)
         guard let into = to.map({ CGDataConsumer(url: $0 as CFURL) }) ?? CGDataConsumer(data: NSMutableData() as CFMutableData),
               let c = CGContext(consumer: into, mediaBox: &box, [kCGPDFContextTitle: title] as CFDictionary) else { return nil }
@@ -99,6 +99,7 @@ private final class Paper {
             // A chart for the wall is read from afar: as big as its longest words allow.
             while broad, size < 11 * grown * z, (0..<many).map({ longest($0) + 2 * pad + 8 }).reduce(0, +) < wide * 0.94 { size += 0.5 }
         }
+        tabled = tabled == 0 ? size : min(tabled, size)
         func text(_ r: Int, _ k: Int) -> NSAttributedString { let l = rows[r]; guard k < l.count else { return NSAttributedString() }
             let box = broad && r > 0 && l[k].all.map(\.text).joined().trimmingCharacters(in: .whitespaces) == "\u{2610}"
             return words(l[k].all, size: size * (box ? 1.5 : 1), bold: r == 0, head: box, right: l[k].right, mid: box || broad && k > 0 && !l[k].right) }
@@ -158,8 +159,13 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
         return r["error"] == nil ? 0 : 1
     }
-    guard var blocks = v["blocks"] as? [[String: Any]] else { return 1 }
     if let p = paints[v["color"] as? String ?? ""] { paint = (color(p.0), color(p.1)) }
+    if let days = v["calendar"] as? [String: Any] {
+        guard let r = calendar(days, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "", one: v["one page"] as? Bool ?? false) else { return 1 }
+        if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
+        return 0
+    }
+    guard var blocks = v["blocks"] as? [[String: Any]] else { return 1 }
     var photo: CGImage?
     if let at = v["photo"] as? String { photo = picture(URL(fileURLWithPath: at)); if photo == nil { return 2 } }
     if let says = v["scan"] as? String { photo = code(says); if photo == nil { return 2 } }
@@ -217,7 +223,9 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
     }
     guard let p = Paper(URL(fileURLWithPath: String(cString: to)), title: title, z: z, edge: sign ? 48 : edge, sign: sign, down: down, photo: photo, logo: logo && !sign, columns: columns) else { return 1 }
     draw(blocks, p, fills, wall: one)
-    if let j = try? JSONSerialization.data(withJSONObject: ["pages": p.n, "letters": Double((z * 110).rounded() / 10)]) { FileHandle.standardOutput.write(j) }
+    var said: [String: Any] = ["pages": p.n, "letters": Double((z * 110).rounded() / 10)]
+    if p.tabled > 0, abs(p.tabled - 11 * z) > 0.6 { said["letters in the table"] = Double((p.tabled * 10).rounded() / 10) }
+    if let j = try? JSONSerialization.data(withJSONObject: said) { FileHandle.standardOutput.write(j) }
     return 0
 }
 
@@ -302,6 +310,104 @@ private func labels(_ all: [[[String: Any]]], on p: Paper, many: Int, _ photo: C
     }
     p.done()
     return (11 * z, room)
+}
+
+/// A calendar to hang up: a month on a sheet that lies on its side, with room to write in every day, or all of them on one sheet
+/// with the special days in a list under them. The days are counted here, never by the one who asks.
+private func calendar(_ v: [String: Any], _ to: URL, title: String, one: Bool) -> [String: Any]? {
+    guard let y0 = (v["year"] as? NSNumber)?.intValue, let m0 = (v["month"] as? NSNumber)?.intValue, let many = (v["months"] as? NSNumber)?.intValue, (1...12).contains(m0), (1...24).contains(many), let ink = paint?.ink, let pale = paint?.pale else { return nil }
+    let place = Locale(identifier: v["language"] as? String ?? "en")
+    var cal = Calendar(identifier: .gregorian); cal.locale = place; cal.timeZone = TimeZone(identifier: "UTC")!
+    let first = (v["first"] as? NSNumber)?.intValue ?? Calendar.current.firstWeekday
+    let marks = (v["marks"] as? [[String: String]] ?? []).compactMap { m in m["from"].flatMap { a in m["to"].flatMap { b in m["says"].map { (from: a, to: b, says: $0) } } } }
+    let photos = one ? [] : v["photos"] as? [String] ?? []
+    guard let p = Paper(to, title: title, edge: 36, lying: !one && photos.isEmpty) else { return nil }
+    p.numbered = false
+    let black = CGColor(gray: 0, alpha: 1), white = CGColor(gray: 1, alpha: 1), soft = CGColor(gray: 0.82, alpha: 1)
+    func line(_ t: String, _ size: CGFloat, _ bold: Bool, _ c: CGColor) -> CTLine {
+        let f = CTFontCreateWithName((bold ? "AvenirNext-Bold" : "AvenirNext-Regular") as CFString, size, nil)
+        return CTLineCreateWithAttributedString(NSAttributedString(string: t, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): f, NSAttributedString.Key(kCTForegroundColorAttributeName as String): c]))
+    }
+    func width(_ l: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(l, nil, nil, nil)) }
+    @discardableResult func put(_ l: CTLine, _ x: CGFloat, _ y: CGFloat, mid: CGFloat = 0) -> CGFloat { p.c.textPosition = CGPoint(x: mid > 0 ? x + (mid - width(l)) / 2 : x, y: y); CTLineDraw(l, p.c); return width(l) }
+    /// The weeks of a month: seven places each, nil where there is no day of it.
+    func weeks(_ y: Int, _ m: Int) -> [[Int?]] {
+        guard let d = cal.date(from: DateComponents(year: y, month: m, day: 1)), let n = cal.range(of: .day, in: .month, for: d)?.count else { return [] }
+        let all: [Int?] = Array(repeating: nil, count: (cal.component(.weekday, from: d) - first + 7) % 7) + (1...n).map { $0 }
+        return stride(from: 0, to: all.count, by: 7).map { k in (0..<7).map { k + $0 < all.count ? all[k + $0] : nil } }
+    }
+    func day(_ y: Int, _ m: Int, _ d: Int) -> String { String(format: "%04d-%02d-%02d", y, m, d) }
+    let rest: (Int) -> Bool = { [0, 6].contains(($0 + first - 1) % 7) }   // Saturday and Sunday
+    let sheets = (0..<many).map { k in (y: y0 + (m0 - 1 + k) / 12, m: (m0 - 1 + k) % 12 + 1) }
+    let short = cal.shortStandaloneWeekdaySymbols, tiny = cal.veryShortStandaloneWeekdaySymbols
+    func big(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+    if !one {
+        var tight: [String] = []
+        let wide = p.wide / 7
+        for (k, s) in sheets.enumerated() {
+            if k > 0 { p.turn() }
+            var y = p.page.height - p.edge - 30
+            if !photos.isEmpty {   // a photo over the month: it fills its place, and one that stands is shown whole
+                guard let i = autoreleasepool(invoking: { picture(URL(fileURLWithPath: photos[k % photos.count])) }) else { return nil }
+                let into = CGRect(x: p.edge, y: p.page.height * 0.5, width: p.wide, height: p.page.height * 0.5 - p.edge), w = CGFloat(i.width), h = CGFloat(i.height)
+                let z = w > h * 1.1 ? max(into.width / w, into.height / h) : min(into.width / w, into.height / h)
+                p.c.saveGState(); p.c.clip(to: into); p.c.setFillColor(pale); p.c.fill(into)
+                p.c.draw(i, in: CGRect(x: into.midX - w * z / 2, y: into.midY - h * z / 2, width: w * z, height: h * z)); p.c.restoreGState()
+                y = into.minY - 43
+            }
+            let w = put(line(big(cal.standaloneMonthSymbols[s.m - 1]), 36, true, ink), p.edge, y); put(line(String(s.y), 36, false, ink), p.edge + w + 12, y)
+            y -= 32
+            for d in 0..<7 { put(line(big(short[(d + first - 1) % 7]), 13, true, rest(d) ? ink : black), p.edge + CGFloat(d) * wide, y, mid: wide) }
+            y -= 9
+            let all = weeks(s.y, s.m), high = (y - p.edge) / CGFloat(all.count)
+            for (r, week) in all.enumerated() { for (d, n) in week.enumerated() {
+                let box = CGRect(x: p.edge + CGFloat(d) * wide, y: y - CGFloat(r + 1) * high, width: wide, height: high)
+                guard let n else { continue }
+                let on = day(s.y, s.m, n), here = marks.filter { $0.from <= on && on <= $0.to }
+                if !here.isEmpty { p.c.setFillColor(pale); p.c.fill(box) }
+                p.c.setStrokeColor(soft); p.c.setLineWidth(0.8); p.c.stroke(box)
+                put(line(String(n), 17, true, rest(d) || !here.isEmpty ? ink : black), box.minX + 7, box.maxY - 20)
+                // A longer time (a vacation) says its name on its first day and again at the start of each week and month.
+                let says = here.filter { $0.from == on || d == 0 || n == 1 }.map(\.says); if says.isEmpty { continue }
+                var size: CGFloat = 13; let room = high - 28
+                func text() -> NSAttributedString { words([(says.joined(separator: "\n"), false, false)], size: size) }
+                while size > 7, !p.holds(text(), wide - 12, room) { size -= 0.5 }
+                if !p.holds(text(), wide - 12, room) { tight.append(on) }
+                CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(text()), CFRange(), CGPath(rect: CGRect(x: box.minX + 6, y: box.minY + 2, width: wide - 12, height: room), transform: nil), nil), p.c)
+            } }
+        }
+        p.done()
+        return tight.isEmpty ? ["pages": p.n] : ["pages": p.n, "too long for its box": tight]
+    }
+    // All on one sheet: three beside each other, the special days filled, and what they are under it.
+    let dates = DateFormatter(); dates.locale = place; dates.calendar = cal; dates.timeZone = cal.timeZone; dates.setLocalizedDateFormatFromTemplate(sheets.first!.y == sheets.last!.y ? "dMMM" : "dMMMyyyy")
+    func told(_ s: String) -> String { let q = s.split(separator: "-").compactMap { Int($0) }; return q.count == 3 ? cal.date(from: DateComponents(year: q[0], month: q[1], day: q[2])).map(dates.string) ?? s : s }
+    let begins = day(sheets.first!.y, sheets.first!.m, 1), ends = day(sheets.last!.y, sheets.last!.m, 31), listed = marks.filter { $0.to >= begins && $0.from <= ends }
+    var y = p.page.height - p.edge - 34
+    put(line(sheets.first!.y == sheets.last!.y ? String(y0) : "\(y0) \u{2013} \(sheets.last!.y)", 40, true, ink), p.edge, y); y -= 16
+    let beside = min(3, many), rows = (many + beside - 1) / beside, over = listed.contains { width(line(told($0.from) + ($0.to > $0.from ? " \u{2013} " + told($0.to) : ""), 10.5, true, ink)) + width(line($0.says, 10.5, false, black)) + 14 > p.wide / 3 } ? 2 : 3, lines = min((listed.count + over - 1) / over, 14), under = lines == 0 ? 0 : CGFloat(lines) * 15 + 14
+    let gap: CGFloat = 22, wide = (p.wide - gap * CGFloat(beside - 1)) / CGFloat(beside), high = (y - p.edge - under) / CGFloat(rows), cell = wide / 7, step = min((high - 34) / 7, 26), size = min(13, step * 0.72, cell * 0.55)
+    for (k, s) in sheets.enumerated() {
+        let x = p.edge + CGFloat(k % beside) * (wide + gap); var y = y - CGFloat(k / beside) * high - 18
+        put(line(big(cal.standaloneMonthSymbols[s.m - 1]) + (sheets.first!.y == sheets.last!.y ? "" : " \(s.y)"), min(16, size + 4), true, ink), x + 3, y); y -= step
+        for d in 0..<7 { put(line(tiny[(d + first - 1) % 7], size * 0.85, true, CGColor(gray: 0.45, alpha: 1)), x + CGFloat(d) * cell, y, mid: cell) }
+        for week in weeks(s.y, s.m) {
+            y -= step
+            for (d, n) in week.enumerated() { if let n {
+                let on = day(s.y, s.m, n), marked = marks.contains { $0.from <= on && on <= $0.to }, r = min(step, cell) * 0.52
+                if marked { p.c.setFillColor(ink); p.c.fillEllipse(in: CGRect(x: x + (CGFloat(d) + 0.5) * cell - r, y: y + size * 0.36 - r, width: 2 * r, height: 2 * r)) }
+                put(line(String(n), marked ? size * 0.9 : size, marked || rest(d), marked ? white : rest(d) ? ink : black), x + CGFloat(d) * cell, y, mid: cell)
+            } }
+        }
+    }
+    let part = p.wide / CGFloat(over), more = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}"))
+    for (k, m) in listed.prefix(lines * over).enumerated() {
+        let x = p.edge + CGFloat(k / lines) * part, y = p.edge + CGFloat(lines - 1 - k % lines) * 15 + 2
+        let w = put(line(told(m.from) + (m.to > m.from ? " \u{2013} " + told(m.to) : ""), 10.5, true, ink), x, y) + 6, l = line(m.says, 10.5, false, black)
+        put(CTLineCreateTruncatedLine(l, Double(part - w - 8), .end, more) ?? l, x + w, y)
+    }
+    p.done()
+    return listed.count > lines * over ? ["pages": p.n, "left out of the list under it": listed.count - lines * over] : ["pages": p.n]
 }
 
 /// A table with boxes to tick or empty places to write in.

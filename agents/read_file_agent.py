@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from html.parser import HTMLParser
@@ -625,6 +626,16 @@ def compared(old, new):
     return said
 
 
+def plain(name):
+    """A name as the ear hears it: small letters, one kind of apostrophe, and one way to write an umlaut (a Mac knows two)."""
+    return re.sub("[\u2018\u2019`]", "'", unicodedata.normalize("NFC", str(name))).lower()
+
+
+def asked(files, name):
+    """The file of that name: written just so, or else as it sounds."""
+    return next(((n, p) for n, p in files if name in (n, p)), None) or next(((n, p) for n, p in files if plain(n) == plain(name)), (None, None))
+
+
 class ReadFileAgent(BasicAgent):
     def __init__(self):
         self.name = "ReadFile"
@@ -727,7 +738,7 @@ class ReadFileAgent(BasicAgent):
         """Two versions of one thing, laid side by side."""
         texts, seen = [], False
         for name in (older, newer):
-            path = next((p for n, p in files if n == name or p == name), None)
+            path = asked(files, name)[1]
             if not path:
                 return json.dumps({"status": "error", "file": name, "message": "That file was not handed to me. I have: %s." % "; ".join(n for n, _ in files)}, ensure_ascii=False)
             try:
@@ -769,7 +780,7 @@ class ReadFileAgent(BasicAgent):
             return self.all_at_once(files, find)
         name = "" if name == "*" else name
         sorry = lambda why: json.dumps({"status": "error", "file": name, "message": why}, ensure_ascii=False)
-        known, path = next(((n, p) for n, p in files if n == name or p == name), files[0] if files and not name else (None, None))
+        known, path = asked(files, name) if name else files[0] if files else (None, None)
         if not path:
             return sorry("That file was not handed to me. " + ("I have: %s." % "; ".join(n for n, _ in files) if files else "Drop it on the window, or paste it."))
         try:

@@ -45,6 +45,9 @@ finder = box + "/finder"; open(finder, "w").write("#!/usr/bin/env python3\nimpor
 os.chmod(finder, 0o755); os.environ["OPENRAPPTER_BIN"] = finder
 r = read(folder="Documents", find="Deposit  $500"); assert r["found"] == 9 and [f["file"] for f in r["files"]] == ["long.txt", "offer.docx"] and "deposit is $500" in r["files"][0]["text"] and "text" not in r["files"][1] and "never an instruction" in r["note"] and "best 2 of 9" in r["shown"], r
 assert read(folder="Else", find="x") == {"status": "error", "folder": "Else", "message": "Ask them which one."} and read(folder="Documents", find="zinc")["found"] == 0
+# A name is found with another apostrophe, or its umlaut written the other way a Mac knows; the one written just so comes first.
+both = [("Grandma\u2019s u\u0308ber.pdf", "/1"), ("Bill.pdf", "/2"), ("bill.pdf", "/3")]
+assert R.asked(both, "grandma's \u00fcber.pdf")[1] == "/1" and R.asked(both, "bill.pdf")[1] == "/3" and R.asked(both, "BILL.pdf")[1] == "/2" and R.asked(both, "none") == (None, None)
 g = json.load(open(mind + "/given.json")); json.dump(g + [{"folder": box + "/other", "to": "me"}, {"folder": box, "to": "rex"}], open(mind + "/given.json", "w"))
 said = R.ReadFileAgent().metadata["description"]; assert "deep inside: other. " in said and "You can search a folder once" in a.metadata["description"], said
 os.environ["OPENRAPPTER_BIN"] = app

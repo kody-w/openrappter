@@ -54,6 +54,11 @@ r = make(photos=["sea", "hill"], shape="4:5"); assert r["made"] == ["sea.jpg", "
 # Words alone, for a chat: all of it on the picture, however much it is.
 r = make(words="\U0001f9c1\n# Bake Sale!\nSaturday, January 23\n10:00 to 14:00\n\nEverybody bakes one cake", mood="fresh", name="Invitation"); w, h, d = dots("Invitation.jpg"); assert (w, h) == (1280, 1600) and d(3, 3) != d(1270, 1590) and not r.get("not done"), r
 seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, "Invitation.jpg")], stdout=subprocess.PIPE).stdout.decode(); assert "Bake Sale" in seen and "#" not in seen and "Everybody bakes one cake" in seen, seen
+# With one photo and a mood: the photo above, whole in its colors, and the color of the mood where the words stand.
+r = make(photos=["hill"], words="Ana turns 9!\nSaturday at 3", mood="night", name="Party"); w, h, d = dots("Party.jpg"); assert (w, h) == (1280, 1600) and d(640, 60)[1] > 120 and max(d(20, 1590)) < 110 and not r.get("not done"), (r, d(640, 60), d(20, 1590))
+r = make(photos=["hill"], words="Ana turns 9!", mood="paper", color="black and white", name="Quiet"); w, h, d = dots(r["made"]); assert max(d(640, 60)) - min(d(640, 60)) < 12 and sorted(f for f in os.listdir(lies) if f.startswith("First")) == [], "the photo is changed first, and that step leaves no file: %s" % (d(640, 60),)
+def bright(name): w, h, d = dots(name); return sum(min(d(x, y)) > 225 for x in range(0, w, 3) for y in range(0, h, 3))
+make(photos=["hill"], words="Summer", name="Usual"); make(photos=["hill"], words="Summer", size="small", name="Little"); assert 0 < bright("Little.jpg") * 2 < bright("Usual.jpg"), (bright("Little.jpg"), bright("Usual.jpg"))
 r = make(words="\n".join("Line %d of many, with some more words in it" % n for n in range(20)), shape="square"); w, h, d = dots(r["made"]); assert (w, h) == (1600, 1600), r
 had = set(os.listdir(lies))
 for bad in (dict(photos=["nobody"], better=True), dict(photos=["Miro"]), dict(photos=["Miro"], shape="blob"), dict(photos=["Miro"], collage=True), dict(photos=["Miro"], part=[50, 0, 20, 100]), dict(photos=["Miro"], light="much"), dict(photos=["Miro"], color="pink"), dict(photos=["Miro"], words="x" * 301)):

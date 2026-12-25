@@ -297,7 +297,8 @@ pub fn files_made(logs: &str) -> Vec<String> {
         let Some(v) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success") else { continue };
         // One, or several at once (photos made smaller).
         for f in v["made"].as_str().into_iter().chain(v["made"].as_array().into_iter().flatten().filter_map(|f| f.as_str())) {
-            let of = f.split(" filled").next().unwrap_or("").to_string();
+            // Made again under the same name in one answer: the first try came out wrong. Only the last is shown; the file itself stays where it is.
+            let of = v["named"].as_str().unwrap_or(f.split(" filled").next().unwrap_or("")).to_string();
             out.retain(|(o, _)| *o != of); out.push((of, f.to_string()));
         }
     }
@@ -346,6 +347,8 @@ mod history_tests {
         let form = |m: &str| format!("[FillForm] {{\"status\":\"success\",\"made\":\"{m}\"}}\n");
         assert_eq!(files_made(&format!("{}{}{}[FillForm] {{\"status\":\"success\",\"fields\":[]}}", form("lease filled.pdf"), form("tax filled.pdf"), form("lease filled 2.pdf"))), ["tax filled.pdf", "lease filled 2.pdf"]);
         assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Letter.docx\"}\n[MakeFile] {\"status\":\"error\",\"message\":\"no\"}"), ["Letter.docx"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Year.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Rent.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Year 2.pdf\",\"named\":\"Year.pdf\"}"), ["Rent.pdf", "Year 2.pdf"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Part 1.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Part 2.pdf\"}"), ["Part 1.pdf", "Part 2.pdf"]);
         assert_eq!(files_made("[DraftMail] {\"status\":\"success\",\"made\":\"Mail Hi.eml\"}"), ["Mail Hi.eml"]);
         assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":[\"a.jpg\",\"b.jpg\"]}"), ["a.jpg", "b.jpg"]);
         assert_eq!(files_read(&format!("{search}\n[ReadFile] {{\"status\":\"success\",\"file\":\"b.pdf\",\"text\":\"y and all\"}}")), ["b.pdf"], "the one it then read whole");

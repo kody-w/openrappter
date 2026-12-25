@@ -15,6 +15,7 @@ import posixpath
 import re
 import subprocess
 import tempfile
+import unicodedata
 import zipfile
 from xml.dom import minidom
 
@@ -58,12 +59,24 @@ def folder():
     return os.path.join(os.environ.get("OPENRAPPTER_HOME") or os.path.expanduser("~/.openrappter"), "given", "filled")
 
 
+def plain(name):
+    """A name as the ear hears it: small letters, one kind of apostrophe, and one way to write an umlaut (a Mac knows two)."""
+    return re.sub("[\u2018\u2019`]", "'", unicodedata.normalize("NFC", str(name))).lower()
+
+
+class Names(dict):
+    """Files by name; one asked for with another apostrophe or umlaut is found too."""
+
+    def get(self, name, other=None):
+        return self[name] if name in self else next((p for n, p in self.items() if plain(n) == plain(name)), other)
+
+
 def files_here():
     """The files the person handed to this raptr, newest first and named as ReadFile names them, and those made for them."""
     at = os.getcwd()
     card = _json(os.path.join(at, "raptr.json")) or {}
     who = str(card.get("by") or "") if card.get("play") else os.path.basename(at)
-    out, seen, names = {}, set(), {}
+    out, seen, names = Names(), set(), {}
     for g in reversed(_json(os.path.join(os.path.dirname(os.path.dirname(at)), "given.json")) or []):
         path = str(g.get("path") or "") if isinstance(g, dict) and g.get("to") == who else ""
         if not path or path in seen or not os.path.isfile(path):

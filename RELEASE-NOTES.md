@@ -1,4 +1,8 @@
-**OpenRappter 4.36.0.** Sheets you want to hang up: plans, recipes and chore charts in color, with boxes big enough to tick. Letters stay black on white.
+**OpenRappter 4.38.0.** Invitations with your own photo: it fills the top and runs out into a color, and the words stand below, so nobody is covered.
+
+**New in 4.37.0.** Calendars to hang up: a full sheet for each month with room to write, or the whole year on one, with your birthdays and vacations in it, and your photos over the months if you like. Word files can have color now too.
+
+**New in 4.36.0.** Sheets you want to hang up: plans, recipes and chore charts in color, with boxes big enough to tick. Letters stay black on white.
 
 **New in 4.35.0.** Excel files that really calculate: a loan with its monthly payment, marks with letters, hours with overtime. Before, such formulas stood in a new file as plain words.
 

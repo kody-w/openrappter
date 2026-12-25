@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import re
+import unicodedata
 from email.message import EmailMessage
 
 try:
@@ -40,13 +41,25 @@ def _json(path):
         return None
 
 
+def plain(name):
+    """A name as the ear hears it: small letters, one kind of apostrophe, and one way to write an umlaut (a Mac knows two)."""
+    return re.sub("[\u2018\u2019`]", "'", unicodedata.normalize("NFC", str(name))).lower()
+
+
+class Names(dict):
+    """Files by name; one asked for with another apostrophe or umlaut is found too."""
+
+    def get(self, name, other=None):
+        return self[name] if name in self else next((p for n, p in self.items() if plain(n) == plain(name)), other)
+
+
 def files_here():
     """What may go along: the files the person handed to this raptr, and those that were made for them. By name."""
     at = os.getcwd()
     card = _json(os.path.join(at, "raptr.json")) or {}
     who = str(card.get("by") or "") if card.get("play") else os.path.basename(at)
     mind = os.path.dirname(os.path.dirname(at))
-    out = {}
+    out = Names()
     for g in _json(os.path.join(mind, "given.json")) or []:
         path = str(g.get("path") or "") if isinstance(g, dict) and g.get("to") == who else ""
         if path and os.path.isfile(path):

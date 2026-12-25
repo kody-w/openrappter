@@ -86,10 +86,10 @@ private func words(_ text: String, _ wide: CGFloat, _ high: CGFloat, _ most: CGF
     let a = set(size), f = CTFramesetterCreateWithAttributedString(a), r = CTFramesetterSuggestFrameSizeWithConstraints(f, CFRange(), nil, CGSize(width: wide, height: 1e6), nil), box = CGSize(width: wide, height: ceil(r.height) + 2)
     return (CTFramesetterCreateFrame(f, CFRange(), CGPath(rect: CGRect(origin: .zero, size: box), transform: nil), nil), box)
 }
-private func write(_ text: String, on i: CGImage, _ at: String) -> CGImage? {
+private func write(_ text: String, on i: CGImage, _ at: String, _ big: CGFloat = 1) -> CGImage? {
     let w = CGFloat(i.width), h = CGFloat(i.height), short = min(w, h)
     if at == "under" {   // on a white band of its own, so that they hide nothing
-        let (f, box) = words(text, w * 0.9, h * 0.4, short * 0.11, NSColor(srgbRed: 0.2, green: 0.2, blue: 0.22, alpha: 1)), band = (box.height + short * 0.08).rounded()
+        let (f, box) = words(text, w * 0.9, h * 0.4, short * 0.11 * big, NSColor(srgbRed: 0.2, green: 0.2, blue: 0.22, alpha: 1)), band = (box.height + short * 0.08).rounded()
         guard let c = sheet(i.width, i.height + Int(band)) else { return nil }
         c.setFillColor(.white); c.fill(CGRect(x: 0, y: 0, width: w, height: h + band)); c.draw(i, in: CGRect(x: 0, y: band, width: w, height: h))
         c.translateBy(x: (w - box.width) / 2, y: short * 0.04); CTFrameDraw(f, c)
@@ -97,7 +97,7 @@ private func write(_ text: String, on i: CGImage, _ at: String) -> CGImage? {
     }
     guard let c = sheet(i.width, i.height) else { return nil }
     c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
-    let (f, box) = words(text, w * 0.88, h * 0.4, short * 0.13, .white), edge = short * 0.06
+    let (f, box) = words(text, w * 0.88, h * 0.4, short * 0.13 * big, .white), edge = short * 0.06
     let y = at == "top" ? h - edge - box.height : at == "middle" ? (h - box.height) / 2 : edge
     // A little dark behind them, so that they stand out on a bright sky too.
     let deep = box.height + edge * 3, dark = { (a: CGFloat) in CGColor(srgbRed: 0, green: 0, blue: 0, alpha: a) }
@@ -157,7 +157,7 @@ private func change(_ v: [String: Any], _ to: URL) -> [String: Any] {
         }
         if let o { fine(o.cropped(to: c.extent)) }
     }
-    if let t = v["words"] as? String, !t.isEmpty { guard let o = write(t, on: i, v["where"] as? String ?? "") else { return ["error": "could not be written on."] }; i = o }
+    if let t = v["words"] as? String, !t.isEmpty { guard let o = write(t, on: i, v["where"] as? String ?? "", CGFloat(v["big"] as? Double ?? 1)) else { return ["error": "could not be written on."] }; i = o }
     if let most = v["long"] as? Int, max(i.width, i.height) > most, most >= 16 {
         let k = CGFloat(most) / CGFloat(max(i.width, i.height)), w = max(1, Int((CGFloat(i.width) * k).rounded())), h = max(1, Int((CGFloat(i.height) * k).rounded()))
         guard let c = sheet(w, h) else { return ["error": "could not be made smaller."] }
@@ -221,7 +221,8 @@ private func collage(_ paths: [String], _ shape: CGFloat, _ title: String, _ to:
 
 /// A picture made of words alone, for a chat group: an invitation, a greeting, a notice. An emoji alone on its line is large, the
 /// first line of words is the title, the others stand under it.
-private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ to: URL) -> [String: Any] {
+/// With a photo: that fills the upper part (the left one of a wide picture) and runs out into the color the words stand on.
+private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ photo: String?, _ side: String, _ to: URL) -> [String: Any] {
     let looks: [String: (UInt32, UInt32, UInt32)] = [   // from the top left, to the lower right, the letters
         "warm": (0xFFE3C2, 0xFFB199, 0x5A2A1E), "sunny": (0xFFF4B8, 0xFFD36B, 0x5B3E00), "fresh": (0xE3F7D9, 0xA9DFBF, 0x1E4D36), "sky": (0xDDF0FF, 0xA7CFF7, 0x173A5E),
         "rose": (0xFFE4EC, 0xF7B6CB, 0x64203A), "night": (0x2B2F5B, 0x0F1230, 0xFFF3D6), "paper": (0xFFFDF7, 0xF3EBDC, 0x3A332A)]
@@ -233,6 +234,18 @@ private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ to: URL)
     // Soft rounds in two corners, so that it is no plain sheet.
     c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: mood == "night" ? 0.05 : 0.28))
     c.fillEllipse(in: CGRect(x: w - short * 0.34, y: h - short * 0.30, width: short * 0.56, height: short * 0.56)); c.fillEllipse(in: CGRect(x: -short * 0.24, y: -short * 0.26, width: short * 0.6, height: short * 0.6))
+    var room = CGRect(x: 0, y: 0, width: w, height: h), around: String?
+    if let at = photo {
+        guard let all = load(at, 4000) else { return ["error": "is no picture I can open."] }
+        let beside = shape > 1.15, part: CGFloat = text.count > 260 ? 0.46 : 0.58
+        let into = beside ? CGRect(x: 0, y: 0, width: (w * 0.52).rounded(), height: h) : CGRect(x: 0, y: (h * (1 - part)).rounded(), width: w, height: h - (h * (1 - part)).rounded())
+        guard let (i, why) = cut(all, into.width / into.height, side), let mask = CGContext(data: nil, width: Int(into.width), height: Int(into.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let fade = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 1, alpha: 1)] as CFArray, locations: [0, 1]) else { return ["error": "could not be drawn."] }
+        mask.drawLinearGradient(fade, start: beside ? CGPoint(x: into.width, y: 0) : .zero, end: beside ? CGPoint(x: into.width * 0.78, y: 0) : CGPoint(x: 0, y: into.height * 0.2), options: [.drawsAfterEndLocation])
+        c.saveGState(); if let m = mask.makeImage() { c.clip(to: into, mask: m) }; c.draw(i, in: into); c.restoreGState()
+        around = why
+        room = beside ? CGRect(x: into.maxX - edge, y: 0, width: w - into.maxX + edge, height: h) : CGRect(x: 0, y: -edge * 0.3, width: w, height: into.minY + edge * 1.1)
+    }
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
     let sign = { (l: String) in !l.isEmpty && l.unicodeScalars.allSatisfy { !$0.properties.isAlphabetic && !(48...57).contains($0.value) && ($0.properties.isEmoji || $0.properties.isJoinControl || $0.properties.isVariationSelector || $0 == " ") } }
     let title = lines.firstIndex { !$0.isEmpty && !sign($0) }
@@ -242,16 +255,16 @@ private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ to: URL)
         for (n, l) in lines.enumerated() {
             if l.isEmpty { gap = max(gap, short * 0.045 * k); continue }
             let big = sign(l) ? 0.2 : n == title ? 0.125 : 0.058
-            let (f, box) = words(l, w - 2 * edge, h, short * big * k, rgb(ink)); parts.append((f, box, gap)); gap = short * (n == title ? 0.04 : 0.018) * k
+            let (f, box) = words(l, room.width - 2 * edge, h, short * big * k, rgb(ink)); parts.append((f, box, gap)); gap = short * (n == title ? 0.04 : 0.018) * k
         }
-        if parts.reduce(0, { $0 + $1.1.height + $1.2 }) <= h - 2 * edge || k < 0.2 { break }; k *= 0.95
+        if parts.reduce(0, { $0 + $1.1.height + $1.2 }) <= room.height - 2 * edge || k < 0.2 { break }; k *= 0.95
     }
     guard !parts.isEmpty else { return ["error": "has no words."] }
     parts[0].2 = 0
-    var y = (h + parts.reduce(0) { $0 + $1.1.height + $1.2 }) / 2
-    for (f, box, before) in parts { y -= before + box.height; c.saveGState(); c.translateBy(x: (w - box.width) / 2, y: y); CTFrameDraw(f, c); c.restoreGState() }
+    var y = room.midY + parts.reduce(0) { $0 + $1.1.height + $1.2 } / 2
+    for (f, box, before) in parts { y -= before + box.height; c.saveGState(); c.translateBy(x: room.midX - box.width / 2, y: y); CTFrameDraw(f, c); c.restoreGState() }
     guard let i = c.makeImage(), keep(i, to) else { return ["error": "could not be written."] }
-    return ["wide": i.width, "high": i.height]
+    return around.map { ["wide": i.width, "high": i.height, "cut around": $0] } ?? ["wide": i.width, "high": i.height]
 }
 
 /// JSON in, JSON out.
@@ -259,7 +272,7 @@ private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ to: URL)
 public func rappterPhoto(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard let v = (try? JSONSerialization.jsonObject(with: Data(String(cString: what).utf8))) as? [String: Any] else { return nil }
     let at = URL(fileURLWithPath: String(cString: to))
-    if let t = v["poster"] as? String { return (try? JSONSerialization.data(withJSONObject: poster(t, CGFloat(v["shape"] as? Double ?? 0.8), v["mood"] as? String ?? "", at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
+    if let t = v["poster"] as? String { return (try? JSONSerialization.data(withJSONObject: poster(t, CGFloat(v["shape"] as? Double ?? 0.8), v["mood"] as? String ?? "", v["photo"] as? String, v["keep"] as? String ?? "", at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     let r = (v["photos"] as? [String]).map { $0.isEmpty ? ["error": "no photos"] : collage($0, CGFloat(v["shape"] as? Double ?? 1.4), v["words"] as? String ?? "", at) } ?? change(v, at)
     return (try? JSONSerialization.data(withJSONObject: r)).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) }
 }

@@ -31,6 +31,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSSpeechRecognitionUsageDescription</key><string>So it can turn what you say into words, on this Mac.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>So it can tell you what is on your week, when you ask. It only reads.</string>
   <key>NSCalendarsUsageDescription</key><string>So it can tell you what is on your week, when you ask. It only reads.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>So a reminder can ring on your iPhone too, when you ask for that.</string>
+  <key>NSRemindersUsageDescription</key><string>So a reminder can ring on your iPhone too, when you ask for that.</string>
   <key>NSLocalNetworkUsageDescription</key><string>So your own computers can work together, when you ask for it.</string>
   <key>NSBonjourServices</key><array><string>_openrappter._tcp</string></array>
 </dict></plist>

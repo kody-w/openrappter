@@ -43,6 +43,13 @@ one.read_out = read_out
 said = json.loads(one.perform(folder="Lake", by="names", about="sender first"))
 assert handed[-1]["names"][0] == ["/p/cat.jpg", "Cat", False] and {n[0] for n in handed[-1]["names"][1:]} == {"/p/bill.jpg", "/p/a.pdf"} and all(n[2] and "ACCOUNT" not in n[1] for n in handed[-1]["names"][1:]), handed[-1]
 assert dict(said["no name yet"]["which, and why"]) == {"doctor.pdf": "It stays on this computer: it is about somebody's health", "broken.pdf": "It is damaged."}, said
+# A file it made goes into their folder when they said so: handed on by name, never a list of moves beside it.
+real, put = F.subprocess.run, []
+def hands(argv, **more): put.append(json.loads(argv[2])); return types.SimpleNamespace(returncode=0, stdout=b'{"put there": []}')
+F.subprocess.run = hands
+for given in (["Plan.docx"], '["Plan.docx"]', "Plan.docx"): assert json.loads(one.perform(keep=given, into="Bakery"))["status"] == "success" and put[-1] == {"keep": ["Plan.docx"], "into": "Bakery"}, put
+one.perform(moves=[{"file": "a.pdf", "name": "b"}]); assert put[-1] == [{"file": "a.pdf", "name": "b", "folder": ""}], put
+F.subprocess.run = real
 one.look_at = None
 assert json.loads(one.perform(folder="Lake", by="names"))["status"] == "error"
 print("ok")

@@ -125,7 +125,7 @@ pub fn clock(asked: &str, now: (&str, &str)) -> Option<String> {
 }
 
 /// The signed-out miss in the app, where the menu is. A terminal says `openrappter login` instead (login.rs).
-pub const SIGN_IN_GUI: &str = "I can't think until you sign in: open my menu and choose Sign me in. Until then I can check your free space or find big files.";
+pub const SIGN_IN_GUI: &str = "I can't think until you sign in: click me and press Sign in. Until then I can check your free space or find big files.";
 
 fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool, replay: bool) -> String {
     let q = asked.to_lowercase();

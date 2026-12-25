@@ -2,6 +2,53 @@
 
 Only measured numbers go here. Each claim names how it was measured; anything not measured is not claimed.
 
+## How quick it is
+
+`python3 scripts/how-quick.py <program>`: a fresh copy rests, answers one short question, then 20 more one after another, each
+in a chat of its own. Measured on an Apple M4 Max with macOS 27.3, over one person's own Copilot sign-in, answered by
+`claude-opus-5.5`. The aim (card "Under Two Seconds"): the middle one under 2 s, the first after a rest under 4 s.
+
+| Version | First after a rest | Middle of 20 | Quickest and slowest | Under 2 s |
+|---|---|---|---|---|
+| 4.59.0 (25 Dec 2026, 10 minutes of rest) | 1.2 s | 1.7 s | 0.8 s and 4.3 s | 11 of 20 |
+
+One run on one computer; another trial used the same sign-in at the time. Nearly all of it is the AI's own time, so it changes
+with the hour and the line. A question that needs an ability (a file, the web, a reminder) takes longer.
+
+## Would they keep it?
+
+Eight played people, each a model with a life, a goal and three days (the clock is moved), use the real window without a screen:
+they type, drop files and press what stands there. The app is signed in and answers with its usual AI; nobody speaks aloud. A
+second model reads only the log of what was done and says whether the goal was reached; each person fills in the System
+Usability Scale. People and judge are `gemini-4-neon`. The aim (card "Would They Keep It?"): all eight reach their goal and the
+score is 68 or more, also for four who were kept aside and tried once, after the last mend.
+
+| Version (25 Dec 2026) | People | Goal reached | Score (mean) |
+|---|---|---|---|
+| 4.59.0 | the four it was mended for | 3 of 4 | 75.0 |
+| 4.60.0, first build | the same four | 4 of 4 | 85.0 |
+| 4.60.0, after more mends | one of them again, the least content | 1 of 1 | 55.0 |
+| 4.60.0, last build | the four kept aside | 3 of 4 | 82.5 |
+
+**Not reached:** seven of eight, not all. The eighth got there in part: files the app had made could not be put into her own
+folder, and their buttons were gone from the talk the next day. One run each, and models are kinder than people: this shows
+where somebody gets stuck, not how many would stay. 3.10.0 had 50.3 with the same people, in a terminal and with another judge,
+so the two do not compare.
+
+## Talking to it on Windows
+
+`scripts/try-windows-voice.ps1`, on GitHub's Windows Server 2025, at each change: Ctrl, Alt and Space are really held down, a
+recording stands in for the microphone, "It's 6:26 PM" comes, and holding the keys again in the middle of a long answer has it
+quiet and listening after 0.1 s. How well Windows' own recognizer hears two of Windows' own voices, in wrong words:
+
+| | 4 short everyday asks | 5 longer sentences |
+|---|---|---|
+| its free dictation alone | 30 of 100 | 14 of 100 |
+| with OpenRappter's lists of asks and beginnings | 8 of 100 | 10 of 100 |
+
+The short asks are on the list and most of the longer ones begin as the second list does; other words will be heard as by the
+dictation alone. Not measured: a real microphone, a person's voice, a noisy room.
+
 ## 3.10.0 candidate
 
 Measured 2026-12-12 with the synthetic-user panel (each user is a model role-playing a person with a goal, in a

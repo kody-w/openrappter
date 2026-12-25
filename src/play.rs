@@ -443,7 +443,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     match what {
         "start" => {
             let mut told: BTreeMap<&str, &str> = BTreeMap::new();
-            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date", "--folder", "--in", "--only"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
+            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date", "--folder", "--in", "--only", "--phone"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
             let deck = told.get("--deck").copied();
             if rest.is_empty() { return say(json!({"error": "Say what the job is."}), false); }
             let by = raptr_here(home);
@@ -467,7 +467,10 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
                 let new: Vec<&str> = made.iter().flatten().map(|c| c.id.as_str()).collect();
                 let beside: Vec<Value> = crate::clock::all(home).iter().filter(|o| !new.contains(&o.id.as_str()) && made.iter().flatten().any(|c| c.when() == o.when())).map(|o| json!({"id": o.id, "job": title(&o.words)})).collect();
                 let note = if beside.is_empty() { Value::Null } else { "These were planned for the same time before. If one is the same job, stop the new one.".into() };
-                return say(json!({"already_at_that_time": beside, "note": note, "planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when(), "next": crate::clock::spoken(&c.next(&now))})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok);
+                // On their phone too. macOS may ask them only when they sit here: not from a job that works by itself.
+                let phone: Vec<String> = if only && told.get("--phone") == Some(&"yes") { made.iter().flatten().map(|c| crate::phone::also(home, c, &now, who_here(home).1.is_empty())).collect() } else { vec![] };
+                let phone = if phone.is_empty() { Value::Null } else { phone.join(" ").into() };
+                return say(json!({"phone": phone, "already_at_that_time": beside, "note": note, "planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when(), "next": crate::clock::spoken(&c.next(&now))})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok);
             }
             if told.contains_key("--days") || told.contains_key("--date") { return say(json!({"error": "Say the time too, like 08:00."}), false); }
             let made: Vec<Result<Play, String>> = rest.iter().map(|w| start_as(home, w, deck, &by)).collect();
@@ -475,6 +478,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
             say(json!({"started": made.iter().flatten().map(|p| json!({"id": p.id, "job": title(&p.words)})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok)
         }
         "list" => say(json!({"jobs": all(home).iter().take(20).map(|p| json!({"id": p.id, "job": title(&p.words), "state": p.state, "last": p.line, "turns": p.turns})).collect::<Vec<_>>(), "planned": crate::clock::shown(home)}), true),
+        "stop" if rest.first().is_some_and(|id| crate::clock::is_id(id)) => { let s = crate::clock::stopped(home, rest[0]); say(json!({"stopped": s.is_some(), "phone": s.filter(|w| !w.is_empty())}), s.is_some()) }
         "stop" => { let ok = rest.first().is_some_and(|id| stop_any(home, id)); say(json!({"stopped": ok}), ok) }
         "tell" => { let ok = rest.len() > 1 && tell(home, rest[0], &rest[1..].join(" ")); say(json!({"told": ok}), ok) }
         "decks" => say(json!({"decks": decks(home)}), true),

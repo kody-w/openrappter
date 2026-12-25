@@ -121,7 +121,7 @@ impl std::fmt::Debug for Effect {
 /// Signed in for the thread: the own Brainstem or the global one holds a sign-in, a Brainstem was chosen with `--estate use`, or a
 /// helper (Copilot CLI, Claude Code) is the mind.
 pub fn signed_in(home: &Path) -> bool {
-    crate::estate::own_signed_in(home) || crate::brainstem::signed_in() || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
+    (crate::estate::own_signed_in(home) || crate::brainstem::signed_in()) && !crate::brainstem::turned_down(home) || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
 }
 
 /// Only an existing, absolute path that is a file or folder of this person's opens; nothing else is passed on.
@@ -196,7 +196,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::press::handle(&root, &m)))))]
         }
         // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
-        "file-yes" | "file-no" | "file-back" | "file-pics" => {
+        "file-yes" | "file-no" | "file-back" | "file-pics" | "keep-made" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::filing::handle(&root, &m)))))]
         }

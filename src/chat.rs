@@ -105,9 +105,9 @@ pub fn cut_off(heard: &str) -> String {
 
 /// What was said in the window before, also before a restart.
 pub fn past(home: &Path) -> Value {
-    json!({"turns": crate::transcript::shown_before(home, home, WINDOW, 20).into_iter().map(|t| {
+    json!({"turns": crate::transcript::shown_before(home, home, WINDOW, &crate::herd::me(home), 20).into_iter().map(|t| {
         let mut one = json!({"me": t["role"] == "user", "text": t["content"]});
-        if t["page"].is_object() { one["page"] = t["page"].clone(); }
+        for k in ["page", "read", "by"] { if !t[k].is_null() { one[k] = t[k].clone(); } }
         one
     }).collect::<Vec<_>>()})
 }
@@ -122,6 +122,9 @@ pub fn show_pages(p: Vec<Value>) -> Vec<Value> {
     p
 }
 pub fn was_shown(url: &str) -> bool { SHOWN.lock().unwrap_or_else(|e| e.into_inner()).contains(url) }
+
+/// What the person hears when no sign-in here is good any more.
+const TURNED_DOWN: &str = "GitHub no longer accepts my sign-in, so I need you to sign in again.";
 
 pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note: Option<&str>) -> Value {
     // The first start on a new computer: the question waits until there is something to think with.
@@ -141,13 +144,16 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             let read = crate::filing::read_for(home, &to.map_or_else(|| crate::herd::me(home), String::from), &r.agent_logs);
             if !read.is_empty() { v["read"] = read.into(); }
             // What it proposes to move, with the button that does it.
-            if let Some(f) = crate::filing::fresh(home, to) { v["filing"] = f; }
+            let f = crate::filing::all_fresh(home, to);
+            if !f.is_empty() { v["filing"] = f.into(); }
             // The button it would press, and the yes that is needed for it.
             if let Some(p) = crate::press::fresh(home) { v["press"] = p; }
+            // The small AI here answered because GitHub no longer accepts the sign-in: that is said, with the button.
+            if crate::brainstem::turned_down(home) { v["again"] = json!(TURNED_DOWN); }
             v
         }
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
-            json!({"ok": false, "fix": "signin", "sentence": "I'm not signed in yet, so I can't think. Nothing was done."}),
+            json!({"ok": false, "fix": "signin", "sentence": if crate::brainstem::turned_down(home) { format!("{TURNED_DOWN} Nothing was done.") } else { "I'm not signed in yet, so I can't think. Nothing was done.".into() }}),
         // It has the question, but its answer did not come: some of the work may be done.
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),

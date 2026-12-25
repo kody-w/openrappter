@@ -762,6 +762,7 @@ fn page_tick(a: &mut App) {
             let key = openrappter::page_window::key_for(&sha, Some(&title));
             if a.pops.refreshed(&key, &sha) { win_load(a, &key); }
             let t = if title.trim().is_empty() { "A page".to_string() } else { title };
+            openrappter::spoke_first::note(&creature_home(), &t, false);
             show_sheet_with(a, move || Sheet::Page(sha, t), false);   // sent from elsewhere: never take the keyboard
             a.unasked = true;
         }
@@ -1267,6 +1268,11 @@ fn refresh(a: &mut App, focus: bool) {
     a.panel.setContentView(Some(&glass));
     a.panel.setContentSize(frame.size);
     place(a);
+    // It comes by itself: counted, on this computer only (spoke_first.rs).
+    if !focus && !a.open && !a.panel.isVisible() {
+        if let Some(n) = &v.need { openrappter::spoke_first::note(&creature_home(), &n.title, n.reminds()); }
+        else if a.perm.is_some() { openrappter::spoke_first::note(&creature_home(), "Something I need is switched off", false); }
+    }
     if focus {
         a.panel.orderFrontRegardless();
         take_keyboard(&a.panel);
@@ -1928,6 +1934,23 @@ fn tell_where(a: &App) {
 
 thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
 
+/// Proof only, on a computer nobody sits at (`OPENRAPPTER_MENU_MOUSE`): a real right click on the dino. macOS 26 shuts a menu
+/// at once that was opened without one, and then the check said of every line that nothing happens (25 December 2026).
+fn right_click() {
+    #[repr(C)] #[derive(Clone, Copy)] struct At { x: f64, y: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" {
+        fn CGEventCreateMouseEvent(source: *const std::ffi::c_void, kind: u32, at: At, button: u32) -> *mut std::ffi::c_void;
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
+    }
+    let mut at = None;
+    with_app(|a| if let (Some(s), Some(w)) = (NSScreen::mainScreen(mtm()), a.dino.window()) {
+        let f = w.frame(); at = Some(At { x: f.origin.x + f.size.width / 2.0, y: s.frame().size.height - f.origin.y - f.size.height / 2.0 });
+    });
+    let Some(at) = at else { println!("menu: no dino to click"); return };
+    // The pointer goes there, then the right button down and up.
+    std::thread::spawn(move || for kind in [5, 3, 4] { unsafe { CGEventPost(0, CGEventCreateMouseEvent(std::ptr::null(), kind, at, 1)); } std::thread::sleep(Duration::from_millis(60)); });
+}
+
 /// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
 /// chooses that line while the menu is open. Then it says what is on the screen, and quits. `?` only tells the lines.
 fn menu_proof() {
@@ -1943,7 +1966,7 @@ fn menu_proof() {
             std::process::exit(0);
         }));
     }
-    after(3.0, Box::new(menu_open));
+    after(3.0, Box::new(|| if std::env::var("OPENRAPPTER_MENU_MOUSE").is_ok() { right_click() } else { menu_open() }));
     after(4.0, Box::new(move || OPEN_MENU.with(|m| {
         let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
         let i = menu.indexOfItemWithTitle(&NSString::from_str(&pick));
@@ -2048,6 +2071,7 @@ fn prove(a: &mut App) {
 
 pub fn run() {
     super::log_line("started on the Mac");
+    openrappter::spoke_first::begin(&creature_home());
     let mtm = mtm();
     // `--box <folder>` points at another needs box (for trying it out without touching the real one).
     let args: Vec<String> = std::env::args().collect();

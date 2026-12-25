@@ -21,7 +21,7 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/file_away_agent",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "display_name": "File Away",
     "description": "Propose where files go and what they are called; the person says yes.",
     "author": "OpenRappter",
@@ -66,11 +66,15 @@ class FileAwayAgent(BasicAgent):
                 "who and when'. It only proposes: the person sees the list and says yes or no with a button, so never say it "
                 "is done, and don't ask for a yes yourself. Read the files with ReadFile first when their names must say what "
                 "is in them. All files in one call. To sort a whole folder by day, month, year or kind, to give all photos and papers in it names that say what they are, to find what is there twice, or photos that only look alike (five shots of one scene), however many lie in it, give "
-                "`folder` and `by` and no `moves`: the days are read out of the photos, so nothing has to be read first."
+                "`folder` and `by` and no `moves`: the days are read out of the photos, so nothing has to be read first. "
+                "A file YOU made, and they want it in their folder ('save it next to my file', 'put a copy in shop/'): `keep`. That is done at once, without a button; say in which folder it lies. "
+                "They did not ask? Then leave it: a button under the file does the same."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "keep": {"type": "array", "items": {"type": "string"}, "description": "Files you made, by their names, that the person wants to have in their own folder. A copy goes there; nothing there is replaced."},
+                    "into": {"type": "string", "description": "With keep: a folder they handed over or named, by its name. Left out: beside the file they gave last, else Downloads."},
                     "folder": {"type": "string", "description": "A whole folder they handed over or named, by its name: every file right in it."},
                     "by": {"type": "string", "enum": ["day", "month", "year", "kind", "doubles", "alike", "names"], "description": "With `folder`: names gives every photo and paper in it, up to 1000, a name that says what it is: the way for more than thirty of them, and there is no need to read them first. The others: one folder in it for each, like 2026-07-12, 2026-07, 2026 or Pictures; or doubles: what is there twice, compared byte for byte, goes into Doubles; or alike: near the same photos stand side by side in the window with the best marked, and the others would go into Alike."},
                     "about": {"type": "string", "description": "With names: what whoever looks at them should know, in a sentence: how the person wants the names, in which language, and who or what is in them as the person said it, like 'the grey cat is Miro'."},
@@ -198,9 +202,17 @@ class FileAwayAgent(BasicAgent):
             return self.names(p, whole["folder"], str(kwargs.get("about") or "")[:600], str(kwargs.get("day") or "before"), str(kwargs.get("which") or "all"))
         if whole["folder"] and whole["by"] and not moves:
             moves = whole
+        elif kwargs.get("keep") and not moves:
+            keep = kwargs["keep"]
+            if isinstance(keep, str):
+                try:
+                    keep = json.loads(keep)
+                except ValueError:
+                    keep = [keep]
+            moves = {"keep": [str(k) for k in (keep if isinstance(keep, list) else [keep])], "into": str(kwargs.get("into") or "")}
         elif not moves:
             return json.dumps({"status": "error", "message": "Say which files, and where each one goes."})
-        else:
+        if isinstance(moves, list):
             moves = [{k: str(m.get(k) or "") for k in ("file", "name", "folder")} for m in moves]
         try:
             out = subprocess.run([p, "--file-away", json.dumps(moves)], capture_output=True, timeout=90, stdin=subprocess.DEVNULL)

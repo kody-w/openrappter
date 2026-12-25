@@ -86,6 +86,7 @@ pub fn open(p: &Path) -> bool {
 
 /// The answer, when it needed no AI; what it opened is open then.
 pub fn answer(asked: &str) -> Option<String> {
+    if let Some(said) = crate::spoke_first::answer(asked) { return Some(said); }
     let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
     let apps: Vec<PathBuf> = if cfg!(target_os = "macos") { ["/Applications", "/System/Applications", "/System/Applications/Utilities"].iter().map(PathBuf::from).chain([home.join("Applications")]).collect() } else { vec![] };
     Some(match plan(asked, &home, &apps).or_else(|| crate::that_file::plan(asked, &home, crate::jobs::now()))? {

@@ -1,8 +1,8 @@
 # OpenRappter skills: reference for AI agents
 
-> **For AI agents.** This page describes OpenRappter 3.x, the app in this repository. The older Python and
-> TypeScript framework that used to be described here is retired; its reference is kept at the
-> [`legacy-v1`](https://github.com/kody-w/openrappter/blob/legacy-v1/skills.md) tag. Do not follow it for 3.x.
+> **For AI agents.** This page describes the app in this repository (branch `one`, version 4). The older Python and
+> TypeScript framework, which other computers may still run, is another program; its reference is kept at the
+> [`legacy-v1`](https://github.com/kody-w/openrappter/blob/legacy-v1/skills.md) tag. Do not follow it here.
 > To set OpenRappter up for a person, use [`skill.md`](skill.md) instead.
 
 OpenRappter is one program that lives on a person's computer. Its mind is a Brainstem (a local agent server)

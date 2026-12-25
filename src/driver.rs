@@ -104,6 +104,9 @@ impl Hands for DeviceHands {
 /// Finder or Explorer, never run. Anything else is ignored, so a card dropped in by another program can't start one.
 pub fn open_for(hands: &dyn Hands, target: &str) -> bool {
     let t = target.trim();
+    // One of Windows' own settings pages: "Open the setting" when it may not hear.
+    let here = crate::words::for_this_device(&format!("open:{t}"));
+    if let Some(page) = here.strip_prefix("open:").filter(|p| cfg!(windows) && p.starts_with("ms-settings:") && p.bytes().all(|b| b.is_ascii_lowercase() || b == b':' || b == b'-')) { hands.open_page(page); return true; }
     if t.starts_with("https://") && !t.chars().any(char::is_whitespace) { hands.open_page(t); return true; }
     let path = Path::new(t.strip_prefix("file://").unwrap_or(t));
     if path.is_absolute() && path.exists() { hands.show_file(path); return true; }

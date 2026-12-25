@@ -247,6 +247,24 @@ pub fn refused(from: &Path, root: &Path, t: Option<String>) -> bool {
     sign_ins(from, root).iter().any(|(_, t)| !no.contains(&(root.to_path_buf(), t.clone())))
 }
 
+/// Minds whose every sign-in GitHub refused, with no other account that answered: the person has to sign in again. With the
+/// Brainstem each one follows.
+static AGAIN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, PathBuf>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// After an answer: the account's own words when it failed (synapse/worker.py), and whether an account outside answered.
+/// Only GitHub's plain "no" to a sign-in counts, never a bad line or an account that is full.
+pub fn after(from: &Path, root: &Path, tried: Option<String>, why: Option<&str>, outside: bool) {
+    let no = tried.is_some() && why.is_some_and(|w| w.contains("Copilot auth failed (401)")) && !refused(from, root, tried);
+    let mut again = AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if outside { again.remove(root); } else if no { again.insert(root.to_path_buf(), from.to_path_buf()); }
+}
+/// GitHub no longer accepts any sign-in that lies here. A new one is another one, so it ends by itself.
+pub fn turned_down(home: &Path) -> bool {
+    let root = home.join("mind");
+    let Some(from) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).get(&root).cloned() else { return false };
+    let no = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    sign_ins(&from, &root).iter().all(|(_, t)| no.contains(&(root.clone(), t.clone())))
+}
+
 /// Follow the person's Brainstem: its access token (never the refresh token: a renewal works once, and is that Brainstem's
 /// to use) and its chosen model. Only reads there. A sign-in made in OpenRappter itself (kept beside, own_brainstem.rs)
 /// counts too; of two, the newer one that GitHub has not refused. Returns the model choice as saved, to tell when it changed.
@@ -379,6 +397,16 @@ mod tests {
         borrow_sign_in(&from, &root);
         assert_eq!(sign_in_in_use(&root).as_deref(), Some("mine"));
         assert!(!refused(&from, &root, Some("mine".into())), "both were refused");
+        let again = || AGAIN.lock().unwrap().contains_key(&root);
+        let no = Some("RuntimeError: Copilot auth failed (401): Bad credentials. Sign in with GitHub to retry.");
+        after(&from, &root, Some("mine".into()), Some("ConnectionError: no line"), false);
+        after(&from, &root, Some("mine".into()), Some("RuntimeError: Copilot auth failed (500): later"), false);
+        after(&from, &root, None, no, false);
+        assert!(!again(), "a bad line is no refusal");
+        after(&from, &root, Some("mine".into()), no, false);
+        assert!(again(), "every one was refused: the person is asked to sign in again");
+        after(&from, &root, None, None, true);
+        assert!(!again(), "another account answers");
         put(&from, "renewed", 0);
         std::fs::remove_file(from.join(".brainstem_model")).unwrap();
         assert!(borrow_sign_in(&from, &root).is_empty() && !own_kernel(&root).join(".brainstem_model").exists());

@@ -99,7 +99,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::WORK_IT_OUT, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -263,7 +263,8 @@ impl Door {
         }
         // The picture of the window in front (native/Senses.swift) goes along with this one question, and is no part of its words.
         let window = ask.remove("window").filter(|w| w["jpeg"].as_str().is_some_and(is_jpeg));
-        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); } if here { ask.insert("here".into(), json!(true)); } ask };
+        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); }
+            if here { ask.insert("here".into(), json!(true)); } ask };
         let Some(key) = key else { return self.think(with(ask), None) };
         // The same send again (a lost connection, a second tap) gets the first answer; it is not asked or written down twice.
         let asked = Value::Object(ask.clone()).to_string();
@@ -396,7 +397,10 @@ impl Door {
         let (taken, late) = turn.map(crate::budge::Turn::end).unwrap_or_default();
         let how = out.as_object_mut().and_then(|o| o.remove("synapse")).unwrap_or(Value::Null);
         self.grow.note(&how["calls"]);
-        if how["minds"]["refused"] == true { crate::brainstem::refused(&self.brainstem, &self.root, tried); }   // another sign-in answered: that one from now on
+        if how["minds"]["refused"] == true { crate::brainstem::refused(&self.brainstem, &self.root, tried.clone()); }   // another sign-in answered: that one from now on
+        let own = how["minds"]["failed"].as_array().and_then(|f| f.iter().find(|m| m["name"] == "brainstem")).and_then(|m| m["why"].as_str());
+        let outside = how["minds"]["answered"].as_str().is_some_and(|n| !self.minds.known().iter().any(|m| m.here && m.name == n));
+        crate::brainstem::after(&self.brainstem, &self.root, tried, own, outside);
         went.calls = how["calls"].clone();
         went.nobody = how["minds"]["answered"].is_null() && how["minds"]["failed"].as_array().is_some_and(|f| !f.is_empty());
         let code = how["status"].as_u64().unwrap_or(500) as u16;

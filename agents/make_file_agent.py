@@ -1262,7 +1262,7 @@ def read_rows(given):
 
 def wanted(name, ending):
     """The name a file gets when no other has it."""
-    stem = "".join(c if c.isalnum() or c in " ._-\u2019" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip|mp4|mov|m4v|m4a)$", "", re.sub(r"(?<=\w)['`\u2018](?=\w)", "\u2019", str(name or "").strip())))
+    stem = "".join(c if c.isalnum() or c in " ._-\u2019" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|tsv|txt|md|jpe?g|zip|mp4|mov|m4v|m4a)$", "", re.sub(r"(?<=\w)['`\u2018](?=\w)", "\u2019", str(name or "").strip())))
     stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
     if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
         stem = "My " + stem
@@ -1627,6 +1627,10 @@ class MakeFileAgent(BasicAgent):
             return self.joined(kwargs, sorry)
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
         ending = {"word": "docx", "docx": "docx", "excel": "xlsx", "xlsx": "xlsx", "pdf": "pdf", "text": "txt", "txt": "txt", "powerpoint": "pptx", "pptx": "pptx", "slides": "pptx", "film": "mp4", "video": "mp4", "movie": "mp4", "mp4": "mp4"}.get(kind)
+        # A text by the ending they asked for: notes.md, list.csv.
+        if (ending == "txt" or kind in ("markdown", "md", "csv", "tsv")) and not kwargs.get("pages"):
+            asked = os.path.splitext(str(kwargs.get("name") or ""))[1].lower().lstrip(".")
+            ending = asked if asked in ("md", "csv", "tsv") else {"markdown": "md"}.get(kind, kind) if kind in ("markdown", "md", "csv", "tsv") else "txt"
         if not ending:
             return sorry("I can make a Word file, an Excel file, a PowerPoint file, a PDF or a text file.")
         more = {}
@@ -1745,7 +1749,7 @@ class MakeFileAgent(BasicAgent):
                     image = f.read(20_000_001)
                 if not all(dots(image) or (0,)) or len(image) > 20e6:
                     return sorry("Word takes a JPG or a PNG of up to 20 MB there. Make it a JPG first (kind jpg, small), then use that one.")
-            data = docx(text, letters, image, logo, str(kwargs.get("color") or "").lower()) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            data = docx(text, letters, image, logo, str(kwargs.get("color") or "").lower()) if ending == "docx" else text.encode("utf-8") if ending in ("txt", "md", "csv", "tsv") else b""
             if ending in ("pptx", "mp4") or slides_:
                 names = [n for s in slide_plan(text) for n in s[4:] if n]
                 found = {}

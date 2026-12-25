@@ -87,6 +87,9 @@ impl Need {
     /// Shows only when the person opens the box (quiet suggestions and decisions).
     pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
+    /// A choice of the app's own that does something when it is pressed (give the skills, try again). Silence presses nothing,
+    /// so it waits: written down as answered, it would say that something was done that nobody did.
+    fn needs_a_press(&self) -> bool { self.opts.len() > 1 && self.default_option().is_some_and(|o| o.action.is_some()) }
     fn default_option(&self) -> Option<&NeedOption> {
         self.opts.iter().find(|o| o.rec == Some(true)).or(if self.opts.len() == 1 { self.opts.first() } else { None })
     }
@@ -275,7 +278,7 @@ impl NeedsQueue {
             self.stream = s;
         }
         // Object, don't confirm: a card left alone takes its recommended option by itself (a note after 30 seconds,
-        // a real choice after 10 minutes). Door requests are never touched here. One "finished" note per session stays.
+        // another AI's question after 10 minutes). Door requests and what needs a press are never touched here. One "finished" note per session stays.
         let t = now();
         for n in &found {
             self.first_seen.entry(n.id.clone()).or_insert_with(|| { let c = n.created.unwrap_or(t); if c > t - 86400.0 { c } else { t } });
@@ -297,7 +300,7 @@ impl NeedsQueue {
         let mut open: Vec<Need> = vec![];
         for n in kept {
             // A suggestion is never answered for the person: it goes stale instead.
-            let pick = if n.is_gateway() || n.is_door() || n.is_optional_permission() || n.waits_for_click() || n.reminds() { None } else { n.default_option().cloned() };
+            let pick = if n.is_gateway() || n.is_door() || n.is_optional_permission() || n.waits_for_click() || n.reminds() || n.needs_a_press() { None } else { n.default_option().cloned() };
             if let Some(opt) = pick {
                 let c = self.first_seen.get(&n.id).copied().unwrap_or(t);
                 let wait = if n.opts.len() == 1 { 30.0 } else { 600.0 };

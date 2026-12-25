@@ -121,6 +121,30 @@ fn a_refused_sign_in_makes_way_for_the_other_one() {
     fresh.stop();
 }
 
+/// One sign-in is enough, and one that GitHub no longer takes is said, with what to do, and asked for: never a plain "Sign in",
+/// never silence because the small AI here answered. A new one ends it.
+#[test]
+fn a_sign_in_that_github_refuses_is_said_and_asked_for() {
+    let small = Mind { here: true, ..account("the small one", r#"print(json.dumps({"content": "the small one here says hello"}))"#) };
+    let r = rig_with("refused-small", 4, 5000, vec![Mind::own_sign_in(), small]);
+    let url = format!("http://127.0.0.1:{}", r.port);
+    let ask = || openrappter::chat::ask_mind_as("think hello", &url, &r.home, None, None);
+    let a = ask();
+    assert!(a["sentence"] == "the sign-in says hello" && a["again"].is_null(), "{a}");
+    sign_in(&r, "dead-1");
+    let a = ask();
+    assert!(a["sentence"].as_str().unwrap().contains("the small one here"), "it still answers: {a}");
+    assert!(a["again"].as_str().is_some_and(|w| w.contains("GitHub no longer accepts") && w.contains("sign in again")), "{a}");
+    sign_in(&r, "tok-2");
+    let a = ask();
+    assert!(a["sentence"] == "the sign-in says hello" && a["again"].is_null(), "a new sign-in, and nothing more is said: {a}");
+    // With no small AI either: the same words where the answer would be.
+    let r = rig("refused-alone", 4, 5000);
+    sign_in(&r, "dead-2");
+    let a = openrappter::chat::ask_mind_as("think hello", &format!("http://127.0.0.1:{}", r.port), &r.home, None, None);
+    assert!(a["fix"] == "signin" && a["sentence"].as_str().unwrap().starts_with("GitHub no longer accepts"), "{a}");
+}
+
 /// As with a Brainstem: what lies in `agents/` when the call comes in is what is loaded for that call. Nothing is kept
 /// between calls and nothing is started again, so one stateless host can be any raptr, by its GUID and the talk sent along.
 #[test]
@@ -497,6 +521,11 @@ fn a_letter_and_a_table_become_files() {
 #[test]
 fn a_file_of_theirs_is_changed_as_a_copy() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/change_file_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn figures_are_worked_out_and_tests_are_run_on_copies() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/work_it_out_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 #[test]

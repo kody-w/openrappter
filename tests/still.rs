@@ -31,7 +31,7 @@ fn it_ships_with_saved_chats_for_the_basics() {
     let now = ("9:00 AM", "Monday, December 7");
     assert!(openrappter::past::starter().len() >= 12);
     assert!(answer(&h, "what are you", now).starts_with("I'm OpenRappter"));
-    assert!(answer(&h, "how do I sign in", now).contains("Sign me in"));
+    assert!(answer(&h, "how do I sign in", now).contains("Sign in"));
     assert!(answer(&h, "do I need the microphone", now).contains("optional"));
 }
 
@@ -113,10 +113,10 @@ fn a_no_match_gives_one_plain_next_step() {
     let h = fresh("still-nomatch"); std::fs::create_dir_all(&h).unwrap();
     let now = ("9:00 AM", "Monday, December 7");
     let out = answer_offline(&h, "write me a poem about rivers", now, false);
-    assert!(out.contains("open my menu and choose Sign me in") && out.contains("space") && out.contains("big files"), "{out}");
+    assert!(out.contains("click me and press Sign in") && out.contains("space") && out.contains("big files"), "{out}");
     assert!(!out.contains("in a little while"), "{out}");
     let in_ = answer_offline(&h, "write me a poem about rivers", now, true);
-    assert!(in_.contains("in a little while") && !in_.contains("Sign me in"), "{in_}");
+    assert!(in_.contains("in a little while") && !in_.contains("Sign in"), "{in_}");
     let help = answer_offline(&h, "help", now, true);
     assert!(help.contains("space") && help.contains("big files") && help.contains("time"), "{help}");
 }
@@ -125,9 +125,9 @@ fn a_no_match_gives_one_plain_next_step() {
 fn not_signed_in_the_app_path_names_sign_in_on_a_miss() {
     let h = fresh("still-signin"); std::fs::create_dir_all(&h).unwrap();
     let off = openrappter::still::answer_as(&h, "who won the game last night", ("1:00 PM", "Monday"), false);
-    assert!(off.contains("Sign me in") && !off.contains("a little while"), "{off}");
+    assert!(off.contains("Sign in") && !off.contains("a little while"), "{off}");
     let on = openrappter::still::answer_as(&h, "who won the game last night", ("1:00 PM", "Monday"), true);
-    assert!(!on.contains("Sign me in"), "{on}");
+    assert!(!on.contains("Sign in"), "{on}");
 }
 
 #[test]

@@ -7,16 +7,17 @@ Download the latest release from the [releases page](https://github.com/kody-w/o
 - **Mac:** in Terminal: `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. Or download `OpenRappter-mac.dmg`,
   drag OpenRappter into Applications and open it; Apple has not checked this file, so the first time macOS asks you to
   allow it under System Settings, Privacy & Security. The dinosaur sits at the top of your screen.
-- **Windows:** `openrappter-windows-x64.zip`. Unpack it and double-click `openrappter.exe`. It sits by the clock.
+- **Windows:** `openrappter-windows-x64.zip`. Unpack it and double-click `openrappter.exe`. It sits by the clock. Hold Ctrl, Alt and Space to talk, or click it and type.
 
 ## 2. Sign in
 
 On a new Mac, [the opening](opening.md) walks you through this and the rest. By hand:
 
-Click the creature and choose **Sign me in**. A GitHub page opens with a code on your clipboard; paste it there. You
-need a GitHub account with access to GitHub Copilot; your password never passes through OpenRappter.
+Click the creature and press **Sign in**. A GitHub page opens with a code on your clipboard; paste it there. This needs a
+GitHub account with access to GitHub Copilot; your password never passes through OpenRappter.
 
-No Copilot? Another AI you already use can take waiting jobs instead (see the [FAQ](faq.md)).
+No Copilot? If you are signed in to Claude Code, it answers with that, and on a new enough Mac Apple's own model answers by
+itself (see the [FAQ](faq.md)).
 
 ## 3. Ask something
 

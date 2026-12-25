@@ -28,6 +28,8 @@ d = inside(r["made"]); doc = d["word/document.xml"]
 assert "<w:b/></w:rPr><w:t xml:space=\"preserve\">cold<" in doc and "&amp; &lt;wet&gt;, 2 * 3 * 4." in doc and "|" not in doc and "Heading1" in doc and "\x07" not in doc
 assert d["word/numbering.xml"].count("<w:num ") == 3 and '<w:start w:val="3"/>' in d["word/numbering.xml"], "the second list goes on at 3"
 assert make(kind="text", name="Grandma's list: 'new'", text="Hi")["made"] == "Grandma\u2019s list new.txt"
+# A text keeps the ending they asked for.
+assert [make(kind=k, name=n, text="a,b")["made"] for k, n in (("text", "sign.md"), ("markdown", "Plan"), ("csv", "Prices"), ("text", "Cells.tsv"), ("text", "run.sh"))] == ["sign.md", "Plan.md", "Prices.csv", "Cells.tsv", "run.sh.txt"]
 assert "named" not in make(kind="text", name="List", text="Hi") and make(kind="text", name="List.txt", text="Hi")["named"] == "List.txt"
 # Color for the kitchen wall, none in a letter; the size also stands where the previews of a Mac and a phone look for it.
 assert "w:color w:val" not in d["word/styles.xml"] + doc and "w:shd" not in doc and '<w:name w:val="Normal"/><w:rPr>' in d["word/styles.xml"]

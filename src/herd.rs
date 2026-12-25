@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 fn root(home: &Path) -> PathBuf { home.join("mind") }
 pub fn me(home: &Path) -> String { std::fs::read_to_string(root(home).join("me.guid")).unwrap_or_default().trim().to_string() }
-fn guid(key: &str) -> Option<String> { crate::synapse::guid_home(&json!({"user_guid": key})) }
+pub fn guid(key: &str) -> Option<String> { crate::synapse::guid_home(&json!({"user_guid": key})) }
 fn plain(words: &str, most: usize) -> String { words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect() }
 fn about(home: &Path, id: &str) -> Value { std::fs::read(root(home).join("homes").join(id).join("raptr.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null) }
 pub fn name_of(home: &Path, id: &str) -> String {
@@ -92,10 +92,12 @@ pub fn opened(home: &Path) -> Value {
     let herd = opening(home);
     json!({"ok": true, "fresh": mark == "1" && !herd.is_empty(), "ready": !mark.is_empty(), "herd": herd})
 }
-/// The three that stand in the opening frame: business, personal, side venture, then whoever else there is.
+/// The three that stand in the opening frame: the ones the person hatched themselves, the last one they talked with first; then
+/// business, personal and side venture.
 pub fn opening(home: &Path) -> Vec<Value> {
     let mut all: Vec<Value> = raptrs(home).into_iter().filter(|r| r["kind"] == "here" && r["name"] != "Builder").collect();
-    all.sort_by_key(|r| FIRST.iter().position(|f| r["dino"] == f.1).unwrap_or(9));
+    let talked = |r: &Value| std::fs::metadata(crate::transcript::file(&talks(home, r["key"].as_str().unwrap_or("")), crate::chat::WINDOW)).and_then(|m| m.modified()).ok();
+    all.sort_by_cached_key(|r| match FIRST.iter().position(|f| r["dino"] == f.1 && r["name"] == f.0) { Some(n) => (1, None, n), None => (0, Some(std::cmp::Reverse(talked(r))), 0) });
     all.truncate(3);
     all
 }
@@ -118,13 +120,17 @@ fn builder(home: &Path, g: &str, on: bool) { let b = crate::grow::Grow::new(home
 /// What an ability says it does: the first words after "description" in its file.
 fn does(file: &Path) -> String {
     let t = std::fs::read_to_string(file).unwrap_or_default();
-    let Some(at) = t.find("\"description\"") else { return String::new() };
-    let rest = &t[at + 13..];
-    let Some(q) = rest.find('"') else { return String::new() };
-    let mut out = String::new();
-    let mut c = rest[q + 1..].chars();
-    while let Some(x) = c.next() { match x { '"' | '\n' => break, '\\' => { if let Some(n) = c.next() { out.push(if n == 'n' { ' ' } else { n }); } } x => out.push(x) } }
-    short(&plain(&out, 400))
+    // Only words that stand right behind it: after a variable or an empty one the next pair of quotes belongs to
+    // something else, and the card said "author".
+    let said = t.match_indices("\"description\"").find_map(|(at, w)| {
+        let rest = t[at + w.len()..].trim_start().strip_prefix(':')?.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+        let q = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let mut c = rest.trim_start_matches(q).chars();
+        let mut out = String::new();
+        while let Some(x) = c.next() { match x { x if x == q || x == '\n' => break, '\\' => { if let Some(n) = c.next() { out.push(if n == 'n' { ' ' } else { n }); } } x => out.push(x) } }
+        Some(out).filter(|o| o.trim().len() > 2)
+    });
+    short(&plain(&said.unwrap_or_default(), 400))
 }
 /// What fits on a card: whole sentences, else whole words.
 fn short(t: &str) -> String {
@@ -149,7 +155,7 @@ pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     let mut all: Vec<Value> = [&own, &dir].into_iter().flat_map(|d| crate::shelves::list(d).into_iter().map(move |a| (d, a)))
         .filter(|(_, a)| a.file != "basic_agent.py" && seen.insert(a.file.clone()))
         .map(|(d, a)| { let f = match &a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) };
-            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file)}) }).collect();
+            json!({"file": a.file, "name": if a.file == "controller_shelf_agent.py" { "Other Helpers".into() } else { spaced(&a.name) }, "about": if a.file == "controller_shelf_agent.py" { "Finds a helper that is already on this computer when none of the others can do the job.".into() } else { does(&f) }, "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file), "ours": crate::shelves::CORE.contains(&a.file.as_str())}) }).collect();
     all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
     all
 }
@@ -224,7 +230,7 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Optio
 /// What was said with one raptr before.
 pub fn open(home: &Path, key: &str) -> Value {
     let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key) else { return json!({"ok": false, "sentence": "That dino is not here any more."}) };
-    let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::shown_before(home, &talks(home, key), crate::chat::WINDOW, 20) } else { vec![] };
+    let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::shown_before(home, &talks(home, key), crate::chat::WINDOW, &guid(key).unwrap_or_default(), 20) } else { vec![] };
     let work = crate::grow::Grow::new(home);
     let turns = if work.raptr().as_deref() == Some(key) { work.told().into_iter().map(|w| json!({"role": "assistant", "content": w})).chain(turns).collect() } else { turns };
     json!({"key": key, "name": r["name"], "about": r["about"], "dino": r["dino"], "own": r["own"], "newborn": r["newborn"], "raptr": true, "provider": if r["kind"] == "computer" { "another computer" } else { "" }, "turns": turns})
@@ -252,7 +258,10 @@ fn ask_cli(home: &Path, name: &str) -> i32 {
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 100_000), &mut words);
     // The door of this same home, wherever it opened.
     if let Some(p) = crate::one_mind::port_of(home).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)) { crate::brainstem::mind_is_at(p); }
-    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &[]), Err(e) => json!({"ok": false, "sentence": e}) };
+    let asker = crate::play::who_here(home).0;
+    let files = crate::given::pass_on(home, &asker, &words);
+    let words = if words.trim().is_empty() { words } else { crate::transcript::asks_for(&name_of(home, &asker), words.trim()) };
+    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &files), Err(e) => json!({"ok": false, "sentence": e}) };
     println!("{}", a["sentence"].as_str().unwrap_or(""));
     i32::from(a["ok"] != true)
 }
@@ -330,6 +339,18 @@ mod tests {
         h
     }
     #[test]
+    fn a_card_says_what_it_does_and_never_the_next_word_in_quotes() {
+        let f = std::env::temp_dir().join(format!("orp-does-{}_agent.py", std::process::id()));
+        for (file, says) in [("x = {\"description\": \"Adds up.\"}", "Adds up."), ("m = {\"description\": \"\",\n \"author\": \"kw\"}\ny = {\"description\": (\n  \"Counts the days.\"\n)}", "Counts the days."),
+            ("m = {\"description\": __doc__, \"author\": \"kw\"}", ""), ("m = {'x': 1, \"description\" : 'It\\'s warm.'}", "It's warm.")] {
+            std::fs::write(&f, file).unwrap(); assert_eq!(does(&f), says, "{file}");
+        }
+        std::fs::write(&f, "self.name = '{Name}'\n").unwrap();
+        assert!(!crate::shelves::agent_name(&f).contains('{'), "a pattern to fill in is no name");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
     fn a_card_never_breaks_off_in_a_word() {
         assert_eq!(short("Undo it."), "Undo it.");
         assert_eq!(short(&format!("Saves a note. You must {}", "call this ".repeat(20))), "Saves a note.");
@@ -364,6 +385,9 @@ mod tests {
         first(&h);
         assert_eq!(names(&h), ["Bronto Personal bronto", "Rex Business rex", "Trike Side venture trike"]);
         assert_eq!(opening(&h).iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["Rex", "Bronto", "Trike"]);
+        // One the person hatched stands there first, then the others.
+        let z = hatch(&h, "Ziggy", "the bakery").unwrap(); assert_eq!(opening(&h).iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["Ziggy", "Rex", "Bronto"]);
+        let_go(&h, z["key"].as_str().unwrap()).unwrap();
         let rex = raptrs(&h).into_iter().find(|r| r["name"] == "Rex").unwrap()["key"].as_str().unwrap().to_string();
         assert!(std::fs::read_to_string(root(&h).join("homes").join(&rex).join("soul.md")).unwrap().contains("Your name is Rex."));
         let_go(&h, &rex).unwrap();

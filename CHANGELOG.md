@@ -1,5 +1,60 @@
 # Changelog
 
+## 4.62.0
+
+A file it made is yours (card "Would They Keep It?"). One of eight played people did not reach her goal because of this.
+
+- **"Put in Bakery"** stands under a file it made: one press, and a copy lies in the folder of the file you gave last, or in Downloads. Nothing there is replaced; a name that is taken gets a number, and the same file twice is one.
+- Or say it with your question: "Turn this into a launch plan and put it next to idea.txt." It goes only into a folder you handed over or named, and never a program: that takes your press.
+- What it made yesterday is still under its answer today, and opens with one press.
+- "A text file called sign.md" is sign.md. Before, it became a .txt.
+- A dino you hatched yourself stands first on the opening screen, the one you talked with last before the others.
+- What Rappter asks another dino stands in that one's talk as "Rappter asked", not as your words.
+- After "Put in place" it says rightly where your old file is: kept here, not in your folder.
+
+## 4.61.0
+
+The first wish of the played people who used 4.59.0 and 4.60.0 (card "Would They Keep It?").
+
+- "Remind me tomorrow at 9 to call the dentist, on my phone too": the reminder also goes into the Mac's own Reminders, and an iPhone with the same iCloud account rings by itself. No server and no account of ours. macOS asks once whether OpenRappter may use the Reminders, and only when somebody wants one on the phone. Without that yes it stays on the computer and says so.
+- Taken back here, it is gone from the phone too. Every day, on some weekdays, on a day of the month or every year, it comes again there as it does here.
+- When the lists in Reminders do not leave this Mac, it says that the phone does not get it, and what to turn on.
+
+## 4.60.0
+
+Played people used 4.59.0 for three days each, and this is what stopped or annoyed them (card "Would They Keep It?").
+And the dino by the clock on Windows can be talked to (card "Talk to It on Windows").
+
+- **On Windows, hold Ctrl, Alt and Space and talk**, or press "Talk" on its card. The words appear as you say them, it answers aloud, and holding the keys again stops it and listens. Windows' own recognizer hears it, on that computer, without internet or an account; the microphone is open only while it listens. Another program has these keys? Then the button is there and the card says so. Try "What time is it?".
+- "How much did I spend at each shop?" over a long table is worked out by a small program on copies of the files, not in the AI's head. It can also run the Python tests of a folder, try a mend and run them again. The program has no internet, starts nothing else and sees nothing but those copies; where that can't be held (Windows and Linux so far), it doesn't run and says so.
+- A mended file takes the place of yours only after "Put in place" in the window. Yours is kept here, not in your folder; "Put back" undoes it, and a day later you can still ask for the old one.
+- A folder named by its path, "look at shop/ in my home folder" or `~/shop`, is handed over as if it had been dropped. Not the whole home, not a hidden folder, and not Downloads, Desktop, Documents and their like.
+- A mail it wrote stands in the chat to be read, with its address and what goes along, before the mail program opens.
+- "Remind me on the 1st of every month", "on the last day of the month", "every year on March 5". Missed because the computer was off, it still comes in the week after. A missed reminder says which day it was for.
+- "Remind me tomorrow at 9" made a calendar file now and then. It is a reminder.
+- In a talk over several days the AI is told which words are from which day. Before, it could beg pardon for a mistake it had not made.
+- Times are said as the clock of this computer says them: "Saturday 26 December at 9:00 AM" in New York, 09:00 in Berlin. A reminder in the talk reads "Reminder, 9:00 AM: call Ann", and a long one is no longer cut off in the list of what is planned.
+- Two questions in one answer ("Move 3 files?" and "Put it in place of yours?") both stand there. Before, the second one was never shown.
+- "Have another dino check it before you change anything" is done so. The dino you talk to may let another one open what you gave it, when it asks about that, and nothing else.
+- After "Put in place" each dino that was given the folder has the mended file. Before, another dino was led to the old one.
+- What came along from a Brainstem is folded away under Cards behind "Show 73", and is found by its name as before. A card with no words of its own no longer shows the next word in its file.
+
+## 4.59.0
+
+- "How often did you interrupt me this week?" is answered from a count, without an AI: each card, page or window that came by itself is one line in the Record, on this computer only. A reminder you asked for is told apart. Until it has counted for a week it says since when (card "How Often Does It Speak First?").
+- `python3 scripts/interview.py <program>` asks a fresh copy the Brainstem's own first questions and says what passed. Another dino is told something first, and this one must not know it. With `--without-memory` it has to fail (card "The Interview, in One Command").
+- `python3 scripts/how-quick.py <program>` times 20 short questions, and one after a rest. The numbers of each version stand in [docs/claims.md](docs/claims.md) (card "Under Two Seconds").
+- For trials: `tests/ui/real_window.py` puts the real window page in front of the real app without a screen, so that a check can type, drop a file and press what stands there (card "Would They Keep It?").
+
+## 4.58.0
+
+- Apple's own model on the Mac answers again when there is much to read. macOS 27 says "too long" in other words than macOS 26, so OpenRappter no longer noticed, and a question like "write two sentences about the sea" ended in an error of the program. It now asks again with less, in the end without its abilities (card "The AI You Already Have").
+- A sign-in that GitHub no longer accepts is said, once, with one button: "GitHub no longer accepts my sign-in, so I need you to sign in again." Before, the small AI answered and nobody was told. A bad line or a full account is not taken for that. A new sign-in ends it (card "One Sign-In Is Enough").
+- A card that does something ("Give your skills to the other AIs?", "Try again") waits for a press. Before, it went away after ten minutes and was written down as pressed, though nothing had been done (card "The Card That Asks").
+- The button is called "Sign in" everywhere; some places said "Sign me in".
+- The pages tell one story: what the app is, which keys exist on which computer, what goes out, what shows by itself, the licence. Fifteen places disagreed (card "The Same Story Everywhere").
+- `scripts/docs_check.py` reads the newest version here, and fails when it names no card of [docs/cards.md](docs/cards.md) or nothing to try (card "Which Card Is It For?"). A release for the Mac now waits until `scripts/try-menu.sh` has tried every line of the menu (card "Every Button Does It").
+
 ## 4.57.0
 
 - "Open the letter from yesterday", "open the last PDF", "open the invoice I downloaded on Monday", "open Lease.pdf": answered at the door with no AI, by the day, the kind, the name or the newest, in Downloads, Desktop and Documents only (card "Some Things Need No AI"). Several: it asks which. No time to see all files: it doesn't guess. Programs and scripts are never opened this way. A tenth of a second over 30,000 files.
@@ -7,8 +62,8 @@
 ## 4.56.0
 
 - "Query the Record" did nothing one could see on a Mac without a certain program for databases. It is "Record as a table" now, and opens the table in the person's own spreadsheet program.
-- `scripts/try-menu.sh` asks the menu for its lines and chooses each one with real keys; a line without a rule fails. It runs on GitHub's Mac at every push (card "Every Menu Line Does Something").
-- One place in the code takes the keyboard, and only for something the person asked for; held by a test. A page that comes by itself waits for a click, or, when pop-ups are on, shows without taking the keyboard: tried with the real app (card "Keeps Your Keyboard").
+- `scripts/try-menu.sh` asks the menu for its lines and chooses each one with real keys; a line without a rule fails. It runs on GitHub's Mac at every push (card "Every Button Does It").
+- One place in the code takes the keyboard, and only for something the person asked for; held by a test. A page that comes by itself waits for a click, or, when pop-ups are on, shows without taking the keyboard: tried with the real app (card "It Keeps Its Hands Off").
 - A question about a press that nobody answered is deleted after ten minutes.
 
 ## 4.55.0
@@ -30,14 +85,14 @@
 
 ## 4.52.0
 
-- "Where do I turn on subtitles?": a green mark on the button in the window in front, found by its name. It never presses, takes no keyboard, lets clicks through, and goes when the window moves, scrolls or changes. Two of one name: it asks which. The AI gets names of buttons and menus only, never what stands in the window (card "It does your work"; rival card "Show Me Where").
-- It no longer says that it can click: it types for you, held by a test (card "No promise it can't keep"; rival card "It Says Click, and Can't").
+- "Where do I turn on subtitles?": a green mark on the button in the window in front, found by its name. It never presses, takes no keyboard, lets clicks through, and goes when the window moves, scrolls or changes. Two of one name: it asks which. The AI gets names of buttons and menus only, never what stands in the window (card "The One Line"; rival card "Show Me Where").
+- It no longer says that it can click: it types for you, held by a test (card "No Promise It Can't Keep"; rival card "It Says Click, and Can't").
 
 ## 4.51.0
 
 - A new dino gets a shape nobody here has: stegosaurus, pteranodon and ankylosaurus came along (card "The Fourth Dino").
-- "Dino" everywhere a person or the AI reads it, held by a test (card "Dinos, not raptrs").
-- When an account sends back nothing for many pictures, they go again as the newest two, then one; if none gets through, it says that instead of "I can only read words" (card "It can see").
+- "Dino" everywhere a person or the AI reads it, held by a test (card "Dinos of Every Kind").
+- When an account sends back nothing for many pictures, they go again as the newest two, then one; if none gets through, it says that instead of "I can only read words" (card "It Can See, and Says It Can't").
 
 ## 4.50.0
 

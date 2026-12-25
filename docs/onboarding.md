@@ -6,7 +6,7 @@ welcome shows you that on your own work in under five minutes.
 ## What you see
 
 1. **The welcome.** Say `welcome` or run `openrappter --welcome`. On a Mac, a new install first shows
-   [the opening](opening.md), which gets it ready to hear, see and type. Elsewhere the welcome shows by itself once.
+   [the opening](opening.md), which gets it ready to hear, see and type. Elsewhere, ask for it.
 2. **Two taps.** First, *What do you want help with first?* (code, research, my day, sound like me). Then, *What are
    you coming from?* (a chat bot, a personal agent, Claude Code, Copilot CLI, nothing yet). If you'd rather not
    tap, press **Just ask me**. The raptor asks both questions in one chat line and reads your answer.

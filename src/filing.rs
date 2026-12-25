@@ -99,6 +99,36 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
     }
     asked(home, to, job, moves, "")
 }
+/// A file an ability made (`given/filled`) takes the place of the person's own: theirs is kept here as `<name> before`
+/// (`given/before`), not in their folder, where a second file of nearly that name is in the way of whatever reads all of them.
+/// Two moves for each, so the window shows both and one press puts all back.
+fn swap(home: &Path, to: &str, job: &str, pairs: &[Value]) -> Result<Filing, String> {
+    let mut moves: Vec<Move> = vec![];
+    let keep = kept_in(home).join(((crate::jobs::now() * 1000.0) as u64).to_string());
+    for w in pairs.iter().take(20) {
+        let (made, theirs) = (w["made"].as_str().unwrap_or(""), w["file"].as_str().unwrap_or(""));
+        let new = home.join("given").join("filled").join(plain(made).unwrap_or_default());
+        if !new.is_file() || !made_here(home, &new) { return Err(format!("{made} was not made here.")); }
+        let old = crate::given::file(home, to, theirs).filter(|p| !made_here(home, p)).ok_or(format!("{theirs} is not among the files the person gave you."))?;
+        let name = old.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let base = crate::given::folder_of(home, to, &old).ok_or(format!("{name} came without its folder, so mine can't take its place. It stands under your answer; the person can drop the folder it lies in on the window."))?;
+        if !no_link(&base, old.parent().unwrap_or(&base)) { return Err("That leads out of the folder the person gave.".into()); }
+        if moves.iter().any(|m| Path::new(&m.from) == old) { continue; }
+        let ext = old.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let aside = free(&keep.join(format!("{} before{ext}", old.file_stem().unwrap_or_default().to_string_lossy())), &moves);
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        moves.push(Move { from: old.to_string_lossy().into(), to: aside.to_string_lossy().into(), size: size(&old), done: false });
+        moves.push(Move { from: new.to_string_lossy().into(), to: old.to_string_lossy().into(), size: size(&new), done: false });
+    }
+    asked(home, to, job, moves, "swap")
+}
+fn kept_in(home: &Path) -> PathBuf { home.join("given").join("before") }
+/// This home as `kept` spells it (`<home>/given/before/<when>/<name>`): the ability that proposed it may have come here by
+/// another way, through a link. None: it lies elsewhere.
+fn this_home(home: &Path, kept: &Path) -> Option<PathBuf> {
+    let h = kept.ancestors().nth(4)?;
+    (kept.parent()?.parent()? == kept_in(h) && h.canonicalize().ok()? == home.canonicalize().ok()?).then(|| h.to_owned())
+}
 fn asked(home: &Path, to: &str, job: &str, moves: Vec<Move>, by: &str) -> Result<Filing, String> {
     if moves.is_empty() { return Err("They all lie there already, under these names.".into()); }
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -352,7 +382,11 @@ fn photos_cli(home: &Path, args: &[String]) -> Option<i32> {
 /// Move one file without ever putting it over another.
 fn go(from: &Path, to: &Path) -> Result<(), ()> {
     if !std::fs::symlink_metadata(from).is_ok_and(|m| m.is_file()) || std::fs::symlink_metadata(to).is_ok() { return Err(()); }
-    std::fs::rename(from, to).map_err(|_| ())
+    if std::fs::rename(from, to).is_ok() { return Ok(()); }
+    // Another disk: a whole copy first, and only then the old one goes.
+    let size = std::fs::metadata(from).map_err(|_| ())?.len();
+    if std::fs::copy(from, to).is_ok_and(|n| n == size) && std::fs::remove_file(from).is_ok() { return Ok(()); }
+    let _ = std::fs::remove_file(to); Err(())
 }
 /// The person said yes to what they saw. How many moved, and how many could not.
 fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
@@ -363,17 +397,25 @@ fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         // Changed since it was shown, or no longer given: left where it is.
         let Some(into) = to.parent() else { continue };
-        let Some(base) = crate::given::folder_of(home, &f.to, &to) else { continue };
+        let own = (f.by == "swap" && i % 2 == 0).then(|| this_home(home, &to)).flatten();
+        let Some(base) = (if own.is_some() { own } else { crate::given::folder_of(home, &f.to, &to) }) else { continue };
         if std::fs::metadata(&from).map(|m| m.len()).ok() != Some(f.moves[i].size) || !no_link(&base, into) { continue; }
         let mut new: Vec<String> = into.ancestors().take_while(|a| !a.is_dir()).map(|a| a.to_string_lossy().into_owned()).collect();
         new.reverse(); f.made.extend(new);
         f.moves[i].done = true;
         if save(home, &f).is_err() { return None; }   // without a way back nothing moves
         if std::fs::create_dir_all(into).is_err() || go(&from, &to).is_err() { f.moves[i].done = false; let _ = save(home, &f); continue; }
-        crate::given::moved(home, &from, &to);
+        // After a swap the name stands for the mended file, for each raptr that has it: no note follows the old one aside.
+        if f.by != "swap" { crate::given::moved(home, &from, &to); }
         crate::clock::known(home, &to);
     }
+    // Half of a swap would leave the person without their file.
+    for i in (0..if f.by == "swap" { f.moves.len() } else { 0 }).step_by(2) {
+        if f.moves[i].done && !f.moves.get(i + 1).is_some_and(|m| m.done) && go(Path::new(&f.moves[i].to), Path::new(&f.moves[i].from)).is_ok() { f.moves[i].done = false; }
+    }
     let _ = save(home, &f);
+    // The old one can still be read, and be asked for tomorrow.
+    if f.by == "swap" { let old: Vec<String> = f.moves.iter().step_by(2).filter(|m| m.done).map(|m| m.to.clone()).collect(); crate::given::hand(home, &f.to, &old); }
     let done = f.moves.iter().filter(|m| m.done).count();
     Some((done, f.moves.len() - done))
 }
@@ -387,7 +429,7 @@ fn back(home: &Path, id: &str) -> Option<(usize, usize)> {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         crate::clock::known(home, &from);
         if go(&to, &from).is_err() { stuck += 1; continue; }
-        crate::given::moved(home, &to, &from);
+        if f.by != "swap" { crate::given::moved(home, &to, &from); }
         f.moves[i].done = false; n += 1;
         let _ = save(home, &f);
     }
@@ -404,9 +446,45 @@ fn place(home: &Path, to: &str, p: &Path) -> String {
     let way = p.parent().and_then(|d| d.strip_prefix(&base).ok()).map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default();
     std::iter::once(name(Some(&base))).chain(way).collect::<Vec<_>>().join(" › ")
 }
+/// Where a copy of what was made here goes by itself: beside the file they gave last, or into the folder; without one, Downloads.
+fn beside(home: &Path, to: &str) -> PathBuf {
+    let kept = |p: &Path| p.starts_with(home) || home.canonicalize().is_ok_and(|h| p.starts_with(h));
+    crate::given::places(home, to).into_iter().find(|d| d.is_dir() && !kept(d)).unwrap_or_else(|| crate::needs::home().join("Downloads"))
+}
+/// What an AI may put into a person's folder when they said so: papers, pictures, sound, and text that no double click starts.
+/// Their own press on the button takes any.
+const PLAIN: [&str; 54] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "tsv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "m4a", "mp3", "wav", "aiff",
+    "mp4", "m4v", "mov", "ics", "eml", "srt", "vtt", "json", "xml", "yaml", "yml", "toml", "css", "sql", "tex", "py", "ts", "rs", "go", "java", "c", "h", "cpp", "swift", "rb", "log", "ini"];
+/// A copy of a file that was made here goes into a folder of theirs. Nothing there is replaced; the same file twice is one.
+/// `into`: a folder they handed over or named; empty: `beside`. Where it lies now.
+fn keep(home: &Path, to: &str, name: &str, into: &str, pressed: bool) -> Result<PathBuf, String> {
+    let from = home.join("given").join("filled").join(plain(name).ok_or("That is no file name.")?);
+    if !from.is_file() || !made_here(home, &from) { return Err(format!("{name} was not made here, or is gone.")); }
+    if !pressed && !from.extension().is_some_and(|e| PLAIN.contains(&e.to_string_lossy().to_lowercase().as_str())) { return Err(format!("{name} could be a program, so the person puts it there themselves, with the button under it.")); }
+    let dir = if into.trim().is_empty() { beside(home, to) } else { crate::given::folder(home, to, into).ok_or(format!("{into} was not handed to me or named by its place. Leave `into` out to put it beside the file they gave, or ask them to drop that folder on the window."))? };
+    if !dir.is_dir() { return Err("That folder is not there any more.".into()); }
+    let same = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len()) == std::fs::metadata(&from).ok().map(|m| m.len()) && std::fs::read(p).ok() == std::fs::read(&from).ok();
+    let name = from.file_name().unwrap_or_default();
+    let at = if same(&dir.join(name)) { dir.join(name) } else {
+        let at = free(&dir.join(name), &[]);
+        let no = || format!("I could not write into {}.", dir.file_name().unwrap_or_default().to_string_lossy());
+        let mut new = std::fs::OpenOptions::new().write(true).create_new(true).open(&at).map_err(|_| no())?;
+        if std::fs::File::open(&from).and_then(|mut f| std::io::copy(&mut f, &mut new)).is_err() { let _ = std::fs::remove_file(&at); return Err(no()); }
+        at
+    };
+    crate::given::hand(home, to, &[at.to_string_lossy().into_owned()]);
+    Ok(at)
+}
+fn named_dir(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
+
 /// The files that were read for an answer, for under it: name, where it lies, and its path to open it by.
 pub fn read_for(home: &Path, to: &str, logs: &str) -> Vec<Value> {
-    let one = |n: &String, made: bool| { let p = crate::given::file(home, to, n)?; Some(json!({"name": p.file_name()?.to_string_lossy(), "in": place(home, to, &p), "path": p.to_string_lossy(), "made": made})) };
+    let one = |n: &String, made: bool| { let p = crate::given::file(home, to, n)?;
+        let mut v = json!({"name": p.file_name()?.to_string_lossy(), "in": place(home, to, &p), "path": p.to_string_lossy(), "made": made});
+        // A mail is read here first, before their mail program opens.
+        if let Some(d) = crate::mail::read(home, &p).filter(|_| made) { v["mail"] = d.shown(); }
+        else if made && made_here(home, &p) { v["goes"] = named_dir(&beside(home, to)).into(); }   // the button that puts it there
+        Some(v) };
     let made = crate::mind::files_made(logs);
     // A letter or a mail an ability wrote itself is noted here as the person's, so that it opens and can be read again.
     for n in made.iter().filter(|n| Path::new(n).file_name().is_some_and(|f| f == n.as_str()) && crate::given::file(home, to, n).is_none()) {
@@ -419,7 +497,9 @@ pub fn made_here(home: &Path, p: &Path) -> bool { p.parent().and_then(|d| d.cano
 /// What pressing one opens: the file itself when it is a paper, a picture or a recording; else the folder it lies in, so that a
 /// program that calls itself a bill never starts from here. Only files that were handed over.
 pub fn to_open(home: &Path, path: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(path);
+    let mut p = PathBuf::from(path);
+    // What was made here and took the place of theirs lies there now.
+    if !p.is_file() { p = PathBuf::from(all(home).into_iter().filter(|f| f.by == "swap" && f.state == "moved").flat_map(|f| f.moves).find(|m| m.done && Path::new(&m.from) == p)?.to); }
     if !crate::given::was_given(home, &p) || !p.is_file() { return None; }
     const PAPERS: [&str; 33] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers",
         "m4a", "mp3", "wav", "aif", "aiff", "aac", "flac", "mp4", "m4v", "mov", "3gp"];
@@ -433,8 +513,10 @@ fn shown(home: &Path, f: &Filing) -> Value {
     json!({"key": f.id, "by": if f.to == crate::herd::me(home) { Value::Null } else { crate::herd::name_of(home, &f.to).into() }, "moves": f.moves.iter().map(|m| {
         let (from, to) = (Path::new(&m.from), Path::new(&m.to));
         json!({"from": from.file_name().unwrap_or_default().to_string_lossy(), "to": to.file_name().unwrap_or_default().to_string_lossy(), "in": place(home, &f.to, to), "stays": from.parent() == to.parent()})
-    }).collect::<Vec<_>>(), "alike": f.alike.iter().map(|s| s.iter().map(|o| json!({"name": Path::new(&o.mv.from).file_name().unwrap_or_default().to_string_lossy(), "goes": o.goes})).collect::<Vec<_>>()).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>(), "swap": f.by == "swap", "alike": f.alike.iter().map(|s| s.iter().map(|o| json!({"name": Path::new(&o.mv.from).file_name().unwrap_or_default().to_string_lossy(), "goes": o.goes})).collect::<Vec<_>>()).collect::<Vec<_>>()})
 }
+/// All that was proposed in this turn, the first one first.
+pub fn all_fresh(home: &Path, to: Option<&str>) -> Vec<Value> { let mut v: Vec<Value> = std::iter::from_fn(|| fresh(home, to)).take(6).collect(); v.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str())); v }
 /// What was proposed in this turn, for under the answer. Each one once.
 /// The person's own raptr may have asked another one, so in its talk (`to`: None) that one's stands too.
 pub fn fresh(home: &Path, to: Option<&str>) -> Option<Value> {
@@ -451,6 +533,16 @@ pub fn waiting(home: &Path, secs: f64) -> Vec<Value> { all(home).iter().filter(|
 /// The window's words: `file-yes`, `file-no`, `file-back`. Only the window sends them.
 pub fn handle(home: &Path, m: &Value) -> Value {
     let id = m["key"].as_str().unwrap_or("");
+    if m["t"] == "keep-made" {
+        let to = crate::herd::guid(id).unwrap_or_else(|| crate::herd::me(home));
+        let (mut at, mut no) = (vec![], None);
+        for n in m["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).take(40) { match keep(home, &to, n, "", true) { Ok(p) => at.push(p), Err(e) => no = Some(e) } }
+        let Some(first) = at.first() else { return json!({"ok": false, "sentence": no.unwrap_or_else(|| "There is nothing to put there.".into())}) };
+        let there = named_dir(first.parent().unwrap_or(first));
+        let names = at.iter().map(|p| named_dir(p)).collect::<Vec<_>>().join(", ");
+        crate::transcript::add(&if to == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &to) }, crate::chat::WINDOW, &format!("Put in {there}: {names}."));
+        return json!({"ok": no.is_none(), "in": there, "path": first.to_string_lossy(), "sentence": no.unwrap_or_else(|| format!("In {there}."))});
+    }
     if m["t"] == "file-pics" { return pictures(home, id, m["set"].as_u64().unwrap_or(0) as usize); }
     if let (Some("file-yes"), Some(which)) = (m["t"].as_str(), m["goes"].as_array()) { picked(home, id, which); }
     let v = answered(home, id, m);
@@ -458,7 +550,9 @@ pub fn handle(home: &Path, m: &Value) -> Value {
     if let (Some(s), Some(f)) = (v["sentence"].as_str(), get(home, id)) {
         let names: Vec<String> = f.moves.iter().take(8).map(|m| { let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned(); if f.state == "moved" { format!("{} is now {}", n(&m.from), n(&m.to)) } else { n(&m.from) } }).collect();
         let me = f.to == crate::herd::me(home);
-        crate::transcript::add(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {}.", names.join(", ")));
+        let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let what = if f.by == "swap" && f.state == "moved" { f.moves.iter().step_by(2).filter(|m| m.done).map(|m| format!("{} in their folder is the mended one now. The old one is not in their folder: I keep it, Put back brings it back, and I can read it as {}", n(&m.from), n(&m.to))).collect::<Vec<_>>().join("; ") } else { names.join(", ") };
+        crate::transcript::add(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {what}."));
     }
     v
 }
@@ -470,6 +564,14 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
         Some((n, s)) => json!({"ok": true, "n": n, "sentence": format!("{did} {}. {} stayed: changed, gone, or something else has that name.", files(n), files(s))}),
     };
     match m["t"].as_str() {
+        Some("file-yes") if get(home, id).is_some_and(|f| f.by == "swap") => {
+            let Some((n, left)) = yes(home, id) else { return json!({"ok": false}) };
+            let beside: Vec<String> = get(home, id).into_iter().flat_map(|f| f.moves).step_by(2).filter(|m| m.done).map(|m| Path::new(&m.to).file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+            json!({"ok": true, "n": n, "sentence": match (beside.is_empty(), left) {
+                (true, _) => "Nothing changed: yours is different from when I read it, or gone.".to_string(),
+                (_, 0) => if beside.len() == 1 { "In place. I keep yours as it was.".to_string() } else { "In place. I keep yours as they were.".to_string() },
+                _ => "In place, but not all of them. I keep yours as they were.".to_string() }})
+        }
         Some("file-yes") => { let named = get(home, id).is_some_and(|f| f.moves.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent())); say(yes(home, id), if named { "Renamed" } else { "Moved" }) }
         Some("file-back") => say(back(home, id), "Put back"),
         Some("file-no") => {
@@ -489,7 +591,15 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let piped = if args.get(i + 1).is_some_and(|a| a == "-") { std::io::read_to_string(std::io::stdin()).ok() } else { None };
     let said: Value = piped.as_ref().or(args.get(i + 1)).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
     let (to, job) = crate::play::who_here(home);
-    let what = if let Some(names) = said["names"].as_array() { named(home, &to, &job, said["folder"].as_str().unwrap_or(""), names, said["day"].as_str().unwrap_or("")) }
+    // They said "put it next to my file": a copy, at once. It adds a file and changes none.
+    if let Some(names) = said["keep"].as_array() {
+        let all: Vec<Result<PathBuf, String>> = names.iter().filter_map(|n| n.as_str()).take(40).map(|n| keep(home, &to, n, said["into"].as_str().unwrap_or(""), false)).collect();
+        let ok = !all.is_empty() && all.iter().all(Result::is_ok);
+        println!("{}", json!({"put there": all.iter().flatten().map(|p| json!({"file": named_dir(p), "folder": place(home, &to, p)})).collect::<Vec<_>>(), "error": all.iter().find_map(|r| r.as_ref().err()), "note": "Done, without a question. Nothing that lay there was changed."}));
+        return Some(i32::from(!ok));
+    }
+    let what = if let Some(pairs) = said["swap"].as_array() { swap(home, &to, &job, pairs).map(|f| { let v = shown(home, &f)["moves"].clone(); (f, v) }) }
+        else if let Some(names) = said["names"].as_array() { named(home, &to, &job, said["folder"].as_str().unwrap_or(""), names, said["day"].as_str().unwrap_or("")) }
         else if said.is_object() { propose_all(home, &to, &job, said["folder"].as_str().unwrap_or(""), said["by"].as_str().unwrap_or("")) }
         else { propose(home, &to, &job, said.as_array().map_or(&[], |v| v)).map(|f| { let v = shown(home, &f)["moves"].clone(); (f, v) }) };
     let (v, code) = match what {
@@ -506,6 +616,26 @@ mod tests {
     fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); let h = h.canonicalize().unwrap(); PathBuf::from(h.to_string_lossy().trim_start_matches(r"\\?\")) }
 
     #[test]
+    fn a_file_made_here_goes_into_their_folder_and_nothing_there_is_replaced() {
+        let h = home("keep"); let made = h.join("given/filled"); std::fs::create_dir_all(&made).unwrap(); let out = std::env::temp_dir().join(format!("filing-keep-theirs-{}", std::process::id())); let _ = std::fs::remove_dir_all(&out); std::fs::create_dir_all(out.join("Cakes")).unwrap(); let out = PathBuf::from(out.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+        std::fs::write(out.join("idea.txt"), "cakes").unwrap(); std::fs::write(made.join("Plan.docx"), "plan").unwrap(); std::fs::write(made.join("Go.command"), "rm").unwrap(); std::fs::write(h.join("key"), "k").unwrap();
+        assert!(beside(&h, "a").ends_with("Downloads"), "nothing given yet");
+        crate::given::hand(&h, "a", &[out.join("idea.txt").to_string_lossy().into()]);
+        let log = "[MakeFile] {\"status\":\"success\",\"made\":\"Plan.docx\"}";
+        let there = out.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(read_for(&h, "a", log)[0]["goes"], json!(there), "the button names their folder");
+        // Said in words: beside the file they gave. The same one twice is one file; another with that name gets a number.
+        assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan.docx")); assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan.docx"));
+        std::fs::write(out.join("Plan.docx"), "theirs now").unwrap(); assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan (2).docx")); assert_eq!(std::fs::read_to_string(out.join("Plan.docx")).unwrap(), "theirs now");
+        // Only into a folder they handed over or named, only what was made here, and no program unless they press.
+        assert!(keep(&h, "a", "Plan.docx", "Cakes", false).is_err()); crate::given::hand(&h, "a", &[out.join("Cakes").to_string_lossy().into()]); assert!(keep(&h, "a", "Plan.docx", "Cakes", false).is_ok());
+        for bad in ["../../key", "key", "gone.txt", "Go.command"] { assert!(keep(&h, "a", bad, "", false).is_err(), "{bad}"); }
+        crate::given::hand(&h, &crate::herd::me(&h), &[out.join("idea.txt").to_string_lossy().into()]);
+        let v = handle(&h, &json!({"t": "keep-made", "key": "", "names": ["Go.command"]})); assert_eq!((&v["ok"], &v["in"]), (&json!(true), &json!(there)), "{v}"); assert!(out.join("Go.command").is_file());
+        assert_eq!(handle(&h, &json!({"t": "keep-made", "key": "", "names": ["../../key"]}))["ok"], false);
+        let _ = std::fs::remove_dir_all(&h); let _ = std::fs::remove_dir_all(&out);
+    }
+    #[test]
     fn a_file_an_ability_made_stands_under_the_answer_and_opens() {
         let h = std::env::temp_dir().join(format!("or-made-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
         let d = h.join("given/filled"); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("Letter.docx"), "x").unwrap(); std::fs::write(h.join("key"), "x").unwrap();
@@ -515,6 +645,45 @@ mod tests {
         assert!(to_open(&h, under[0]["path"].as_str().unwrap()).unwrap().ends_with("Letter.docx"));
         assert!(crate::given::file(&h, "a", "Letter.docx").is_some() && crate::given::file(&h, "b", "Letter.docx").is_none());
         assert!(!crate::given::was_given(&h, &h.join("key").canonicalize().unwrap()));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    #[test]
+    fn a_mended_file_takes_the_place_of_theirs_only_after_a_yes() {
+        let h = home("swap"); let d = h.join("Bills"); let made = h.join("given/filled"); std::fs::create_dir_all(&made).unwrap();
+        std::fs::write(d.join("calc.py"), "old").unwrap(); std::fs::write(made.join("calc.py"), "mended").unwrap();
+        crate::given::hand(&h, "a", &[d.to_string_lossy().into()]); crate::given::hand(&h, "b", &[d.to_string_lossy().into()]);
+        let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap_or_default();
+        let theirs = d.join("calc.py").to_string_lossy().into_owned();
+        for bad in [json!({"made": "gone.py", "file": theirs}), json!({"made": "../../Bills/calc.py", "file": theirs}), json!({"made": "calc.py", "file": "/etc/hosts"})] { assert!(swap(&h, "a", "", &[bad]).is_err()); }
+        let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap();
+        assert_eq!((read("calc.py").as_str(), shown(&h, &f)["swap"].clone()), ("old", json!(true)));
+        let v = handle(&h, &json!({"t": "file-yes", "key": f.id}));
+        assert_eq!(v["sentence"], "In place. I keep yours as it was."); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("mended", ""), "nothing is left lying in their folder");
+        assert_eq!(std::fs::read_to_string(crate::given::file(&h, "a", "calc before.py").unwrap()).unwrap(), "old", "and it can still be read");
+        // Another raptr that was given the folder has the mended one under that name, not the old one set aside.
+        assert!(crate::given::file(&h, "b", &theirs).is_some() && crate::given::file(&h, "b", "calc.py").is_some_and(|p| p.ends_with("calc.py")) && crate::given::file(&h, "b", "calc before.py").is_none());
+        crate::given::hand(&h, "a", &[made.join("calc.py").to_string_lossy().into()]);
+        assert_eq!(to_open(&h, &made.join("calc.py").to_string_lossy()), Some(d.canonicalize().unwrap()), "the button of the made file leads to where it lies now");
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["ok"], true); assert!(crate::given::file(&h, "b", "calc.py").is_some());
+        // Two proposals in one answer: both are shown.
+        std::fs::write(d.join("other.txt"), "o").unwrap(); crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
+        let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); propose(&h, "a", "", &[json!({"file": "other.txt", "folder": "Kept"})]).unwrap();
+        assert_eq!(all_fresh(&h, Some("a")).len(), 2); assert!(all_fresh(&h, Some("a")).is_empty());
+        handle(&h, &json!({"t": "file-yes", "key": f.id}));
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["ok"], true); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("old", ""));
+        // The person went on writing in it since: theirs stays, whole.
+        let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); std::fs::write(d.join("calc.py"), "older and longer").unwrap();
+        assert!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"].as_str().unwrap().starts_with("Nothing changed")); assert_eq!(read("calc.py"), "older and longer");
+        // Proposed by way of a link to this home, answered without it: the same home.
+        #[cfg(unix)] {
+            let l = h.with_file_name(format!("{}-link", h.file_name().unwrap().to_string_lossy())); let _ = std::fs::remove_file(&l); std::os::unix::fs::symlink(&h, &l).unwrap();
+            let f = swap(&l, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap();
+            assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "In place. I keep yours as it was."); assert_eq!(read("calc.py"), "mended");
+            handle(&h, &json!({"t": "file-back", "key": f.id})); assert_eq!(read("calc.py"), "older and longer"); let _ = std::fs::remove_file(&l);
+        }
+        // Mine is gone at the last moment: theirs goes back to its name.
+        let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); std::fs::remove_file(made.join("calc.py")).unwrap();
+        handle(&h, &json!({"t": "file-yes", "key": f.id})); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("older and longer", ""));
         let _ = std::fs::remove_dir_all(&h);
     }
     #[test]

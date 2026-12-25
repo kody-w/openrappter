@@ -73,7 +73,7 @@ fn told(a: &App, mut ev: Value) { if let (Some(e), Value::Object(f)) = (ev.as_ob
 pub(super) fn first(a: &mut App) {
     let asked = proof("OPENRAPPTER_OPENING");
     if let Some(step) = asked.as_deref().filter(|s| *s != "auto") { if step != "new" { a.opening.plan.moved(step); } return open(a, None); }
-    if (openrappter::no_ui::allowed() || asked.is_some()) && a.opening.plan.by_itself(perms::opened(&a.root)) { openrappter::onboard::opening_instead(&creature_home()); open(a, None); }
+    if (openrappter::no_ui::allowed() || asked.is_some()) && a.opening.plan.by_itself(perms::opened(&a.root)) { openrappter::onboard::opening_instead(&creature_home()); openrappter::spoke_first::note(&creature_home(), "The opening, on a new computer", false); open(a, None); }
 }
 /// Showing, and not the strip: no other card of ours gets in the way.
 pub(super) fn busy(a: &App) -> bool { (a.opening.shown || a.opening.kind.is_some()) && !a.opening.strip }

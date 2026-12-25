@@ -8,9 +8,11 @@ high-severity issue within 14 days (ENGINEERING.md §6).
 
 ## What OpenRappter promises
 
-- It listens on one socket file that only your account can open (mode 0600). It opens no network port.
+- It listens on one socket file that only your account can open (mode 0600), and at one address that only this computer can reach
+  (`127.0.0.1`). It opens nothing on your network, unless you join your own computers (`openrappter --pack join`).
 - A new home admits nobody. Every new caller becomes a card, and nothing gets in until you press yes.
-- By default it talks only to a Brainstem on this computer (`127.0.0.1`). It reaches the internet only when you ask (`--add <link>`, `--update`).
+- By default it talks only to a Brainstem on this computer (`127.0.0.1`). What goes out, and when, stands in
+  [privacy and data](docs/privacy.md): the AI account you signed in to, and a few looks at GitHub.
 - It never deletes your files. Tidying and errands keep a receipt, and Undo puts things back.
 - `--uninstall` keeps your data in `~/.openrappter` and tells you so.
 - Skills from a link are pinned to one commit; a RAPP skill whose fingerprint does not match is refused.
@@ -30,7 +32,7 @@ OpenRappter is the top layer (LAYERS.md). It talks to the layers below only thro
 | Summoned cards | A card swapped in transit | The keeper checks the card's sha256 against its seed before filing; OpenRappter never writes card files itself. |
 | Your data | Kept only inside OpenRappter | `carry` keeps an open copy in your Brainstem's data folder, secrets excluded; the uninstall test checks nothing is lost. |
 | Installs and updates | A tampered download | `bundle.lock` pins every component's sha256; release assets are cosign-signed by the release workflow; a build that won't start is rolled back. |
-| The network | A port someone else can reach | No listening port. The Brainstem is reached on `127.0.0.1` as a client only. |
+| The network | A port someone else can reach | It listens on `127.0.0.1` only, and takes no call that another web page or another name for this computer sends. A pack opens one port, after you joined it; each computer in it was let in with a code and a yes. |
 
 ## Starter packs
 

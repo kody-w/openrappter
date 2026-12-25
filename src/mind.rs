@@ -304,7 +304,7 @@ pub fn files_read(logs: &str) -> Vec<String> {
 /// The files that were made for an answer: the filled copies of forms (forms.rs), of one form only the last, calendar files (dates.rs), and letters and tables (`agents/make_file_agent.py`).
 pub fn files_made(logs: &str) -> Vec<String> {
     let mut out: Vec<(String, String)> = vec![];
-    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "ChangeFile" || n == "DraftMail" || n == "Photo") {
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "ChangeFile" || n == "DraftMail" || n == "Photo" || n == "WorkItOut") {
         let Some(v) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success") else { continue };
         // One, or several at once (photos made smaller).
         for f in v["made"].as_str().into_iter().chain(v["made"].as_array().into_iter().flatten().filter_map(|f| f.as_str())) {
@@ -627,6 +627,7 @@ pub const FILL_FORM: (&str, &str) = ("fill_form_agent.py", include_str!("../agen
 /// Make a Word, Excel or text file of what was written; it stands under the answer.
 pub const MAKE_FILE: (&str, &str) = ("make_file_agent.py", include_str!("../agents/make_file_agent.py"));
 /// Change a file of theirs as they asked, as a copy.
+pub const WORK_IT_OUT: (&str, &str) = ("work_it_out_agent.py", include_str!("../agents/work_it_out_agent.py"));
 pub const CHANGE_FILE: (&str, &str) = ("change_file_agent.py", include_str!("../agents/change_file_agent.py"));
 /// Write a mail that the person sends themselves (mail.rs).
 pub const PHOTO: (&str, &str) = ("photo_agent.py", include_str!("../agents/photo_agent.py"));

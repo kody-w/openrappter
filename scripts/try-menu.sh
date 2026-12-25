@@ -2,6 +2,7 @@
 # try-menu.sh <OpenRappter.app or its program> [a line's first words] : opens the dino's real menu, in an empty home, and
 # chooses each line with real keys, one line at a time. Each must do what stands for it below; a line without a rule fails,
 # so nobody adds one that is never tried. (On 24 December 2026 all of them did nothing, although every other test passed.)
+# On a computer nobody sits at (CI) the menu is opened by a real right click; here the pointer stays the person's.
 # About 8 seconds a line; menus of two copies would close each other. A menu takes the keyboard, so on a person's Mac each
 # line waits until nobody has touched it for a minute. Nothing is really opened outside of it (OPENRAPPTER_NO_SIDE_EFFECTS).
 set -u
@@ -11,7 +12,7 @@ alone() { [ -n "${CI:-}" ] || [ "$(idle)" -ge "$1" ]; }
 run() {   # run <line> <file for what it says>: an empty home that was opened before
   H=$(mktemp -d); mkdir -p "$H/.openrappter/onboarding"; echo opened > "$H/.openrappter/opened"; echo 1 > "$H/.openrappter/onboarding/welcomed"
   env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$H" TMPDIR="${TMPDIR:-/tmp}" USER="${USER:-}" LANG=en_US.UTF-8 OPENRAPPTER_LAN_ALONE=1 OPENRAPPTER_NO_SIDE_EFFECTS=1 \
-    OPENRAPPTER_MENU_DO="$1" "$APP" > "$H/out" 2>&1 & P=$!
+    ${CI:+OPENRAPPTER_MENU_MOUSE=1} OPENRAPPTER_MENU_DO="$1" "$APP" > "$H/out" 2>&1 & P=$!
   for _ in $(seq 1 40); do kill -0 $P 2>/dev/null || break; alone 3 || { echo "someone is back at the Mac: stopped"; kill $P; rm -rf "$H"; exit 2; }; sleep 0.5; done
   kill $P 2>/dev/null; wait $P 2>/dev/null
 }
@@ -35,7 +36,7 @@ while IFS= read -r line; do
   until alone 60; do sleep 5; done
   run "$line"
   if grep -q "$want" "$H/out" && { [ -z "$kept" ] || { [ -e "$H/.openrappter/$kept" ] && ! grep -q '^after the menu' "$H/out"; }; }; then echo "works: $line"
-  else echo "NOTHING HAPPENS: $line"; sed 's/^/    /' "$H/out" | tail -4; BAD=1; fi
+  else echo "NOTHING HAPPENS: $line"; sed 's/^/    /' "$H/out" | tail -12; BAD=1; fi
   rm -rf "$H"
 done <<< "$MENU"
 [ -n "$ONLY" ] && exit $BAD
@@ -56,6 +57,9 @@ for quiet in true false; do
   elif [ $quiet = true ] && [ $shown = no ] && grep -q '^windows:' "$H/out"; then echo "waits for a click: a page that comes by itself"
   elif [ $quiet = false ] && [ $shown = yes ]; then echo "leaves the keyboard alone: a page that comes by itself"
   else echo "NO: a page that comes by itself, quiet $quiet, shown $shown"; tail -4 "$H/out"; BAD=1; fi
+  # What shows by itself is counted, and what waits is not (src/spoke_first.rs).
+  n=$(cat "$H"/.openrappter/record/*.jsonl 2>/dev/null | grep -c '"kind":"unasked"'); [ $shown = yes ] && want=1 || want=0
+  [ "$n" = "$want" ] || { echo "MISCOUNTED: $n written down as shown by itself, $want seen"; BAD=1; }
   rm -rf "$H"
 done
 exit $BAD

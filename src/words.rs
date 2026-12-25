@@ -2,12 +2,13 @@
 //! The states keep one set of words (so both builds pass the same tests); a face passes each line through here.
 
 /// Whole lines that need different words on Windows, most specific first.
-const WINDOWS: [(&str, &str); 12] = [
-    ("Hold Option and Space and talk to me.", "Click my icon by the clock when you need me."),
-    ("Ready. Hold Option and Space again to talk.", "Ready. Click my icon by the clock when you need me."),
-    ("Hold Option and Space to talk. Add Control to type for you, or Shift to ask about your screen.", "Click my icon by the clock when you need me."),
-    (" Hold Option and Space to try again, or choose Type to me.", " Choose Type to me."),
-    ("Hold Option and Space and try again.", "Choose Type to me."),
+const WINDOWS: [(&str, &str); 13] = [
+    ("Hold Option and Space and talk to me.", "Hold Ctrl, Alt and Space and talk to me."),
+    ("Ready. Hold Option and Space again to talk.", "Ready. Hold Ctrl, Alt and Space again to talk."),
+    ("Hold Option and Space to talk. Add Control to type for you, or Shift to ask about your screen.", "Hold Ctrl, Alt and Space to talk, or click my icon by the clock and type."),
+    ("Speech recognition isn't available right now. Hold Option and Space to try again, or choose Type to me.", "Windows has no speech recognition here that I can use, so type to me."),
+    (" Hold Option and Space to try again, or choose Type to me.", " Hold Ctrl, Alt and Space to try again, or type to me."),
+    ("Hold Option and Space and try again.", "Hold Ctrl, Alt and Space and try again."),
     ("Move OpenRappter to your Applications folder, then open it there so I can return when you sign in.", "Keep OpenRappter where you installed it so I can return when you sign in."),
     ("Open Applications", "OK"),
     ("I need Apple's tools to get ready. Choose Install, finish Apple's steps, then choose Find my mind.", "I need a few tools to get ready. Choose Install, finish the steps, then choose Find my mind."),

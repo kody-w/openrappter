@@ -13,27 +13,28 @@ Everyday people, not technical ones, including people with learning differences.
 OpenRappter is a companion that lives on each computer (Mac, Windows, later Linux). You call it, it answers in place, and it asks your permission before acting. Success: the time from "I want to ask" to seeing the answer is one key or click and under two seconds, and it interrupts unasked as rarely as possible.
 
 ## Positioning
-Your AI is files you own on your own computer (a Brainstem home), not an account on someone's service. Many AIs sleep at zero cost and wake only when spoken to (Synapse, a private part, not in this repo).
+Your AI is files you own on your own computer (a Brainstem home), not an account on someone's service. Many AIs sleep at zero cost and wake only when spoken to (Synapse, docs/synapse.md).
 
 ## Operating Context
-- Three hold-keys on every desktop (from the open-source OpenRappter): ⌥ Space listen and answer, ⌃⌥ Space type for you, ⇧⌥ Space read my screen. Clicking it = ⌥ Space with a line to type in.
+- On a Mac the app is one window with one chat (on Windows a small box so far), and everything goes through `/chat` (Kody, 2026-12-23: "the desktop app IS the app", "EVERYTHING goes through chat just like the grail brainstem"). It opens from the dino at the top of the screen.
+- Three hold-keys on a Mac (from the open-source OpenRappter): ⌥ Space listen and answer, ⌃⌥ Space type for you, ⇧⌥ Space read my screen. Clicking the dino opens the window, to type or talk. On Windows one types so far.
 - Three moves: call it; it needs you (one card, one plain sentence, a button per choice, never takes the keyboard, "Later" means quiet); glance at it (the icon's look is the state: asleep, thinking, has something).
-- Mac: menu-bar icon with a drop-down box (the Swift build uses the notch). Windows: icon by the clock with the same box and card.
+- Mac: a dino in the menu bar; the window drops from it, and a card shows under it. Windows: icon by the clock with the same box and card.
 - Talks are saved as files under ~/.openrappter/chats; cards come from ~/.openrappter/needs.
 
 ## Capabilities and Constraints
-- Rust, one codebase; native per OS (AppKit on Mac, Win32 on Windows). One web view only: the tray's page (TRAY.md).
+- Rust, one codebase, with Swift for the ears, the keys and Apple's model; the Brainstem stays Python and is never edited. Native per OS around it (AppKit on Mac, Win32 on Windows). The window, the opening, and the page in a card are web pages that come with the app and reach nothing outside (TRAY.md).
 - Never print a promise the app cannot keep (for example a key that is not built).
-- Never pop a window during tests or unasked.
+- Never pop a window during tests or unasked; the opening on a new computer is the only one that comes by itself, once.
 - Machinery (Brainstems, Synapse, controllers, logs, settings) stays behind "More".
-- Hold-keys: built in the Swift Mac app; not yet in Rust.
+- Hold-keys: built on the Mac. Not on Windows yet.
 
 ## Brand Commitments
-- The tray is OpenRappter's only screen; its look, rules, doors and record are fixed in TRAY.md.
-- Name: OpenRappter; a creature, not a robot. Plain words on every screen; no "AI" and no jargon on screen; one primary button per card.
+- Two places to look, the window and the tray under the dino; the look, rules, doors and record of the tray are fixed in TRAY.md.
+- Name: OpenRappter; a creature, not a robot. Plain words on every screen; no jargon on screen ("AI" only where the person chooses who thinks for it); one primary button per card.
 
 ## Evidence on Hand
-Windows screenshots in docs/ (first-card-on-windows.png, typed-answer-on-windows.png). No user testimonials or metrics exist; do not invent any.
+Windows screenshots in docs/ (first-card-on-windows.png, typed-answer-on-windows.png). Measured numbers stand in docs/claims.md, each with how it was measured. No testimonials exist; do not invent any.
 
 ## Product Principles
 0. A virtual living computer: "imagine a tomagochi that did your work so you didnt have to use technilogy ever again" (Kody, 2026-12-05). A Brainstem is an AI computer (Kody, 2026-12-05: "It's not running a computer it is a computer and everything that comes with it without us having to use the computer"). Agent files are its programs, its memory is its storage, Synapse lets many of them share one machine. OpenRappter is the creature that lives on that computer for you: you never operate the computer; you ask the creature, and the computer does the work.
@@ -50,6 +51,7 @@ Windows screenshots in docs/ (first-card-on-windows.png, typed-answer-on-windows
 Plain language for non-technical people and people with learning differences; full keyboard use; respects reduced motion and system appearance.
 
 ## Open home, with the keeper inside
-- **OpenRappter is open (MIT).** Everything one person needs on one computer: the creature, cards, doors, errands, night shift, skills.
+- **OpenRappter is open (Apache 2.0; versions up to 3.4.0 also MIT).** Everything one person needs on one computer: the creature, cards, doors, errands, night shift, skills.
 - **The keeper is part of OpenRappter (Kody, 2026-12-11: "it should just become a part of openrappter and not a separate repo").** It keeps your chats as files you own (`--keep-chats`, `~/.openrappter/chats/kept`), and its layers make your AIs better on your own work with Undo: privacy veil, your life is the test, carry a good change, shadow twin, better overnight, split and merge, rewind. Code in `keeper/`, one page per layer in `docs/keeper/`.
-- **Private, not in this repo:** Synapse (many Brainstems sharing one computer), the AI Raptr phone app, and night school (learning new skills from what you ask).
+- **In this repo too:** Synapse (many Brainstems sharing one computer, docs/synapse.md) and learning a new ability from what you ask ("Learn to ...").
+- **Not in this repo:** the AI Raptr phone app.

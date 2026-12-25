@@ -12,7 +12,8 @@ No. It also answers with Claude Code when you are signed in to it, and on a new 
 runs on the Mac itself. Any other AI you use can take waiting jobs: `openrappter --next-job`, then `openrappter --job-answer <id> -`.
 
 **Is it better than a single coding agent?**
-We have not published a same-task comparison yet, so we don't claim that. What we can say: in our test, the pack
+Sometimes quicker, not more right. On one data task the Data Pack was about 4.9 times as fast as the same model alone, and both
+were right every time; on one coding task it was a tie ([claims](claims.md), 3 runs each, a small sample). In another test, the pack
 caught every false status report we planted — 3 of 3 — and accepted none (a small sample). In a 300-task
 simulation — not real users — a pack working in parallel finished tasks in about a quarter of the time of a single
 simulated worker.

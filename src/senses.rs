@@ -108,7 +108,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{alike, days, escape, form, hold_keys, look, mail, mark, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, press, small, voice_for, words_in, MacSenses, Recording};
+pub use mac::{alike, days, remind, unremind, escape, form, hold_keys, look, mail, mark, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, press, small, voice_for, words_in, MacSenses, Recording};
 #[cfg(target_os = "macos")]
 pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
@@ -146,6 +146,10 @@ pub fn pdf_unseen(_: &std::path::Path, _: Option<&std::path::Path>, _: Option<&s
 #[cfg(not(target_os = "macos"))]
 pub fn days(_: &str, _: &str, _: bool) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
+pub fn remind(_: &str, _: bool) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn unremind(_: &str) -> bool { false }
+#[cfg(not(target_os = "macos"))]
 pub fn form(_: &std::path::Path, _: Option<(String, &std::path::Path)>) -> Option<String> { None }
 #[cfg(target_os = "macos")]
 mod mac {
@@ -182,6 +186,8 @@ mod mac {
         fn rappter_press(pid: i32, window: i32, name: *const c_char, title: *const c_char, x: f64, y: f64, w: f64, h: f64) -> i32;
         fn rappter_escape() -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
+        fn rappter_remind(said: *const c_char, ask: i32) -> *mut c_char;
+        fn rappter_unremind(id: *const c_char) -> i32;
         fn rappter_pdf_unseen(path: *const c_char, to: *const c_char, black: *const c_char) -> *mut c_char;
         fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
     }
@@ -259,6 +265,10 @@ mod mac {
         let (from, to) = (CString::new(from).ok()?, CString::new(to).ok()?);
         Some(unsafe { owned(rappter_days(from.as_ptr(), to.as_ptr(), ask as i32)) })
     }
+
+    /// Into the Mac's own Reminders (native/Reminders.swift): what became of it, as JSON.
+    pub fn remind(said: &str, ask: bool) -> Option<String> { let said = CString::new(said).ok()?; Some(unsafe { owned(rappter_remind(said.as_ptr(), ask as i32)) }) }
+    pub fn unremind(id: &str) -> bool { CString::new(id).is_ok_and(|id| unsafe { rappter_unremind(id.as_ptr()) } == 0) }
 
     /// The language of a text, and the voice of this Mac that reads it: nothing when it is the one the Mac speaks with, `?` when there is none.
     pub fn voice_for(words: &str) -> Option<(String, String)> {

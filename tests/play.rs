@@ -281,8 +281,9 @@ fn one_raptr_asks_another_and_it_stays_with_that_one() {
         let o = c.wait_with_output().unwrap();
         (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    assert_eq!(ask("rex", "hello"), (0, "you said hello".into()));
-    assert_eq!(openrappter::herd::open(&r.home, &rex)["turns"].as_array().unwrap().len(), 2, "it stands in Rex's own talk");
+    assert_eq!(ask("rex", "hello"), (0, "you said (Rappter asks this for the person:) hello".into()));
+    let v = openrappter::herd::open(&r.home, &rex);
+    assert_eq!((v["turns"].as_array().unwrap().len(), &v["turns"][0]["by"], &v["turns"][0]["content"]), (2, &json!("Rappter"), &json!("hello")), "it stands in Rex's own talk, and says who asked");
     let (code, said) = ask("Nobody", "hello");
     assert!(code == 1 && said.contains("no dino called Nobody") && said.contains("The others are Rex."), "{said}");
     // The ability knows who is there by itself, each time it is loaded.

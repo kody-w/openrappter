@@ -190,6 +190,22 @@ def test_a_red_night_is_asked_again_without_waiting_for_the_next(monkeypatch, sh
     assert asked == ([f"repos/o/r/actions/{expected}"] if expected else [])
 
 
+@pytest.mark.parametrize("tests, install, expected", [
+    ("success", "cancelled", "jobs/95/rerun"),
+    ("cancelled", "cancelled", "jobs/93/rerun"),  # The tests first; the next pass sees to the other.
+    ("success", "failure", None),  # It had its turn.
+])
+def test_every_job_of_the_night_gets_a_machine(monkeypatch, tests, install, expected):
+    calls = []
+    night = {"night": turn(id=8, status="completed", run_attempt=1, head_sha="tip"), "annotations": GAVE_UP,
+             "jobs": "\n".join(json.dumps({"id": id, "name": name, "conclusion": said, "runner": "" if said == "cancelled" else "a"}) for id, name, said in [
+                 (95, "Install on a fresh Mac", install), (93, ci_tidy.ON_A_MAC, tests)])}
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended=night))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
+    ci_tidy.main()
+    assert [args[2] for args in calls if args[2].endswith("/rerun")] == ([f"repos/o/r/actions/{expected}"] if expected else [])
+
+
 @pytest.mark.parametrize("mac, trouble, flags, expected", [
     (25, 25, [], []),  # GitHub is only late.
     (27, 1, [], ["mac-proof.yml"]),

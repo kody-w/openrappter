@@ -10,7 +10,8 @@ GitHub gives up on a job when no machine takes it within a quarter of an hour, a
 newest commit of an open pull request, or of main, such a job is asked for again, a few times at most.
 
 The TypeScript tests on a Mac run once a night on main, and nothing but a mend goes in after a red one. So that nobody has to wait a
-day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now.
+day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now. Any job
+of that night that got no machine is asked for again too.
 
 GitHub may leave out a run that is due at a set time. What runs on main every night is started when its last turn is more than a day ago.
 """
@@ -89,19 +90,20 @@ def after_the_night(base, tip, dry):
     if not runs or runs[0]["status"] != "completed":
         return 0
     run = runs[0]
-    job = next((job for job in jobs_of(base, run["id"]) if job["name"] == ON_A_MAC), None)
+    jobs = sorted(jobs_of(base, run["id"]), key=lambda job: job["name"] != ON_A_MAC)  # The tests first: main waits for them.
+    job = next((job for job in jobs if job["name"] == ON_A_MAC), None)
     if not job:
         return 0
-    failed = job["conclusion"] in ("failure", "timed_out")
+    failed, what = job["conclusion"] in ("failure", "timed_out"), "the tests on a Mac"
     if failed and run["head_sha"] != tip:
         why, ask = "main has moved on since they failed", (f"{base}/actions/workflows/{NIGHT}/dispatches", "-f", "ref=main")
     elif failed and run["run_attempt"] == 1:
         why, ask = "they failed once", (f"{base}/actions/jobs/{job['id']}/rerun",)
-    elif run["run_attempt"] < ATTEMPTS and unserved([job], lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
-        why, ask = "no machine took them", (f"{base}/actions/jobs/{job['id']}/rerun",)
+    elif run["run_attempt"] < ATTEMPTS and (left := unserved(jobs, lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message"))):
+        what, why, ask = left[0]["name"], "no machine took it", (f"{base}/actions/jobs/{left[0]['id']}/rerun",)  # The next pass sees to any other.
     else:
         return 0
-    print(f"{'would ask' if dry else 'ask'} again for the tests on a Mac: {why}")
+    print(f"{'would ask' if dry else 'ask'} again for {what}: {why}")
     if dry:
         return 0
     try:

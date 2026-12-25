@@ -11,10 +11,13 @@ Download the latest release from the [releases page](https://github.com/kody-w/o
 
 ## 2. Sign in
 
-Click the creature and choose **Sign me in**. A GitHub page opens with a code on your clipboard; paste it there. You
-need a GitHub account with access to GitHub Copilot; your password never passes through OpenRappter.
+On a new Mac, [the opening](opening.md) walks you through this and the rest. By hand:
 
-No Copilot? Another AI you already use can take waiting jobs instead (see the [FAQ](faq.md)).
+Click the creature and press **Sign in**. A GitHub page opens with a code on your clipboard; paste it there. This needs a
+GitHub account with access to GitHub Copilot; your password never passes through OpenRappter.
+
+No Copilot? If you are signed in to Claude Code, it answers with that, and on a new enough Mac Apple's own model answers by
+itself (see the [FAQ](faq.md)).
 
 ## 3. Ask something
 

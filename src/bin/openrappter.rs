@@ -72,12 +72,12 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
         let mnt = dir.join("mnt");
         if !run(Command::new("hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mnt).arg(dir.join(&dmg))) { return Err("couldn't open the download".into()); }
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         let copied = run(Command::new("ditto").arg(mnt.join("OpenRappter.app")).arg(&staged));
         let _ = run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt));
-        if !copied { let _ = std::fs::remove_dir_all(&staged); return Err("couldn't copy the new app".into()); }
+        if !copied { openrappter::swap::clear(&staged); return Err("couldn't copy the new app".into()); }
         let done = openrappter::swap::try_new(&openrappter::record::default_home(), &staged, app, tag);
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         done
     })();
     let _ = std::fs::remove_dir_all(&dir);
@@ -162,7 +162,14 @@ fn this_app() -> Option<std::path::PathBuf> {
     std::env::var("OPENRAPPTER_UPDATE_APP").ok().map(std::path::PathBuf::from).or_else(|| openrappter::swap::app_of(&std::env::current_exe().ok()?))
 }
 #[cfg(target_os = "macos")]
-fn open_app(app: &std::path::Path) { if openrappter::no_ui::allowed() { let _ = std::process::Command::new("/usr/bin/open").arg(app).status(); } }
+fn open_app(app: &std::path::Path) {
+    if !openrappter::no_ui::allowed() { return; }
+    // Right after the old one ended macOS can still refuse to start it (error -600): tried again, or a good update would be taken back.
+    for _ in 0..8 {
+        if std::process::Command::new("/usr/bin/open").arg(app).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) { return; }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
 /// End the app that is open from this very folder (its face, not the program doing the update).
 #[cfg(target_os = "macos")]
 fn quit_app(app: &std::path::Path) {
@@ -208,11 +215,12 @@ fn update() -> bool {
     if let Some(from) = args.iter().position(|a| a == "--from").and_then(|i| args.get(i + 1)) {
         let Some(app) = this_app() else { eprintln!("This is not running from an app, so there is nothing to replace."); std::process::exit(1) };
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
+        if !std::path::Path::new(from).join("Contents/MacOS").is_dir() { eprintln!("Nothing was changed: hand me the whole app, a folder that ends in .app."); std::process::exit(1); }
         let copied = std::process::Command::new("/usr/bin/ditto").arg(from).arg(&staged).status().is_ok_and(|s| s.success())
             && std::process::Command::new("/usr/bin/codesign").args("--verify --deep --strict".split(' ')).arg(&staged).status().is_ok_and(|s| s.success());
         let done = if copied { openrappter::swap::try_new(&openrappter::record::default_home(), &staged, &app, "The app you gave me") } else { Err("that is not a whole app".into()) };
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         if let Err(e) = done { eprintln!("Nothing was changed: {e}."); std::process::exit(1); }
         if !try_it(&app, "The app you gave me") { std::process::exit(1); }
         return true;
@@ -390,7 +398,7 @@ fn say() -> bool {
             Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() })
         }
         // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
-        // miss names the first step a new person takes: Sign me in.
+        // miss names the first step a new person takes: Sign in.
         // Plain work, "what's ready for me?" and "approve it" need no mind: the front desk does them here.
         openrappter::companion::Turn::Mind(m) => match openrappter::front_desk::say(words) {
             Some(text) => { tool = true; Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() }) }
@@ -428,11 +436,18 @@ fn main() {
     quiet_when_cut_short();
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    // Asked by a copy that runs already (mac_opening.rs): macOS tells a program about the screen only when it starts.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--may-see") { println!("{}", if mac::opening::may_see() { "yes" } else { "no" }); return; }
     if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if let Some(code) = openrappter::page_in::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::show_where::command(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::press::command(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::dates::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::paper_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::forms::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
@@ -535,10 +550,14 @@ fn main() {
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if let Some(code) = openrappter::page_in::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::show_where::command(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::press::command(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::dates::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::paper_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::forms::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
@@ -615,6 +634,7 @@ mod win {
         fn PostQuitMessage(c: i32);
         fn DestroyWindow(h: H) -> i32;
         fn ShowWindow(h: H, c: i32) -> i32;
+        fn IsWindowVisible(h: H) -> i32;
         fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, hgt: i32, f: u32) -> i32;
         fn SetTimer(h: H, id: usize, ms: u32, f: *const u8) -> usize;
         fn SendMessageW(h: H, m: u32, w: usize, l: isize) -> isize;
@@ -729,6 +749,8 @@ mod win {
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let mut area = RECT::default(); SystemParametersInfoW(0x30, 0, &mut area, 0);
             SetWindowPos(a.hwnd, HWND_TOPMOST, area.right - w - px(16), area.bottom - h - px(16), w, h, SWP_NOACTIVATE);
+            // It comes by itself: counted, on this computer only (spoke_first.rs).
+            if let (Some(n), false, false, 0) = (&v.need, focus, a.open, IsWindowVisible(a.hwnd)) { openrappter::spoke_first::note(&openrappter::record::default_home(), &n.title, n.reminds()); }
             if focus { ShowWindow(a.hwnd, SW_SHOW); SetForegroundWindow(a.hwnd); } else { ShowWindow(a.hwnd, SW_SHOWNOACTIVATE); }
             if a.edit != 0 && (focus || !keep.is_empty()) { SetFocus(a.edit); }
         }
@@ -784,6 +806,7 @@ mod win {
         server.set_approve(move |c, door| ask.ask(c, door));
         openrappter::device::install(&server);
         let _line = DoorLine::start(server, &root.join("doors.sock"));
+        openrappter::spoke_first::begin(&openrappter::record::default_home());
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
         let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
         minds.start = Some(Box::new(start_mind));

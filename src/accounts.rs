@@ -66,7 +66,7 @@ pub fn parse_limits(text: &str, now: f64) -> Option<Limits> {
 }
 
 /// Days since 1970 for a calendar date (Howard Hinnant's civil-days rule).
-fn days(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -508,6 +508,10 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     println!("{}", summary(&all).unwrap_or_else(|| "Claude Code: 1 account".into()));
     for a in &all { println!("  {}", line(a, now)); }
     if all.len() > 1 { match choose(&all, &[], None, now) { Ok(p) => println!("A job sent now goes to: {}", p.name), Err(e) => println!("{e}") } }
+    if let Some(w) = crate::minds::week(&root, &crate::nightly::local_now().0) {
+        println!("In the last 7 days, for OpenRappter's own chats and jobs:");
+        for l in w.lines() { println!("  {l}"); }
+    }
     crate::record::log(crate::record::Event::new("openrappter", "accounts", &record_words(&all, now)));
     Some(0)
 }

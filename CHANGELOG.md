@@ -1,9 +1,312 @@
 # Changelog
 
+## 4.59.0
+
+- "How often did you interrupt me this week?" is answered from a count, without an AI: each card, page or window that came by itself is one line in the Record, on this computer only. A reminder you asked for is told apart. Until it has counted for a week it says since when (card "How Often Does It Speak First?").
+- `python3 scripts/interview.py <program>` asks a fresh copy the Brainstem's own first questions and says what passed. Another dino is told something first, and this one must not know it. With `--without-memory` it has to fail (card "The Interview, in One Command").
+- `python3 scripts/how-quick.py <program>` times 20 short questions, and one after a rest. The numbers of each version stand in [docs/claims.md](docs/claims.md) (card "Under Two Seconds").
+- For trials: `tests/ui/real_window.py` puts the real window page in front of the real app without a screen, so that a check can type, drop a file and press what stands there (card "Would They Keep It?").
+
+## 4.58.0
+
+- Apple's own model on the Mac answers again when there is much to read. macOS 27 says "too long" in other words than macOS 26, so OpenRappter no longer noticed, and a question like "write two sentences about the sea" ended in an error of the program. It now asks again with less, in the end without its abilities (card "The AI You Already Have").
+- A sign-in that GitHub no longer accepts is said, once, with one button: "GitHub no longer accepts my sign-in, so I need you to sign in again." Before, the small AI answered and nobody was told. A bad line or a full account is not taken for that. A new sign-in ends it (card "One Sign-In Is Enough").
+- A card that does something ("Give your skills to the other AIs?", "Try again") waits for a press. Before, it went away after ten minutes and was written down as pressed, though nothing had been done (card "The Card That Asks").
+- The button is called "Sign in" everywhere; some places said "Sign me in".
+- The pages tell one story: what the app is, which keys exist on which computer, what goes out, what shows by itself, the licence. Fifteen places disagreed (card "The Same Story Everywhere").
+- `scripts/docs_check.py` reads the newest version here, and fails when it names no card of [docs/cards.md](docs/cards.md) or nothing to try (card "Which Card Is It For?"). A release for the Mac now waits until `scripts/try-menu.sh` has tried every line of the menu (card "Every Button Does It").
+
+## 4.57.0
+
+- "Open the letter from yesterday", "open the last PDF", "open the invoice I downloaded on Monday", "open Lease.pdf": answered at the door with no AI, by the day, the kind, the name or the newest, in Downloads, Desktop and Documents only (card "Some Things Need No AI"). Several: it asks which. No time to see all files: it doesn't guess. Programs and scripts are never opened this way. A tenth of a second over 30,000 files.
+
+## 4.56.0
+
+- "Query the Record" did nothing one could see on a Mac without a certain program for databases. It is "Record as a table" now, and opens the table in the person's own spreadsheet program.
+- `scripts/try-menu.sh` asks the menu for its lines and chooses each one with real keys; a line without a rule fails. It runs on GitHub's Mac at every push (card "Every Button Does It").
+- One place in the code takes the keyboard, and only for something the person asked for; held by a test. A page that comes by itself waits for a click, or, when pop-ups are on, shows without taking the keyboard: tried with the real app (card "It Keeps Its Hands Off").
+- A question about a press that nobody answered is deleted after ten minutes.
+
+## 4.55.0
+
+- It presses one button by its name in the window in front, without the mouse and without bringing that window forward (card "The First Press"). A short list of harmless ones (Next page, Show more, Play and their like) goes at once, up to 20 times; every other one waits for a yes on a card that names the program, the window and what is picked in it.
+- A yes holds for one press of what was on the card: another title, another row picked, another button in that place, a second one of that name or something on top, and nothing is pressed. It asks once more, then stops. Escape ends a row of presses, and it says how far it came. When nothing seems to happen, it does not press again.
+- Only for the person who asks at this computer: not for a planned job, a long job, another program or another computer. Never in System Settings or a password program, and never with the screen locked.
+- With the screen locked, "where is ...?" says so.
+
+## 4.54.0
+
+- "Open my downloads", "open the Trip folder", "open Word": answered at the door of `/chat` before any AI is asked, so it works with none signed in and without internet. Only a whole sentence that means one thing, and only for the person in the window; two of one name: it asks which (card "Some Things Need No AI").
+
+## 4.53.0
+
+- The question about the window in front (Option, Shift and Space) takes the picture of that window along, not only its words: a chart, a photo or a red light can be asked about. It goes by the rule for a photo somebody hands over, only to its own mind, only with this question, and is written down nowhere, held by tests (card "It Looks, Not Only Reads").
+- Asked in the chat, it knows these keys and says that it doesn't see the screen from there.
+- "Where is ...?" in a program that hides its window: it says that it can't see into it, not that the button isn't there (card "Show Me Where").
+
+## 4.52.0
+
+- "Where do I turn on subtitles?": a green mark on the button in the window in front, found by its name. It never presses, takes no keyboard, lets clicks through, and goes when the window moves, scrolls or changes. Two of one name: it asks which. The AI gets names of buttons and menus only, never what stands in the window (card "The One Line"; rival card "Show Me Where").
+- It no longer says that it can click: it types for you, held by a test (card "No Promise It Can't Keep"; rival card "It Says Click, and Can't").
+
+## 4.51.0
+
+- A new dino gets a shape nobody here has: stegosaurus, pteranodon and ankylosaurus came along (card "The Fourth Dino").
+- "Dino" everywhere a person or the AI reads it, held by a test (card "Dinos of Every Kind").
+- When an account sends back nothing for many pictures, they go again as the newest two, then one; if none gets through, it says that instead of "I can only read words" (card "It Can See, and Says It Can't").
+
+## 4.50.0
+
+- "My mail says it is too big": a film is made small enough (under 17 MB), weighed, and pressed again until it is.
+- Subtitles: the words under a film while they are said, as they were heard, put right, or in another language.
+- A part of one film is cut out in its own shape: what was held upright stays upright.
+
+## 4.49.0
+
+- A part of a film can be cut out, alone or among photos ("from 0:12 to 0:20", "only where Ben tries it").
+- Listening tells what else is to be heard (music, laughter, a dog), when a file is silent, and in films also where a sentence ends.
+- Cards and tickets: a line to write on reaches the edge of its card, and no longer makes the letters small.
+
+## 4.48.0
+
+- A clip handed over is looked at as well as listened to: 4 to 12 pictures out of it, with their times. It says that it has not seen what happens between them.
+- Clips stand on the overview of a folder, among the photos.
+
+## 4.47.0
+
+- A film can hold short clips of the person's own among the photos: with their sound, upright ones whole over a soft copy, two minutes of each at most.
+- The music of a film goes down only while somebody speaks, and comes up again after.
+
+## 4.46.0
+
+- Several small tables on one page (a price list, a phone list by letters) stand in two columns under one title when that makes the letters bigger.
+- A table whose first row already holds a price has no heading: in PDF, Word and slides.
+
+## 4.45.0
+
+- A film can be told in the person's own voice: it listens to their recordings, puts each with the photo it belongs to, and their music plays softly under it.
+- It is told how the photos lie in a film (whole, over a soft copy), so it no longer guesses that they are cut.
+
+## 4.44.0
+
+- Handed many photos, it is told which are blurred and which look alike, measured on this Mac on every one of them.
+- More than 36 photos are looked at in parts of 36, no longer one by one.
+- After many steps it still knows the last ones, so it can say what it put into a film.
+
+## 4.43.0
+
+- After it looked at more than twelve photos, the next question showed it only the first twelve again, and it took back what it had rightly said of the others. Now it sees all of them again.
+
+## 4.42.0
+
+- A long, narrow table on one page is laid in parts beside each other, with letters up to twice as big, and the answer says how it is laid out.
+
+## 4.41.0
+
+- Films: a voice of the Mac tells them, with the music softly under it, and each slide stays until all is said. Upright films for a phone or a story.
+- Real chance: who gives whom a present (with those who shall not meet), teams, an order, a winner, dice, a coin, numbers. The computer draws; the AI does not pick.
+
+## 4.40.0
+
+- A film (MP4) from photos and a few words: the photos move slowly, one melts into the next, and music of yours plays under it and goes out softly at the end. On a Mac.
+- Slides as a PDF, in the look of the PowerPoint file. On a Mac.
+- A photo that stands is shown whole on a slide, over a soft copy of itself, instead of cut.
+- Reading a PowerPoint file tells which photo stands on which slide.
+- A form to fill in is found by its name with another apostrophe or umlaut.
+
+## 4.39.0
+
+- PowerPoint files take your photos, cut around the faces, and a color. The first slide and a closing one stand in full color.
+
+## 4.38.0
+
+- An invitation, a greeting or a notice with your photo, upright for a chat or wide for a mail. The photo can be made paler, lighter or turned at the same time.
+- Words on a photo can be small or large.
+
+## 4.37.0
+
+- Calendars to print: a sheet for each month, or up to twelve months on one. The program counts the days itself; birthdays come every year, a vacation is shaded across its days, in your language. With photos you hand over it is a photo calendar.
+- Word files for the kitchen wall in color. Their font and size now also show in the previews of a Mac.
+- A file is found by its name when the apostrophe or an umlaut is written another way. When a file had to be made twice, only the good one stands under the answer.
+
+## 4.36.0
+
+- Sheets for the fridge have color and a friendlier letter: plans, recipes, lists, chore charts. A chart fills its sheet, with boxes big enough to tick. Letters and bills stay black on white.
+
+## 4.35.0
+
+- Excel files with `IF`, `ROUND`, `PMT`, `SUMIF` and other functions: such formulas stood there as plain words in a new file, and a loan table showed `=PMT(...)` where the payment belongs. Now they count, a phone's preview shows what comes out, and it tells you the values that stand in the file.
+- A rate or an amount you may want to change stands once, in a cell of its own. Days counted on (`=A2+7`) show as days.
+- A line added to a cash book: the total row shows what is left after the new line, no longer after the old one.
+
+## 4.34.0
+
+- "Make an invitation I can put in our chat group": a picture of words in color, with a large emoji, upright or square, in seven moods.
+- The answers to a test stand on a page of their own, in PDF and Word (`[new page]`). It knows what is on which page before it tells you.
+- A reminder for a whole day comes at nine in the morning, no longer at midnight, and the answer says when.
+- Name cards: every name on one line. On one page with two columns, a list begins the second one and is not torn in two.
+
+## 4.33.0
+
+- **"In ten minutes tell me to take the bread out."** It counts the minutes itself, to the second, and says it on a card and aloud, once. The card stays until you have seen it, and has a button for ten minutes more. "Every weekday at 7:40 remind me to feed the cat" works the same way. No AI is needed when the time comes. Before, "in two minutes" could go off at once.
+- **"Read this to me, I want to hear it in the car."** A text, a Word file or pages of a PDF become a sound file, read by your Mac's voice, slower or faster as you like, and by a voice of its own language when it is in another. The words stay on your computer. (On a Mac.)
+- **Photos put right.** "Make a collage of the nice ones for grandma", "crop this to a square for my profile", "take the background away", "a little lighter", "black and white", "write Happy birthday Ben on it": new pictures, yours stay as they are, all of it done on your Mac. It looks at what came out before it says that it is good. (On a Mac.)
+- **Your logo on an invoice or a letter** stands small at the top left, in a PDF and in a Word file. A photo can stand over the words of a Word file too.
+
+## 4.32.0
+
+- **"So many of these photos look the same. Keep the best of each."** Five shots of one scene, a small copy, a blurred one: they stand side by side, the best is marked, and a tap changes which stay. 300 photos in ten seconds, compared on your Mac; no AI account gets them for that. Two bills that look the same are left alone. The others go into the folder Alike, nothing is deleted, and one press puts them back. (On a Mac.)
+- What it does better since you had to ask twice, it says once, in half a sentence, and not again.
+- After an update the new app is started again when macOS refuses the first time. Before, a good update could be taken back for that.
+
+## 4.31.0
+
+- **A real opening.** On a new Mac, OpenRappter sets itself up with you, one thing at a time, while the night over its volcano turns to day. Say "Wake up" and it wakes.
+- **Drag it into the list.** For clicking, typing and seeing your screen, System Settings opens with a small tile in front. Drag the tile into the list. It notices by itself and goes on.
+- **"Not now" is an answer.** Whatever you put off stays off, and it never nags. The menu has "Turn on access" or "Finish setting up" when you want it.
+- **It goes on where you were.** Close it, or let the Mac restart it, and it opens at the same step.
+- **Try it before you need it.** Ask something, let it read a window, let it type for you, each with its own keys.
+- If you have used OpenRappter before, you will not see it.
+- **A card to fold.** "A birthday card for grandma Rose, she turns 80", "one for my brother with this photo of his cat": front, inside and back on one sheet, printed on one side and folded twice. It says how to fold it. (On a Mac.)
+- **"Give every photo in this folder a name that says what is on it"**, for hundreds at once: 240 in half a minute, one list to say yes to. The same for papers ("by who sent it, what it is and its date"), scans and photographed ones too: 120 in half a minute. What it could not make out is named to you, not passed over.
+- **A doctor's letter stays on your computer** also when it says "your" blood test and not "my". Among many papers only that one stays, and it says so; ask about it by its name, and the AI on your computer answers.
+- A Word file is on the paper of your country: A4 in Europe, Letter in the US.
+
+## 4.30.0
+
+- **A whole trip, sorted.** "Sort our photos into folders by day": also 300 of them, in seconds, by the day the camera wrote into each. By month, year or kind of file too ("sort my Downloads by kind"). The list shows one line for each folder; nothing moves before your yes, and one press puts all of it back.
+- "What is on the photos of the first day?" works in a folder of any size. (Looking at photos: on a Mac.)
+- **"Is anything in this folder twice?"** Compared byte for byte: one of each stays, the others go into a folder called Doubles after your yes. Nothing is ever deleted.
+- An ability that is only an empty shell (a name, a promise and no working part) is no longer offered to the AI, so it can't say that such a one did something.
+
+## 4.29.0
+
+- **Lists to tick off, and charts for the fridge.** Real boxes in place of dots; a long packing list gets two columns before its letters get small; a chart takes the whole width, with room to write in. (PDF on a Mac; the boxes in Word files everywhere.)
+- **A whole folder of photos at once.** "Which one is the restaurant bill?", "sort them into folders by day", "give them names that say what is on them": it sees all of them on an overview, up to 36, and asks before anything moves. Before, it looked at three and left out the rest without a word. (On a Mac.)
+- A file made of something private keeps its name to itself: the AI accounts outside see "[FILE_1].docx", you see the real name. And asked "what did you make today?", it can tell you now.
+- A code to scan tells what it says after it was read again, so a wrong password on a sign is noticed.
+
+## 4.28.0
+
+- **"Labels for my jam jars, six of each."** Several on one sheet, to cut out along fine lines: labels, place cards, name cards, small flyers with a photo. All in letters of one size, as big as every one of them holds. (On a Mac.)
+- **A code to scan.** "A sign for our tables that people scan to see the menu." "A sign for the guest room with our Wi-Fi." It reads the code again on the finished sheet before it says that it works. The Wi-Fi sign is made without any AI account: name and password stay on your computer. (On a Mac.)
+- **"Where does this code lead?"** Hand it a photo of a code before you scan it: it tells you the address, and what to look out for. (On a Mac.)
+- What is private can become a file now, too: a letter to your doctor is written by the AI on your Mac, as a Word file or a PDF. Before, it could only say the words.
+
+## 4.27.0
+
+- **"What's the weather tomorrow?"** It knows now, for any town, by the hour for today and tomorrow and up to 16 days on. No account and no key; only the name of the town goes out. (From Open-Meteo.)
+- **"Make a poster for our lost cat, with this photo."** Signs and posters fill the sheet and can be read from the street, with a photo or without. (On a Mac.)
+- **"Bigger letters, my mother's eyes are bad."** A PDF or a Word file in letters as big as you want, or all of it on one page, as big as the page holds. It says how many pages it takes.
+- A photo you showed it stays before its eyes for your next questions. Before, it could take back what it had rightly seen in it ("I made that up, sorry").
+- Reading "all my files" means yours, not the letters and calendar files it made for you itself.
+
+## 4.26.0
+
+- **While you were away.** Open the window after some hours, and one quiet line says what happened: which jobs are done, what it mended, what needs a word from you. Nothing happened, nothing is said. It never pings, and it is gone once you talk. Ask about it ("what was wrong with it?") and it knows what it told you.
+
+## 4.25.0
+
+- **"What do they say in this?"** Hand it a voice memo, a recorded talk or a video: it listens on your Mac, nothing is sent away as sound, and it knows the words with their minutes. A talk of an hour and a half takes about a minute. Ask for the points, for one place, or for a Word file of it. It says what may be misheard, and that it does not know who is speaking. (Needs macOS 26.)
+- "In which memo did I talk about the roof?" A search in a folder listens to the recordings in it too, after the papers and the pictures, and names the file and the minute. What it listened to once it finds at once.
+- Pressing the name of a recording under an answer plays it.
+- Now and then an answer said only "I'll remember that your name is Sam", and what was asked stayed open. Such an answer goes back to the AI once, and the person gets the whole one.
+
+## 4.24.0
+
+- **What you have to ask twice makes it better.** When you ask the same again in other words, or say "no, I meant", it looks at both later, when it is quiet. If one of its learned abilities fell short, it mends that ability the careful way: in a copy, tried out, read by a second AI, with a way back. Until now it only mended what broke. What is private is not looked at.
+- "Send me page 2 as a photo": a page of a PDF as a JPG, for places that take no PDF. (On a Mac.)
+- **"I checked again" means that it did.** When it says that it looked, saved or sent something and nothing of the kind ran, the answer goes back to it once: do it now, or do not say so.
+
+## 4.23.0
+
+- **"It is too big to mail."** It makes a PDF of scans smaller, often to a sixth, still sharp to read; it says from what size to what size, and when it can't, why. (On a Mac.)
+- **"They can't open my iPhone photos."** It makes JPGs of them, in their own size or small enough to mail, several at once; more than eight come as one zip. The place and the time are not in the copies. (On a Mac.)
+- It tells a scan from a PDF with real words now. Before, it could name a letter it had read wrong itself as a spelling mistake in the paper.
+- In a very long scan it says which pages it did not read.
+
+## 4.22.0
+
+- **"Make one PDF of these photos."** Each photo of a sheet is cut out, turned upright and set straight, the shadow goes, the paper is white, and one can search the PDF and mark words in it. It puts the pages of a letter in the right order by reading them. Pages of other PDFs go in too: join them, take some out, put them in another order. The files themselves stay as they were. (On a Mac.)
+
+## 4.21.0
+
+- **"They sent me the contract again. What did they change?"** It lays the two versions side by side, sentence by sentence, in Word, Excel, PDF and text, also over dozens of pages: what changed, what is gone, what is new, what only moved or got another number. Until now it compared by eye, and in a long one it could miss something.
+- On Windows every question counted as private and got no account's answer: the privacy check had grown too long for a Windows command line. It goes in another way now. (Only in 4.20.0, which was never handed out.)
+- An update that broke off could leave a file behind that stopped every later one. It is cleared away now.
+
+## 4.20.0
+
+- **"Can I send this?"** It tells what goes along with a file though nobody sees it: comments, struck-out prices, hidden words, sheets and slides, speaker notes, who wrote it, and in a photo the exact place it was taken. One yes, and a clean copy stands under the answer. Also for the HEIC photos of a phone, on a Mac.
+- **A black bar in a PDF often hides nothing**: the words under it can be copied out. It says so, and makes a copy in which they are really gone, together with notes, packed-in files, who wrote it, and the place in photos. It doesn't read what lies under a bar either, so no AI gets it. On a Mac.
+- **"Black out who I am, and the money."** In a PDF, a scan, a photo of a page, a Word file, slides or a text, as a copy: the bar stands there, and the words under it are really gone. It says what it left, and what it did not find.
+- What a PDF holds in white on white is marked as something nobody sees, and not taken for what the page says.
+- **Slides.** "Make me a few slides for our club evening, with what I should say": a PowerPoint file in a calm look. Drop one on it: "the party is on May 10 now, take out the slide about the money." Your own file stays as it is, and nothing of a slide that was taken out stays in the copy.
+- **Rows can be sorted**, whole and with their sums. Where rows count with each other, like a running balance, it says so and leaves them.
+- **With no AI account it is of real use.** A letter dropped on it is read and answered, a Word file or a table is made with the right total, "every Friday at 4" is the afternoon, a sum is counted and not guessed, and "my name is Ada" is kept. Before, a dropped file got "Here is the plan for today".
+- The window says truly who answers when nobody is signed in, and "Sign in" is there when it says to press it.
+- Amounts in a table stand at the right, so they can be read down.
+- It stays sure of what it saw in a picture. A question later it used to say that it had made it up.
+- A letter's page heads, feet and footnotes are read too, and slides are counted in the order they are shown.
+
+## 4.19.0
+
+- **It changes your files, as a copy.** Drop an Excel table on it: "add October, rent 1450, power 120.50." The new row stands before the total, the sums take it in, charts and colours go along. "Fix the spelling in this letter": only the wrong letters change, bold stays bold. Your own file is never written to.
+- It says which totals are new, and which cells only Excel can count.
+- In an Excel table a day is read as a day. It used to see a number like 46296. Sheets have their right names, and formulas are seen as formulas.
+
+## 4.18.0
+
+- **It writes your mails.** Drop a mail on it: "answer that Friday is fine." The finished mail stands under the answer; pressed, it opens in your own mail program, filled in, with the letter it made attached. You look at it and send it. It cannot send anything itself.
+- **As a PDF, too.** A letter or a table to hand on that looks the same everywhere, also over many pages. On a Mac.
+- What it makes for you (a letter, a table) now has its button under the answer. In 4.17.0 the file was made, but nothing showed to open it.
+
+## 4.17.0
+
+- **With no AI account signed in it still finds pages.** The small AI on the Mac looks on the web and you get the pages, with their own words. It used to make a version or an opening time out of them.
+- A private question that asks for the web says so at once: it was not looked up, and why. The small AI can no longer answer as if it had looked.
+- **See what it knows about you.** Press its name, then "What I know about you": every line stands there. Press one to change it or to have it forgotten. Each raptr has its own.
+- **It finds what you two said before.** "Which roofer did I pick?", "what did we talk about on Tuesday?": it looks through the older talks and says the day. What was private, and what you asked it to forget, is not brought back.
+- **It makes files.** "Write my landlord a letter, as a Word file", "my monthly costs as an Excel table": the file stands under the answer and opens with one press. Sums go on counting.
+- **"Forget that I drink tea"** works for everyone, not only where a Brainstem brought an ability for it. Forgotten means gone.
+- "What is new this week?" after a private question is a question of its own.
+
+## 4.16.0
+
+- **Reads a very long page further** when you need the rest, for up to 40 seconds, and has the page ready for ten minutes, so its next part comes at once.
+- A page that still says "Loading" when it stops is told as unfinished, never as the whole.
+- **It mends abilities that hide their own mistakes.** Until now only an ability that crashed was noticed. One that caught its own mistake and only answered "error" was taken for well.
+- **It knows what it did.** What each ability was asked, in which order, and what it has mended since is part of the talk. So it no longer says that it never used an ability, or that a mended one is still broken. This also holds for other programs that send a kept transcript to `/chat`.
+- **You tell it only once.** What you mention in passing and what will still hold in a month (where you live, that you have no scale, how you like your eggs) is kept, and it says so in a few words. Not kept: what holds only today, passwords and numbers, health and money unless you ask, and anything that only a page, a file or a mail says.
+- **What changed takes the old one's place.** After "we moved to Boston" the memory about Denver is put aside (`replaced.json` beside the memory), not kept next to the new one. A line you wrote yourself stays.
+- After a private question, a file you hand over is looked at by itself. Until now "what is in this newsletter?" counted as going on from the private one, and the small AI on the Mac could not open it. What was private still goes nowhere.
+- **Ask which of your AI accounts answered how often** in the last 7 days, and which was used up. Only numbers are kept, 62 days, on your computer.
+- A mail dragged straight out of Mail onto the window is read as a mail, also when its subject is long.
+- When the door to its mind is slow, it writes down where the time went.
+
+## 4.15.0
+
+- **Long pages, further down.** On a page drawn by a program it goes to the end, presses "Show more" or "Load more", and turns a list over with "Next", for up to ten seconds. It presses nothing else: nothing in a form, nothing that sends, no link.
+- **A reminder for your phone:** "on Monday at 9, on my phone" makes a calendar entry with an alarm. Your phone shows it when it shares that calendar.
+- On a very busy computer, a start no longer takes a running Brainstem for a stopped one and clears away what it uses.
+- When a page has still more, it says so instead of calling half a page the whole.
+
+## 4.14.0
+
+- **"What is on my week?"** The Mac app can look into your calendar. macOS asks you the first time; it only reads, and leaves out notes and guests. "Am I free Tuesday morning?" It names what clashes, and when you put in a new date it says what already stands there at that hour. A job that runs while you are away never makes macOS ask.
+- **Hand it a mail.** Save one from your mail program (.eml) and drop it on the window: it reads who sent it, what it says and what hangs on it, PDFs, photos and other mails too. "Is this mail real?" It sees where a link really leads, which house the sender's address belongs to, and what the page hides.
+- Lists hang on their dots, *leaning* words lean, and a file it made for you is a button to press.
+- The empty line you type in says now and then what you could ask: "Is this mail real?", "Fill in this form".
+- It reads old Word files (.doc), RTF and OpenDocument texts on a Mac.
+
 ## 4.13.0
 
 - **It fills in forms that are only paper.** A page to print, a scan, or a photo you took of it on the table: it sets the photo straight, finds the lines, the boxes to tick and the cells of a table, and writes in the right places on a copy. A long answer runs on over its lines. Look at the copy before you use it. As before, it never signs for you, and leaves the numbers of cards, accounts and identity to you.
+- **Dates go into your calendar.** Drop the school's flyer or a letter and say "put all of this in my calendar". A calendar file stands under the answer: press it, and your own calendar asks before it takes the dates in. "The zoo trip moved to the 21st" changes the same date instead of adding a second one. If the weekday on the paper does not fit the day, it asks. It does not look into your calendar.
+- **It compares by itself.** When a bill or an insurance letter comes again into a folder it watches, it looks for the one before and tells you what is different: what costs more, what is no longer covered, how to cancel.
+- With Claude Code as your account it looks at pictures now too, not only with GitHub Copilot. An AI that only gets the words of a picture says that it could not look, and does not guess.
 - **It reads a scan only once.** The words of the PDFs and pictures it read in a folder are kept on your Mac, in a place only you can read, and go when the file goes. When a search runs out of time it reads on quietly, so ask again a few minutes later and it finds more.
+- **It knows what day it is.** "Monday at 10", "is this bill overdue?": every AI it asks is now told the day and the hour on your computer. Before, it had to guess or ask you.
 - What was filled into a form can be read again: "what did I write in that application?"
 
 ## 4.12.0

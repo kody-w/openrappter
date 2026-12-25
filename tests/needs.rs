@@ -64,6 +64,20 @@ fn idle_cards_take_their_default() {
 
 // The Mac app's QuietNeedsTests, carried over. (Here a card with one plain button is a note, so the cards below
 // carry a real choice.)
+/// "Give your skills to the other AIs?" left alone for hours is not a yes: it waits, and nothing is written down as pressed.
+#[test]
+fn what_does_something_waits_for_a_press() {
+    let d = temp_dir("press");
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    let old = now_s() - 7200.0;
+    q.add(&Need::new("shelf-kept", "3 skills kept. Give them to your helpers?", vec![NeedOption::new("Give").rec().action("shelf:give:all"), NeedOption::new("Not now").action("shelf:no:")]).source("openrappter-accounts").created(old));
+    q.add(&Need::new("theirs", "Tabs or spaces?", vec![NeedOption::new("Spaces").rec(), NeedOption::new("Tabs")]).source("claude-code").created(old));
+    q.reload();
+    assert_eq!(q.top().map(|n| n.id.as_str()), Some("shelf-kept"));
+    assert!(!d.join("shelf-kept.answer.json").exists(), "nobody pressed it");
+    assert!(d.join("theirs.answer.json").exists(), "another AI's question goes on with what it recommended");
+}
+
 fn choice() -> Vec<NeedOption> { vec![NeedOption::new("A").action("a"), NeedOption::new("B").action("b")] }
 fn now_s() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() }
 

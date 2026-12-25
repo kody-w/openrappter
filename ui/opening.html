@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="color-scheme" content="dark">
+<title>OpenRappter</title>
+<!-- The opening (docs/opening.md, src/opening.rs). The order, the permission step, the climb and the rules for words are
+     taken from Opensky 0.9.12's setup: MIT License, Copyright (c) 2026 Saad Kamal and Opensky contributors (NOTICE).
+     One number, the height, decides the scene: at 0 it is night in the valley, at 1 it is daylight above the clouds. -->
+<style>
+:root {
+  --text: #fff; --text-2: #e3e9ecdd; --on-light: #10291f; --on-light-2: #33524a;
+  --solid: #16232c; --deep: #0a121b; --line: #ffffff24; --fill: #ffffff1f; --fill-2: #ffffff36;
+  --accent: #0062cc; --moss: #59d3b6; --warn: #ffc861; --ember: #ff8a66; --off: #59646c; --shadow: #02060ab0;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; background: #0e1726; }
+body { color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; cursor: default; user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
+button:focus-visible { outline: 3px solid #ffffffb0; outline-offset: 3px; }
+h1:focus { outline: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#win { position: relative; width: 720px; height: 596px; overflow: hidden; }
+#world { position: absolute; inset: 0; width: 100%; height: 100%; }
+#shade { position: absolute; inset: 0; background: linear-gradient(78deg, #0a121b80, transparent 62%), linear-gradient(transparent 46%, #0a121ba0 88%); transition: opacity .7s; }
+.top #shade { background: linear-gradient(#0a121bb0, #0a121b66 45%, #0a121bb0); }
+.day #shade { opacity: 0; }
+#move { position: absolute; inset: 0 0 auto; height: 48px; }
+
+/* How far up: the dino climbs the ticks. */
+#rail { position: absolute; left: 20px; top: 112px; width: 20px; height: 368px; pointer-events: none; }
+#rail i { position: absolute; left: 0; width: 7px; height: 1.5px; background: #fff; opacity: .3; }
+#rail .tall { width: 13px; opacity: .6; } #rail .done { opacity: 1; }
+#rail b { position: absolute; left: 13px; margin-top: -15px; font-size: 21px; font-weight: 400; line-height: 1; transition: top 1.4s var(--ease); }
+.day #rail i { background: var(--on-light); } .day #rail b { display: none; }
+
+@keyframes arrive { from { opacity: 0; transform: translateY(16px); } }
+.in { animation: arrive .7s var(--ease) both; } .d1 { animation-delay: .07s; } .d2 { animation-delay: .14s; } .d3 { animation-delay: .21s; }
+.copy { position: absolute; left: 72px; right: 40px; bottom: 92px; }
+.top .copy { bottom: auto; top: 56px; }
+h1 { font-size: 36px; font-weight: 640; letter-spacing: -.026em; line-height: 1.08; text-wrap: balance; }
+.sub { font-size: 16px; color: var(--text-2); margin-top: 10px; max-width: 30em; text-wrap: pretty; }
+.day h1 { color: var(--on-light); } .day .sub { color: var(--on-light-2); }
+.foot { position: absolute; left: 20px; right: 28px; bottom: 24px; display: flex; align-items: center; gap: 22px; }
+.gap { flex: 1; }
+.btn { background: var(--accent); color: #fff; font-weight: 600; border-radius: 999px; min-height: 42px; padding: 8px 22px; box-shadow: 0 10px 26px -10px #3d9bffa0; transition: filter .2s, transform .2s var(--ease); }
+.btn:hover { filter: brightness(1.12); } .btn:active { transform: scale(.98); }
+.btn:disabled { background: var(--fill); color: var(--text-2); box-shadow: none; cursor: default; filter: none; }
+.btn.second { background: var(--fill-2); box-shadow: none; }
+.link { color: var(--text-2); text-decoration: underline; text-decoration-color: #ffffff60; text-underline-offset: 4px; padding: 8px 2px; }
+.link:hover { color: #fff; }
+.back { width: 38px; height: 38px; border-radius: 50%; background: var(--fill); display: grid; place-items: center; }
+.back:hover { background: var(--fill-2); }
+.day .back { background: #10291f1f; color: var(--on-light); }
+svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.back svg { width: 18px; }
+.stage { position: absolute; left: 72px; right: 40px; top: 50px; height: 332px; display: grid; place-items: center; }
+
+/* The first screen: three things, asked and done. */
+.sample { width: 408px; height: 50px; border-radius: 25px; padding: 0 16px 0 10px; display: flex; align-items: center; gap: 10px; background: linear-gradient(#24343ff2, #111c25fa); box-shadow: inset 0 0 0 1px var(--line), 0 24px 50px -16px var(--shadow); }
+.sample .who { font-size: 25px; line-height: 1; } .sample .says { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bars { display: flex; align-items: center; gap: 3px; height: 26px; } .bars i { width: 3px; height: 5px; border-radius: 2px; background: var(--moss); transition: height .14s; }
+
+/* One mark for a state: nothing yet, working, on, off. */
+.st { flex: none; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px #ffffff55; display: grid; place-items: center; }
+.st.go { box-shadow: none; border: 2.5px solid #ffffff38; border-top-color: #fff; animation: turn .9s linear infinite; }
+.st.ok { background: var(--moss); box-shadow: none; } .st.no { background: var(--warn); box-shadow: none; }
+.st.ok::after { content: ""; width: 10px; height: 5px; border: solid #07251d; border-width: 0 0 2.4px 2.4px; transform: translateY(-1.5px) rotate(-45deg); }
+.st.no::after { content: "!"; color: #3b2600; font: 700 14px/1 system-ui; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+.mic { position: relative; width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(160deg, #7fe3c9, #2f9c86 52%, #14596a); animation: call 2.2s ease-out infinite; transition: transform .2s var(--ease); }
+.mic:hover { transform: scale(1.05); } .mic svg { width: 46px; height: 46px; }
+@keyframes call { from { box-shadow: 0 0 0 0 #59d3b680; } 70%, to { box-shadow: 0 0 0 46px transparent; } }
+.mic.no { animation: none; background: var(--off); box-shadow: 0 0 0 12px var(--fill); }
+.mic.no::after { content: ""; position: absolute; width: 62px; height: 5px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 4px var(--off); transform: rotate(45deg); }
+
+/* It sleeps until it is called. */
+.den { position: relative; width: 340px; height: 260px; }
+.den .rex { position: absolute; left: 95px; bottom: 36px; font-size: 150px; line-height: 1; transform-origin: 50% 78%; transform: rotate(-46deg) translate(-14px, 20px); filter: brightness(.72) saturate(.85); animation: breathe 3.4s ease-in-out infinite; }
+@keyframes breathe { 50% { scale: 1.035 1; } }
+.den .z { position: absolute; left: 78px; top: 96px; font: 700 26px/1 system-ui; color: #cfe6ef; opacity: 0; animation: zed 3.4s ease-in infinite; }
+.den .z + .z { animation-delay: 1.1s; } .den .z + .z + .z { animation-delay: 2.2s; }
+@keyframes zed { 12% { opacity: .9; } 70%, to { opacity: 0; transform: translate(-34px, -64px) scale(1.5); } }
+.den .ground { position: absolute; left: 30px; right: 30px; bottom: 22px; height: 26px; border-radius: 50%; background: #02060a90; filter: blur(7px); }
+.den .ring { position: absolute; left: 50%; top: 52%; width: 380px; height: 380px; margin: -190px; border-radius: 50%; border: 5px solid var(--moss); opacity: 0; }
+.den.up .z { display: none; }
+.den.up .rex { transform: none; filter: none; animation: jump .95s cubic-bezier(.3, 1.6, .5, 1); transition: transform .5s cubic-bezier(.3, 1.6, .5, 1), filter .3s; }
+@keyframes jump { 38% { translate: 0 -46px; scale: .96 1.08; } 72% { translate: 0 0; scale: 1.08 .92; } }
+.den.up .ring { animation: roar 1.1s .22s ease-out 2; }
+@keyframes roar { from { opacity: .9; transform: scale(.25); } to { opacity: 0; transform: scale(1); } }
+.den .rex.poke { animation: stir .5s; } @keyframes stir { 50% { rotate: 7deg; } }
+
+/* Who thinks. */
+.ways { position: absolute; left: 72px; right: 40px; top: 172px; height: 322px; display: grid; gap: 12px; grid-template-columns: 1.12fr 1fr; grid-auto-rows: 1fr; }
+.way { position: relative; display: flex; align-items: center; gap: 16px; text-align: left; padding: 14px 18px; border-radius: 20px; background: #16232ccc; box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow .2s, transform .2s var(--ease); }
+.way:hover { box-shadow: inset 0 0 0 1.5px var(--moss), 0 26px 44px -18px var(--shadow); transform: translateY(-3px); }
+.way svg { flex: none; color: var(--moss); width: 26px; height: 26px; }
+.way strong { display: block; font-size: 17px; font-weight: 630; letter-spacing: -.015em; line-height: 1.25; }
+.way small, .ln small { display: block; font-size: 13px; line-height: 1.4; color: var(--text-2); margin-top: 2px; font-weight: 400; }
+.way.big { grid-row: 1 / span 2; flex-direction: column; align-items: flex-start; padding: 26px; background: linear-gradient(165deg, #2f9c86, #1b6d77 52%, #173f63); }
+.way.big > svg, .way.big > .who { color: #fff; width: auto; height: 38px; margin-bottom: auto; font-size: 38px; line-height: 1; }
+.way.big strong { font-size: 26px; letter-spacing: -.022em; line-height: 1.15; } .way.big small { font-size: 15px; color: #fff; margin-top: 6px; }
+.way em { position: absolute; right: 20px; top: 24px; font: 620 13px/1 system-ui; background: var(--fill-2); border-radius: 20px; padding: 8px 12px; }
+.way.still { cursor: default; opacity: .72; } .way.still:hover { transform: none; box-shadow: inset 0 0 0 1px var(--line); }
+
+.card { position: absolute; left: 72px; right: 40px; top: 176px; padding: 10px 24px; border-radius: 22px; background: #16232cd6; box-shadow: inset 0 0 0 1px var(--line); }
+.ln { display: flex; align-items: center; gap: 15px; width: 100%; padding: 15px 0; text-align: left; }
+.ln + .ln { border-top: 1px solid var(--line); }
+.ln > div { flex: 1; min-width: 0; } .ln .r { flex: none; color: var(--text-2); }
+.card.large .ln { font-size: 17px; font-weight: 600; padding: 20px 0; } .card.large .st { width: 30px; height: 30px; }
+.pill { display: inline-block; background: var(--fill-2); color: #fff; border-radius: 999px; padding: 6px 15px; font-size: 14px; font-weight: 600; }
+button.ln:hover .pill { background: #ffffff52; }
+.code { font: 600 44px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; padding: 26px 0 20px; text-align: center; user-select: text; -webkit-user-select: text; }
+
+.keys { position: absolute; left: 72px; right: 40px; top: 84px; height: 200px; display: flex; align-items: center; gap: 18px; }
+.kc { flex: 1; max-width: 170px; height: 132px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; padding: 18px 20px; font-size: 17px; font-weight: 560; color: var(--on-light); border-radius: 22px; background: linear-gradient(175deg, #fff, #d9e7e2); box-shadow: 0 14px 0 #7f9f96, 0 40px 50px -8px var(--shadow); transition: box-shadow .14s, transform .14s; }
+.kc.wide { flex: 2.7; max-width: none; } .kc span { font-size: 26px; line-height: 1; min-height: 26px; }
+.down .kc { transform: translateY(11px); box-shadow: 0 3px 0 #7f9f96, 0 0 70px #59d3b6a0; }
+
+.crown { position: absolute; left: 66px; top: 66px; font-size: 104px; line-height: 1; animation: rise 1.4s var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(240px) scale(.8); } }
+.sum { position: absolute; left: 72px; right: 40px; top: 200px; display: flex; flex-wrap: wrap; gap: 10px; }
+.sum > * { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 7px 16px 7px 11px; border-radius: 20px; background: #ffffffc8; color: var(--on-light); font-size: 14px; font-weight: 570; }
+.sum button { background: #ffeac0; } .sum u { text-underline-offset: 3px; } .sum .st { width: 20px; height: 20px; }
+.tog { display: flex; align-items: center; gap: 10px; min-height: 38px; font-size: 14px; font-weight: 550; color: var(--on-light); }
+.sw { width: 38px; height: 23px; border-radius: 12px; background: #10291f45; position: relative; transition: background .2s; } .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: transform .2s var(--ease); }
+[aria-checked="true"] .sw { background: #1f8f73; } [aria-checked="true"] .sw::after { transform: translateX(15px); }
+
+/* The practice: the window has become a strip at the bottom of the person's own desktop. */
+.strip #world, .strip #rail, .strip #shade { display: none; }
+.strip, .strip body { background: linear-gradient(#22333e, #101a23); }
+.strip #win { width: 100%; height: 100%; padding: 22px 24px 18px 28px; display: flex; flex-direction: column; }
+.strip h1 { font-size: 24px; } .strip .sub { font-size: 15px; margin-top: 5px; max-width: none; } .strip #view { flex: 1; display: flex; flex-direction: column; justify-content: space-between; } .strip .copy { position: static; } .strip kbd:last-of-type { margin-right: 9px; }
+.strip .foot { position: static; gap: 14px; }
+.pips { display: flex; gap: 6px; margin-right: auto; } .pips i { width: 7px; height: 7px; border-radius: 50%; background: var(--fill-2); } .pips .now { background: #fff; }
+.strip .foot .st { width: 22px; height: 22px; }
+kbd { font: 600 .82em/1 system-ui; background: #ffffff26; box-shadow: inset 0 -2px 0 #ffffff26; border-radius: 6px; padding: 3px 7px; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; } .den .z { opacity: .8; } }
+</style>
+</head>
+<body>
+<main id="win">
+  <canvas id="world" aria-hidden="true"></canvas><div id="shade"></div><div id="rail" aria-hidden="true"></div>
+  <div id="view"></div><div id="move"></div>
+</main>
+<div id="live" class="sr" role="status"></div>
+<script>
+(function () {
+"use strict";
+var $ = function (id) { return document.getElementById(id); }, view = $("view"), root = document.documentElement;
+var still = matchMedia("(prefers-reduced-motion: reduce)");
+
+/* words */
+var W = {
+  welcome: { h: "Talk, and it gets done", s: "Say what you want, or type it. A small raptor in your menu bar takes it from there, and comes back when it is done." },
+  mic: { h: "Let me hear you", s: "Press the button, then choose Allow. Your Mac asks twice: for the microphone, and for turning speech into words. Both happen right on this Mac." },
+  micOff: { h: "I can’t hear you yet", s: "Wrong button? Easy to mend. macOS only asks once, so the switch is now in System Settings. I notice by myself when it is on." },
+  voice: { h: "Say “Wake up”", s: "Go ahead. I’m listening, even asleep." },
+  awake: { h: "You woke me up", s: "That happened on this Mac. The sound was never kept or sent." },
+  mind: { h: "Choose who thinks for me", s: "I listen, look and do. An AI does the thinking. You can change it any time." },
+  github: { h: "Connect GitHub", s: "One short code, typed once on GitHub’s own page." },
+  githubNo: { h: "GitHub isn’t connected yet", s: "Nothing has changed. Try again, or choose another way." },
+  githubYes: { h: "GitHub is connected", s: "I can think now." },
+  access: { h: "Let me help on screen", s: "macOS asks you to allow two things. Drag me into each list and you’re done." },
+  later: { h: "Some access is still off", s: "Turn it on now, or carry on and do it later from my menu." },
+  control: { h: "You’re in control", s: "I look and type only when you ask. Talk while I speak, and I stop." },
+  keys: { h: "Call me from anywhere", s: "Hold Option and Space together." },
+  there: { h: "There I am", s: "Hold them, talk, let go. That works in every app." },
+  bar: { h: "I live in your menu bar", s: "Click the 🦖 at the top of your screen and type." },
+  ready: { h: "I’m ready when you are", s: "Hold Option and Space whenever you need me. I’m also the 🦖 in your menu bar." },
+  readyType: { h: "I’m ready when you are", s: "Click the 🦖 in your menu bar whenever you need me." }
+};
+var DEMO = [["Plan my week from my to-do list", "Seven things. Three are due by Friday"], ["What does this window say?", "It’s an invoice, due 15 January"], ["Compare these two laptops while I work", "Done. The answer is waiting for you"]];
+var TASK = {
+  ask: { h: "Ask “What can you do?”", k: ["⌥ option", "space"], s: "Hold, talk, let go. I answer aloud.", done: ["That’s all it takes", "Start talking while I speak, and I stop to listen."] },
+  look: { h: "Ask “What does this say?”", k: ["⌥ option", "⇧ shift", "space"], s: "I read the window in front of you, this one time.", done: ["I can look with you", "Only when you hold those three keys."] },
+  write: { h: "Click where you write, then talk", k: ["⌃ control", "⌥ option", "space"], s: "Your words appear at the cursor.", done: ["I can type for you", "In any app, wherever the cursor is."] }
+};
+/* end of words */
+
+// ---------- small helpers ----------
+function h(name, props) {
+  var p = name.split("."), n = document.createElement(p[0] || "div"), kids = [].slice.call(arguments, 2);
+  if (p.length > 1) n.className = p.slice(1).join(" ");
+  if (p[0] === "button") n.type = "button";
+  for (var k in props || {}) { if (props[k] == null || props[k] === false) continue; if (k === "onclick") n.onclick = props[k]; else if (k === "style") n.style.cssText = props[k];   /* the app's page rules refuse the attribute */ else n.setAttribute(k, props[k] === true ? "" : props[k]); }
+  (function put(list) { list.forEach(function (c) { if (Array.isArray(c)) put(c); else if (c != null && c !== false) n.append(c); }); })(kids);
+  return n;
+}
+var ICONS = {
+  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', back: '<path d="m14.5 6-6 6 6 6"/>',
+  key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.5 11.5 8-8M16 7l3 3"/>', home: '<rect x="3" y="5" width="18" height="11" rx="2"/><path d="M1.5 19.5h21M10 10.5v-1a2 2 0 0 1 4 0v1M9.5 10.5h5v3h-5z"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  spark: '<path d="M12 3.500c.8 4.7 3 7 8 8-5 1-7.2 3.3-8 9-.8-5.7-3-8-8-9 5-1 7.2-3.3 8-8Z"/>'
+};
+function icon(name) { var s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name]; return s; }
+function send(m) { try { if (window.__TAURI_INTERNALS__) window.__TAURI_INTERNALS__.invoke("opening_request", { raw: JSON.stringify(m) }).catch(function () {}); else (window.sent = window.sent || []).push(m); } catch (e) { /* nothing to tell it to */ } }
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+// ---------- the world: one number decides everything ----------
+function hash(i) { var x = Math.sin(i * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); }
+function noise(x, seed) { var i = Math.floor(x), f = x - i, a = hash(i + seed), b = hash(i + 1 + seed); f = f * f * (3 - 2 * f); return a + (b - a) * f; }
+function mix(a, b, t) { return a.map(function (v, i) { return v + (b[i] - v) * t; }); }
+function css(c, a) { return "rgba(" + c.map(Math.round) + "," + (a == null ? 1 : a) + ")"; }
+function smooth(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+// The sky's top, middle and horizon, and the nearest leaves: night, dawn, day.
+var LIGHT = [["#060b14", "#0e1f31", "#2d6668", "#04090d"], ["#1d3153", "#8a6076", "#f6a873", "#10201f"], ["#3f97cf", "#a5d8e6", "#fff0cd", "#1d5b46"]].map(function (r) { return r.map(function (x) { return [1, 3, 5].map(function (i) { return parseInt(x.slice(i, i + 2), 16); }); }); });
+var ROWS = [[300, 74, .009, 3], [348, 80, .011, 41], [402, 74, .010, 87], [464, 60, .009, 133], [540, 52, .007, 211]].map(function (r, d) {
+  var heights = []; for (var i = 0; i <= 240; i++) heights.push(noise(i * 3 * r[2], r[3]) * .72 + noise(i * 3 * r[2] * 3.1, r[3] + 9) * .28);
+  var plants = []; if (d > 0) for (var x = 6 + hash(r[3]) * 30, n = 0; x < 720; x += (16 + hash(r[3] + n * 7) * 46) * (.7 + d * .28), n++) plants.push([x, (15 + d * 11) * (.65 + hash(r[3] + n * 3) * .75), hash(r[3] + n * 5), r[3] + n]);
+  return { y: r[0], tall: r[1], heights: heights, plants: plants };
+});
+function rowY(row, x) { return -(row.heights[Math.max(0, Math.min(240, Math.round(x / 3)))] - .42) * row.tall * 1.5; }
+// A tree fern, a monkey puzzle tree, or a low cycad: what grew where it comes from.
+function plant(c, x, y, size, kind, seed) {
+  var lean = (hash(seed + 71) - .5) * size * .22, i, a, tip = kind < .5 ? size : kind < .78 ? size * 1.25 : size * .22;
+  c.beginPath(); c.moveTo(x - size * .045, y + 6); c.quadraticCurveTo(x, y - tip * .5, x + lean - size * .02, y - tip); c.lineTo(x + lean + size * .02, y - tip); c.quadraticCurveTo(x + size * .05, y - tip * .5, x + size * .055, y + 6); c.fill();
+  x += lean; y -= tip;
+  if (kind >= .5 && kind < .78) { for (i = 0; i < 4; i++) { var w = size * (.44 - i * .05), at = y + i * size * .13 - size * .05; c.beginPath(); c.moveTo(x - w, at - size * .03); c.quadraticCurveTo(x, at + size * .14, x + w, at - size * .03); c.quadraticCurveTo(x, at - size * .13, x - w, at - size * .03); c.fill(); } return; }
+  var long = size * (kind < .5 ? .62 : .5);
+  for (i = 0; i < 9; i++) {
+    a = -Math.PI * (.02 + .96 * i / 8); var dx = Math.cos(a) * long, dy = Math.sin(a) * long * .62, drop = long * (.2 + .34 * Math.abs(Math.cos(a)));
+    c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + dx * .6, y + dy * 1.25, x + dx, y + dy + drop); c.quadraticCurveTo(x + dx * .55, y + dy * .82, x, y + size * .035); c.fill();
+  }
+}
+function puff(seed, flat) {
+  var n = document.createElement("canvas"); n.width = 420; n.height = 200; var c = n.getContext("2d");
+  [["196,170,176", 14], ["255,255,255", 0]].forEach(function (p) {
+    for (var i = 0; i < 64; i++) {
+      var u = hash(seed + i) + hash(seed + i + 99) - 1, x = 210 + u * 165, r = (16 + hash(seed + i * 3) * 36) * (1 - Math.abs(u) * .5), y = 142 - hash(seed + i * 7) * (flat ? 20 : 74) * (1 - Math.abs(u)) + p[1];
+      var g = c.createRadialGradient(x, y - r * .25, 0, x, y, r); g.addColorStop(0, "rgba(" + p[0] + ",.5)"); g.addColorStop(1, "rgba(" + p[0] + ",0)"); c.fillStyle = g; c.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+  });
+  return n;
+}
+var world = {
+  canvas: $("world"), up: 0, from: 0, to: 0, began: 0, last: 0, frame: 0, clouds: [puff(5), puff(23), puff(61), puff(90, true)], rex: "",
+  climb: function (to) { this.from = this.up; this.to = to; this.began = performance.now(); this.run(); },
+  run: function () {
+    var me = this;
+    if (me.frame || document.hidden || root.classList.contains("strip")) return;
+    me.frame = requestAnimationFrame(function step(time) {
+      me.frame = 0;
+      if (document.hidden || root.classList.contains("strip")) return;
+      if (time - me.last > 30) {   // 30 pictures a second are enough for mist and stars
+        me.last = time;
+        var t = still.matches ? 1 : Math.max(0, Math.min(1, (time - me.began) / 1400));
+        me.up = me.from + (me.to - me.from) * (1 - Math.pow(1 - t, 3));
+        me.draw(still.matches ? 52000 : time);
+        if (still.matches) return;
+      }
+      me.frame = requestAnimationFrame(step);
+    });
+  },
+  draw: function (time) {
+    var up = this.up, ratio = Math.min(2, devicePixelRatio) || 1, w = Math.round(720 * ratio), n = this.canvas, i, x, g;
+    if (n.width !== w) { n.width = w; n.height = Math.round(596 * ratio); }
+    var c = n.getContext("2d"), half = up < .5 ? 0 : 1, t = (up - half * .5) / .5, k = LIGHT[half].map(function (a, j) { return mix(a, LIGHT[half + 1][j], t); });
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g = c.createLinearGradient(0, 0, 0, 440); g.addColorStop(0, css(k[0])); g.addColorStop(.55, css(k[1])); g.addColorStop(1, css(k[2])); c.fillStyle = g; c.fillRect(0, 0, 720, 600);
+    var stars = 1 - smooth(.1, .5, up);
+    for (i = 0; stars > 0 && i < 130; i++) { var y = hash(i + 9) * 320, s = hash(i + 200) > .93 ? 1.9 : 1.05; c.fillStyle = "rgba(232,244,240," + stars * (.2 + .7 * hash(i + 50)) * (1 - y / 380) * (.75 + .25 * Math.sin(time / 900 + i)) + ")"; c.fillRect(hash(i) * 720, y + up * 90, s, s); }
+    // The moon goes down where the sun comes up.
+    if (stars > 0) { c.fillStyle = "rgba(240,246,238," + stars * .92 + ")"; c.beginPath(); c.arc(604, 92 + up * 420, 17, 0, 7); c.fill(); g = c.createRadialGradient(604, 92 + up * 420, 10, 604, 92 + up * 420, 120); g.addColorStop(0, "rgba(200,232,224," + stars * .26 + ")"); g.addColorStop(1, "rgba(200,232,224,0)"); c.fillStyle = g; c.fillRect(440, 0, 280, 420); }
+    var sun = 410 - smooth(.3, 1, up) * 285, shine = smooth(.22, .5, up);
+    g = c.createRadialGradient(520, sun, 0, 520, sun, 360); g.addColorStop(0, css(mix(k[2], [255, 255, 255], .6), .28 + .5 * shine)); g.addColorStop(1, css(k[2], 0)); c.fillStyle = g; c.fillRect(0, 0, 720, 600);
+    if (shine > 0) { c.fillStyle = "rgba(255,246,220," + shine + ")"; c.beginPath(); c.arc(520, sun, 26, 0, 7); c.fill(); }
+    var fall = smooth(.68, 1, up);
+    for (var d = 0; d < 5; d++) {
+      var row = ROWS[d], base = row.y + up * 26 * d + fall * (120 + d * 95), ink = mix(mix(k[2], k[1], .35), k[3], [.26, .46, .66, .85, .98][d]);
+      if (d === 0) {   // two old volcanoes, one of them awake
+        [[176, 150, 1], [430, 104, 0]].forEach(function (v) {
+          var vx = v[0], top = base - v[1], r = 9;
+          if (v[2]) {
+            var hot = (1 - smooth(.35, .7, up)) * (.8 + .2 * Math.sin(time / 700));
+            for (i = 0; i < 9; i++) { var a = ((time / 9000) + i / 9) % 1; c.fillStyle = css(mix(ink, [255, 190, 150], .3 + .2 * hot), .17 * (1 - a) * (1 - fall)); c.beginPath(); c.arc(vx + Math.sin(i * 2.3 + a * 3) * 9 + a * 58, top - 4 - a * 88, 7 + a * 27, 0, 7); c.fill(); }
+            g = c.createRadialGradient(vx, top, 0, vx, top, 90); g.addColorStop(0, "rgba(255,120,70," + .5 * hot + ")"); g.addColorStop(1, "rgba(255,120,70,0)"); c.fillStyle = g; c.fillRect(vx - 90, top - 90, 180, 180);
+          }
+          g = c.createLinearGradient(0, top, 0, base + 40); g.addColorStop(0, css(ink)); g.addColorStop(1, css(mix(ink, k[2], .45))); c.fillStyle = g;
+          c.beginPath(); c.moveTo(vx - v[1] * 1.45, base + 60); c.quadraticCurveTo(vx - v[1] * .38, base - v[1] * .42, vx - r, top); c.lineTo(vx + r, top + 2); c.quadraticCurveTo(vx + v[1] * .42, base - v[1] * .4, vx + v[1] * 1.6, base + 60); c.fill();
+          if (v[2]) { c.strokeStyle = "rgba(255,138,86," + .85 * hot + ")"; c.lineWidth = 1.8; c.beginPath(); c.moveTo(vx - r + 1, top); c.lineTo(vx + r - 1, top + 2); c.moveTo(vx + 1, top + 2); c.quadraticCurveTo(vx + 5, top + 22, vx - 1, top + 40); c.stroke(); }
+        });
+      }
+      g = c.createLinearGradient(0, base - 70, 0, base + 120); g.addColorStop(0, css(ink)); g.addColorStop(1, css(mix(ink, k[2], d < 4 ? .36 - d * .08 : 0))); c.fillStyle = g;
+      c.beginPath(); c.moveTo(0, 600); for (i = 0; i <= 240; i++) c.lineTo(i * 3, base + rowY(row, i * 3)); c.lineTo(720, 600); c.closePath(); c.fill();
+      c.fillStyle = css(ink);
+      if (d < 4 || up < .7) row.plants.forEach(function (p) { if (d >= 3 && p[0] > (d === 3 ? 585 : 540) && p[0] < 710) return; plant(c, p[0], base + rowY(row, p[0]), p[1], p[2], p[3]); });
+      if (d < 4 && up < .9) { var drift = (time / 1000 * (.4 + d * .35)) % 360; c.globalAlpha = .12 * (1 - fall); c.drawImage(this.clouds[3], drift - 240, base - 58, 560, 150); c.drawImage(this.clouds[3], drift + 150, base - 48, 560, 150); c.globalAlpha = 1; }
+      if (d === 3 && this.rex && fall < .1) {
+        x = 648; y = base + rowY(row, x) + 7; c.save(); c.translate(x, y); c.font = "66px system-ui, 'Apple Color Emoji'"; c.textAlign = "center"; c.textBaseline = "alphabetic";
+        if (this.rex === "sleeps") { c.filter = "brightness(.75) saturate(.85)"; c.rotate(-.8); c.scale(1, 1 + .02 * Math.sin(time / 550)); c.fillText("🦖", 6, 14); c.restore(); for (i = 0; i < 3; i++) { t = (time / 3400 + i / 3) % 1; c.fillStyle = "rgba(210,232,238," + Math.sin(t * Math.PI) * .8 + ")"; c.font = "700 " + (11 + t * 9) + "px system-ui"; c.fillText("z", x - 40 - t * 18, y - 34 - t * 44); } }
+        else { c.translate(0, -Math.abs(Math.sin(time / 420)) * 3); c.fillText("🦖", 0, -4); c.restore(); }
+      }
+    }
+    var cover = smooth(.66, .98, up);
+    if (cover <= 0) return;
+    c.globalAlpha = cover;
+    for (var r = 0; r < 5; r++) for (i = 0; i < 6; i++) { var z = (.9 + r * .32) * .8; c.drawImage(this.clouds[(i + r) % 3], ((i * 190 + r * 83 + time / 1000 * (2 + r * 2.2)) % 1140) - 330, 292 + r * 62 + (1 - cover) * 260, 420 * z, 200 * z); }
+    c.globalAlpha = 1; g = c.createLinearGradient(0, 400, 0, 560); g.addColorStop(0, "rgba(255,250,240,0)"); g.addColorStop(1, "rgba(255,250,240," + .96 * cover + ")"); c.fillStyle = g; c.fillRect(0, 400, 720, 200);
+  }
+};
+document.addEventListener("visibilitychange", function () { world.run(); });
+
+// ---------- where we are ----------
+var me = { step: "welcome", typing: false, put_off: false, perms: { mic: false, screen: false, ax: false }, found: [], here: false, keys: true, at_login: false, tasks: [], only: false };
+var step = "welcome", token = 0, trouble = "", task = 0, taskIs = "", woken = false;
+var HEIGHT = { welcome: 0, mic: .12, voice: .12, mind: .26, github: .26, access: .38, shortcut: .5, practice: .56, ready: 1 }, PART = { voice: "mic", github: "mind" };
+function path() { return ["welcome", "mic", "mind", "access", "shortcut"].concat(me.tasks.length && !me.typing ? ["practice"] : [], "ready"); }
+function at(s) { return path().indexOf(PART[s] || s); }
+function rail() {
+  var last = path().length - 1, now = Math.max(0, at(step)) / last, box = $("rail"), old = box.querySelector("b"), was = old ? old.style.top : "368px", ticks = [];
+  for (var i = 0; i <= last * 4; i++) ticks.push(h("i." + (i % 4 ? "short" : "tall") + (i / (last * 4) <= now ? ".done" : ""), { style: "top:" + (1 - i / (last * 4)) * 368 + "px" }));
+  var b = h("b", { style: "top:" + was }, "🦖"); box.replaceChildren.apply(box, ticks.concat(b)); b.getBoundingClientRect(); b.style.top = (1 - now) * 368 + "px";
+}
+function announce(w) { $("live").textContent = w; }
+function copy(w, s) {
+  s = s == null ? w.s : s;
+  announce(w.h + ". " + s + (me.only ? "" : " Step " + (at(step) + 1) + " of " + path().length + "."));
+  return h(".copy", null, h("h1.in.d1", { tabindex: "-1" }, w.h), h("p.sub.in.d2", { id: "sub" }, s));
+}
+function retitle(w, s) { view.querySelector("h1").textContent = w.h; $("sub").textContent = s == null ? w.s : s; announce(w.h + ". " + (s == null ? w.s : s)); }
+function link(words, press) { return h("button.link", { onclick: press }, words); }
+function main(words, press, props) { var b = h("button.btn", { onclick: press, id: "next" }, words); if (props && props.disabled) b.disabled = true; return b; }
+function foot() { return h(".foot.in.d3", null, !(step === "welcome" || me.only) && h("button.back", { "aria-label": "Back", title: "Back", onclick: back }, icon("back")), h("span.gap"), [].slice.call(arguments)); }
+function show() { view.replaceChildren.apply(view, [].slice.call(arguments).filter(Boolean)); }
+function line(state, title, detail, right) { return h(".ln", null, h("span.st" + (state ? "." + state : "")), h("div", null, title, detail && h("small", null, detail)), right && h("span.r", null, right)); }
+
+function go(next, why) {
+  if (step === "voice" && next !== "voice") send({ t: "quiet" });
+  token++; trouble = why || ""; step = next;
+  if (next === "practice" && !me.tasks.length) return go("ready");
+  root.classList.toggle("strip", next === "practice"); root.classList.toggle("day", next === "ready"); root.classList.toggle("top", ["mind", "github", "access"].indexOf(next) >= 0);
+  world.rex = next === "welcome" || next === "mic" ? "sleeps" : next === "shortcut" ? "stands" : "";
+  world.climb(HEIGHT[next]); rail(); send({ t: "step", step: next });
+  screens[next]();
+  var title = view.querySelector("h1"); if (title) title.focus();
+}
+function after() { if (me.only) return send({ t: "close" }); go(path()[at(step) + 1] || "ready"); }
+function back() { if (step === "practice" && task > 0) { task--; return practice(""); } if (PART[step]) return go(PART[step]); go(path()[Math.max(0, at(step) - 1)]); }
+
+var screens = {
+  welcome: function () {
+    var says = h("span.says"), bars = h("span.bars", null, [0, 1, 2, 3, 4, 5, 6].map(function () { return h("i"); })), mark = h("i.st.go", { style: "width:20px;height:20px" });
+    show(h(".stage.in", null, h(".sample", { "aria-hidden": "true" }, h("span.who", null, "🦖"), says, bars, mark)), copy(W.welcome), foot(main("Set up OpenRappter", after)));
+    demo(says, bars, mark);
+  },
+  mic: function () {
+    var off = trouble === "off", press = off ? function () { send({ t: "mic-settings" }); } : function () { me.typing = false; send({ t: "mic" }); $("sub").textContent = "Choose Allow, both times. I’ll go on by myself."; };
+    show(h(".stage.in", null, h("button.mic" + (off ? ".no" : ""), { "aria-label": off ? "Open the setting" : "Turn on the microphone", onclick: press }, icon("mic"))), copy(off ? W.micOff : W.mic),
+      foot(link(off ? "Type instead" : "Go on without voice", function () { me.typing = true; send({ t: "typing" }); go("mind"); }), main(off ? "Open the setting" : "Turn on the microphone", press)));
+  },
+  voice: function () {
+    var mine = token; woken = false;
+    show(h(".stage.in", null, h(".den", { id: "den", "aria-hidden": "true" }, h("span.z", null, "z"), h("span.z", null, "z"), h("span.z", null, "z"), h(".ground"), h(".ring"), h("span.rex", null, "🦖"))), copy(W.voice), foot(link("Skip", after)));
+    send({ t: "listen" });
+    setTimeout(function () { if (mine === token && !woken && $("sub").textContent === W.voice.s) $("sub").textContent = "Nothing yet. Check that the right microphone is picked, or skip this."; }, 8000);
+  },
+  mind: function () {
+    function way(big, pic, title, text, press, badge) { return h("button.way" + (big ? ".big" : ""), { onclick: press }, badge && h("em", null, badge), pic, h("span", null, h("strong", null, title), h("small", null, text))); }
+    var got = me.found[0], github = function () { go("github"); }, ways = [];
+    if (got) ways.push(way(true, icon("spark"), "Use " + got, "You’re signed in on this Mac already. There is nothing to set up.", after, "Ready now"));
+    if (me.found.indexOf("GitHub Copilot") < 0) ways.push(way(!got, icon("key"), got ? "Add GitHub Copilot too" : "Use GitHub Copilot", got ? "When one is used up, I go on with the other." : "Sign in with your GitHub account and one short code.", github, got ? null : "Best for most people"));
+    if (!got) ways.push(me.here ? way(false, icon("home"), "Stay on this Mac", "Private. Apple’s own AI answers. Best for short things.", after)
+      : h(".way.still", null, icon("home"), h("span", null, h("strong", null, "Stay on this Mac"), h("small", null, "Needs Apple Intelligence, which is off or not on this Mac."))));
+    ways.push(h(".way.still", null, icon("lock"), h("span", null, h("strong", null, "What is private stays here"), h("small", null, "Passwords, keys and bank numbers go to no account."))));
+    show(copy(W.mind), h(".ways.in.d2", null, ways), foot(link("Decide later", after)));
+  },
+  github: function () {
+    show(copy(W.github), h(".card.in.d2", { id: "gh" }, line("go", "Asking GitHub for a code", "This takes a moment")), foot(main("Copy it and open GitHub", null, { disabled: true })));
+    send({ t: "signin" });
+  },
+  access: function () {
+    var p = me.perms, all = p.ax && p.screen, later = trouble === "later";
+    function row(kind, title, text, off) {
+      if (p[kind]) return line("ok", title, text, "On");
+      return h("button.ln", { onclick: function () { open(kind); } }, h("span.st" + (later ? ".no" : "")), h("div", null, title, h("small", null, later ? off : text)), h("span.r", null, h("span.pill", null, "Turn on")));
+    }
+    function open(kind) { send({ t: "access", kind: kind }); }
+    var w = all ? W.control : later ? W.later : W.access;
+    show(copy(w), h(".card.large.in.d2", null, row("ax", "Type for you", "Only when you ask for something", "Off. I can answer, but not type for you."), row("screen", "See your screen", "To read the window you ask about", "Off. I can’t read what is on your screen.")),
+      all ? foot(main(me.only ? "Done" : "Continue", after)) : later ? foot(h("button.btn.second", { onclick: after }, me.only ? "Close" : "Continue for now")) : foot(link("Not now", function () { send({ t: "not-now" }); go("access", "later"); }), main("Open System Settings", function () { open(p.ax ? "screen" : "ax"); })));
+  },
+  shortcut: function () {
+    if (me.typing || !me.keys) return show(copy(W.bar, me.keys ? null : "Another app already uses my keys. Click the 🦖 at the top of your screen instead."), foot(main("Continue", after)));
+    show(h(".keys.in", { id: "keys" }, h("button.kc", { onclick: tap }, h("span", null, "⌥"), "option"), h("button.kc.wide", { onclick: tap }, h("span"), "space")), copy(W.keys), foot(link("Skip", after)));
+    function tap() { pressed(true); setTimeout(function () { pressed(false); }, 260); }
+  },
+  practice: function () { task = Math.min(task, me.tasks.length - 1); practice(""); },
+  ready: function () {
+    var p = me.perms, on = function (w) { return h("span", null, h("i.st.ok"), w); }, off = function (w, to) { return h("button", { onclick: function () { go(to); } }, h("i.st.no"), w, " ", h("u", null, "Turn on")); };
+    var tog = h("button.tog", { role: "switch", "aria-checked": String(!!me.at_login) }, h("span.sw"), "Open at login");
+    tog.onclick = function () { me.at_login = !me.at_login; tog.setAttribute("aria-checked", String(me.at_login)); send({ t: "at-login", on: me.at_login }); };
+    var voice = p.mic && !me.typing;
+    show(h("span.crown", { "aria-hidden": "true" }, "🦖"), h(".sum.in.d3", null, voice ? on("Voice, on this Mac") : off("Voice is off.", "mic"), me.found[0] ? on(me.found[0]) : me.here ? on("Apple’s AI, on this Mac") : off("No AI yet.", "mind"),
+      p.ax && p.screen ? on("Screen access") : off("Screen access is off.", "access"), voice && me.keys && on("⌥ Space")), copy(voice && me.keys ? W.ready : W.readyType), foot(tog, main("Meet your herd", function () { send({ t: "finish" }); })));
+  }
+};
+
+async function demo(says, bars, mark) {
+  var mine = token;
+  for (var i = 0; ; i++) {
+    var ask = DEMO[i % 3][0], w = ask.split(" ");
+    bars.hidden = false; mark.hidden = true;
+    for (var n = 1; n <= w.length; n++) { if (mine !== token) return; says.textContent = still.matches ? ask : w.slice(0, n).join(" "); [].forEach.call(bars.children, function (b, j) { b.style.height = 5 + 19 * Math.abs(Math.sin(n * 2.1 + j * 1.7)) + "px"; }); if (!still.matches) await wait(190); }
+    [].forEach.call(bars.children, function (b) { b.style.height = "5px"; }); await wait(400); if (mine !== token) return;
+    bars.hidden = true; mark.hidden = false; mark.className = "st go"; await wait(1400); if (mine !== token) return;
+    mark.className = "st ok"; says.textContent = DEMO[i % 3][1]; await wait(1900);
+  }
+}
+function pressed(down) {
+  if (step !== "shortcut" || !$("keys")) return;
+  $("keys").classList.toggle("down", down); clearTimeout(pressed.t);
+  if (down) pressed.t = setTimeout(function () { pressed(false); }, 2500);   // a tap keeps listening and sends no release
+  if (down || $("next")) return;
+  retitle(W.there); view.querySelector(".foot").lastChild.replaceWith(main("Continue", after));
+}
+function practice(is) {
+  taskIs = is; var id = me.tasks[task], t = TASK[id], done = is === "done", mine = ++token;
+  if (!is) send({ t: "task", task: id });
+  announce(done ? t.done.join(". ") : t.h + ". Hold " + t.k.join(", ") + ". " + t.s);
+  var next = function () { if (task + 1 < me.tasks.length) { task++; practice(""); } else { send({ t: "task", task: "" }); go("ready"); } };
+  show(h(".copy", null, h("h1", { tabindex: "-1" }, done ? t.done[0] : t.h), h("p.sub", { id: "sub" }, done ? t.done[1] : is === "trouble" ? "That one didn’t work. The card under the 🦖 says why. Try again, or skip it." : [t.k.map(function (k, i) { return [i ? " " : "", h("kbd", null, k)]; }), "  " + t.s])),
+    h(".foot", null, h("button.back", { "aria-label": "Back", title: "Back", onclick: back }, icon("back")), h("span.pips", { "aria-hidden": "true" }, me.tasks.map(function (_, i) { return h("i" + (i <= task ? ".now" : "")); })), done && h("span.st.ok"), done ? main("Continue", next) : link("Skip", next)));
+  return mine;
+}
+
+// ---------- what the app says ----------
+var hear = {
+  hello: function (ev) { take(ev); go(ev.step === "voice" ? "mic" : ev.step === "github" ? "mind" : ev.step, ev.put_off && ev.step === "access" && !ev.only ? "later" : ""); },
+  minds: function (ev) { var before = JSON.stringify([me.found, me.here]); take(ev); if (JSON.stringify([me.found, me.here]) !== before && step === "mind") go("mind"); },
+  perms: function (ev) { var before = JSON.stringify(me.perms); take(ev); if (step === "access" && JSON.stringify(me.perms) !== before) go("access", trouble); if (step === "mic" && trouble === "off" && me.perms.mic) go("voice"); if (step === "ready") go("ready"); },
+  mic: function (ev) { take(ev); if (step === "mic" || step === "voice") go(ev.on ? "voice" : "mic", ev.on ? "" : "off"); },
+  heard: function (ev) {
+    if (step !== "voice" || woken) return;
+    if (!ev.woke) { if (ev.words) { $("sub").textContent = "Heard “" + ev.words + "”. Now try “Wake up”."; var r = view.querySelector(".rex"); r.classList.remove("poke"); void r.offsetWidth; r.classList.add("poke"); } return; }
+    woken = true; $("den").classList.add("up"); retitle(W.awake); send({ t: "quiet" });
+    view.querySelector(".foot").lastChild.replaceWith(main("Continue", after)); $("next").focus();
+  },
+  deaf: function () { if (step === "voice" && !woken) $("sub").textContent = "I couldn’t start listening. Skip this for now, and try again later."; },
+  "sign-in": function (ev) {
+    if (step !== "github") return;
+    var c = ev.card || {};
+    if (c.code && !c.done) {
+      $("gh").replaceChildren(h(".code", { "aria-label": "Code " + c.code.split("").join(" ") }, c.code), line("go", "Waiting for you at GitHub", "I notice by myself when it is done"));
+      var b = main("Copy it and open GitHub", function () { send({ t: "copy", text: c.code }); send({ t: "open", url: c.url }); b.textContent = "Open GitHub again"; }); $("next").replaceWith(b);
+    } else if (!c.done && c.line && !/^Starting/.test(c.line)) { retitle(W.githubNo); $("gh").replaceChildren(line("no", "Sign in", c.line)); view.querySelector(".foot").replaceWith(foot(link("Choose another way", function () { go("mind"); }), main("Try again", function () { go("github"); }))); }
+  },
+  auth: function (ev) { if (!ev.signed_in) return; if (me.found.indexOf("GitHub Copilot") < 0) me.found.push("GitHub Copilot"); if (step !== "github") return; retitle(W.githubYes); $("gh").replaceChildren(line("ok", "Signed in", "GitHub Copilot")); $("next").replaceWith(main("Continue", after)); $("next").focus(); },
+  granted: function (ev) { take(ev); if (step !== "access") return; go("access"); if (ev.kind === "ax" && !me.perms.screen) { var mine = token; setTimeout(function () { if (mine === token) send({ t: "access", kind: "screen" }); }, 900); } },
+  later: function (ev) { take(ev); if (step === "access") go("access", "later"); },
+  pressed: function (ev) { pressed(!!ev.down); },
+  tried: function (ev) { if (step === "practice" && taskIs !== "done") practice(ev.ok ? "done" : "trouble"); }
+};
+function take(ev) { ["typing", "put_off", "perms", "found", "here", "keys", "at_login", "tasks", "only"].forEach(function (k) { if (ev[k] !== undefined) me[k] = ev[k]; }); }
+window.opening = { event: function (ev) { if (Object.prototype.hasOwnProperty.call(hear, ev.type)) hear[ev.type](ev); }, at: function () { return { step: step, title: (view.querySelector("h1") || {}).textContent, sub: ($("sub") || {}).textContent }; }, world: world };
+$("move").addEventListener("mousedown", function (e) { if (e.button === 0) send({ t: "drag" }); });
+addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing && e.target.tagName !== "BUTTON" && $("next") && !$("next").disabled) $("next").click(); if (e.key === "Escape") send({ t: "close" }); });
+world.run(); send({ t: "hello" });
+}());
+</script>
+</body>
+</html>

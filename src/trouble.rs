@@ -135,7 +135,7 @@ pub fn build(home: &Path, user_home: &Path, found: &[crate::find::Found]) -> (St
 }
 
 /// Letters that may stand in a web address as they are; everything else is written %XX.
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

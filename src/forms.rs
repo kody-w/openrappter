@@ -25,7 +25,6 @@ fn ask(form: &Path, values: Option<(&Map<String, Value>, &Path)>) -> Result<Vec<
     Ok(all)
 }
 const YES: [&str; 5] = ["yes", "true", "x", "on", "1"];
-fn bare(b: &[u8]) -> String { let s = String::from_utf8_lossy(b).into_owned(); let mut out = String::new(); let mut r = s.as_str(); while let Some(i) = r.find("stream") { out += &r[..i]; let j = r[i..].find("endstream").map_or(r.len(), |j| i + j + 9); out += "STREAM"; r = &r[j..]; } out += r; out.chars().take(12000).collect() }
 /// The boxes to set. One of several that goes on turns the others off.
 fn marks(fields: &[Value], values: &Map<String, Value>) -> Vec<crate::pdf_marks::Mark> {
     let one = |f: &Value, on: bool| { let r: Vec<f64> = f["rect"].as_array()?.iter().filter_map(Value::as_f64).collect(); Some(crate::pdf_marks::Mark { page: f["page"].as_u64()? as usize, rect: r.try_into().ok()?, on }) };
@@ -43,13 +42,12 @@ fn marks(fields: &[Value], values: &Map<String, Value>) -> Vec<crate::pdf_marks:
 fn told(mut fields: Vec<Value>) -> Vec<Value> { for f in fields.iter_mut() { if let Some(f) = f.as_object_mut() { f.remove("rect"); f.remove("group"); f.remove("paper"); } } fields }
 /// What was written on which clean form, beside a copy of one without fields.
 fn note(copy: &Path) -> PathBuf { copy.with_extension("form.json") }
-/// A copy beside no other of its name.
-fn place(home: &Path, form: &Path) -> std::io::Result<PathBuf> {
+/// A new file beside no other of its name, where everything lies that is made for the person to look at.
+pub fn place(home: &Path, stem: &str, ext: &str) -> std::io::Result<PathBuf> {
     let dir = home.join("given").join("filled");
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?; }
-    let stem = form.file_stem().unwrap_or_default().to_string_lossy().trim_end_matches(" filled").to_string();
-    Ok((1..).map(|n| dir.join(if n == 1 { format!("{stem} filled.pdf") } else { format!("{stem} filled {n}.pdf") })).find(|p| !p.exists()).expect("one is free"))
+    Ok((1..).map(|n| dir.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") })).find(|p| !p.exists()).expect("one is free"))
 }
 fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, String> {
     let form = crate::given::file(home, to, name).ok_or("That form was not handed to me. Ask the person to drop it on the window.")?;
@@ -71,7 +69,7 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
         }
     }
     if fine.is_empty() { return Err("None of these can be filled in by me. Signatures, passwords and numbers of cards, accounts and identity are the person's to write.".into()); }
-    let at = place(home, &form).map_err(|e| e.to_string())?;
+    let at = place(home, &format!("{} filled", form.file_stem().unwrap_or_default().to_string_lossy().trim_end_matches(" filled")), "pdf").map_err(|e| e.to_string())?;
     let mut all = before["values"].as_object().cloned().unwrap_or_default();
     all.extend(fine.clone());
     let from = clean.as_ref().unwrap_or(&form);
@@ -83,7 +81,6 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
     }
     let marks = marks(&fields, &fine);
     if !marks.is_empty() {
-        { let b = std::fs::read(&at).unwrap_or_default(); let d = std::env::temp_dir().join("look"); if !d.exists() { std::fs::create_dir_all(&d).unwrap(); std::fs::copy(&form, d.join("form.pdf")).unwrap(); std::fs::write(d.join("before.pdf"), &b).unwrap(); std::fs::write(d.join("set.pdf"), crate::pdf_marks::set(&b, &marks).unwrap()).unwrap(); } }
         if let Some(b) = std::fs::read(&at).ok().and_then(|b| crate::pdf_marks::set(&b, &marks)) { std::fs::write(&at, b).map_err(|e| e.to_string())?; after = ask(&at, None)?; }
     }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)); }
@@ -108,6 +105,23 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let (v, code) = match work(home, &to, args.get(i + 1).map_or("", String::as_str), &serde_json::from_str(&said).unwrap_or(Value::Null)) { Ok(v) => (v, 0), Err(e) => (json!({"error": e}), 1) };
     println!("{v}");
     Some(code)
+}
+
+/// `openrappter --paper <new.pdf>`: draw what stands on the input there (agents/make_file_agent.py). Only where such files are made.
+pub fn paper_cli(home: &Path, args: &[String]) -> Option<i32> {
+    if let Some(code) = crate::aloud::cli(home, args) { return Some(code); }
+    let photo = args.iter().position(|a| a == "--photo");   // `--photo <new.jpg>`: a photo changed, or several as one (agents/photo_agent.py)
+    let i = photo.or_else(|| args.iter().position(|a| a == "--paper"))?;
+    let mut what = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 8 << 20), &mut what);
+    let to = PathBuf::from(args.get(i + 1).map_or("", String::as_str));
+    if photo.is_some() {
+        let r = if to.extension().is_some_and(|e| e == "jpg" || e == "png" || e == "mp4") && crate::filing::made_here(home, &to) { crate::senses::photo(&what, &to) } else { None };
+        let r = r.unwrap_or_else(|| json!({"error": "I can do that only on a Mac for now."}).to_string());
+        println!("{r}");
+        return Some(i32::from(serde_json::from_str::<Value>(&r).map_or(true, |v| !v["error"].is_null())));
+    }
+    Some(i32::from(!(to.extension().is_some_and(|e| e == "pdf") && crate::filing::made_here(home, &to) && crate::senses::paper(&what, &to))))
 }
 
 #[cfg(test)]

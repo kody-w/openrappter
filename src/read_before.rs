@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Goes up when the reader (native/Read.swift) finds more than before: then everything is read anew.
-const READER: u32 = 1;
+const READER: u32 = 4;
 const LONGEST: Duration = Duration::from_secs(600);
 
 fn dir(home: &Path) -> PathBuf { home.join("given").join("words") }
@@ -24,12 +24,14 @@ pub fn kept(home: &Path, p: &Path) -> Option<Result<String, String>> {
     if of != p.to_string_lossy() || when != stamp(p)? { return None; }
     Some(if how == "read" { Ok(words.into()) } else { Err(words.into()) })
 }
-/// The words in a PDF or a picture: from before, else read now and kept.
+/// The words in a PDF, a picture or a recording: from before, else read now and kept.
 pub fn words(home: &Path, p: &Path) -> Result<String, String> {
     if let Some(w) = kept(home, p) { return w; }
     let when = stamp(p);
     let r = crate::senses::words_in(p);
-    if let Some(when) = when.filter(|w| stamp(p).as_ref() == Some(w) && !p.to_string_lossy().contains('\n')) {
+    // What this Mac can't do yet it may do after an update: that is asked again.
+    let not_yet = matches!(&r, Err(e) if e.starts_with("To listen"));
+    if let Some(when) = when.filter(|w| !not_yet && stamp(p).as_ref() == Some(w) && !p.to_string_lossy().contains('\n')) {
         let (how, words) = match &r { Ok(w) => ("read", w), Err(e) => ("not", e) };
         if words.len() < 2_000_000 { let _ = write(home, p, &format!("{}\n{when}\n{how}\n{words}", p.to_string_lossy())); }
     }

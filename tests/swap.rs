@@ -180,3 +180,13 @@ fn app_of_sees_through_the_set_aside_copy() {
     assert_eq!(swap::app_of(std::path::Path::new("/A/OpenRappter.app/Contents/MacOS/x")).unwrap(), std::path::Path::new("/A/OpenRappter.app"));
     assert!(swap::app_of(std::path::Path::new("/usr/bin/x")).is_none());
 }
+
+#[test]
+fn what_an_update_left_half_done_goes_away_whatever_it_is() {
+    let d = std::env::temp_dir().join(format!("swap-clear-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+    let staged = d.join("OpenRappter.new.app");
+    std::fs::write(&staged, "half").unwrap(); openrappter::swap::clear(&staged); assert!(!staged.exists());
+    std::fs::create_dir_all(staged.join("Contents")).unwrap(); openrappter::swap::clear(&staged); assert!(!staged.exists());
+    openrappter::swap::clear(&staged);
+    let _ = std::fs::remove_dir_all(&d);
+}

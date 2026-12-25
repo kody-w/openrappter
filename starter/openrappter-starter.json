@@ -40,7 +40,7 @@
   },
   {
    "role": "assistant",
-   "content": "I can't reach my mind at the moment, or I'm not signed in yet. Until then I answer from what I already know, like this. Choose Sign me in from my menu to let me think again.",
+   "content": "I can't reach my mind at the moment, or I'm not signed in yet. Until then I answer from what I already know, like this. Click me and press Sign in to let me think again.",
    "timestamp": "2026-12-08T00:00:00Z"
   },
   {
@@ -50,7 +50,7 @@
   },
   {
    "role": "assistant",
-   "content": "Open my menu in the menu bar and choose Sign me in. A GitHub page opens with a code already on your clipboard; paste it there, and I can think again.",
+   "content": "Click me and press Sign in. A GitHub page opens with a code already on your clipboard; paste it there, and I can think again.",
    "timestamp": "2026-12-08T00:00:00Z"
   },
   {

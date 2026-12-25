@@ -144,7 +144,7 @@ pub fn read(home: &Path, path: &Path) -> Option<Ability> {
 pub fn tool_of(a: &Ability) -> Option<String> {
     match (a.kind, &a.agent_file) {
         (Kind::Agent, _) => Some(a.name.clone()),
-        (Kind::RappSkill, Some(f)) => crate::jobs::defs_of(&[f.clone()]).first().and_then(|d| d["name"].as_str().map(String::from)),
+        (Kind::RappSkill, Some(f)) => crate::jobs::defs_of(std::slice::from_ref(f)).first().and_then(|d| d["name"].as_str().map(String::from)),
         _ => None,
     }
 }

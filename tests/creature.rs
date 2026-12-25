@@ -315,7 +315,7 @@ fn failed_sign_in_reattaches_before_retry() {
     let id = effect_id(&state.send(Ev::SignIn));
     state.send(Ev::LoginStarted(id, Err(CreatureFailure::Unavailable)));
     assert!(!state.presentation.line.contains("Is it running"));
-    assert!(state.presentation.line.contains("Choose Sign me in"));
+    assert!(state.presentation.line.contains("Press Sign in"));
     let find = effect_id(&state.send(Ev::SignIn));
     assert_eq!(state.presentation.line, "Finding my mind.");
     let login = effect_id(&state.send(Ev::Found(find, Ok(hungry()))));
@@ -481,7 +481,7 @@ fn a_sign_in_waits_at_most_ten_minutes() {
     assert!(LOGIN_LIMIT_SECONDS <= 600.0);
     state.send(Ev::Wake(W::GiveUp(id)));
     assert_ne!(need_id(&state), Some("creature:signing-in"), "the waiting card is cleared");
-    assert!(state.presentation.line.contains("Choose Sign me in"));
+    assert!(state.presentation.line.contains("Press Sign in"));
 }
 
 #[test]

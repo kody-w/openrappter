@@ -316,3 +316,17 @@ fn the_migration_gives_the_brainstem_its_hands_and_undo_takes_back_only_those() 
     assert_eq!(left, vec![std::ffi::OsString::from("other_agent.py")]);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Only a question the person asks says that they sit here. A planned job goes to the same mind, and may touch nothing on the screen.
+#[test]
+fn a_planned_job_is_not_the_person_at_the_screen() {
+    use openrappter::driver::MindLink;
+    let k = FakeKernel::new();
+    let link = openrappter::driver::Brainstems::new(vec![k.url()]);
+    let here = || k.state.last_body.lock().unwrap().get("here").cloned();
+    let _ = link.find();
+    link.chat("water the garden", None, &[]).unwrap(); assert_eq!(here(), None);
+    link.turn("press next page", None, &[]).unwrap(); assert_eq!(here(), Some(Value::Bool(true)));
+    link.chat("water the garden", None, &[]).unwrap(); assert_eq!(here(), None);
+    k.stop();
+}

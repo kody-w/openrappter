@@ -2,6 +2,19 @@
 
 Only measured numbers go here. Each claim names how it was measured; anything not measured is not claimed.
 
+## How quick it is
+
+`python3 scripts/how-quick.py <program>`: a fresh copy rests, answers one short question, then 20 more one after another, each
+in a chat of its own. Measured on an Apple M4 Max with macOS 27.3, over one person's own Copilot sign-in, answered by
+`claude-opus-5.5`. The aim (card "Under Two Seconds"): the middle one under 2 s, the first after a rest under 4 s.
+
+| Version | First after a rest | Middle of 20 | Quickest and slowest | Under 2 s |
+|---|---|---|---|---|
+| 4.59.0 (25 Dec 2026, 10 minutes of rest) | 1.2 s | 1.7 s | 0.8 s and 4.3 s | 11 of 20 |
+
+One run on one computer; another trial used the same sign-in at the time. Nearly all of it is the AI's own time, so it changes
+with the hour and the line. A question that needs an ability (a file, the web, a reminder) takes longer.
+
 ## 3.10.0 candidate
 
 Measured 2026-12-12 with the synthetic-user panel (each user is a model role-playing a person with a goal, in a

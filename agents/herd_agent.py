@@ -16,9 +16,9 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/herd_agent",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "display_name": "Herd",
-    "description": "Ask one or more raptrs of the herd on this computer, with what it knows and its own cards.",
+    "description": "Ask one or more dinos of the herd on this computer, with what it knows and its own cards.",
     "author": "OpenRappter",
     "tags": [],
     "category": "productivity",
@@ -67,10 +67,10 @@ def ask(p, name, words):
     try:
         out = subprocess.run([p, "--herd-ask", name], input=words.encode("utf-8"), capture_output=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired):
-        return {"status": "error", "raptr": name, "message": "%s did not answer." % name}
+        return {"status": "error", "dino": name, "message": "%s did not answer." % name}
     said = out.stdout.decode("utf-8", "replace").strip()
     ok = out.returncode == 0 and bool(said)
-    return {"status": "success" if ok else "error", "raptr": name, "message": (said or "%s did not answer." % name)[:20000]}
+    return {"status": "success" if ok else "error", "dino": name, "message": (said or "%s did not answer." % name)[:20000]}
 
 
 class HerdAgent(BasicAgent):
@@ -81,20 +81,20 @@ class HerdAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Ask one or several of the person's raptrs on this computer; several are asked at the same time. Each has its own memory and its own cards, and you do not know what they know. "
+                "Ask one or several of the person's dinos on this computer; several are asked at the same time. Each has its own memory and its own cards, and you do not know what they know. "
                 "The others are: " + who + ". "
                 "Use it when the person names one of them, or asks or tells you something that plainly belongs to what one or more of them are for. "
-                "For anything else answer yourself. Say in your answer which raptr each thing came from, and where two of them do not agree, say so."),
+                "For anything else answer yourself. Say in your answer which dino each thing came from, and where two of them do not agree, say so."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "asks": {"type": "array", "minItems": 1, "maxItems": MOST, "description": "One entry for each raptr to ask.", "items": {
+                    "asks": {"type": "array", "minItems": 1, "maxItems": MOST, "description": "One entry for each dino to ask.", "items": {
                         "type": "object",
                         "properties": {
-                            "raptr": {"type": "string", "description": "Its name, exactly.", **({"enum": [n for n, _ in there]} if there else {})},
+                            "dino": {"type": "string", "description": "Its name, exactly.", **({"enum": [n for n, _ in there]} if there else {})},
                             "words": {"type": "string", "description": "What to ask or tell it, whole, with every name, date and number the person gave: it does not hear this talk."},
                         },
-                        "required": ["raptr", "words"],
+                        "required": ["dino", "words"],
                     }},
                 },
                 "required": ["asks"],
@@ -110,16 +110,16 @@ class HerdAgent(BasicAgent):
             except ValueError:
                 asks = None
         if not isinstance(asks, list):
-            asks = [asks if isinstance(asks, dict) else kwargs]   # one, said plainly: raptr and words
+            asks = [asks if isinstance(asks, dict) else kwargs]   # one, said plainly: dino and words
         todo = {}
         for a in asks:
-            name, words = (str(a.get(k) or "").strip() for k in ("raptr", "words")) if isinstance(a, dict) else ("", "")
+            name, words = (str(a.get(k) or a.get(old) or "").strip() for k, old in (("dino", "raptr"), ("words", ""))) if isinstance(a, dict) else ("", "")   # talks from before 4.51 say raptr
             if not name or not words:
-                return json.dumps({"status": "error", "message": "Say which raptr, and what to ask it."})
+                return json.dumps({"status": "error", "message": "Say which dino, and what to ask it."})
             # Two questions for one raptr are one: its talk goes on one step at a time.
             todo[name] = todo[name] + "\n\n" + words if name in todo else words
         if not todo:
-            return json.dumps({"status": "error", "message": "Say which raptr, and what to ask it."})
+            return json.dumps({"status": "error", "message": "Say which dino, and what to ask it."})
         if len(todo) > MOST:
             return json.dumps({"status": "error", "message": "At most %d at once." % MOST})
         p = program()

@@ -1,6 +1,7 @@
 # OpenRappter: long-term design and roadmap
 
-Written 2026-12-08. Builds on PRODUCT.md and CREATURE.md; where they disagree, they win.
+Written 2026-12-08, and corrected on 2026-12-25 to what the app is today. Builds on PRODUCT.md and CREATURE.md; where they
+disagree, they win.
 
 ## The one idea
 
@@ -14,15 +15,15 @@ The bar for every change: **can a nontechnical person get this power with zero s
 ## The design (what never changes)
 
 1. **One Rust core, a thin native face per system.** AppKit on Mac, Win32 on Windows, later GTK or the tray on
-   Linux. No web view, no Electron, no Tauri (decided 2026-12-08: ~10 MB idle, 0.1–0.2% of a core today). Borrow
-   only what Tauri does well (bundling, signing, updating), built natively.
+   Linux. The window is a web page of the app's own, in the system's web view, held by Tauri since version 4 (before that, no web
+   view at all). No Electron. The web page reaches nothing outside the app.
 2. **No model of its own.** The mind is a slot: a signed-in Brainstem by default, or whatever AI is present.
 3. **The grail is untouched.** OpenRappter pins the kernel by SHA and adds everything in userland (agent files,
    sidecars). Never break the `agent.py` + `/chat` contract.
 4. **Three moves only.** Call it (hold a key or click), it needs you (one card, one plain sentence, a button per
    choice), glance at it (its look is the state). Quiet by default; "Later" means never.
 5. **Your stuff is yours and never at risk.** Talks, memory, name and cards are plain files on your computer.
-   Updates are all-or-nothing and undo in one step. Paid = sync between your devices, never custody.
+   Updates are all-or-nothing and undo in one step. Between your devices it only passes things on, and holds none of it.
 6. **Voice is safe.** It never talks over you, never hears itself, and never takes a spoken "yes" for anything
    that sends, spends or deletes; only the button counts.
 7. **Proven by real asks.** Every release passes the live ask suite (today 23 of 23) and a clean-machine install.

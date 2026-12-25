@@ -2,7 +2,7 @@
 //!
 //! Only these can be read (`agents/read_file_agent.py`, the ReadFile ability), and only by the raptr they were given to and
 //! the long jobs it began. The list is `<home>/mind/given.json`. What has no file of its own (a pasted picture) is kept in
-//! `<home>/given/`. PDFs and pictures are read here, on this Mac, by `openrappter --words-in <file>`.
+//! `<home>/given/`. PDFs and pictures are read here, on this Mac, by `openrappter --words-in <file>`; recordings are listened to there.
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -42,18 +42,31 @@ pub fn hand(home: &Path, to: &str, files: &[String]) -> Vec<String> {
             match in_folder(&p) {
                 Some(v) if !v.is_empty() => { names.push(format!("the folder {name} with {} file{}", v.len(), if v.len() == 1 { "" } else { "s" })); v }
                 Some(_) => { names.push(format!("the folder {name}, which is empty")); vec![] }
-                None => { names.push(format!("the folder {name}, which holds over {IN_A_FOLDER} files: too many to read, so ask for the ones that matter")); vec![] }
+                None => { names.push(format!("the folder {name}, which holds over {IN_A_FOLDER} files: too many to read one by one, so ask for the ones that matter; FileAway can still sort all of them by day, month, year or kind, and ReadFile can search it")); vec![] }
             }
         } else { continue };
         for p in some {
             // As the person knows it: without Windows' long form.
             let path = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            let private = all.iter().any(|g| g["path"] == path.as_str() && g["private"] == true);
             all.retain(|g| !(g["path"] == path.as_str() && g["to"] == to));
-            all.push(json!({"path": path, "to": to, "at": crate::jobs::now()}));
+            let mut one = json!({"path": path, "to": to, "at": crate::jobs::now()});
+            if private { one["private"] = json!(true); }
+            all.push(one);
         }
     }
     if !names.is_empty() { keep_list(home, all); }
     names
+}
+/// These were made while the talk stayed on this computer: no AI outside gets to know their names (synapse/gate.py, `made_here`).
+pub fn made_in_private(home: &Path, to: &str, names: &[String]) {
+    let at: Vec<String> = names.iter().filter(|n| Path::new(n).file_name().is_some_and(|f| f == n.as_str())).map(|n| home.join("given").join("filled").join(n).to_string_lossy().into_owned()).collect();
+    if hand(home, to, &at).is_empty() { return; }
+    let there: Vec<String> = at.iter().filter_map(|p| std::fs::canonicalize(p).ok()).map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()).collect();
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = read_list(home);
+    for g in all.iter_mut().filter(|g| there.iter().any(|p| g["path"] == p.as_str())) { g["private"] = json!(true); }
+    keep_list(home, all);
 }
 fn keep_list(home: &Path, mut all: Vec<Value>) {
     let from = all.len().saturating_sub(KEPT);
@@ -95,17 +108,31 @@ pub fn folder(home: &Path, to: &str, name: &str) -> Option<PathBuf> {
 }
 
 fn read_list(home: &Path) -> Vec<Value> { std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+/// A name as the ear hears it: small letters, one kind of apostrophe, an umlaut written one way (a Mac's disk knows two).
+pub fn plain(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        let joined = match c { '\u{308}' => Some(["aeiouy", "äëïöüÿ"]), '\u{301}' => Some(["aeiouyn", "áéíóúýń"]), '\u{300}' => Some(["aeiou", "àèìòù"]), '\u{302}' => Some(["aeiou", "âêîôû"]), '\u{303}' => Some(["ano", "ãñõ"]), '\u{327}' => Some(["c", "ç"]), '\u{30a}' => Some(["a", "å"]), _ => None };
+        match joined.and_then(|[from, to]| out.chars().last().and_then(|l| from.chars().position(|f| f == l)).and_then(|n| to.chars().nth(n))) {
+            Some(one) => { out.pop(); out.push(one); }
+            None => out.push(if matches!(c, '\u{2018}' | '\u{2019}' | '`') { '\'' } else { c }),
+        }
+    }
+    out
+}
 /// A file this raptr was given, by its name as ReadFile shows it (the second of one name is `bill.pdf (2)`) or its place.
 pub fn file(home: &Path, to: &str, said: &str) -> Option<PathBuf> {
-    let mut seen: Vec<PathBuf> = vec![];
+    let (mut seen, mut near): (Vec<PathBuf>, Option<PathBuf>) = (vec![], None);
     for g in read_list(home).iter().rev().filter(|g| g["to"] == to) {
         let Some(p) = g["path"].as_str().map(PathBuf::from).filter(|p| !seen.contains(p) && p.is_file()) else { continue };
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let n = 1 + seen.iter().filter(|q| q.file_name() == p.file_name()).count();
-        if said == p.to_string_lossy() || said == if n == 1 { name } else { format!("{name} ({n})") } { return Some(p); }
+        let name = if n == 1 { name } else { format!("{name} ({n})") };
+        if said == p.to_string_lossy() || said == name { return Some(p); }
+        if near.is_none() && plain(said) == plain(&name) { near = Some(p.clone()); }   // the same name with another apostrophe or umlaut
         seen.push(p);
     }
-    None
+    near
 }
 /// How long after the person named a folder it may be searched. One they dropped on the window may be searched any time.
 const NAMED: f64 = 15.0 * 60.0;
@@ -119,16 +146,16 @@ const READING: std::time::Duration = std::time::Duration::from_secs(12);
 struct Found { best: Vec<PathBuf>, all: usize, left: usize, on: bool }
 /// What the Mac's index holds words of.
 const KNOWS: &str = "kMDItemTextContent == \"*\"";
-/// Whether this folder may be searched: dropped on the window, or named a moment ago (by that raptr's person, or by anybody here).
+/// Whether this folder may be searched: dropped on the window, watched, or named a moment ago (by that raptr's person, or by anybody here).
 pub fn may_search(home: &Path, to: Option<&str>, at: &Path) -> bool {
     let path = at.to_string_lossy();
-    read_list(home).iter().any(|g| to.is_none_or(|t| g["to"] == t) && g["folder"] == *path && (g["whole"] == true || crate::jobs::now() - g["at"].as_f64().unwrap_or(0.0) < NAMED))
+    read_list(home).iter().any(|g| to.is_none_or(|t| g["to"] == t) && g["folder"] == *path && (g["whole"] == true || crate::jobs::now() - g["at"].as_f64().unwrap_or(0.0) < NAMED)) || crate::clock::watches(home, to, &path)
 }
-/// The PDFs and pictures in a folder that neither the index nor we know the words of.
+/// The PDFs, pictures and recordings in a folder that neither the index nor we know the words of.
 pub fn not_read(home: &Path, at: &Path) -> Vec<PathBuf> {
     let known: std::collections::BTreeSet<PathBuf> = indexed(at, KNOWS).into_iter().collect();
-    let (_, mut pdfs, pictures) = walked(at, &["\n".into()]);   // no name and no text of ours holds that, so nothing is a hit
-    pdfs.extend(pictures);
+    let (_, mut pdfs, pictures, sounds) = walked(at, &["\n".into()]);   // no name and no text of ours holds that, so nothing is a hit
+    pdfs.extend(pictures); pdfs.extend(sounds);
     pdfs.retain(|p| !known.contains(p) && crate::read_before::kept(home, p).is_none());
     pdfs
 }
@@ -137,8 +164,8 @@ fn holds(p: &Path, words: &str, few: &[String]) -> bool {
     few.iter().all(|f| w.contains(f.as_str()) || name.contains(f.as_str()))
 }
 /// Look for words in a folder, also deep inside: by the Mac's own index of what is in the files, by the names of the files and
-/// the words of plain texts. The index can be late, and knows no scans: those PDFs are read here, and the pictures too when
-/// nothing else holds the words. The best are handed to the raptr, so that it can read them.
+/// the words of plain texts. The index can be late, and knows no scans: those PDFs are read here, and the pictures and
+/// then the recordings too when nothing else holds the words. The best are handed to the raptr, so that it can read them.
 fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, String> {
     let at = folder(home, to, name).ok_or("I only search a folder the person dropped on the window or names, like \"in my Documents folder\". Ask them which one.")?;
     if !may_search(home, Some(to), &at) { return Err("The person named this folder a while ago, for something else. Ask them whether you may search it now; when they name it again, you can.".into()); }
@@ -147,17 +174,17 @@ fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, Strin
     // The words are letters and figures only, so none of them can end the question and begin another.
     let ask = few.iter().map(|w| format!("(kMDItemTextContent == \"{w}*\"cdw || kMDItemFSName == \"*{w}*\"cd)")).collect::<Vec<_>>().join(" && ");
     let mut all: Vec<PathBuf> = indexed(&at, &ask);
-    let (hits, mut pdfs, mut pictures) = walked(&at, &few);
+    let (hits, mut pdfs, mut pictures, mut sounds) = walked(&at, &few);
     all.extend(hits);
     let known: std::collections::BTreeSet<PathBuf> = indexed(&at, KNOWS).into_iter().collect();
-    for v in [&mut pdfs, &mut pictures] {
+    for v in [&mut pdfs, &mut pictures, &mut sounds] {
         // What was read before answers at once.
         v.retain(|p| !known.contains(p) && !all.contains(p) && match crate::read_before::kept(home, p) { Some(w) => { if w.is_ok_and(|w| holds(p, &w, &few)) { all.push(p.clone()); } false } None => true });
     }
     let end = std::time::Instant::now() + READING;
     let mut left = 0;
-    for v in [pdfs, pictures] {
-        if v.is_empty() || (!all.is_empty() && kind(&v[0]) == Kind::Picture) { left += v.len(); continue; }
+    for v in [pdfs, pictures, sounds] {
+        if v.is_empty() || (!all.is_empty() && kind(&v[0]) != Kind::Pdf) { left += v.len(); continue; }
         let (hits, rest) = read_through(home, v, &few, end);
         all.extend(hits); left += rest;
     }
@@ -178,12 +205,13 @@ fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, Strin
     Ok(Found { best: all, all: n, left, on })
 }
 #[derive(PartialEq)]
-enum Kind { Plain, Pdf, Picture, Other }
+enum Kind { Plain, Pdf, Picture, Sound, Other }
 fn kind(p: &Path) -> Kind {
     match p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().as_str() {
         "txt" | "md" | "csv" => Kind::Plain,
         "pdf" => Kind::Pdf,
         "png" | "jpg" | "jpeg" | "heic" | "heif" | "tif" | "tiff" => Kind::Picture,
+        "m4a" | "mp3" | "wav" | "aif" | "aiff" | "caf" | "aac" | "flac" | "opus" | "ogg" | "amr" | "mp4" | "m4v" | "mov" | "3gp" | "qta" => Kind::Sound,
         _ => Kind::Other,
     }
 }
@@ -196,7 +224,7 @@ pub fn read_through(home: &Path, mut v: Vec<PathBuf>, few: &[String], end: std::
         let (home, todo, few, tell) = (home.to_owned(), todo.clone(), few.clone(), tell.clone());
         std::thread::spawn(move || while std::time::Instant::now() < end {
             let Some(p) = todo.lock().unwrap_or_else(|e| e.into_inner()).pop() else { return };
-            let small = std::fs::metadata(&p).is_ok_and(|m| m.len() < 30 * 1024 * 1024);
+            let small = std::fs::metadata(&p).is_ok_and(|m| m.len() < if kind(&p) == Kind::Sound { 600 } else { 30 } * 1024 * 1024);
             let has = small && crate::read_before::words(&home, &p).is_ok_and(|w| holds(&p, &w, &few));
             if tell.send((p, small, has)).is_err() { return; }
         });
@@ -217,13 +245,13 @@ fn indexed(at: &Path, ask: &str) -> Vec<PathBuf> {
     let out = crate::procs::run_within(&mut c, std::time::Duration::from_secs(10)).filter(|o| o.status.success());
     out.map_or(vec![], |o| String::from_utf8_lossy(&o.stdout).lines().take(20_000).map(PathBuf::from).collect())
 }
-/// The files whose name or plain text holds the words, and the PDFs and the pictures that do not say so by their name.
-fn walked(at: &Path, few: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
-    let (mut pdfs, mut pictures) = (vec![], vec![]);
+/// The files whose name or plain text holds the words, and the PDFs, pictures and recordings that do not say so by their name.
+fn walked(at: &Path, few: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut pdfs, mut pictures, mut sounds) = (vec![], vec![], vec![]);
     let (mut out, mut dirs, mut left, end) = (vec![], vec![(at.to_owned(), 0)], 20_000usize, std::time::Instant::now() + std::time::Duration::from_secs(6));
     while let Some((d, deep)) = dirs.pop() {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            if left == 0 || std::time::Instant::now() > end { return (out, pdfs, pictures); }
+            if left == 0 || std::time::Instant::now() > end { return (out, pdfs, pictures, sounds); }
             left -= 1;
             let (p, Ok(is)) = (e.path(), e.file_type()) else { continue };
             if !shown(Path::new(&e.file_name())) { continue; }
@@ -232,10 +260,10 @@ fn walked(at: &Path, few: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf
             let mut has = e.file_name().to_string_lossy().to_lowercase();
             let plain = kind(&p) == Kind::Plain && e.metadata().is_ok_and(|m| m.len() < 300_000);
             if plain { has += &std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).to_lowercase()).unwrap_or_default(); }
-            if few.iter().all(|w| has.contains(w.as_str())) { out.push(p); } else { match kind(&p) { Kind::Pdf => pdfs.push(p), Kind::Picture => pictures.push(p), _ => {} } }
+            if few.iter().all(|w| has.contains(w.as_str())) { out.push(p); } else { match kind(&p) { Kind::Pdf => pdfs.push(p), Kind::Picture => pictures.push(p), Kind::Sound => sounds.push(p), _ => {} } }
         }
     }
-    (out, pdfs, pictures)
+    (out, pdfs, pictures, sounds)
 }
 /// `openrappter --find-in <folder> <words>`: for the ReadFile ability.
 pub fn find_cli(home: &Path, args: &[String]) -> Option<i32> {
@@ -287,7 +315,12 @@ pub fn note(names: &[String]) -> String { format!("the person handed you with th
 pub fn keep(home: &Path, name: &str, b64: &str) -> Option<String> {
     if b64.len() > MOST / 3 * 4 + 4 { return None; }
     let bytes = crate::ui_page::b64_decode(b64).filter(|b| !b.is_empty())?;
-    let clean: String = name.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).take(80).collect();
+    let clean: String = name.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect();
+    // A long name is cut, but keeps its ending: a mail is called by its whole subject, and the ending says that it is one.
+    let clean = match clean.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() && (1..=8).contains(&end.chars().count()) => format!("{}.{end}", stem.chars().take(80).collect::<String>().trim_end()),
+        _ => clean.chars().take(80).collect(),
+    };
     let clean = clean.trim_matches([' ', '.']).to_string();
     let clean = if clean.is_empty() { "pasted".into() } else { clean };
     let dir = home.join("given").join(&crate::premium::sha256_hex(&bytes)[..12]);
@@ -316,11 +349,34 @@ pub fn warm(home: PathBuf) {
     });
 }
 
-/// `openrappter --words-in <file>`: the words in a PDF or a picture. 0 with the words, else 1 with why not.
-/// `openrappter --picture-in <file> <copy.jpg>`: a small copy of a picture, with nothing in it but the picture.
+/// `openrappter --words-in <file>`: the words in a PDF, a picture or a recording. 0 with the words, else 1 with why not.
+/// `openrappter --picture-in <file> <copy.jpg> [whole] [page=2]`: a small copy of a picture, or one in its own size, with nothing in it but the picture; or that page of a PDF, drawn.
+/// `openrappter --overview <sheet.jpg>`: up to twelve pictures on one sheet, [[path, name], ...] on the input.
+/// `openrappter --alike`: which of the photos on the input (a JSON list of paths) are blurred, and which look alike, the best of each first.
+/// `openrappter --pdf-unseen <file> [copy.pdf [black]]`: what goes along with a PDF unseen, as JSON, and a copy without it, in which
+/// the words on the input (a JSON list) are blacked out.
 pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(i) = args.iter().position(|a| a == "--picture-in") {
-        return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to)) => 0, _ => 1 });
+        return Some(match (args.get(i + 1), args.get(i + 2)) { (Some(from), Some(to)) if crate::senses::picture_in(Path::new(from), Path::new(to), args[i + 3..].iter().any(|w| w == "whole"), args[i + 3..].iter().find_map(|w| w.strip_prefix("page=")?.parse().ok()).unwrap_or(0)) => 0, _ => 1 });
+    }
+    if let Some(i) = args.iter().position(|a| a == "--overview") {
+        let mut which = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut which);
+        return Some(i32::from(!args.get(i + 1).is_some_and(|to| crate::senses::overview(&which, Path::new(to)))));
+    }
+    if args.iter().any(|a| a == "--alike") {
+        let mut which = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut which);
+        let told = crate::senses::alike(&which);
+        println!("{}", told.as_deref().unwrap_or("{}"));
+        return Some(i32::from(told.is_none()));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--pdf-unseen") {
+        // The words to black out come on the input: a list of programs that run would show them to everybody on this computer.
+        let mut black = String::new();
+        if args.get(i + 3).is_some_and(|a| a == "black") { let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut black); }
+        let told = args.get(i + 1).and_then(|f| crate::senses::pdf_unseen(Path::new(f), args.get(i + 2).map(Path::new), (!black.is_empty()).then_some(&black)));
+        return Some(match told { Some(t) => { println!("{t}"); 0 } None => 1 });
     }
     let i = args.iter().position(|a| a == "--words-in")?;
     let r = args.get(i + 1).ok_or_else(|| "Which file?".to_string()).and_then(|f| crate::read_before::words(&crate::record::default_home(), Path::new(f)));
@@ -332,6 +388,16 @@ pub fn cli(args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_is_found_with_another_apostrophe_or_umlaut() {
+        let home = std::env::temp_dir().join(format!("rappter-plain-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("mind")).unwrap();
+        let at = home.join("Grandma\u{2019}s Fru\u{308}hstu\u{308}ck.pdf"); std::fs::write(&at, "x").unwrap();
+        hand(&home, "me", &[at.to_string_lossy().into_owned()]);
+        for said in ["Grandma's Frühstück.pdf", "grandma\u{2019}s fru\u{308}hstück.pdf"] { assert!(file(&home, "me", said).is_some_and(|p| p.is_file()), "{said}"); }
+        assert!(file(&home, "me", "Grandmas Frühstück.pdf").is_none() && file(&home, "you", "Grandma's Frühstück.pdf").is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
     #[test]
     fn only_what_was_handed_over_is_on_the_list_and_each_raptr_has_its_own() {
         let h = std::env::temp_dir().join(format!("given-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
@@ -375,6 +441,8 @@ mod tests {
         assert!(named("what is in quote.txt or /not/there.pdf?").is_empty());
         let kept = keep(&h, "../../../x: my shot.png", "aGk=").unwrap();
         assert!(kept.ends_with("x my shot.png") && Path::new(&kept).starts_with(h.join("given")) && std::fs::read(&kept).unwrap() == b"hi", "{kept}");
+        let long = keep(&h, &format!("{} payment.eml", "Re: your overdue account needs your attention today ".repeat(4)), "aGk=").unwrap();
+        assert!(long.ends_with(".eml") && Path::new(&long).file_name().unwrap().len() < 90, "{long}");
         assert!(keep(&h, "x", "").is_none() && keep(&h, "x", "no!").is_none() && keep(&h, "", "aGk=").unwrap().ends_with("pasted"));
         assert!(note(&["a (1).pdf".into()]).contains("a 1.pdf"));
         let _ = std::fs::remove_dir_all(&h);

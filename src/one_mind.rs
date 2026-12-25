@@ -99,7 +99,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -138,9 +138,9 @@ fn own_home(openrappter: &Path, root: &Path) -> std::io::Result<String> {
         // A rappter that came after the mind was made gives its soul once, while the home still has the plain one.
         let kernel = crate::brainstem::own_kernel(root);
         let (has, bare, now) = (std::fs::read(dir.join("soul.md")).ok(), std::fs::read(kernel.join("soul.md")).ok(), plain_soul(&kernel).ok());
-        // A plain one from before WINDOW was written is brought up to date.
-        let before = bare.clone().map(|mut b| { b.extend_from_slice(WHO.as_bytes()); b });
-        if has.is_some() && [&bare, &before, &now].contains(&&has) {
+        // A plain one from before WINDOW or KEYS was written is brought up to date.
+        let earlier = |parts: &[&str]| bare.clone().map(|mut b| { for p in parts { b.extend_from_slice(p.as_bytes()); } b });
+        if has.is_some() && [&bare, &earlier(&[WHO]), &earlier(&[WHO, WINDOW]), &now].contains(&&has) {
             let theirs = std::fs::read(crate::rappter::soul_file(openrappter)).ok().filter(|s| !s.trim_ascii().is_empty());
             if let Some(s) = theirs.or(now).filter(|s| Some(s) != has.as_ref()) { std::fs::write(dir.join("soul.md"), s)?; }
         }
@@ -162,12 +162,21 @@ pub fn hatch(openrappter: &Path, more: &str) -> std::io::Result<String> {
     Ok(guid)
 }
 
+/// A JPEG in base64, of a size that a window's picture has.
+fn is_jpeg(p: &str) -> bool { p.starts_with("/9j/") && p.len() < 6_000_000 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) }
+
 /// Without a rappter of the person's own: the Brainstem's soul as it is, and after it who this one is.
 const WHO: &str = "\n\n## Who you are here\n\nIn this home you are OpenRappter, the person's own assistant on this computer: the small dinosaur at the top of their \
 screen. You run on a Brainstem. When asked who you are, say that you are their OpenRappter.\n";
 /// Its window has none of the Brainstem page's buttons.
 const WINDOW: &str = "There is no VS Code button and no transcript to export here. When something you learned goes wrong, offer to take it back or to learn it again.\n";
-fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; s.extend_from_slice(WHO.as_bytes()); s.extend_from_slice(WINDOW.as_bytes()); Ok(s) }
+/// How somebody shows it the window they are in: from the chat alone it sees none.
+#[cfg(target_os = "macos")]
+const KEYS: &str = "From this chat you don't see what is on their screen. When they want you to look at the window they are in, tell them the keys: hold Option, Shift and Space, \
+ask, and let go. Then you get that one window, for that one question, and it is not kept.\n";
+#[cfg(not(target_os = "macos"))]
+const KEYS: &str = "From this chat you don't see what is on their screen. They can drop a picture of it here.\n";
+fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; for more in [WHO, WINDOW, KEYS] { s.extend_from_slice(more.as_bytes()); } Ok(s) }
 
 fn furnish(openrappter: &Path, root: &Path, guid: &str, more: &str) -> std::io::Result<()> {
     let dir = root.join("homes").join(guid);
@@ -230,6 +239,7 @@ impl Door {
         if ask.get("user_input").and_then(Value::as_str).unwrap_or("").is_empty() {
             if let Some(m) = ask.get("message").filter(|m| m.is_string()).cloned() { ask.insert("user_input".into(), m); }
         }
+        crate::mind::with_what_ran(&mut ask);
         // An empty question is refused here in the Brainstem's own words, before a mind is woken for it.
         match ask.get("user_input") {
             Some(v) if !v.is_string() => return (400, json!({"error": "user_input must be a string"})),
@@ -237,7 +247,25 @@ impl Door {
             _ => {}
         }
         let key = ["idempotency_key", "idempotencyKey"].iter().filter_map(|k| ask.remove(*k)).find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from));
-        let Some(key) = key else { return self.think(ask, None) };
+        // "Open my downloads" needs no AI, and waits for none (at_once.rs). Only for the person in the window, not for a program that asks.
+        let here = ask.remove("here").is_some_and(|h| h == true);
+        if here {
+            let words = ask["user_input"].as_str().unwrap_or("").trim().to_string();
+            let home = crate::synapse::guid_home(&Value::Object(ask.clone())).unwrap_or_else(|| self.me.clone());
+            let lives = home == self.me || self.sy.homes_dir().join(&home).join("card.json").is_file();
+            if let Some(said) = lives.then(|| crate::at_once::answer(&words)).flatten() {
+                let id = ask.get("session_id").and_then(Value::as_str).unwrap_or(crate::chat::WINDOW).to_string();
+                let out = json!({"response": said, "session_id": id, "agent_logs": "", "model": "this computer"});
+                let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
+                crate::transcript::keep(&place, &id, false, &words, &out, &Value::Null);
+                return (200, out);
+            }
+        }
+        // The picture of the window in front (native/Senses.swift) goes along with this one question, and is no part of its words.
+        let window = ask.remove("window").filter(|w| w["jpeg"].as_str().is_some_and(is_jpeg));
+        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); }
+            if here { ask.insert("here".into(), json!(true)); } ask };
+        let Some(key) = key else { return self.think(with(ask), None) };
         // The same send again (a lost connection, a second tap) gets the first answer; it is not asked or written down twice.
         let asked = Value::Object(ask.clone()).to_string();
         let slot = {
@@ -251,7 +279,7 @@ impl Door {
         if let Some(a) = first.as_ref() { return a.clone(); }
         let stop = self.stop_sign(&key);
         let _ = std::fs::remove_file(&stop);
-        let mut a = self.think(ask, Some(&stop));
+        let mut a = self.think(with(ask), Some(&stop));
         if std::fs::remove_file(&stop).is_ok() && a.0 != 200 { a = (499, json!({"error": "It was called off."})); }
         // A failure is not an answer: the next try may ask again.
         if a.0 == 200 { *first = Some(a.clone()); }
@@ -322,6 +350,7 @@ impl Door {
             None | Some(Value::Null) => None,
             Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
         };
+        let (window, here) = (ask.remove("window"), ask.remove("here").is_some());
         // Files the caller hands over (given.rs). A path in the words alone opens nothing here: an AI may have written them.
         let files = ask.remove("files").map(|f| crate::chat::list(&f)).unwrap_or_default();
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
@@ -345,6 +374,15 @@ impl Door {
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
+        if let Some(w) = window { job["window"] = w; }
+        if here { job["here"] = json!(true); }
+        // What the window told them when they came back (away.rs), so that they can ask about it.
+        let told = (rank == PERSON && ask["session_id"] == crate::chat::WINDOW).then(|| crate::away::told(self.home(), crate::jobs::now())).flatten();
+        if let Some((line, _)) = &told { job["told"] = json!(line); }
+        let since = self.grow.mended_since(&ask["conversation_history"], told.as_ref().map_or(&[], |t| &t.1));
+        if !since.is_empty() { job["since"] = json!(since); }
+        // What a person mentions in passing is kept (synapse/worker.py, KEEP); a job's reading is not.
+        job["person"] = json!(rank == PERSON && job["deck"].is_null());
         let tried = crate::brainstem::sign_in_in_use(&self.root);
         job["spare"] = json!(crate::brainstem::spare_sign_ins(&self.brainstem, &self.root));
         // The window's own talk can be cut in on (budge.rs); a job's or another program's chat cannot.
@@ -359,7 +397,10 @@ impl Door {
         let (taken, late) = turn.map(crate::budge::Turn::end).unwrap_or_default();
         let how = out.as_object_mut().and_then(|o| o.remove("synapse")).unwrap_or(Value::Null);
         self.grow.note(&how["calls"]);
-        if how["minds"]["refused"] == true { crate::brainstem::refused(&self.brainstem, &self.root, tried); }   // another sign-in answered: that one from now on
+        if how["minds"]["refused"] == true { crate::brainstem::refused(&self.brainstem, &self.root, tried.clone()); }   // another sign-in answered: that one from now on
+        let own = how["minds"]["failed"].as_array().and_then(|f| f.iter().find(|m| m["name"] == "brainstem")).and_then(|m| m["why"].as_str());
+        let outside = how["minds"]["answered"].as_str().is_some_and(|n| !self.minds.known().iter().any(|m| m.here && m.name == n));
+        crate::brainstem::after(&self.brainstem, &self.root, tried, own, outside);
         went.calls = how["calls"].clone();
         went.nobody = how["minds"]["answered"].is_null() && how["minds"]["failed"].as_array().is_some_and(|f| !f.is_empty());
         let code = how["status"].as_u64().unwrap_or(500) as u16;
@@ -370,12 +411,16 @@ impl Door {
             // Each home's talks are its own: only the person's go in the person's folder.
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
             let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
-            crate::transcript::keep(&place, &id, named.is_none(), &asked, &out);
+            if how["minds"]["stayed"].is_string() { crate::given::made_in_private(&self.home, &home, &crate::mind::files_made(out["agent_logs"].as_str().unwrap_or(""))); }
+            crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
+            if rank == PERSON { self.grow.asked_again(&format!("{home} {id}"), &asked, &out, &went.calls); }
             // What came too late for this answer is asked right after it, and both answers go back as one.
             if !late.is_empty() && !stop.is_some_and(Path::exists) {
                 let said = out["response"].as_str().unwrap_or("").to_string();
                 let mut before = ask["conversation_history"].as_array().cloned().unwrap_or_default();
-                before.extend([json!({"role": "user", "content": asked}), json!({"role": "assistant", "content": said})]);
+                // With what ran for the first answer, or the second one denies that anything did.
+                let turn = |r: &str, c: &str, l: &str| std::collections::BTreeMap::from([("role".to_string(), r.to_string()), ("content".into(), c.into()), ("agent_logs".into(), l.into()), ("calls".into(), went.calls.to_string())]);
+                before.extend(crate::mind::history_messages(&[turn("user", &asked, ""), turn("assistant", &said, out["agent_logs"].as_str().unwrap_or(""))]));
                 ask["conversation_history"] = json!(before);
                 ask["user_input"] = json!(late.join("\n\n"));
                 if ask["message"].is_string() { ask["message"] = ask["user_input"].clone(); }
@@ -492,12 +537,18 @@ impl Door {
         let Some(done) = String::from_utf8_lossy(events).lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["type"] == "done") else { return };
         let named = asked["session_id"].as_str().filter(|s| !s.is_empty());
         let words = asked["user_input"].as_str().or(asked["message"].as_str()).unwrap_or("");
-        crate::transcript::keep(&self.home, named.or(done["session_id"].as_str()).unwrap_or("chat"), named.is_none(), crate::mind::without_note(words).trim(), &done);
+        crate::transcript::keep(&self.home, named.or(done["session_id"].as_str()).unwrap_or("chat"), named.is_none(), crate::mind::without_note(words).trim(), &done, &Value::Null);
+    }
+
+    /// What should be there at once and was not is written down, with where the time went.
+    fn slow(&self, path: &str, took: Duration, parts: Value) {
+        if took > Duration::from_secs(1) { self.sy.log("door.slow", json!({"path": path, "ms": took.as_millis() as u64, "parts": parts})); }
     }
 
     fn handle(self: &Arc<Self>, mut s: TcpStream, port: u16) {
         let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+        let came = Instant::now();
         let r = match read(&mut s) { Ok(r) => r, Err(0) => return, Err(code) => return answer(&mut s, code, &json!({"error": "I couldn't read that request."})) };
         if !from_here(&r, port) { return answer(&mut s, 403, &json!({"error": "Only this computer may ask."})); }
         let path = r.path.split('?').next().unwrap_or("").to_string();
@@ -507,7 +558,13 @@ impl Door {
                 let off = serde_json::from_slice::<Value>(&r.body).ok().and_then(|v| v["key"].as_str().map(|k| self.call_off(k))).unwrap_or(false);
                 answer(&mut s, 200, &json!({"stopped": off}))
             }
-            ("GET", "/health") => { let (c, v) = self.health(); answer(&mut s, c, &v) }
+            ("GET", "/health") => {
+                let (t, kept) = (Instant::now(), self.health.lock().unwrap().is_some());
+                let (c, v) = self.health();
+                let made = t.elapsed();
+                answer(&mut s, c, &v);
+                self.slow(&path, came.elapsed(), json!({"read": (t - came).as_millis() as u64, "made": made.as_millis() as u64, "kept": kept}));
+            }
             // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
             ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
             ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }
@@ -644,13 +701,19 @@ pub fn wake() -> bool {
     true
 }
 
+/// The gate's text goes in by the input, with its length before it, and the words behind it: a command line holds 32,767 letters on
+/// Windows, and the gate is longer.
+const FROM_INPUT: &str = "import sys\nexec(compile(sys.stdin.buffer.read(int(sys.stdin.buffer.readline())), 'gate.py', 'exec'))";
+
 /// Why these words may only be answered on this computer (synapse/gate.py), for whoever would hand them to anything but
 /// `/chat`. When it cannot be told, they are treated as private.
 pub fn private(words: &str, python: &Path) -> bool {
     let run = || -> std::io::Result<String> {
-        let mut c = std::process::Command::new(python).args(["-I", "-c", GATE]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+        let mut c = std::process::Command::new(python).args(["-I", "-c", FROM_INPUT]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null()).spawn()?;
-        c.stdin.take().unwrap().write_all(words.as_bytes())?;
+        let mut to = c.stdin.take().unwrap();
+        to.write_all(format!("{}\n{GATE}{words}", GATE.len()).as_bytes())?;
+        drop(to);
         Ok(String::from_utf8_lossy(&c.wait_with_output()?.stdout).trim().to_string())
     };
     !matches!(run().as_deref(), Ok("may go"))

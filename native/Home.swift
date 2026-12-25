@@ -33,6 +33,12 @@ private func out(_ v: [String: Any]) -> UnsafeMutablePointer<CChar>? {
 private enum HomeMind {
     static func text(_ m: [String: Any]) -> String { (m["content"] as? String) ?? "" }
 
+    /// Each macOS says it in its own words: "exceededContextWindowSize", "context window size", "the maximum allowed is 8,192".
+    static func tooLong(_ why: String) -> Bool {
+        let w = why.lowercased().replacingOccurrences(of: " ", with: "")
+        return w.contains("contextsize") || w.contains("contextwindow") || w.contains("maximumallowed")
+    }
+
     static func answer(_ v: [String: Any]) async -> [String: Any] {
         let messages = v["messages"] as? [[String: Any]] ?? []
         guard let at = messages.lastIndex(where: { $0["role"] as? String == "user" }) else { return ["error": "nothing was asked"] }
@@ -49,11 +55,12 @@ private enum HomeMind {
         let tools = (v["tools"] as? [[String: Any]] ?? []).compactMap { $0["function"] as? [String: Any] }.filter { !used.contains($0["name"] as? String ?? "") }
         // Room for it all, in letters: about three to a token, with a part kept for the answer. Halved when it is still too much.
         var room = max(3000, (SystemLanguageModel.default.contextSize - 1100) * 3)
-        for _ in 0..<3 {
-            do { return try await once(messages, at, asked, results, tools, room, v["must"] as? Bool == true) }
+        for turn in 0..<4 {
+            // What the agents say of themselves takes room too: when shorter texts alone do not help, it answers without them.
+            do { return try await once(messages, at, asked, results, turn < 3 ? tools : [], room, v["must"] as? Bool == true) }
             catch {
                 let why = String(describing: error)
-                if why.localizedCaseInsensitiveContains("contextSize") || why.localizedCaseInsensitiveContains("contextWindow") { room /= 2; continue }
+                if tooLong(why) { room /= 2; continue }
                 if why.localizedCaseInsensitiveContains("guardrail") || why.localizedCaseInsensitiveContains("refusal") { return ["refused": true] }
                 return ["error": String(why.prefix(300))]
             }

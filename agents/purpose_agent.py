@@ -16,7 +16,7 @@ __manifest__ = {
     "name": "@openrappter/purpose_agent",
     "version": "1.0.0",
     "display_name": "Purpose",
-    "description": "Learn from the person what this raptr is for, and what it is called.",
+    "description": "Learn from the person what this dino is for, and what it is called.",
     "author": "OpenRappter",
     "tags": [],
     "category": "productivity",
@@ -72,6 +72,6 @@ class PurposeAgent(BasicAgent):
             before = f.read().split(MARK)[0]
         words = "Your name is %s." % me["name"]
         words += " You just hatched and do not know yet what you are for." if me.get("newborn") else " What you are for: %s" % (me.get("for") or me.get("about") or "")
-        put(soul, before + MARK + words + "\nWhat you remember stays with you: the other raptrs do not hear it.\n")
+        put(soul, before + MARK + words + "\nWhat you remember stays with you: the other dinos do not hear it.\n")
         put(card, json.dumps(me))
         return json.dumps({"status": "success", "name": me["name"], "for": me.get("for", "")})

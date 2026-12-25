@@ -401,7 +401,7 @@ pub fn tend(door: &Arc<Door>) {
         loop {
             let Some(d) = door.upgrade().filter(|d| !d.is_stopped()) else { return };
             // Jobs whose time has come (clock.rs).
-            if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) { looked = Some(std::time::Instant::now()); if !crate::clock::all(d.home()).is_empty() { crate::clock::tick(d.home(), &crate::clock::now()); } }
+            if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { looked = Some(std::time::Instant::now()); if !crate::clock::all(d.home()).is_empty() { crate::clock::tick(d.home(), &crate::clock::now()); } }
             at_work.retain(|_, t| !t.is_finished());
             for p in all(d.home()).into_iter().filter(Play::live) {
                 let (d, id) = (Arc::clone(&d), p.id.clone());
@@ -417,7 +417,7 @@ pub fn tend(door: &Arc<Door>) {
 /// last words, and the cards in its hand.
 pub fn handle(home: &Path, m: &Value) -> Value {
     if m["t"] == "stop-job" { return json!({"ok": stop_any(home, m["key"].as_str().unwrap_or(""))}); }
-    if m["t"] == "job-now" { return json!({"ok": crate::clock::run(home, m["key"].as_str().unwrap_or("")).is_some()}); }
+    if m["t"] == "job-now" { return json!({"ok": crate::clock::at_once(home, m["key"].as_str().unwrap_or(""))}); }
     if m["t"] == "tell-job" { return json!({"ok": tell(home, m["key"].as_str().unwrap_or(""), m["words"].as_str().unwrap_or(""))}); }
     let jobs: Vec<Value> = all(home).iter().filter(|p| p.live()).map(|p| {
         let (is, at) = if stop_at(home, &p.id).exists() { ("stopping".into(), String::new()) } else if p.state == "asks" { ("asks".into(), String::new()) }
@@ -443,7 +443,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     match what {
         "start" => {
             let mut told: BTreeMap<&str, &str> = BTreeMap::new();
-            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date", "--folder"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
+            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date", "--folder", "--in", "--only"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
             let deck = told.get("--deck").copied();
             if rest.is_empty() { return say(json!({"error": "Say what the job is."}), false); }
             let by = raptr_here(home);
@@ -451,10 +451,17 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
                 let made: Vec<Result<crate::clock::Clock, String>> = rest.iter().map(|w| crate::clock::watch(home, w, deck, &by, folder)).collect();
                 return say(json!({"planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when()})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), made.iter().all(Result::is_ok));
             }
-            if let Some(time) = told.get("--at") {
+            // `--only say`: at that time they are told these words, nothing else is done.
+            let only = told.get("--only") == Some(&"say");
+            if only && !told.contains_key("--at") && !told.contains_key("--in") { return say(json!({"error": "Say when: in_minutes, or a time like 08:00."}), false); }
+            let in_ = told.get("--in").copied();
+            if let Some(time) = told.get("--at").copied().or(in_.map(|_| "")) {
                 let when = crate::clock::When { time, days: told.get("--days").copied().unwrap_or(""), date: told.get("--date").copied().unwrap_or("") };
                 let now = crate::clock::now();
-                let made: Vec<Result<crate::clock::Clock, String>> = rest.iter().map(|w| crate::clock::plan(home, w, deck, &by, &when, &now)).collect();
+                let made: Vec<Result<crate::clock::Clock, String>> = rest.iter().map(|w| {
+                    let c = match in_ { Some(m) => crate::clock::soon(home, w, deck, &by, m), None => crate::clock::plan(home, w, deck, &by, &when, &now) }?;
+                    if only { crate::clock::only_say(home, c) } else { Ok(c) }
+                }).collect();
                 let ok = made.iter().all(Result::is_ok);
                 // Planned twice by mistake is seen at once.
                 let new: Vec<&str> = made.iter().flatten().map(|c| c.id.as_str()).collect();

@@ -12,7 +12,7 @@ fn plain(words: &str, most: usize) -> String { words.split_whitespace().collect:
 fn about(home: &Path, id: &str) -> Value { std::fs::read(root(home).join("homes").join(id).join("raptr.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null) }
 pub fn name_of(home: &Path, id: &str) -> String {
     if id == me(home) { return crate::name::get(home).unwrap_or_else(|| "Rappter".into()); }
-    about(home, id)["name"].as_str().map(|n| plain(n, 40)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Raptr {}", id.get(..4).unwrap_or("")))
+    about(home, id)["name"].as_str().map(|n| plain(n, 40)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Dino {}", id.get(..4).unwrap_or("")))
 }
 
 /// Every raptr on this computer (the person's own first), and the person's other computers.
@@ -28,8 +28,11 @@ pub fn raptrs(home: &Path) -> Vec<Value> {
 
 /// Where its own part of the soul begins; what stands after it is written anew when its purpose changes (purpose_agent.py).
 const MARK: &str = "\n\n## Who you are in this home\n\n";
-const ALONE: &str = "\nWhat you remember stays with you: the other raptrs do not hear it.\n";
+const ALONE: &str = "\nWhat you remember stays with you: the other dinos do not hear it.\n";
 const NAMES: [&str; 16] = ["Pip", "Fern", "Moss", "Juno", "Pebble", "Ziggy", "Clover", "Tuck", "Nova", "Bramble", "Koda", "Olive", "Dot", "Maple", "Remy", "Sol"];
+
+/// The dinos the window can draw (ui/chat.html, `faceOf`).
+const KINDS: [&str; 6] = ["rex", "bronto", "trike", "stego", "ptero", "anky"];
 
 fn make(home: &Path, soul: &str, card: &Value) -> Result<String, String> {
     let g = crate::one_mind::hatch(home, &format!("{MARK}{soul}{ALONE}")).map_err(|e| format!("It did not hatch: {e}."))?;
@@ -46,9 +49,11 @@ pub fn hatch(home: &Path, name: &str, what: &str) -> Result<Value, String> {
     let free = |n: &str| !there.contains(&n.to_lowercase());
     let newborn = name.is_empty();
     let turn = crate::jobs::now() as usize;
-    let name = if !newborn { name } else { (0..NAMES.len()).map(|i| NAMES[(i + turn) % NAMES.len()]).find(|n| free(n)).map_or_else(|| format!("Raptr {}", there.len()), String::from) };
+    let name = if !newborn { name } else { (0..NAMES.len()).map(|i| NAMES[(i + turn) % NAMES.len()]).find(|n| free(n)).map_or_else(|| format!("Dino {}", there.len()), String::from) };
     if !free(&name) { return Err(format!("There is a {name} already.")); }
-    let dino = ["rex", "bronto", "trike"][turn % 3];
+    // A shape that nobody here has, as long as there is one; the person's own is a T. rex.
+    let has = |k: &str| raptrs(home).iter().filter(|r| r["dino"] == k || r["kind"] == "me" && k == "rex").count();
+    let dino = (0..KINDS.len()).map(|i| KINDS[(i + turn) % KINDS.len()]).min_by_key(|k| has(k)).unwrap_or("rex");
     if !newborn {
         let g = make(home, &format!("Your name is {name}.{}", if what.is_empty() { String::new() } else { format!(" What you are for: {what}") }),
             &json!({"name": name, "about": if what.is_empty() { "Has its own memory.".to_string() } else { what }, "dino": dino, "own": true}))?;
@@ -158,7 +163,7 @@ pub fn spaced(name: &str) -> String {
 
 fn here(home: &Path, key: &str) -> Result<String, String> {
     if key.is_empty() { return Ok(me(home)); }
-    guid(key).filter(|g| *g == me(home) || root(home).join("homes").join(g).is_dir()).ok_or_else(|| "That raptr is not here any more.".into())
+    guid(key).filter(|g| *g == me(home) || root(home).join("homes").join(g).is_dir()).ok_or_else(|| "That dino is not here any more.".into())
 }
 /// Give a card of one raptr to another, for good: a copy in its own folder, loaded from the next call on.
 pub fn give(home: &Path, from: &str, file: &str, to: &str) -> Result<String, String> {
@@ -182,7 +187,7 @@ fn forget(home: &Path, key: &str, file: &str) -> Value {
         if card["loose"] != true { return Err("That one belongs to the app, so it stays.".to_string()); }
         let p = place_of(home, &id, file).ok_or("That card is not in the binder any more.")?;
         let back = crate::abilities::Abilities::new(&root(home), vec![]).put_away(&p)?;
-        Ok(json!({"ok": true, "back": back, "sentence": format!("{} forgot {}. It is kept aside, not deleted.", if card["own"] == true { name_of(home, &id) } else { "Every raptr here".into() }, card["name"].as_str().unwrap_or("it"))}))
+        Ok(json!({"ok": true, "back": back, "sentence": format!("{} forgot {}. It is kept aside, not deleted.", if card["own"] == true { name_of(home, &id) } else { "Every dino here".into() }, card["name"].as_str().unwrap_or("it"))}))
     });
     r.unwrap_or_else(|e| json!({"ok": false, "sentence": e}))
 }
@@ -203,12 +208,12 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Optio
     if crate::hive::is_id(key) {
         let Some(p) = crate::hive::peers(home).into_iter().find(|p| p.id == key) else { return sorry("That computer is not with you any more.") };
         // The card is in the binder of this computer; the other one has its own.
-        if card.is_some() { return sorry(&format!("{} can't use a card from this computer's binder. Ask without it, or give the card to a raptr here.", p.name)); }
+        if card.is_some() { return sorry(&format!("{} can't use a card from this computer's binder. Ask without it, or give the card to a dino here.", p.name)); }
         let h = match crate::hive::Hive::load(home, std::sync::Arc::new(|_: &str, _: &str| Err("not here".into()))) { Ok(h) => h, Err(e) => return sorry(&e) };
         return match h.send(&p.name, words, std::time::Duration::from_secs(600)) { Ok(a) => json!({"ok": true, "sentence": a}), Err(e) => sorry(&format!("{} did not do it: {e}.", p.name)) };
     }
     let own = me(home);
-    let to = if key.is_empty() { own.clone() } else { match guid(key) { Some(g) if root(home).join("homes").join(&g).is_dir() => g, _ => return sorry("That raptr is not here any more.") } };
+    let to = if key.is_empty() { own.clone() } else { match guid(key) { Some(g) if root(home).join("homes").join(&g).is_dir() => g, _ => return sorry("That dino is not here any more.") } };
     let note = match card { Some(f) => match in_hand(home, &to, f) { Some(n) => Some(n), None => return sorry("That card is not in the binder any more.") }, None => None };
     let note = match (note, heard.map(crate::chat::cut_off)) { (Some(n), Some(c)) => Some(format!("{n}; and {c}")), (n, c) => n.or(c) };
     let given = crate::given::hand(home, &to, files);
@@ -218,7 +223,7 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Optio
 }
 /// What was said with one raptr before.
 pub fn open(home: &Path, key: &str) -> Value {
-    let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key) else { return json!({"ok": false, "sentence": "That raptr is not here any more."}) };
+    let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key) else { return json!({"ok": false, "sentence": "That dino is not here any more."}) };
     let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::shown_before(home, &talks(home, key), crate::chat::WINDOW, 20) } else { vec![] };
     let work = crate::grow::Grow::new(home);
     let turns = if work.raptr().as_deref() == Some(key) { work.told().into_iter().map(|w| json!({"role": "assistant", "content": w})).chain(turns).collect() } else { turns };
@@ -235,8 +240,8 @@ fn by_name(home: &Path, name: &str) -> Result<Value, String> {
     if found.is_empty() { found = all.iter().filter(|r| is(r, false)).collect(); }
     match found[..] {
         [one] => Ok(one.clone()),
-        [] => Err(format!("There is no raptr called {} here. {}", plain(name, 40), if all.is_empty() { "There is no other one yet.".into() } else { format!("The others are {}.", all.iter().filter_map(|r| r["name"].as_str()).collect::<Vec<_>>().join(", ")) })),
-        _ => Err(format!("There is more than one raptr called {}.", plain(name, 40))),
+        [] => Err(format!("There is no dino called {} here. {}", plain(name, 40), if all.is_empty() { "There is no other one yet.".into() } else { format!("The others are {}.", all.iter().filter_map(|r| r["name"].as_str()).collect::<Vec<_>>().join(", ")) })),
+        _ => Err(format!("There is more than one dino called {}.", plain(name, 40))),
     }
 }
 
@@ -262,6 +267,20 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     Some(i32::from(r.is_err()))
 }
 
+fn known(home: &Path, m: &Value) -> Value {
+    let own = me(home);
+    let who = m["key"].as_str().filter(|k| !k.is_empty()).map_or(Some(own.clone()), guid);
+    let Some(who) = who.filter(|w| !w.is_empty() && root(home).join("homes").join(w).is_dir()) else { return json!({"ok": true, "lines": []}) };
+    let book = crate::notebook::Notebook::new(crate::notebook::of_home(&root(home).join("homes").join(&who)), (who == own).then(|| crate::factbook::FactBook::for_this_mind(home)));
+    let line = m["line"].as_str().unwrap_or("");
+    let done = |r: Result<(), String>| match r { Ok(()) => json!({"ok": true}), Err(_) => json!({"ok": false, "sentence": "I could not write that down."}) };
+    match m["t"].as_str().unwrap_or("") {
+        "known-fix" => { let words: String = m["words"].as_str().unwrap_or("").trim().chars().take(2000).collect(); if words.is_empty() { json!({"ok": false}) } else { done(book.fix(line, &words)) } }
+        "known-forget" => { let was = book.whole(line); let mut r = done(book.forget(line)); if r["ok"] == true { r["back"] = was; } r }
+        "known-back" => done(match line.strip_prefix("fact:") { Some(f) => book.add(f), None => book.put_back(line, m["back"].clone()) }),
+        _ => json!({"ok": true, "lines": book.lines().into_iter().map(|l| json!({"line": l.id, "words": l.text})).collect::<Vec<_>>()}),
+    }
+}
 /// The page's messages about the herd (thread_bridge.rs runs them off the main thread).
 pub fn handle(home: &Path, m: &Value) -> Value {
     let key = m["key"].as_str().unwrap_or("");
@@ -283,6 +302,8 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "give-card" => match give(home, key, m["card"].as_str().unwrap_or(""), m["to"].as_str().unwrap_or("")) { Ok(s) => json!({"ok": true, "sentence": s}), Err(e) => json!({"ok": false, "sentence": e}) },
         "forget-card" => forget(home, key, m["card"].as_str().unwrap_or("")),
         "card-back" => done(crate::abilities::Abilities::new(&root(home), vec![]).put_back(m["back"].as_str().unwrap_or("")).map(|_| ())),
+        // What this raptr knows about its person: seen, changed, forgotten (notebook.rs).
+        "known" | "known-fix" | "known-forget" | "known-back" => known(home, m),
         "herd-seen" => { if root(home).join(MARKED).is_file() { let _ = std::fs::write(root(home).join(MARKED), "seen"); } json!({"ok": true}) }
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
@@ -314,6 +335,24 @@ mod tests {
         assert_eq!(short(&format!("Saves a note. You must {}", "call this ".repeat(20))), "Saves a note.");
         let s = short(&"every single word, ".repeat(12));
         assert!(s.ends_with("word...") || s.ends_with("single...") || s.ends_with("every..."), "{s}");
+    }
+    #[test]
+    fn each_raptr_shows_only_what_it_knows() {
+        let h = home("known"); let (mine, rex) = ("6faba43e-1111-4222-8333-bbbbbbbbbbbb", "6faba43e-1111-4222-8333-cccccccccccc");
+        std::fs::write(root(&h).join("me.guid"), mine).unwrap();
+        for (g, w) in [(mine, "The person lives in Denver."), (rex, "The person sells bikes.")] {
+            let f = crate::notebook::of_home(&root(&h).join("homes").join(g)); std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, json!({"a": {"message": w}}).to_string()).unwrap();
+        }
+        let ask = |m: Value| handle(&h, &m);
+        let words = |key: &str| ask(json!({"t": "known", "key": key}))["lines"].as_array().unwrap().iter().map(|l| l["words"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((words(""), words(rex)), (vec!["You live in Denver.".into()], vec!["You sell bikes.".to_string()]));
+        assert!(words("../..").is_empty() && words("6faba43e-1111-4222-8333-dddddddddddd").is_empty());
+        assert_eq!(ask(json!({"t": "known-fix", "key": rex, "line": "a", "words": " "}))["ok"], false);
+        assert_eq!(ask(json!({"t": "known-fix", "key": rex, "line": "a", "words": "I sell boats."}))["ok"], true); assert_eq!(words(rex), ["I sell boats."]);
+        let gone = ask(json!({"t": "known-forget", "key": rex, "line": "a"})); assert!(words(rex).is_empty()); assert_eq!(words(""), ["You live in Denver."]);
+        ask(json!({"t": "known-back", "key": rex, "line": "a", "back": gone["back"]})); assert_eq!(words(rex), ["I sell boats."]);
+        let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
     fn a_new_window_has_its_first_herd_once() {
@@ -365,6 +404,18 @@ mod tests {
         assert!(soul().contains("Help with the garden") && !soul().contains("do not know yet") && soul().starts_with("You are a rappter."), "{}", soul());
         say("name='Willow'");
         assert!(soul().contains("Your name is Willow. What you are for: Help with the garden") && soul().matches("Who you are in this home").count() == 1, "{}", soul());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    /// Each new one looks like nobody else, as long as the window can draw a shape that is not here yet.
+    #[test]
+    fn a_newborn_gets_a_shape_nobody_has() {
+        let h = home("shapes");
+        for (n, k, about, _) in FIRST { let g = hatch(&h, n, about).unwrap()["key"].as_str().unwrap().to_string();
+            let p = h.join("mind/homes").join(&g).join("raptr.json"); let mut c = super::about(&h, &g); c["dino"] = json!(k); std::fs::write(p, c.to_string()).unwrap(); }
+        let mut new: Vec<String> = (0..3).map(|_| hatch(&h, "", "").unwrap()["dino"].as_str().unwrap().to_string()).collect(); new.sort();
+        assert_eq!(new, ["anky", "ptero", "stego"], "the three that nobody had");
+        let page = include_str!("../ui/chat.html");
+        for k in &KINDS[2..] { assert!(page.contains(&format!("<template id=\"{k}\"><svg")), "the window can draw {k}"); }
         let _ = std::fs::remove_dir_all(&h);
     }
     #[test]

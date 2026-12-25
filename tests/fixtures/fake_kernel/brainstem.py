@@ -93,15 +93,21 @@ def _chat(d):
     elif word == "think":   # through the one model call, twice with an agent in between when asked for `think twice`
         msgs = [{"role": "user", "content": rest}]
         try:
-            r, m = call_copilot(msgs, tools=[{"function": {"name": "Note"}}])
+            r, m = call_copilot(msgs, tools=[{"function": {"name": "Note"}}, {"function": {"name": "ManageMemory"}}])
             if r["choices"][0]["message"].get("tool_calls"):
                 run_tool_calls(r["choices"][0]["message"]["tool_calls"], {}); open(notes, "a").write("ran\n")
                 r, m = call_copilot(msgs + [{"role": "tool", "content": "done"}])
         except Exception as e: return R(502, {"error": str(e)})
         return R(200, {"response": r["choices"][0]["message"]["content"], "session_id": d.get("session_id") or "made-up", "agent_logs": "", "model": m, "voice_mode": False})
+    elif word == "when":   # with the words that stand before every talk
+        out = call_copilot([{"role": "system", "content": "Soul."}, {"role": "user", "content": rest}])[0]["choices"][0]["message"]["content"]
+    elif word == "mention":   # the same, with the memory at hand
+        out = call_copilot([{"role": "system", "content": "Soul."}, {"role": "user", "content": rest}], tools=[{"type": "function", "function": {"name": "ManageMemory"}}])[0]["choices"][0]["message"]["content"]
+    elif word == "then":   # the talk so far, and then this
+        out = call_copilot(before + [{"role": "user", "content": rest}])[0]["choices"][0]["message"]["content"]
     elif word == "break": return R(502, {"error": "Copilot usage limit reached"})
     else: out = "you said " + said
-    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "", "model": MODEL, "voice_mode": False})
+    return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "[%s] %s" % (f["function"]["name"], back) if word == "look" else "", "model": MODEL, "voice_mode": False})
 class C:
     def __enter__(self): return self
     def __exit__(self, *a): return False

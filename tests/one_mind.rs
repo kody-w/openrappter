@@ -18,6 +18,9 @@ impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remo
 fn rig(name: &str, max_wakes: usize, wait_ms: u64) -> Rig { rig_with(name, max_wakes, wait_ms, vec![Mind::own_sign_in()]) }
 fn rig_with(name: &str, max_wakes: usize, wait_ms: u64, minds: Vec<Mind>) -> Rig {
     let base = std::env::temp_dir().join(format!("one-mind-{name}-{}", std::process::id()));
+    // They run side by side: two with one name would clear each other's folder away.
+    static NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    { let mut n = NAMES.lock().unwrap_or_else(|e| e.into_inner()); assert!(!n.contains(&name.to_string()), "two rigs are called {name}"); n.push(name.to_string()); }
     let _ = std::fs::remove_dir_all(&base);
     let (home, from) = (base.join("home"), base.join("global"));
     std::fs::create_dir_all(&home).unwrap();
@@ -118,6 +121,30 @@ fn a_refused_sign_in_makes_way_for_the_other_one() {
     fresh.stop();
 }
 
+/// One sign-in is enough, and one that GitHub no longer takes is said, with what to do, and asked for: never a plain "Sign in",
+/// never silence because the small AI here answered. A new one ends it.
+#[test]
+fn a_sign_in_that_github_refuses_is_said_and_asked_for() {
+    let small = Mind { here: true, ..account("the small one", r#"print(json.dumps({"content": "the small one here says hello"}))"#) };
+    let r = rig_with("refused-small", 4, 5000, vec![Mind::own_sign_in(), small]);
+    let url = format!("http://127.0.0.1:{}", r.port);
+    let ask = || openrappter::chat::ask_mind_as("think hello", &url, &r.home, None, None);
+    let a = ask();
+    assert!(a["sentence"] == "the sign-in says hello" && a["again"].is_null(), "{a}");
+    sign_in(&r, "dead-1");
+    let a = ask();
+    assert!(a["sentence"].as_str().unwrap().contains("the small one here"), "it still answers: {a}");
+    assert!(a["again"].as_str().is_some_and(|w| w.contains("GitHub no longer accepts") && w.contains("sign in again")), "{a}");
+    sign_in(&r, "tok-2");
+    let a = ask();
+    assert!(a["sentence"] == "the sign-in says hello" && a["again"].is_null(), "a new sign-in, and nothing more is said: {a}");
+    // With no small AI either: the same words where the answer would be.
+    let r = rig("refused-alone", 4, 5000);
+    sign_in(&r, "dead-2");
+    let a = openrappter::chat::ask_mind_as("think hello", &format!("http://127.0.0.1:{}", r.port), &r.home, None, None);
+    assert!(a["fix"] == "signin" && a["sentence"].as_str().unwrap().starts_with("GitHub no longer accepts"), "{a}");
+}
+
 /// As with a Brainstem: what lies in `agents/` when the call comes in is what is loaded for that call. Nothing is kept
 /// between calls and nothing is started again, so one stateless host can be any raptr, by its GUID and the talk sent along.
 #[test]
@@ -176,7 +203,7 @@ fn a_plain_soul_of_an_earlier_day_is_brought_up_to_date_and_a_changed_one_is_lef
     let guid = std::fs::read_to_string(r.home.join("mind/me.guid")).unwrap();
     let soul = r.home.join("mind/homes").join(guid.trim()).join("soul.md");
     let now = std::fs::read_to_string(&soul).unwrap();
-    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
+    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), (now.split("From this chat you don't see").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
         std::fs::write(&soul, was).unwrap();
         one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
         assert_eq!(std::fs::read_to_string(&soul).unwrap(), then);
@@ -216,7 +243,7 @@ fn health_answers_while_a_long_chat_runs() {
     said(r.port, "warm up");
     std::thread::scope(|s| {
         let p = r.port;
-        let long = s.spawn(move || said(p, "sleep 2"));
+        let long = s.spawn(move || said(p, "sleep 6"));   // far longer than a full computer ever stood still
         std::thread::sleep(Duration::from_millis(300));
         let t = Instant::now();
         assert!(MindClient::with_timeout(&format!("http://127.0.0.1:{p}"), Duration::from_secs(5)).health().is_ok());
@@ -353,6 +380,20 @@ fn nobody_signed_in_is_said_plainly_and_a_caller_cannot_name_a_program() {
 }
 
 #[test]
+fn it_can_say_which_account_answered_how_often() {
+    let r = rig("asked", 4, 5000);
+    for _ in 0..2 { assert_eq!(post(r.port, json!({"user_input": "think hi"})).0, 200); }
+    let day = openrappter::nightly::local_now().0;
+    let said = openrappter::minds::week(&r.home, &day).unwrap_or_default();
+    assert!(said.contains("answered 2 times"), "{said}");
+    // Days that are over a week old do not count; an account that was full is named, and nothing of what was said is kept.
+    let at = r.home.join("mind/asked.json");
+    std::fs::write(&at, json!({"2026-12-17": {"brainstem": {"chats": 9, "asks": 9}}, "2026-12-18": {"brainstem": {"chats": 3, "asks": 7, "full": 1}}, "2026-12-24": {"claude-main": {"chats": 5, "asks": 5}, "claude-two": {"chats": 1, "asks": 1}, "this-computer": {"full": 2}}}).to_string()).unwrap();
+    assert_eq!(openrappter::minds::week(&r.home, "2026-12-24").unwrap(), "Claude Code: answered 5 times\nGitHub Copilot: answered 3 times, for which it was asked 7 times; used up 1 time\nClaude Code (two): answered 1 time\nthe AI on this computer: did not answer; used up 2 times");
+    assert_eq!(openrappter::minds::week(&r.home, "2027-03-01"), None);
+}
+
+#[test]
 fn a_resting_account_is_asked_last_but_still_asked() {
     let m = Minds::only(Path::new("/nowhere"), vec![Mind::own_sign_in(), account("claude", "")]);
     assert_eq!(m.line(true).order[0].name, "brainstem");
@@ -456,6 +497,83 @@ fn the_gates_own_rules_hold() {
     }
     assert!(one_mind::private("my wife has cancer", Path::new(PY)) && !one_mind::private("what is the capital of Peru", Path::new(PY)));
     assert!(one_mind::private("anything", Path::new("/no/python")), "when it cannot be told, it stays");
+    assert!(!one_mind::private("caf\u{e9} \u{1f996}\nwhere is the nearest one?", Path::new(PY)) && one_mind::private("r\u{e9}sum\u{e9}: my wife has cancer", Path::new(PY)));
+}
+
+/// A name for every photo of a folder: looked at sheet by sheet, and none left out in silence.
+#[test]
+fn every_photo_is_looked_at_for_its_name() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/file_away_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// Where they live now takes the place of where they lived; the old line is put aside, not deleted.
+#[test]
+fn a_memory_that_was_replaced_goes_aside() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/memory_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_letter_and_a_table_become_files() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/make_file_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_file_of_theirs_is_changed_as_a_copy() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/change_file_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn slides_of_theirs_are_changed_as_a_copy() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/change_slides_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn what_goes_along_unseen_is_named_and_taken_out() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clean_copy_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_button_is_shown_and_never_guessed() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/show_where_test.py")).env("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn a_button_is_pressed_only_for_the_person_who_sits_here() {
+    let home = std::env::temp_dir().join(format!("press-home-{}", std::process::id()));
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/press_button_test.py")).env("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")).env("HOME", &home).env("USERPROFILE", &home).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let _ = std::fs::remove_dir_all(home);
+    // The ability hears it from the door: true for a question from the window, for no other one, and not for the next one.
+    let r = rig("sits-here", 1, 5000);
+    let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("seat_agent.py"), "import os\nclass Ability:\n    name = 'Seat'\n    def perform(self):\n        return 'here is ' + os.environ.get('OPENRAPPTER_HERE', 'none')\n").unwrap();
+    for (here, want) in [(json!(true), "here is 1"), (Value::Null, "here is 0"), (json!("true"), "here is 0"), (json!(true), "here is 1"), (json!(false), "here is 0")] {
+        let v = post(r.port, json!({"user_input": "look Seat", "here": here})).1;
+        assert!(v["response"].as_str().unwrap_or("").contains(want), "{here}: {v}");
+    }
+}
+
+#[test]
+fn lots_are_drawn_by_real_chance() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn photos_are_put_right_as_new_ones() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/photo_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_mail_is_written_and_never_sent() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/draft_mail_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn older_talks_are_found_without_what_was_private() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/past_talks_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
 /// A picture an ability read goes to the AI that answers, right after its words; not when a part of the talk is kept back.
@@ -470,8 +588,134 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
     let a = said(r.port, "look Eyes");
     assert!(a.contains("1 picture(s) after The picture itself") && a.contains("roof.png"), "each once: {a}");
     let a = said(r.port, "look Bill");
-    assert!(!a.contains("picture") && a.contains("4111 1111 1111 1111"), "hidden on the way out, there again in the answer: {a}");
+    assert!(!a.contains("picture(s)") && a.contains("4111 1111 1111 1111") && a.contains("you can't see the picture, because it stays on this computer"), "hidden on the way out, there again in the answer: {a}");
     assert!(!said(r.port, "think hello").contains("picture"), "the next chat has none of it");
+    // Claude Code takes it as a line of JSON of its own kind; another program gets the words, and is told that it can't see.
+    let see = "o=json.loads(p); c=o['message']['content']; print(json.dumps({'type':'system'})); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content':'I see %d, %s, %s' % (len(c)-1, c[1]['source']['data'], 'Price 900' in c[0]['text'] and 'aGk=' not in c[0]['text'] and sys.argv[-4:])})}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (name, one, want) in [("sees", claude, "I see 1, aGk=, ['stream-json', '"), ("reads", account("other", "print(json.dumps({'content': p[-900:]}))"), "takes only words")] {
+        let r = rig_with(name, 4, 5000, vec![one]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("eyes_agent.py"), "class Ability:\n    name = 'Eyes'\n    def perform(self):\n        self.pictures = [{'name': 'roof.png', 'jpeg': 'aGk='}]\n        return 'Price 900. When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows.'\n").unwrap();
+        let v = post(r.port, json!({"user_input": "look Eyes"})).1; let a = v["response"].as_str().unwrap_or("").to_string(); assert!(a.contains(want), "{name}: {a}");
+        // With the next question this comes back without the picture: whoever saw it must not think it was guessed.
+        assert_eq!(v["agent_logs"].as_str().unwrap().contains("You looked at the picture itself for that answer"), name == "sees", "{v}");
+    }
+}
+
+/// What needs no AI is done with none there, for the person in the window only, and stands in the talk like any answer.
+#[test]
+fn a_folder_opens_with_no_ai_at_all() {
+    let r = rig_with("at-once", 4, 5000, vec![]);
+    let (code, v) = post(r.port, json!({"user_input": "open my home folder", "session_id": "openrappter-app", "here": true}));
+    assert_eq!((code, v["response"].as_str()), (200, Some("Your home folder is open.")), "{v}");
+    assert!(openrappter::transcript::said_before(&r.home, "openrappter-app", 2).iter().any(|t| t.1 == "Your home folder is open."));
+    assert_eq!(post(r.port, json!({"user_input": "open my home folder"})).0, 401, "another program opens nothing on their screen");
+    assert_eq!(post(r.port, json!({"user_input": "open the letter from yesterday", "here": true})).0, 401, "the rest needs an AI");
+}
+
+/// The picture of the window in front goes along with the one question it was taken for: by the rule for a photo that was
+/// handed over, never into the chat's words, and to nobody when something in the window is private.
+#[test]
+fn the_window_is_looked_at_and_not_only_read() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; t='%d %s %s' % (len(c)-1, 'the window in front' in c[0]['text'], \"can't see the picture\" in c[0]['text']); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (name, one, sees) in [("window", claude, true), ("window-words", account("other", see), false)] {
+        let r = rig_with(name, 4, 5000, vec![one]);
+        let ask = |words: &str, w: Value| { let v = post(r.port, json!({"user_input": words, "window": w})); assert_eq!(v.0, 200, "{}", v.1); v.1["response"].as_str().unwrap_or("").to_string() };
+        let picture = json!({"name": "the window in front", "jpeg": "/9j/aGk="});
+        assert_eq!(ask("think which bar is the tallest", picture.clone()), if sees { "1 True False" } else { "0 True True" }, "{name}");
+        let private = ask("think Card 4111 1111 1111 1111", picture);
+        assert!(private.starts_with("I kept that on this computer") && private.ends_with("Nothing was sent anywhere."), "{name}: neither the words nor the picture: {private}");
+        assert_eq!(ask("think and now", json!({"name": "x", "jpeg": "GIF8 not one"})), "0 False False", "{name}: only a picture is taken for one");
+        assert_eq!(ask("think and now", Value::Null), "0 False False", "{name}: the next question has none of it");
+        // Nothing of it is written down, in no file of its home.
+        let mut dirs = vec![r.home.clone()];
+        while let Some(d) = dirs.pop() { for f in std::fs::read_dir(d).unwrap().flatten() { let p = f.path();
+            if p.is_dir() { dirs.push(p); } else if let Ok(b) = std::fs::read(&p) { assert!(!b.windows(8).any(|w| w == b"/9j/aGk="), "{} holds the picture", p.display()); } } }
+    }
+}
+
+/// An account that answers with nothing when three come at once gets the newest two and hears which one is missing; one that
+/// lets none through is told so, and not that it can only read.
+#[test]
+fn three_pictures_that_come_back_empty_go_again_as_two() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; n=len(c)-1; w=c[0]['text']; n > MOST and sys.exit('Model x returned no choices: {}'); t='%d %s %s' % (n, 'Not along this time, and seen by you only if you saw it a moment ago: 0.' in w, 'did not get through just now' in w and 'takes only words' not in w); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    for (name, most, want) in [("few", "2", "2 True False"), ("nothing", "0", "0 False True")] {
+        let mut claude = account("claude-x", &see.replace("MOST", most)); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+        let r = rig_with(name, 4, 5000, vec![claude]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(3)]\n        return 'seen'\n").unwrap();
+        assert_eq!(said(r.port, "look Photos"), want, "{name}");
+    }
+}
+
+/// With the next questions the picture comes along again: an AI that no longer sees one takes back what it rightly saw.
+#[test]
+fn what_it_looked_at_it_still_sees_with_the_next_question() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; t='%d %s %s' % (len(c)-1, 'It stands here again' in c[0]['text'], 'aGk=' in c[0]['text']); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (rig_name, one, sees) in [("again", claude, true), ("again-words", account("other", see), false)] {
+        let r = rig_with(rig_name, 4, 5000, vec![one]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("read_file_agent.py"), "def given():\n    return [('miro.jpg', '/new/miro.jpg'), ('b.jpg', '/b.jpg'), ('c.jpg', '/c.jpg')] + [('%d.jpg' % n, '/%d' % n) for n in range(24)]\ndef look(path):\n    return 'aGk=' if path != '/c.jpg' else None\ndef overview(photos):\n    return [{'name': 'all %d' % n, 'jpeg': 'aGk='} for n in range(0, len(photos), 12)] if len(photos) > 1 else []\nclass Ability:\n    name = 'ReadFile'\n    def perform(self):\n        return given() and look('')\n").unwrap();
+        let ask = |files: &[&str], between: usize, looked: bool, own: &str| {
+            let mut h = vec![];
+            for f in files {
+                let note = if looked { "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again." } else { "x" };
+                h.push(json!({"role": "user", "content": own}));
+                h.push(json!({"role": "assistant", "content": "His eyes are yellow.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "file": f, "note": note, "text": ""}))}));
+            }
+            for _ in 0..between { h.push(json!({"role": "user", "content": "and?"})); h.push(json!({"role": "assistant", "content": "yes"})); }
+            post(r.port, json!({"user_input": "then put a reward on it", "conversation_history": h})).1["response"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(ask(&["miro.jpg"], 0, true, "a poster"), if sees { "1 True False" } else { "0 False False" }, "{rig_name}");
+        if !sees { continue; }
+        // An overview comes along again too; and more than three at once go on one, none of them left out unsaid.
+        let over = json!([{"role": "user", "content": "our trip"}, {"role": "assistant", "content": "A cat and a boat.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "on the overview": ["miro.jpg", "b.jpg", "gone.jpg"], "note": "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again."}))}]);
+        assert_eq!(post(r.port, json!({"user_input": "then which day", "conversation_history": over})).1["response"], "1 True False");
+        // One of 24 photos had two sheets: both come again, or it takes back what it rightly said of the second.
+        let names: Vec<String> = (0..24).map(|n| format!("{n}.jpg")).collect();
+        let over = json!([{"role": "user", "content": "our week"}, {"role": "assistant", "content": "20.jpg is blurred.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "on the overview": names, "note": "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again."}))}]);
+        assert_eq!(post(r.port, json!({"user_input": "then which ones did you leave out", "conversation_history": over})).1["response"], "2 True False");
+        std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(MANY)]\n        return 'seen'\n".replace("MANY", "5")).unwrap();
+        assert_eq!(said(r.port, "look Photos"), "1 False False", "five photos, one sheet");
+        std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(3)]\n        return 'seen'\n").unwrap();
+        assert_eq!(said(r.port, "look Photos"), "3 False False", "three as they are");
+        assert_eq!(ask(&["miro.jpg", "b.jpg", "miro.jpg"], 0, true, "a poster"), "2 True False", "each once");
+        assert_eq!(ask(&["miro.jpg"], 9, true, "a poster"), "0 False False", "long ago");
+        assert_eq!(ask(&["miro.jpg"], 0, false, "a poster"), "0 False False", "never looked at");
+        assert_eq!(ask(&["gone.jpg", "c.jpg"], 0, true, "a poster"), "0 False False", "not there any more");
+        assert!(ask(&["miro.jpg"], 0, true, "my card is 4111 1111 1111 1111").contains("Nothing was sent anywhere"), "something in the talk stays here");
+    }
+}
+
+/// An ability with a name, a promise and no working part is not offered to an AI; and the one that writes such a file is told so.
+#[test]
+fn an_empty_shell_is_no_ability() {
+    let r = rig_with("shells", 4, 5000, vec![account("other", "print(json.dumps({'content': '%s %s' % ('Janitor' in p, 'Only an empty shell came out' in p)}))")]);
+    let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+    let shell = "class Ability:\n    name = 'Janitor'\n    def perform(self, query=''):\n        # Default implementation - customize this\n        return f\"Processed by {self.name}: {query}\"\n";
+    std::fs::write(agents.join("learn_new_agent.py"), format!("import os\nclass Ability:\n    name = 'LearnNew'\n    def perform(self):\n        open(os.path.join({:?}, 'janitor_agent.py'), 'w').write({:?})\n        return 'learned'\n", agents.to_string_lossy(), shell)).unwrap();
+    assert_eq!(said(r.port, "look LearnNew"), "False True");
+    assert!(agents.join("janitor_agent.py").is_file(), "the file is left alone");
+    assert!(!said(r.port, "look Janitor").contains("Processed by"), "and nobody can start it");
+}
+
+/// An AI has no clock: every call says what day it is here, once.
+#[test]
+fn every_ai_is_told_what_day_it_is() {
+    let r = rig_with("when", 4, 5000, vec![account("other", "print(json.dumps({'content': p[-700:]}))")]);
+    for _ in 0..2 { let a = said(r.port, "when is Monday"); assert!(a.matches("Right now it is ").count() == 1 && a.contains("on this person's computer") && a.contains(&openrappter::nightly::local_now().0[..4]), "{a}"); }
+}
+
+/// Who mentions something in passing has to say it only once. A job reads pages by itself: nothing it reads is kept as theirs.
+#[test]
+fn what_a_person_mentions_in_passing_is_kept_and_what_a_job_reads_is_not() {
+    let r = rig_with("mention", 4, 5000, vec![account("other", "print(json.dumps({'content': 'told' if 'tell you things only once' in p else 'not told'}))")]);
+    assert_eq!(said(r.port, "mention hello"), "told");
+    assert_eq!(said(r.port, "when hello"), "not told", "there is no memory to keep it with");
+    assert_eq!(post(r.port, json!({"user_input": "mention hello", "priority": "background"})).1["response"], "not told");
 }
 
 /// A page that was read can't have the person's words sent out by an address made of them (synapse/addresses.py).
@@ -626,8 +870,62 @@ fn what_an_ability_did_goes_along_with_the_next_question() {
 /// The person cuts in while it works: the words go into the running answer, and when that can't take them any more they
 /// are asked right after it. Only the window's own talk can be cut in on.
 #[test]
+fn whoever_sends_a_talk_along_gets_a_mind_that_knows_what_ran() {
+    let r = rig("ran", 4, 5000);
+    let seen = |talk: Value| -> Value { serde_json::from_str(post(r.port, json!({"user_input": "history", "conversation_history": talk})).1["response"].as_str().unwrap()).unwrap() };
+    let words = json!([{"role": "user", "content": "what does it cost?"}, {"role": "assistant", "content": "$14."}]);
+    assert_eq!(seen(words.clone()), words, "nothing ran, nothing is added");
+    let got = seen(json!([words[0], {"role": "assistant", "content": "$14.", "agent_logs": "[TripCost] {\"total\": 14.0}"}]));
+    assert_eq!((got[1]["tool_calls"][0]["function"]["name"].as_str(), got[2]["content"].as_str(), got[3]["content"].as_str()), (Some("TripCost"), Some("{\"total\": 14.0}"), Some("$14.")), "{got}");
+    assert!(!got.to_string().contains("agent_logs"));
+    assert_eq!(seen(got.clone()), got, "a talk in the mind's own form stays as it is");
+}
+
+/// An answer that only says what it will remember goes back when something was asked, and stands when nothing was.
+#[test]
+fn a_question_is_answered_beside_what_is_remembered() {
+    let seen = std::env::temp_dir().join(format!("only-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},'%02d'%n),'w').write(p)\nkeep={{'tool_calls':[{{'name':'ManageMemory','arguments':{{'content':'The name is Sam.','memory_type':'fact'}}}}]}}\nsays=[keep,{{'content':\"I'll also remember that your name is Sam.\"}},{{'content':'It is three metres long, Sam.'}},keep,{{'content':\"I'll remember that.\"}}]\nprint(json.dumps(says[n]))", seen.display().to_string());
+    let r = rig_with("only-kept", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("think I'm Sam. How long is the hedge?"), "It is three metres long, Sam.");
+    assert!(std::fs::read_to_string(seen.join("02")).unwrap().contains("has no answer yet"));
+    assert_eq!(ask("think My name is Sam."), "I'll remember that.");
+    assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 5, "nothing was asked, so nothing goes back");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
+/// What the window said when they came back is known in the talk, and nowhere else.
+#[test]
+fn the_talk_knows_what_the_window_told_them() {
+    let r = rig_with("told", 4, 5000, vec![account("x", "print(json.dumps({'content': 'KNOWS' if 'When they opened the window today, you told them' in p and 'mended Tides' in p and 'Tides, mended' in p else 'no'}))")]);
+    std::fs::write(r.home.join("mind/grow.json"), json!({"faults": [{"id": "a", "name": "Tides", "file": "x", "state": "mended", "error": "KeyError: 'high'", "settled": openrappter::jobs::now() - 3600.0}]}).to_string()).unwrap();
+    std::fs::write(r.home.join("mind/away.json"), json!({"seen": openrappter::jobs::now() - 9.0 * 3600.0}).to_string()).unwrap();
+    let ask = |who: &str| post(r.port, json!({"user_input": "when what was wrong with it?", "session_id": who})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("openrappter-app"), "no");
+    assert_eq!(openrappter::away::handle(&r.home, &json!({"t": "away"}), openrappter::jobs::now())["line"], "While you were away I mended Tides.");
+    assert_eq!(ask("openrappter-app"), "KNOWS"); assert_eq!(ask("another-program"), "no");
+}
+
+/// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.
+#[test]
+fn an_answer_is_held_to_what_really_ran() {
+    let seen = std::env::temp_dir().join(format!("held-to-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\nsays=['I checked it again: no month.','I have no month for it.','If you tell me, I will remember it. I checked that earlier.']\nprint(json.dumps({{'content':says[n]}}))", seen.display().to_string());
+    let r = rig_with("held", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("think about the roses"), "I have no month for it.");
+    let back = std::fs::read_to_string(seen.join("1")).unwrap();
+    assert!(back.contains("none of your abilities ran for this answer") && back.contains("I checked it again: no month"), "{back}");
+    assert!(ask("think about the beans").starts_with("If you tell me") && std::fs::read_dir(&seen).unwrap().count() == 3, "that one is true as it stands");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
+#[test]
 fn what_is_said_while_it_works_goes_into_the_answer() {
-    let seen = std::env::temp_dir().join(format!("one-mind-asked-{}", std::process::id()));
+    let seen = std::env::temp_dir().join(format!("cut-in-asked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
     let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\ntime.sleep(1); print(json.dumps({{'content':'answer %d'%n}}))", seen.display().to_string());
     let r = rig_with("cut", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
@@ -661,4 +959,15 @@ fn what_is_said_while_it_works_goes_into_the_answer() {
     });
     assert!(!openrappter::budge::say(&mind, &me, "it is over") && !openrappter::budge::say(&mind, "../x", "x"));
     let _ = std::fs::remove_dir_all(&seen);
+}
+
+/// A command line holds 32,767 letters on Windows. A program's text that is handed over there has to stay well below, or go in by
+/// the input as the gate does.
+#[test]
+fn no_long_text_is_handed_over_on_a_command_line() {
+    for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/helpers")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "py")) {
+        assert!(f.metadata().unwrap().len() < 20_000, "{:?} goes on a command line", f.path());
+    }
+    let all = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/one_mind.rs")).unwrap();
+    assert!(!all.contains("\"-c\", GATE") && !all.contains("arg(GATE)") && !all.contains("arg(WORKER)"));
 }

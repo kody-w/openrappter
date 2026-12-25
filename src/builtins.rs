@@ -349,7 +349,7 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     // Ability shelves: how many it has, and one step back.
     if l.contains("abilities") && !l.contains("undo") && meant_for_me(&l) {
         let a = crate::shelves::agents_dir(home);
-        return Some(if a.is_dir() { crate::shelves::line(&a) } else { "I have no abilities yet. Sign me in, and I set up my own.".into() });
+        return Some(if a.is_dir() { crate::shelves::line(&a) } else { "I have no abilities yet. Sign in, and I set up my own.".into() });
     }
     if l.contains("undo") && (l.contains("shelves") || l.contains("shelf")) {
         let n = crate::shelves::undo(home, &crate::shelves::agents_dir(home));

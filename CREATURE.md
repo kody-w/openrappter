@@ -8,7 +8,7 @@ Base design: the open-source OpenRappter (kody-w/openrappter): a creature in the
 Free tuition: Tamagotchi feels alive by changing state without demanding anything; Clippy was hated for speaking first.
 
 ## Where it lives
-- Mac: the notch (menu-bar icon on Macs without one). Windows: by the clock. Always visible, small, never a window.
+- Mac: the menu bar, beside the notch. Windows: by the clock. Always visible and small; its window with the chat opens when you click it.
 - It has a name you give it, and a color and posture that are its mood.
 
 ## Its moods (one look each, a word under it)
@@ -18,18 +18,18 @@ Free tuition: Tamagotchi feels alive by changing state without demanding anythin
 | listening | a key is held | ears up, blue |
 | thinking | working on your ask | moving |
 | speaking | answering | blue, words in the notch |
-| needs you | a card waits | 🦖❗ in the bar, no words there; "needs you" is in the tooltip and on the card itself |
+| needs you | a card waits | just the dino in the bar (Kody, 2026-12-23), no mark and no count; "needs you" is in the tooltip and on the card itself |
 | hungry | can't think (not signed in, no mind) | orange, says why in its own voice |
 | busy on its own | doing a job you gave it earlier | slow pulse, a word on what |
 | little life | idle moments: yawning at night, waking in the morning, proud when a job lands, curious when it noticed something | small animation, no sound, no words unless clicked |
 
-The figure is a placeholder lizard today; the hosted 3D rappter replaces it later.
+The figure is a small dinosaur in the menu bar.
 
-## How you reach it (three hold-keys, same on every desktop)
+## How you reach it (three hold-keys on a Mac; on Windows one types so far)
 - Hold ⌥ Space: it listens, thinks, answers out loud and in the notch.
 - Hold ⌃⌥ Space: it types what you said into the app you are in.
 - Hold ⇧⌥ Space: it reads the window in front of you and answers about it.
-- Click it: the same as ⌥ Space, with a line to type in. Typing is one way in, not the product.
+- Click it: the window with the chat, to type or to talk. Typing is one way in, not the product.
 
 ## What it does on its own (alive, never loud)
 - It keeps doing jobs you gave it and shows "busy on its own" while it does.
@@ -38,18 +38,18 @@ The figure is a placeholder lizard today; the hosted 3D rappter replaces it late
 - Its notebook of what it remembers is yours to open and fix.
 
 ## Open questions for Kody (from the stack sweep)
-1. A card left alone: Swift lets it wait or expire; Rust picks the recommended answer after 30 s / 10 min. Proposal: notes may auto-file; a real choice never auto-answers on the desktop.
+1. A card left alone (settled on 2026-12-25): a note is filed after 30 seconds, and a choice that does something waits for a press. Only another program's question without an action goes on with what that program recommended, after 10 minutes.
 2. Memory: two stores today (FactBook .txt and the Brainstem's memory.json). Proposal: one notebook, the Brainstem's memory.json.
 3. Wildhaven still reaches devices by its own route. Proposal: it goes through this creature's cards only.
 
 ## How it asks
 - One card at a time, one plain sentence, a button per choice (Allow once, No, Always; Later means quiet).
 - Every card also takes a free-text line to steer it (Kody, 2026-11-25: "there should be where I can type in freetext to steer here").
-- A card never takes the keyboard. Unanswered cards fall back to where they came from.
+- A card never takes the keyboard.
 - No need is invented. Speaking up is earned: interruptions only go down.
 
 ## Never
-- A chat window, a dashboard, a settings page up front.
+- A dashboard or a settings page up front; a window nobody opened.
 - A promise on screen it cannot keep (a key that is not built).
 - Popping up during tests or unasked.
 

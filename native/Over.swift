@@ -27,7 +27,7 @@ private final class Voice: @unchecked Sendable {
 @_cdecl("rappter_over_quiet") public func rappterOverQuiet() -> Double { Voice.last.quiet }
 
 @available(macOS 26.0, *)
-private actor OverEars {
+actor OverEars {
     static let one = OverEars()
     private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, work: [Task<Void, Never>] = [], analyzer: SpeechAnalyzer?
 

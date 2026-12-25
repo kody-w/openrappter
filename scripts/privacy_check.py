@@ -8,6 +8,7 @@ PRIVACY_DENY secret (comma separated). Exit 0 clean, 1 with one line per finding
 import os, re, subprocess, sys
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
+HEAD = sys.argv[2] if len(sys.argv) > 2 else "HEAD"
 PATTERNS = [
     (r"(?<![\w}.])/Users/(?!me/|you/|name/|runner/|example/)[a-z][a-z0-9_-]+/", "a personal macOS path"),
     (r"(?<![\w}.])/home/(?!runner|someone|user\b)[a-z][a-z0-9_-]+/", "a personal Linux path"),
@@ -23,10 +24,10 @@ SKIP = ("scripts/privacy_check.py", "Cargo.lock")
 
 
 def added_lines(base):
-    try:
-        diff = subprocess.run(["git", "diff", "--unified=0", f"{base}...HEAD"], capture_output=True, text=True, check=True).stdout
-    except subprocess.CalledProcessError:
-        diff = subprocess.run(["git", "diff", "--unified=0", "HEAD~1"], capture_output=True, text=True).stdout
+    diff = subprocess.run(["git", "diff", "--unified=0", f"{base}...{HEAD}"], capture_output=True, text=True, errors="ignore")
+    if diff.returncode:
+        sys.exit(f"privacy: nothing was checked, there is no {base} to compare with")
+    diff = diff.stdout
     path = None
     for line in diff.splitlines():
         if line.startswith("+++ b/"):

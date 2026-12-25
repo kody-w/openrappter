@@ -17,6 +17,8 @@ pub trait MindLink: Send + Sync {
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure>;
     /// The same for the person's own turn: the one that `stop` calls off. Work in the background is never called off by it.
     fn turn(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.chat(message, session, history) }
+    /// The same with the picture of the window in front, for this one question. A mind that can't take one gets the words.
+    fn turn_seeing(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], _window: Option<&str>) -> Result<MindReply, CreatureFailure> { self.turn(message, session, history) }
     /// Call off the person's turn that is being answered, if there is one.
     fn stop(&self) {}
     /// The GitHub sign-in, when the mind can do it: a code to paste, then "is it done yet?". A mind that cannot says Unavailable.
@@ -201,8 +203,9 @@ impl MindLink for Brainstems {
         for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if let Some(h) = self.look() { return Ok(h); } }
         Err(CreatureFailure::Unavailable)
     }
-    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, false) }
-    fn turn(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, true) }
+    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, false, None) }
+    fn turn(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, true, None) }
+    fn turn_seeing(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], window: Option<&str>) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, true, window) }
     fn stop(&self) {
         let Some((at, key)) = self.asking.lock().unwrap().take() else { return };
         std::thread::spawn(move || { MindClient::with_timeout(&at, Duration::from_secs(5)).stop(&key); });
@@ -217,7 +220,7 @@ impl MindLink for Brainstems {
     }
 }
 impl Brainstems {
-    fn ask_mind(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], turn: bool) -> Result<MindReply, CreatureFailure> {
+    fn ask_mind(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], turn: bool, window: Option<&str>) -> Result<MindReply, CreatureFailure> {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
@@ -247,7 +250,11 @@ impl Brainstems {
         let longest = crate::synapse::LONGEST + Duration::from_secs(150);
         let ask = |at: &str| {
             if turn { *self.asking.lock().unwrap() = Some((at.to_string(), key.clone())); }
-            let r = MindClient::with_timeout(at, longest).keyed(&key).chat(&words, session, history);
+            // The picture goes to its own mind only, which knows when it has to stay here (synapse/worker.py).
+            let see = window.filter(|_| at == crate::mind::own_mind_url());
+            let c = MindClient::with_timeout(at, longest).keyed(&key).seeing(see);
+            // A planned job comes this way too (jobs.rs), and then nobody sits here: it may touch nothing on the screen.
+            let r = if turn { c.here() } else { c }.chat(&words, session, history);
             self.asking.lock().unwrap().take_if(|a| a.1 == key);
             r
         };
@@ -428,6 +435,7 @@ impl Driver {
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
             let speaker = Arc::new(Mutex::new(crate::narrate::Speaker::new()));
             let mut aloud = false;
+            let window: Arc<Mutex<Option<(i64, String)>>> = Arc::default();   // the picture of the window in front, until its question goes out
             loop {
                 let event = match first.take() { Some(e) => Some(e), None => match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(e) => Some(e), Err(RecvTimeoutError::Timeout) => None, Err(RecvTimeoutError::Disconnected) => return } };
@@ -439,6 +447,7 @@ impl Driver {
                                 E::FindMind(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Found(id, l.find())); }); }
                                 E::Chat(id, message, session, history) => {
                                     let (l, b, dir) = (link.clone(), back.clone(), chats_dir.clone());
+                                    let seen = window.lock().unwrap().take().filter(|(of, _)| *of == id).map(|(_, p)| p);
                                     std::thread::spawn(move || {
                                         let asked_at = crate::jobs::now();
                                         // Naming it and "remember that ..." are done here; every other ask carries its name and the owner's facts.
@@ -451,7 +460,7 @@ impl Driver {
                                                 if let Some(p) = page { senses.insert("ui".to_string(), p); }
                                                 Ok(MindReply { text: words.clone(), senses, session_id: session.clone(), raw: words, agent_logs: String::new() })
                                             }
-                                            crate::companion::Turn::Mind(m) => l.turn(&m, session.as_deref(), &history),
+                                            crate::companion::Turn::Mind(m) => l.turn_seeing(&m, session.as_deref(), &history, seen.as_deref()),
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
                                         let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
@@ -486,7 +495,8 @@ impl Driver {
                                     // Never for a gateway card: its action is for whoever asked there.
                                     if let (Some(action), Some(home), false) = (option.action.clone(), job_home.clone(), need.is_gateway()) {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
-                                        if crate::nightly::is_own_card(&action) {
+                                        if crate::clock::apply(&home, &action) {}
+                                        else if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
                                             std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::feed::apply(&home, &crate::needs::home(), &action)).or_else(|| crate::nightly::apply(&home, &action)); });
                                         }
@@ -502,7 +512,11 @@ impl Driver {
                                 E::StartEars(id) => { let _ = ear.send(crate::senses::Ear::Start(id)); }
                                 E::StopEars(id) => { let _ = ear.send(crate::senses::Ear::Stop(id)); }
                                 E::CancelEars => { let _ = ear.send(crate::senses::Ear::Cancel); }
-                                E::ReadScreen(id, _) => { let (n, b) = (senses.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::ScreenRead(id, n.read_window())); }); }
+                                E::ReadScreen(id, _) => { let (n, b, w) = (senses.clone(), back.clone(), window.clone()); std::thread::spawn(move || {
+                                    let words = n.read_window();
+                                    *w.lock().unwrap() = n.window_picture().map(|p| (id, p));
+                                    let _ = b.send(CreatureEvent::ScreenRead(id, words));
+                                }); }
                                 E::Dictate(id, words) => { let (n, b) = (senses.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Dictated(id, n.type_words(&words))); }); }
                                 _ => {}   // start-at-sign-in is not built on this runner yet
                             }
@@ -512,8 +526,10 @@ impl Driver {
                     let ids: Vec<String> = cards.needs.iter().map(|n| n.id.clone()).collect();
                     if ids == seen { break; }
                     // A new card that needs an OK is read aloud (voice on only); it waits in line like any reply.
-                    if job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) {
-                        for n in cards.needs.iter().filter(|n| !seen.contains(&n.id)) { if let Some(w) = crate::narrate::card_words(n) { speaker.lock().unwrap().push(&w); } }
+                    // One counted in minutes ("in ten minutes tell me…") is said in any case: they stand in the kitchen.
+                    let voice = job_home.as_ref().is_some_and(|h| crate::voice::is_on(h));
+                    {
+                        for n in cards.needs.iter().filter(|n| voice || n.source.as_deref() == Some(crate::clock::TIMER)).filter(|n| !seen.contains(&n.id)) { if let Some(w) = crate::narrate::card_words(n) { speaker.lock().unwrap().push(&w); } }
                     }
                     seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
                 }

@@ -75,3 +75,39 @@ fn version_and_help_start_with_the_pack_name() {
     assert!(v.contains(&openrappter::version::line()), "{v}");
     assert!(openrappter::unknown::help().starts_with("OpenRappter: "));
 }
+
+/// They are dinos, of many kinds. "raptr" stays only as a name inside the code: no person and no AI reads it.
+#[test]
+fn nobody_reads_the_word_raptr() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("ui/chat.html"), root.join("README.md")];
+    for d in ["src", "agents", "native"] { files.extend(std::fs::read_dir(root.join(d)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs" || x == "py" || x == "swift"))); }
+    let mut bad = vec![];
+    for f in files {
+        let all = std::fs::read_to_string(&f).unwrap();
+        let text = all.split("#[cfg(test)]").next().unwrap();
+        for (n, line) in text.lines().enumerate() {
+            let l = line.trim_start();
+            if l.starts_with("//") || l.starts_with('#') || l.starts_with("\"\"\"") || l.starts_with("/*") { continue; }
+            // Words between quotes with a space in them are read by somebody; a bare name is not.
+            for s in line.split('"').skip(1).step_by(2).filter(|s| s.contains(' ') && !s.contains("t === ")) {
+                if s.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "raptr" || w == "raptrs") { bad.push(format!("{}:{}: {s}", f.file_name().unwrap().to_string_lossy(), n + 1)); }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "say dino: {bad:#?}");
+}
+
+/// It types for you and it does not press buttons, so nothing a person reads says that it can. The day it can press,
+/// this test goes, and the words come back.
+#[test]
+fn nobody_reads_that_it_clicks_for_them() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![root.join("README.md"), root.join("ui/opening.html"), root.join("ui/chat.html")];
+    for d in ["src", "agents", "native", "docs"] { files.extend(std::fs::read_dir(root.join(d)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| ["rs", "py", "swift", "md"].iter().any(|e| x == *e)))); }
+    let bad: Vec<String> = files.iter().flat_map(|f| {
+        let l = std::fs::read_to_string(f).unwrap().to_lowercase();
+        ["click and type", "click or type for", "type or click", "type and click", "click for you", "press buttons for you", "clicks for you"].iter().filter(|w| l.contains(**w)).map(|w| format!("{}: {w}", f.file_name().unwrap().to_string_lossy())).collect::<Vec<_>>()
+    }).collect();
+    assert!(bad.is_empty(), "it can't click yet: {bad:#?}");
+}

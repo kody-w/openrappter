@@ -19,6 +19,5 @@ RUN test -d /root/.openrappter/.git
 # Verify binary works
 RUN bash -l -c 'openrappter --version'
 
-# A gateway that runs during an upgrade is a new one afterwards, at the same port
-COPY upgrade-restarts-gateway.sh /tmp/upgrade-restarts-gateway.sh
-RUN bash /tmp/upgrade-restarts-gateway.sh --this-machine-is-thrown-away /tmp/install.sh
+# A new install is as git has it. One that counts as changed is never updated.
+RUN git -C /root/.openrappter status --porcelain | tee /tmp/changed && test ! -s /tmp/changed

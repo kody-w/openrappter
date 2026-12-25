@@ -1400,36 +1400,6 @@ resolve_npm_conflicts() {
     fi
 }
 
-# ── Gateway Restart ────────────────────────────────────────
-# A gateway that was running before the upgrade still runs the old version. It notes itself in its home (typescript/src/cli/gateway.ts).
-detect_and_restart_gateway() {
-    local home="${OPENRAPPTER_HOME:-$INSTALL_DIR}" bin port out status=0
-    port="$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$home/gateway-run.json" 2>/dev/null || true)"
-    if [[ "$BIN_NAME" == openrappter ]]; then
-        bin="$(resolve_openrappter_bin 2>/dev/null || true)"
-    else
-        bin="$(get_bin_dir)/$BIN_NAME" # An installation beside another one: never with the other one's program.
-    fi
-    if [[ -z "$port" || ! -x "$bin" ]]; then
-        return 0
-    fi
-
-    # The note outlives a gateway that crashed. One too busy to answer in time (28) is there all the same.
-    curl -fsS --max-time 5 "http://127.0.0.1:$port/health" >/dev/null 2>&1 || status=$?
-    if [[ "$status" != 0 && "$status" != 28 ]]; then
-        return 0
-    fi
-
-    ui_info "Restarting the gateway, so that it runs the new version"
-    if out="$(OPENRAPPTER_HOME="$home" OPENRAPPTER_PORT="$port" "$bin" gateway restart 2>&1)"; then
-        ui_success "Gateway restarted"
-    else
-        # A lease or an open question may hold it, and it says so. The installation itself is done.
-        ui_warn "The gateway was not restarted: ${out##*$'\n'}"
-        ui_info "Restart it later: $BIN_NAME gateway restart"
-    fi
-}
-
 # ── Doctor/Migration ────────────────────────────────────────
 run_doctor_if_available() {
     local bin
@@ -2641,7 +2611,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -2882,11 +2852,6 @@ main() {
 
     # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
-
-    # Gateway restart on upgrades
-    if [[ "$is_upgrade" == "true" ]]; then
-        detect_and_restart_gateway
-    fi
 
     # Doctor/migration check on upgrades
     if [[ "$is_upgrade" == "true" ]]; then

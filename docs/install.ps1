@@ -1057,7 +1057,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });

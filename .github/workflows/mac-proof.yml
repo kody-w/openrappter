@@ -16,7 +16,6 @@ on:
       - 'install.sh'
       - 'tests/mac/**'
       - 'tests/install/rehearse-fresh-mac.sh'
-      - 'tests/install/upgrade-restarts-gateway.sh'
       - '.github/workflows/mac-proof.yml'
   workflow_dispatch:
 
@@ -56,7 +55,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash tests/install/rehearse-fresh-mac.sh
-      - run: bash tests/install/upgrade-restarts-gateway.sh --this-machine-is-thrown-away
 
   app:
     name: Start the Mac app

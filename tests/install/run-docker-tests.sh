@@ -37,8 +37,6 @@ for test_name in "${TESTS[@]}"; do
     # Copy install.sh into the Docker context
     cp "$REPO_ROOT/install.sh" "$test_dir/install.sh"
 
-    if [[ "$test_name" == "git-method" ]]; then cp "$SCRIPT_DIR/upgrade-restarts-gateway.sh" "$test_dir/"; fi
-
     # Copy tarball for smoke test
     if [[ "$test_name" == "smoke" && -n "$TARBALL" ]]; then
         cp "$REPO_ROOT/typescript/$TARBALL" "$test_dir/"
@@ -53,7 +51,7 @@ for test_name in "${TESTS[@]}"; do
     fi
 
     # Clean up copied files
-    rm -f "$test_dir/install.sh" "$test_dir/upgrade-restarts-gateway.sh"
+    rm -f "$test_dir/install.sh"
     rm -f "$test_dir"/openrappter-*.tgz
 done
 

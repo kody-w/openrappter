@@ -57,10 +57,7 @@ The current `"files": ["dist/", "bin/"]` includes compiled test files in the npm
 - Backup old launchers when switching methods
 
 ### 2.5 Gateway Daemon Restart
-**Function:** `detect_and_restart_gateway`
-- A running gateway notes itself in `~/.openrappter/gateway-run.json` (`typescript/src/cli/gateway.ts`)
-- Ask it at the port it noted; busy counts as there, silent does not
-- Restart it with `gateway restart`, which respects leases and open questions; never fails the upgrade
+Left out: the installer does not touch a home in which a gateway runs. `openrappter update` updates such a one and restarts its gateway.
 
 ### 2.6 Doctor/Migration
 **Function:** `run_doctor_if_available`

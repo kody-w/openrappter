@@ -163,11 +163,27 @@ if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same 
     # A film of theirs on a slide plays there; slides on paper can't hold one.
     json.dump([{"path": p, "to": "me"} for p in (logo, tune, os.path.join(lies, "Own.mp4"))], open(os.path.join(home, "mind", "given.json"), "w"))
     g = make(kind="film", name="Both", text="# Hills\n[photo: logo.png]\n\n#\n[video: Own.mp4]"); assert g["status"] == "success" and abs(g["seconds"] - 4 - f["seconds"]) < 0.3 and "their own" in g["sound"], (f, g)
+    assert M.part_of("ben.mov 0:12-0:20") == ("ben.mov", [12, 20]) and M.part_of("my 2 days.mp4, from 6.5 to 9 seconds") == ("my 2 days.mp4", [6.5, 9]) and M.part_of("a.mov (1:02:03 to the end)") == ("a.mov", [3723]) and M.part_of("Day 1-2.mov") == ("Day 1-2.mov", [])
+    g = make(kind="film", name="Part", text="# Hills\n[photo: logo.png]\n\n#\n[video: Own.mp4 0:01-0:03]"); assert g["status"] == "success" and abs(g["seconds"] - 6) < 0.3, g   # only that part of it
+    for wrong in ("9:00-9:10", "0:03-0:01"): assert "can't be cut out for slide 2" in make(kind="film", name="Part", text="# Hills\n[photo: logo.png]\n\n#\n[video: Own.mp4 %s]" % wrong)["message"]
+    g = make(kind="film", pages=["Own.mp4 0:01-0:03"]); assert g["made"] == "Own part.mp4" and g["seconds"] == 2 and g["dots"] == "1920 x 1080", g   # one film alone keeps its shape
+    assert "small enough for a mail as it is" in make(kind="film", pages=["Own.mp4"], small=True)["message"] and "does not lie in it" in make(kind="film", pages=[{"file": "Own.mp4", "pages": "9:00-9:10"}])["message"] and "no film" in make(kind="film", pages=["logo.png"])["message"]
+    pressed = os.path.join(lies, "pressed.mp4"); subprocess.run([os.environ["OPENRAPPTER_BIN"], "--photo", pressed], input=json.dumps({"of a film": os.path.join(lies, "Own.mp4"), "budget": 260000}).encode(), stdout=subprocess.DEVNULL, check=True); assert 0 < os.path.getsize(pressed) <= 260000; os.remove(pressed)   # never heavier than what was asked for
+    g = make(kind="film", pages=["Own.mp4"], subtitles=["0:01-0:03 Look, it rolls."]); assert g["made"] == "Own with words.mp4" and g["words under it"] == ["Look, it rolls."], g
+    a, b = (os.path.join(home, n) for n in ("with.jpg", "without.jpg"))
+    for at, to in (("Own with words.mp4", a), ("Own.mp4", b)): subprocess.run([os.environ["OPENRAPPTER_BIN"], "--picture-in", os.path.join(lies, at), to], stdin=subprocess.DEVNULL, check=True)
+    assert open(a, "rb").read() != open(b, "rb").read() and "I hear no words" in make(kind="film", pages=["Own.mp4"], subtitles=["nothing with a time"])["message"]
+    still = os.path.join(home, "still.wav")
+    with wave.open(still, "w") as w: w.setparams((1, 2, 16000, 0, "NONE", "")); w.writeframes(bytes(96000))
+    ear = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", still], stdin=subprocess.DEVNULL, capture_output=True); assert ear.returncode or b"It is silent" in ear.stdout, ear   # a Mac without a listener says so instead
     peek = os.path.join(home, "peek.jpg"); subprocess.run([os.environ["OPENRAPPTER_BIN"], "--picture-in", os.path.join(lies, "Both.mp4"), peek], stdin=subprocess.DEVNULL, check=True); assert M.dots(open(peek, "rb").read())[0] > 1000   # pictures out of a film, on one sheet
     assert "only a film can hold it" in make(kind="powerpoint", name="Both", text="# Hills\n[video: Own.mp4]")["message"]
     assert "no recording named gone.m4a" in make(kind="film", name="Own", text="# Hills\n[voice: gone.m4a]")["message"]
     assert "no music with that name" in make(kind="film", name="Trip", text=said, music="gone.mp3")["message"] and not os.path.exists(os.path.join(lies, "Trip 2.mp4"))
     assert all(w in seen for w in ("Hills", "Summer", "Early", "Soup", "Hut", "$240", "Goodbye", "See you")) and "[page 4]" in seen, seen
+cut = M.under(["0:01-0:05 " + "And now Ben tries it, and he is proud. " * 4]); assert len(cut) == 4 and cut[0][0] == 1 and cut[-1][1] == 5 and all(x[1] == y[0] for x, y in zip(cut, cut[1:])) and max(len(c[2]) for c in cut) < 90, cut   # long words in pieces that can be read, none lost
+assert M.under(["as heard"], lambda: "[0:05 of sound]\n[0:00-0:03] Look.") == [[0, 3, "Look."]] and M.under("no time") == []
+assert M.to_write_on("# 7\nName: ____________ Phone: ____\nOn __/__") == "# 7\nName: ________\nPhone: ________\nOn __/__"   # each on its own line, and its length does not make the letters small
 assert M.dots(b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08\0\xf0\x02\x58" + b"\0" * 9) == (600, 240) and M.dots(b"GIF89a") is None
 assert "not both" in make(kind="word", name="x", text="Hi", logo="logo.png", photo="logo.png")["message"] and "no file" in make(kind="word", name="x", text="Hi", logo="none.png")["message"]
 mine = os.path.join(home, "mine"); os.makedirs(mine)

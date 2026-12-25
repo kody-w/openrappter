@@ -357,13 +357,31 @@ private func labels(_ all: [[[String: Any]]], on p: Paper, many: Int, _ photo: C
     }
     var y = z; while y > z * 0.7, !all.allSatisfy({ whole(text($0, y)) }) { y *= 0.97 }
     if y > z * 0.7 { z = y }
+    /// A line to write on goes as far as its card.
+    func stretched(_ from: NSAttributedString) -> NSAttributedString {
+        let s = NSMutableAttributedString(attributedString: from)
+        var after = s.length
+        while after > 0 {
+            let found = (s.string as NSString).range(of: "________", options: .backwards, range: NSRange(location: 0, length: after))
+            if found.location == NSNotFound { break }
+            var row = (s.string as NSString).lineRange(for: found)
+            if row.length > 0, (s.string as NSString).substring(with: row).hasSuffix("\n") { row.length -= 1 }
+            let wide = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(s.attributedSubstring(from: row)), nil, nil, nil)
+            let one = s.attributedSubstring(from: NSRange(location: found.location, length: 1))
+            let step = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(one), nil, nil, nil)
+            let more = step > 0 ? Int((Double(inside.width) - wide) / step - 0.2) : 0
+            if more > 0 { for _ in 0..<min(more, 200) { s.insert(one, at: found.location) } }
+            after = found.location
+        }
+        return s
+    }
     let each = all.count == 1 ? Array(repeating: all[0], count: room) : all
     p.numbered = false
     for (n, blocks) in each.enumerated() {
         if n > 0, n % room == 0 { p.turn() }
         let k = n % room, box = CGRect(x: p.edge + CGFloat(k % over) * cell.width, y: p.page.height - p.edge - CGFloat(k / over + 1) * cell.height, width: cell.width, height: cell.height)
         p.c.setStrokeColor(gray: 0.7, alpha: 1); p.c.setLineWidth(0.5); p.c.setLineDash(phase: 0, lengths: [3, 3]); p.c.stroke(box)
-        let s = text(blocks, z), h = min(p.high(s, inside.width), high), all = h + (photo == nil ? 0 : pic.height + 8)
+        let s = stretched(text(blocks, z)), h = min(p.high(s, inside.width), high), all = h + (photo == nil ? 0 : pic.height + 8)
         var y = box.midY + all / 2
         if let i = photo { p.c.draw(i, in: CGRect(x: box.midX - pic.width / 2, y: y - pic.height, width: pic.width, height: pic.height)); y -= pic.height + 8 }
         if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: CGRect(x: box.minX + pad, y: y - h, width: inside.width, height: h), transform: nil), nil), p.c) }

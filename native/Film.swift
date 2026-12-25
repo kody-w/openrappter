@@ -31,11 +31,12 @@ private func heard(_ at: String) -> (AVURLAsset, AVAssetTrack, CMTime)? {
 /// A short film of theirs on a slide: its pictures one after another, upright as it was held, in the colors of a screen.
 private final class Clip {
     static let most = 120.0
-    let file: AVURLAsset, seconds: Double, cut: Bool
+    let file: AVURLAsset, seconds: Double, cut: Bool, begins: Double
     private let reader: AVAssetReader, out: AVAssetReaderVideoCompositionOutput
     private var now: CGImage?, next: (CGImage, Double)?, over = false
     var ground: (soft: CGImage?, place: CGRect)?
-    init?(_ at: String) {
+    /// `part`: only from that second to that one.
+    init?(_ at: String, _ part: [Double] = []) {
         let from = AVURLAsset(url: URL(fileURLWithPath: at)), wait = DispatchSemaphore(value: 0)
         var tracks: [AVAssetTrack] = [], lasts = 0.0, look: AVMutableVideoComposition?
         Task {
@@ -51,11 +52,14 @@ private final class Clip {
         let o = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         o.videoComposition = look; o.alwaysCopiesSampleData = false
         guard r.canAdd(o) else { return nil }
-        r.add(o); r.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: min(lasts, Clip.most), preferredTimescale: 600))
+        r.add(o)
+        let first = max(0, part.first ?? 0), end = min(lasts, part.count > 1 ? part[1] : lasts), wanted = end - first
+        guard wanted > 0.3 else { return nil }
+        r.timeRange = CMTimeRange(start: CMTime(seconds: first, preferredTimescale: 600), duration: CMTime(seconds: min(wanted, Clip.most), preferredTimescale: 600))
         guard r.startReading() else { return nil }
-        file = from; seconds = min(lasts, Clip.most); cut = lasts > Clip.most; reader = r; out = o
-        guard let first = read() else { return nil }
-        now = first.0
+        file = from; seconds = min(wanted, Clip.most); cut = wanted > Clip.most; begins = first; reader = r; out = o
+        guard let one = read() else { return nil }
+        now = one.0
     }
     private func read() -> (CGImage, Double)? {
         guard !over, let s = out.copyNextSampleBuffer(), let b = CMSampleBufferGetImageBuffer(s) else { over = true; return nil }
@@ -63,7 +67,7 @@ private final class Clip {
         let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: CVPixelBufferGetWidth(b), height: CVPixelBufferGetHeight(b), bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b),
                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let i = c?.makeImage() else { return nil }
-        return (i, CMSampleBufferGetPresentationTimeStamp(s).seconds)
+        return (i, CMSampleBufferGetPresentationTimeStamp(s).seconds - begins)
     }
     /// The picture of that moment; after the end the last one stays.
     func at(_ t: Double) -> CGImage? {
@@ -93,11 +97,11 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
     // A voice that tells it: a slide stays until all is said.
     var told = all.map { ($0["voice"] as? String).flatMap(heard) }
     // A film of theirs stands as long as it lasts, with its own sound where nobody speaks over it.
-    var clips: [Int: Clip] = [:], own: Set<Int> = []
+    var clips: [Int: Clip] = [:], own: Set<Int> = [], starts: [Int: CMTime] = [:]
     for (n, s) in all.enumerated() where s["clip"] as? Bool == true {
-        guard let at = s["photo"] as? String, let c = Clip(at) else { return ["photo": n] }
+        guard let at = s["photo"] as? String, let c = Clip(at, s["part"] as? [Double] ?? []) else { return ["photo": n] }
         clips[n] = c; long[n] = max(1.6, c.seconds)
-        if told[n] == nil, let h = heard(at) { told[n] = (h.0, h.1, CMTimeMinimum(h.2, CMTime(seconds: c.seconds, preferredTimescale: 600))); own.insert(n) }
+        if told[n] == nil, let h = heard(at) { told[n] = (h.0, h.1, CMTimeMinimum(h.2, CMTime(seconds: c.seconds, preferredTimescale: 600))); own.insert(n); starts[n] = CMTime(seconds: c.begins, preferredTimescale: 600) }
     }
     for (n, t) in told.enumerated() { if let t, !own.contains(n) { long[n] = max(long[n], t.2.seconds + (n == 0 ? 1.4 : 1.7)) } }
     let short = clips.filter { $0.value.cut }.map { $0.key + 1 }.sorted()
@@ -140,7 +144,7 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
             mix.inputParameters = [soft]
         }
         if tells, let into = room.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            for (n, t) in told.enumerated() { if let t { guard (try? into.insertTimeRange(CMTimeRange(start: .zero, duration: t.2), of: t.1, at: time(begins(n)))) != nil else { return ["error": "The voice did not fit in."] } } }
+            for (n, t) in told.enumerated() { if let t { guard (try? into.insertTimeRange(CMTimeRange(start: starts[n] ?? .zero, duration: t.2), of: t.1, at: time(begins(n)))) != nil else { return ["error": "The voice did not fit in."] } } }
         }
         withExtendedLifetime(told) {}
         let into = room.tracks(withMediaType: .audio)

@@ -889,6 +889,16 @@ def months(v):
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
+def to_write_on(label):
+    """Lines to write on, each on a line of its own and short: native/Paper.swift stretches them to the edge once the letters have their size."""
+    out = []
+    for line in label.split("\n"):
+        if len(re.findall(r"_{4,}", line)) > 1:
+            line = re.sub(r"(_{4,})[ \t,;|]+(?=\S)", r"\1\n", line)
+        out.append(re.sub(r"_{4,}", "_" * 8, line))
+    return "\n".join(out)
+
+
 def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labels=None, sheet=0, scan=None, card=None, logo=False, color=None):
     """What native/Paper.swift draws."""
     out, counted = [], 0
@@ -907,7 +917,7 @@ def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labe
     if rows:
         out.append({"k": "table", "rows": [[{"runs": [(w, False, False)] if w else [], "right": r} for w, r in line] for line in shown(rows)]})
     return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {}), **({"logo": True} if logo else {}), **({"color": color} if color else {}), **({"scan": scan} if scan else {}),
-            **({"labels": [paper(l, [], "", sign=True)["blocks"] for l in labels], "on a sheet": sheet} if labels else {}),
+            **({"labels": [paper(to_write_on(l), [], "", sign=True)["blocks"] for l in labels], "on a sheet": sheet} if labels else {}),
             **({"card": {k: paper(w, [], "", sign=True)["blocks"] for k, w in card.items() if w.strip()}} if card else {})}
 
 
@@ -925,6 +935,43 @@ TOP, TEXT = (EDGE, 420000, WIDE - 2 * EDGE, 1000000), (EDGE, 1600000, WIDE - 2 *
 
 
 MOVING = (".mov", ".mp4", ".m4v")
+MAILS = 17_000_000   # what most mail programs still take, once it is wrapped up for the way
+_WHEN = r"(\d+(?::\d\d){1,2}(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)?"
+A_PART = re.compile(r"(?i)(.+\.(?:mov|mp4|m4v))[\s,;(]+(?:from\s+)?%s\s*(?:-|\u2013|to|until|till)\s*(?:%s|(?:the\s+)?end)\s*\)?" % (_WHEN, _WHEN))
+
+
+def under(given, heard=lambda: ""):
+    """Subtitles: [[from, to, words]] out of lines like "0:12-0:16 Now Ben tries it", or of what was heard; long ones in short pieces, each for its share of the time."""
+    given = "\n".join(map(str, given)) if isinstance(given, list) else str(given or "")
+    lines = given if re.search(r"\d:\d\d", given) else heard()
+    out, second = [], lambda t: sum(float(x) * 60 ** n for n, x in enumerate(reversed(t.replace(",", ".").split(":"))))
+    for line in lines.split("\n"):
+        m = re.match(r"\s*\[?(\d+(?::\d\d){1,2}(?:[.,]\d+)?)\s*(?:-+>?|\u2013|to)\s*(\d+(?::\d\d){1,2}(?:[.,]\d+)?)\]?[:\s]+(\S.*)", line)
+        if not m or second(m.group(2)) <= second(m.group(1)):
+            continue
+        a, b, words = second(m.group(1)), second(m.group(2)), m.group(3).split()
+        parts = [[]]
+        for w in words:   # a new piece at the end of a sentence, or when it is long enough to read
+            now = " ".join(parts[-1])
+            if now and (len(now) + len(w) > 84 or len(now) > 24 and now[-1] in ".!?"):
+                parts.append([])
+            parts[-1].append(w)
+        parts = [" ".join(p) for p in parts]
+        whole, at = sum(map(len, parts)), a
+        for p in parts:
+            to = at + (b - a) * len(p) / whole
+            out.append([round(at, 2), round(to, 2), p])
+            at = to
+    return out
+
+
+def part_of(name):
+    """"ben.mov 0:12-0:20" -> ("ben.mov", [12.0, 20.0]); a name alone -> (name, [])."""
+    m = A_PART.fullmatch(name.strip())
+    if not m:
+        return name, []
+    second = lambda t: sum(float(x) * 60 ** n for n, x in enumerate(reversed(t.split(":"))))
+    return m.group(1).strip(), [second(m.group(2))] + ([second(m.group(3))] if m.group(3) else [])
 SOUNDS = (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".caf", ".flac")
 OWN_VOICE = re.compile(r"\[voice:\s*(.+?)\s*\]", re.I)
 
@@ -995,7 +1042,7 @@ def on_paper(plan, photos):
         wide = max(map(len, rows)) if rows else 0
         right = [x > 0 and len(rows) > 1 and all(MONEY.fullmatch(w) or NUMBER.fullmatch(w) or w in ("", "-") for w in (str(r[x]).replace("*", "").strip() for r in rows[1:] if x < len(r))) for x in range(wide)]
         out.append({"title": pieces(title) if title else [], "opening": opens(n, len(plan), title, lines, rows), "lines": [{"level": l, "runs": pieces(w), "item": i} for l, w, i in lines],
-                    "rows": [[pieces(str(w)) for w in r] for r in rows], "right": right, **({"bare": True} if rows and bare(rows) else {}), **({"photo": photos[photo], **({"clip": True} if photos[photo].lower().endswith(MOVING) else {})} if photo else {})})
+                    "rows": [[pieces(str(w)) for w in r] for r in rows], "right": right, **({"bare": True} if rows and bare(rows) else {}), **({"photo": photos[photo], **({"clip": True, "part": part_of(photo)[1]} if photos[photo].lower().endswith(MOVING) else {})} if photo else {})})
     return out
 
 
@@ -1215,7 +1262,7 @@ def read_rows(given):
 
 def wanted(name, ending):
     """The name a file gets when no other has it."""
-    stem = "".join(c if c.isalnum() or c in " ._-\u2019" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip)$", "", re.sub(r"(?<=\w)['`\u2018](?=\w)", "\u2019", str(name or "").strip())))
+    stem = "".join(c if c.isalnum() or c in " ._-\u2019" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip|mp4|mov|m4v|m4a)$", "", re.sub(r"(?<=\w)['`\u2018](?=\w)", "\u2019", str(name or "").strip())))
     stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
     if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
         stem = "My " + stem
@@ -1242,19 +1289,19 @@ class MakeFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, photos as JPG or smaller, plain text, a text read aloud as a sound file. "
+                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, photos as JPG or smaller, a film cut or made smaller, plain text, a text read aloud as a sound file. "
                 "It stands under your answer and opens with one press, so give no path, and don't repeat all of it in your answer. "
                 "To change one, make it again whole; the older one stays. It does not fill in a form they gave you (FillForm does), nor change a file of theirs."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. A short film they gave you goes in the same way, [video: its name], and plays there with its own sound. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. A short film they gave you goes in the same way, [video: its name], and plays there with its own sound; [video: its name 0:12-0:20] only that part of it (ReadFile tells what is when). To cut a part out of one film, or make it small for a mail, never `text`: its name in `pages` (the part there as 0:12-0:20), with `small`; it keeps its own shape. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown. A line [photo: name.jpg] puts a photo they gave you on that slide: beside its lines, or over all of it when there are none (its title then stands on it); under the first title behind that. For photos shown as slides: one on each, few words."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting; =IF, =ROUND, =PMT, =SUMIF, =VLOOKUP and other plain ones too, names in English, commas between. What they may want to change (a rate, an amount, a price) stands once in a cell of its own beside the table, and formulas point at it like $H$1."},
-                    "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
+                    "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo, a PDF or a film, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5; of a film the part, like 0:12-0:20."}}, "required": ["file"]},
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
                     "as_slides": {"type": "boolean", "description": "For pdf: slides, with `text` written as for powerpoint (its [photo: ...] lines too) and `color`: for somebody without PowerPoint, or a phone. Slides you made before: the same text and color again, never photos made for it."},
@@ -1278,7 +1325,8 @@ class MakeFileAgent(BasicAgent):
                     "inside": {"type": "string", "description": "For pdf: makes a card to fold, for a birthday, a thank you or an invitation: these words stand inside, on the right. `text` is its front then (a few words, # for the big line, an emoji alone on a line for a picture), with `photo` over them. One sheet, printed on one side, folded twice."},
                     "inside_left": {"type": "string", "description": "With inside: words for the left side, like a poem. Mostly left out."},
                     "speed": {"type": "number", "description": "For sound: 1 is normal, 0.75 slow, 0.6 very slow, 1.3 fast."},
-                    "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide)."},
+                    "subtitles": {"type": "array", "items": {"type": "string"}, "description": "For a film in `pages`: words under it while they are said, each like '0:12-0:16 Now Ben tries it', with the times ReadFile gives; put right what was misheard, or write it in their other language. ['as heard'] for a long one: all it says, as it is."},
+                    "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide, a film under 17 MB)."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
                 },
@@ -1293,6 +1341,56 @@ class MakeFileAgent(BasicAgent):
         title, lines, rows, notes, _ = slide
         end = lambda w: w if re.search(r"[.!?:\u2026]\W*$", w) else w + "."
         return notes.strip() or "\n".join(end(re.sub(r"\*\*?", "", w).strip()) for w in [title] + [w for _, w, _ in lines] if w.strip())
+
+    def shorter(self, kwargs, sorry):
+        """A film of theirs in its own shape and with its own sound: only a part of it, or small enough for a mail, or both."""
+        given = kwargs["pages"]
+        try:
+            given = json.loads(given) if isinstance(given, str) and given.strip().startswith("[") else given
+        except ValueError:
+            pass
+        small, files, all_ = str(kwargs.get("small")).lower() == "true", handed(), []
+        for g in given if isinstance(given, list) else [given]:
+            g = g if isinstance(g, dict) else {"file": g}
+            name, part = str(g.get("file") or "").strip(), str(g.get("pages") or "").strip()
+            if name.lower() not in files:
+                name, part = part_of(name)[0], name[len(part_of(name)[0]):].strip(" ,;") or part
+            path = files.get(name.lower())
+            if not path or not path.lower().endswith(MOVING):
+                return sorry("I have no film '%s'. Hand me the name of a film they gave you; photos become a film with `text`." % name[:80])
+            cut = part_of(name + " " + part.strip("()"))[1] if part else []
+            if part and not cut:
+                return sorry("Say the part like 0:12-0:20.")
+            if small and not cut and not kwargs.get("subtitles") and os.path.getsize(path) <= MAILS:
+                return sorry("%s is small enough for a mail as it is: %s. Nothing to make." % (name, megabytes(os.path.getsize(path))))
+            all_.append((name, path, cut))
+        if not program():
+            return sorry("I can do that only on a Mac for now.")
+        if not all_ or len(all_) > 8:
+            return sorry("One to eight films at a time.")
+        made, words = [], []
+        if str(kwargs.get("subtitles") or "").strip() not in ("", "False", "false"):
+            if len(all_) > 1:
+                return sorry("Subtitles for one film at a time.")
+            words = under(kwargs["subtitles"], lambda: beside("read_file_agent.py").words_in(all_[0][1])[0] or "")[:3000]
+            if not words:
+                return sorry("I hear no words in it to write under it. Hand me the lines yourself, like 0:12-0:16 and the words.")
+        for name, path, cut in all_:
+            to, f = place(str(kwargs.get("name") or "") if len(all_) == 1 and kwargs.get("name") else os.path.splitext(name)[0] + (" part" if cut else " with words" if words else " small"), "mp4")
+            os.close(f)
+            what, said = {"of a film": path, "budget": MAILS // len(all_) if small else 0}, {}
+            what.update(zip(("from", "to"), cut), **({"words": words} if words else {}))
+            try:
+                said = json.loads(subprocess.run([program(), "--photo", to], input=json.dumps(what).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=340 // len(all_)).stdout.decode("utf-8") or "{}")
+            except subprocess.TimeoutExpired:
+                said = {"error": "It is so long that it takes too much time in one go. Offer a part of it."}
+            except (OSError, ValueError):
+                pass
+            if not said.get("seconds"):
+                os.path.exists(to) and os.remove(to)
+                return sorry("%s: %s%s" % (name, said.get("error") or "The film could not be made.", " It lasts %d:%02d." % divmod(int(said["it lasts"]), 60) if said.get("it lasts") else "") + (" Made before that: %s." % ", ".join(m["made"] for m in made) if made else ""))
+            made.append({"made": os.path.basename(to), "seconds": said["seconds"], "of": said["it lasts"], "size": megabytes(os.path.getsize(to)), "was": megabytes(os.path.getsize(path)), "dots": "%d x %d" % (said["wide"], said["high"])})
+        return json.dumps(dict({"status": "success", "note": "It stands under your answer. In its own shape, with its own sound; the film they gave is untouched."}, **(made[0] if len(made) == 1 else {"all of them": made}), **({"words under it": [w[2] for w in words][:12], "lines": len(words), "check": "Written by listening: names can be wrong. Say which you are not sure of."} if words else {})), ensure_ascii=False)
 
     def film(self, kwargs, plan, found, more, sorry):
         """The slides as a film; the Mac writes it (native/Film.swift)."""
@@ -1356,6 +1454,8 @@ class MakeFileAgent(BasicAgent):
             os.path.exists(v[0]) and os.remove(v[0])
         if not said.get("seconds") or not os.path.getsize(to):
             os.remove(to)
+            if isinstance(said.get("photo"), int) and what["film"][said["photo"]].get("part"):
+                return sorry("That part can't be cut out for slide %d: the film is shorter than that, or the end stands before the beginning. ReadFile tells how long it is and what is when." % (said["photo"] + 1))
             return sorry("One of the photos can't be opened: the one on slide %d." % (said["photo"] + 1) if isinstance(said.get("photo"), int) else said.get("error") or "The film could not be made.")
         more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": (("their own voice tells it on %d of the slides%s" % (own, ", a voice of this computer the rest" if voices else "") if own else "a voice of this computer tells it") + (", their music softly under it from the start to the very end (a short piece begins again)" if "music" in what else "")) if voices or own else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "only what is in their own films" if any("clip" in s for s in what["film"]) else "none: it is silent"})
         if found:
@@ -1521,6 +1621,8 @@ class MakeFileAgent(BasicAgent):
         sorry = lambda words: json.dumps({"status": "error", "message": words})
         if str(kwargs.get("kind")).lower() in ("sound", "audio", "m4a", "mp3"):
             return self.aloud(kwargs, sorry)
+        if kwargs.get("pages") and str(kwargs.get("kind")).lower() in ("film", "video", "movie", "mp4"):
+            return self.shorter(kwargs, sorry)
         if kwargs.get("pages"):
             return self.joined(kwargs, sorry)
         kind = str(kwargs.get("kind") or ("excel" if kwargs.get("rows") or kwargs.get("sheets") else "word")).lower()
@@ -1648,7 +1750,7 @@ class MakeFileAgent(BasicAgent):
                 names = [n for s in slide_plan(text) for n in s[4:] if n]
                 found = {}
                 for n in names[:80]:
-                    clip = handed().get(n.lower())
+                    clip = handed().get(n.lower()) or handed().get(part_of(n)[0].lower())
                     if clip and clip.lower().endswith(MOVING):
                         if ending != "mp4":
                             return sorry("%s is a film, and only a film can hold it (kind film). Leave it out here, or offer them that." % n)

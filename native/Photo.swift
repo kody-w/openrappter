@@ -287,6 +287,10 @@ private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ photo: S
 public func rappterPhoto(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard let v = (try? JSONSerialization.jsonObject(with: Data(String(cString: what).utf8))) as? [String: Any] else { return nil }
     let at = URL(fileURLWithPath: String(cString: to))
+    if let f = v["of a film"] as? String {
+        let made = cutOut(f, from: (v["from"] as? NSNumber)?.doubleValue ?? 0, to: (v["to"] as? NSNumber)?.doubleValue, budget: (v["budget"] as? NSNumber)?.doubleValue ?? 0, words: v["words"] as? [[Any]] ?? [], into: at)
+        return (try? JSONSerialization.data(withJSONObject: made)).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) }
+    }
     if let f = v["film"] as? [[String: Any]] { return (try? JSONSerialization.data(withJSONObject: film(f, v, at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     if let t = v["poster"] as? String { return (try? JSONSerialization.data(withJSONObject: poster(t, CGFloat(v["shape"] as? Double ?? 0.8), v["mood"] as? String ?? "", v["photo"] as? String, v["keep"] as? String ?? "", at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     let r = (v["photos"] as? [String]).map { $0.isEmpty ? ["error": "no photos"] : collage($0, CGFloat(v["shape"] as? Double ?? 1.4), v["words"] as? String ?? "", at) } ?? change(v, at)

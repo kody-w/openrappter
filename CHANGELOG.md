@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.50.0
+
+- "My mail says it is too big": a film is made small enough (under 17 MB), weighed, and pressed again until it is.
+- Subtitles: the words under a film while they are said, as they were heard, put right, or in another language.
+- A part of one film is cut out in its own shape: what was held upright stays upright.
+
+## 4.49.0
+
+- A part of a film can be cut out, alone or among photos ("from 0:12 to 0:20", "only where Ben tries it").
+- Listening tells what else is to be heard (music, laughter, a dog), when a file is silent, and in films also where a sentence ends.
+- Cards and tickets: a line to write on reaches the edge of its card, and no longer makes the letters small.
+
 ## 4.48.0
 
 - A clip handed over is looked at as well as listened to: 4 to 12 pictures out of it, with their times. It says that it has not seen what happens between them.

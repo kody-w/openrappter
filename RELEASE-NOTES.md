@@ -1,4 +1,8 @@
-**OpenRappter 4.48.0.** It sees into a clip: pictures out of it, with their times, beside what is said in it.
+**OpenRappter 4.50.0.** A film too big for a mail becomes small enough. Subtitles under a film, as it is said or in another language. A part cut out of a film keeps its shape.
+
+**New in 4.49.0.** "Only the part where Ben tries it": it cuts a part out of a film. It tells silence, music and talking apart. Tickets with lines to write on have large letters.
+
+**New in 4.48.0.** It sees into a clip: pictures out of it, with their times, beside what is said in it.
 
 **New in 4.47.0.** "Make one film of all this": photos and short clips from the phone together, the clips with their own sound, your song softer while somebody speaks.
 

@@ -823,6 +823,7 @@ class ReadFileAgent(BasicAgent):
         if film:
             seen = look(path)
             self.pictures = [{"name": "pictures out of %s, under each its time" % os.path.basename(path), "jpeg": seen, "path": path}] if seen else []
+            mute = why
             if why and seen:
                 words, why = "", None
         if why:   # what goes along with it can be told all the same
@@ -846,7 +847,7 @@ class ReadFileAgent(BasicAgent):
             out.update(along)
             out["about that"] = "Whoever gets the file can find it. Speak of it only when they want to send or show the file, or ask; ChangeFile makes a copy without it."
         if not words:
-            return json.dumps(dict(out, text="(Nothing is said in it that I can hear.)" if film else "(No words stand on it: it is a picture of something, to be looked at.)"), ensure_ascii=False)
+            return json.dumps(dict(out, text="(%s)" % (mute or "Nothing is said in it that I can hear.") if film else "(No words stand on it: it is a picture of something, to be looked at.)"), ensure_ascii=False)
         if find:
             spots = places(words, find)
             out.update({"find": find, "places": len(spots), "text": "\n...\n".join(spots) if spots else "These words do not stand in it."})

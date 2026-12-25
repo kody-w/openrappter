@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Command } from 'commander';
+import { registerUpdateCommand } from './cli/update.js';
 import { describe, expect, it } from 'vitest';
 import { readWords, slip } from './words.js';
 
@@ -51,6 +53,34 @@ describe('words after openrappter', () => {
     for (const [a, b] of [['statu', 'status'], ['statuss', 'status'], ['stotus', 'status'], ['sttaus', 'status']]) expect(slip(a, b)).toBe(true);
     for (const [a, b] of [['status', 'status'], ['stat', 'status'], ['tsatsu', 'status'], ['', 'ab']]) expect(slip(a, b)).toBe(false);
   });
+
+  it('takes a stray word behind update for a mistake', async () => {
+    const program = new Command().exitOverride();
+    registerUpdateCommand(program);
+    let ran = 0;
+    program.commands[0].exitOverride().configureOutput({ writeErr: () => {} }).action(() => { ran++; });
+    await expect(program.parseAsync(['update', 'status'], { from: 'user' })).rejects.toThrow('too many arguments');
+    expect(ran).toBe(0);
+    await program.parseAsync(['update', '--check'], { from: 'user' });
+    expect(ran).toBe(1);
+  });
+
+  // Not tried with update itself: without the fix it would update the copy these tests run in.
+  it('does not run a command when an option behind it is not its own', () => {
+    const home = mkdtempSync(join(tmpdir(), 'words-'));
+    try {
+      const { OPENRAPPTER_HOME: _, ...env } = process.env;
+      const cli = (...args: string[]) => spawnSync(process.execPath, ['--no-deprecation', '--import', 'tsx', 'src/index.ts', ...args],
+        { env: { ...env, HOME: home, USERPROFILE: home }, encoding: 'utf8', input: '' });
+      const wrong = cli('findings', '--status');
+      expect(wrong.stderr).toContain("unknown option '--status'");
+      expect([wrong.stdout, wrong.status]).toEqual(['', 1]);
+      expect(cli('findings', '--json')).toMatchObject({ status: 0, stdout: '[]\n' });
+      expect(cli('--status')).toMatchObject({ status: 0 });
+    } finally {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }, 60_000);
 
   it('answers without an AI, and fails, so a script notices', () => {
     const home = mkdtempSync(join(tmpdir(), 'words-'));

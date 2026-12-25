@@ -20,6 +20,7 @@ export function registerUpdateCommand(program: Command): void {
   program
     .command('update')
     .description('Update this copy: build beside the running one, swap, restart, check the pack, undo by itself if worse')
+    .allowExcessArguments(false) // `update status` is a question, not a yes.
     .option('--to <commit>', 'Take this build of the channel instead of the newest one')
     .option('--check', 'Only say whether a newer build is out')
     .option('--rollback', 'Return to the build before the last update')

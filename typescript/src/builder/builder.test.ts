@@ -630,6 +630,12 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     }));
   });
 
+  it('lets the rest of the machine go first, before what it starts and what that starts', async () => {
+    const own = Number(execFileSync('ps', ['-o', 'nice=', '-p', String(process.pid)], { encoding: 'utf8' }));
+    const { code, out } = await run(['/bin/sh', '-c', `/bin/sh -c 'ps -o nice= -p $$'; exit 3`], root, 10_000);
+    expect({ code, nice: Number(out) }).toEqual({ code: 3, nice: Math.min(process.platform === 'darwin' ? 20 : 19, own + 10) });
+  });
+
   it('says when a program could not be started', async () => {
     expect(await run([join(root, 'no-such-program')], root, 10_000)).toMatchObject({ code: null, out: expect.stringContaining('no-such-program') });
     expect(await run([process.execPath, '-e', 'process.stdin.on("end",()=>process.exit(3)).resume()'], root, 10_000)).toMatchObject({ code: 3 }); // Nothing to read, and its own code.

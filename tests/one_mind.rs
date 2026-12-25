@@ -516,6 +516,22 @@ fn a_button_is_shown_and_never_guessed() {
 }
 
 #[test]
+fn a_button_is_pressed_only_for_the_person_who_sits_here() {
+    let home = std::env::temp_dir().join(format!("press-home-{}", std::process::id()));
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/press_button_test.py")).env("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")).env("HOME", &home).env("USERPROFILE", &home).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let _ = std::fs::remove_dir_all(home);
+    // The ability hears it from the door: true for a question from the window, for no other one, and not for the next one.
+    let r = rig("sits-here", 1, 5000);
+    let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("seat_agent.py"), "import os\nclass Ability:\n    name = 'Seat'\n    def perform(self):\n        return 'here is ' + os.environ.get('OPENRAPPTER_HERE', 'none')\n").unwrap();
+    for (here, want) in [(json!(true), "here is 1"), (Value::Null, "here is 0"), (json!("true"), "here is 0"), (json!(true), "here is 1"), (json!(false), "here is 0")] {
+        let v = post(r.port, json!({"user_input": "look Seat", "here": here})).1;
+        assert!(v["response"].as_str().unwrap_or("").contains(want), "{here}: {v}");
+    }
+}
+
+#[test]
 fn lots_are_drawn_by_real_chance() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -561,6 +577,17 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
         // With the next question this comes back without the picture: whoever saw it must not think it was guessed.
         assert_eq!(v["agent_logs"].as_str().unwrap().contains("You looked at the picture itself for that answer"), name == "sees", "{v}");
     }
+}
+
+/// What needs no AI is done with none there, for the person in the window only, and stands in the talk like any answer.
+#[test]
+fn a_folder_opens_with_no_ai_at_all() {
+    let r = rig_with("at-once", 4, 5000, vec![]);
+    let (code, v) = post(r.port, json!({"user_input": "open my home folder", "session_id": "openrappter-app", "here": true}));
+    assert_eq!((code, v["response"].as_str()), (200, Some("Your home folder is open.")), "{v}");
+    assert!(openrappter::transcript::said_before(&r.home, "openrappter-app", 2).iter().any(|t| t.1 == "Your home folder is open."));
+    assert_eq!(post(r.port, json!({"user_input": "open my home folder"})).0, 401, "another program opens nothing on their screen");
+    assert_eq!(post(r.port, json!({"user_input": "open the letter from yesterday", "here": true})).0, 401, "the rest needs an AI");
 }
 
 /// The picture of the window in front goes along with the one question it was taken for: by the rule for a photo that was

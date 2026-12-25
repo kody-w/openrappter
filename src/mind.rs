@@ -84,12 +84,16 @@ pub struct MindClient {
     key: Option<String>,
     /// The picture of the window in front, for one question (`seeing`).
     window: Option<String>,
+    /// The person sits at this computer and asks (`here`).
+    here: bool,
 }
 
 impl MindClient {
     /// The Mac app's own limit for a call: 45 seconds.
     pub fn new(base_url: &str) -> Self { Self::with_timeout(base_url, Duration::from_secs(45)) }
-    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None, window: None } }
+    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None, window: None, here: false } }
+    /// The person asks this themselves, at this computer: what they ask for may happen on their screen.
+    pub fn here(mut self) -> Self { self.here = true; self }
     /// What this one question is about can be seen, too: a JPEG in base64.
     pub fn seeing(mut self, window: Option<&str>) -> Self { self.window = window.map(String::from); self }
     pub fn port(&self) -> Option<u16> { parts(&self.base_url).map(|p| p.1) }
@@ -189,6 +193,8 @@ impl MindClient {
         if let Some(s) = session_id { body["session_id"] = json!(s); }
         if let Some(g) = to { body["user_guid"] = json!(g); }
         if let Some(k) = &self.key { body["idempotency_key"] = json!(k); }
+        // The person sits here and asks: what needs no AI may open on their screen (at_once.rs).
+        if self.here { body["here"] = json!(true); }
         if let Some(p) = &self.window { body["window"] = json!({"name": "the window in front", "jpeg": p}); }
         let (status, data) = self.call("POST", "chat", Some(body.to_string().as_bytes()))?;
         let obj = object(&data).unwrap_or_default();
@@ -625,6 +631,8 @@ pub const CHANGE_FILE: (&str, &str) = ("change_file_agent.py", include_str!("../
 /// Write a mail that the person sends themselves (mail.rs).
 pub const PHOTO: (&str, &str) = ("photo_agent.py", include_str!("../agents/photo_agent.py"));
 pub const DRAFT_MAIL: (&str, &str) = ("draft_mail_agent.py", include_str!("../agents/draft_mail_agent.py"));
+/// One button in the window in front, pressed after a yes (press.rs).
+pub const PRESS: (&str, &str) = ("press_button_agent.py", include_str!("../agents/press_button_agent.py"));
 /// A mark on the button they look for (show_where.rs).
 pub const SHOW_WHERE: (&str, &str) = ("show_where_agent.py", include_str!("../agents/show_where_agent.py"));
 /// Lots, teams, dice: drawn by the computer, never thought up.

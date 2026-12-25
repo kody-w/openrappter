@@ -190,6 +190,11 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
         }
+        // The person's yes or no to one press in another program (press.rs).
+        "press-yes" | "press-no" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::press::handle(&root, &m)))))]
+        }
         // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
         "file-yes" | "file-no" | "file-back" | "file-pics" => {
             let root = home.to_owned();

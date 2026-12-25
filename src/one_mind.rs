@@ -99,7 +99,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -247,9 +247,23 @@ impl Door {
             _ => {}
         }
         let key = ["idempotency_key", "idempotencyKey"].iter().filter_map(|k| ask.remove(*k)).find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from));
+        // "Open my downloads" needs no AI, and waits for none (at_once.rs). Only for the person in the window, not for a program that asks.
+        let here = ask.remove("here").is_some_and(|h| h == true);
+        if here {
+            let words = ask["user_input"].as_str().unwrap_or("").trim().to_string();
+            let home = crate::synapse::guid_home(&Value::Object(ask.clone())).unwrap_or_else(|| self.me.clone());
+            let lives = home == self.me || self.sy.homes_dir().join(&home).join("card.json").is_file();
+            if let Some(said) = lives.then(|| crate::at_once::answer(&words)).flatten() {
+                let id = ask.get("session_id").and_then(Value::as_str).unwrap_or(crate::chat::WINDOW).to_string();
+                let out = json!({"response": said, "session_id": id, "agent_logs": "", "model": "this computer"});
+                let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
+                crate::transcript::keep(&place, &id, false, &words, &out, &Value::Null);
+                return (200, out);
+            }
+        }
         // The picture of the window in front (native/Senses.swift) goes along with this one question, and is no part of its words.
         let window = ask.remove("window").filter(|w| w["jpeg"].as_str().is_some_and(is_jpeg));
-        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); } ask };
+        let with = |mut ask: serde_json::Map<String, Value>| { if let Some(w) = &window { ask.insert("window".into(), w.clone()); } if here { ask.insert("here".into(), json!(true)); } ask };
         let Some(key) = key else { return self.think(with(ask), None) };
         // The same send again (a lost connection, a second tap) gets the first answer; it is not asked or written down twice.
         let asked = Value::Object(ask.clone()).to_string();
@@ -335,7 +349,7 @@ impl Door {
             None | Some(Value::Null) => None,
             Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
         };
-        let window = ask.remove("window");
+        let (window, here) = (ask.remove("window"), ask.remove("here").is_some());
         // Files the caller hands over (given.rs). A path in the words alone opens nothing here: an AI may have written them.
         let files = ask.remove("files").map(|f| crate::chat::list(&f)).unwrap_or_default();
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
@@ -360,6 +374,7 @@ impl Door {
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
         if let Some(w) = window { job["window"] = w; }
+        if here { job["here"] = json!(true); }
         // What the window told them when they came back (away.rs), so that they can ask about it.
         let told = (rank == PERSON && ask["session_id"] == crate::chat::WINDOW).then(|| crate::away::told(self.home(), crate::jobs::now())).flatten();
         if let Some((line, _)) = &told { job["told"] = json!(line); }

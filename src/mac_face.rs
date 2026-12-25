@@ -347,7 +347,15 @@ fn bring_forward(w: &NSWindow, focus: bool) {
     // In front first, whatever macOS says to the wish to become the active app: a window that stays behind another
     // looks like a click that did nothing.
     w.orderFrontRegardless();
-    if focus && openrappter::no_ui::allowed() { w.makeKeyAndOrderFront(None); NSApplication::sharedApplication(mtm()).activate(); }
+    if focus { take_keyboard(w); }
+}
+
+/// The only place where the keyboard is taken from the program the person is in (tests/keyboard.rs holds it to that), and
+/// only for something they asked for: a click, a line in the menu. What comes by itself is shown and leaves the keyboard alone.
+fn take_keyboard(w: &NSWindow) {
+    if !openrappter::no_ui::allow_or_say("taken the keyboard") { return; }
+    NSApplication::sharedApplication(mtm()).activate();
+    w.makeKeyAndOrderFront(None);
 }
 
 /// The one chat window. `focus`: the person asked for it (menu), so it may come forward and take the keyboard;
@@ -1260,8 +1268,8 @@ fn refresh(a: &mut App, focus: bool) {
     a.panel.setContentSize(frame.size);
     place(a);
     if focus {
-        NSApplication::sharedApplication(mtm()).activate();
-        a.panel.makeKeyAndOrderFront(None);
+        a.panel.orderFrontRegardless();
+        take_keyboard(&a.panel);
         if let Some(t) = a.input.as_ref().filter(|_| !html) { a.panel.makeFirstResponder(Some(t)); }
         else if let (true, Some(w)) = (html, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
     } else {
@@ -1556,54 +1564,32 @@ fn menu_open() {
 }
 
 fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
-    let menu = objc2_app_kit::NSMenu::new(mtm());
-    let chat = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }), Some(sel!(openChat:)), &NSString::from_str("")) };
-    unsafe { chat.setTarget(Some(&a.face)); }
-    menu.addItem(&chat);
+    use objc2_app_kit::{NSMenu, NSMenuItem};
+    let menu = NSMenu::new(mtm());
+    // Every line goes in here. scripts/try-menu.sh chooses each one and fails for a line it has no rule for.
+    let line = |title: &str, does: objc2::runtime::Sel, key: &str| {
+        let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(does), &NSString::from_str(key)) };
+        unsafe { it.setTarget(Some(&a.face)); }
+        menu.addItem(&it); it
+    };
     // Something in the opening is left to do: it says so here, first, and nowhere else.
-    if let Some(words) = a.opening.plan.menu_words(perms::opened(&a.root), granted(a)) {
-        let it = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(words), Some(sel!(openSetup:)), &NSString::from_str("")) };
-        unsafe { it.setTarget(Some(&a.face)); }
-        menu.insertItem_atIndex(&it, 0);
-    }
-    let cards = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Waiting cards"), Some(sel!(waitingCards:)), &NSString::from_str("")) };
-    unsafe { cards.setTarget(Some(&a.face)); }
-    menu.addItem(&cards);
-    let ais = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Your helpers"), Some(sel!(yourAis:)), &NSString::from_str("")) };
-    unsafe { ais.setTarget(Some(&a.face)); }
-    menu.addItem(&ais);
-    let tidy = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Tidy up"), Some(sel!(tidyUp:)), &NSString::from_str("")) };
-    unsafe { tidy.setTarget(Some(&a.face)); }
-    menu.addItem(&tidy);
-    let rec = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Record"), Some(sel!(theRecord:)), &NSString::from_str("")) };
-    unsafe { rec.setTarget(Some(&a.face)); }
-    menu.addItem(&rec);
-    let q = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Query the Record"), Some(sel!(queryRecord:)), &NSString::from_str("")) };
-    unsafe { q.setTarget(Some(&a.face)); }
-    menu.addItem(&q);
-    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
+    if let Some(words) = a.opening.plan.menu_words(perms::opened(&a.root), granted(a)) { line(words, sel!(openSetup:), ""); }
+    line(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }, sel!(openChat:), "");
+    line("Waiting cards", sel!(waitingCards:), "");
+    line("Your helpers", sel!(yourAis:), "");
+    line("Tidy up", sel!(tidyUp:), "");
+    line("Record", sel!(theRecord:), "");
+    line("Record as a table", sel!(queryRecord:), "");
+    menu.addItem(&NSMenuItem::separatorItem(mtm()));
     // Companion pieces: a name, what it remembers (yours to fix), one morning check-in only if you ask for it.
-    for (title, action) in [("Name me…", sel!(nameMe:)), ("What I remember about you", sel!(remembered:)), ("Morning check-in", sel!(checkIn:))] {
-        let it = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(action), &NSString::from_str("")) };
-        unsafe { it.setTarget(Some(&a.face)); }
-        if title == "Morning check-in" { it.setState(if openrappter::checkin::on(&openrappter::record::default_home()) { 1 } else { 0 }); }
-        menu.addItem(&it);
-    }
-    if a.quiet.quiet {
-        let pop = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Let cards pop up again"), Some(sel!(letCardsPop:)), &NSString::from_str("")) };
-        unsafe { pop.setTarget(Some(&a.face)); }
-        menu.addItem(&pop);
-    }
-    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
-    let summon = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Summon from RAR…"), Some(sel!(summonFromRar:)), &NSString::from_str("")) };
-    unsafe { summon.setTarget(Some(&a.face)); }
-    menu.addItem(&summon);
-    let about = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("About {}", openrappter::brand::NAME)), Some(sel!(aboutPack:)), &NSString::from_str("")) };
-    unsafe { about.setTarget(Some(&a.face)); }
-    menu.addItem(&about);
-    let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("Quit {}", openrappter::brand::NAME)), Some(sel!(quit:)), &NSString::from_str("q")) };
-    unsafe { quit.setTarget(Some(&a.face)); }
-    menu.addItem(&quit);
+    line("Name me…", sel!(nameMe:), "");
+    line("What I remember about you", sel!(remembered:), "");
+    line("Morning check-in", sel!(checkIn:), "").setState(if openrappter::checkin::on(&openrappter::record::default_home()) { 1 } else { 0 });
+    if a.quiet.quiet { line("Let cards pop up again", sel!(letCardsPop:), ""); }
+    menu.addItem(&NSMenuItem::separatorItem(mtm()));
+    line("Summon from RAR…", sel!(summonFromRar:), "");
+    line(&format!("About {}", openrappter::brand::NAME), sel!(aboutPack:), "");
+    line(&format!("Quit {}", openrappter::brand::NAME), sel!(quit:), "q");
     menu
 }
 
@@ -1943,7 +1929,7 @@ fn tell_where(a: &App) {
 thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
 
 /// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
-/// chooses that line while the menu is open. Then it says what is on the screen, and quits.
+/// chooses that line while the menu is open. Then it says what is on the screen, and quits. `?` only tells the lines.
 fn menu_proof() {
     let Some(pick) = std::env::var("OPENRAPPTER_MENU_DO").ok().filter(|s| !s.is_empty()) else { return };
     let after = |secs: f64, f: Box<dyn Fn()>| {
@@ -1951,6 +1937,12 @@ fn menu_proof() {
         // Common modes: it also fires while a menu is open.
         unsafe { let t = NSTimer::timerWithTimeInterval_repeats_block(secs, false, &block); objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes); }
     };
+    if pick == "?" {
+        return after(3.0, Box::new(|| {
+            with_app(|a| for i in more_menu(a).itemArray().iter().filter(|i| !i.isSeparatorItem()) { println!("line: {}", i.title()); });
+            std::process::exit(0);
+        }));
+    }
     after(3.0, Box::new(menu_open));
     after(4.0, Box::new(move || OPEN_MENU.with(|m| {
         let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
@@ -1972,6 +1964,9 @@ fn menu_proof() {
         with_app(|a| {
             let chat = a.chat.as_ref().and_then(|c| c.ns_window().ok()).map(|p| { let w = unsafe { &*p.cast::<NSWindow>() }; w.isVisible() && w.isOnActiveSpace() }).unwrap_or(false);
             println!("after the menu: looking at {}", a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.as_ref().map(|s| s.key()))).unwrap_or_else(|| "no sheet".into()));
+            println!("after the menu: check-in {}", if openrappter::checkin::on(&creature_home()) { "on" } else { "off" });
+            println!("after the menu: cards {}", if a.quiet.quiet { "stay in line" } else { "pop up" });
+            println!("after the menu: setup {}", if opening::busy(a) { "shown" } else { "not shown" });
             println!("after the menu: chat {}, card {}", if chat { "shown" } else { "not shown" }, if a.panel.isVisible() { "shown" } else { "not shown" });
         });
         std::process::exit(0);

@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 /// The name without dots, signs and capitals.
-fn plain(s: &str) -> String {
+pub fn plain(s: &str) -> String {
     s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -22,6 +22,8 @@ fn fits(name: &str, asked: &str) -> u8 {
 }
 
 fn n(v: &Value, k: &str) -> f64 { v[k].as_f64().unwrap_or(0.0) }
+/// Within two dots, as a window that did not move.
+pub fn same_place(a: &Value, b: &Value) -> bool { ["x", "y", "w", "h"].iter().all(|k| (n(a, k) - n(b, k)).abs() < 2.0) }
 fn holds(a: &Value, b: &Value) -> bool {
     let (x, y) = (n(b, "x") + n(b, "w") / 2.0, n(b, "y") + n(b, "h") / 2.0);
     x >= n(a, "x") && x <= n(a, "x") + n(a, "w") && y >= n(a, "y") && y <= n(a, "y") + n(a, "h")
@@ -85,7 +87,7 @@ pub fn find(look: &Value, names: &[String], which: usize) -> Value {
     said
 }
 
-fn look() -> Value {
+pub fn look() -> Value {
     if let Some(f) = std::env::var_os("OPENRAPPTER_WINDOW_FAKE") { return std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"none": true})); }
     if !crate::no_ui::allowed() { return json!({"none": true}); }
     crate::senses::look(std::env::var("OPENRAPPTER_WINDOW_OF").ok().and_then(|p| p.parse().ok()).unwrap_or(0)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"here": false}))
@@ -119,6 +121,7 @@ fn answer(look: &Value, names: &[String], which: usize, mark: impl Fn(&Value) ->
     if names.is_empty() { return json!({"error": "Say the name of the button, as it stands on it."}); }
     if look["here"] == false { return json!({"error": "Showing a button works on a Mac so far."}); }
     if look["need"] == "accessibility" { return json!({"error": "I may not see the buttons of other programs yet. The person can turn it on in System Settings, Privacy & Security, Accessibility: OpenRappter."}); }
+    if look["need"] == "unlocked" { return json!({"error": "The screen is locked, so I see no window."}); }
     if look["none"] == true { return json!({"error": "There is no window in front. Ask them to bring it to the front, and to ask again."}); }
     let mut said = find(look, names, which);
     let Some(m) = said.as_object_mut().and_then(|o| o.remove("mark")) else { return said };

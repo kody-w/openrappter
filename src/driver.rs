@@ -252,7 +252,9 @@ impl Brainstems {
             if turn { *self.asking.lock().unwrap() = Some((at.to_string(), key.clone())); }
             // The picture goes to its own mind only, which knows when it has to stay here (synapse/worker.py).
             let see = window.filter(|_| at == crate::mind::own_mind_url());
-            let r = MindClient::with_timeout(at, longest).keyed(&key).seeing(see).chat(&words, session, history);
+            let c = MindClient::with_timeout(at, longest).keyed(&key).seeing(see);
+            // A planned job comes this way too (jobs.rs), and then nobody sits here: it may touch nothing on the screen.
+            let r = if turn { c.here() } else { c }.chat(&words, session, history);
             self.asking.lock().unwrap().take_if(|a| a.1 == key);
             r
         };

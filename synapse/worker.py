@@ -1081,6 +1081,7 @@ def job(j):
     LOOK[:] = [None, None]
     GIVEN = ADDRESSES.Addresses(j.get("body")) if ADDRESSES else None
     os.environ["SYNAPSE_HOPS"] = str(int(j.get("hops") or 0))  # how deep a home asking a home is (ask_home_agent.py)
+    os.environ["OPENRAPPTER_HERE"] = "1" if j.get("here") is True else "0"  # the person asks from this computer (src/press.rs)
     if j.get("ai"):  # the home's card names its own answering command (e.g. copilot); the layer runs it
         if LAYER is None or not hasattr(LAYER, "AI"):
             raise RuntimeError("this home answers through %r but no layer that runs a command is loaded" % j["ai"])

@@ -1,4 +1,12 @@
-**OpenRappter 4.53.0.** Hold Option, Shift and Space and ask "which bar is the tallest?": it now looks at the window in front of you, and doesn't only read the words in it. That one window, for that one question, and it is not kept. When something private stands in it, nothing leaves your computer. On a Mac.
+**OpenRappter 4.57.0.** "Open the letter from yesterday", "open the last PDF": it finds the file in your Downloads, Desktop or Documents and opens it, at once and without internet. If several fit, it asks which.
+
+**New in 4.56.0.** Every line in the dino's menu does something, tried one by one with real keys before each version. "Record as a table" opens it in your own spreadsheet program. And the keyboard stays with you: only what you ask for may take it.
+
+**New in 4.55.0.** "Three pages on", "press Save": it presses a button in the window in front of you, and your mouse stays where it is. For all but a few harmless ones, like Next page, it shows you a card first and waits for your yes. If the window changed since, it presses nothing. Escape stops it. On a Mac.
+
+**New in 4.54.0.** "Open my downloads", "open Spotify": done at once, by your computer alone, also without internet. Two folders of one name: it asks which.
+
+**New in 4.53.0.** Hold Option, Shift and Space and ask "which bar is the tallest?": it now looks at the window in front of you, and doesn't only read the words in it. That one window, for that one question, and it is not kept. When something private stands in it, nothing leaves your computer. On a Mac.
 
 **New in 4.52.0.** "Where do I turn on subtitles?": it puts a green mark on the button in the window in front of you, and you press it. The mark goes as soon as the window changes. On a Mac.
 

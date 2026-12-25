@@ -198,7 +198,7 @@ pub fn csv(r: &Read) -> String {
     s
 }
 
-/// "Query the Record": the whole Record as one table in one database file, opened read-only on this computer only.
+/// "Record as a table": the whole Record as one table in one database file, opened read-only on this computer only.
 /// The database is rebuilt from the Record each time (the Record's own files are never touched). Uses the
 /// computer's own `sqlite3`, and Datasette when it is installed; without them the CSV table is the answer.
 /// Returns what to tell the person.
@@ -215,13 +215,16 @@ pub fn query(home: &Path, open: bool) -> String {
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
         for f in [&table, &db] { let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o600)); } }
-    if !made { return format!("Your Record is one table of {n} rows: {}", table.display()); }
+    if !made && !open { return format!("Your Record is one table of {n} rows: {}", table.display()); }
     if !open { return format!("Your Record is one database of {n} rows: {}", db.display()); }
     // Read-only (immutable), this computer only (127.0.0.1), any free port, and it opens the browser itself.
+    if !crate::no_ui::allow_or_say(&format!("opened the table {}", table.display())) { return format!("Your Record is one table of {n} rows: {}", table.display()); }
     let up = std::process::Command::new("datasette").arg("-i").arg(&db).args(["--host", "127.0.0.1", "--port", "0", "--open"])
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
     if up { format!("Opened your Record ({n} rows) to query. It is read-only and stays on this computer.") }
-    else { format!("Your Record is one database of {n} rows: {}", db.display()) }
+    // Hardly anybody has that program: then the table opens in theirs, for spreadsheets.
+    else if crate::at_once::open(&table) { format!("Opened your Record as a table of {n} rows.") }
+    else { format!("Your Record is one table of {n} rows: {}", table.display()) }
 }
 
 /// Write the export: Markdown when the path ends `.md`, a table when it ends `.csv`, else JSON.

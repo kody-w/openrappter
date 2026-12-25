@@ -1,5 +1,6 @@
 //! OpenRappter in Rust. Carried over from the Mac app piece by piece; each piece keeps the same files on disk
 //! (`~/.openrappter/...`) and passes the Mac app's own tests, rewritten here.
+pub mod at_once;
 pub mod away;
 pub mod brand;
 pub mod call;
@@ -53,7 +54,9 @@ pub mod report;
 pub mod words;
 pub mod driver;
 pub mod dates;
+pub mod press;
 pub mod show_where;
+pub mod that_file;
 pub mod device;
 pub mod jobs;
 pub mod nightly;

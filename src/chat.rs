@@ -130,7 +130,7 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     let talks = to.map(|g| crate::herd::talks(home, g));
     // The mind keeps nothing between two asks, like any Brainstem: the talk so far goes along.
     let before = crate::transcript::turns_before(talks.as_deref().unwrap_or(home), WINDOW, 20);
-    let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150));
+    let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150)).here();
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
         Ok(r) => {
             let p = show_pages(crate::mind::pages(&r.agent_logs));
@@ -142,6 +142,8 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             if !read.is_empty() { v["read"] = read.into(); }
             // What it proposes to move, with the button that does it.
             if let Some(f) = crate::filing::fresh(home, to) { v["filing"] = f; }
+            // The button it would press, and the yes that is needed for it.
+            if let Some(p) = crate::press::fresh(home) { v["press"] = p; }
             v
         }
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
@@ -183,6 +185,7 @@ pub fn inbox(home: &Path) -> Vec<Value> {
     w.reverse();
     // Files that somebody was asked about and gave no word on. For the first minutes the question stands in the talk.
     w.extend(crate::filing::waiting(home, 600.0).into_iter().map(|f| json!({"id": f["key"], "only": true, "filing": f})));
+    w.extend(crate::press::waiting(home).map(|p| json!({"id": p["key"], "only": true, "press": p})));
     w
 }
 

@@ -1,5 +1,6 @@
 // "Where do I turn this on?" (src/show_where.rs): what can be pressed in the front window, and a mark on one of them. Nothing
-// here presses anything, takes the keyboard or moves the mouse. The mark goes as soon as what is under it changes.
+// here takes the keyboard or moves the mouse. The mark goes as soon as what is under it changes. One press, for src/press.rs, is
+// at the end: it looks once more, and presses nothing that is not as it was.
 import AppKit
 import ApplicationServices
 
@@ -36,6 +37,17 @@ private func called(_ e: AXUIElement, _ role: String) -> String {
 private let kinds = ["AXButton": "button", "AXCheckBox": "checkbox", "AXRadioButton": "choice", "AXPopUpButton": "menu button", "AXMenuButton": "menu button", "AXLink": "link", "AXTextField": "field",
                      "AXSearchField": "field", "AXComboBox": "field", "AXSlider": "slider", "AXDisclosureTriangle": "arrow", "AXTabButton": "tab", "AXSwitch": "switch", "AXStaticText": "words"]
 
+/// The first words in a row of a list.
+private func words(in row: AXUIElement) -> String {
+    var line = [row], at = 0
+    while at < line.count, at < 30 {
+        let e = line[at]; at += 1
+        for n in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] { if let s = read(e, n) as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty { return String(s.prefix(80)) } }
+        line += children(e)
+    }
+    return "something"
+}
+
 /// The front window that is not ours, from the system's own order. No picture of it is needed.
 private struct Front { let pid: pid_t; let id: Int; let frame: CGRect; let app: String }
 private func windows() -> [Front] {
@@ -52,10 +64,16 @@ private func windows() -> [Front] {
 }
 private func front(_ only: pid_t) -> Front? { windows().first { $0.frame.width > 120 && $0.frame.height > 80 && (only == 0 || $0.pid == only) } }
 
+private func screenIsLocked() -> Bool {
+    let now = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return (now?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+}
+
 /// Everything in the front window that has a name and can be seen, and its menus. `only`: this program's window, for a trial.
 @_cdecl("rappter_look")
 public func rappterLook(_ only: Int32) -> UnsafeMutablePointer<CChar>? {
     guard AXIsProcessTrusted() else { return json(["need": "accessibility"]) }
+    guard !screenIsLocked() else { return json(["need": "unlocked"]) }
     guard let w = front(only) else { return json(["none": true]) }
     let app = AXUIElementCreateApplication(w.pid)
     AXUIElementSetMessagingTimeout(app, 0.5)
@@ -63,15 +81,19 @@ public func rappterLook(_ only: Int32) -> UnsafeMutablePointer<CChar>? {
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     let end = Date().addingTimeInterval(3)
     var things: [[String: Any]] = [], menus: [[String: Any]] = []
+    var title = "", picked: [String] = []
     let near = { (a: CGRect, b: CGRect) -> Bool in abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3 }
     let its = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
     if let root = its.first(where: { frame($0).map { near($0, w.frame) } ?? false }) {
+        title = read(root, kAXTitleAttribute) as? String ?? ""
         var line: [(AXUIElement, CGRect)] = [(root, w.frame)], at = 0
         while at < line.count, at < 6000, Date() < end {
             let (e, clip) = line[at]; at += 1
             let r = role(e)
             var inside = clip
             if r == "AXScrollArea" || r == "AXWebArea", let f = frame(e) { inside = clip.intersection(f) }
+            // What is picked in a list gives a button its meaning: "Delete" is about that row.
+            if r == "AXRow" || r == "AXCell", picked.count < 20, (read(e, kAXSelectedAttribute) as? Bool) == true { picked.append(words(in: e)) }
             if let kind = kinds[r], let f = frame(e), f.width > 3, f.height > 3 {
                 let seen = f.intersection(inside), name = called(e, r)
                 if !name.isEmpty, !seen.isNull, seen.width * seen.height >= f.width * f.height / 2 {
@@ -99,7 +121,7 @@ public func rappterLook(_ only: Int32) -> UnsafeMutablePointer<CChar>? {
         }
     }
     let f = w.frame
-    return json(["app": w.app, "pid": Int(w.pid), "window": w.id, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height, "things": things, "menus": menus])
+    return json(["app": w.app, "pid": Int(w.pid), "window": w.id, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height, "title": title, "picked": picked, "things": things, "menus": menus])
 }
 
 // ---- The mark ----
@@ -157,3 +179,30 @@ public func rappterMark(_ pid: Int32, _ window: Int32, _ name: UnsafePointer<CCh
     panel.orderOut(nil)
     return 0
 }
+
+// ---- One press ----
+
+/// Presses the thing at this place, without the mouse and without bringing its window forward, if all is still as it was: the same
+/// window lies there, with the same title, and the thing has the same name. 0: pressed, 1: the program gave no answer, so it may
+/// be, 2: something changed, so nothing was pressed, 3: it can't be pressed.
+@_cdecl("rappter_press")
+public func rappterPress(_ pid: Int32, _ window: Int32, _ name: UnsafePointer<CChar>, _ title: UnsafePointer<CChar>, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Int32 {
+    guard AXIsProcessTrusted() else { return 3 }
+    guard !screenIsLocked() else { return 2 }
+    let f = CGRect(x: x, y: y, width: w, height: h), app = AXUIElementCreateApplication(pid), centre = CGPoint(x: f.midX, y: f.midY)
+    AXUIElementSetMessagingTimeout(app, 1)
+    guard let over = windows().first(where: { $0.frame.contains(centre) }), over.id == Int(window), over.pid == pid, let thing = still(app, String(cString: name), f, menu: false) else { return 2 }
+    if let its = read(thing, kAXWindowAttribute), CFGetTypeID(its) == AXUIElementGetTypeID() {
+        guard (read(its as! AXUIElement, kAXTitleAttribute) as? String ?? "") == String(cString: title) else { return 2 }
+    }
+    guard (read(thing, kAXEnabledAttribute) as? Bool) ?? true else { return 2 }
+    switch AXUIElementPerformAction(thing, kAXPressAction as CFString) {
+    case .success: return 0
+    case .cannotComplete: return 1
+    default: return 3
+    }
+}
+
+/// Is Escape held down now, in whatever program the person is?
+@_cdecl("rappter_escape")
+public func rappterEscape() -> Int32 { CGEventSource.keyState(.combinedSessionState, key: 53) ? 1 : 0 }

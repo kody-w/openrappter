@@ -108,7 +108,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{alike, days, form, hold_keys, look, mail, mark, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, small, voice_for, words_in, MacSenses, Recording};
+pub use mac::{alike, days, escape, form, hold_keys, look, mail, mark, overview, page_in, paper, pdf_unseen, picture_in, pace, photo, press, small, voice_for, words_in, MacSenses, Recording};
 #[cfg(target_os = "macos")]
 pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
@@ -121,6 +121,10 @@ pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> 
 pub fn look(_: i32) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
 pub fn mark(_: &serde_json::Value, _: f64, _: fn()) -> i32 { 2 }
+#[cfg(not(target_os = "macos"))]
+pub fn press(_: &serde_json::Value) -> i32 { 3 }
+#[cfg(not(target_os = "macos"))]
+pub fn escape() -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn alike(_: &str) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -175,6 +179,8 @@ mod mac {
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
         fn rappter_look(only: i32) -> *mut c_char;
         fn rappter_mark(pid: i32, window: i32, name: *const c_char, menu: i32, x: f64, y: f64, w: f64, h: f64, seconds: f64, shown: extern "C" fn()) -> i32;
+        fn rappter_press(pid: i32, window: i32, name: *const c_char, title: *const c_char, x: f64, y: f64, w: f64, h: f64) -> i32;
+        fn rappter_escape() -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
         fn rappter_pdf_unseen(path: *const c_char, to: *const c_char, black: *const c_char) -> *mut c_char;
         fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
@@ -231,6 +237,13 @@ mod mac {
 
     /// What can be pressed in the front window, and its menus (native/Show.swift), as JSON. `only`: of this program, for a trial; 0 is any.
     pub fn look(only: i32) -> Option<String> { Some(unsafe { owned(rappter_look(only)) }).filter(|t| !t.is_empty()) }
+    /// One press on one of them, if all is as it was (press.rs).
+    pub fn press(m: &serde_json::Value) -> i32 {
+        let (n, i, s) = (|k: &str| m[k].as_f64().unwrap_or(0.0), |k: &str| m[k].as_i64().unwrap_or(0) as i32, |k: &str| CString::new(m[k].as_str().unwrap_or("")));
+        let (Ok(name), Ok(title)) = (s("name"), s("title")) else { return 3 };
+        unsafe { rappter_press(i("pid"), i("window"), name.as_ptr(), title.as_ptr(), n("x"), n("y"), n("w"), n("h")) }
+    }
+    pub fn escape() -> bool { unsafe { rappter_escape() == 1 } }
     /// A mark on one of them, on the main thread, until `seconds` are over or it changes. `shown` once it stands.
     pub fn mark(m: &serde_json::Value, seconds: f64, shown: fn()) -> i32 {
         static SHOWN: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();

@@ -40,6 +40,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
+  else if (m.t === 'press-yes') r = window.PRESSED || {ok: true, sentence: 'Pressed.'}; else if (m.t === 'press-no') r = {ok: true, sentence: 'Nothing was pressed.'};
   else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
   else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
@@ -260,6 +261,22 @@ def files_move_only_after_a_yes_and_come_back(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "All 262 photos, one folder for each day.", "filing": dict(FILING, moves=trip)}); ask(pg, "sort them by day"); pg.wait_for_selector(".filing")
     assert pg.locator(".moves li").count() == 3 and "Move 262 files?" in pg.inner_text(".filing") and "88 files to Trip \u203a 2026-07-12" in pg.inner_text(".filing") and "IMG_3.jpg" not in pg.inner_text(".moves"), pg.inner_text(".filing")
     pg.click(".moves summary >> nth=0"); assert "IMG_3.jpg" in pg.inner_text(".moves"); plain(pg); pg.click(".moves summary >> nth=0"); shot(pg, "2d-filing-many")
+
+PRESS = {"key": "press-7", "name": "Pay", "app": "Shop", "title": "Checkout", "picked": ["Invoice 12"]}
+@journey
+def nothing_is_pressed_before_a_yes(ctx):
+    for how in ("press", "say", "no", "changed"):
+        pg = page(ctx, plan={"ok": True, "sentence": "I would press Pay.", "press": PRESS}); ask(pg, "pay it"); pg.wait_for_selector(".filing"); t = pg.inner_text(".filing")
+        assert "Press \u201cPay\u201d?" in t and "Shop" in t and "Checkout" in t and "Invoice 12" in t and not sent(pg, "press-yes"), t
+        if how == "press": shot(pg, "2e-press"); plain(pg)
+        if how == "changed": pg.evaluate("p => { window.PRESSED = {ok: true, sentence: 'The window changed since I asked, so I pressed nothing.', press: p} }", dict(PRESS, key="press-8", title="Another"))
+        if how in ("press", "changed"): pg.click("text=Press it")
+        else: pg.fill("#box", "yes, press it" if how == "say" else "no"); pg.press("#box", "Enter")
+        if how == "no": until(pg, "document.querySelector('.filing h3').textContent === 'Nothing was pressed.'"); assert sent(pg, "press-no")[0]["key"] == "press-7" and not sent(pg, "press-yes") and len(sent(pg, "desk")) == 1; continue
+        if how == "changed":
+            until(pg, "document.querySelector('.filing').textContent.includes('Another')"); assert "pressed nothing" in pg.inner_text(".filing") and len(sent(pg, "press-yes")) == 1; shot(pg, "2e-press-again"); pg.evaluate("window.PRESSED = null")
+            pg.click("text=Press it"); until(pg, "document.querySelector('.filing h3').textContent === 'Pressed.'"); assert sent(pg, "press-yes")[1]["key"] == "press-8" and not pg.errors, pg.errors; continue
+        until(pg, "document.querySelector('.filing h3').textContent === 'Pressed.'"); assert sent(pg, "press-yes")[0]["key"] == "press-7" and len(sent(pg, "press-yes")) == 1 and not pg.errors, pg.errors
 
 @journey
 def of_photos_that_look_alike_the_person_says_which_stay(ctx):

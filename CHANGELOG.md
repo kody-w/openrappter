@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.57.0
+
+- "Open the letter from yesterday", "open the last PDF", "open the invoice I downloaded on Monday", "open Lease.pdf": answered at the door with no AI, by the day, the kind, the name or the newest, in Downloads, Desktop and Documents only (card "Some Things Need No AI"). Several: it asks which. No time to see all files: it doesn't guess. Programs and scripts are never opened this way. A tenth of a second over 30,000 files.
+
+## 4.56.0
+
+- "Query the Record" did nothing one could see on a Mac without a certain program for databases. It is "Record as a table" now, and opens the table in the person's own spreadsheet program.
+- `scripts/try-menu.sh` asks the menu for its lines and chooses each one with real keys; a line without a rule fails. It runs on GitHub's Mac at every push (card "Every Menu Line Does Something").
+- One place in the code takes the keyboard, and only for something the person asked for; held by a test. A page that comes by itself waits for a click, or, when pop-ups are on, shows without taking the keyboard: tried with the real app (card "Keeps Your Keyboard").
+- A question about a press that nobody answered is deleted after ten minutes.
+
+## 4.55.0
+
+- It presses one button by its name in the window in front, without the mouse and without bringing that window forward (card "The First Press"). A short list of harmless ones (Next page, Show more, Play and their like) goes at once, up to 20 times; every other one waits for a yes on a card that names the program, the window and what is picked in it.
+- A yes holds for one press of what was on the card: another title, another row picked, another button in that place, a second one of that name or something on top, and nothing is pressed. It asks once more, then stops. Escape ends a row of presses, and it says how far it came. When nothing seems to happen, it does not press again.
+- Only for the person who asks at this computer: not for a planned job, a long job, another program or another computer. Never in System Settings or a password program, and never with the screen locked.
+- With the screen locked, "where is ...?" says so.
+
+## 4.54.0
+
+- "Open my downloads", "open the Trip folder", "open Word": answered at the door of `/chat` before any AI is asked, so it works with none signed in and without internet. Only a whole sentence that means one thing, and only for the person in the window; two of one name: it asks which (card "Some Things Need No AI").
+
 ## 4.53.0
 
 - The question about the window in front (Option, Shift and Space) takes the picture of that window along, not only its words: a chart, a photo or a red light can be asked about. It goes by the rule for a photo somebody hands over, only to its own mind, only with this question, and is written down nowhere, held by tests (card "It Looks, Not Only Reads").

@@ -87,8 +87,8 @@ What it must not touch.
    the states the change's own tests leave out. It has the writer's tools and a session of its own, and is `claude`
    where that is installed. It works in a throwaway copy, so nothing of its
    trials can get into the change. It must leave the
-   tests it ran and say what each showed. They are run once more: its word alone counts for nothing. All that the builder starts runs at a lower
-   priority on macOS and Linux, so that the gateway beside it goes first, and the breaker is told to keep trials of a busy machine small. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
+   tests it ran and say what each showed. They are run once more: its word alone counts for nothing. The assistants, checks and trials run at a lower
+   priority on macOS and Linux, so that the gateway beside them goes first; the live member of the next step does not, as it is timed. And the breaker is told to keep trials of a busy machine small. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
    in the settings there is a breaker only if you name one (`builder.breaker`).
 7. A change to what a copy runs is then run for real: a member with a home, a port and stand-ins of its own is set up on today's
    `main`, updates itself to the change with the real updater, goes back, and updates again. It is thrown away afterwards. It takes some minutes, and does not

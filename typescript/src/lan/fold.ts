@@ -68,7 +68,7 @@ export function restore(home: string, id?: string) {
   const j = log(home).find(j => !j.restored && (!id || j.id === id));
   if (!j) throw new Error('No matching active checkpoint');
   if (j.brainRoot && j.brainRoot !== hash(brainAgents(home) ?? '')) throw new Error('Brainstem directory changed since fold');
-  if (j.refs.some(r => !refExists(home, r))) throw new Error('Repository ref changed since fold');
+  if (!refExists(home, ...j.refs)) throw new Error('Repository ref changed since fold');
   for (const f of j.files) {
     const data = contents(home, f.path);
     if (data && hash(data) !== f.hash) throw new Error(`Changed since fold: ${f.path}`);

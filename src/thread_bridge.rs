@@ -191,7 +191,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
         }
         // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
-        "file-yes" | "file-no" | "file-back" => {
+        "file-yes" | "file-no" | "file-back" | "file-pics" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::filing::handle(&root, &m)))))]
         }

@@ -65,14 +65,14 @@ class FileAwayAgent(BasicAgent):
                 "Rename files the person handed over, or move them into folders: 'put the bills into 2027 and name them by "
                 "who and when'. It only proposes: the person sees the list and says yes or no with a button, so never say it "
                 "is done, and don't ask for a yes yourself. Read the files with ReadFile first when their names must say what "
-                "is in them. All files in one call. To sort a whole folder by day, month, year or kind, to give all photos and papers in it names that say what they are, or to find what is there twice, however many lie in it, give "
+                "is in them. All files in one call. To sort a whole folder by day, month, year or kind, to give all photos and papers in it names that say what they are, to find what is there twice, or photos that only look alike (five shots of one scene), however many lie in it, give "
                 "`folder` and `by` and no `moves`: the days are read out of the photos, so nothing has to be read first."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "folder": {"type": "string", "description": "A whole folder they handed over or named, by its name: every file right in it."},
-                    "by": {"type": "string", "enum": ["day", "month", "year", "kind", "doubles", "names"], "description": "With `folder`: names gives every photo and paper in it, up to 1000, a name that says what it is: the way for more than thirty of them, and there is no need to read them first. The others: one folder in it for each, like 2026-07-12, 2026-07, 2026 or Pictures; or doubles: what is there twice, compared byte for byte, goes into Doubles."},
+                    "by": {"type": "string", "enum": ["day", "month", "year", "kind", "doubles", "alike", "names"], "description": "With `folder`: names gives every photo and paper in it, up to 1000, a name that says what it is: the way for more than thirty of them, and there is no need to read them first. The others: one folder in it for each, like 2026-07-12, 2026-07, 2026 or Pictures; or doubles: what is there twice, compared byte for byte, goes into Doubles; or alike: near the same photos stand side by side in the window with the best marked, and the others would go into Alike."},
                     "about": {"type": "string", "description": "With names: what whoever looks at them should know, in a sentence: how the person wants the names, in which language, and who or what is in them as the person said it, like 'the grey cat is Miro'."},
                     "day": {"type": "string", "enum": ["before", "after", "none"], "description": "With names: where the day a photo was taken stands in its name. Before when left out, so that they lie in order. A paper has the day printed on it in its name."},
                     "which": {"type": "string", "enum": ["all", "photos", "papers"], "description": "With names: only the photos or only the papers. All when left out."},

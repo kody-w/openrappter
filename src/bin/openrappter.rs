@@ -162,7 +162,14 @@ fn this_app() -> Option<std::path::PathBuf> {
     std::env::var("OPENRAPPTER_UPDATE_APP").ok().map(std::path::PathBuf::from).or_else(|| openrappter::swap::app_of(&std::env::current_exe().ok()?))
 }
 #[cfg(target_os = "macos")]
-fn open_app(app: &std::path::Path) { if openrappter::no_ui::allowed() { let _ = std::process::Command::new("/usr/bin/open").arg(app).status(); } }
+fn open_app(app: &std::path::Path) {
+    if !openrappter::no_ui::allowed() { return; }
+    // Right after the old one ended macOS can still refuse to start it (error -600): tried again, or a good update would be taken back.
+    for _ in 0..8 {
+        if std::process::Command::new("/usr/bin/open").arg(app).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) { return; }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
 /// End the app that is open from this very folder (its face, not the program doing the update).
 #[cfg(target_os = "macos")]
 fn quit_app(app: &std::path::Path) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.32.0
+
+- **"So many of these photos look the same. Keep the best of each."** Five shots of one scene, a small copy, a blurred one: they stand side by side, the best is marked, and a tap changes which stay. 300 photos in ten seconds, compared on your Mac; no AI account gets them for that. Two bills that look the same are left alone. The others go into the folder Alike, nothing is deleted, and one press puts them back. (On a Mac.)
+- What it does better since you had to ask twice, it says once, in half a sentence, and not again.
+- After an update the new app is started again when macOS refuses the first time. Before, a good update could be taken back for that.
+
 ## 4.31.0
 
 - **A real opening.** On a new Mac, OpenRappter sets itself up with you, one thing at a time, while the night over its volcano turns to day. Say "Wake up" and it wakes.

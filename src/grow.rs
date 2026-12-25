@@ -137,12 +137,23 @@ impl Grow {
     pub fn mended_since(&self, talk: &Value, named: &[String]) -> Vec<String> {
         let used: std::collections::HashSet<&str> = talk.as_array().into_iter().flatten().flat_map(|m| m["tool_calls"].as_array().into_iter().flatten()).filter_map(|c| c["function"]["name"].as_str()).chain(named.iter().map(String::as_str)).collect();
         if used.is_empty() { return vec![]; }
-        self.read()["faults"].as_array().into_iter().flatten().filter(|f| f["state"] == "mended" && f["name"].as_str().is_some_and(|n| used.contains(n))).filter_map(|f| {
+        // Something it does better now is worth half a sentence, once: not when the window said so already (away.rs), and never again.
+        let mut news = vec![];
+        let told: Vec<String> = self.read()["faults"].as_array().into_iter().flatten().filter(|f| f["state"] == "mended" && f["name"].as_str().is_some_and(|n| used.contains(n))).filter_map(|f| {
             let ago = ((crate::jobs::now() - f["settled"].as_f64()?) / 60.0) as u64;
             let ago = match ago { 0..=1 => "a minute ago".to_string(), 2..=119 => format!("{ago} minutes ago"), 120..=2879 => format!("{} hours ago", ago / 60), 2880..=10080 => format!("{} days ago", ago / 1440), _ => return None };
-            if f["short"] == true { return Some(format!("{}, made better {ago}: before that {}. Ask it again if the person still wants that.", f["name"].as_str()?, f["error"].as_str().unwrap_or(""))); }
+            if f["short"] == true {
+                let name = f["name"].as_str()?;
+                let say = if f["said"] == true || named.iter().any(|n| n == name) { "They know that it is better now: don't bring it up." } else {
+                    news.push(f["id"].clone());
+                    "When your answer uses it now, say in half a sentence what it can do better since then, and nothing about what was before, no apology. When it doesn't, say nothing of it."
+                };
+                return Some(format!("{name}, made better {ago}: before that {}. Ask it again if the person still wants that. {say}", f["error"].as_str().unwrap_or("")));
+            }
             Some(format!("{}, mended {ago}: before that it broke with \"{}\". Every such failure in this talk came before the mending; it has not broken that way since.", f["name"].as_str()?, f["error"].as_str().unwrap_or("")))
-        }).collect()
+        }).collect();
+        if !news.is_empty() { self.change(|v| for f in v["faults"].as_array_mut().into_iter().flatten() { if news.contains(&f["id"]) { f["said"] = json!(true); } }); }
+        told
     }
     /// What it did, newest last, in words.
     pub fn told(&self) -> Vec<String> {

@@ -1,4 +1,6 @@
-**OpenRappter 4.31.0.** On a new Mac it sets itself up with you, one step at a time, and wakes when you say "Wake up". Hundreds of photos or papers get names that say what they are, in half a minute. Birthday cards to print and fold.
+**OpenRappter 4.32.0.** Five shots of one scene? They stand side by side, the best is marked, and you say which stay.
+
+**New in 4.31.0.** On a new Mac it sets itself up with you, one step at a time, and wakes when you say "Wake up". Hundreds of photos or papers get names that say what they are, in half a minute. Birthday cards to print and fold.
 
 **New in 4.30.0.** Hundreds of photos sorted by day in seconds, a messy folder sorted by kind, and what is there twice put aside. Always with your yes, and one press puts it all back.
 

@@ -133,6 +133,11 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .from { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin-top: 6px; color: var(--muted); font-size: 13px; }
 .from .page { all: unset; cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 3px 0; overflow-wrap: anywhere; }
 .moves { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow-y: auto; } .moves li { display: grid; gap: 1px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .moves .was { opacity: .65; font-size: .92em; }
+.filing .hint { margin: 2px 0 0; color: var(--muted); }
+.alike { margin: 6px 0 0; max-height: 440px; overflow-y: auto; } .alike .set { display: flex; gap: 8px; overflow-x: auto; padding: 10px 2px; border-top: 1px solid var(--line); }
+.alike button { flex: 0 0 auto; display: grid; gap: 4px; padding: 4px; min-width: 96px; border: 2px solid transparent; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: .86em; text-align: center; cursor: pointer; }
+.alike button img, .alike button .none { height: 132px; width: auto; max-width: 240px; border-radius: 6px; display: block; margin: 0 auto; object-fit: contain; } .alike button .none { width: 132px; background: var(--line); }
+.alike button[aria-pressed=true] { border-color: var(--accent); } .alike button[aria-pressed=true] b::before { content: "\2713  "; } .alike button[aria-pressed=false] img { opacity: .82; } .alike button b { font-weight: 600; }
 .drawn { align-self: stretch; margin-top: 10px; } .drawn iframe { display: block; width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: transparent; }
 .from.made { font-size: 15px; margin-top: 10px; } .from.made .btn { color: var(--text); overflow-wrap: anywhere; text-align: left; }
 .from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
@@ -505,26 +510,53 @@ body.dragging #drop { display: grid; }
       return el("li", {}, [el("details", {}, [el("summary", { text: few.length + (few.length === 1 ? " file" : " files") + " to " + d })].concat(names))]);
     });
   }
+  // Photos that look alike, each set side by side: a tap says which of them stay. Their small copies come one set at a time.
+  function alikeOf(f, changed) {
+    var goes = [], n = 0, box = el("div", { cls: "alike", tabindex: "0", role: "group", "aria-label": "Photos that look alike" });
+    var sets = f.alike.map(function (set) {
+      var row = el("div", { cls: "set" }, set.map(function (one) {
+        var at = n++, word = el("b"), b = el("button", { type: "button", title: one.name }, [el("span", { cls: "none" }), word]);
+        function mark() { b.setAttribute("aria-pressed", String(!goes[at])); word.textContent = goes[at] ? "goes" : "stays"; b.setAttribute("aria-label", one.name + (goes[at] ? " goes" : " stays")); }
+        goes[at] = one.goes; mark();
+        b.addEventListener("click", function () { if (box.over) return; goes[at] = !goes[at]; mark(); changed(count()); });
+        return b;
+      }));
+      box.appendChild(row); return row;
+    });
+    function count() { return goes.filter(Boolean).length; }
+    (function next(i) {
+      if (i >= sets.length || box.over) return;
+      send({ t: "file-pics", key: f.key, set: i }).then(function (r) {
+        (r.pictures || []).forEach(function (src, k) { var b = sets[i].children[k]; if (src && b) b.firstChild.replaceWith(el("img", { src: src, alt: "" })); });
+        next(i + 1);
+      });
+    })(0);
+    box.count = count; box.goes = function () { return goes.map(function (g, i) { return g ? i : -1; }).filter(function (i) { return i >= 0; }); };
+    return box;
+  }
   function filingOf(f, over) {
     if (!f || !f.moves || !f.moves.length) return null;
+    var alike = f.alike && f.alike.length ? alikeOf(f, function (k) { head.textContent = asks(k); first.disabled = !k; }) : null;
+    function asks(k) { return k ? "Move " + k + (k === 1 ? " photo" : " photos") + " into Alike?" : "They all stay?"; }
     var n = f.moves.length, same = f.moves.every(function (m) { return m.stays; }), what = same ? "Rename" : "Move", count = n + (n === 1 ? " file" : " files");
-    var head = el("h3", { text: what + " " + count + "?" }), row = el("div", { cls: "row two" });
-    var hold = el("div", { cls: "box filing" }, [head, el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
+    var head = el("h3", { text: alike ? asks(n) : what + " " + count + "?" }), row = el("div", { cls: "row two" });
+    var hold = el("div", { cls: "box filing" }, [head, alike ? el("p", { cls: "hint", text: "The one I would keep is marked in each row. Tap a photo to change that. Nothing is deleted." }) : null, alike || el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
       return el("li", {}, [el("span", { cls: "was", text: m.from }), el("span", { text: m.from === m.to ? "" : m.to }), m.stays ? null : el("small", { text: "to " + m.in })]);
     })), row]);
     function say(t, after, words) {
       row.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
-      return send({ t: t, key: f.key }).then(function (r) {
+      return send(t === "file-yes" && alike ? { t: t, key: f.key, goes: alike.goes() } : { t: t, key: f.key }).then(function (r) {
         if (r.ok !== true) { row.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); toast(r.offline ? OFFLINE : "That didn't go through."); return; }
         hold.answer = null; after(r); if (over) over();
       });
     }
-    function done(words, more) { head.textContent = words; row.replaceChildren.apply(row, more || []); if (more) more[0].focus(); }
+    function done(words, more) { if (alike) { alike.over = true; hold.querySelectorAll(".alike, .hint").forEach(function (x) { x.remove(); }); } head.textContent = words; row.replaceChildren.apply(row, more || []); if (more) more[0].focus(); }
     hold.answer = function (yes) {
-      return yes ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
+      return yes && !(alike && !alike.count()) ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
         : say("file-no", function () { done("Left as they are."); });
     };
-    row.append(btn(what + (n === 1 ? " it" : " them"), function () { hold.answer(true); }, "primary"), btn("Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
+    var first = btn(what + (n === 1 && !alike ? " it" : " them"), function () { hold.answer(true); }, "primary");
+    row.append(first, btn(alike ? "Keep them all" : "Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
     return hold;
   }
   // "Yes" to the question that stands there, typed or said, is the same as its button.

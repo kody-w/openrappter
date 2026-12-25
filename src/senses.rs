@@ -106,7 +106,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, words_in, MacSenses, Recording};
+pub use mac::{alike, days, form, hold_keys, mail, overview, page_in, paper, pdf_unseen, picture_in, small, words_in, MacSenses, Recording};
 #[cfg(target_os = "macos")]
 pub use mac::ask_key_taken;
 /// The words in a PDF or a picture need the Mac's own eyes.
@@ -114,6 +114,10 @@ pub use mac::ask_key_taken;
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs, pictures or recordings yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> bool { false }
+#[cfg(not(target_os = "macos"))]
+pub fn alike(_: &str) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn small(_: &std::path::Path, _: &std::path::Path, _: i32) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn overview(_: &str, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
@@ -146,6 +150,8 @@ mod mac {
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
         fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32, page: i32) -> i32;
+        fn rappter_alike(json: *const c_char) -> *mut c_char;
+        fn rappter_small(path: *const c_char, to: *const c_char, most: i32) -> i32;
         fn rappter_overview(json: *const c_char, to: *const c_char) -> i32;
         fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
@@ -190,6 +196,18 @@ mod mac {
         let black = match black { Some(b) => Some(CString::new(b).ok()?), None => None };
         let p = |s: &Option<CString>| s.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
         Some(unsafe { owned(rappter_pdf_unseen(at.as_ptr(), p(&to), p(&black))) })
+    }
+
+    /// Which of these photos look alike (native/Alike.swift): a list of paths in, sets of them out, both as JSON.
+    pub fn alike(json: &str) -> Option<String> {
+        let json = CString::new(json).ok()?;
+        Some(unsafe { owned(rappter_alike(json.as_ptr())) }).filter(|t| !t.is_empty())
+    }
+    /// A small copy of a photo, to look at in the window.
+    pub fn small(path: &std::path::Path, to: &std::path::Path, most: i32) -> bool {
+        let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
+        let (Some(from), Some(to)) = (c(path), c(to)) else { return false };
+        unsafe { rappter_small(from.as_ptr(), to.as_ptr(), most) == 0 }
     }
 
     /// What stands in this Mac's calendars from one day to another (native/Days.swift), as JSON.

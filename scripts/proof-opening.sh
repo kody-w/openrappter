@@ -59,6 +59,7 @@ check "both on: said so" has yes "SAW .*access | You’re in control"
 check "the keys answer" has yes 'SAW .*shortcut | There I am'
 check "all three are practiced" has yes 'SAW .*practice | Click where you write'
 check "it ends, and is remembered as done" kept yes 'o["done"]'
+check "then the chat opens, with the herd in it" bash -c "sed -n '/^opening: Finish/,\$p' '$OUT/yes/app.log' | grep -q '^chat window:'"
 check "it counts as opened" test -e "$OUT/yes/home/.openrappter/opened"
 check "no microphone: said plainly" has no 'SAW .*mic | I can’t hear you yet'
 check "no to everything still ends well" has no 'SAW .*ready | I’m ready when you are'

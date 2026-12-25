@@ -131,6 +131,9 @@ fn what_was_asked_twice_makes_an_ability_better() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), better);
     let told = r.door.grow().mended_since(&json!([{"role": "assistant", "tool_calls": [{"function": {"name": "Split"}}]}]), &[]);
     assert!(told[0].starts_with("Split, made better a minute ago: before that its answer lacked this"), "{told:?}");
+    assert!(told[0].contains("say in half a sentence what it can do better"), "{told:?}");
+    let again = r.door.grow().mended_since(&json!([{"role": "assistant", "tool_calls": [{"function": {"name": "Split"}}]}]), &[]);
+    assert!(again[0].starts_with("Split, made better") && again[0].ends_with("don't bring it up."), "once is enough: {again:?}");
 }
 
 #[test]

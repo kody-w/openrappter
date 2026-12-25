@@ -16,6 +16,9 @@ static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Move { from: String, to: String, #[serde(default)] size: u64, #[serde(default)] done: bool }
+/// One of some photos that look alike: where it would go, and whether it goes. The person says which of them stay.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct One { mv: Move, goes: bool }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Filing {
     id: String,
@@ -30,6 +33,8 @@ struct Filing {
     #[serde(default)] shown: bool,
     /// The rule a whole folder was sorted by.
     #[serde(default)] by: String,
+    /// Photos that look alike, the best of each first: `moves` are those of them that go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] alike: Vec<Vec<One>>,
     at: f64,
 }
 
@@ -103,7 +108,7 @@ fn asked(home: &Path, to: &str, job: &str, moves: Vec<Move>, by: &str) -> Result
     for o in before.iter().skip(KEPT) { let _ = std::fs::remove_file(dir(home).join(format!("{}.json", o.id))); }
     let mut n = (crate::jobs::now() * 1000.0) as u64;
     while dir(home).join(format!("filing-{n}.json")).exists() { n += 1; }
-    let f = Filing { id: format!("filing-{n}"), to: to.into(), job: job.into(), state: "asked".into(), moves, made: vec![], shown: false, by: by.into(), at: crate::jobs::now() };
+    let f = Filing { id: format!("filing-{n}"), to: to.into(), job: job.into(), state: "asked".into(), moves, made: vec![], shown: false, by: by.into(), alike: vec![], at: crate::jobs::now() };
     save(home, &f).map_err(|e| e.to_string())?;
     Ok(f)
 }
@@ -164,11 +169,12 @@ fn sort_of(p: &Path) -> &'static str {
 fn propose_all(home: &Path, to: &str, job: &str, folder: &str, by: &str) -> Result<(Filing, Value), String> {
     let base = given_folder(home, to, folder)?;
     if by == "doubles" { return doubles(home, to, job, &base); }
-    if !["day", "month", "year", "kind"].contains(&by) { return Err("Sort by day, month, year, kind or doubles.".into()); }
+    if by == "alike" { return alike(home, to, job, &base); }
+    if !["day", "month", "year", "kind"].contains(&by) { return Err("Sort by day, month, year, kind, doubles or alike.".into()); }
     let mut there: Vec<PathBuf> = std::fs::read_dir(&base).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path())
         .filter(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); !n.starts_with('.') && ![".part", ".download", ".crdownload"].iter().any(|e| n.ends_with(e)) && n != "desktop.ini" && n != "thumbs.db" })).collect();
     // Doubles that still wait for a yes keep their own list: this one is about the rest.
-    let wait: std::collections::BTreeSet<String> = all(home).into_iter().filter(|f| f.state == "asked" && f.to == to && f.by == "doubles").flat_map(|f| f.moves).map(|m| m.from).collect();
+    let wait: std::collections::BTreeSet<String> = all(home).into_iter().filter(|f| f.state == "asked" && f.to == to && ["doubles", "alike"].contains(&f.by.as_str())).flat_map(|f| f.moves).map(|m| m.from).collect();
     let before = there.len(); there.retain(|p| !wait.contains(&*p.to_string_lossy())); let waiting = before - there.len();
     there.sort();
     let left = there.len().saturating_sub(WHOLE); there.truncate(WHOLE);
@@ -188,7 +194,7 @@ fn propose_all(home: &Path, to: &str, job: &str, folder: &str, by: &str) -> Resu
     if moves.is_empty() { return Err("No files lie right in that folder. What lies in folders inside it stays there.".into()); }
     let mut told = json!({"files": moves.len(), "into": into});
     if by != "kind" { told["days were read"] = json!({"from the camera's own note": from[0], "from the name": from[1], "from the file's date, which can be the day it was copied": from[2]}); }
-    if waiting > 0 { told["not in it"] = json!(format!("{waiting} doubles: they wait for a yes on their own list, which still stands.")); }
+    if waiting > 0 { told["not in it"] = json!(format!("{waiting} that are there twice or look alike: they wait for a yes on their own list, which still stands.")); }
     if left > 0 { told["not in it yet"] = json!(format!("{left} more. When these have moved, sort it again for the rest.")); }
     Ok((asked(home, to, job, moves, by)?, told))
 }
@@ -222,9 +228,61 @@ fn doubles(home: &Path, to: &str, job: &str, base: &Path) -> Result<(Filing, Val
             }
         }
     }
-    if moves.is_empty() { return Err("No file in it is there twice: I compared every one byte for byte. Photos that only look alike are not found this way.".into()); }
+    if moves.is_empty() { return Err("No file in it is there twice: I compared every one byte for byte. For photos that only look alike there is `by`: alike.".into()); }
     let told = json!({"files": moves.len(), "into": "Doubles", "room they take": format!("{:.1} MB", room as f64 / 1e6), "same byte for byte": same, "say": "One of each stays. Nothing is deleted: they go into the folder Doubles, which the person can empty."});
     Ok((asked(home, to, job, moves, "doubles")?, told))
+}
+/// So many photos in one list: more is more than anybody looks through at once.
+const TO_LOOK_AT: usize = 150;
+/// Photos that only look alike, in a folder and those right in it: compared on this Mac, no AI sees them. The best of each
+/// stays, the others would go into `Alike`; the window shows them side by side, and the person says which.
+fn alike(home: &Path, to: &str, job: &str, base: &Path) -> Result<(Filing, Value), String> {
+    if !cfg!(target_os = "macos") { return Err("Comparing photos by their looks works only on a Mac so far. What is there twice byte for byte I find here too: `by`: doubles.".into()); }
+    let aside = [base.join("Alike"), base.join("Doubles")];
+    if !no_link(base, &aside[0]) { return Err("Alike in that folder leads somewhere else.".into()); }
+    let mut all: Vec<PathBuf> = within_two(base).into_iter().filter(|p| sort_of(p) == "Pictures" && !aside.iter().any(|a| p.starts_with(a))).collect();
+    if all.is_empty() { return Err("No photos lie in that folder.".into()); }
+    let left = all.len().saturating_sub(WHOLE); all.truncate(WHOLE);
+    let found: Value = crate::senses::alike(&json!(all.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()).to_string()).and_then(|t| serde_json::from_str(&t).ok()).ok_or("I could not compare them.")?;
+    let (mut sets, mut taken, mut later): (Vec<Vec<One>>, Vec<Move>, usize) = (vec![], vec![], 0);
+    for set in found["alike"].as_array().into_iter().flatten() {
+        let set: Vec<PathBuf> = set.as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).filter(|p| all.contains(p)).collect();
+        if set.len() < 2 { continue; }
+        if taken.len() + set.len() > TO_LOOK_AT { later += 1; continue; }
+        // Each has a place of its own there, so whichever the person sends, none is in another's way.
+        sets.push(set.iter().enumerate().map(|(n, p)| {
+            let mv = Move { from: p.to_string_lossy().into(), to: free(&aside[0].join(p.file_name().unwrap_or_default()), &taken).to_string_lossy().into(), size: std::fs::metadata(p).map(|m| m.len()).unwrap_or(0), done: false };
+            taken.push(mv.clone()); One { mv, goes: n > 0 }
+        }).collect());
+    }
+    if sets.is_empty() { return Err(format!("I compared {} photos and no two of them look alike{}.", all.len(), if found["pages"].as_u64().unwrap_or(0) > 0 { "; photos of pages with words are left out of that, as two bills look the same and are not" } else { "" })); }
+    let name = |o: &One| Path::new(&o.mv.from).strip_prefix(base).unwrap_or(Path::new(&o.mv.from)).to_string_lossy().into_owned();
+    let mut told = json!({"photos compared": all.len(), "sets in the window, all of them": sets.len(), "would go into Alike": goes(&sets).len(), "some of these sets, the one that stays first": sets.iter().take(20).map(|s| s.iter().take(8).map(name).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "say": "The window shows each set side by side, the one I would keep marked; a tap on a photo changes whether it stays. Nothing is deleted. They were compared by their looks on this computer, so some may be different after all: you have not seen them."});
+    if found["pages"].as_u64().unwrap_or(0) > 0 { told["left out"] = json!("Photos of pages with words: two bills look the same and are not."); }
+    if later + left > 0 { told["not in it yet"] = json!(format!("{}. When these are answered, ask again for the rest.", [(later, "more sets"), (left, "photos not looked at yet")].iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect::<Vec<_>>().join(", "))); }
+    let mut f = asked(home, to, job, goes(&sets), "alike")?;
+    f.alike = sets; save(home, &f).map_err(|e| e.to_string())?;
+    Ok((f, told))
+}
+fn goes(sets: &[Vec<One>]) -> Vec<Move> { sets.iter().flatten().filter(|o| o.goes).map(|o| o.mv.clone()).collect() }
+/// Which of them go, as the person tapped it: their numbers, counted through all sets.
+fn picked(home: &Path, id: &str, which: &[Value]) {
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut f) = get(home, id).filter(|f| f.state == "asked" && !f.alike.is_empty()) else { return };
+    for (n, o) in f.alike.iter_mut().flatten().enumerate() { o.goes = which.iter().any(|w| w.as_u64() == Some(n as u64)); }
+    f.moves = goes(&f.alike); let _ = save(home, &f);
+}
+/// The photos of one set, small, for the window: only those that stand in the list.
+fn pictures(home: &Path, id: &str, set: usize) -> Value {
+    let Some(set) = get(home, id).and_then(|f| f.alike.into_iter().nth(set)) else { return json!({"ok": false}) };
+    let small = |n: usize, o: &One| {
+        let to = std::env::temp_dir().join(format!("openrappter-small-{}-{id}-{n}.jpg", std::process::id()));
+        let b = crate::senses::small(Path::new(&o.mv.from), &to, 360).then(|| std::fs::read(&to).ok()).flatten();
+        let _ = std::fs::remove_file(&to);
+        b.map(|b| format!("data:image/jpeg;base64,{}", crate::ui_page::b64_encode(&b)))
+    };
+    json!({"ok": true, "pictures": set.iter().enumerate().map(|(n, o)| small(n, o)).collect::<Vec<_>>()})
 }
 /// What can be looked at or read for its name.
 const SPEAKS: [&str; 4] = ["Pictures", "Papers", "Tables", "Slides"];
@@ -375,7 +433,7 @@ fn shown(home: &Path, f: &Filing) -> Value {
     json!({"key": f.id, "by": if f.to == crate::herd::me(home) { Value::Null } else { crate::herd::name_of(home, &f.to).into() }, "moves": f.moves.iter().map(|m| {
         let (from, to) = (Path::new(&m.from), Path::new(&m.to));
         json!({"from": from.file_name().unwrap_or_default().to_string_lossy(), "to": to.file_name().unwrap_or_default().to_string_lossy(), "in": place(home, &f.to, to), "stays": from.parent() == to.parent()})
-    }).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>(), "alike": f.alike.iter().map(|s| s.iter().map(|o| json!({"name": Path::new(&o.mv.from).file_name().unwrap_or_default().to_string_lossy(), "goes": o.goes})).collect::<Vec<_>>()).collect::<Vec<_>>()})
 }
 /// What was proposed in this turn, for under the answer. Each one once.
 /// The person's own raptr may have asked another one, so in its talk (`to`: None) that one's stands too.
@@ -393,6 +451,8 @@ pub fn waiting(home: &Path, secs: f64) -> Vec<Value> { all(home).iter().filter(|
 /// The window's words: `file-yes`, `file-no`, `file-back`. Only the window sends them.
 pub fn handle(home: &Path, m: &Value) -> Value {
     let id = m["key"].as_str().unwrap_or("");
+    if m["t"] == "file-pics" { return pictures(home, id, m["set"].as_u64().unwrap_or(0) as usize); }
+    if let (Some("file-yes"), Some(which)) = (m["t"].as_str(), m["goes"].as_array()) { picked(home, id, which); }
     let v = answered(home, id, m);
     // The talk knows what became of it, so "file the next one the same way" means something.
     if let (Some(s), Some(f)) = (v["sentence"].as_str(), get(home, id)) {
@@ -537,9 +597,9 @@ mod tests {
         for (n, w) in [("bill.pdf", "water 1"), ("bill (1).pdf", "water 1"), ("Old/bill.pdf", "water 1"), ("other.pdf", "water 2"), ("empty.txt", ""), ("empty 2.txt", "")] { std::fs::write(d.join(n), w).unwrap(); }
         crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
         let (f, told) = propose_all(&h, "a", "", "Bills", "doubles").unwrap();
-        assert_eq!((f.moves.len(), told["same byte for byte"][0]["stays"].as_str()), (2, Some(d.join("Old/bill.pdf").strip_prefix(&d).unwrap().to_str().unwrap())), "{told}");
+        assert_eq!((f.moves.len(), told["same byte for byte"][0]["stays"].as_str()), (2, Path::new("Old").join("bill.pdf").to_str()), "{told}");
         let (k, told) = propose_all(&h, "a", "", "Bills", "kind").unwrap();   // the rest, while the doubles wait
-        assert!(k.moves.len() == 3 && told["not in it"].as_str().unwrap().starts_with("2 doubles"), "{told}");
+        assert!(k.moves.len() == 3 && told["not in it"].as_str().unwrap().starts_with("2 that are there twice"), "{told}");
         assert_eq!(handle(&h, &json!({"t": "file-no", "key": k.id}))["ok"], true);
         assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "Moved 2 files.");
         assert!(d.join("Old/bill.pdf").exists() && !d.join("bill.pdf").exists() && d.join("other.pdf").exists() && d.join("empty 2.txt").exists() && d.join("Doubles/bill (1).pdf").exists() && std::fs::read_dir(d.join("Doubles")).unwrap().count() == 2);
@@ -548,6 +608,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
     }
 
+    #[test]
+    fn of_photos_that_look_alike_the_person_says_which_stay() {
+        let h = home("alike"); let d = h.join("Bills"); let at = |n: &str| d.join(n);
+        for n in ["a1.jpg", "a2.jpg", "b1.jpg", "b2.jpg", "b3.jpg"] { std::fs::write(at(n), n).unwrap(); }
+        crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
+        let one = |n: &str, goes: bool| One { mv: Move { from: at(n).to_string_lossy().into(), to: at("Alike").join(n).to_string_lossy().into(), size: 6, done: false }, goes };
+        let sets = vec![vec![one("a1.jpg", false), one("a2.jpg", true)], vec![one("b1.jpg", false), one("b2.jpg", true), one("b3.jpg", true)]];
+        let mut f = asked(&h, "a", "", goes(&sets), "alike").unwrap(); f.alike = sets; save(&h, &f).unwrap();
+        let v = shown(&h, &f);
+        assert_eq!((v["moves"].as_array().unwrap().len(), v["alike"][1][0].clone(), v["alike"][1][2].clone()), (3, json!({"name": "b1.jpg", "goes": false}), json!({"name": "b3.jpg", "goes": true})));
+        assert_eq!(handle(&h, &json!({"t": "file-pics", "key": f.id, "set": 9}))["ok"], false);
+        assert_eq!(handle(&h, &json!({"t": "file-pics", "key": f.id, "set": 1}))["pictures"].as_array().unwrap().len(), 3);
+        // They keep both of the first, and of the second the last one. A number that is not there does nothing.
+        assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id, "goes": [2, 3, 99]}))["sentence"], "Moved 2 files.");
+        assert!(at("a1.jpg").exists() && at("a2.jpg").exists() && at("b3.jpg").exists() && at("Alike/b1.jpg").exists() && at("Alike/b2.jpg").exists());
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["sentence"], "Put back 2 files.");
+        assert!(at("b1.jpg").exists() && !at("Alike").exists());
+        if !cfg!(target_os = "macos") { assert!(propose_all(&h, "a", "", "Bills", "alike").unwrap_err().contains("only on a Mac")); }
+    }
     #[test]
     fn nothing_is_replaced_and_nothing_leads_out() {
         let h = home("out"); let d = h.join("Bills"); std::fs::create_dir_all(h.join("Private")).unwrap();

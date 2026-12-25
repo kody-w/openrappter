@@ -1,7 +1,7 @@
 """Journeys through the one window (ui/chat.html), driven headless; nothing takes the person's focus. The app's side of
 the bridge is a stand-in that answers the way thread_bridge.rs does.
 Run:  HOME=$PWD/target/ui-home <python with playwright> tests/ui/journeys.py     UI_SHOTS=<folder> keeps pictures."""
-import json, os, pathlib, re, sys, time, urllib.parse
+import base64, json, os, pathlib, re, sys, time, urllib.parse
 
 from playwright.sync_api import sync_playwright
 
@@ -40,7 +40,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
-  else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
+  else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
   else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
@@ -260,6 +260,26 @@ def files_move_only_after_a_yes_and_come_back(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "All 262 photos, one folder for each day.", "filing": dict(FILING, moves=trip)}); ask(pg, "sort them by day"); pg.wait_for_selector(".filing")
     assert pg.locator(".moves li").count() == 3 and "Move 262 files?" in pg.inner_text(".filing") and "88 files to Trip \u203a 2026-07-12" in pg.inner_text(".filing") and "IMG_3.jpg" not in pg.inner_text(".moves"), pg.inner_text(".filing")
     pg.click(".moves summary >> nth=0"); assert "IMG_3.jpg" in pg.inner_text(".moves"); plain(pg); pg.click(".moves summary >> nth=0"); shot(pg, "2d-filing-many")
+
+@journey
+def of_photos_that_look_alike_the_person_says_which_stay(ctx):
+    import struct, zlib
+    def png(w, h, rgb):
+        part = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+        return "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + bytes(rgb) * w) * h)) + part(b"IEND", b"")).decode()
+    sets = [[("boat 1.jpg", False), ("boat 2.jpg", True), ("boat 3.jpg", True)], [("tree.jpg", False), ("tree small.jpg", True)]]
+    f = {"key": "filing-8", "by": None, "alike": [[{"name": n, "goes": g} for n, g in s] for s in sets], "moves": [{"from": n, "to": n, "in": "Trip \u203a Alike", "stays": False} for s in sets for n, g in s if g]}
+    def fresh():
+        pg = page(ctx, plan={"ok": True, "sentence": "Two scenes are there more than once.", "filing": f}); pg.evaluate("p => { window.PICS = p }", [[png(360, 270, (60, 110, 150)), png(360, 270, (70, 120, 150)), None], [png(270, 360, (70, 120, 70)), png(270, 360, (80, 130, 70))]])
+        ask(pg, "which photos look the same"); pg.wait_for_selector(".alike"); return pg
+    pg = fresh(); until(pg, "document.querySelectorAll('.alike img').length === 4"); t = lambda: pg.inner_text(".filing h3"); two = pg.locator(".alike button")
+    assert t() == "Move 3 photos into Alike?" and [two.nth(n).get_attribute("aria-pressed") for n in range(5)] == ["true", "false", "false", "true", "false"]
+    shot(pg, "2d-filing-alike"); plain(pg)
+    two.nth(1).click(); assert t() == "Move 2 photos into Alike?"; two.nth(0).click(); assert t() == "Move 3 photos into Alike?" and "goes" in two.nth(0).inner_text()
+    pg.click("text=Move them"); pg.wait_for_selector("text=Put back"); assert sent(pg, "file-yes")[0]["goes"] == [0, 2, 4] and not pg.locator(".alike").count() and not pg.errors, pg.errors
+    # All kept: nothing goes anywhere, whichever way it is said.
+    pg = fresh(); two = pg.locator(".alike button"); [two.nth(n).click() for n in (1, 2, 4)]; assert t() == "They all stay?" and pg.locator(".filing .primary").is_disabled()
+    pg.fill("#box", "yes"); pg.press("#box", "Enter"); until(pg, "document.querySelector('.filing h3').textContent === 'Left as they are.'"); assert sent(pg, "file-no") and not sent(pg, "file-yes")
 
 @journey
 def the_files_behind_an_answer_open_with_one_press(ctx):

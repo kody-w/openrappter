@@ -15,6 +15,7 @@
 
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -173,6 +174,9 @@ export class LearnNewAgent extends BasicAgent {
     return this.loadedAgents;
   }
 
+  /** Set while it goes on by itself after a card: then only what that card names is done, not another one that was allowed too. */
+  private readonly goingOn = new AsyncLocalStorage<true>();
+
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     const action = (kwargs.action as string) || 'create';
     let description = (kwargs.description as string) || '';
@@ -279,7 +283,7 @@ export class LearnNewAgent extends BasicAgent {
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
     const draft = JSON.stringify([name, description, wrong ?? null]);
-    if (!this.drafts.has(draft)) for (const [key, made] of [...this.drafts]) {
+    if (!this.goingOn.getStore() && !this.drafts.has(draft)) for (const [key, made] of [...this.drafts]) {
       // Whoever asks again after the card was answered does not remember the words, nor always the name. What the person
       // allowed comes first, and is what the card said. Before that, other words are another wish, with a card of its own.
       const [called, wish, fault] = JSON.parse(key) as [string, string, string | null];
@@ -316,7 +320,7 @@ export class LearnNewAgent extends BasicAgent {
     const decision = await askFirst(wrong ? 'mend' : 'create', wrong ? `OpenRappter wants to write ${name} anew and load it.` : `OpenRappter wants to create and load ${name}.`,
       // What the code was written for: that is what is approved, also when it is asked for in other words now.
       `${(made.description ?? description).replace(/\s+/g, ' ')}${wrong ? `\nWhat is wrong: ${wrong}\nThe one there now stays until the new one is in` : ''}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
-      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made), again: () => this.execute(wrong ? { action: 'mend', description: wrong, name } : { action: 'create', description, name }) });
+      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made), again: () => this.goingOn.run(true, () => this.execute(wrong ? { action: 'mend', description: wrong, name } : { action: 'create', description, name })) });
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
     if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
@@ -370,6 +374,7 @@ export class LearnNewAgent extends BasicAgent {
       status: 'success',
       message: `${wrong ? `Wrote agent '${name}' anew and loaded it` : `Created and loaded agent '${name}'`}${hotLoadResult.untried ? `. ${untried}` : ''}`,
       agent_name: name,
+      ...(hotLoadResult.untried ? { untried } : {}),
       file_path: filePath,
       hot_loaded: hotLoadResult.success,
       description: (made.description ?? description).slice(0, 200),

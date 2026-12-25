@@ -69,6 +69,8 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
 type Asked = Waiting & { question: Question };
 let waitingForCards: Asked[] = [];
 const atWork = new Set<string>();
+/** Turns that run now. A conversation can be deleted before its turn is over: then nothing of that turn waits. */
+const turns = new Set<{ question: Question; deleted?: true }>();
 /** Said in a conversation without the assistant. It hears of it with the next message there, not in the middle of a turn. */
 const news = new Map<string, string[]>();
 const place = ({ channel, sessionId }: Question) => `${channel} ${sessionId}`;
@@ -95,10 +97,10 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       if (!first) return; // Its conversation was deleted meanwhile.
       const next: Waiting[] = [];
       const act = async () => {
-        try { return JSON.parse(await waitsForCard.run(waiting => { next.push(waiting); }, first.again)) as { status?: string; message?: string; agent_name?: string }; }
+        try { return JSON.parse(await waitsForCard.run(waiting => { next.push(waiting); }, first.again)) as { status?: string; message?: string; agent_name?: string; untried?: string }; }
         catch (error) { return { status: 'error', message: error instanceof Error ? error.message : String(error) }; }
       };
-      const isThere = (it: { agent_name?: string }) => `Done: ${it.agent_name ?? 'it'} is there now. Ask me and I use it.`;
+      const isThere = (it: { agent_name?: string; untried?: string }) => `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
       let told = 0;
       const tell = async (said: string) => {
@@ -110,17 +112,18 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
       };
       if (result.status === 'success') await tell(isThere(result));
-      else if (!/already exists/.test(result.message ?? '')) {
+      else if (!next.length && !/already exists/.test(result.message ?? '')) {
         const again = /did not pass its trial/.test(result.message ?? '');
         await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
         // Not right yet: the next version is written at once, and a card of its own asks for it.
         if (again && asked().length) {
           const second = await act(); // With "Allow for this session" it needs no card.
           if (second.status === 'success') await tell(isThere(second));
-          for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
-          if (next.length) await tell('I wrote it anew. There is a new card for it.');
+          else if (!next.length) await tell(`I tried to write it anew at once. ${second.message ?? 'That did not work.'}`); // Never silent.
         }
       }
+      for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
+      if (next.length) await tell('I wrote it anew. There is a new card for it.');
       done();
     } finally { atWork.delete(id); }
   }));
@@ -132,16 +135,19 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
   const noted: Waiting[] = [], heard = news.get(place(question));
   news.delete(place(question));
+  const turn: { question: Question; deleted?: true } = { question };
+  turns.add(turn);
   const told = heard ? { ...question, text: `[Since your last answer OpenRappter told the person here: ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
     const go = () => answer(assistant, told, relay, signal, ran);
     return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
   } catch (error) {
-    if (heard) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
+    if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     return saveForLater(question, error);
   } finally {
-    if (!signal?.aborted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.
+    turns.delete(turn);
+    if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.
   }
 }
 
@@ -161,8 +167,12 @@ function writeEntries(path: string, rows: Entry[]) {
 
 /** All that waits for this conversation, or only one question: another conversation can go by that name since. */
 export function cancelDeferredChat(sessionId: string, only?: string) {
-  if (only === undefined) news.delete(`webchat ${sessionId}`);
-  waitingForCards = waitingForCards.filter(({ question }) => question.channel !== 'webchat' || question.sessionId !== sessionId || (only !== undefined && question.text !== only));
+  if (only === undefined) {
+    const here = ({ question }: { question: Question }) => question.channel === 'webchat' && question.sessionId === sessionId;
+    news.delete(`webchat ${sessionId}`);
+    waitingForCards = waitingForCards.filter(one => !here(one));
+    for (const turn of turns) if (here(turn)) turn.deleted = true;
+  }
   const path = file();
   if (!existsSync(path)) return;
   const rows = entries(path);

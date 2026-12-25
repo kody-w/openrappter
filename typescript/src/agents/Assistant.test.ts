@@ -542,6 +542,24 @@ describe('Assistant (direct Copilot API)', () => {
         });
       });
 
+      it('does only what its own card names when it goes on by itself, not another one that was allowed too', async () => {
+        vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-own'));
+        try {
+          const sum = "query.match(/\\d+/g).reduce((sum, n) => sum + Number(n), 0)";
+          const learned = new LearnNewAgent(join(home, 'agents-own'));
+          learned.useProvider(model([["'41'", 'Mine'], [sum, 'Other'], [sum, 'Mine']].map(([code, name]) => adds(code).replaceAll('Sum', name))).provider);
+          const make = (name: string, description: string) => learned.execute({ action: 'create', name, description });
+          const again: (() => Promise<string>)[] = [];
+          await waitsForCard.run(one => { again.push(one.again); }, () => make('Mine', 'add numbers'));
+          await make('Other', 'sum up numbers'); // Asked where nothing goes on by itself.
+          for (const card of await listOpen()) await answer(card.id, 1, 'cli');
+          expect(JSON.parse(await again[0]()).message).toContain('did not pass its trial');
+          expect(JSON.parse(await again[0]())).toMatchObject({ approval: 'pending' });
+          expect((await listOpen()).map(card => card.title)).toContain('OpenRappter wants to create and load Mine.');
+          expect(existsSync(join(home, 'agents-own', 'other_agent.js'))).toBe(false);
+        } finally { vi.unstubAllEnvs(); }
+      });
+
       it('says that it goes on by itself only where it does', async () => {
         vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-hour'));
         try {

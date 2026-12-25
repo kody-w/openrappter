@@ -1210,7 +1210,7 @@ export class GatewayServer {
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');
       const gone = deleted();
-      if (id && gone) cancelDeferredChat(id, message); // Its question was put aside for later meanwhile, or waits for a card.
+      if (id && gone && putAside(text)) cancelDeferredChat(id, message); // Its question was put aside for later meanwhile.
       if (!gone) say('assistant', text, { agentLogs: ran, model });
       if (!id) this.keep({ id: sessionId, messages: said }); // Not among the conversations, but still kept to run again.
       return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: !!voiceText, model, requested_model: this.modelName(),

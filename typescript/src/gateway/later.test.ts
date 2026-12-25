@@ -214,17 +214,24 @@ describe('going on after a card', () => {
     expect(said()).toEqual([]);
   });
 
-  it('forgets only the one question when that is all that is taken back', async () => {
+  it('writes nothing into a conversation that was deleted while its answer was being made', async () => {
+    assistant.getResponse.mockImplementationOnce(async () => { const content = await learn(); cancelDeferredChat('webchat_42'); return { content, agentLogs: [] }; });
     await ask();
-    cancelDeferredChat('webchat_42', 'another question');
     await yes();
     await turn();
-    expect(said()).toHaveLength(1);
+    expect(did).toEqual(['pending']);
+    expect(said()).toEqual([]);
+  });
+
+  it('says so when the next version could not be written, or failed as well', async () => {
     await ask();
-    cancelDeferredChat('webchat_42', 'learn it');
-    await yes();
+    await yes(3); // "Allow for this session": the next one needs no card.
+    result = { status: 'error', message: 'The new agent did not pass its trial and was taken away again: It said 4. Ask again and it is written anew, knowing this.' };
+    let times = 0;
+    during = async () => { if (++times === 2) result = { status: 'error', message: 'HTTP 503' }; };
     await turn();
-    expect(said()).toHaveLength(1);
+    expect(did).toEqual(['pending', 'allowed', 'allowed']);
+    expect(said()).toEqual([['webchat_42', 'The new agent did not pass its trial and was taken away again: It said 4.'], ['webchat_42', 'I tried to write it anew at once. HTTP 503']]);
   });
 
   it('does not go on when the person stopped the answer', async () => {

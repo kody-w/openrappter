@@ -4,6 +4,8 @@ The file stands under the answer, to open with one press. It lies in OpenRappter
 of the person's is ever changed or replaced. Word and Excel files are written here by hand (they are small zips of XML),
 so nothing has to be installed.
 """
+import decimal
+import math
 import datetime
 import importlib.util
 import io
@@ -264,88 +266,394 @@ def number(v):
     return None
 
 
-class Sums:
-    """Counts the formulas of one sheet, so that a preview and a phone show the sum too. It knows + - * / and brackets, and
-    SUM, AVERAGE, MIN, MAX and COUNT; anything else is no formula here and stands there as words."""
+class Later(ValueError):
+    """A formula that is one, but Excel has to count it."""
 
-    def __init__(self, rows):
-        self.rows, self.known = rows, {}
+
+class Fault(ValueError):
+    """What Excel shows in the cell too: #DIV/0!, #VALUE!, #NUM!, #N/A."""
+
+
+class Words(str):
+    """Text of a cell that is no number and no formula, whatever it looks like."""
+
+
+# Counted here / written as they are, for Excel to count. Nothing that reads files or the web, starts something or builds addresses.
+COUNTS = set("SUM AVERAGE MIN MAX COUNT COUNTA ROUND ROUNDUP ROUNDDOWN INT ABS MOD SQRT POWER MEDIAN IF IFERROR AND OR NOT SUMIF COUNTIF AVERAGEIF "
+             "SUMPRODUCT PMT IPMT PPMT FV PV NPER VLOOKUP TODAY EDATE YEAR MONTH DAY".split())
+EXCELS = set("TEXT INDEX MATCH HLOOKUP LEFT RIGHT MID LEN TRIM UPPER LOWER CONCATENATE SUBSTITUTE SUMIFS COUNTIFS AVERAGEIFS COUNTBLANK RANK LARGE SMALL STDEV VAR "
+             "DATE DATEDIF WEEKDAY WEEKNUM NETWORKDAYS WORKDAY EOMONTH HOUR MINUTE TIME NOW CHOOSE ISBLANK ISNUMBER ISTEXT RATE NPV IRR CEILING FLOOR LN LOG LOG10 EXP PI".split())
+PART = re.compile(r"""\s*(?:"((?:[^"]|"")*)"|(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?(?![\w(])|\.\d+)|([A-Za-z][A-Za-z0-9.]*)(?=\()|(TRUE|FALSE|true|false)(?![\w(])"""
+                  r"""|((?:'(?:[^']|'')+'|[A-Za-z_]\w*)!)?(\$?[A-Za-z]{1,3}\$?\d{1,7})(?![\w(])|(<=|>=|<>|[-+*/^&=<>(),:%]))""")
+DAY0 = datetime.date(1899, 12, 30)
+
+
+def serial(v):
+    """A day like 2027-05-15 as Excel counts it, or None."""
+    try:
+        return float((datetime.date(*map(int, v.strip().split("-"))) - DAY0).days) if re.fullmatch(r"\d{4}-\d\d-\d\d", v.strip()) else None
+    except ValueError:
+        return None
+
+
+class Sums:
+    """Counts the formulas of one sheet, so that a preview and a phone show what comes out too, and it can be told rightly."""
+
+    def __init__(self, rows, book=None):
+        self.rows, self.known, self.trees, self.book, self.warm = rows, {}, {}, book if book is not None else {}, False
 
     def at(self, name):
-        letters, n = re.fullmatch(r"\$?([A-Z]{1,2})\$?(\d{1,6})", name).groups()
+        letters, n = re.fullmatch(r"\$?([A-Z]{1,3})\$?(\d{1,7})", name.upper()).groups()
         x = 0
         for c in letters:
             x = x * 26 + ord(c) - 64
         return int(n) - 1, x - 1
 
     def value(self, y, x):
+        """The number of that cell, None for words or nothing. ValueError: a formula that no number comes out of here."""
+        v = self.result(y, x)
+        if isinstance(v, str) and self.formula(y, x):
+            raise ValueError
+        return None if isinstance(v, str) else float(v) if v is not None else None
+
+    def formula(self, y, x):
         v = self.rows[y][x] if 0 <= y < len(self.rows) and x < len(self.rows[y]) else None
-        if isinstance(v, str) and v.strip().startswith("="):
-            if (y, x) not in self.known:
-                self.known[y, x] = None   # one that needs itself has no value
-                self.known[y, x] = self.count(v)
-            if self.known[y, x] is None:
+        return v if isinstance(v, str) and not isinstance(v, Words) and v.strip().startswith("=") else None
+
+    def result(self, y, x):
+        """What the cell shows: a number, words, True, False or None. Later: only Excel can count it. Fault: it shows an error."""
+        f = self.formula(y, x)
+        if f is None:
+            v = self.rows[y][x] if 0 <= y < len(self.rows) and x < len(self.rows[y]) else None
+            if v is None or v == "" or isinstance(v, Words) or y == 0 and isinstance(v, str):
+                return v or None
+            if isinstance(v, bool):
+                return "yes" if v else "no"
+            n = number(v)
+            n = serial(v) if n is None and isinstance(v, str) else n
+            return float(n) if n is not None else str(v)
+        if not self.warm:   # from the top, so that a long balance is no deep well
+            self.warm = True
+            for a, r in enumerate(self.rows):
+                for b in range(len(r)):
+                    if self.formula(a, b):
+                        try:
+                            self.result(a, b)
+                        except (ValueError, RecursionError):
+                            pass
+        if (y, x) not in self.known:
+            self.known[y, x] = ValueError("it needs itself")
+            try:
+                v = self.count(self.tree(y, x))
+                if isinstance(v, list):
+                    raise ValueError
+                v = 0.0 if v is None else v
+                self.known[y, x] = round(v, 10) + 0.0 if isinstance(v, float) else v
+            except ZeroDivisionError:
+                self.known[y, x] = Fault("#DIV/0!")
+            except OverflowError:
+                self.known[y, x] = Fault("#NUM!")
+            except RecursionError:
+                self.known[y, x] = Later()
+            except ValueError as e:
+                self.known[y, x] = e if type(e) in (Later, Fault) else ValueError(str(e))
+        if isinstance(self.known[y, x], Exception):
+            raise self.known[y, x]
+        return self.known[y, x]
+
+    def date(self, y, x, deep=0):
+        """Whether a day stands there, or a day some days on."""
+        f = self.formula(y, x)
+        if f is None:
+            v = self.rows[y][x] if 0 <= y < len(self.rows) and x < len(self.rows[y]) else None
+            return isinstance(v, str) and serial(v) is not None
+        m = re.fullmatch(r"=\s*(?:TODAY\(\)|(?:EDATE\(\s*)?(\$?[A-Z]{1,3}\$?\d{1,7}))\s*(?:[-+,]\s*(?:\d+|\$?[A-Z]{1,3}\$?\d{1,7})\s*\)?)?\s*", f.strip().upper())
+        if not m or deep > 400:
+            return False
+        ends = re.findall(r"\$?[A-Z]{1,3}\$?\d{1,7}", f.upper())
+        return (not m.group(1) or self.date(*self.at(m.group(1)), deep + 1)) and not (len(ends) > (1 if m.group(1) else 0) and self.date(*self.at(ends[-1]), deep + 1))
+
+    # Reading a formula.
+
+    def tree(self, y, x):
+        f, left, at = self.formula(y, x).strip()[1:].rstrip(), [], 0
+        while at < len(f):
+            m = PART.match(f, at)
+            if not m:
                 raise ValueError
-            return self.known[y, x]
-        return None if v is None else number(v)
+            s, n, do, yes, sheet, ref, sign = m.groups()
+            left.append(("n", float(n)) if n else ("f", do.upper()) if do else ("b", yes.upper() == "TRUE") if yes else ("r", (sheet, ref)) if ref else ("o", sign) if sign else ("s", s.replace('""', '"')))
+            at = m.end()
+        node, i = self.two(left, 0, 0)
+        if i != len(left):
+            raise ValueError
+        return node
 
-    def count(self, formula):
-        try:
-            left = re.findall(r"\s*(?:(SUM|AVERAGE|MIN|MAX|COUNT)(?=\()|(\$?[A-Z]{1,2}\$?\d{1,6})(?![\w(])|(\d+(?:\.\d+)?)|(\S))", formula.strip()[1:].upper())
-            out = self.sum(left, 0)
-            return out[0] if out[1] == len(left) else None
-        except (ValueError, IndexError, ZeroDivisionError, RecursionError, OverflowError):
-            return None
+    LEVELS = [("=", "<", ">", "<=", ">=", "<>"), ("&",), ("+", "-"), ("*", "/"), ("^",)]
 
-    def sum(self, t, i):
-        a, i = self.product(t, i)
-        while i < len(t) and t[i][3] and t[i][3] in "+-":
-            b, k = self.product(t, i + 1)
-            a, i = (a + b if t[i][3] == "+" else a - b), k
-        return a, i
-
-    def product(self, t, i):
-        a, i = self.one(t, i)
-        while i < len(t) and t[i][3] and t[i][3] in "*/":
-            b, k = self.one(t, i + 1)
-            a, i = (a * b if t[i][3] == "*" else a / b), k
+    def two(self, t, i, level):
+        if level == len(self.LEVELS):
+            return self.one(t, i)
+        a, i = self.two(t, i, level + 1)
+        while i < len(t) and t[i][0] == "o" and t[i][1] in self.LEVELS[level]:
+            b, k = self.two(t, i + 1, level + 1)
+            a, i = ("two", t[i][1], a, b), k
         return a, i
 
     def one(self, t, i):
-        do, ref, num, sign = t[i]
-        if num:
-            return float(num), i + 1
-        if ref:
-            return self.value(*self.at(ref)) or 0, i + 1
-        if sign == "-":
-            a, i = self.one(t, i + 1)
-            return -a, i
-        if sign == "(":
-            a, i = self.sum(t, i + 1)
-            if t[i][3] != ")":
-                raise ValueError
-            return a, i + 1
-        if not do:
+        if i >= len(t):
             raise ValueError
-        i, all_ = i + 2, []
-        while True:
-            if t[i][1] and t[i + 1][3] == ":":
-                (y1, x1), (y2, x2) = self.at(t[i][1]), self.at(t[i + 2][1])
-                all_ += [self.value(y, x) for y in range(min(y1, y2), min(max(y1, y2) + 1, len(self.rows))) for x in range(min(x1, x2), max(x1, x2) + 1)]
-                i += 3
-            else:
-                a, i = self.sum(t, i)
-                all_.append(a)
-            if t[i][3] == ")":
-                break
-            if t[i][3] != ",":
+        kind, v = t[i]
+        if kind == "o" and v in "+-":
+            a, i = self.one(t, i + 1)
+            return ("two", "-", ("n", 0.0), a) if v == "-" else a, i
+        if kind == "o" and v == "(":
+            a, i = self.two(t, i + 1, 0)
+            if i >= len(t) or t[i] != ("o", ")"):
                 raise ValueError
             i += 1
-        all_ = [a for a in all_ if a is not None]
-        return {"SUM": sum, "COUNT": len, "MIN": lambda l: min(l or [0]), "MAX": lambda l: max(l or [0]), "AVERAGE": lambda l: sum(l) / len(l)}[do](all_), i + 1
+        elif kind == "r":
+            a, i = ("r",) + v, i + 1
+            if i + 1 < len(t) and t[i] == ("o", ":") and t[i + 1][0] == "r" and not t[i + 1][1][0]:
+                a, i = ("range", v[0], v[1], t[i + 1][1][1]), i + 2
+        elif kind == "f":
+            if v not in COUNTS | EXCELS:
+                raise ValueError("%s is no function I may write" % v)
+            all_, i = [], i + 2
+            if i < len(t) and t[i] == ("o", ")"):
+                i += 1
+            else:
+                while True:
+                    b, i = (("s", ""), i) if i < len(t) and t[i] in (("o", ","), ("o", ")")) else self.two(t, i, 0)
+                    all_.append(b)
+                    if i >= len(t) or t[i][0] != "o" or t[i][1] not in ",)":
+                        raise ValueError
+                    i += 1
+                    if t[i - 1][1] == ")":
+                        break
+            a = ("f", v, all_)
+        elif kind in "nsb":
+            a, i = (kind, v), i + 1
+        else:
+            raise ValueError
+        while i < len(t) and t[i] == ("o", "%"):
+            a, i = ("two", "/", a, ("n", 100.0)), i + 1
+        return a, i
+
+    # Counting it.
+
+    def of(self, sheet):
+        if not sheet:
+            return self
+        name = sheet[:-1].strip("'").replace("''", "'").lower()
+        if name not in self.book:
+            raise ValueError("there is no sheet %s" % name)
+        return self.book[name]
+
+    @staticmethod
+    def num(v):
+        if v is None or isinstance(v, (bool, float, int)):
+            return float(v or 0)
+        n = number(v)
+        n = serial(v) if n is None else n
+        m = re.fullmatch(r"\s*(\d{1,2}):(\d\d)(?::(\d\d))?\s*", v)
+        if n is None and m:
+            n = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0)) / 86400
+        if n is None:
+            raise Fault("#VALUE!")
+        return n
+
+    @staticmethod
+    def said(v):
+        return "" if v is None else str(v).upper() if isinstance(v, bool) else v if isinstance(v, str) else format(v, ".10g")
+
+    @staticmethod
+    def same(op, a, b):
+        blank = lambda v, w: v if v is not None else "" if isinstance(w, str) else False if isinstance(w, bool) else 0.0
+        a, b = blank(a, b), blank(b, a)
+        key = lambda v: (2, v) if isinstance(v, bool) else (1, v.lower()) if isinstance(v, str) else (0, round(v, 12))
+        a, b = key(a), key(b)
+        return {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+
+    def count(self, n):
+        kind = n[0]
+        if kind in "nsb":
+            return n[1]
+        if kind == "r":
+            s = self.of(n[1])
+            return s.result(*s.at(n[2]))
+        if kind == "range":
+            s = self.of(n[1])
+            (y1, x1), (y2, x2) = s.at(n[2]), s.at(n[3])
+            return [[s.result(y, x) for x in range(min(x1, x2), max(x1, x2) + 1)] for y in range(min(y1, y2), min(max(y1, y2) + 1, max(len(s.rows), min(y1, y2) + 1)))]
+        if kind == "two":
+            a, b = self.count(n[2]), self.count(n[3])
+            if isinstance(a, list) or isinstance(b, list):
+                raise Later
+            if n[1] == "&":
+                return self.said(a) + self.said(b)
+            if n[1] in self.LEVELS[0]:
+                return self.same(n[1], a, b)
+            a, b = self.num(a), self.num(b)
+            if n[1] == "^":
+                a = a ** b
+                if isinstance(a, complex):
+                    raise Fault("#NUM!")
+                return a
+            return a + b if n[1] == "+" else a - b if n[1] == "-" else a * b if n[1] == "*" else a / b
+        return self.do(n[1], n[2])
+
+    def do(self, f, given):
+        if f in EXCELS:
+            for g in given:
+                self.count(g)
+            raise Later
+        if f == "TODAY":
+            return float((datetime.date.today() - DAY0).days)
+        if f == "IF":
+            if not 2 <= len(given) <= 3:
+                raise ValueError
+            yes = self.count(given[0])
+            if isinstance(yes, str):
+                raise Fault("#VALUE!")
+            return self.count(given[1]) if yes else self.count(given[2]) if len(given) == 3 else False
+        if f == "IFERROR":
+            try:
+                return self.count(given[0])
+            except (Fault, ZeroDivisionError, OverflowError):
+                return self.count(given[1])
+        if not given:
+            raise ValueError
+        a = [self.count(g) for g in given]
+        if f in ("SUM", "AVERAGE", "MIN", "MAX", "COUNT", "MEDIAN", "COUNTA", "AND", "OR"):
+            flat = [v for g in a if isinstance(g, list) for r in g for v in r]
+            alone = [v for g in a if not isinstance(g, list) for v in [g]]
+            if f == "COUNTA":
+                return float(sum(v is not None for v in flat + alone))
+            if f in ("AND", "OR"):
+                yes = [bool(v) for v in flat if v is not None and not isinstance(v, str)] + [bool(self.num(v)) for v in alone]
+                return all(yes) if f == "AND" else any(yes)
+            l = [v for v in flat if isinstance(v, float)] + [self.num(v) for g, v in zip([g for g in given if g[0] != "range"], alone) if not (g[0] == "r" and not isinstance(v, float))]
+            if f in ("SUM", "COUNT"):
+                return float(sum(l) if f == "SUM" else len(l))
+            if f == "MEDIAN":
+                if not l:
+                    raise Fault("#NUM!")
+                l.sort()
+                return (l[(len(l) - 1) // 2] + l[len(l) // 2]) / 2
+            return sum(l) / len(l) if f == "AVERAGE" else (min if f == "MIN" else max)(l or [0.0])
+        if f in ("SUMIF", "COUNTIF", "AVERAGEIF"):
+            if not isinstance(a[0], list) or len(a) < 2 or isinstance(a[1], list):
+                raise ValueError
+            m = re.match(r"(<=|>=|<>|=|<|>)?(.*)", a[1], re.S) if isinstance(a[1], str) else None
+            op, want = (m.group(1) or "=", m.group(2)) if m else ("=", a[1])
+            if isinstance(want, str):
+                n = number(want)
+                n = serial(want) if n is None else n
+                want = n if n is not None else want
+            like = re.compile(re.escape(want).replace(r"\*", ".*").replace(r"\?", "."), re.I | re.S) if isinstance(want, str) and op in ("=", "<>") and want else None
+            def fits(v):
+                if like:
+                    return (isinstance(v, str) and bool(like.fullmatch(v))) == (op == "=")
+                if op not in ("=", "<>") and type(v) is not type(want):
+                    return False
+                return self.same(op, v, want) if v is not None or op == "<>" or want == "" else False
+            other = a[2] if len(a) > 2 else a[0]
+            if not isinstance(other, list):
+                raise Later
+            hits = [other[y][x] if y < len(other) and x < len(other[y]) else None for y, r in enumerate(a[0]) for x, v in enumerate(r) if fits(v)]
+            l = [v for v in hits if isinstance(v, float)]
+            return float(len(hits)) if f == "COUNTIF" else float(sum(l)) if f == "SUMIF" else sum(l) / len(l)
+        if f == "SUMPRODUCT":
+            if not all(isinstance(g, list) for g in a) or len({(len(g), len(g[0])) for g in a}) != 1:
+                raise Later
+            total = 0.0
+            for lines in zip(*a):
+                for vs in zip(*lines):
+                    p = 1.0
+                    for v in vs:
+                        p *= v if isinstance(v, float) else 0.0
+                    total += p
+            return total
+        if f == "VLOOKUP":
+            if len(a) < 4 or a[3] or not isinstance(a[1], list) or isinstance(a[0], list):
+                raise Later
+            for r in a[1]:
+                if r[0] is not None and self.same("=", r[0], a[0]):
+                    if not 1 <= self.num(a[2]) <= len(r):
+                        raise Fault("#REF!")
+                    return r[int(self.num(a[2])) - 1]
+            raise Fault("#N/A")
+        if any(isinstance(g, list) for g in a):
+            raise Later
+        if f == "NOT":
+            return not self.num(a[0])
+        a = [self.num(v) for v in a]
+        if f in ("ROUND", "ROUNDUP", "ROUNDDOWN"):
+            how = {"ROUND": decimal.ROUND_HALF_UP, "ROUNDUP": decimal.ROUND_UP, "ROUNDDOWN": decimal.ROUND_DOWN}[f]
+            places = int(a[1]) if len(a) > 1 else 0
+            if abs(places) > 15 or abs(a[0]) > 1e15:
+                return a[0]
+            return float(decimal.Decimal(format(a[0], ".14g")).quantize(decimal.Decimal(1).scaleb(-places), rounding=how))
+        if f in ("INT", "ABS", "SQRT"):
+            if f == "SQRT" and a[0] < 0:
+                raise Fault("#NUM!")
+            return float(math.floor(a[0])) if f == "INT" else abs(a[0]) if f == "ABS" else a[0] ** 0.5
+        if f == "MOD":
+            return a[0] - a[1] * math.floor(a[0] / a[1])
+        if f == "POWER":
+            return self.count(("two", "^", ("n", a[0]), ("n", a[1])))
+        if f in ("YEAR", "MONTH", "DAY", "EDATE"):
+            if not 0 < a[0] < 2900000:
+                raise Fault("#NUM!")
+            d = DAY0 + datetime.timedelta(int(a[0]))
+            if f != "EDATE":
+                return float({"YEAR": d.year, "MONTH": d.month, "DAY": d.day}[f])
+            y, m = divmod(d.year * 12 + d.month - 1 + int(a[1]), 12)
+            last = (datetime.date(y + (m == 11), (m + 1) % 12 + 1, 1) - datetime.timedelta(1)).day
+            return float((datetime.date(y, m + 1, min(d.day, last)) - DAY0).days)
+        # Money over time, as Excel counts it: what goes out is below zero.
+        def pay(rate, n, pv, fv=0.0, first=0.0):
+            return -(pv + fv) / n if rate == 0 else -(pv * (1 + rate) ** n + fv) * rate / ((1 + rate * first) * ((1 + rate) ** n - 1))
+        def worth(rate, n, each, pv=0.0, first=0.0):
+            return -(pv + each * n) if rate == 0 else -(pv * (1 + rate) ** n + each * (1 + rate * first) * ((1 + rate) ** n - 1) / rate)
+        try:
+            if f == "PMT":
+                return pay(*a)
+            if f == "FV":
+                return worth(*a)
+            if f == "PV":
+                rate, n, each, fv, first = (a + [0.0, 0.0])[:5]
+                return -(fv + each * n) if rate == 0 else -(fv + each * (1 + rate * first) * ((1 + rate) ** n - 1) / rate) / (1 + rate) ** n
+            if f in ("IPMT", "PPMT"):
+                if len(a) > 5 and a[5]:
+                    raise Later
+                rate, k, n, pv, fv = (a + [0.0])[:5]
+                each = pay(rate, n, pv, fv)
+                part = worth(rate, k - 1, each, pv) * rate
+                return part if f == "IPMT" else each - part
+            rate, each, pv, fv, first = (a + [0.0, 0.0])[:5]   # NPER
+            if rate == 0:
+                return -(pv + fv) / each
+            e = each * (1 + rate * first) / rate
+            return math.log((e - fv) / (e + pv)) / math.log(1 + rate)
+        except TypeError:
+            raise ValueError
 
 
-def cell(at, v, head, sums, y, x, sign, codes):
+def written(f):
+    """A formula in capitals, but not the words in it."""
+    return "".join(p if k % 2 else p.upper() for k, p in enumerate(re.split(r'("(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'!)', f.strip())))
+
+
+def kept(v):
+    """How a file keeps what came out of a formula: (its kind, the value)."""
+    if isinstance(v, bool):
+        return "b", str(int(v))
+    return ("str", v) if isinstance(v, str) else ("", repr(float(v)))
+
+
+def cell(at, v, head, sums, y, x, sign, codes, fine=False):
     """A number is a number, a day a day, and a sum (=SUM(B2:B9)) counts. Everything else is words. In a column of amounts
     each number shows the sign of the money; in a column with codes like 02139 every one stays as it was written."""
     if v is None or v == "":
@@ -353,19 +661,25 @@ def cell(at, v, head, sums, y, x, sign, codes):
     if isinstance(v, bool):
         v = "yes" if v else "no"
     words = lambda w: '<c r="%s" t="inlineStr" %s><is><t xml:space="preserve">%s</t></is></c>' % (at, 's="1"' if head else "", clean(w.replace("**", "")))
-    if head:
-        return words(str(v))
+    if head and isinstance(v, str) and not v.strip().startswith("="):
+        return words(v)
     look = ' s="%d"' % sign if sign else ""
     if isinstance(v, str) and v.strip().startswith("="):
         try:
-            got = sums.value(y, x)
+            kind, got = kept(sums.result(y, x))
+        except Fault as e:
+            kind, got = "e", str(e)
+        except Later:
+            kind, got = "", None
         except ValueError:
             return words(v)
-        return '<c r="%s"%s><f>%s</f><v>%s</v></c>' % (at, "" if "COUNT(" in v.upper() else look, clean(v.strip()[1:].upper()), repr(round(got, 10)))
+        look = ' s="1"' if head else "" if kind or "COUNT(" in v.upper() else ' s="3"' if sums.date(y, x) else look or (' s="6"' if fine and (fine > 3 or isinstance(sums.result(y, x), float) and float(got) != round(float(got))) else "")
+        return '<c r="%s"%s%s><f>%s</f>%s</c>' % (at, look, ' t="%s"' % kind if kind else "", clean(written(v)[1:]), "" if got is None else "<v>%s</v>" % clean(got))
     if codes:
         return words(str(v))
     n = number(v)
     if n is not None:
+        look = ' s="1"' if head else look
         return '<c r="%s"%s><v>%s</v></c>' % (at, look, repr(n) if n != int(n) else int(n))
     v = str(v)
     try:
@@ -376,9 +690,45 @@ def cell(at, v, head, sums, y, x, sign, codes):
     return words(v)
 
 
-def looks(rows):
+def fine(sums, c):
+    """A column where long fractions come out (531.8473...) shows two places, but not one of small rates."""
+    seen = []
+    for y in range(len(sums.rows)):
+        try:
+            seen += [v for v in [sums.result(y, c)] if sums.formula(y, c) and isinstance(v, float)]
+        except ValueError:
+            pass
+    return len(seen) if any(abs(v) >= 1 for v in seen) and any(v != round(v, 2) for v in seen) else 0
+
+
+def told(sums, name=""):
+    """What came out of the formulas (all, or the first and the last), which of them stand there as words, and numbers typed into many."""
+    all_ = [(y, x) for y in range(len(sums.rows)) for x in range(len(sums.rows[y])) if sums.formula(y, x)]
+    out, bad, typed = {}, [], {}
+    rows = sorted({y for y, _ in all_})
+    for y, x in all_:
+        f, at = sums.formula(y, x), name + column(x) + str(y + 1)
+        try:
+            v = sums.result(y, x)
+            v = round(v, 2) if isinstance(v, float) else v
+        except Later:
+            v = "counted by Excel when it opens"
+        except Fault as e:
+            v = str(e)
+        except ValueError as e:
+            bad.append("%s %s%s" % (at, f[:60], " (%s)" % e if str(e) else ""))
+            continue
+        if len(all_) <= 24 or y in rows[:1] + rows[-2:]:
+            out[at] = v
+        for n in set(re.findall(r"(?<![\w.$])\d+(?:\.\d+)?(?![\w.(])", re.sub(r'"[^"]*"', "", f))):
+            if float(n) not in (0, 1, 2, 7, 10, 12, 24, 30, 52, 60, 100, 365, 1000):
+                typed[n] = typed.get(n, 0) + 1
+    return out, bad, sorted(n for n, k in typed.items() if k > 2)
+
+
+def looks(rows, sums=None):
     """For the columns of a sheet: what counts its sums, which sign of money each shows, and which hold codes."""
-    sums = Sums(rows)
+    sums = sums or Sums(rows)
     below = [[str(r[c]).strip() for r in rows[1:] if c < len(r) and r[c] is not None] for c in range(max(len(r) for r in rows))]
     money = [{SIGNS[re.search("[$\u20ac\u00a3]", v).group()] for v in col if MONEY.fullmatch(v)} for col in below]
     signs = [m.pop() if len(m) == 1 else 0 for m in money]
@@ -394,10 +744,13 @@ def looks(rows):
 def xlsx(sheets):
     parts, names, inner = [], [], []
     kind = "spreadsheetml.%s"
+    book = {}
+    book.update((name.lower(), Sums(rows, book)) for name, rows in sheets)
     for n, (name, rows) in enumerate(sheets, 1):
-        wide = [min(60, max([8] + [len(str(r[c])) + 2 for r in rows if c < len(r) and r[c] is not None])) for c in range(max(len(r) for r in rows))]
-        sums, signs, codes = looks(rows)
-        data = "".join('<row r="%d">%s</row>' % (y, "".join(cell(column(x) + str(y), v, y == 1, sums, y - 1, x, signs[x], codes[x]) for x, v in enumerate(r))) for y, r in enumerate(rows, 1))
+        sums, signs, codes = looks(rows, book[name.lower()])
+        wide = [min(60, max([8] + [(14 if sums.formula(y, c) else len(str(r[c]))) + 2 for y, r in enumerate(rows) if c < len(r) and r[c] is not None])) for c in range(max(len(r) for r in rows))]
+        small = [fine(sums, c) for c in range(len(wide))]
+        data = "".join('<row r="%d">%s</row>' % (y, "".join(cell(column(x) + str(y), v, y == 1, sums, y - 1, x, signs[x], codes[x], small[x]) for x, v in enumerate(r))) for y, r in enumerate(rows, 1))
         parts.append(("xl/worksheets/sheet%d.xml" % n, kind % "worksheet", HEAD + '<worksheet xmlns="%s"><sheetViews><sheetView workbookViewId="0"%s><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>%s</cols><sheetData>%s</sheetData></worksheet>'
                       % (X, ' tabSelected="1"' if n == 1 else "", "".join('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (c, c, w) for c, w in enumerate(wide, 1)), data)))
         names.append('<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (clean(name), n, n))
@@ -406,8 +759,8 @@ def xlsx(sheets):
     look = lambda num, font: '<xf numFmtId="%d" fontId="%d" fillId="0" borderId="0" xfId="0"%s%s/>' % (num, font, ' applyNumberFormat="1"' if num else "", ' applyFont="1"' if font else "")
     styles = HEAD + ('<styleSheet xmlns="%s"><numFmts count="4"><numFmt numFmtId="164" formatCode="%s"/><numFmt numFmtId="165" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="166" formatCode="%s"/><numFmt numFmtId="167" formatCode="%s"/></numFmts>'
                      '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
-                     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">%s</cellXfs></styleSheet>'
-                     % (X, shown("$"), shown("\u20ac"), shown("\u00a3"), "".join(look(*l) for l in ((0, 0), (0, 1), (164, 0), (165, 0), (166, 0), (167, 0)))))
+                     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7">%s</cellXfs></styleSheet>'
+                     % (X, shown("$"), shown("\u20ac"), shown("\u00a3"), "".join(look(*l) for l in ((0, 0), (0, 1), (164, 0), (165, 0), (166, 0), (167, 0), (4, 0)))))
     parts.append(("xl/styles.xml", kind % "styles", styles))
     inner.append(("rId%d" % (len(sheets) + 1), "styles", "styles.xml"))
     return packed(package("xl/workbook.xml", kind % "sheet.main", parts, inner)
@@ -427,7 +780,16 @@ def shown(rows):
             n = None if codes[x] else number(v)
             if isinstance(v, str) and v.strip().startswith("="):
                 try:
-                    n = round(sums.value(y, x), 10)
+                    n = sums.result(y, x)
+                    if isinstance(n, (str, bool)):
+                        line.append((str(n).upper() if isinstance(n, bool) else n, False))
+                        continue
+                    if sums.date(y, x):
+                        line.append((str(DAY0 + datetime.timedelta(int(n))), True))
+                        continue
+                except Fault as e:
+                    line.append((str(e), True))
+                    continue
                 except ValueError:
                     pass
             if n is None:
@@ -751,7 +1113,7 @@ class MakeFileAgent(BasicAgent):
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
-                             "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
+                             "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting; =IF, =ROUND, =PMT, =SUMIF, =VLOOKUP and other plain ones too, names in English, commas between. What they may want to change (a rate, an amount, a price) stands once in a cell of its own beside the table, and formulas point at it like $H$1."},
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
@@ -940,6 +1302,18 @@ class MakeFileAgent(BasicAgent):
                 used.add(name.lower())
                 named.append((name, rows))
             data = xlsx(named)
+            book = {}
+            book.update((n.lower(), Sums(r, book)) for n, r in named)
+            out, bad, typed = {}, [], set()
+            for n, _ in named:
+                a, b, c = told(book[n.lower()], n + "!" if len(named) > 1 else "")
+                out.update(a), bad.extend(b), typed.update(c)
+            if out:
+                more["the formulas show"] = dict(list(out.items())[:60])
+            if bad:
+                more["stand there as words, no formula"] = bad[:12]
+            if typed:
+                more["typed into many formulas"] = {"numbers": sorted(typed)[:12], "so": "Changing one of these in the table changes nothing else. If they may want to change it, make the table again with it once in a cell of its own ($H$1) that the formulas point at; else never say that the table follows."}
             more["rows"] = [len(r) - 1 for _, r in named] if len(named) > 1 else len(named[0][1]) - 1
         else:
             text, rows = str(kwargs.get("text") or ""), []

@@ -81,6 +81,17 @@ def pack(parts):
     return b.getvalue()
 hand("Budget.xlsx", pack(parts))
 
+# A cash book: what is left at the end is the new last line's, whatever is added; and letters that a formula gives are counted anew.
+def f(at, w, v="0", more=""): return '<c r="%s"%s><f>%s</f><v>%s</v></c>' % (at, more, w, v)
+def n(at, v): return '<c r="%s"><v>%s</v></c>' % (at, v)
+book = '<worksheet %s><sheetData><row r="1">%s</row><row r="2">%s</row><row r="3">%s</row><row r="4">%s</row><row r="5">%s</row></sheetData></worksheet>' % (S, s("A1", 0) + s("B1", 1) + s("C1", 2),
+  n("A2", 10) + f("C2", "A2-B2", "10"), n("B3", 4) + f("C3", "C2+A3-B3", "6"), f("A4", "SUM(A2:A3)", "10") + f("B4", "SUM(B2:B3)", "4") + f("C4", "$C$3", "6"), f("C5", 'IF(C4&gt;15,"good","low")', "low", ' t="str"') + f("D5", "C4/A9", "#DIV/0!", ' t="e"'))
+hand("Cash.xlsx", pack(dict(parts, **{"xl/worksheets/sheet1.xml": book})))
+r, z = change("Cash.xlsx", {"after": "3", "add": [12, None, None], "sheet": "Costs"}, {"after": "3", "add": [None, 1, None], "sheet": "Costs"}); g = seen(z)
+assert g["C4"][:2] == ("18.0", "C3+A4-B4") and g["C5"][:2] == ("17.0", "C4+A5-B5") and g["C6"][:2] == ("17.0", "$C$5") and g["A6"][:2] == ("22.0", "SUM(A2:A5)") and g["C7"][0] == "good" and g["D7"][0] == "#DIV/0!" and r["counts now"]["Costs!C6"] == 17 and r["counts now"]["Costs!C7"] == "good", (g, r)
+
+again = seen(change("Cash.xlsx", {"after": "3", "add": [12, None, None], "sheet": "Costs"}, {"after": "4", "add": [None, 1, None], "sheet": "Costs"})[1]); assert again == g, again
+
 # Read first, as it stands there: days as days, sums with what they count.
 read = json.loads(R.ReadFileAgent().perform(file="Budget.xlsx"))["text"]
 assert read.startswith("[sheet Costs]\nA1: Month  |") and "D2: 1480 (=SUM(B2:C2))  |  E2: 2026-08-01" in read and "D3: 1495.5 (= as in D2)" in read and "[sheet My share]" in read, read

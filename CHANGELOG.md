@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.35.0
+
+- Excel files with `IF`, `ROUND`, `PMT`, `SUMIF` and other functions: such formulas stood there as plain words in a new file, and a loan table showed `=PMT(...)` where the payment belongs. Now they count, a phone's preview shows what comes out, and it tells you the values that stand in the file.
+- A rate or an amount you may want to change stands once, in a cell of its own. Days counted on (`=A2+7`) show as days.
+- A line added to a cash book: the total row shows what is left after the new line, no longer after the old one.
+
 ## 4.34.0
 
 - "Make an invitation I can put in our chat group": a picture of words in color, with a large emoji, upright or square, in seven moods.

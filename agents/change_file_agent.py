@@ -1111,6 +1111,10 @@ class Excel:
             raise Sorry("In an Excel file 'after' is a row's number or a column's letters, and 'add' is the list of its cells.")
         axis = 0 if said.isdigit() else 1
         n = int(said) if axis == 0 else count(said)
+        # "after 8", then "after 9", meant for the line just added: where 9 was the total, both go before it.
+        while n > 1 and self.behind.get((sheet, axis, n - 1)) and any(re.match(r"(?i)(SUM|SUBTOTAL)\(", self.formula(cell) or "") for (y, x), cell in
+                [((y, x), cell) for y, (_, l) in self.grid(sheet).items() for x, cell in l.items()] if (y, x)[axis] == self.now(sheet, axis, n)):
+            n -= 1
         for cells in add if all(isinstance(r, list) for r in add) else [add]:
             before = self.now(sheet, axis, n) + self.behind.get((sheet, axis, n), 0)
             at = before + 1
@@ -1129,6 +1133,14 @@ class Excel:
                 nxt = rows.get(at, (None, {}))[1].get(i) if axis == 0 else rows.get(i, (None, {}))[1].get(at)
                 if f and not head and nxt is not None and self.formula(nxt) == step(f):
                     chain.add(i)
+            # A total that shows what is left (=E8, the last line of a balance): it shows the new last line then.
+            shows = {}
+            for i in looks:
+                nxt = rows.get(at, (None, {}))[1].get(i) if axis == 0 else rows.get(i, (None, {}))[1].get(at)
+                m = None if head or nxt is None or i in chain else re.fullmatch(r"\+?\$?[A-Z]{1,3}\$?\d{1,7}", self.formula(nxt) or "")
+                if m and Spot(m.group().lstrip("+")).n == ([before, i] if axis == 0 else [i, before]):
+                    shows[i] = Spot(m.group().lstrip("+"))
+                    shows[i].n[axis] = at
             row_look = {k: v for k, v in rows[like][0].attributes.items() if k in ("s", "customFormat", "ht", "customHeight")} if axis == 0 and like in rows else {}
             self.shift(sheet, axis, at, 1, head)
             self.behind[sheet, axis, n] = self.behind.get((sheet, axis, n), 0) + 1
@@ -1149,6 +1161,13 @@ class Excel:
                         self.dirty.add((sheet,) + ((at + 1, i) if axis == 0 else (i, at + 1)))
                 elif v is not None or look:
                     self.set(sheet, y, x, v, look)
+            for i, spot in shows.items():
+                y, x = (at, i) if axis == 0 else (i, at)
+                new_ = self.grid(sheet).get(y, (None, {}))[1].get(x)
+                if new_ is not None and (self.formula(new_) or kids(new_, "v")):
+                    y, x = (at + 1, i) if axis == 0 else (i, at + 1)
+                    write(kids(self.cell(sheet, y, x), "f")[0], str(spot))
+                    self.dirty.add((sheet, y, x))
             if axis == 0 and at in self.grid(sheet):
                 for k, v in row_look.items():
                     self.grid(sheet)[at][0].setAttribute(k, v)
@@ -1372,13 +1391,20 @@ class Excel:
                         rows[y - 1] = [None] * max(l)
                         for x, c in l.items():
                             try:
-                                rows[y - 1][x - 1] = "=" + of_others(self.formula(c), name) if (name, y, x) in left else self.value(c)
+                                v = self.value(c)
+                                rows[y - 1][x - 1] = "=" + of_others(self.formula(c), name) if (name, y, x) in left else m.Words(self.text(c)) if v is None and self.text(c) else v
                             except ValueError:
                                 rows[y - 1][x - 1] = "=?"   # whatever counts with it waits too
                 sums, some = m.Sums(rows), False
                 for y, x, c, f in mine:
                     try:
-                        c.appendChild(new(c, "v", repr(round(sums.value(y - 1, x - 1), 10))))
+                        try:
+                            kind, v = m.kept(sums.result(y - 1, x - 1))
+                        except m.Fault as e:
+                            kind, v = "e", str(e)
+                        c.appendChild(new(c, "v", v))
+                        if kind:
+                            c.setAttribute("t", kind)
                         del left[name, y, x]
                         some = True
                     except (ValueError, TypeError):
@@ -1399,8 +1425,9 @@ class Excel:
         out = {}
         for n, y, x, c, f in sorted(every, key=lambda e: ":" not in e[4]):   # the sums first
             v = self.value(c)
+            v = "".join(words_of(e) for e in kids(c, "v")) if v is None and c.getAttribute("t") in ("str", "e") else v
             if v is not None and v != before.get(id(c)) and len(out) < 20:
-                out[("" if len(self.sheets) == 1 else n + "!") + letters(x) + str(y)] = round(v, 2)
+                out[("" if len(self.sheets) == 1 else n + "!") + letters(x) + str(y)] = round(v, 2) if isinstance(v, float) else v
         return out
 
 

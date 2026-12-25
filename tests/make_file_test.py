@@ -34,12 +34,41 @@ r = make(kind="excel", name="Bills", rows=[["Bill", "Amount", "Due", "Zip", "Thi
 sheet = inside(r["made"])["xl/worksheets/sheet1.xml"]
 at = lambda c: re.search(r'<c r="%s"[^>]*>(.*?)</c>' % c, sheet).group(0)
 assert '<v>41.2</v>' in at("B2") and 's="2"' in at("B2") and 's="2"' in at("B3"), "every amount of the column shows its sign"
-assert "<f>SUM(B2:B4)</f><v>-1120.3</v>" in at("B5") and "<v>3</v>" in at("C5") and "<v>7.0</v>" in at("D6") and "<v>63.85</v>" in at("B6"), sheet
+assert "<f>SUM(B2:B4)</f><v>-1120.3</v>" in at("B5") and "<v>3.0</v>" in at("C5") and "<v>7.0</v>" in at("D6") and "<v>63.85</v>" in at("B6"), sheet
 assert "<v>46392</v>" in at("C2") and "2027-02-30" in at("C3"), "a day that is none stays words"
 assert "02139" in at("D2") and "inlineStr" in at("D3"), "codes stay as they were written"
 for c in ("E3", "E4", "E5", "E6"): assert "<f>" not in at(c), "no formula but plain sums: " + at(c)
 r = make(kind="excel", name="Costs", rows=[["What", "Month", "Year", "Share"], ["Rent", "$1,450", "=B2*12", "=B2/B4"], ["Power", "$88.50", "=B3*12", "=B3/B4"], ["All", "=SUM(B2:B3)", "=SUM(C2:C3)", None]])
 sheet = inside(r["made"])["xl/worksheets/sheet1.xml"]; assert 's="2"' in at("C2") and 's="2"' in at("C4") and "s=" not in at("D2"), "counted out of amounts, it is one too; a share is none"
+# What Excel counts is counted here too, and no formula stands there as words.
+def comes(f, rows=()): return M.Sums([["Head"] * 5] + [list(r) for r in rows] + [[f]]).result(len(rows) + 1, 0)
+table = [["Ana", 78, 85, "2027-01-31", "8:15"], ["Ben", 62, None, "2027-02-28", "17:10"], ["ana", "$1,000", 3, "x", "0:30"]]
+for f, want in {"=PMT(0.06/12,24,-12000)": 531.8473, "=-PMT(6%/12,24,12000)": 531.8473, "=IPMT(0.005,1,24,-12000)": 60, "=PPMT(0.005,24,24,-12000)": 529.2013, "=FV(0.05,10,-100)": 1257.7893, "=PV(0.05,10,-100)": 772.1735,
+                "=NPER(0.005,-631.8473,12000)": 20.0050, "=PMT(0,12,-1200)": 100, "=ROUND(2.345,2)": 2.35, "=ROUND(-2.5,0)": -3, "=ROUNDUP(2.01,0)": 3, "=ROUNDDOWN(-2.9,0)": -2, "=INT(-2.1)": -3, "=MOD(-7,3)": 2, "=2^3^2": 64, "=-2^2": 4, "=10%*50": 5,
+                "=IF(C3=\"\",B3,(B3+C3)/2)": 62, "=IF(B2>=90,\"A\",IF(B2>=70,\"C\",\"F\"))": "C", "=SUMIF(A2:A4,\"Ana\",B2:B4)": 1078, "=COUNTIF(B2:B4,\">70\")": 2, "=AVERAGEIF(C2:C4,\">0\")": 44, "=COUNTA(C2:C4)": 2, "=AVERAGE(C2:C4)": 44,
+                "=(E3-E2)*24-E4*24": 8.4167, "=D3-D2": 28, "=DAY(EDATE(D2,1))": 28, "=YEAR(D2)": 2027, "=SUMPRODUCT(B2:B4,C2:C4)": 9630, "=VLOOKUP(\"ben\",A2:B4,2,FALSE)": 62, "=IFERROR(B2/C3,\"none\")": "none", "=\"Hi \"&A2&\" \"&B2/4": "Hi Ana 19.5",
+                "=AND(B2>1,C2>1)": True, "=OR(B2>100,1=2)": False, "=MEDIAN(B2:B4)": 78, "=1.5E3+.5": 1500.5, "=MAX(B2:B3,99)": 99, "=TODAY()-TODAY()": 0, "=IF(C3=0,1,2)": 1, "=\"a\"=\"A\"": True, "=sum( b2 : b3 )": 140}.items():
+    got = comes(f, table); assert got == want if isinstance(want, (str, bool)) else abs(got - want) < 1e-4, (f, got)
+for f, why in {"=B2/C3": "#DIV/0!", "=A2+1": "#VALUE!", "=(-8)^0.5": "#NUM!", "=VLOOKUP(\"x\",A2:B4,2,0)": "#N/A", "=AVERAGE(C3:C3)": "#DIV/0!"}.items():
+    try: comes(f, table); assert False, f
+    except M.Fault as e: assert str(e) == why, (f, e)
+for f in ("=TEXT(B2,\"0.0\")", "=LEFT(A2,1)&\"x\""):
+    try: comes(f, table); assert False, f
+    except M.Later: pass
+for f in ('=WEBSERVICE("http://x")', "=cmd|'/c calc'!A1", "=IF(B2;1;2)", "=SUM(B2:B4", "=B2 B3", "=", "=Other!A1", '=INDIRECT("A1")', "=A5"):
+    try: comes(f, table); assert False, f
+    except M.Later: assert False, f
+    except M.Fault: assert False, f
+    except ValueError: pass
+long = [["Day", "Left"], [1, 100]] + [[n, "=B%d+1" % n] for n in range(2, 5002)]; assert M.Sums(long).result(5001, 1) == 5100
+r = make(kind="excel", name="Loan", rows=[["Month", "Payment", "Interest", "Left", "On", "Rate"], [0, None, None, 12000, "2027-01-31", 0.06]] + [[n, "=PMT($F$2/12,24,-$D$2)", "=D%d*$F$2/12" % (n + 1), "=IF(D%d>0,D%d-B%d+C%d,0)" % (n + 1, n + 1, n + 2, n + 2), "=E%d+30" % (n + 1)] for n in range(1, 25)] + [["Total", "=SUM(B3:B26)", "=SUM(C3:C26)", '=IF(D26<0.01,"paid","open")', "=B3/0"]])
+sheet = inside(r["made"])["xl/worksheets/sheet1.xml"]; seen = r["the formulas show"]
+assert seen["C27"] == 764.34 and seen["B3"] == 531.85 and seen["D27"] == "paid" and seen["E27"] == "#DIV/0!" and "typed into many formulas" not in r and "stand there as words, no formula" not in r, r
+assert 't="str"' in at("D27") and "<v>paid</v>" in at("D27") and "&lt;0.01,\"paid\"" in at("D27").replace("&quot;", '"') and 't="e"' in at("E27") and 's="6"' in at("B3") and 's="3"' in at("E5") and "inlineStr" not in at("B3"), at("D27") + at("E5")
+r = make(kind="excel", name="Beside", rows=[["Month", "Pays", None, "Loan", 12000], [1, "=PMT($E$2/12,24,-$E$1)", None, "Rate", 0.06], [2, "=B2", None, "Months", "=COUNT(A2:A3)*10.5"], [None, None, None, "Double", "=E1*2"]])
+sheet = inside(r["made"])["xl/worksheets/sheet1.xml"]; assert "<v>12000</v>" in at("E1") and 's="1"' in at("E1") and "inlineStr" in at("D1") and "s=" not in at("E4") and r["the formulas show"]["E4"] == 24000 and r["the formulas show"]["B3"] == 531.85 and 'max="2" width="16"' in sheet, r
+r = make(kind="excel", name="Typed", rows=[["a", "b"]] + [[n, "=A%d*0.0825" % (n + 1)] for n in range(1, 6)] + [["x", "=HYPERLINK(1)"]]); assert r["typed into many formulas"]["numbers"] == ["0.0825"] and r["stand there as words, no formula"][0].startswith("B7 "), r
+r = make(kind="excel", name="Two", sheets=[{"name": "Prices", "rows": [["What", "Price"], ["Tea", 3.5]]}, {"name": "My order", "rows": [["n", "Costs"], [4, "=A2*Prices!B2"], ["All", "=SUM('My order'!B2:B2)"]]}]); assert r["the formulas show"] == {"My order!B2": 14.0, "My order!B3": 14.0}, r
 r = make(kind="excel", name="Year", sheets=[{"name": "May/June", "rows": [{"What": "Rent", "Euro": "\u20ac900"}]}, {"name": "may june", "rows": '[["a"],[1]]'}, {"name": "", "rows": [["b"], [True]]}])
 d = inside(r["made"]); assert r["rows"] == [1, 1, 1] and re.findall('sheet name="([^"]*)"', d["xl/workbook.xml"]) == ["May June", "may june 2", "Sheet 3"] and 's="4"' in d["xl/worksheets/sheet1.xml"]
 

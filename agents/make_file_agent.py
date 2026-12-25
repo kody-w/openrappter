@@ -609,6 +609,10 @@ def page_list(given):
     return out or "Say which files, in order."
 
 
+def megabytes(n):
+    return "%.1f MB" % (n / 1e6) if n >= 1e5 else "%d KB" % max(1, round(n / 1e3))
+
+
 def read_rows(given):
     """Rows as the AI may hand them: a list of lists, a list of {"name": value}, or that as text."""
     if isinstance(given, str):
@@ -625,7 +629,7 @@ def place(name, ending):
     """A new file beside no other of its name, where everything lies that is made for the person to look at (src/forms.rs)."""
     folder = os.path.join(os.environ.get("OPENRAPPTER_HOME") or os.path.expanduser("~/.openrappter"), "given", "filled")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    stem = "".join(c if c.isalnum() or c in " ._-" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md)$", "", str(name or "").strip()))
+    stem = "".join(c if c.isalnum() or c in " ._-" else " " for c in re.sub(r"(?i)\.(docx?|xlsx?|pptx?|pdf|csv|txt|md|jpe?g|zip)$", "", str(name or "").strip()))
     stem = " ".join(stem.split()).strip(". ")[:80].strip(". ") or "My file"
     if stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL"} | {k + str(n) for k in ("COM", "LPT") for n in range(1, 10)}:
         stem = "My " + stem
@@ -644,20 +648,21 @@ class MakeFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, plain text. "
+                "Make a file for the person when they want one: a letter or a text as a Word file, a table or a list of amounts as an Excel file, slides as a PowerPoint file, a letter or a table as a PDF to hand on, one PDF out of photos and other PDFs, photos as JPG or smaller, plain text. "
                 "It stands under your answer and opens with one press, so give no path, and don't repeat all of it in your answer. "
                 "To change one, make it again whole; the older one stays. It does not fill in a form they gave you (FillForm does), nor change a file of theirs."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "text"]},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text"]},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table. For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
-                              "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders. Look at the photos first (ReadFile) to get the order right."},
+                              "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
+                    "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide)."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
                 },
@@ -665,6 +670,45 @@ class MakeFileAgent(BasicAgent):
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
+
+    def photos(self, kwargs, all_, sorry):
+        """Each photo, and each page of a PDF, as a JPG, in its own size or small. More than eight come in one zip."""
+        some = []
+        for a in all_:
+            if not a["path"].lower().endswith(".pdf"):
+                some.append((a["path"], 0))
+            elif not a["pages"]:
+                return sorry("Say which pages of %s, like 1-3." % os.path.basename(a["path"]))
+            else:
+                some += [(a["path"], n) for n in a["pages"]]
+        all_ = some
+        if len(all_) > 300:
+            return sorry("At most 300 at once.")
+        made, was, now, data = [], 0, 0, []
+        try:
+            for path, page in all_:
+                to, f = place((kwargs.get("name") if len(all_) == 1 else None) or os.path.splitext(os.path.basename(path))[0] + (" page %d" % page if page else ""), "jpg")
+                os.close(f)
+                made.append(to)
+                if subprocess.run([program(), "--picture-in", path, to] + ([] if kwargs.get("small") else ["whole"]) + (["page=%d" % page] if page else []), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode or not os.path.getsize(to):
+                    raise ValueError("%s has no page %d that I can open." % (os.path.basename(path), page) if page else "%s is no picture I can read." % os.path.basename(path))
+                was, now = was + (0 if page else os.path.getsize(path)), now + os.path.getsize(to)
+            if len(made) > 8:
+                to, f = place(kwargs.get("name") or "Photos", "zip")
+                with os.fdopen(f, "wb") as out, zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+                    for p in made:
+                        z.write(p, os.path.basename(p))
+                for p in made:
+                    os.remove(p)
+                made = [to]
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            for p in made:
+                if os.path.isfile(p):
+                    os.remove(p)
+            return sorry(str(e) if isinstance(e, ValueError) else "I could not write them (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
+        names = [os.path.basename(p) for p in made]
+        return json.dumps({"status": "success", "made": names if len(names) > 1 else names[0], "photos": len(all_), **({"size was": megabytes(was)} if was else {}), "size now": megabytes(now),
+                           "note": "%s under your answer. The place, the time and the camera are not in the copies; their own photos stay as they were." % ("All in one zip, it stands" if len(all_) > 8 else "They stand")}, ensure_ascii=False)
 
     def joined(self, kwargs, sorry):
         """One PDF of photos and pages of others."""
@@ -675,11 +719,13 @@ class MakeFileAgent(BasicAgent):
         if isinstance(all_, str):
             return sorry(all_)
         if not program():
-            return sorry("I can make a PDF only on a Mac for now.")
+            return sorry("I can do that only on a Mac for now.")
+        if str(kwargs.get("kind")).lower() in ("jpg", "jpeg"):
+            return self.photos(kwargs, all_, sorry)
         try:
             to, f = place(kwargs.get("name"), "pdf")
             os.close(f)
-            p = subprocess.run([program(), "--paper", to], input=json.dumps({"title": os.path.basename(to)[:-4], "pages": all_}).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
+            p = subprocess.run([program(), "--paper", to], input=json.dumps({"title": os.path.basename(to)[:-4], "pages": all_, "small": bool(kwargs.get("small"))}).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
         except (OSError, subprocess.TimeoutExpired) as e:
             return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
         try:
@@ -690,11 +736,18 @@ class MakeFileAgent(BasicAgent):
             os.remove(to)
             at = told.get("at")
             return sorry("%s%s" % ("%s: " % os.path.basename(all_[at]["path"]) if isinstance(at, int) and at < len(all_) else "", told.get("error") or "I can make a PDF only on a Mac for now."))
+        size = {}
+        if kwargs.get("small"):
+            was, now = sum(os.path.getsize(p) for p in {a["path"] for a in all_}), os.path.getsize(to)
+            if not any(a["pages"] for a in all_) and now > was * 0.9:
+                os.remove(to)
+                return sorry("It can't get smaller: it has %s, and hardly any of that is pictures. %s" % (megabytes(was), "Send it in parts, by its pages." if was > 20e6 else "Most mail programs take that."))
+            size = {"size was": megabytes(was), "size now": megabytes(now)}
         try:   # read as it stands now: a sentence that runs over two photos only makes sense in order
-            reads = subprocess.run([program(), "--words-in", to], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace").strip()
+            reads = "" if len(all_) == 1 else subprocess.run([program(), "--words-in", to], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout.decode("utf-8", "replace").strip()
         except (OSError, subprocess.TimeoutExpired):
             reads = ""
-        return json.dumps({"status": "success", "made": os.path.basename(to), "pages": told.get("pages"), "reads now": reads[:6000], "note": "Go by `reads now` for the order and for what it says. It stands under your answer. They open it with one press. The photos of sheets were cut out, set straight and can be searched; their own files stay as they were."}, ensure_ascii=False)
+        return json.dumps({"status": "success", "made": os.path.basename(to), "pages": told.get("pages"), **size, **({"reads now": reads if len(reads) <= 6000 else reads[:6000] + " [... I stopped reading here; the file goes on, all of it is there]"} if reads else {}), "note": ("Go by `reads now` for the order and for what it says. " if reads else "") + ("Its pictures are coarser now, its words the same. " if size else "") + "It stands under your answer. They open it with one press. The photos of sheets were cut out, set straight and can be searched; their own files stay as they were."}, ensure_ascii=False)
 
     def perform(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words})

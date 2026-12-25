@@ -97,6 +97,42 @@ fn an_ability_that_hides_its_own_mistake_is_mended_too() {
     assert!(told.len() == 1 && told[0].starts_with("Split, mended a minute ago: before that it broke with \"") && r.door.grow().mended_since(&talk("Web")).is_empty(), "{told:?}");
 }
 
+/// It ran, but the person had to ask again: an AI judges whether the ability fell short, and only then it is made better.
+#[test]
+fn what_was_asked_twice_makes_an_ability_better() {
+    let r = rig("twice");
+    let file = r.home.join("mind/homes").join(r.door.me()).join("agents/split_agent.py");
+    std::fs::write(&file, OLD).unwrap();
+    let ask = |total: u32, note: &str| said(r.port, &format!("use Split {{\"total\": {total}, \"people\": 4, \"note\": \"{note}\"}}"));
+    let doubts = || r.door.grow().read()["doubts"].as_array().map_or(0, Vec::len);
+    // The same with other numbers, and something new, are no doubt.
+    ask(10, "dinner bill with the remainder"); ask(12, "dinner bill with the remainder");
+    said(r.port, "remember the cellar door"); assert_eq!(doubts(), 0);
+    ask(10, "dinner bill with the remainder"); ask(10, "and who takes the remainder of the dinner bill");
+    assert_eq!(doubts(), 1);
+    // Judged as a new question: nothing happens. Nobody can answer: it waits, and is not asked about every few seconds.
+    script(&r, &[("Decide whether the ability itself", "{\"fell_short\": false, \"missing\": \"\"}".into())]);
+    assert!(openrappter::grow::round(&r.door, false).is_none());
+    assert!(asked(&r)[0]["used"].as_str().unwrap().contains("who takes the remainder") && doubts() == 0 && r.door.grow().read()["faults"].as_array().is_none_or(|f| f.is_empty()));
+    said(r.port, "remember the garden gate");
+    ask(10, "dinner bill with the remainder"); said(r.port, "no, who takes the remainder?");   // without asking the ability again
+    let better = OLD.replace("return 'each pays %d' % (k['total'] // k['people'])", "return 'each pays %d, %d is left' % divmod(k['total'], k['people'])");
+    script(&r, &[
+        ("Decide whether the ability itself", "{\"fell_short\": true, \"missing\": \"what is left over.\"}".into()),
+        ("its answer lacked something", py(&fixed("x = 1"))),       // still the same answer
+        ("its answer lacked something", py(&better)),
+        ("Decide if the change may stay", "{\"ok\": true, \"why\": \"It tells the rest.\", \"try\": []}".into()),
+    ]);
+    assert_eq!(openrappter::grow::round(&r.door, false).unwrap(), "Split ran, but its answer lacked this: what is left over. I will look at it when it is quiet.");
+    let line = openrappter::grow::round(&r.door, false).unwrap();
+    assert!(line.starts_with("Mended Split. It ran, but its answer lacked this: what is left over. Written by"), "{line}");
+    let log = asked(&r);
+    assert!(log[2]["used"].as_str().unwrap().contains("it still answers the same as before") && log[3]["used"].as_str().unwrap().contains("Now it gives: each pays 2, 2 is left"), "{:?}", log.iter().map(tail).collect::<Vec<_>>());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), better);
+    let told = r.door.grow().mended_since(&json!([{"role": "assistant", "tool_calls": [{"function": {"name": "Split"}}]}]));
+    assert!(told[0].starts_with("Split, made better a minute ago: before that its answer lacked this"), "{told:?}");
+}
+
 #[test]
 fn what_cannot_be_shown_is_left_and_nobody_gets_out() {
     let r = rig("leaves");

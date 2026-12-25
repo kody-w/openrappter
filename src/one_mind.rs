@@ -376,6 +376,7 @@ impl Door {
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
             let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
             crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
+            if rank == PERSON { self.grow.asked_again(&format!("{home} {id}"), &asked, &out, &went.calls); }
             // What came too late for this answer is asked right after it, and both answers go back as one.
             if !late.is_empty() && !stop.is_some_and(Path::exists) {
                 let said = out["response"].as_str().unwrap_or("").to_string();

@@ -82,21 +82,25 @@ private func asSeen(_ page: PDFPage, _ words: String) -> String {
 private func pdf(_ url: URL) -> (Int32, String) {
     guard let all = PDFDocument(url: url) else { return (1, "") }
     if all.isLocked { return (2, "") }
-    var out: [String] = [], pictures = 0
+    var out: [String] = [], pictures = 0, unread: [Int] = []
     for n in 0..<min(all.pageCount, mostPages) {
         autoreleasepool {
             guard let page = all.page(at: n) else { return }
             var words = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if words.count < 20, pictures < mostPictures, let image = drawn(page) {
-                pictures += 1
-                let seen = lines(image, .up)
-                if seen.count > words.count { words = seen }
+            var read = false
+            if words.count < 20 {
+                if pictures >= mostPictures { unread.append(n + 1) } else if let image = drawn(page) {
+                    pictures += 1
+                    let seen = lines(image, .up)
+                    if seen.count > words.count { words = seen; read = true }
+                }
             }
             words = asSeen(page, words)
-            if !words.isEmpty { out.append(all.pageCount > 1 ? "[page \(n + 1)]\n\(words)" : words) }
+            if !words.isEmpty { out.append(all.pageCount > 1 ? "[page \(n + 1)\(read ? ", read off a picture" : "")]\n\(words)" : read ? "[read off a picture]\n\(words)" : words) }
         }
     }
     if all.pageCount > mostPages { out.append("[It has \(all.pageCount) pages; these are the first \(mostPages).]") }
+    if let a = unread.first, let b = unread.last { out.append("[Pages \(a) to \(b): \(unread.count) of them are pictures I did not read any more. Say so.]") }
     let filled = filledIn(all)
     if !filled.isEmpty { out.append("[filled in]\n" + filled) }
     return (0, out.joined(separator: "\n\n"))
@@ -119,9 +123,19 @@ private func picture(_ url: URL) -> (Int32, String) {
 }
 
 /// A small copy of a picture for an AI that can look at it: the right way up, and nothing in it but the picture (no place, no
-/// camera, no name). `whole`: in its own size, to hand on. 0 written, 1 not a picture.
-@_cdecl("rappter_picture_in") public func rappterPictureIn(_ path: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>, _ whole: Int32) -> Int32 {
+/// camera, no name). `whole`: in its own size, to hand on. `page`: that page of a PDF, drawn. 0 written, 1 not a picture.
+@_cdecl("rappter_picture_in") public func rappterPictureIn(_ path: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>, _ whole: Int32, _ page: Int32) -> Int32 {
     autoreleasepool {
+        if page > 0 {
+            guard let d = PDFDocument(url: URL(fileURLWithPath: String(cString: path))), !d.isLocked, let p = d.page(at: Int(page) - 1) else { return 1 }
+            let b = p.bounds(for: .cropBox).size, s = p.rotation % 180 == 0 ? b : CGSize(width: b.height, height: b.width)
+            let k = min(whole == 0 ? 1568 / max(s.width, s.height, 1) : 200 / 72, 6000 / max(s.width, s.height, 1)), (w, h) = (Int(s.width * k), Int(s.height * k))
+            guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return 1 }
+            c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h)); c.scaleBy(x: k, y: k); p.draw(with: .cropBox, to: c)
+            guard let i = c.makeImage(), let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: String(cString: to)) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
+            CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: whole == 0 ? 0.8 : 0.9] as CFDictionary)
+            return CGImageDestinationFinalize(out) ? 0 : 1
+        }
         let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: whole == 0 ? 1568 : 16000] as [CFString: Any]
         guard let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: String(cString: path)) as CFURL, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary),

@@ -75,7 +75,7 @@ private func add(_ photo: URL, _ c: CGContext) -> Bool {
 }
 
 /// [{"path", "pages": [1, 3]}] into one PDF at `to`. What went wrong: {"error", "at": which of them}; else {"pages": how many}.
-func pages(_ all: [[String: Any]], _ to: URL, title: String) -> [String: Any] {
+func pages(_ all: [[String: Any]], _ to: URL, title: String, small: Bool) -> [String: Any] {
     let whole = PDFDocument()
     for (n, one) in all.enumerated() {
         let at = URL(fileURLWithPath: one["path"] as? String ?? "")
@@ -102,6 +102,12 @@ func pages(_ all: [[String: Any]], _ to: URL, title: String) -> [String: Any] {
         for p in which { if let leaf = from.page(at: p - 1)?.copy() as? PDFPage { whole.insert(leaf, at: whole.pageCount) } }
     }
     whole.documentAttributes = [PDFDocumentAttribute.titleAttribute: title]
-    guard whole.pageCount > 0, whole.write(to: to) else { return ["error": "I could not write it."] }
+    // Smaller: its pictures as fine as a screen shows them, about 144 dots an inch; words that are words stay as they are.
+    var how: [PDFDocumentWriteOption: Any] = [:]
+    if small {
+        guard #available(macOS 13.4, *) else { return ["error": "Making a PDF smaller needs a newer macOS."] }
+        how = [.optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true]
+    }
+    guard whole.pageCount > 0, whole.write(to: to, withOptions: how) else { return ["error": "I could not write it."] }
     return ["pages": whole.pageCount]
 }

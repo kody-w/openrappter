@@ -95,7 +95,7 @@ private final class Paper {
 public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
     guard let d = String(cString: what).data(using: .utf8), let v = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return 1 }
     if let all = v["pages"] as? [[String: Any]] {
-        let r = pages(all, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "")
+        let r = pages(all, URL(fileURLWithPath: String(cString: to)), title: v["title"] as? String ?? "", small: v["small"] as? Bool ?? false)
         if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
         return r["error"] == nil ? 0 : 1
     }

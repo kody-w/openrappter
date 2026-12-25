@@ -551,7 +551,7 @@ def look(path):
 def sentences(words, pdf=False):
     """The text as a list of sentences, so that two versions can be laid side by side, also when their lines break elsewhere."""
     lines = [re.sub(r"^\d+: ", "", l).strip() for l in words.split("\n")]
-    lines = [l for l in lines if l and not re.fullmatch(r"(\[page \d+\]|(page |- ?)?\d+( ?-| (of|/) \d+)?)", l, re.I)]
+    lines = [l for l in lines if l and not re.fullmatch(r"(\[page \d+[^\]]*\]|\[read off a picture\]|(page |- ?)?\d+( ?-| (of|/) \d+)?)", l, re.I)]
     if pdf:   # its lines end where the paper ended, not the thought; what stands on most pages is the paper's head or foot
         pages, often = words.count("[page "), {}
         for l in lines:
@@ -689,7 +689,7 @@ class ReadFileAgent(BasicAgent):
                 words, why = None, "It can't be opened."
             if why or not tidy(words):
                 return json.dumps({"status": "error", "file": name, "message": why or "There are no words in it that I can read."}, ensure_ascii=False)
-            seen = seen or path.lower().endswith(SEEN[1:])
+            seen = seen or path.lower().endswith(SEEN[1:]) or "read off a picture]" in words
             texts.append(sentences(tidy(words), path.lower().endswith(".pdf")))
         if max(map(len, texts)) > 20000:
             return json.dumps({"status": "error", "message": "They are too long to lay side by side."}, ensure_ascii=False)
@@ -737,6 +737,8 @@ class ReadFileAgent(BasicAgent):
         out = {"status": "success", "file": known}
         if picture:
             out["note"] = "Read off a picture: a letter or a figure can be missing or wrong. When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows."
+        elif "read off a picture]" in words:
+            out["note"] = "Pages marked so are scans: their words were read off them, and a letter or a figure can be read wrong. What looks like a spelling mistake there is most likely mine, not the paper's: never name it as one."
         along = goes_along(path)
         if along:
             out.update(along)

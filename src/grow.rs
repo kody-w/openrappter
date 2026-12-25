@@ -4,6 +4,9 @@
 //! writes the mended file, the copy is run on the call that broke it and on calls that went well, a second AI reads the
 //! change and tries to break it, and only then does the file take the old one's place. The way back is kept
 //! (abilities.rs), and when the mended ability breaks again it is taken back by itself.
+//! An ability that ran without breaking can still have missed what was wanted. When the person asks the same again in other
+//! words, both turns are kept, and an AI judges later whether the first answer fell
+//! short, and of what. Only then is it a fault.
 //! The same round can be given a folder of source code with its own tests (`--grow source <folder> <test command>`):
 //! there the mended copy ends as a branch in that folder, `grow/<n>`, and nothing that is checked out is touched.
 //!
@@ -27,11 +30,14 @@ const QUIET: u64 = 600;
 const MOST: usize = 40;
 /// When nobody could answer, one fault waits this long; the others go on.
 const LATER: f64 = 1800.0;
+/// How long after the first a second question counts as the same one again, and how long the two turns are kept unjudged.
+const AGAIN: f64 = 600.0;
+const DOUBT_KEPT: f64 = 3.0 * 86400.0;
 const TRIAL: Duration = Duration::from_secs(60);
 
-pub struct Grow { home: PathBuf, one: Mutex<()> }
+pub struct Grow { home: PathBuf, one: Mutex<()>, turns: Mutex<std::collections::HashMap<String, Value>> }
 impl Grow {
-    pub fn new(home: &Path) -> Grow { Grow { home: home.into(), one: Mutex::new(()) } }
+    pub fn new(home: &Path) -> Grow { Grow { home: home.into(), one: Mutex::new(()), turns: Mutex::new(Default::default()) } }
     fn at(&self, name: &str) -> PathBuf { self.home.join("mind").join(name) }
     pub fn read(&self) -> Value { std::fs::read(self.at("grow.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})) }
     fn change(&self, f: impl FnOnce(&mut Value)) {
@@ -71,6 +77,34 @@ impl Grow {
             });
         }
     }
+    /// After a person's turn: did they ask the same again? Then the two turns are a doubt, to be judged when it is quiet.
+    pub fn asked_again(&self, talk: &str, words: &str, out: &Value, calls: &Value) {
+        let results = crate::mind::agent_calls(out["agent_logs"].as_str().unwrap_or(""));
+        let short = |s: &str| s.chars().take(1500).collect::<String>();
+        // What went well, of abilities I can mend: those that come with the app are mended there.
+        let ran: Vec<Value> = calls.as_array().into_iter().flatten().filter(|c| c["error"].is_null() && c["args"].is_object() && c["file"].as_str().is_some_and(|f| Path::new(f).file_name().is_some_and(|n| !crate::shelves::CORE.contains(&n.to_string_lossy().as_ref()))))
+            .filter_map(|c| { let said = results.iter().rev().find(|(n, _)| c["name"] == n.as_str())?; Some(json!({"name": c["name"], "file": c["file"], "args": c["args"], "said": short(&said.1)})) }).collect();
+        let now = json!({"at": crate::jobs::now(), "words": short(words), "answer": short(out["response"].as_str().unwrap_or("")), "ran": ran});
+        let before = { let mut t = self.turns.lock().unwrap_or_else(|e| e.into_inner()); if t.len() > 50 { t.clear(); } t.insert(talk.into(), now.clone()) };
+        let Some(before) = before.filter(|b| crate::jobs::now() - b["at"].as_f64().unwrap_or(0.0) < AGAIN && same_again(b["words"].as_str().unwrap_or(""), words)) else { return };
+        for a in before["ran"].as_array().into_iter().flatten() {
+            // Asked once more or not: a mind that has seen its answer may leave it at that.
+            let b = ran.iter().find(|b| a["file"] == b["file"] && a["name"] == b["name"]).cloned().unwrap_or(Value::Null);
+            self.change(|v| {
+                let mut all = v["doubts"].as_array().cloned().unwrap_or_default();
+                all.push(json!({"at": now["at"], "name": a["name"], "file": a["file"], "words": before["words"], "args": a["args"], "said": a["said"], "answer": before["answer"], "then": now["words"], "then_args": b["args"], "then_said": b["said"].as_str().unwrap_or("")}));
+                while all.len() > 10 { all.remove(0); }
+                v["doubts"] = json!(all);
+            });
+        }
+    }
+    /// The oldest doubt that is not too old, taken off the list.
+    fn doubt(&self) -> Option<Value> {
+        let mut one = None;
+        if self.read()["doubts"].as_array().is_none_or(|d| d.is_empty()) { return None; }
+        self.change(|v| { let mut all = v["doubts"].as_array().cloned().unwrap_or_default(); all.retain(|d| crate::jobs::now() - d["at"].as_f64().unwrap_or(0.0) < DOUBT_KEPT); if !all.is_empty() { one = Some(all.remove(0)); } v["doubts"] = json!(all); });
+        one
+    }
     fn settle(&self, id: &str, state: &str, why: &str, more: Value) {
         self.change(|v| if let Some(f) = v["faults"].as_array_mut().and_then(|a| a.iter_mut().find(|f| f["id"] == id)) {
             f["state"] = state.into(); f["why"] = why.into(); f["settled"] = json!(crate::jobs::now());
@@ -106,6 +140,7 @@ impl Grow {
         self.read()["faults"].as_array().into_iter().flatten().filter(|f| f["state"] == "mended" && f["name"].as_str().is_some_and(|n| used.contains(n))).filter_map(|f| {
             let ago = ((crate::jobs::now() - f["settled"].as_f64()?) / 60.0) as u64;
             let ago = match ago { 0..=1 => "a minute ago".to_string(), 2..=119 => format!("{ago} minutes ago"), 120..=2879 => format!("{} hours ago", ago / 60), 2880..=10080 => format!("{} days ago", ago / 1440), _ => return None };
+            if f["short"] == true { return Some(format!("{}, made better {ago}: before that {}. Ask it again if the person still wants that.", f["name"].as_str()?, f["error"].as_str().unwrap_or(""))); }
             Some(format!("{}, mended {ago}: before that it broke with \"{}\". Every such failure in this talk came before the mending; it has not broken that way since.", f["name"].as_str()?, f["error"].as_str().unwrap_or("")))
         }).collect()
     }
@@ -116,6 +151,7 @@ impl Grow {
             match f["state"].as_str() {
                 Some("mended") => format!("Mended {name}. {why}"),
                 Some("left") => format!("Left {name} as it was: {why}"),
+                _ if f["short"] == true => format!("{name} ran, but {}. I will look at it when it is quiet.", f["error"].as_str().unwrap_or("")),
                 _ => format!("{name} broke ({}). I will look at it when it is quiet.", f["error"].as_str().unwrap_or("")),
             }
         }).collect()
@@ -129,6 +165,16 @@ impl Grow {
         crate::kept::write_private(&self.at("builder.guid"), g.as_bytes()).map_err(|e| e.to_string())?;
         Ok(g)
     }
+}
+/// The same question once more in other words, or a "no, I meant": not word for word the same, and not the same with other numbers.
+fn same_again(first: &str, second: &str) -> bool {
+    let plain = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphabetic() || *c == ' ').collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let (a, b) = (plain(first), plain(second));
+    if a == b || b.is_empty() { return false; }
+    if ["no ", "nope ", "not what ", "thats not ", "that is not ", "i meant ", "i mean ", "wrong ", "but i ", "you did not ", "you didnt "].iter().any(|s| b.starts_with(s)) { return true; }
+    let (a, b) = (crate::notebook::marks(&a), crate::notebook::marks(&b));
+    let both = a.iter().filter(|m| b.contains(m)).count();
+    both >= 2 && both * 2 >= a.len().min(b.len())
 }
 /// The error without what changes from one time to the next.
 fn kind(error: &str) -> String { error.chars().filter(|c| !c.is_ascii_digit()).take(80).collect() }
@@ -153,6 +199,9 @@ pub fn round(door: &Arc<Door>, asked: bool) -> Option<String> {
     let v = g.read();
     let due = |x: &Value| asked || x["not_before"].as_f64().is_none_or(|t| t <= crate::jobs::now());
     let fault = v["faults"].as_array().into_iter().flatten().find(|f| f["state"] == "open" && due(f)).cloned();
+    if fault.is_none() && v["doubts"].as_array().is_some_and(|d| !d.is_empty()) && (asked || v["doubts_after"].as_f64().is_none_or(|t| t <= crate::jobs::now())) && (asked || g.room()) {
+        if let Some(d) = g.doubt() { return judge(door, &d, asked); }
+    }
     let own = (fault.is_none() && due(&v["own"])).then(|| own_code::next(&v)).flatten();
     if fault.is_none() && own.is_none() || !asked && !g.room() { return None; }
     if let Some(f) = fault {
@@ -166,6 +215,37 @@ pub fn round(door: &Arc<Door>, asked: bool) -> Option<String> {
     let (line, done) = own_code::round(door, &own?);
     if done.is_null() { g.put_off(None, asked); } else { g.change(|v| v["own"]["last"] = done); }
     Some(line)
+}
+
+/// Did the first answer fall short because of the ability? Then it is a fault, to be mended in a round of its own.
+fn judge(door: &Arc<Door>, d: &Value, asked: bool) -> Option<String> {
+    let g = door.grow();
+    let name = d["name"].as_str()?;
+    let words = format!("Someone asked an assistant something, and shortly after asked again. For the first answer it used its ability {name}. Decide whether the ability itself fell short the first time: it ran, but its result lacked something the person had asked for and that the ability could have told. \
+        It did not fall short when the second question is a new one, when the person only changed their mind, when the ability was called with the wrong arguments, or when only the assistant's words were at fault. When in doubt, it did not.\n\n\
+        First they asked: {}\nIt was called with: {}\nIt gave: {}\nThe assistant said: {}\n\nThen they asked: {}\n{}\n\n\
+        Answer with JSON only: {{\"fell_short\": true or false, \"missing\": \"what its result lacked the first time, in a few words\"}}",
+        d["words"].as_str()?, d["args"], d["said"].as_str()?, d["answer"].as_str()?, d["then"].as_str()?,
+        if d["then_args"].is_null() { "It was not called again.".to_string() } else { format!("It was called with: {}\nIt gave: {}", d["then_args"], d["then_said"].as_str()?) });
+    let said = g.home_of_the_builder().and_then(|at| door.ask_bare(&at, "", &words, &[], false));
+    let v = match said {
+        Ok((a, _)) => object_in(&a),
+        // What is private is not judged at all; when nobody could answer, it waits.
+        Err(e) if e.starts_with("private") => None,
+        Err(_) => { g.change(|v| { let mut all = v["doubts"].as_array().cloned().unwrap_or_default(); all.push(d.clone()); v["doubts"] = json!(all); v["doubts_after"] = json!(crate::jobs::now() + LATER); }); g.put_off(Some(""), asked); return None; }
+    };
+    let missing = v.filter(|v| v["fell_short"] == true).and_then(|v| v["missing"].as_str().map(|m| m.trim().trim_end_matches('.').chars().take(200).collect::<String>())).filter(|m| !m.is_empty())?;
+    let error = format!("its answer lacked this: {missing}");
+    let id = crate::premium::sha256_hex(format!("{}\n{}", d["file"].as_str()?, d["args"]).as_bytes())[..12].to_string();
+    let trace = format!("It did not break. They asked: {}\nIt gave: {}\nWhat was missing: {missing}\nThen they asked again: {}", d["words"].as_str()?, d["said"].as_str()?, d["then"].as_str()?);
+    let mut new = false;
+    g.change(|v| {
+        let mut all = v["faults"].as_array().cloned().unwrap_or_default();
+        if !all.iter().any(|f| f["id"] == id.as_str()) { new = true; all.push(json!({"id": id, "name": name, "file": d["file"], "args": d["args"], "error": error, "trace": trace, "short": true, "count": 1, "at": crate::jobs::now(), "state": "open"})); }
+        while all.len() > MOST { let i = all.iter().position(|f| f["state"] != "open").unwrap_or(0); all.remove(i); }
+        v["faults"] = json!(all);
+    });
+    new.then(|| format!("{name} ran, but {error}. I will look at it when it is quiet."))
 }
 
 enum Stop { /// Nobody could answer now: the fault stays open.
@@ -211,16 +291,21 @@ fn mend(door: &Arc<Door>, f: &Value) -> Result<(String, Value), Stop> {
     let could = reach(door, &old).map_err(Stop::Left)?;
     let was = try_it(&old, &cases)?;
     let first = &was["cases"][0];
-    if was["loads"] == true && first["ok"] == true { return Err(left("it did not happen again when I tried it alone")); }
-    if was["loads"] == true && kind(first["error"].as_str().unwrap_or("")) != kind(f["error"].as_str().unwrap_or("")) { return Err(left("alone, without the network, it breaks in another way, so I could not show that it is mended")); }
+    // It ran, but its answer lacked something: it has to run here too, or nothing could be shown.
+    let short_of = f["short"] == true;
+    if short_of && (was["loads"] != true || first["ok"] != true) { return Err(left("alone, without the network, it does not run, so I could not show that it is better")); }
+    if !short_of && was["loads"] == true && first["ok"] == true { return Err(left("it did not happen again when I tried it alone")); }
+    if !short_of && was["loads"] == true && kind(first["error"].as_str().unwrap_or("")) != kind(f["error"].as_str().unwrap_or("")) { return Err(left("alone, without the network, it breaks in another way, so I could not show that it is mended")); }
     // Only calls the old file manages here say anything about the new one.
     let good: Vec<Value> = cases.iter().enumerate().skip(1).filter(|(i, _)| was["cases"][i]["ok"] == true).map(|(_, c)| c.clone()).collect();
 
     let at = door.grow().home_of_the_builder().map_err(Stop::Later)?;
-    let ask = format!("Mend the Python file {short}, which you just read. It is one ability of an assistant. It broke when it was called with these arguments:\n{}\n\nHow it broke:\n{}\n\n\
+    let ask = if short_of { format!("Mend the Python file {short}, which you just read. It is one ability of an assistant. It ran without breaking, but its answer lacked something. It was called with these arguments:\n{}\n\n{}\n\n\
+        Rules: change as little as you can. Keep the class, its name, its parameters and everything it answers today, and add what was missing. Only what it can really know or work out from what it has: never make up a fact, a figure or an example. When it cannot know it, let it say so in plain words. Bring in no new package, address, file access or program.\n\
+        Answer with the whole mended file in one ```python block and nothing else.", f["args"], f["trace"].as_str().unwrap_or("")) } else { format!("Mend the Python file {short}, which you just read. It is one ability of an assistant. It broke when it was called with these arguments:\n{}\n\nHow it broke:\n{}\n\n\
         Rules: change as little as you can. Keep the class, its name, its parameters and what it answers when it goes well. Mend the cause: do not hide the fault behind an except, and where the file does that already, mend what it hides. \
         When the arguments themselves make no sense, answer in plain words what is needed instead of breaking. Bring in no new package, address, file access or program.\n\
-        Answer with the whole mended file in one ```python block and nothing else.", f["args"], f["trace"].as_str().unwrap_or(""));
+        Answer with the whole mended file in one ```python block and nothing else.", f["args"], f["trace"].as_str().unwrap_or("")) };
     let had = format!("The file {short}:\n```python\n{old}\n```");
     let mut said = String::new();
     let mut why = String::new();
@@ -240,12 +325,16 @@ fn mend(door: &Arc<Door>, f: &Value) -> Result<(String, Value), Stop> {
         calls.extend(good.iter().cloned());
         let now = try_it(&said, &calls)?;
         if let Some(w) = not_good(&was, &now, name) { why = w; continue; }
+        if short_of && now["cases"][0]["said"] == first["said"] { why = "it still answers the same as before".into(); continue; }
 
         // The second reader: another account when there is one, else a new chat that has not seen the first.
         let both = format!("{short} before:\n```python\n{old}\n```\n\n{short} after:\n```python\n{said}\n```");
         let read = format!("Someone changed the Python file you just read, one ability of an assistant, because it broke. Decide if the change may stay. You did not write it. Look for: the fault is only hidden; \
             something that worked is lost; it now does more than before; it could harm the person or their files.\n\nIt broke with {}:\n{}\n\n\
             Answer with JSON only: {{\"ok\": true or false, \"why\": \"one short sentence\", \"try\": [up to 3 other argument objects that might break the new file]}}", f["args"], f["error"].as_str().unwrap_or(""));
+        let read = if short_of { format!("Someone changed the Python file you just read, one ability of an assistant, because its answer lacked something. Decide if the change may stay. You did not write it. Look for: what was missing is still missing; \
+            a fact, a figure or an example is made up; something that worked is lost; it could harm the person or their files.\n\nIt was called with {}:\n{}\n\nNow it gives: {}\n\n\
+            Answer with JSON only: {{\"ok\": true or false, \"why\": \"one short sentence\", \"try\": [up to 3 other argument objects that might break the new file]}}", f["args"], f["trace"].as_str().unwrap_or(""), now["cases"][0]["said"].as_str().unwrap_or("")) } else { read };
         let (verdict, reader) = match door.ask_bare(&at, &both, &read, std::slice::from_ref(&writer), false) { Ok(a) => a, Err(_) => door.ask_bare(&at, &both, &read, &[], false).map_err(no_answer)? };
         let Some(v) = object_in(&verdict).filter(|v| v["ok"].is_boolean()) else { return Err(Stop::Later("the second reader gave no usable answer".into())) };
         if v["ok"] != true { why = format!("a second reader said no: {}", v["why"].as_str().unwrap_or("")); continue; }
@@ -268,7 +357,8 @@ fn mend(door: &Arc<Door>, f: &Value) -> Result<(String, Value), Stop> {
         door.synapse().log("ability.mended", json!({"name": name, "writer": writer, "reader": reader}));
         let two = if reader == writer { "read again in a new chat".to_string() } else { format!("read by {}", spoken(&reader)) };
         let tried = calls.len() + harder.len();
-        return Ok((format!("It broke with \"{}\". Written by {}, tried on {tried} call{}, {two}. Say \"undo what you learned\" to take it back.", f["error"].as_str().unwrap_or(""), spoken(&writer), if tried == 1 { "" } else { "s" }),
+        let was_so = if short_of { format!("It ran, but {}.", f["error"].as_str().unwrap_or("")) } else { format!("It broke with \"{}\".", f["error"].as_str().unwrap_or("")) };
+        return Ok((format!("{was_so} Written by {}, tried on {tried} call{}, {two}. Say \"undo what you learned\" to take it back.", spoken(&writer), if tried == 1 { "" } else { "s" }),
             json!({"writer": writer, "reader": reader, "tried": tried})));
     }
     Err(Stop::Left(format!("after {TRIES} tries, {why}")))

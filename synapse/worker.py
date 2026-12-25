@@ -275,6 +275,49 @@ def _with_the_date():
         K.call_copilot_stream = streamed
 
 
+# "I checked again", "I've put it in your calendar", "I'll remember that": words that say an ability ran.
+_SAYS_IT_DID = re.compile(r"(?:\bI(?:['\u2019]ve| have| did)?(?: just| also| now| even)* (?:(?:double-?|re-?)?check(?:ed)?|looked|look(?= (?:again|it up|through|into))|(?<=did )look|search(?:ed)?|re-?read|verified|saved|sent|scheduled|deleted|"
+                          r"(?:put|added|entered|moved|removed|changed|updated|wrote|created|made)\b[^.\n]{0,60}\b(?:calendar|file|files|folder|memory|reminder|disk))\b|(?:^|[.!\n] ?)(?:[^.!?\n,]{1,20}[,.!] )?I(?:['\u2019]ll| will) remember\b)", re.M | re.I)
+_NOT_NOW = re.compile(r"\b(?:already|earlier|before|last time|if|when|once|yesterday|shall|should|can|may)\b", re.I)
+NOTHING_RAN = ("[From this computer, not from the person: none of your abilities ran for this answer. You wrote \"%s\". If that needs an ability, use it now, or "
+               "leave out that you did it. If it is true without one, give the same answer once more. Answer the person; do not speak of this note.]")
+
+
+def _claims(text):
+    """What an answer says it did, or None. What it did earlier may be spoken of."""
+    for m in _SAYS_IT_DID.finditer(text or ""):
+        start = max(text.rfind(c, 0, m.start() + 2) for c in ".!?\n") + 1
+        end = min((i for i in (text.find(c, m.end()) for c in ".!?\n") if i >= 0), default=len(text))
+        whole = text[min(start, m.start()):end].strip(" .!\n*-")
+        if not _NOT_NOW.search(whole):
+            return whole[:200]
+    return None
+
+
+def _held_to_what_ran():
+    """An answer that says something was done although nothing ran goes back once: do it now, or do not say so."""
+    call, asked = K.call_copilot, [False]
+
+    def held(messages, tools=None, *given, **args):
+        got = call(messages, tools, *given, **args)
+        try:
+            said = got[0]["choices"][0]["message"]
+            says = tools and not asked[0] and not calls and not said.get("tool_calls") and _claims(said.get("content"))
+        except (KeyError, IndexError, TypeError):
+            return got
+        if not says:
+            return got
+        asked[0] = True
+        messages.append({"role": "assistant", "content": said["content"]})
+        messages.append({"role": "user", "content": NOTHING_RAN % says})
+        try:
+            return call(messages, tools, *given, **args)
+        except Exception:   # nobody could answer a second time: the first answer is better than none
+            del messages[-2:]
+            return got
+    K.call_copilot = held
+
+
 def _paced():
     """Every AI call of this chat is typing; what lies between two of them is not."""
     call, stream = K.call_copilot, getattr(K, "call_copilot_stream", None)
@@ -841,6 +884,8 @@ def job(j):
     SINCE[:] = [str(x)[:500] for x in j.get("since") or []][:8]
     TOLD_ONCE[0] = j.get("person") is True
     _with_the_date()
+    if TOLD_ONCE[0]:
+        _held_to_what_ran()
     if PACE:
         _paced()
     if j.get("budge"):

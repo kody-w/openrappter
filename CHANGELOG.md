@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.24.0
+
+- **What you have to ask twice makes it better.** When you ask the same again in other words, or say "no, I meant", it looks at both later, when it is quiet. If one of its learned abilities fell short, it mends that ability the careful way: in a copy, tried out, read by a second AI, with a way back. Until now it only mended what broke. What is private is not looked at.
+- "Send me page 2 as a photo": a page of a PDF as a JPG, for places that take no PDF. (On a Mac.)
+- **"I checked again" means that it did.** When it says that it looked, saved or sent something and nothing of the kind ran, the answer goes back to it once: do it now, or do not say so.
+
+## 4.23.0
+
+- **"It is too big to mail."** It makes a PDF of scans smaller, often to a sixth, still sharp to read; it says from what size to what size, and when it can't, why. (On a Mac.)
+- **"They can't open my iPhone photos."** It makes JPGs of them, in their own size or small enough to mail, several at once; more than eight come as one zip. The place and the time are not in the copies. (On a Mac.)
+- It tells a scan from a PDF with real words now. Before, it could name a letter it had read wrong itself as a spelling mistake in the paper.
+- In a very long scan it says which pages it did not read.
+
 ## 4.22.0
 
 - **"Make one PDF of these photos."** Each photo of a sheet is cut out, turned upright and set straight, the shadow goes, the paper is white, and one can search the PDF and mark words in it. It puts the pages of a letter in the right order by reading them. Pages of other PDFs go in too: join them, take some out, put them in another order. The files themselves stay as they were. (On a Mac.)

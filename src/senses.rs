@@ -111,7 +111,7 @@ pub use mac::{days, form, hold_keys, mail, page_in, paper, pdf_unseen, picture_i
 #[cfg(not(target_os = "macos"))]
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
 #[cfg(not(target_os = "macos"))]
-pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool) -> bool { false }
+pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn page_in(_: &str, _: u16, _: f64, _: f64) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -140,7 +140,7 @@ mod mac {
         fn rappter_type(words: *const c_char) -> i32;
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
-        fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32) -> i32;
+        fn rappter_picture_in(path: *const c_char, to: *const c_char, whole: i32, page: i32) -> i32;
         fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
         fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
         fn rappter_mail(draft: *const c_char, only: i32) -> i32;
@@ -208,10 +208,10 @@ mod mac {
     }
 
     /// A small copy of a picture, with nothing in it but the picture, for an AI that can look at one.
-    pub fn picture_in(path: &std::path::Path, to: &std::path::Path, whole: bool) -> bool {
+    pub fn picture_in(path: &std::path::Path, to: &std::path::Path, whole: bool, page: u32) -> bool {
         let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
         let (Some(from), Some(to)) = (c(path), c(to)) else { return false };
-        unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr(), i32::from(whole)) == 0 }
+        unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr(), i32::from(whole), page as i32) == 0 }
     }
 
     static KEYS: OnceLock<Mutex<Sender<(TalkMode, bool)>>> = OnceLock::new();
@@ -298,8 +298,8 @@ mod mac {
         assert_eq!(words_in(&d.join("a.pdf")).unwrap().trim(), "The deposit is 500 dollars");
         assert!(words_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png"))).is_ok());
         let small = d.join("small.jpg");
-        assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small, false) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
-        assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg"), true));
+        assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small, false, 0) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
+        assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg"), true, 0));
         assert!(words_in(&d.join("a.txt")).unwrap_err().contains("not a PDF") && words_in(&d.join("none")).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

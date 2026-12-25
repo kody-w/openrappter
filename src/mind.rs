@@ -294,9 +294,12 @@ pub fn files_read(logs: &str) -> Vec<String> {
 pub fn files_made(logs: &str) -> Vec<String> {
     let mut out: Vec<(String, String)> = vec![];
     for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "ChangeFile" || n == "DraftMail") {
-        let Some(f) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success").and_then(|v| v["made"].as_str().map(String::from)) else { continue };
-        let of = f.split(" filled").next().unwrap_or("").to_string();
-        out.retain(|(o, _)| *o != of); out.push((of, f));
+        let Some(v) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success") else { continue };
+        // One, or several at once (photos made smaller).
+        for f in v["made"].as_str().into_iter().chain(v["made"].as_array().into_iter().flatten().filter_map(|f| f.as_str())) {
+            let of = f.split(" filled").next().unwrap_or("").to_string();
+            out.retain(|(o, _)| *o != of); out.push((of, f.to_string()));
+        }
     }
     out.into_iter().map(|(_, f)| f).collect()
 }
@@ -309,7 +312,7 @@ fn as_seen(result: &str, most: usize) -> String {
 }
 
 /// `[Agent] result` blocks from a mind's agent_logs (a result may span lines until the next `[Agent]`).
-fn agent_calls(logs: &str) -> Vec<(String, String)> {
+pub(crate) fn agent_calls(logs: &str) -> Vec<(String, String)> {
     let mut calls: Vec<(String, String)> = Vec::new();
     for line in logs.lines() {
         let head = line.strip_prefix('[').and_then(|r| r.split_once(']'))
@@ -344,6 +347,7 @@ mod history_tests {
         assert_eq!(files_made(&format!("{}{}{}[FillForm] {{\"status\":\"success\",\"fields\":[]}}", form("lease filled.pdf"), form("tax filled.pdf"), form("lease filled 2.pdf"))), ["tax filled.pdf", "lease filled 2.pdf"]);
         assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Letter.docx\"}\n[MakeFile] {\"status\":\"error\",\"message\":\"no\"}"), ["Letter.docx"]);
         assert_eq!(files_made("[DraftMail] {\"status\":\"success\",\"made\":\"Mail Hi.eml\"}"), ["Mail Hi.eml"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":[\"a.jpg\",\"b.jpg\"]}"), ["a.jpg", "b.jpg"]);
         assert_eq!(files_read(&format!("{search}\n[ReadFile] {{\"status\":\"success\",\"file\":\"b.pdf\",\"text\":\"y and all\"}}")), ["b.pdf"], "the one it then read whole");
     }
     #[test]

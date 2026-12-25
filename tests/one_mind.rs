@@ -719,6 +719,21 @@ fn whoever_sends_a_talk_along_gets_a_mind_that_knows_what_ran() {
     assert_eq!(seen(got.clone()), got, "a talk in the mind's own form stays as it is");
 }
 
+/// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.
+#[test]
+fn an_answer_is_held_to_what_really_ran() {
+    let seen = std::env::temp_dir().join(format!("held-to-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\nsays=['I checked it again: no month.','I have no month for it.','If you tell me, I will remember it. I checked that earlier.']\nprint(json.dumps({{'content':says[n]}}))", seen.display().to_string());
+    let r = rig_with("held", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("think about the roses"), "I have no month for it.");
+    let back = std::fs::read_to_string(seen.join("1")).unwrap();
+    assert!(back.contains("none of your abilities ran for this answer") && back.contains("I checked it again: no month"), "{back}");
+    assert!(ask("think about the beans").starts_with("If you tell me") && std::fs::read_dir(&seen).unwrap().count() == 3, "that one is true as it stands");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
 #[test]
 fn what_is_said_while_it_works_goes_into_the_answer() {
     let seen = std::env::temp_dir().join(format!("cut-in-asked-{}", std::process::id()));

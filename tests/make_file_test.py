@@ -68,8 +68,25 @@ if os.environ.get("OPENRAPPTER_BIN"):
     before = open(photo, "rb").read(); hand(photo, os.path.join(mine, "a.pdf"))
     r = make(kind="pdf", name="All", pages=[{"file": "two.pdf", "pages": "2"}, {"file": "photo.jpg"}, {"file": "two.pdf", "pages": "1"}]); assert r["status"] == "success" and r["pages"] == 3 and "[page 2]\nLetter to the gardener" in r["reads now"], r
     w = words(os.path.join(lies, r["made"])); assert -1 < w.index("Point 60") < w.index("rose bushes") < w.index("Point 2 of"), w
+    # A scan says that its words were read off a picture: a letter read wrong is no mistake of whoever wrote it.
+    scan = os.path.join(mine, "scan.pdf"); subprocess.run(["/usr/bin/sips", "-s", "format", "pdf", "-r", "180", photo, "--out", scan], stdout=subprocess.DEVNULL, check=True)
+    assert words(scan).startswith("[read off a picture]\nLetter to the gardener") and "read off" not in w, words(scan)
     assert open(photo, "rb").read() == before and b"photo.jpg" not in open(os.path.join(lies, r["made"]), "rb").read()
+    r = make(kind="pdf", name="Long", pages=["two.pdf", "two.pdf", "two.pdf", "two.pdf"]); assert len(r["reads now"]) < 6200 and "goes on, all of it is there" in r["reads now"], "what is cut says so"
+    assert "reads now" not in make(kind="pdf", name="First", pages=[{"file": "two.pdf", "pages": "1"}])
+    # Photos: one of a kind others can't open, a small one, and many at once.
+    phone = os.path.join(mine, "Phone.heic"); subprocess.run(["/usr/bin/sips", "-s", "format", "heic", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../assets/icon/pack-1024.png"), "--out", phone], capture_output=True)
+    if os.path.isfile(phone):
+        hand(phone); r = make(kind="jpg", name="", pages=["Phone.heic"]); assert r["made"] == "Phone.jpg" and open(os.path.join(lies, "Phone.jpg"), "rb").read(3) == b"\xff\xd8\xff", r
+    big = os.path.join(mine, "Big.png"); subprocess.run(["/usr/bin/sips", "-z", "3000", "2400", photo, "-s", "format", "png", "--out", big], capture_output=True, check=True); hand(big, photo, os.path.join(mine, "p.jpg"))
+    r = make(kind="jpg", name="x", pages=["Big.png", "photo.jpg"], small=True); assert r["made"] == ["Big.jpg", "photo.jpg"] and b"1568" in subprocess.run(["/usr/bin/sips", "-g", "pixelHeight", os.path.join(lies, "Big.jpg")], stdout=subprocess.PIPE).stdout, r
+    r = make(kind="jpg", name="Garden", pages=["photo.jpg"] * 9); assert r["made"] == "Garden.zip" and len(zipfile.ZipFile(os.path.join(lies, "Garden.zip")).namelist()) == 9 and r["photos"] == 9, r
+    r = make(kind="jpg", name="", pages=[{"file": "two.pdf", "pages": "2-3"}]); assert r["made"] == ["Two page 2.jpg", "Two page 3.jpg"] and "Point 60" in words(os.path.join(lies, "Two page 2.jpg")), r
+    for bad, why in (("9", "has no page 9"), ("", "Say which pages")): r = make(kind="jpg", name="", pages=[{"file": "two.pdf", "pages": bad}]); assert why in r["message"], r
+    had = set(os.listdir(lies)); r = make(kind="jpg", name="x", pages=["photo.jpg", "p.jpg"]); assert r["status"] == "error" and "p.jpg is no picture" in r["message"] and set(os.listdir(lies)) == had, r
+    hand(photo, os.path.join(mine, "a.pdf"))
     n = len(os.listdir(lies))
+    r = make(kind="pdf", name="Small", pages=[{"file": "two.pdf"}], small=True); assert r["status"] == "error" and "can't get smaller" in r["message"], "words weigh nothing: %s" % r
     for bad, why in (([{"file": "two.pdf", "pages": "9"}], "no page 9"), (["a.pdf"], "a.pdf: It can't be opened")):
         r = make(kind="pdf", name="No", pages=bad); assert r["status"] == "error" and why in r["message"], r
     assert len(os.listdir(lies)) == n, "nothing is left behind"

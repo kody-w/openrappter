@@ -1,4 +1,8 @@
-**OpenRappter 4.22.0.** "Make one PDF of these photos." Cut out, upright, white paper, in the right order, and one can search it. Pages of other PDFs go in too.
+**OpenRappter 4.24.0.** What you have to ask twice makes it better: it sees that an ability fell short, and mends it while nobody asks anything.
+
+**New in 4.23.0.** "It is too big to mail." It makes a PDF of scans smaller, often to a sixth, still sharp to read.
+
+**New in 4.22.0.** "Make one PDF of these photos." Cut out, upright, white paper, in the right order, and one can search it. Pages of other PDFs go in too.
 
 **New in 4.21.0.** "They sent me the contract again. What did they change?" It lays both versions side by side and names every difference, also over dozens of pages.
 

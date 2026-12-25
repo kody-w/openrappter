@@ -1692,6 +1692,9 @@ channelCmd
 const args = process.argv.slice(2);
 if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
 
+// What stands behind a command is that command's alone. Otherwise the program took its own options from there, such as --status,
+// and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
+program.enablePositionalOptions();
 program.parseAsync(args, { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;

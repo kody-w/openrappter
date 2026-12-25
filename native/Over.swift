@@ -4,8 +4,30 @@ import AVFoundation
 import Foundation
 import Speech
 
+/// When a voice was last heard. The words come later than the voice, and on a busy Mac much later.
+private final class Voice: @unchecked Sendable {
+    static let last = Voice()
+    private let lock = NSLock()
+    private var at: Double?, floor: Float = 0.004
+    func begin() { lock.withLock { at = nil; floor = 0.004 } }
+    func hear(_ b: AVAudioPCMBuffer) {
+        guard let d = b.floatChannelData, b.frameLength > 0 else { return }
+        var sum: Float = 0
+        for i in 0..<Int(b.frameLength) { sum += d[0][i] * d[0][i] }
+        let level = (sum / Float(b.frameLength)).squareRoot()
+        lock.withLock {
+            // What always sounds in this room is its quiet: it is learned slowly upwards and at once downwards.
+            floor = level < floor ? max(level, 0.0005) : min(floor * 1.01, 0.05)
+            if level > max(0.008, floor * 4) { at = ProcessInfo.processInfo.systemUptime }
+        }
+    }
+    var quiet: Double { lock.withLock { at.map { ProcessInfo.processInfo.systemUptime - $0 } ?? -1 } }
+}
+/// Seconds since a voice was last heard by the ears that hear over it; below zero when none was.
+@_cdecl("rappter_over_quiet") public func rappterOverQuiet() -> Double { Voice.last.quiet }
+
 @available(macOS 26.0, *)
-private actor OverEars {
+actor OverEars {
     static let one = OverEars()
     private var engine: AVAudioEngine?, feed: AsyncStream<AnalyzerInput>.Continuation?, work: [Task<Void, Never>] = [], analyzer: SpeechAnalyzer?
 
@@ -22,6 +44,7 @@ private actor OverEars {
     }
     private func begin(_ id: Int64, _ file: String?, _ partial: @escaping WordsCallback) async -> Int32 {
         await stop()
+        Voice.last.begin()
         guard SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else { return 2 }
         let hears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         if await AssetInventory.status(forModules: [hears]) != .installed {
@@ -62,6 +85,7 @@ private actor OverEars {
             guard let m = AVAudioPCMBuffer(pcmFormat: one, frameCapacity: b.frameLength), let i = b.floatChannelData, let o = m.floatChannelData else { return }
             m.frameLength = b.frameLength
             o[0].update(from: i[0], count: Int(b.frameLength))
+            Voice.last.hear(m)
             if let c = Self.convert(m, turn, format) { feed.yield(AnalyzerInput(buffer: c)) }
         }
         engine.prepare()
@@ -82,6 +106,7 @@ private actor OverEars {
         let step = AVAudioFrameCount(f.processingFormat.sampleRate / 10)
         while !Task.isCancelled, f.framePosition < f.length, let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: step) {
             guard (try? f.read(into: b, frameCount: step)) != nil else { return }
+            Voice.last.hear(b)
             if let c = convert(b, c, format) { feed.yield(AnalyzerInput(buffer: c)) }
             try? await Task.sleep(for: .milliseconds(100))
         }

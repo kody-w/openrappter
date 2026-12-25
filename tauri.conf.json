@@ -1,11 +1,11 @@
 {
   "productName": "OpenRappter",
   "identifier": "com.airaptr.openrappter",
-  "build": { "frontendDist": ["ui/chat.html"] },
+  "build": { "frontendDist": ["ui/chat.html", "ui/opening.html"] },
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src drawn:; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": { "active": false, "icon": ["assets/icon/pack-1024.png"] }

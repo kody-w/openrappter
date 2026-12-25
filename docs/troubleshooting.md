@@ -14,8 +14,9 @@ itself. Security problems go through [SECURITY.md](../SECURITY.md) instead.
 
 ## Common problems
 
-**"I can't reach my mind" / it won't think.** You are not signed in, or the Brainstem is not reachable. Choose
-**Sign me in** from its menu. Check your GitHub account has Copilot access.
+**"I can't reach my mind" / it won't think.** You are not signed in, or the Brainstem is not reachable. Click
+the creature and press **Sign in**. For GitHub Copilot, your GitHub account needs Copilot access; Claude Code or Apple's own
+model on a new enough Mac answer without it.
 
 **"I can't think yet".** On a computer without a Brainstem, the first start fetches one. It needs the internet once and
 tries again by itself. A workplace that blocks downloads can name its own place for Python parts in the pip settings.
@@ -36,8 +37,8 @@ The next step fixes it.
 **The Pack view shows no tiles.** It reads rooms from `~/.openrappter/synapse/`. If you ran a pack with `--root`,
 the view is looking somewhere else.
 
-**Cards stopped popping up.** Close three cards in a row without a look and they wait for a click on the creature
-instead. Right-click it and choose **Let cards pop up again** (or tap the same words on the Ask home).
+**Cards don't pop up.** On a Mac they wait for a click on the creature. Right-click it and choose **Let cards pop up again**
+to have them show by themselves; close three in a row without a look, and they wait again.
 
 **A skill was refused.** A RAPP skill whose fingerprint does not match is refused whole. Get it again from its source.
 

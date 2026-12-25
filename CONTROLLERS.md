@@ -47,7 +47,7 @@ Product principle 0d. A digest runs headless. When a moment needs the person, it
 one card, and nowhere else:
 
 1. **One moment, one card.** The digest drops a card into the needs box. The card shows one thing at a time, and
-   OpenRappter's own rules decide whether it pops up (close three without a look, and they wait quietly behind a dot).
+   OpenRappter's own rules decide whether it pops up (by itself it waits for a click on the creature, docs/pages.md).
 2. **Plain controls first.** The card's choices are buttons. Where the person may answer in their own words, the card
    takes a typed line (its `steer`; the words come back as the answer's label). Most moments need nothing more.
 3. **A UI only when it helps, made for that moment.** The digest renders one page for that one moment and hands it to

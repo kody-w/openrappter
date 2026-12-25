@@ -5,6 +5,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Carbon
+import NaturalLanguage
 import ScreenCaptureKit
 import Speech
 import Vision
@@ -18,6 +19,9 @@ private final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { v
 
 public typealias KeyCallback = @convention(c) (UInt32, Bool) -> Void
 private var onKey: KeyCallback?
+private var askKey = false
+/// 1 when Option Space is ours; another program may have it.
+@_cdecl("rappter_ask_key") public func rappterAskKey() -> Int32 { askKey ? 1 : 0 }
 
 /// Option Space (1), Control Option Space (2), Option Shift Space (3). Main thread. How many the system took.
 @_cdecl("rappter_keys") public func rappterKeys(_ callback: @escaping KeyCallback) -> Int32 {
@@ -36,7 +40,7 @@ private var onKey: KeyCallback?
     for (id, more) in [(UInt32(1), 0), (2, controlKey), (3, shiftKey)] {
         var ref: EventHotKeyRef?
         if RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | more), EventHotKeyID(signature: 0x5250_5054, id: id),
-                               GetApplicationEventTarget(), 0, &ref) == noErr { taken += 1 }
+                               GetApplicationEventTarget(), 0, &ref) == noErr { taken += 1; if id == 1 { askKey = true } }
     }
     return taken
 }
@@ -189,19 +193,51 @@ private func insert(_ text: String) -> Bool {
     return (before as? Int) != (after as? Int) || text.isEmpty
 }
 
-// ---- The words in the front window ----
+// ---- The front window: its words, and how it looks ----
 
-/// 0 read, 1 not allowed, 2 no window. The words go to `out`; free them.
+/// The picture the words were just read off, until somebody fetches it. In memory only: it is never written down.
+private let lastPicture = Box<String>("")
+private let pictureLock = NSLock()
+
+/// The picture `rappter_read_window` took, as a JPEG in base64, once. Empty when there is none. Free it.
+@_cdecl("rappter_window_picture") public func rappterWindowPicture() -> UnsafeMutablePointer<CChar>? {
+    pictureLock.lock(); defer { pictureLock.unlock() }
+    let p = lastPicture.value; lastPicture.value = ""
+    return copied(p)
+}
+
+/// No more than 1568 dots on its long side, which is what an AI looks at.
+private func small(_ i: CGImage) -> String {
+    let most: Double = 1568
+    let long = Double(max(i.width, i.height))
+    let by: Double = min(1, most / long)
+    let w = Int(Double(i.width) * by), h = Int(Double(i.height) * by)
+    guard w > 0, h > 0, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return "" }
+    c.interpolationQuality = .high
+    c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let d = NSMutableData()
+    guard let done = c.makeImage(), let out = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return "" }
+    CGImageDestinationAddImage(out, done, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    return CGImageDestinationFinalize(out) ? (d as Data).base64EncodedString() : ""
+}
+
+/// 0 read, 1 not allowed, 2 no window. The words go to `out`; free them. A chart may have none: then it is the program's name alone.
 @_cdecl("rappter_read_window") public func rappterReadWindow(_ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
-    guard CGPreflightScreenCaptureAccess() else { CGRequestScreenCaptureAccess(); return 1 }
+    // A trial looks at its own window and at no other, and never makes the Mac ask the person anything.
+    let only: pid_t? = ProcessInfo.processInfo.environment["OPENRAPPTER_WINDOW_OF"].map { pid_t($0) ?? -1 }
+    guard CGPreflightScreenCaptureAccess() else { if only == nil { CGRequestScreenCaptureAccess() }; return 1 }
     guard #available(macOS 14.0, *) else { return 2 }
     let wait = DispatchSemaphore(value: 0), found = Box<(Int32, String)>((2, ""))
     Task.detached {
         defer { wait.signal() }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let mine = ProcessInfo.processInfo.processIdentifier, front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let real = content.windows.filter { $0.windowLayer == 0 && $0.frame.width > 200 && $0.frame.height > 100 && $0.owningApplication?.processID != mine }
+            let mine = ProcessInfo.processInfo.processIdentifier, front = only ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let real = content.windows.filter { (w: SCWindow) -> Bool in
+                guard let owner = w.owningApplication?.processID, owner != mine else { return false }
+                return w.windowLayer == 0 && w.frame.width > 200 && w.frame.height > 100 && (only == nil || owner == only)
+            }
             // SCShareableContent does not promise an order, so without a front program's window the window list decides.
             let order = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
                 .compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
@@ -215,11 +251,58 @@ private func insert(_ text: String) -> Bool {
             request.recognitionLevel = .accurate; request.usesLanguageCorrection = true
             try VNImageRequestHandler(cgImage: image).perform([request])
             let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            guard !lines.isEmpty else { return }
+            let seen = small(image)
+            guard !lines.isEmpty || !seen.isEmpty else { return }
+            pictureLock.withLock { lastPicture.value = seen }
             found.value = (0, "\(window.owningApplication?.applicationName ?? "The front program")\n" + lines.joined(separator: "\n"))
         } catch { found.value = (1, "") }
     }
     guard wait.wait(timeout: .now() + 20) == .success else { return 2 }
     out.pointee = copied(found.value.1)
     return found.value.0
+}
+
+// ---- The voice that reads a text (src/aloud.rs). ----
+
+/// "de" and the name of a voice, on two lines. No name: the voice the Mac speaks with is right. "?": there is none.
+@_cdecl("rappter_voice_for")
+public func rappterVoiceFor(_ words: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    let r = NLLanguageRecognizer(); r.processString(String(String(cString: words).replacingOccurrences(of: #"\[\[[^\]]*\]\]"#, with: "", options: .regularExpression).prefix(20_000)))
+    let own = String((NSSpeechSynthesizer.attributes(forVoice: NSSpeechSynthesizer.defaultVoice)[.localeIdentifier] as? String ?? "en").prefix(2))
+    // A few words may look like any language: then it is the Mac's own.
+    guard let l = r.dominantLanguage?.rawValue, r.languageHypotheses(withMaximum: 1).values.first ?? 0 > 0.6 else { return copied("\(own)\n") }
+    let lang = String(l.prefix(2))
+    if lang == own { return copied("\(lang)\n") }
+    let toys = ["Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley"]
+    let all = NSSpeechSynthesizer.availableVoices.map { ($0.rawValue, NSSpeechSynthesizer.attributes(forVoice: $0)) }.filter { ($0.1[.localeIdentifier] as? String ?? "").prefix(2) == lang }
+    let good = { (v: (String, [NSSpeechSynthesizer.VoiceAttributeKey: Any])) -> Int in
+        let name = v.1[.name] as? String ?? "", id = v.0.lowercased()
+        return (id.contains("premium") ? 4 : id.contains("enhanced") ? 3 : 0) + (toys.contains { name.hasPrefix($0) } ? 0 : 2)
+    }
+    guard let best = all.max(by: { good($0) < good($1) }), let name = best.1[.name] as? String else { return copied("\(lang)\n?") }
+    return copied("\(lang)\n\(name)")
+}
+
+/// The same words slower or faster, at the same pitch: `say -r` bends the newer voices only a little. 0: it stands at `to`.
+@_cdecl("rappter_pace")
+public func rappterPace(_ from: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>, _ pace: Float) -> Int32 {
+    do {
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: String(cString: from))), form = file.processingFormat
+        let engine = AVAudioEngine(), player = AVAudioPlayerNode(), bend = AVAudioUnitTimePitch()
+        bend.rate = pace; bend.overlap = 16
+        engine.attach(player); engine.attach(bend)
+        engine.connect(player, to: bend, format: form); engine.connect(bend, to: engine.mainMixerNode, format: form)
+        // Counted, not played: no loudspeaker is touched.
+        try engine.enableManualRenderingMode(.offline, format: form, maximumFrameCount: 4096)
+        try engine.start(); player.scheduleFile(file, at: nil); player.play()
+        guard let b = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096) else { return 1 }
+        let out = try AVAudioFile(forWriting: URL(fileURLWithPath: String(cString: to)), settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: form.sampleRate, AVNumberOfChannelsKey: form.channelCount])
+        let all = AVAudioFramePosition(Double(file.length) / Double(pace))
+        while engine.manualRenderingSampleTime < all {
+            guard try engine.renderOffline(min(4096, AVAudioFrameCount(all - engine.manualRenderingSampleTime)), to: b) == .success else { return 1 }
+            try out.write(from: b)
+        }
+        player.stop(); engine.stop()
+        return 0
+    } catch { return 1 }
 }

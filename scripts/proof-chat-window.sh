@@ -18,8 +18,9 @@ function when(ok,go){var n=0,h=setInterval(function(){if(ok()||++n>24){clearInte
 try{var t=document.getElementById("box");function put(w){t.value=w;t.dispatchEvent(new Event("input"));t.form.requestSubmit()}
 when(function(){return !document.getElementById("hello").hidden},function(){rep("FIRST "+flat("name")+" | "+flat("hello"));put("what is ready");
 when(function(){return /answers the box/.test(flat("thread"))},function(){rep("THREAD "+flat("thread").slice(-170));document.getElementById("who").click();
-when(function(){return /New raptr/.test(flat("others"))},function(){rep("WHO "+flat("others"));document.getElementById("cardsBtn").click();
-when(function(){return document.querySelector(".card")},function(){rep("CARDS "+document.querySelectorAll(".card").length)})})})})}catch(e){rep("ERR "+e)}})()'
+when(function(){return /New dino/.test(flat("others"))},function(){rep("WHO "+flat("others"));document.getElementById("cardsBtn").click();
+when(function(){return document.querySelector(".card")},function(){rep("CARDS "+document.querySelectorAll(".card").length);document.getElementById("cardsBtn").click();put("draw it");
+when(function(){var f=document.querySelector(".drawn iframe");return f&&f.style.height},function(){var f=document.querySelector(".drawn iframe");rep("DREW "+(f?f.style.height+" wide "+(f.clientWidth>300):"nothing")+" | "+flat("thread").slice(-60))})})})})})}catch(e){rep("ERR "+e)}})()'
 # Seen only when asked for (SHOW=1): else the page runs in its window while that stays away.
 if [ -n "${SHOW:-}" ]; then export OPENRAPPTER_CHAT=1; else export OPENRAPPTER_UNSEEN=1; fi
 HOME="$H" OPENRAPPTER_NO_UI=1 OPENRAPPTER_CHAT_DO="$JS" \
@@ -36,6 +37,11 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             return self.wfile.write(b'{"response":"The mind answers the box","session_id":"openrappter-app"}')
+        if self.path == "/chat" and data.get("message") == "draw it":
+            self.send_response(200)
+            self.end_headers()
+            page = "<!doctype html><title>B</title><body><div id=b></div><script>document.getElementById('b').style.height='111px';top.location='https://x.example/'</script></body>"
+            return self.wfile.write(json.dumps({"response": "Two bars.\n|||UI|||" + page, "session_id": "openrappter-app"}).encode())
         if self.path != "/chat" or data.get("message") != "Synthetic question" or not data.get("session_id"):
             return self.send_error(400)
         self.send_response(200)
@@ -46,7 +52,7 @@ with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
     os.environ["OPENRAPPTER_MIND"] = os.environ["OPENRAPPTER_BRAINSTEM_URL"] = f"http://127.0.0.1:{server.server_port}"
     with subprocess.Popen([sys.argv[1]]) as app:
         try:
-            app.wait(timeout=16)
+            app.wait(timeout=28)
         except subprocess.TimeoutExpired:
             app.terminate()
             app.wait(timeout=5)
@@ -54,8 +60,9 @@ PY
 fail=0; check() { local label=$1; shift; if "$@"; then echo "ok: $label"; else echo "NO: $label"; fail=1; fi; }
 check "the first sight is one calm line" grep -q 'FIRST Rappter | .*What should I work on' "$OUT/app.log"
 check "the box asks the mind when no helper fits" grep -q 'THREAD .*The mind answers the box' "$OUT/app.log"
-check "the short list answers" grep -q 'WHO .*New raptr' "$OUT/app.log"
+check "the short list answers" grep -q 'WHO .*New dino' "$OUT/app.log"
 check "the binder answers" grep -Eq 'CARDS [1-9]' "$OUT/app.log"
+check "a page it drew stands in the talk, ran, and led nowhere" grep -q "DREW 1[0-9][0-9]px wide true | .*Two bars" "$OUT/app.log"
 check "nothing went wrong in the page" bash -c "! grep -q 'ERR ' '$OUT/app.log'"
-grep 'FIRST \|THREAD \|WHO \|CARDS \|ERR ' "$OUT/app.log" | sed 's/^/  /'
+grep 'FIRST \|THREAD \|WHO \|CARDS \|DREW \|ERR ' "$OUT/app.log" | sed 's/^/  /'
 exit $fail

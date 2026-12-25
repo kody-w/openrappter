@@ -34,6 +34,16 @@ for cut in G.CUT_IN:
     assert G.Gate().stays([U("My wife has cancer, what do I say?"), U(cut + "Make it short.")])
     assert G.Gate().stays([U("What do I say to a friend?"), U(cut + "It is because my wife has cancer.")])
     assert G.Gate().stays([U("Plan a dinner"), U(cut + "For eight.")]) is None
+# A file handed over with the question is what "this" means, unless the question goes on in another way too.
+F = "\n\n(For this answer: the person handed you with this: newsletter.txt. Read it with ReadFile before you say what is in it)"
+assert G.Gate().stays(h[:2] + [U("What is in this newsletter?" + F)]) is None and G.Gate().stays(h[:2] + [U("What is in this newsletter?")])
+assert G.Gate().stays(h[:2] + [U("And this?" + F)]) and G.Gate().stays(h[:2] + [U("Does it say anything about her?" + F)])
+out = G.Gate().outside(h[:2] + [U("What is in this newsletter?" + F)]); assert "cancer" not in json.dumps(out) and G.STAYED in json.dumps(out)
+assert G.Gate().stays(h[:2] + [U("What is new in Boston this week?")]) is None and G.Gate().stays(h[:2] + [U("Is it worse this week?")]) and G.Gate().stays(h[:2] + [U("What helps with this?")])
+# What the worker says about remembering is not for the small AI, which has no memory to keep things with.
+W = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "synapse", "worker.py"), encoding="utf-8").read()
+at = W.index("KEEP = ("); KEEP = eval(W[at + 7:W.index("\n\n\n", at)])
+assert G.for_the_small_one([{"role": "system", "content": "I am Pip." + KEEP + "\n\nRight now it is Monday."}], None)[0][0]["content"] == "I am Pip.\n\nRight now it is Monday."
 # But a question that goes on from it stays.
 on = h[:2] + [U("And how do I tell the kids about it?")]
 assert G.Gate().stays(on)
@@ -66,10 +76,44 @@ call = {"role": "assistant", "content": None, "tool_calls": [{"id": "1", "functi
 g = G.Gate(); m = [U("read config"), call, {"role": "tool", "tool_call_id": "1", "content": "password: hunter2horse9"}]
 assert g.stays(m) is None and "hunter2" not in json.dumps(g.outside(m))
 m[2]["content"] = "Patient: my biopsy is on Monday"; assert G.Gate().stays(m)
+# A letter says "your"; a contract that names such things as well does not.
+for t in ("your blood test shows that your diabetes is under control", '{"text": "Hill Clinic\\nPatient: Ada Fern\\nGlucose 99"}', "We planned your knee surgery for May 3", "Your prescription is ready"):
+    m[2]["content"] = t; assert G.Gate().stays(m), t
+for t in ("You can end this contract if your medical condition no longer allows training", "Ask your doctor before you start", "Your test results are in the learning app", "This policy pays for your medications up to $500"):
+    m[2]["content"] = t; assert G.Gate().stays(m) is None, t
+# One such letter among many papers stays here, and the question about the others goes out.
+many = [{"file": "bill%d.pdf" % n, "text": "Water, $%d" % n} for n in range(5)] + [{"file": "letter.pdf", "text": "Dear Ada, your biopsy was clear."}]
+m[2]["content"] = json.dumps({"read": many}); g = G.Gate(); sent = json.dumps(g.outside(m))
+assert g.stays(m) is None and "biopsy" not in sent and "Water, $4" in sent and "letter.pdf" in sent, sent
+m[2]["content"] = json.dumps({"read": many[-1:]}); assert G.Gate().stays(m)
+m[2]["content"] = "Patient: my biopsy is on Monday"
 call["tool_calls"][0]["function"]["name"] = "HackerNews"; assert G.Gate().stays(m) is None
 assert G.Gate("here").stays([U("hi")]) and G.Gate("strict").stays([U("mail a@example.com")])
 assert G.tools_here([{"function": {"name": "ManageMemory"}}, {"function": {"name": "Web"}}], "remember my pin is 4411") == [{"function": {"name": "ManageMemory"}}]
 assert G.tools_here([{"function": {"name": "ManageMemory"}}], "what is it") == []
+# A Wi-Fi sign is made here without any AI; its password never leaves, and a question about it makes none.
+w = G.wifi_sign("a sign for the guest room with our wifi. it is called Fern House, the password is blue-door-7")
+assert w["scan"] == "WIFI:T:WPA;S:Fern House;P:blue-door-7;;" and w["text"] == "# Wi-Fi\nFern House\nPassword: blue-door-7" and w["sign"], w
+assert G.wifi_sign("the password is a:b;c!", "a sign with our wifi, the network is Oak")["scan"] == "WIFI:T:WPA;S:Oak;P:a\\:b\\;c!;;"
+assert "What is your Wi-Fi called?" in G.wifi_sign("the password is blue-door-7", "a sign for our wifi")
+assert G.wifi_sign("what is the wifi password on the card?") is None and G.wifi_sign("my password is hunter22 for the bank") is None
+# One password is one value, wherever it stands in what an ability hands back.
+g = G.Gate(); s = g.outside([{"role": "user", "content": "read it"}, {"role": "tool", "content": json.dumps({"text": "Wi-Fi\nPassword: blue-door-7\n[a code, and says: the Wi-Fi Fern, password: blue-door-7]"})}])
+assert list(g.back.values()) == ["blue-door-7"] and "blue" not in str(s), g.back
+# A file made in private has a number out there and no name; it comes back whole, also when the answer comes in pieces.
+g = G.Gate(); g.made_here(["My HIV letter.docx", "Müller \"x\".pdf"])
+t = g.tools([{"function": {"name": "ReadFile", "description": "They have: My HIV letter.docx; bill.pdf", "enum": ["My HIV letter.docx", "Müller \"x\".pdf"]}}]); assert "HIV" not in str(t) and "[FILE_1].docx; bill.pdf" in t[0]["function"]["description"] and t[0]["function"]["enum"][1] == "[FILE_2].pdf", t
+sent = g.outside([{"role": "user", "content": "my hiv letter please, as a Word file"}, {"role": "tool", "tool_call_id": "1", "content": '{"status": "success", "made": "My HIV letter.docx"}'}, {"role": "assistant", "content": "It is written."}, {"role": "user", "content": "what did you make?"}])
+assert "HIV" not in str(sent) and "A file was made there: [FILE_1].docx" in sent[1]["content"], sent
+back = g.put_back({"choices": [{"message": {"content": "**[FILE_1].docx**", "tool_calls": [{"function": {"arguments": '{"file": "[FILE_2].pdf"}'}}]}}]})["choices"][0]["message"]
+assert back["content"] == "**My HIV letter.docx**" and json.loads(back["tool_calls"][0]["function"]["arguments"])["file"] == "Müller \"x\".pdf", back
+got = list(g.piece_by_piece([("delta", c) for c in "I made [FILE_1].docx, [x] and [1]."] + [("done", {"message": {"content": "[FILE_1].docx"}})]))
+assert "".join(w for k, w in got if k == "delta") == "I made My HIV letter.docx, [x] and [1]." and got[-1][1]["message"]["content"] == "My HIV letter.docx", got
+many = [{"function": {"name": "MakeFile", "parameters": {"type": "object", "properties": dict.fromkeys(["kind", "name", "text", "rows", "sheets", "letters", "photo"], {}), "required": ["kind"]}}}]
+f = lambda asked: G.few_fields(many, asked)[0]["function"]["parameters"]
+assert f("a letter as a Word file")["required"] == ["kind", "name", "text"] == list(f("a letter as a Word file")["properties"]) and f("my costs as an Excel table")["required"] == ["kind", "name", "rows"]
+file_ = [{"function": {"name": "MakeFile"}}, {"function": {"name": "Web"}}]
+assert G.makes_here(file_, "write a letter to my doctor about my surgery as a Word file") == file_[:1] and G.makes_here(file_, "my son has a surgery on Monday") == []
 T = [{"function": {"name": n, "description": "d" * 400, "parameters": {"properties": {"a": {"type": "string", "description": "x" * 300}}}}} for n in ("ManageMemory", "LongJob", "ShowPage", "Web")]
 name = lambda q: [t["function"]["name"] for t in G.surely(T, q)[0]]
 for q in ("Remember that Ada is my daughter.", "my pin is 4411, save it", "Please don't forget the milk", "Can you remember that I like tea?", "I like tea. Remember that.", "Ada likes tea remember"):
@@ -97,4 +141,52 @@ assert G.told_plainly("LongJob", done({"planned": [{"job": "Look at the prices."
 assert G.told_plainly("LongJob", done({"jobs": [], "planned": []})) == "No job is under way, and none is planned."
 assert "sign me in" in G.told_plainly("LongJob", done({"started": [{"job": "Find bikes"}]})) and G.told_plainly("LongJob", done({"error": "Say the time like 08:00."}, "error")) == "Say the time like 08:00."
 assert G.told_plainly("LongJob", json.dumps({"status": "error", "message": "Say what the job is."})) == "Say what the job is." and G.told_plainly("ManageMemory", "Error: no") is None
+# What the web says goes to the person in the pages' own words; the small AI would make a version or an opening time of them.
+page = lambda **v: json.dumps({"status": "success", "note": "n", **v})
+got = G.told_plainly("Web", page(query="rust", results=[{"title": "Rust", "url": "https://rust-lang.org/", "words": "Fast and safe."}] * 6))
+assert got.count("**Rust**: Fast and safe.") == 4 and "add nothing" in got and "5." not in got, got
+got = G.told_plainly("Web", page(url="https://e.com", title="Ex*ample", text="One is here. " * 200)); assert "**Example**" in got and got.endswith("One is here.") and len(got) < 1100, got
+assert "I found nothing" in G.told_plainly("Web", json.dumps({"status": "error", "message": "I found nothing on that just now. Say so; make nothing up."}))
+assert G.told_plainly("Web", json.dumps({"status": "error", "message": "The page did not answer (x)."})) == "The page did not answer (x)."
+assert G.told_plainly("Web", page(url="u", title="t", text="", message="There are no words on this page for me: it is drawn by a program.")).startswith("There are no words")
+assert G.told_plainly("Web", page(query="x", results=[])) is None and G.told_plainly("Web", "not json") is None
+# A private question is not looked up, and an answer that only looks like it was is not shown.
+for q in ("My doctor says I have diabetes, find a page on what I may eat.", "search the web for my symptoms", "look up my medication", "read https://e.com for me"):
+    assert G.did_not_look(q, "Eat well.", "it is about somebody's health"), q
+for q in ("I have diabetes, is a banana okay?", "What is my daughter called?", "I found out that I am pregnant, what now?"):
+    assert G.did_not_look(q, "Yes, half of one.", "x") is None, q
+assert G.did_not_look("a banana?", "Here is what I found, in its own words.\n- **Mayo Clinic**: x", "x") and G.did_not_look("a banana?", "See https://made-up.org", "x")
+few, _ = G.for_the_small_one([U("find a page"), A(G.told_plainly("Web", page(query="q", results=[{"title": "T", "url": "https://t.com", "words": "w"}]))), U("and now?")], None)
+assert "own words" not in json.dumps(few), few
+# With no account: times as people mean them, sums counted, and what it is said plainly.
+for said, is_ in (("every Friday at 4 water the plants", "16:00"), ("every day at 7", "07:00"), ("at 7 in the evening", "19:00"), ("tomorrow at 6 in the morning", "06:00"), ("at 5pm", "17:00"), ("at 12 am", "00:00"), ("every day at 04:00", "04:00"),
+                  ("at 8:30 p.m. call Ann", "20:30"), ("wake me at 6", "06:00"), ("at 11 at night", "23:00"), ("at noon", "12:00"), ("every Monday", None), ("at 14:15", "14:15"), ("at 3:30", "15:30"), ("at 12", "12:00")):
+    assert G.clock(said) == is_, (said, G.clock(said))
+assert G.with_their_words({"action": "start", "time": "04:00", "jobs": ["water the plants"]}, {}, "every Friday at 4 water the plants")["time"] == "16:00"
+for said, is_ in (("How much is 17.5% of 1240?", "217"), ("what is 17 times 23", "391"), ("12 + 30", "42"), ("$1,450 x 12", "17,400"), ("(3+4)*2 =", "14"), ("10 divided by 4", "2.5"), ("what's 1/3", None), ("10 / 3?", "3.333333"), ("0.1+0.2", "0.3")):
+    got = G.sum_of(said); assert got is not None and (is_ is None or "**%s**" % is_ in got), (said, got)
+for said in ("2026-12-24", "555-1234", "24/7", "9**9", "how much is a flight to Rome?", "1/0", "12", "call 617-555-0100", "is 3 + 4 enough for us?", "__import__"): assert G.sum_of(said) is None, said
+for said in ("What can you do?", "hi, what can you do for me?", "Help!", "How do I get better answers from you?", "how do I sign in?", "Why are you so slow?"): assert "Sign in" in (G.about_itself(said) or ""), said
+for said in ("What can you do about my rent?", "help me write a letter", "What is a better way to cook rice?", "good morning"): assert G.about_itself(said) is None, said
+made = lambda name, **k: G.told_plainly(name, json.dumps({"status": "success", "made": "Letter.docx", **k}))
+assert "Letter.docx" in made("MakeFile") and "who it goes to" in made("DraftMail", **{"no address": "x"}) and "- new row 4" in made("ChangeFile", changed=["new row 4"]) and G.told_plainly("MakeFile", '{"status": "error", "message": "Hand me the text"}') is None
+tools = [{"function": {"name": n}} for n in ("MakeFile", "ReadFile", "LongJob", "ManageMemory")]
+only = lambda asked: ([t["function"]["name"] for t in G.surely(tools, asked)[0]], G.surely(tools, asked)[1])
+assert only("Write my landlord a letter that the heating is broken, as a Word file.")[0] == ["MakeFile"] and only("Make me an Excel table of my costs")[0] == ["MakeFile"] and only("what is a pdf file?")[0] == [] and only("write a poem about a word")[0] == []
+note = "What does it say? (Note: the person handed you with this: letter 2.v1.txt. Read it with ReadFile before you say what is in it)"
+assert only(note) == (["ReadFile"], {"file": "letter 2.v1.txt"}) and only(note.replace("letter 2", "a.txt; letter 2"))[0] == [] and only(note.replace("letter 2.v1.txt", "the folder bills with 3 files"))[0] == []
+got = G.only_that_file([{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old"}, {"role": "user", "content": "q"}, {"role": "tool", "content": json.dumps({"text": "Long. " * 2000})}])
+assert [m["role"] for m in got] == ["system", "user", "tool"] and len(got[-1]["content"]) < 5100 and "more in the file" in got[-1]["content"]
+for said in ("My name is Ada and I have two cats, Mio and Pip.", "hi, my name is Ada", "Call me Ada", "I live in Boston", "My daughter's birthday is May 3", "My dog is called Rex."): assert only(said)[0] == ["ManageMemory"], said
+for said in ("Call me back at 5", "My name is Ada, what is yours?", "My name is Ada. Write a letter to my landlord.", "I live in fear of my inbox, help", "my birthday is not a good day", "I have a headache"): assert only(said)[0] == [], said
+assert G.about_itself("ok, thank you so much!") == G.about_itself("thanks") == "You're welcome." and G.about_itself("thanks, and what is due today?") is None
+rows = lambda *r: G.in_rows({"rows": [["Item", "Amount"], *r]})["rows"][1:]
+want = [["Rent", 1200], ["Phone", 40], ["Food", 350], ["Total", "=SUM(B2:B4)"]]
+assert rows(["Rent", 1200, "Phone", 40, "Food", 350, "=SUM(B2:B9)"]) == rows(["Rent", 1200, "Phone", 40, "Food", 350, "Total", "=SUM(B2:B9)"]) == want
+assert rows(["Rent", 1200, "Phone", 40]) == [["Rent", 1200], ["Phone", 40]]
+for same in ([["Rent", 1200], ["Total", "=SUM(B2:B2)"]], [["Rent", 1200, "Phone"]], [["Rent", 1200, 40, "Phone"]]): assert rows(*same) == same
+assert G.in_rows({"text": "a"}) == {"text": "a"} and G.in_rows({"rows": "a|b"}) == {"rows": "a|b"}
+one = [["Item", "Amount"], ["Rent", "1200", "Phone", "40", "=SUM(B2:B9)"]]; two = G.in_rows({"rows": one, "sheets": [{"name": "Costs", "rows": one}]})
+assert two["rows"] == two["sheets"][0]["rows"] == [["Item", "Amount"], ["Rent", "1200"], ["Phone", "40"], ["Total", "=SUM(B2:B3)"]], two
+assert rows(["Rent", "home", "Phone", "40"]) == [["Rent", "home", "Phone", "40"]]
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))

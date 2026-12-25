@@ -153,7 +153,7 @@ fn claude_code_talks_are_kept_with_tool_steps_and_without_helpers_or_throwaways(
     let temp = std::env::temp_dir().join("probe").display().to_string();
     claude_log(&root, "-tmp-probe", "ffffffff-6666", &[cl("user", "ffffffff-6666", &temp, "", json!("say ok")), cl("assistant", "ffffffff-6666", &temp, "", json!([{"type": "text", "text": "ok"}]))]);
 
-    let done = keep_claude(&home, &[root.clone()], None).unwrap();
+    let done = keep_claude(&home, std::slice::from_ref(&root), None).unwrap();
     assert_eq!(done.len(), 1, "{done:?}");
     let Kept::New(title, n, path) = &done[0] else { panic!() };
     assert_eq!((title.as_str(), *n), ("Fixing the build", 2));
@@ -167,11 +167,11 @@ fn claude_code_talks_are_kept_with_tool_steps_and_without_helpers_or_throwaways(
     assert!(logs.contains("[Bash]") && logs.contains("cargo build") && logs.contains("missing semicolon"), "{logs}");
     assert!(!v.to_string().contains("sub-agent") && !v.to_string().contains("hidden"));
     assert_eq!(std::fs::read(&f).unwrap(), before, "Claude's log is never changed");
-    assert!(keep_claude(&home, &[root.clone()], None).unwrap().is_empty(), "unchanged talks are left alone");
+    assert!(keep_claude(&home, std::slice::from_ref(&root), None).unwrap().is_empty(), "unchanged talks are left alone");
 
     let mut k = Keeper::new();
-    assert!(k.pass_claude(&home, &[root.clone()], None).unwrap().is_empty(), "already kept and unchanged");
-    assert!(k.pass_claude(&home, &[root.clone()], None).unwrap().is_empty());
+    assert!(k.pass_claude(&home, std::slice::from_ref(&root), None).unwrap().is_empty(), "already kept and unchanged");
+    assert!(k.pass_claude(&home, std::slice::from_ref(&root), None).unwrap().is_empty());
     let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let empty = tmp("claude-empty-copilot");
     assert_eq!(cli(&home, &args(&["openrappter", "--keep-chats", "--since", "all", "--from", &empty.display().to_string(), "--from-claude", &root.display().to_string()])), Some(0));

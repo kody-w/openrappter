@@ -35,7 +35,7 @@ Pick the file:
 - Mac: the one that ends in `.dmg`.
 - Windows: `openrappter-windows-x64.zip`.
 - Linux: there is no Linux download yet. Tell the person so. If they agree, build it from the source with
-  `git clone https://github.com/kody-w/openrappter` and `cargo build --release` (this needs Rust), then go to step 5
+  `git clone -b one https://github.com/kody-w/openrappter` and `cargo build --release` (this needs Rust), then go to step 5
   with `target/release/openrappter`.
 
 Check: you have one URL, its size and its digest.

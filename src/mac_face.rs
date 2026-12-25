@@ -30,10 +30,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "mac_opening.rs"]
+pub(crate) mod opening;
+
 const WIDTH: f64 = 360.0;
 const ASK: isize = 51;
 const STEER: isize = 52;
-const OPEN: isize = 53;
+const TILE: isize = 53;
 const FIX: isize = 54;
 const DONE: isize = 55;
 const DETAILS: isize = 56;
@@ -90,6 +93,8 @@ struct App {
     steady: Steady,
     /// The one chat window (chat.rs, ui/chat.html) once opened, and how many finished items wait in its inbox.
     chat: Option<ChatWin>, chat_badge: usize, chat_seen: Vec<String>,
+    /// The opening (opening.rs, ui/opening.html): how far it got, its window and its tile.
+    opening: opening::State,
 }
 #[derive(Default)]
 struct Steady { shown_need: Option<String>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
@@ -140,7 +145,7 @@ define_class!(
             let later: Vec<isize> = DEFERRED.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
             for tag in later { if tag == EXPORT { export_record(); } }
             do_waiting();
-            send_waiting(); look_for_left_running(); check_layers_and_updates(); with_app(|a| { rec_tick(a); dev_rec_tick(); page_tick(a); check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+            send_waiting(); look_for_left_running(); check_layers_and_updates(); with_app(|a| { rec_tick(a); dev_rec_tick(); page_tick(a); check_perms(a); opening::tick(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -161,6 +166,8 @@ define_class!(
         fn your_ais(&self, _s: &AnyObject) { by_person(show_ais); }
         #[unsafe(method(openChat:))]
         fn open_chat(&self, _s: &AnyObject) { by_person(|a| chat_open(a, true)); }
+        #[unsafe(method(openSetup:))]
+        fn open_setup(&self, _s: &AnyObject) { by_person(|a| { let step = a.opening.plan.from_menu(perms::opened(&a.root)).to_string(); opening::open(a, Some(&step)); }); }
         #[unsafe(method(tidyUp:))]
         fn tidy_up(&self, _s: &AnyObject) { by_person(show_tidy); }
         #[unsafe(method(theRecord:))]
@@ -307,11 +314,13 @@ fn chat_request(window: ChatWin, raw: String) -> Result<(), String> {
 
 fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    let _ = opening::HANDLE.set(app.handle().clone());
     let chat = tauri::WebviewWindowBuilder::new(app, "chat", tauri::WebviewUrl::App("chat.html".into()))
         .title(openrappter::brand::NAME)
         .inner_size(640., 720.).min_inner_size(380., 420.).center()
         .visible(false).focused(false).disable_drag_drop_handler()
-        .on_navigation(|url| url.as_str() == "tauri://localhost/chat.html")
+        // Besides the window itself only a page in its frame (ui_page.rs, `framed`); it cannot lead anywhere else.
+        .on_navigation(|url| openrappter::ui_page::window_may_load(url.as_str()))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()?;
     let handle = chat.clone();
@@ -326,6 +335,7 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = CHAT_WIN.set(chat.clone());
         a.chat = Some(chat);
         if std::env::var("OPENRAPPTER_CHAT").is_ok() { chat_open(a, false); }
+        opening::first(a);
     });
     Ok(())
 }
@@ -337,7 +347,15 @@ fn bring_forward(w: &NSWindow, focus: bool) {
     // In front first, whatever macOS says to the wish to become the active app: a window that stays behind another
     // looks like a click that did nothing.
     w.orderFrontRegardless();
-    if focus && openrappter::no_ui::allowed() { w.makeKeyAndOrderFront(None); NSApplication::sharedApplication(mtm()).activate(); }
+    if focus { take_keyboard(w); }
+}
+
+/// The only place where the keyboard is taken from the program the person is in (tests/keyboard.rs holds it to that), and
+/// only for something they asked for: a click, a line in the menu. What comes by itself is shown and leaves the keyboard alone.
+fn take_keyboard(w: &NSWindow) {
+    if !openrappter::no_ui::allow_or_say("taken the keyboard") { return; }
+    NSApplication::sharedApplication(mtm()).activate();
+    w.makeKeyAndOrderFront(None);
 }
 
 /// The one chat window. `focus`: the person asked for it (menu), so it may come forward and take the keyboard;
@@ -400,11 +418,15 @@ fn chat_msg(a: &mut App, raw: &str) {
     for e in openrappter::thread_bridge::handle(&creature_home(), raw) {
         match e {
             Effect::Js(js) => chat_js(a, &js),
-            // `open -g`: the file, receipt or page opens behind; this app never takes the keyboard or the pointer.
+            Effect::Page(sha) if !openrappter::no_ui::allow_or_say(&format!("opened the page {sha} in a window")) => {}
+            Effect::Page(sha) => pop_page(a, sha, None),
+            // A file or receipt opens only when the person presses it, to look at it: it comes to the front.
             Effect::OpenPath(p) if !openrappter::no_ui::allow_or_say(&format!("opened {}", p.display())) => {}
             Effect::OpenUrl(u) if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) => {}
             Effect::Copy(t) if !openrappter::no_ui::allow_or_say(&format!("copied {t:?} to the clipboard")) => {}
-            Effect::OpenPath(p) => { let _ = std::process::Command::new("/usr/bin/open").arg("-g").arg(&p).spawn(); }
+            Effect::Mail(d) if !openrappter::no_ui::allow_or_say(&format!("opened a mail: {}", d.json())) => {}
+            Effect::Mail(d) => if d.files.is_empty() || !openrappter::senses::mail(&d.json(), false) { let _ = std::process::Command::new("/usr/bin/open").arg(d.link()).spawn(); }
+            Effect::OpenPath(p) => { let _ = std::process::Command::new("/usr/bin/open").arg(&p).spawn(); }
             Effect::OpenUrl(u) => {
                 // The control panel was asked for to be looked at, so it comes to the front; a sign-in page stays behind.
                 let mut open = std::process::Command::new("/usr/bin/open");
@@ -476,10 +498,15 @@ fn win_of_web(a: &App, w: &objc2_web_kit::WKWebView) -> Option<String> {
 /// "Open in a window" on the card's page: the same checked page in a window of its own, one window per page.
 /// Only ever on the person's press, so the window may take the keyboard: they asked for it.
 fn pop_out(a: &mut App) {
-    use openrappter::page_window::{key_for, place, remembered, Step};
     let sha = a.page.sha.clone();
     if sha.is_empty() { return; }
     let file = match a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.clone())) { Some(Sheet::Page(s, t)) if s == sha => Some(t), _ => None };
+    pop_page(a, sha, file);
+}
+
+/// One kept page in a window of its own; `file`: the name of the file it came from.
+fn pop_page(a: &mut App, sha: String, file: Option<String>) {
+    use openrappter::page_window::{key_for, place, remembered, Step};
     let key = key_for(&sha, file.as_deref());
     let look = match &a.page.look { Some((s, v)) if *s == sha => v.clone(), _ => openrappter::ui_page::look(&creature_home(), &sha) };
     let named = look["app_name"].as_str().or(look["title"].as_str()).map(str::trim).filter(|t| !t.is_empty()).map(String::from);
@@ -735,6 +762,7 @@ fn page_tick(a: &mut App) {
             let key = openrappter::page_window::key_for(&sha, Some(&title));
             if a.pops.refreshed(&key, &sha) { win_load(a, &key); }
             let t = if title.trim().is_empty() { "A page".to_string() } else { title };
+            openrappter::spoke_first::note(&creature_home(), &t, false);
             show_sheet_with(a, move || Sheet::Page(sha, t), false);   // sent from elsewhere: never take the keyboard
             a.unasked = true;
         }
@@ -1042,8 +1070,12 @@ fn refresh(a: &mut App, focus: bool) {
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
+    // The opening is on the screen: one thing at a time.
+    if !a.open && opening::busy(a) { a.panel.orderOut(None); return; }
     // Quiet (quiet.rs): nothing shows by itself; it waits for a click on the creature.
-    if a.quiet.quiet && !a.open { a.panel.orderOut(None); return; }
+    // But what they asked to be reminded of shows at its time.
+    let reminds = v.need.as_ref().is_some_and(|n| n.reminds());
+    if a.quiet.quiet && !a.open && !reminds { a.panel.orderOut(None); return; }
     // One place to look: while the person is in the window, the card that asks waits there.
     if a.perm.is_none() && !a.open && CHAT_FRONT.load(std::sync::atomic::Ordering::SeqCst) { a.panel.orderOut(None); return; }
     if !a.open && !a.panel.isVisible() { a.unasked = true; }
@@ -1122,16 +1154,9 @@ fn refresh(a: &mut App, focus: bool) {
             }
         }
     } else if let Some(show) = a.perm {
-        // "Open the rappter": the one time it asks, saying plainly what each thing lets it do. Or, after that, the
-        // one card for the first thing macOS took away.
+        // The one card for the first thing macOS took away.
         match show {
-            Show::Open => {
-                put_label(&mut parts, &mut spec, "Open the rappter", 17.0, true, 1);
-                put_label(&mut parts, &mut spec, "macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3);
-                for p in perms::ALL { put_label(&mut parts, &mut spec, &format!("{}: lets me {}.{}", p.name(), p.lets_me(), if p == Perm::Microphone { " Optional; everything else works without it." } else { "" }), 13.0, false, 3); }
-                put_button(a, &mut parts, &mut spec, "Open the rappter", OPEN, true);
-                put_button(a, &mut parts, &mut spec, "Later", LATER, false);
-            }
+            Show::Open => {}   // the opening has a window of its own (mac_opening.rs)
             Show::Fix(p) => {
                 let (t, line) = perms::fix_words(p);
                 let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); spec.push(serde_json::json!({"kind": "label", "text": "Needs you", "size": 12, "tone": "attention"}));
@@ -1243,9 +1268,14 @@ fn refresh(a: &mut App, focus: bool) {
     a.panel.setContentView(Some(&glass));
     a.panel.setContentSize(frame.size);
     place(a);
+    // It comes by itself: counted, on this computer only (spoke_first.rs).
+    if !focus && !a.open && !a.panel.isVisible() {
+        if let Some(n) = &v.need { openrappter::spoke_first::note(&creature_home(), &n.title, n.reminds()); }
+        else if a.perm.is_some() { openrappter::spoke_first::note(&creature_home(), "Something I need is switched off", false); }
+    }
     if focus {
-        NSApplication::sharedApplication(mtm()).activate();
-        a.panel.makeKeyAndOrderFront(None);
+        a.panel.orderFrontRegardless();
+        take_keyboard(&a.panel);
         if let Some(t) = a.input.as_ref().filter(|_| !html) { a.panel.makeFirstResponder(Some(t)); }
         else if let (true, Some(w)) = (html, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
     } else {
@@ -1540,48 +1570,32 @@ fn menu_open() {
 }
 
 fn more_menu(a: &mut App) -> Retained<objc2_app_kit::NSMenu> {
-    let menu = objc2_app_kit::NSMenu::new(mtm());
-    let chat = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }), Some(sel!(openChat:)), &NSString::from_str("")) };
-    unsafe { chat.setTarget(Some(&a.face)); }
-    menu.addItem(&chat);
-    let cards = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Waiting cards"), Some(sel!(waitingCards:)), &NSString::from_str("")) };
-    unsafe { cards.setTarget(Some(&a.face)); }
-    menu.addItem(&cards);
-    let ais = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Your helpers"), Some(sel!(yourAis:)), &NSString::from_str("")) };
-    unsafe { ais.setTarget(Some(&a.face)); }
-    menu.addItem(&ais);
-    let tidy = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Tidy up"), Some(sel!(tidyUp:)), &NSString::from_str("")) };
-    unsafe { tidy.setTarget(Some(&a.face)); }
-    menu.addItem(&tidy);
-    let rec = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Record"), Some(sel!(theRecord:)), &NSString::from_str("")) };
-    unsafe { rec.setTarget(Some(&a.face)); }
-    menu.addItem(&rec);
-    let q = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Query the Record"), Some(sel!(queryRecord:)), &NSString::from_str("")) };
-    unsafe { q.setTarget(Some(&a.face)); }
-    menu.addItem(&q);
-    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
-    // Companion pieces: a name, what it remembers (yours to fix), one morning check-in only if you ask for it.
-    for (title, action) in [("Name me…", sel!(nameMe:)), ("What I remember about you", sel!(remembered:)), ("Morning check-in", sel!(checkIn:))] {
-        let it = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(action), &NSString::from_str("")) };
+    use objc2_app_kit::{NSMenu, NSMenuItem};
+    let menu = NSMenu::new(mtm());
+    // Every line goes in here. scripts/try-menu.sh chooses each one and fails for a line it has no rule for.
+    let line = |title: &str, does: objc2::runtime::Sel, key: &str| {
+        let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(does), &NSString::from_str(key)) };
         unsafe { it.setTarget(Some(&a.face)); }
-        if title == "Morning check-in" { it.setState(if openrappter::checkin::on(&openrappter::record::default_home()) { 1 } else { 0 }); }
-        menu.addItem(&it);
-    }
-    if a.quiet.quiet {
-        let pop = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Let cards pop up again"), Some(sel!(letCardsPop:)), &NSString::from_str("")) };
-        unsafe { pop.setTarget(Some(&a.face)); }
-        menu.addItem(&pop);
-    }
-    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
-    let summon = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Summon from RAR…"), Some(sel!(summonFromRar:)), &NSString::from_str("")) };
-    unsafe { summon.setTarget(Some(&a.face)); }
-    menu.addItem(&summon);
-    let about = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("About {}", openrappter::brand::NAME)), Some(sel!(aboutPack:)), &NSString::from_str("")) };
-    unsafe { about.setTarget(Some(&a.face)); }
-    menu.addItem(&about);
-    let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("Quit {}", openrappter::brand::NAME)), Some(sel!(quit:)), &NSString::from_str("q")) };
-    unsafe { quit.setTarget(Some(&a.face)); }
-    menu.addItem(&quit);
+        menu.addItem(&it); it
+    };
+    // Something in the opening is left to do: it says so here, first, and nowhere else.
+    if let Some(words) = a.opening.plan.menu_words(perms::opened(&a.root), granted(a)) { line(words, sel!(openSetup:), ""); }
+    line(&if a.chat_badge > 0 { format!("Chat · Inbox ({})", a.chat_badge) } else { "Chat".into() }, sel!(openChat:), "");
+    line("Waiting cards", sel!(waitingCards:), "");
+    line("Your helpers", sel!(yourAis:), "");
+    line("Tidy up", sel!(tidyUp:), "");
+    line("Record", sel!(theRecord:), "");
+    line("Record as a table", sel!(queryRecord:), "");
+    menu.addItem(&NSMenuItem::separatorItem(mtm()));
+    // Companion pieces: a name, what it remembers (yours to fix), one morning check-in only if you ask for it.
+    line("Name me…", sel!(nameMe:), "");
+    line("What I remember about you", sel!(remembered:), "");
+    line("Morning check-in", sel!(checkIn:), "").setState(if openrappter::checkin::on(&openrappter::record::default_home()) { 1 } else { 0 });
+    if a.quiet.quiet { line("Let cards pop up again", sel!(letCardsPop:), ""); }
+    menu.addItem(&NSMenuItem::separatorItem(mtm()));
+    line("Summon from RAR…", sel!(summonFromRar:), "");
+    line(&format!("About {}", openrappter::brand::NAME), sel!(aboutPack:), "");
+    line(&format!("Quit {}", openrappter::brand::NAME), sel!(quit:), "q");
     menu
 }
 
@@ -1680,7 +1694,7 @@ fn engaged(a: &mut App) {
 /// A button or box on the card, by its tag (the native card's buttons and the HTML card's both come here).
 fn press(a: &mut App, tag: isize) {
     acted(a);
-    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); refresh(a, true) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
+    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == TILE { opening::tile_later(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); refresh(a, true) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
 }
 
 /// The app's own actions (the right-click menu's items), asked in words or tapped on the Ask home. True when done.
@@ -1839,6 +1853,7 @@ fn update_now(tag: &str) {
 
 /// What the creature has right now: faked for proofs, else read without ever prompting.
 fn granted(a: &App) -> Granted {
+    if let Some(f) = std::env::var("OPENRAPPTER_PERMS_FAKE").ok().as_deref().and_then(|f| f.strip_prefix('@')) { return Granted::parse(&std::fs::read_to_string(f).unwrap_or_default()); }
     if let Some(g) = a.perms_fake { return g; }
     #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrusted() -> bool; }
     #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGPreflightScreenCaptureAccess() -> bool; }
@@ -1851,17 +1866,12 @@ fn granted(a: &App) -> Granted {
 fn check_perms(a: &mut App) {
     if a.perms_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false) { return; }
     a.perms_at = Some(Instant::now());
-    let show = perms::what_to_show_unless(perms::opened(&a.root), granted(a), &a.perms_later);
-    if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
-}
-
-/// The one button (the old Swift Setup pattern): ask macOS for ONE thing at a time, its own box first. The next
-/// missing one comes as its own card, so boxes never pile up. The microphone is optional and never asked here.
-fn open_rappter(a: &mut App) {
-    let _ = perms::mark_opened(&a.root);
+    // What was put off in the opening is not asked for again; it stays in the menu. While the opening shows, it asks.
     let g = granted(a);
-    if let Some(p) = [Perm::Screen, Perm::Accessibility].into_iter().find(|p| !g.has(*p)) { ask_for(a, p); }
-    a.perms_at = None; check_perms(a);
+    if a.opening.plan.noticed(g) { a.opening.plan.save(&a.root); }
+    let later: Vec<Show> = a.perms_later.iter().copied().chain(a.opening.plan.put_off().into_iter().map(Show::Fix)).collect();
+    let show = perms::what_to_show_unless(perms::opened(&a.root), g, &later).filter(|s| *s != Show::Open && !opening::busy(a));
+    if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
 }
 
 /// Ask for one thing, as Setup.swift did: microphone = macOS's box the first time; typing = macOS's box and its
@@ -1901,7 +1911,7 @@ fn ask_mic() {
 }
 
 /// The one fix card's button: ask for that one thing (ask_for).
-fn fix_perm(a: &mut App) { if let Some(Show::Fix(p)) = a.perm { ask_for(a, p); } }
+fn fix_perm(a: &mut App) { if let Some(Show::Fix(p)) = a.perm { opening::access(a, p); } }
 fn open_url(u: &str) { if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) { return; } let _ = std::process::Command::new("/usr/bin/open").arg(u).spawn(); }
 
 /// Proof: `OPENRAPPTER_WINDOW_IDS=1` prints the creature's own window numbers when what is shown changes, so a
@@ -1924,8 +1934,25 @@ fn tell_where(a: &App) {
 
 thread_local! { static OPEN_MENU: RefCell<Option<Retained<objc2_app_kit::NSMenu>>> = const { RefCell::new(None) }; }
 
+/// Proof only, on a computer nobody sits at (`OPENRAPPTER_MENU_MOUSE`): a real right click on the dino. macOS 26 shuts a menu
+/// at once that was opened without one, and then the check said of every line that nothing happens (25 December 2026).
+fn right_click() {
+    #[repr(C)] #[derive(Clone, Copy)] struct At { x: f64, y: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" {
+        fn CGEventCreateMouseEvent(source: *const std::ffi::c_void, kind: u32, at: At, button: u32) -> *mut std::ffi::c_void;
+        fn CGEventPost(tap: u32, event: *mut std::ffi::c_void);
+    }
+    let mut at = None;
+    with_app(|a| if let (Some(s), Some(w)) = (NSScreen::mainScreen(mtm()), a.dino.window()) {
+        let f = w.frame(); at = Some(At { x: f.origin.x + f.size.width / 2.0, y: s.frame().size.height - f.origin.y - f.size.height / 2.0 });
+    });
+    let Some(at) = at else { println!("menu: no dino to click"); return };
+    // The pointer goes there, then the right button down and up.
+    std::thread::spawn(move || for kind in [5, 3, 4] { unsafe { CGEventPost(0, CGEventCreateMouseEvent(std::ptr::null(), kind, at, 1)); } std::thread::sleep(Duration::from_millis(60)); });
+}
+
 /// Proof only: `OPENRAPPTER_MENU_DO="Chat"` opens the creature's own menu after 3 s, the way a right click does, and
-/// chooses that line while the menu is open. Then it says what is on the screen, and quits.
+/// chooses that line while the menu is open. Then it says what is on the screen, and quits. `?` only tells the lines.
 fn menu_proof() {
     let Some(pick) = std::env::var("OPENRAPPTER_MENU_DO").ok().filter(|s| !s.is_empty()) else { return };
     let after = |secs: f64, f: Box<dyn Fn()>| {
@@ -1933,7 +1960,13 @@ fn menu_proof() {
         // Common modes: it also fires while a menu is open.
         unsafe { let t = NSTimer::timerWithTimeInterval_repeats_block(secs, false, &block); objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&t, objc2_foundation::NSRunLoopCommonModes); }
     };
-    after(3.0, Box::new(menu_open));
+    if pick == "?" {
+        return after(3.0, Box::new(|| {
+            with_app(|a| for i in more_menu(a).itemArray().iter().filter(|i| !i.isSeparatorItem()) { println!("line: {}", i.title()); });
+            std::process::exit(0);
+        }));
+    }
+    after(3.0, Box::new(|| if std::env::var("OPENRAPPTER_MENU_MOUSE").is_ok() { right_click() } else { menu_open() }));
     after(4.0, Box::new(move || OPEN_MENU.with(|m| {
         let Some(menu) = m.borrow().clone() else { println!("menu: never opened"); return };
         let i = menu.indexOfItemWithTitle(&NSString::from_str(&pick));
@@ -1954,6 +1987,9 @@ fn menu_proof() {
         with_app(|a| {
             let chat = a.chat.as_ref().and_then(|c| c.ns_window().ok()).map(|p| { let w = unsafe { &*p.cast::<NSWindow>() }; w.isVisible() && w.isOnActiveSpace() }).unwrap_or(false);
             println!("after the menu: looking at {}", a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.as_ref().map(|s| s.key()))).unwrap_or_else(|| "no sheet".into()));
+            println!("after the menu: check-in {}", if openrappter::checkin::on(&creature_home()) { "on" } else { "off" });
+            println!("after the menu: cards {}", if a.quiet.quiet { "stay in line" } else { "pop up" });
+            println!("after the menu: setup {}", if opening::busy(a) { "shown" } else { "not shown" });
             println!("after the menu: chat {}, card {}", if chat { "shown" } else { "not shown" }, if a.panel.isVisible() { "shown" } else { "not shown" });
         });
         std::process::exit(0);
@@ -1972,13 +2008,6 @@ fn prove(a: &mut App) {
         if let Some(n) = std::env::var("OPENRAPPTER_POKE").ok().and_then(|s| s.parse::<u32>().ok()) { if a.poked_at.is_none() && a.started.elapsed() > Duration::from_secs(2) { a.pokes = n; a.poked_at = Some(Instant::now()); } }
         let lived = a.shot.contains("little life") || std::env::var("OPENRAPPTER_MOOD_SHOTS").is_err();
         if a.proof.exit && ((lived && a.started.elapsed() > Duration::from_secs(12)) || a.started.elapsed() > Duration::from_secs(100)) { std::process::exit(0); }
-        return;
-    }
-    // `OPENRAPPTER_PRESS="Open the rappter"` presses the one button on the opening screen (with OPENRAPPTER_PERMS_FAKE,
-    // so macOS is never really asked); the run then quits once nothing is left to show.
-    if a.proof.press.as_deref() == Some("Open the rappter") {
-        if a.perm == Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) { open_rappter(a); }
-        else if a.perm != Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) && a.proof.exit { println!("after opening: {:?}", a.perm); std::process::exit(0); }
         return;
     }
     // `OPENRAPPTER_PRESS="Earlier asks"`: open past asks and print the list page; press Older and print it; open the
@@ -2042,6 +2071,7 @@ fn prove(a: &mut App) {
 
 pub fn run() {
     super::log_line("started on the Mac");
+    openrappter::spoke_first::begin(&creature_home());
     let mtm = mtm();
     // `--box <folder>` points at another needs box (for trying it out without touching the real one).
     let args: Vec<String> = std::env::args().collect();
@@ -2097,6 +2127,7 @@ pub fn run() {
     let held = std::sync::atomic::AtomicBool::new(false);
     let keys = openrappter::senses::follow_keys(move |e| {
         use std::sync::atomic::Ordering::SeqCst;
+        if opening::key(&e) { return; }
         let down = match e { CreatureEvent::KeyDown(TalkMode::Ask) => true, CreatureEvent::KeyUp(TalkMode::Ask) => false, e => return tell(e) };
         let here = if down { CHAT_FRONT.load(SeqCst) } else { held.load(SeqCst) };
         held.store(down && here, SeqCst);
@@ -2107,9 +2138,20 @@ pub fn run() {
     }, move || hears() || CHAT_HEARS.load(std::sync::atomic::Ordering::SeqCst));
     // The first win: once its mind is ready, one card shows what it can be fed (feed.rs).
     if own { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
+    if own { openrappter::given::warm(root.clone()); }
 
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![chat_request])
+        .invoke_handler(tauri::generate_handler![chat_request, opening::opening_request])
+        // The pages it drew, for the frames in the window (ui_page.rs, `PLACE`): only a kept page that passed its check.
+        .register_asynchronous_uri_scheme_protocol("drawn", |ctx, ask, answer| {
+            let sha = if ctx.webview_label() == "chat" { ask.uri().path().trim_start_matches('/').to_string() } else { String::new() };
+            std::thread::spawn(move || {
+                let page = openrappter::ui_page::framed(&creature_home(), &sha);
+                let r = tauri::http::Response::builder().status(if page.is_some() { 200 } else { 404 })
+                    .header("Content-Type", "text/html; charset=utf-8").header("Content-Security-Policy", openrappter::ui_page::csp(&[])).header("Cache-Control", "no-store");
+                if let Ok(r) = r.body(page.unwrap_or_default().into_bytes()) { answer.respond(r); }
+            });
+        })
         .setup(setup_chat)
         .build(tauri::generate_context!())
         .expect("OpenRappter desktop");
@@ -2164,9 +2206,10 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_badge: 0, chat_seen: vec![] }));
-    // The very first launch of a new install: the welcome waits in the card (the only thing that shows unasked).
-    if openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_badge: 0, chat_seen: vec![], opening: opening::State::load(&root) }));
+    // The very first launch of a new install is the opening's (mac_opening.rs, `first`); it opens when the app is ready.
+    // Where nothing may surface, the welcome waits in the card as before.
+    if !openrappter::no_ui::allowed() && openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }
     click_elsewhere_closes();
     menu_proof();
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }

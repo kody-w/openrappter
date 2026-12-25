@@ -72,12 +72,12 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
         let mnt = dir.join("mnt");
         if !run(Command::new("hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mnt).arg(dir.join(&dmg))) { return Err("couldn't open the download".into()); }
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         let copied = run(Command::new("ditto").arg(mnt.join("OpenRappter.app")).arg(&staged));
         let _ = run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt));
-        if !copied { let _ = std::fs::remove_dir_all(&staged); return Err("couldn't copy the new app".into()); }
+        if !copied { openrappter::swap::clear(&staged); return Err("couldn't copy the new app".into()); }
         let done = openrappter::swap::try_new(&openrappter::record::default_home(), &staged, app, tag);
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         done
     })();
     let _ = std::fs::remove_dir_all(&dir);
@@ -162,7 +162,14 @@ fn this_app() -> Option<std::path::PathBuf> {
     std::env::var("OPENRAPPTER_UPDATE_APP").ok().map(std::path::PathBuf::from).or_else(|| openrappter::swap::app_of(&std::env::current_exe().ok()?))
 }
 #[cfg(target_os = "macos")]
-fn open_app(app: &std::path::Path) { if openrappter::no_ui::allowed() { let _ = std::process::Command::new("/usr/bin/open").arg(app).status(); } }
+fn open_app(app: &std::path::Path) {
+    if !openrappter::no_ui::allowed() { return; }
+    // Right after the old one ended macOS can still refuse to start it (error -600): tried again, or a good update would be taken back.
+    for _ in 0..8 {
+        if std::process::Command::new("/usr/bin/open").arg(app).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) { return; }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
 /// End the app that is open from this very folder (its face, not the program doing the update).
 #[cfg(target_os = "macos")]
 fn quit_app(app: &std::path::Path) {
@@ -208,11 +215,12 @@ fn update() -> bool {
     if let Some(from) = args.iter().position(|a| a == "--from").and_then(|i| args.get(i + 1)) {
         let Some(app) = this_app() else { eprintln!("This is not running from an app, so there is nothing to replace."); std::process::exit(1) };
         let staged = app.with_extension("new.app");
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
+        if !std::path::Path::new(from).join("Contents/MacOS").is_dir() { eprintln!("Nothing was changed: hand me the whole app, a folder that ends in .app."); std::process::exit(1); }
         let copied = std::process::Command::new("/usr/bin/ditto").arg(from).arg(&staged).status().is_ok_and(|s| s.success())
             && std::process::Command::new("/usr/bin/codesign").args("--verify --deep --strict".split(' ')).arg(&staged).status().is_ok_and(|s| s.success());
         let done = if copied { openrappter::swap::try_new(&openrappter::record::default_home(), &staged, &app, "The app you gave me") } else { Err("that is not a whole app".into()) };
-        let _ = std::fs::remove_dir_all(&staged);
+        openrappter::swap::clear(&staged);
         if let Err(e) = done { eprintln!("Nothing was changed: {e}."); std::process::exit(1); }
         if !try_it(&app, "The app you gave me") { std::process::exit(1); }
         return true;
@@ -390,7 +398,7 @@ fn say() -> bool {
             Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() })
         }
         // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
-        // miss names the first step a new person takes: Sign me in.
+        // miss names the first step a new person takes: Sign in.
         // Plain work, "what's ready for me?" and "approve it" need no mind: the front desk does them here.
         openrappter::companion::Turn::Mind(m) => match openrappter::front_desk::say(words) {
             Some(text) => { tool = true; Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() }) }
@@ -428,6 +436,20 @@ fn main() {
     quiet_when_cut_short();
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    // Asked by a copy that runs already (mac_opening.rs): macOS tells a program about the screen only when it starts.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--may-see") { println!("{}", if mac::opening::may_see() { "yes" } else { "no" }); return; }
+    if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::show_where::command(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::press::command(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::dates::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::paper_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.
     if let Some(code) = openrappter::stack::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -527,6 +549,17 @@ mod mac;
 fn main() {
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::given::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::page_in::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::filing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::read_before::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::given::find_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::show_where::command(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::press::command(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::dates::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::paper_cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::forms::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.
     if let Some(code) = openrappter::stack::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -601,6 +634,7 @@ mod win {
         fn PostQuitMessage(c: i32);
         fn DestroyWindow(h: H) -> i32;
         fn ShowWindow(h: H, c: i32) -> i32;
+        fn IsWindowVisible(h: H) -> i32;
         fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, hgt: i32, f: u32) -> i32;
         fn SetTimer(h: H, id: usize, ms: u32, f: *const u8) -> usize;
         fn SendMessageW(h: H, m: u32, w: usize, l: isize) -> isize;
@@ -618,6 +652,9 @@ mod win {
         fn SetWindowTextW(h: H, t: *const u16) -> i32;
         fn SetFocus(h: H) -> H;
         fn SetForegroundWindow(h: H) -> i32;
+        fn RegisterHotKey(h: H, id: i32, with: u32, key: u32) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn KillTimer(h: H, id: usize) -> i32;
     }
     #[link(name = "gdi32")]
     extern "system" {
@@ -632,6 +669,7 @@ mod win {
 
     const WM_DESTROY: u32 = 2; const WM_CLOSE: u32 = 0x10; const WM_COMMAND: u32 = 0x111; const WM_TIMER: u32 = 0x113; const WM_SETFONT: u32 = 0x30;
     const WM_TRAY: u32 = 0x8001; const WM_CHANGED: u32 = 0x8002; const WM_KEYDOWN: u32 = 0x100; const SW_SHOW: i32 = 5; const SEND: usize = 51; const WM_LBUTTONUP: isize = 0x202;
+    const WM_HOTKEY: u32 = 0x312; const TALK: usize = 52; const HELD: usize = 2;   // the button, and the timer that sees the keys let go
     const WS_POPUP: u32 = 0x8000_0000; const WS_CAPTION: u32 = 0x00C0_0000; const WS_SYSMENU: u32 = 0x0008_0000; const WS_CHILD: u32 = 0x4000_0000; const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_EX_TOOLWINDOW: u32 = 0x80; const WS_EX_TOPMOST: u32 = 8; const STYLE: u32 = WS_POPUP | WS_CAPTION | WS_SYSMENU; const EX: u32 = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     const SW_HIDE: i32 = 0; const SW_SHOWNOACTIVATE: i32 = 4; const SWP_NOACTIVATE: u32 = 0x10; const HWND_TOPMOST: H = -1;
@@ -646,7 +684,13 @@ mod win {
 
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
-    struct App { creature: Driver, open: bool, shown: String, parts: Vec<H>, edit: H, big: H, small: H, hwnd: H, tip: String }
+    struct App { creature: Driver, open: bool, shown: String, parts: Vec<H>, edit: H, big: H, small: H, hwnd: H, tip: String,
+        /// The keys that are held to talk (senses.rs, `follow_keys`), whether they are this program's, and where the words appear.
+        keys: std::sync::mpsc::Sender<(TalkMode, bool)>, mine: bool, line: H, held: bool }
+    impl App {
+        /// Its line, naming the keys only when they are its own: another program may have them.
+        fn says(&self, line: &str) -> String { let l = plain(&for_this_device(line)); if self.mine { l } else { l.replace("Hold Ctrl, Alt and Space", "Press Talk") } }
+    }
     thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
     fn tray(hwnd: H, message: u32, tip: &str) {
@@ -686,11 +730,15 @@ mod win {
         let v = a.creature.view();
         let tip = if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
-        let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
-        if key == a.shown && !focus { return; }
+        // The words appear as they are heard: only that line changes, so the button under it can be pressed meanwhile.
+        let hearing = v.posture == Posture::Listening && v.need.is_none();
+        let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), if hearing { "" } else { &v.line }, a.open, v.accepts_input, v.posture);
+        if key == a.shown && !focus { if hearing && a.line != 0 { let l = a.says(&v.line); unsafe { SetWindowTextW(a.line, wide(&l).as_ptr()); } } return; }
+        // Proof only: what stands on the card, for whoever started it (`OPENRAPPTER_SAY_CARD`).
+        if std::env::var("OPENRAPPTER_SAY_CARD").is_ok() { println!("card: {:?}: {}", v.posture, v.need.as_ref().map_or_else(|| a.says(&v.line), |n| for_this_device(&n.title))); }
         let keep = typed(a);
         for p in a.parts.drain(..) { unsafe { DestroyWindow(p); } }
-        a.shown = key; a.edit = 0;
+        a.shown = key; a.edit = 0; a.line = 0;
         if v.need.is_none() && !a.open { unsafe { ShowWindow(a.hwnd, SW_HIDE); } return; }
         let mut y = px(20);
         if let Some(n) = &v.need {
@@ -700,13 +748,15 @@ mod win {
             let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
             for (i, o) in n.opts.iter().enumerate() { part(a, 0, "BUTTON", &for_this_device(&o.label), if i == first { BS_DEFPUSHBUTTON } else { 0 }, y, px(38), 100 + i as isize, a.small); y += px(46); }
         } else {
-            let line = plain(&for_this_device(&v.line));
-            words(a, &line, if v.posture == Posture::Thinking { a.small } else { a.big }, &mut y, px(10));
+            let line = a.says(&v.line);
+            if hearing { a.line = part(a, 0, "STATIC", &line, SS_NOPREFIX, y, px(84), 0, a.big); y += px(94); part(a, 0, "BUTTON", "Done talking", BS_DEFPUSHBUTTON, y, px(38), TALK as isize, a.small); y += px(46); }
+            else { words(a, &line, if v.posture == Posture::Thinking { a.small } else { a.big }, &mut y, px(10)); }
             if v.posture == Posture::Thinking { words(a, "Thinking\u{2026}", a.small, &mut y, px(8)); }
             if v.accepts_input {
                 y += px(8);
                 a.edit = part(a, 0x200, "EDIT", &keep, 0x80, y, px(32), 50, a.small); y += px(40);
                 part(a, 0, "BUTTON", "Send", BS_DEFPUSHBUTTON, y, px(38), SEND as isize, a.small); y += px(46);
+                part(a, 0, "BUTTON", "Talk", 0, y, px(38), TALK as isize, a.small); y += px(46);
             }
         }
         y += px(12);
@@ -715,6 +765,8 @@ mod win {
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let mut area = RECT::default(); SystemParametersInfoW(0x30, 0, &mut area, 0);
             SetWindowPos(a.hwnd, HWND_TOPMOST, area.right - w - px(16), area.bottom - h - px(16), w, h, SWP_NOACTIVATE);
+            // It comes by itself: counted, on this computer only (spoke_first.rs).
+            if let (Some(n), false, false, 0) = (&v.need, focus, a.open, IsWindowVisible(a.hwnd)) { openrappter::spoke_first::note(&openrappter::record::default_home(), &n.title, n.reminds()); }
             if focus { ShowWindow(a.hwnd, SW_SHOW); SetForegroundWindow(a.hwnd); } else { ShowWindow(a.hwnd, SW_SHOWNOACTIVATE); }
             if a.edit != 0 && (focus || !keep.is_empty()) { SetFocus(a.edit); }
         }
@@ -731,8 +783,17 @@ mod win {
         let mut done = false;
         APP.with(|cell| if let Ok(mut g) = cell.try_borrow_mut() { if let Some(a) = g.as_mut() {
             match m {
-                WM_CHANGED | WM_TIMER => { refresh(a, false); done = true; }
+                WM_CHANGED => { refresh(a, false); done = true; }
+                WM_TIMER if w != HELD => { refresh(a, false); done = true; }
                 WM_TRAY if l == WM_LBUTTONUP => { a.open = true; a.creature.send(CreatureEvent::ShowInput); refresh(a, true); done = true; }
+                // The keys went down: it listens until they are let go. A short press goes on until the next one.
+                WM_HOTKEY => { if !a.held { a.held = true; a.open = true; let _ = a.keys.send((TalkMode::Ask, true)); SetTimer(h, HELD, 30, null()); } done = true; }
+                WM_TIMER if w == HELD => {
+                    let down = |k: i32| GetAsyncKeyState(k) < 0;
+                    if !(down(0x20) && down(0x11) && down(0x12)) { KillTimer(h, HELD); a.held = false; let _ = a.keys.send((TalkMode::Ask, false)); }
+                    done = true;
+                }
+                WM_COMMAND if (w & 0xffff) == TALK => { let _ = a.keys.send((TalkMode::Ask, true)); let _ = a.keys.send((TalkMode::Ask, false)); done = true; }
                 WM_COMMAND if (w & 0xffff) == SEND => { send_typed(a); done = true; }
                 WM_COMMAND if (w & 0xffff) >= 100 => {
                     if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get((w & 0xffff) - 100) { a.creature.send(CreatureEvent::Answer(n.clone(), o.clone())); } }
@@ -770,6 +831,7 @@ mod win {
         server.set_approve(move |c, door| ask.ask(c, door));
         openrappter::device::install(&server);
         let _line = DoorLine::start(server, &root.join("doors.sock"));
+        openrappter::spoke_first::begin(&openrappter::record::default_home());
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
         let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
         minds.start = Some(Box::new(start_mind));
@@ -785,9 +847,13 @@ mod win {
             let big = CreateFontW(-px(20), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let small = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             tray(hwnd, 0, openrappter::brand::NAME);
-            let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }), Arc::new(openrappter::driver::DeviceHands), Arc::new(openrappter::senses::NoSenses));
+            let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }), Arc::new(openrappter::driver::DeviceHands), Arc::new(openrappter::win_ears::WinSenses::default()));
+            let keys = openrappter::senses::follow_keys(creature.teller(), creature.listening_probe());
+            // Ctrl, Alt and Space, once for each press. Another program may have them: then there is the button.
+            let mine = RegisterHotKey(hwnd, 1, 0x4000 | 2 | 1, 0x20) != 0;
+            if !mine { super::log_line("another program has Ctrl, Alt and Space"); }
             if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
-            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new() }); });
+            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, 0, 0, 0) > 0 {

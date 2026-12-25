@@ -20,7 +20,9 @@ jobs:
           mkdir -p out
           for b in $bins; do lipo -create -output out/$b target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b; done
           lipo -info out/openrappter
-          tar -czf openrappter-mac-universal.tar.gz -C out $bins
+      - name: every line of the dino's menu does something (a dead one stops the release)
+        run: bash scripts/try-menu.sh out/openrappter
+      - run: tar -czf openrappter-mac-universal.tar.gz -C out openrappter
       - uses: actions/upload-artifact@v4
         with: { name: dist-mac, path: openrappter-mac-universal.tar.gz, if-no-files-found: error }
   linux:

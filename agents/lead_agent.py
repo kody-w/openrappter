@@ -48,7 +48,7 @@ class LeadAgent(BasicAgent):
             "name": self.name,
             "description": (
                 "Lead the person's other computers: see which ones are there, or give them a job and get their answers. "
-                "Use it only when the person asks for their other computers, machines, raptrs, pack, flock, swarm or hive. "
+                "Use it only when the person asks for their other computers, machines, dinos, pack, flock, swarm or hive. "
                 "Never pass a job on that itself came from another computer."),
             "parameters": {
                 "type": "object",

@@ -8,10 +8,10 @@ in its card, under its words. The page is one HTML file, and it runs with no int
 The card never takes your keyboard or pointer to show you something: it appears, and you keep working. A click
 anywhere else closes it (a card waiting for your answer stays until you answer it).
 
-Close three cards in a row without a look, and they stop popping up: from then on they wait for you, the creature
-gets a small dot, and its tooltip says how many wait. Click the creature when you want to see them, one at a time.
-Doing anything in a card (a button, a click into the page) counts as a look and starts the count again. To have
-cards pop up again, right-click the creature and choose **Let cards pop up again** (or click it and tap the same words on the Ask home).
+At first no card shows by itself: they wait for you, and the creature's tooltip says how many wait. Click the creature when you
+want to see them, one at a time. To have cards show by themselves, right-click the creature and choose **Let cards pop up
+again**. Close three of those in a row without a look, and they wait again. Doing anything in a card (a button, a click into the
+page) counts as a look and starts the count again.
 
 ## The card is HTML
 
@@ -29,6 +29,8 @@ content process ends, so nothing of it stays in memory.
   each turn that it may show a page. The Brainstem itself is not changed.
 - **An agent.** Any agent can return `|||UI|||` followed by a page. OpenRappter reads it from `agent_logs`, so the
   model never has to write the page out again.
+- **In the talk.** The chat window shows the same checked page under the words, in a frame at `drawn://localhost/<fingerprint>`,
+  an address only the app answers. It has no internet and no way into the window; "Open it bigger" gives it a window of its own.
 - **You.** `openrappter --show <file.html>` checks the file and puts it in the card.
 
 Every answer's page is kept with its answer. Open **Earlier asks** and the ask, and the page is there again.

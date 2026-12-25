@@ -15,6 +15,8 @@ pub enum Effect {
     Js(String),
     /// Open a saved artifact or receipt, in the background (`open -g`): never takes the keyboard or the pointer.
     OpenPath(PathBuf),
+    /// A finished mail, in the person's mail program (mail.rs).
+    Mail(crate::mail::Draft),
     /// Open GitHub's sign-in page, in the background.
     OpenUrl(String),
     Copy(String),
@@ -31,6 +33,8 @@ pub enum Effect {
     Settings(&'static str),
     /// Escape at the end: the window goes away.
     Hide,
+    /// Show a kept page in a window of its own: the person pressed for it.
+    Page(String),
 }
 
 /// The settings page behind "Open the setting" when it cannot hear.
@@ -84,9 +88,15 @@ pub static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 
 /// An answer as it is said aloud: without the marks of writing, and not longer than a person listens.
 pub fn aloud(words: &str) -> String {
-    let mut code = false;
+    let (mut code, mut table) = (false, false);
     let plain: Vec<String> = words.lines()
-        .filter(|l| { if l.trim_start().starts_with("```") { code = !code; return false; } !code })
+        .filter_map(|l| {
+            if l.trim_start().starts_with("```") { code = !code; return None; }
+            if code { return None; }
+            // A table is for the eyes.
+            let before = std::mem::replace(&mut table, l.trim_start().starts_with('|'));
+            if !table { Some(l) } else { (!before).then_some("The table is on the screen.") }
+        })
         .map(|l| l.trim().trim_start_matches(['#', '-', '>', ' ']).replace(['*', '`', '_'], "")).filter(|l| !l.is_empty())
         .map(|l| if l.ends_with(['.', '!', '?', ':', ',']) { l } else { format!("{l}.") }).collect();
     let all = plain.join(" ");
@@ -100,9 +110,9 @@ impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::SayOver(..) => write!(f, "SayOver"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
-            Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"),
+            Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"), Effect::Page(s) => write!(f, "Page({s})"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
-            Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Copy(t) => write!(f, "Copy({t})"),
+            Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Mail(d) => write!(f, "Mail({})", d.json()), Effect::Copy(t) => write!(f, "Copy({t})"),
             Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Background(_) => write!(f, "Background"),
         }
     }
@@ -111,7 +121,7 @@ impl std::fmt::Debug for Effect {
 /// Signed in for the thread: the own Brainstem or the global one holds a sign-in, a Brainstem was chosen with `--estate use`, or a
 /// helper (Copilot CLI, Claude Code) is the mind.
 pub fn signed_in(home: &Path) -> bool {
-    crate::estate::own_signed_in(home) || crate::brainstem::signed_in() || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
+    (crate::estate::own_signed_in(home) || crate::brainstem::signed_in()) && !crate::brainstem::turned_down(home) || crate::estate::chosen(home).is_some() || crate::helper_mind::chosen(home).is_some()
 }
 
 /// Only an existing, absolute path that is a file or folder of this person's opens; nothing else is passed on.
@@ -137,6 +147,8 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             h["assistant"] = assistant(home);
             if let Some(w) = crate::own_brainstem::words() { h["getting"] = json!(w); }
             let signed_in = h["signed_in"] == json!(true);
+            // With no account the AI of this computer itself may answer: then it can think, only not as well.
+            if !signed_in { h["small"] = json!(crate::here_mind::ready()); }
             let mut all = vec![reply(h)];
             // Another account of the person's may answer (Claude Code): then nothing needs signing in. Finding out takes a moment.
             if !signed_in { let root = home.to_owned(); all.push(Effect::Background(Box::new(move |sink| if crate::minds::outside(&root) { sink(crate::chat::event_script(&json!({"type": "auth", "signed_in": true}))) }))); }
@@ -160,7 +172,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
                 sink(crate::chat::reply_script(&id, r))
             }))]
         }
-        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "give-card" | "forget-card" | "card-back" => {
+        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "give-card" | "forget-card" | "card-back" | "known" | "known-fix" | "known-forget" | "known-back" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
@@ -169,9 +181,24 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let who = m["key"].as_str().filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| crate::herd::me(home));
             vec![reply(json!({"ok": crate::budge::say(&home.join("mind"), &who, m["words"].as_str().unwrap_or(""))}))]
         }
+        // The window was opened, or the person said something in it (away.rs).
+        "away" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::away::handle(&root, &m, crate::jobs::now())))))]
+        }
         "jobs" | "stop-job" | "tell-job" | "job-now" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
+        }
+        // The person's yes or no to one press in another program (press.rs).
+        "press-yes" | "press-no" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::press::handle(&root, &m)))))]
+        }
+        // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
+        "file-yes" | "file-no" | "file-back" | "file-pics" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::filing::handle(&root, &m)))))]
         }
         "assistants" => {
             let root = home.to_owned();
@@ -221,8 +248,24 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
         "copy" => m["text"].as_str().filter(|t| !t.is_empty() && t.len() < 4096).map(|t| vec![Effect::Copy(t.into())]).unwrap_or_default(),
         "open" => {
             if let Some(p) = m["path"].as_str().and_then(openable) { return vec![Effect::OpenPath(p)]; }
-            if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/")) { return vec![Effect::OpenUrl(u.into())]; }
+            if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/") || crate::chat::was_shown(u)) { return vec![Effect::OpenUrl(u.into())]; }
             vec![]
+        }
+        "open-read" => m["path"].as_str().and_then(|p| crate::filing::to_open(home, p)).map(|p| vec![match crate::mail::read(home, &p) { Some(d) if cfg!(target_os = "macos") => Effect::Mail(d), _ => Effect::OpenPath(p) }]).unwrap_or_else(|| vec![reply(json!({"ok": false}))]),
+        // A page that came with an answer: asked for by its fingerprint, shown in a frame with no way out (ui_page.rs).
+        "page" => {
+            let (root, sha) = (home.to_owned(), m["sha"].as_str().unwrap_or("").to_string());
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, match crate::ui_page::place_of(&root, &sha) { Some(at) => json!({"ok": true, "at": at}), None => json!({"ok": false}) }))))]
+        }
+        "page-keep" => { let _ = crate::ui_page::save_in_talk(home, m["sha"].as_str().unwrap_or(""), m["content"].as_str().unwrap_or("")); vec![] }
+        "page-window" => m["sha"].as_str().filter(|s| crate::ui_page::page_path(home, s).is_some_and(|p| p.is_file())).map(|s| vec![Effect::Page(s.into())]).unwrap_or_default(),
+        // A picture that was pasted, or a file that came without its path: kept, so that it can be read (given.rs).
+        "hand-over" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| {
+                let at = crate::given::keep(&root, m["name"].as_str().unwrap_or(""), m["b64"].as_str().unwrap_or(""));
+                sink(crate::chat::reply_script(&id, json!({"ok": at.is_some(), "path": at})));
+            }))]
         }
         "past" => vec![reply(crate::chat::past(home))],
         "ears" => vec![Effect::Ears(m["on"] == true, id)],
@@ -247,7 +290,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             // never from the app's own folder.
             let words = m["words"].as_str().unwrap_or("").to_string();
             let heard = m["heard"].as_str().map(String::from);
-            let files: Vec<String> = m["files"].as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let files = crate::chat::list(&m["files"]);
             let cwd = files.first().map(PathBuf::from).filter(|p| p.is_absolute())
                 .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }).unwrap_or_else(crate::needs::home);
             let at = home.to_path_buf();

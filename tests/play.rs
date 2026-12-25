@@ -180,6 +180,22 @@ fn a_raptr_takes_a_job_with_what_it_is_and_remembers() {
     assert!(at.is_dir() && at.join("memory/notes.txt").is_file(), "the raptr stays as it was");
 }
 
+/// "Tell me when it changes": a job on a clock that found nothing new leaves the person in peace, and knows it the next time.
+#[test]
+fn a_job_on_a_clock_with_nothing_new_is_quiet() {
+    let r = rig("quiet", 2);
+    let c = openrappter::clock::plan(&r.home, "watch the gutter price", None, "", &openrappter::clock::When { time: "08:00", days: "every day", date: "" }, &openrappter::clock::now()).unwrap();
+    let e = over(&r, &openrappter::clock::run(&r.home, &c.id).unwrap());
+    assert!(e.state == "done" && e.quiet && e.line.starts_with("still 40 euros"), "{e:?}");
+    assert!(openrappter::chat::inbox(&r.home).is_empty() && !openrappter::clock::shown(&r.home)[0]["quiet"].is_null());
+    let next = openrappter::clock::run(&r.home, &c.id).unwrap();
+    assert!(next.words.contains("What came of it the last time") && next.words.contains("still 40 euros"), "{}", next.words);
+    over(&r, &next);
+    // One that the person began now is told, whatever it says.
+    let e = over(&r, &play::start(&r.home, "watch the price", None).unwrap());
+    assert!(!e.quiet && openrappter::chat::inbox(&r.home).len() == 1, "{e:?}");
+}
+
 #[test]
 fn a_job_can_be_stopped_in_the_middle_of_a_turn() {
     let r = rig("stop", 3);
@@ -247,4 +263,48 @@ fn a_job_is_never_given_to_the_small_ai_on_this_computer() {
     assert!(now(&r, &p).live() && now(&r, &p).turns == 0);
     assert!(play::stop(&r.home, &p.id));
     assert_eq!(over(&r, &p).state, "stopped");
+}
+
+/// Rappter asks Rex: by name, through the real program, and it stays in Rex's own talk. Nobody but Rappter can.
+#[test]
+fn one_raptr_asks_another_and_it_stays_with_that_one() {
+    let r = rig("herd", 3);
+    one_mind::serve(&r.door, 0).unwrap();
+    let rex = openrappter::herd::hatch(&r.home, "Rex", "business").unwrap()["key"].as_str().unwrap().to_string();
+    let file = |g: &str| r.home.join("mind/homes").join(g).join("agents/herd_agent.py");
+    assert!(file(r.door.me()).is_file() && !file(&rex).exists(), "only the person's own raptr has it");
+    let ask = |name: &str, words: &str| {
+        use std::io::Write;
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_openrappter")).args(["--herd-ask", name]).env("OPENRAPPTER_HOME", &r.home).env("OPENRAPPTER_NO_SIDE_EFFECTS", "1")
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(words.as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    assert_eq!(ask("rex", "hello"), (0, "you said hello".into()));
+    assert_eq!(openrappter::herd::open(&r.home, &rex)["turns"].as_array().unwrap().len(), 2, "it stands in Rex's own talk");
+    let (code, said) = ask("Nobody", "hello");
+    assert!(code == 1 && said.contains("no dino called Nobody") && said.contains("The others are Rex."), "{said}");
+    // The ability knows who is there by itself, each time it is loaded.
+    let look = "import sys, json, importlib.util as u\nclass B:\n    def __init__(self, name=None, metadata=None): pass\nimport types\nm = types.ModuleType('basic_agent'); m.BasicAgent = B; sys.modules['basic_agent'] = m\ns = u.spec_from_file_location('h', sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h)\nprint(json.dumps(h.HerdAgent().metadata))";
+    let o = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c", look]).arg(file(r.door.me())).output().unwrap();
+    let m: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+    assert_eq!(m["parameters"]["properties"]["asks"]["items"]["properties"]["dino"]["enum"], json!(["Rex"]));
+    assert!(m["description"].as_str().unwrap().contains("Rex: business"), "{m}");
+}
+
+/// What it read on the web stands with the result, each page once, and only such a page can be opened from the window.
+#[test]
+fn a_finished_job_shows_the_pages_it_read() {
+    let r = rig("pages", 3);
+    let e = over(&r, &play::start(&r.home, "count 3 pages", None).unwrap());
+    let urls = |v: &Value| v.as_array().unwrap().iter().map(|p| p["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((e.state.as_str(), urls(&json!(e.pages))), ("done", vec!["https://page.example/1".to_string(), "https://page.example/2".to_string()]));
+    assert!(!openrappter::chat::was_shown("https://page.example/1"));
+    assert_eq!(urls(&openrappter::chat::inbox(&r.home)[0]["pages"]).len(), 2);
+    assert!(openrappter::chat::was_shown("https://page.example/1") && !openrappter::chat::was_shown("https://page.example/3"));
+    // What it drew is kept with the job, checked, and stands with the finished work; the code of it is nowhere in the words.
+    let item = openrappter::chat::inbox(&r.home).remove(0);
+    let sha = item["page"]["sha"].as_str().expect("the page it drew");
+    assert!(openrappter::ui_page::framed(&r.home, sha).unwrap().contains("<p>3 pages</p>") && !item["draft"].as_str().unwrap().contains('<'), "{item}");
 }

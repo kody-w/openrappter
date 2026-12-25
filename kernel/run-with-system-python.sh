@@ -68,8 +68,12 @@ for E in "$KHOME"/env-*; do
     R=$(cd "$E" 2>/dev/null && pwd -P || true); [ -n "$R" ] && REFS="$REFS
 $R"
 done
-BUSY=no
-python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$PORT" >/dev/null 2>&1 && BUSY=yes
+# Only a clear "nobody here" counts as not running. No answer in time, on a computer that is busy, is no such answer.
+BUSY=yes
+SAID=$(python3 -c 'import socket,sys
+try: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)
+except ConnectionRefusedError: print("nobody")' "$PORT" 2>/dev/null || true)
+[ "$SAID" = nobody ] && BUSY=no
 keep() { case "$REFS
 " in *"
 $1

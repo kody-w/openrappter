@@ -1,5 +1,5 @@
 name: windows-try
-# Only on the branch try-windows: the chat door and long jobs on Windows, without waiting for a Mac.
+# Only on the branch try-windows: talking to it on Windows, without waiting for a Mac.
 on: { push: { branches: [try-windows] } }
 permissions: { contents: read }
 concurrency: { group: windows-try, cancel-in-progress: true }
@@ -11,4 +11,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with: { path: "target\n~/.cargo/registry", key: "win-${{ hashFiles('Cargo.lock') }}" }
-      - run: cargo test --locked --no-fail-fast --test play --test one_mind -- --test-threads 4
+      - name: what it can hear with
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | Format-List Id, Culture
+          (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name }
+      - run: cargo test --locked --lib win_ears -- --nocapture
+        continue-on-error: true
+      - run: cargo build --locked --release --bin openrappter
+      - name: hold the keys, ask, hear, cut it off
+        shell: powershell
+        run: .\scripts\try-windows-voice.ps1 (Resolve-Path target\release\openrappter.exe) "$PWD\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-shots, path: shots, if-no-files-found: ignore }

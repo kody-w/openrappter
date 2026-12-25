@@ -22,4 +22,10 @@ fn a_mac_line_reads_right_on_windows() {
 }
 
 #[test]
+fn on_windows_it_names_the_keys_that_windows_has() {
+    assert_eq!(for_windows("Hold Option and Space and talk to me."), "Hold Ctrl, Alt and Space and talk to me.");
+    assert_eq!(for_windows("open:x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"), "open:ms-settings:privacy-microphone");
+}
+
+#[test]
 fn emphasis_marks_are_not_shown() { assert_eq!(openrappter::words::plain("18% of 240 is **43.2**."), "18% of 240 is 43.2."); }

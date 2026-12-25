@@ -109,3 +109,24 @@ pub fn cli(args: &[String]) -> Option<i32> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The face shows the line written last, and nothing once all is well again.
+    #[test]
+    fn the_face_reads_the_line_written_last() {
+        let h = std::env::temp_dir().join(format!("orp-stack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        assert!(shown(&h).is_none());
+        write_status(&h, line(false, true));
+        assert_eq!(shown(&h).as_deref(), Some(crate::brainstem::DOWN_LINE));
+        write_status(&h, line(true, false));
+        assert_eq!(shown(&h).as_deref(), Some(crate::keeper::DOWN_LINE));
+        write_status(&h, line(true, true));
+        assert!(shown(&h).is_none() && !status_file(&h).with_extension("json.tmp").exists());
+        std::fs::write(status_file(&h), "{broken").unwrap();
+        assert!(shown(&h).is_none());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}

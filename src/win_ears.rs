@@ -1,0 +1,210 @@
+//! Ears on Windows: Windows' own speech recognizer, on this computer, without internet or an account. (The Mac's are in
+//! native/Senses.swift.) One quiet helper stays ready, as it needs a second or two to start and the first words would be
+//! lost; the microphone is open only between `listen` and `heard`. Said both ways, one line each:
+//! in: `start [sound file]`, `stop`, `drop`. Out: `up`, `ready`, `part <words so far>`, `said <words>`, `end`,
+//! `deaf mic` (no microphone), `deaf words` (no recognizer).
+use crate::creature::{CreatureFailure, HearingPermission};
+use crate::senses::{Deaf, Senses, Words};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const HELPER: &str = r#"
+using System; using System.Globalization; using System.Text; using System.Threading; using System.Speech.Recognition;
+public static class Ears {
+  static SpeechRecognitionEngine e; static ManualResetEvent over; static readonly object one = new object();
+  static void Say(string t) { lock (one) { Console.Out.WriteLine(t.Replace("\r", " ").Replace("\n", " ")); Console.Out.Flush(); } }
+  static void Drop() { if (e != null) { try { e.RecognizeAsyncCancel(); } catch (Exception) { } try { e.Dispose(); } catch (Exception) { } e = null; } }
+  static int Fits(CultureInfo c, CultureInfo mine) { return c.Name == mine.Name ? 2 : c.TwoLetterISOLanguageName == mine.TwoLetterISOLanguageName ? 1 : 0; }
+  static void Start(string file) {
+    Drop();
+    try {
+      RecognizerInfo best = null; CultureInfo mine = CultureInfo.CurrentUICulture;
+      foreach (RecognizerInfo r in SpeechRecognitionEngine.InstalledRecognizers()) if (best == null || Fits(r.Culture, mine) > Fits(best.Culture, mine)) best = r;
+      if (best == null) { Say("deaf words"); return; }
+      e = new SpeechRecognitionEngine(best); e.LoadGrammar(new DictationGrammar());
+    } catch (Exception) { Drop(); Say("deaf words"); return; }
+    ManualResetEvent mineOver = new ManualResetEvent(false); over = mineOver;
+    e.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs a) { Say("part " + a.Result.Text); };
+    e.SpeechRecognized += delegate(object s, SpeechRecognizedEventArgs a) { Say("said " + a.Result.Text); };
+    e.RecognizeCompleted += delegate(object s, RecognizeCompletedEventArgs a) { mineOver.Set(); };
+    try { if (file == "") e.SetInputToDefaultAudioDevice(); else e.SetInputToWaveFile(file); } catch (Exception) { Drop(); Say("deaf mic"); return; }
+    e.RecognizeAsync(RecognizeMode.Multiple); Say("ready");
+  }
+  static void Stop() { if (e != null) { try { e.RecognizeAsyncStop(); over.WaitOne(4000); } catch (Exception) { } Drop(); } Say("end"); }
+  public static void Run() {
+    Console.OutputEncoding = new UTF8Encoding(false); Say("up"); string l;
+    while ((l = Console.In.ReadLine()) != null) { if (l.StartsWith("start")) Start(l.Substring(5).Trim()); else if (l == "stop") Stop(); else if (l == "drop") Drop(); }
+    Drop();
+  }
+}
+"#;
+
+fn helper() -> Command {
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -ReferencedAssemblies System.Speech -TypeDefinition $env:OPENRAPPTER_EARS; [Ears]::Run()"]).env("OPENRAPPTER_EARS", HELPER);
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }   // no window
+    c
+}
+
+struct Ready { child: Child, tell: ChildStdin, says: Receiver<String> }
+impl Drop for Ready { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); } }
+
+/// The words of one turn: what was understood for certain, and the best guess of what is being said now.
+#[derive(Default, Debug)]
+struct Heard { sure: Vec<String>, guess: String }
+impl Heard {
+    fn take(&mut self, line: &str) -> bool {
+        if let Some(w) = line.strip_prefix("part ") { self.guess = w.trim().into(); true }
+        else if let Some(w) = line.strip_prefix("said ") { if !w.trim().is_empty() { self.sure.push(w.trim().into()); } self.guess.clear(); true }
+        else { false }
+    }
+    fn words(&self) -> String { self.sure.iter().map(String::as_str).chain((!self.guess.is_empty()).then_some(self.guess.as_str())).collect::<Vec<_>>().join(" ") }
+}
+
+pub struct WinSenses { make: fn() -> Command, ready: Arc<Mutex<Option<Ready>>>, heard: Arc<Mutex<Heard>>, turn: Arc<Mutex<i64>> }
+impl Default for WinSenses { fn default() -> Self { Self::with(helper) } }
+impl WinSenses {
+    fn with(make: fn() -> Command) -> Self {
+        let s = WinSenses { make, ready: Arc::default(), heard: Arc::default(), turn: Arc::default() };
+        // Ready before the first press.
+        let (r, m) = (s.ready.clone(), make);
+        std::thread::spawn(move || { let mut r = r.lock().unwrap_or_else(|e| e.into_inner()); if r.is_none() { *r = begin(m); } });
+        s
+    }
+}
+/// The helper, once it says that it is up. None: this computer lets no such helper run, or has none.
+fn begin(make: fn() -> Command) -> Option<Ready> {
+    let mut child = make().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let (tell, out) = (child.stdin.take()?, child.stdout.take()?);
+    let (tx, says) = channel();
+    std::thread::spawn(move || for l in BufReader::new(out).split(b'\n') { let Ok(l) = l else { break }; if tx.send(String::from_utf8_lossy(&l).trim_end().to_string()).is_err() { break } });
+    let r = Ready { child, tell, says };
+    (until(&r, Duration::from_secs(20), |l| l == "up")).is_some().then_some(r)
+}
+/// Lines until one that fits. None: too late, or it went away.
+fn until(r: &Ready, most: Duration, mut fits: impl FnMut(&str) -> bool) -> Option<String> {
+    let end = std::time::Instant::now() + most;
+    loop {
+        match r.says.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) { Ok(l) => if fits(&l) { return Some(l); }, Err(_) => return None }
+    }
+}
+
+/// Windows' own switches for the microphone, for the person and for the whole computer: `Deny` in one of them.
+fn turned_off() -> bool {
+    if !cfg!(windows) { return false; }
+    const AT: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+    [format!(r"HKCU\{AT}"), format!(r"HKCU\{AT}\NonPackaged"), format!(r"HKLM\{AT}")].iter().any(|k| {
+        let mut c = Command::new("reg"); c.args(["query", k, "/v", "Value"]).stderr(Stdio::null()).stdin(Stdio::null());
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
+        c.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Deny"))
+    })
+}
+
+impl Senses for WinSenses {
+    fn may_hear(&self) -> HearingPermission { if turned_off() { HearingPermission::Microphone } else { HearingPermission::Allowed } }
+    fn listen(&self, id: i64, partial: Words) -> Result<(), Deaf> {
+        let mut g = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        // It went away since: once more from the start.
+        if g.as_mut().is_none_or(|r| r.child.try_wait().ok().flatten().is_some()) { *g = begin(self.make); }
+        let Some(r) = g.as_mut() else { return Err(Deaf::NoRecognizer) };
+        while r.says.try_recv().is_ok() {}   // what is left of the last time
+        *self.heard.lock().unwrap_or_else(|e| e.into_inner()) = Heard::default();
+        // Proof only: `OPENRAPPTER_HEAR_FILE` is a recording in place of the microphone.
+        let file = std::env::var("OPENRAPPTER_HEAR_FILE").unwrap_or_default().replace(['\r', '\n'], "");
+        if writeln!(r.tell, "start {file}").and_then(|_| r.tell.flush()).is_err() { *g = None; return Err(Deaf::NoRecognizer); }
+        match until(r, Duration::from_secs(6), |l| l == "ready" || l.starts_with("deaf")).as_deref() {
+            Some("ready") => {} Some("deaf mic") => return Err(Deaf::NoMicrophone), _ => { *g = None; return Err(Deaf::NoRecognizer); }
+        }
+        drop(g);
+        *self.turn.lock().unwrap_or_else(|e| e.into_inner()) = id;
+        // The words as they come, until `heard` or `cancel` ends the turn.
+        let (ready, heard, turn) = (self.ready.clone(), self.heard.clone(), self.turn.clone());
+        std::thread::spawn(move || loop {
+            {
+                let g = ready.lock().unwrap_or_else(|e| e.into_inner());
+                if *turn.lock().unwrap_or_else(|e| e.into_inner()) != id { return; }
+                let Some(r) = g.as_ref() else { return };
+                loop {
+                    match r.says.recv_timeout(Duration::from_millis(20)) {
+                        Ok(l) => { let mut h = heard.lock().unwrap_or_else(|e| e.into_inner()); if h.take(&l) { let w = h.words(); drop(h); partial(id, w); } }
+                        Err(RecvTimeoutError::Timeout) => break,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));   // lets `heard` have its turn
+        });
+        Ok(())
+    }
+    fn heard(&self, id: i64) -> String {
+        { let mut t = self.turn.lock().unwrap_or_else(|e| e.into_inner()); if *t != id { return String::new(); } *t = 0; }
+        let mut g = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        let mut h = self.heard.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = g.as_mut() {
+            let told = writeln!(r.tell, "stop").and_then(|_| r.tell.flush()).is_ok();
+            // Nothing for so long: that helper is stuck, and a new one starts the next time.
+            if !told || until(r, Duration::from_secs(6), |l| { h.take(l); l == "end" }).is_none() { *g = None; }
+        }
+        h.words()
+    }
+    fn cancel(&self) {
+        *self.turn.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+        if let Some(r) = self.ready.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { let _ = writeln!(r.tell, "drop").and_then(|_| r.tell.flush()); }
+    }
+    fn type_words(&self, _: &str) -> bool { false }
+    fn read_window(&self) -> Result<String, CreatureFailure> { Err(CreatureFailure::NothingToRead) }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    /// The helper as a few lines of shell: the same words both ways.
+    fn pretend() -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "echo up; while read -r w f; do case $w in start) echo ready; echo 'part what'; echo 'part what time is'; echo 'said what time is it';; stop) echo 'said in Rome'; echo end;; esac; done"]); c
+    }
+    fn no_mic() -> Command { let mut c = Command::new("/bin/sh"); c.args(["-c", "echo up; while read -r w f; do echo deaf mic; done"]); c }
+    fn none() -> Command { Command::new("/there/is/no/such/helper") }
+    #[test]
+    fn it_hears_a_turn_and_the_next_one() {
+        let s = WinSenses::with(pretend);
+        let (tx, rx) = channel(); let tx = Mutex::new(tx);
+        let each: Words = Arc::new(move |id, w| { let _ = tx.lock().unwrap().send((id, w)); });
+        for id in [4, 5] {
+            s.listen(id, each.clone()).unwrap();
+            let mut last = String::new(); while last != "what time is it" { let (i, w) = rx.recv_timeout(Duration::from_secs(5)).expect("words come while it listens"); assert_eq!(i, id); last = w; }
+            assert_eq!(s.heard(9), "", "another turn's");
+            assert_eq!(s.heard(id), "what time is it in Rome");
+        }
+        s.listen(6, each).unwrap(); s.cancel(); assert_eq!(s.heard(6), "", "dropped: nothing is made of it");
+    }
+    #[test]
+    fn it_says_why_it_cannot_hear() {
+        let no: Words = Arc::new(|_, _| {});
+        assert_eq!(WinSenses::with(no_mic).listen(1, no.clone()), Err(Deaf::NoMicrophone));
+        assert_eq!(WinSenses::with(none).listen(1, no), Err(Deaf::NoRecognizer));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    /// Windows' own voice says it into a file, and Windows' own ears hear it: no microphone and no sound.
+    #[test]
+    fn windows_hears_what_windows_said() {
+        let file = std::env::temp_dir().join(format!("openrappter-hear-{}.wav", std::process::id()));
+        let made = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile($env:HEAR_TO); $s.Speak('What time is it?'); $s.Dispose()"])
+            .env("HEAR_TO", &file).output().unwrap();
+        assert!(file.is_file(), "{}", String::from_utf8_lossy(&made.stderr));
+        std::env::set_var("OPENRAPPTER_HEAR_FILE", &file);
+        let s = WinSenses::default();
+        s.listen(1, Arc::new(|_, w| println!("so far: {w}"))).expect("it listens");
+        std::thread::sleep(Duration::from_secs(4));
+        let words = s.heard(1).to_lowercase(); println!("heard: {words}");
+        assert!(words.contains("time"), "{words}");
+        let _ = std::fs::remove_file(&file);
+    }
+}

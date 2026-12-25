@@ -29,6 +29,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>So you can hold a key and talk to it.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>So it can turn what you say into words, on this Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>So it can tell you what is on your week, when you ask. It only reads.</string>
+  <key>NSCalendarsUsageDescription</key><string>So it can tell you what is on your week, when you ask. It only reads.</string>
   <key>NSLocalNetworkUsageDescription</key><string>So your own computers can work together, when you ask for it.</string>
   <key>NSBonjourServices</key><array><string>_openrappter._tcp</string></array>
 </dict></plist>
@@ -37,10 +39,10 @@ ID="${CODESIGN_IDENTITY:-}"
 # Every program inside is signed first (inside out), as Apple requires.
 SIGN=(--force --sign "${ID:--}"); [ -n "$ID" ] && SIGN+=(--options runtime --timestamp)
 if [ -f "$APP/Contents/Resources/rar-keeper" ]; then codesign "${SIGN[@]}" "$APP/Contents/Resources/rar-keeper"; fi
-# The app itself: hardened runtime blocks the microphone unless asked for here (without it macOS never even asks).
+# The app itself: hardened runtime blocks the microphone and the calendars unless asked for here (without it macOS never even asks).
 APPENT=$(mktemp); cat > "$APPENT" <<'X'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
+<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/><key>com.apple.security.personal-information.calendars</key><true/></dict></plist>
 X
 codesign "${SIGN[@]}" --entitlements "$APPENT" "$APP"; rm -f "$APPENT"
 codesign --verify --deep --strict "$APP"

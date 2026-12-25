@@ -257,6 +257,7 @@ fn an_answer_a_setting_and_escape_go_to_the_face_and_nothing_else_opens() {
 fn what_is_said_aloud_has_no_marks_of_writing_and_ends_in_time() {
     use openrappter::thread_bridge::aloud;
     assert_eq!(aloud("## Plan\n**Two** things:\n- pay `rent`\n```\nlet x = 1;\n```\nDone!"), "Plan. Two things: pay rent. Done!");
+    assert_eq!(aloud("Two offers:\n| a | b |\n|---|---|\n| 1 | 2 |\nTake a."), "Two offers: The table is on the screen. Take a.");
     let long = aloud(&"This is one sentence. ".repeat(60));
     assert!(long.chars().count() < 640 && long.ends_with("sentence. The rest is on the screen."), "{long}");
 }

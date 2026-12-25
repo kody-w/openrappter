@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-src drawn:">
 <meta name="color-scheme" content="light dark">
 <title>Rappter</title>
 <!-- One calm window (CHECKPOINT.md, "One calm window"): a face with a name, the talk, one box. Taken from the variants:
@@ -72,6 +72,12 @@ body[data-now="listening"] #who .face, body[data-now="speaking"] #who .face { an
 .other small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .other.away .face { opacity: .4; }
 #others hr { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; }
+#others .hint, .known p { margin: 4px 16px 8px; color: var(--muted); }
+.known { padding: 2px 8px; }
+.known > button.line { display: block; width: 100%; border: 0; background: transparent; border-radius: 10px; padding: 8px; text-align: left; line-height: 1.4; overflow-wrap: anywhere; }
+.known > button.line:hover { background: var(--soft); }
+.known textarea { width: 100%; resize: vertical; margin: 4px 0 6px; line-height: 1.4; }
+.known p { margin: 8px; } .known .row { margin: 0 0 8px; }
 input, textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 11px; min-width: 0; }
 
 /* The talk: the answer is the biggest thing on the page. */
@@ -81,7 +87,8 @@ main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6p
 #hello > .face, .meet > .face, .meet > .nest .face { width: 92px; height: 92px; font-size: 54px; margin-bottom: 8px; }
 #hello h1, .meet h1 { font-size: 25px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
 #hello p, .meet p { margin: 0; color: var(--muted); }
-body.talking #hello { display: none; }
+#away, #hello #away { margin: 22px auto 0; max-width: 460px; font-size: 14px; line-height: 1.5; color: var(--muted); text-align: center; } #away button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+body.talking #hello { display: none; } #signline.small { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; }
 #herd { display: flex; justify-content: center; gap: 12px; margin-top: 30px; width: 100%; max-width: 480px; } #herd:empty { display: none; }
 #herd .other { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 7px; padding: 16px 8px 13px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: center; transition: transform .18s, border-color .18s; }
 #herd .other:hover { transform: translateY(-3px); border-color: var(--accent); }
@@ -91,7 +98,10 @@ body.talking #hello { display: none; }
 .msg.me { align-items: flex-end; margin-top: 6px; }
 .words { min-width: 0; max-width: 100%; white-space: pre-wrap; }
 .me .words { background: var(--mine); border-radius: 18px 18px 5px 18px; padding: 8px 15px; max-width: 86%; }
+.words .item { display: block; padding-left: 1em; text-indent: -1em; } .words .item.num { padding-left: 1.25em; text-indent: -1.25em; } .words .item.gap { margin-top: .45em; }
 .words code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.table { overflow-x: auto; margin: 6px 0; white-space: normal; } .table table { border-collapse: collapse; }
+.table th, .table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); min-width: 60px; } .table th { font-weight: 600; } .table tr:last-child td { border-bottom: 0; } .table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .words pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; }
 /* Waiting looks like a person at the other end: read, typing, stopped to look at something, typing on. The room stays, so nothing jumps. */
 .wait { height: 38px; display: flex; align-items: center; gap: 10px; }
@@ -103,6 +113,7 @@ body.talking #hello { display: none; }
 .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
 /* An egg: it rocks while the raptr is really being made, cracks, and lets it out. */
+#herd .other.new { border-style: dashed; background: none; }
 .nest { position: relative; display: grid; place-items: center; width: 150px; height: 175px; }
 .nest .egg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .nest .egg .shell { fill: hsl(var(--egg, 158) 40% 80%); } .nest .egg .spot { fill: hsl(var(--egg, 158) 36% 61%); }
@@ -119,10 +130,22 @@ body.talking #hello { display: none; }
 #herd .nest { width: 58px; height: 58px; }
 .meet.born { min-height: 0; padding: 44px 0 4px; } .meet .nest .face { margin: 0; background: none; font-size: 88px; }
 .meet .small { font-size: 13.5px; } .meet:not(:last-child):not(.born) { display: none; }
+.from { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.from .page { all: unset; cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 3px 0; overflow-wrap: anywhere; }
+.moves { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow-y: auto; } .moves li { display: grid; gap: 1px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .moves .was { opacity: .65; font-size: .92em; }
+.filing .hint { margin: 2px 0 0; color: var(--muted); }
+.alike { margin: 6px 0 0; max-height: 440px; overflow-y: auto; } .alike .set { display: flex; gap: 8px; overflow-x: auto; padding: 10px 2px; border-top: 1px solid var(--line); }
+.alike button { flex: 0 0 auto; display: grid; gap: 4px; padding: 4px; min-width: 96px; border: 2px solid transparent; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: .86em; text-align: center; cursor: pointer; }
+.alike button img, .alike button .none { height: 132px; width: auto; max-width: 240px; border-radius: 6px; display: block; margin: 0 auto; object-fit: contain; } .alike button .none { width: 132px; background: var(--line); }
+.alike button[aria-pressed=true] { border-color: var(--accent); } .alike button[aria-pressed=true] b::before { content: "\2713  "; } .alike button[aria-pressed=false] img { opacity: .82; } .alike button b { font-weight: 600; }
+.drawn { align-self: stretch; margin-top: 10px; } .drawn iframe { display: block; width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: transparent; }
+.from.made { font-size: 15px; margin-top: 10px; } .from.made .btn { color: var(--text); overflow-wrap: anywhere; text-align: left; }
+.from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
 .box h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .box p { margin: 0; white-space: pre-wrap; }
+.box.letter { margin-top: 10px; align-self: stretch; } .box.letter p { font-size: 15px; overflow-wrap: anywhere; }
 .box .preview { color: var(--muted); font-size: 14px; }
 .box.asks { border-color: var(--asks); box-shadow: inset 4px 0 0 var(--asks); }
 .box.wrong { box-shadow: inset 4px 0 0 var(--asks); }
@@ -141,7 +164,8 @@ details ul { margin: 6px 0; padding-left: 18px; }
 body.card-over #composer { background: var(--soft); border-color: var(--accent); }
 #box { flex: 1; border: 0; background: transparent; padding: 8px 0; resize: none; max-height: 140px; line-height: 1.45; }
 #box:focus-visible { outline: none; }
-#box::placeholder { color: var(--muted); opacity: 1; }
+#box::placeholder { color: var(--muted); opacity: 1; transition: opacity .35s; }
+#box.turning::placeholder { opacity: 0; }
 #go { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; touch-action: none; }
 #go svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #go .send { display: none; } body.typed #go .send { display: block; } body.typed #go .mic { display: none; }
@@ -210,11 +234,14 @@ body.dragging #drop { display: grid; }
 </header>
 <template id="egg"><svg class="egg" viewBox="0 0 120 140" aria-hidden="true"><g class="bottom"><path class="shell" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78C108 110 88 132 60 132C32 132 12 110 14 78Z"/><ellipse class="spot" cx="34" cy="98" rx="8" ry="6"/><ellipse class="spot" cx="70" cy="108" rx="10" ry="7"/><circle class="spot" cx="92" cy="94" r="5"/></g><g class="top"><path class="shell" d="M14 78.6L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78.6C104 42 84 8 60 8C36 8 16 42 14 78.6Z"/><ellipse class="spot" cx="44" cy="40" rx="8" ry="10"/><ellipse class="spot" cx="78" cy="54" rx="10" ry="8"/><circle class="spot" cx="66" cy="24" r="4"/><path fill="#fff" opacity=".45" d="M34 40c4-12 10-19 17-22-3 9-9 15-17 22Z"/></g><path class="crack" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78"/></svg></template>
 <template id="trike"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#c8763c" d="M22 31C30 21 45 21 51 31c3 6 6 9 12 14-6 2-10 1-14-2v11a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 41 54l-1-7H32l-.5 7a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 23.500 54Z"/><path fill="#a35a29" d="M33 25c6-3 12-1 15 4-5-2-10-3-15-4Zm3 7c4-2 9-1 11 2-4 0-8-1-11-2Z"/><path fill="#7d5bb5" d="M15 14c3-4 8-3 9-1 3-1 7 1 7 4 4 1 5 5 4 7 3 3 2 7 0 9 1 4-2 7-5 7L17 30Z"/><path fill="#ae8fdb" d="M18 18c5-3 12 1 13 8 1 5-1 9-3 10L17 29Z"/><path fill="#e79b58" d="M25 23c-7-2-12 3-15 8-4 5-7 9-5 13 3 1 5 0 7-1 6 3 15 2 18-6 2-7 0-12-5-14Z"/><path fill="#a35a29" d="M5 44c3 1 5 0 7-1 3 1 6 2 9 1-3 3-8 4-11 2-2 1-4 1-5-2Z"/><path fill="#fbf3dc" d="M14.500 27.500 4 13c7 1 13 5 16 11ZM21 24 17 6c6 4 9 10 9 17ZM8 34 3 26c5 0 8 2 9 4Z"/><circle cx="18.500" cy="32" r="2.300" fill="#1d2a20"/><circle cx="17.800" cy="31.200" r=".8" fill="#fff"/></svg></template>
+<template id="stego"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#f0a24a" d="M13 33 11 23l9 4ZM19 27l0-13 11 9ZM29 22 33 8l9 14ZM41 23l8-11 4 15ZM50 30l9-6-1 12Z"/><path fill="#c97a28" d="M21 25l1-7 5 5ZM32 21l2-8 5 8ZM44 23l4-6 2 8Z"/><path fill="#3f9b8a" d="M3 45c0-5 4-7 8-7 4-10 12-16 22-16 11 0 17 7 20 14 2 4 5 5 9 3 0 6-5 10-11 9v7a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 43 55l-1-6H28l-.5 6a1.500 1.500 0 0 1-1.500 1.500h-5a1.500 1.500 0 0 1-1.500-1.500v-7c-3 1-5 2-8 2-5 0-8.500-1.500-8.500-5Z"/><path fill="#2d7a6c" d="M31 29c6-2 12 0 15 6-5-3-10-4-15-6Zm-8 6c4-1 8 0 10 4-4-1-7-2-10-4Z"/><path fill="#fbf3dc" d="M57 37 61 29l2 9ZM60 41l4-5 0 7Z"/><circle cx="9.500" cy="42.500" r="1.900" fill="#1d2a20"/><circle cx="8.900" cy="41.900" r=".7" fill="#fff"/><path fill="none" stroke="#2d7a6c" stroke-width="1.200" stroke-linecap="round" d="M4.500 47c2 .8 4 .6 6-.4"/></svg></template>
+<template id="ptero"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#4d79c7" d="M30 34C24 24 14 21 2 24c6 3 8 7 8 12 4-2 7-1 9 3 4-1 8 1 11 5ZM36 34c4-13 14-20 27-20-5 5-7 10-6 16-5-1-8 1-9 6-5-1-9 2-12 8Z"/><path fill="#7ba0e0" d="M29 36c-5-7-11-10-19-10 4 2 5 5 5 8 4-1 6 1 8 4 3-1 5 0 7 2ZM37 36c4-10 10-15 19-18-3 4-4 7-4 11-4 0-6 2-7 5-4 0-6 2-8 5Z"/><path fill="#e8865a" d="M27 33c2-5 11-5 13 1 2 7-1 14-6 18-5-3-9-11-7-19Z"/><path fill="#f6b48f" d="M30 37c2-2 6-2 7 1 1 5-1 9-3 11-3-3-5-8-4-12Z"/><path fill="#c5633a" d="M30 50l-3 9 3-1 1 2 2-8ZM36 50l3 9-3-1-1 2-2-8Z"/><path fill="#e8865a" d="M27 21c3-4 9-4 12 0 2 4 1 9-3 12-3 1-6 0-8-3Z"/><path fill="#c5633a" d="M33 19C38 12 45 9 53 9c-4 6-8 11-15 14Z"/><path fill="#f3c34f" d="M29 22 8 31c6 2 14 3 21 0Z"/><path fill="none" stroke="#b98a1e" stroke-width="1" stroke-linecap="round" d="M11 30.500c6 0 11-.8 16-2.500"/><circle cx="31.500" cy="24" r="2.100" fill="#1d2a20"/><circle cx="30.900" cy="23.300" r=".8" fill="#fff"/></svg></template>
+<template id="anky"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#7a8f3c" d="M44 42c6 3 9 2 11-3l4 2c-2 8-9 10-16 7Z"/><path fill="#5b4a3a" d="M52 33c1-4 6-6 9-3 3 2 3 7 0 9-3 3-9 1-9-3Z"/><path fill="#8b7359" d="M55 33c1-2 3-2 4-1-1 1-2 2-4 1Z"/><path fill="#8fa84a" d="M4 43c1-6 6-8 11-7h31c3 4 3 8 1 11l0 8a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 39 55l-.6-5H25l-.5 5a1.500 1.500 0 0 1-1.500 1.500h-5a1.500 1.500 0 0 1-1.500-1.500l-.5-5c-6 1-13-1-12-7Z"/><path fill="#5b4a3a" d="M13 40c1-11 9-18 19-18 9 0 16 7 17 18-11 4-25 4-36 0Z"/><path fill="#fbf3dc" d="M15 31l-4-6 8 1ZM24 24l-1-8 7 6ZM35 22l4-7 3 9ZM45 29l7-3-3 8ZM15 40l-3 5 7-3ZM26 42l0 6 5-5ZM38 42l3 5 3-6Z"/><path fill="#8b7359" d="M22 30c1-2 5-2 6 0s-1 4-3 4-4-2-3-4ZM33 28c1-2 5-2 6 0s-1 4-3 4-4-2-3-4ZM28 37c1-1.500 5-1.500 6 0 0 2-6 2-6 0Z"/><path fill="#fbf3dc" d="M13 37l-1-6 5 5Z"/><circle cx="9.500" cy="42" r="1.900" fill="#1d2a20"/><circle cx="8.900" cy="41.400" r=".7" fill="#fff"/><path fill="none" stroke="#5f7230" stroke-width="1.200" stroke-linecap="round" d="M5 47c2 .8 4 .7 6-.2"/></svg></template>
 <nav id="others" aria-label="Who you can talk to" hidden></nav>
 
 <main id="scroll">
   <div id="thread" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Your talk">
-    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, or type.</p><div id="herd" role="group" aria-label="Your raptrs"></div></div>
+    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, type, or drop a file here.</p><div id="herd" role="group" aria-label="Your dinos"></div></div>
   </div>
 </main>
 
@@ -278,21 +305,52 @@ body.dragging #drop { display: grid; }
     return String(text == null ? "" : text).replace(/(^|[\s("'`\[])((?:~|\.{1,2})?\/(?:[^\s\/"'`)\]]+\/)*([^\s\/"'`)\]]+)\/?)/g, function (m, pre, whole, last) { return pre + last; });
   }
   // What an AI wrote, with its **bold**, `code`, headings, lists and code blocks shown as such. Only text is ever made, never markup from the words.
+  function inline(into, line) {
+    line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`|\*[^*\s](?:[^*]*[^*\s])?\*)/).forEach(function (part, j, all) {
+      if (!part) return;
+      if (j % 2 && /^\*[^*]/.test(part)) {   // *leaning*, but 2*3*4 stays a sum
+        into.appendChild(/\w$/.test(all[j - 1]) || /^\w/.test(all[j + 1]) ? document.createTextNode(part) : el("em", { text: part.slice(1, -1) })); return;
+      }
+      into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
+    });
+    return into;
+  }
+  function cells(line) { return line.trim().replace(/\\\|/g, "\u0001").replace(/^\||\|$/g, "").split("|").map(function (c) { return c.replace(/\u0001/g, "|").trim(); }); }
+  function table(rows) {
+    // A column of amounts stands at the right, so that it can be read down; dates, years and phone numbers are no amounts.
+    var amount = /^[-+\u2212(]?\s*(?:[$\u20ac\u00a3]\s*)?[-\u2212]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|\u20ac)?\)?$/;
+    var right = rows[0].map(function (_, n) {
+      var full = rows.slice(1).map(function (r) { return (r[n] || "").replace(/\*\*/g, "").trim(); }).filter(function (w) { return w && !/^[-\u2013\u2014]$/.test(w); });
+      return n > 0 && full.length > 1 && full.every(function (w) { return amount.test(w); }) && !full.every(function (w) { return /^(?:19|20)\d\d$/.test(w); });
+    });
+    var row = function (r, tag) { return el("tr", null, rows[0].map(function (_, n) { var o = tag === "th" ? { scope: "col" } : {}; if (right[n]) o.cls = "num"; return inline(el(tag, o), r[n] || ""); })); };
+    return el("div", { cls: "table" }, [el("table", null, [el("thead", null, [row(rows[0], "th")]), el("tbody", null, rows.slice(1).map(function (r) { return row(r, "td"); }))])]);
+  }
   function shown(text) {
     var out = el("div", { cls: "words" });
     hidePaths(text).split(/^```[^\n]*\n?/m).forEach(function (piece, at) {
       if (at % 2) { out.appendChild(el("pre", { text: piece.replace(/\n$/, "") })); return; }
       if (at) piece = piece.replace(/^\n/, "");
-      piece.split("\n").forEach(function (line, i) {
-        if (i) out.appendChild(document.createTextNode("\n"));
+      var all = piece.split("\n"), fresh = true;   // fresh: nothing stands on this line yet
+      for (var i = 0; i < all.length; i++) {
+        var line = all[i];
+        if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/.test(all[i + 1] || "")) {
+          var rows = [cells(line)]; i++;
+          while (/^\s*\|.*\|\s*$/.test(all[i + 1] || "")) rows.push(cells(all[++i]));
+          out.appendChild(table(rows)); fresh = true; continue;
+        }
+        var item = /^(\s*)([-*]|\d{1,3}[.)])\s+(.*)$/.exec(line);
+        if (item) {   // a point of a list hangs on its dot or number
+          var li = el("span", { cls: "item" + (/\d/.test(item[2]) ? " num" : "") + (i && !all[i - 1].trim() ? " gap" : "") });
+          li.style.marginLeft = Math.min(item[1].length, 8) * .5 + "em";
+          out.appendChild(inline(li, (/\d/.test(item[2]) ? item[2] : "•") + "  " + item[3])); fresh = true; continue;
+        }
+        if (!fresh) out.appendChild(document.createTextNode("\n"));
+        fresh = false;
         var h = /^#{1,6}\s+(.+)$/.exec(line), into = out;
         if (h) { into = el("strong"); out.appendChild(into); line = h[1]; }
-        line = line.replace(/^(\s*)[-*]\s+/, "$1•  ");
-        line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`)/).forEach(function (part, j) {
-          if (!part) return;
-          into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
-        });
-      });
+        inline(into, line);
+      }
     });
     return out;
   }
@@ -342,13 +400,13 @@ body.dragging #drop { display: grid; }
   var ME = { key: "", name: "Rappter", kind: "me" }, now = ME, mine = document.createDocumentFragment(), drafts = {}, hand = null, dragged = null;
   function add(node, always) {
     var stick = always || nearBottom();
-    document.body.classList.add("talking");
+    document.body.classList.add("talking"); if (ASKS.indexOf(box.placeholder) >= 0) box.placeholder = hint();
     thread.appendChild(node);
     if (stick) toBottom();
     return node;
   }
   function said(text, extra) { return add(el("div", { cls: "msg them" }, [shown(text)].concat(extra || []))); }
-  function told(text) { return add(el("div", { cls: "msg me" }, [el("div", { cls: "words", text: hidePaths(text) })]), true); }
+  function told(text) { if ($("away")) $("away").remove(); send({ t: "away", here: true }); return add(el("div", { cls: "msg me" }, [el("div", { cls: "words", text: hidePaths(text) })]), true); }
   function wrong(text, mend) { return el("div", { cls: "box wrong" }, [shown(text), mend ? el("div", { cls: "row" }, [mend]) : null]); }
 
   function normalize(a) {
@@ -430,8 +488,16 @@ body.dragging #drop { display: grid; }
     if (c && (c.title || c.preview || c.open)) holder.appendChild(el("div", { cls: "box" }, [
       c.title ? el("h3", { text: hidePaths(c.title) }) : null, c.preview ? el("p", { cls: "preview", text: clip(hidePaths(c.preview), 6, 480) }) : null,
       c.open ? el("div", { cls: "row" }, [btn("Open", function () { openThing(c.open); }, "primary")]) : null]));
+    if (a.again && !$("again")) holder.appendChild(el("div", { cls: "row", id: "again" }, [el("p", { text: a.again }), btn("Sign in again", signIn, "primary")]));   // once, not under every answer
+    if (here.small && /\*\*Sign in\*\*/.test(a.sentence || "")) holder.appendChild(el("div", { cls: "row" }, [btn("Sign in", signIn, "primary")]));   // it says to press it, so it is there
     var how = howIKnow(a);
     if (how) holder.appendChild(how);
+    var drawn = drawnOf(a.page);
+    if (drawn) holder.appendChild(drawn);
+    [].concat(a.filing || []).forEach(function (f) { var filing = filingOf(f); if (filing) holder.appendChild(filing); });
+    var press = pressOf(a.press);
+    if (press) holder.appendChild(press);
+    [readOf(a.read), pagesOf(a.pages)].forEach(function (from) { if (from) holder.appendChild(from); });
     if (a.next) {
       var n = a.next, row = el("div", { cls: "row" }, [n.ask ? el("span", { text: hidePaths(n.ask) }) : null,
         btn(n.inbox ? "Look" : n.yes || "Yes", function () { row.remove(); if (n.inbox) forYou(true); else ask(n.words || n.yes || "", [], { quiet: true, command: n.command }); }),
@@ -439,6 +505,153 @@ body.dragging #drop { display: grid; }
       holder.appendChild(row);
     }
     if (a.later) { var line = el("div", { cls: "quietline" }, [el("span", { text: "I'm on it. I'll show you when it's done." })]); laters.push({ job: a.later.job, node: line }); holder.appendChild(line); }
+  }
+  // Files it would move or rename: every one is shown, and nothing happens without a yes. The way back stands there after it.
+  // Very many: one line for each folder, and its files under it when one opens it.
+  function byFolder(moves) {
+    var at = {}, order = [];
+    moves.forEach(function (m) { if (!at[m.in]) { at[m.in] = []; order.push(m.in); } at[m.in].push(m); });
+    return order.map(function (d) {
+      var few = at[d], names = few.map(function (m) { return el("div", { cls: "was", text: m.from === m.to ? m.from : m.from + " as " + m.to }); });
+      return el("li", {}, [el("details", {}, [el("summary", { text: few.length + (few.length === 1 ? " file" : " files") + " to " + d })].concat(names))]);
+    });
+  }
+  // Photos that look alike, each set side by side: a tap says which of them stay. Their small copies come one set at a time.
+  function alikeOf(f, changed) {
+    var goes = [], n = 0, box = el("div", { cls: "alike", tabindex: "0", role: "group", "aria-label": "Photos that look alike" });
+    var sets = f.alike.map(function (set) {
+      var row = el("div", { cls: "set" }, set.map(function (one) {
+        var at = n++, word = el("b"), b = el("button", { type: "button", title: one.name }, [el("span", { cls: "none" }), word]);
+        function mark() { b.setAttribute("aria-pressed", String(!goes[at])); word.textContent = goes[at] ? "goes" : "stays"; b.setAttribute("aria-label", one.name + (goes[at] ? " goes" : " stays")); }
+        goes[at] = one.goes; mark();
+        b.addEventListener("click", function () { if (box.over) return; goes[at] = !goes[at]; mark(); changed(count()); });
+        return b;
+      }));
+      box.appendChild(row); return row;
+    });
+    function count() { return goes.filter(Boolean).length; }
+    (function next(i) {
+      if (i >= sets.length || box.over) return;
+      send({ t: "file-pics", key: f.key, set: i }).then(function (r) {
+        (r.pictures || []).forEach(function (src, k) { var b = sets[i].children[k]; if (src && b) b.firstChild.replaceWith(el("img", { src: src, alt: "" })); });
+        next(i + 1);
+      });
+    })(0);
+    box.count = count; box.goes = function () { return goes.map(function (g, i) { return g ? i : -1; }).filter(function (i) { return i >= 0; }); };
+    return box;
+  }
+  function filingOf(f, over) {
+    if (!f || !f.moves || !f.moves.length) return null;
+    var swap = f.swap ? f.moves.filter(function (m, i) { return i % 2 === 0; }) : null;
+    var alike = f.alike && f.alike.length ? alikeOf(f, function (k) { head.textContent = asks(k); first.disabled = !k; }) : null;
+    function asks(k) { return k ? "Move " + k + (k === 1 ? " photo" : " photos") + " into Alike?" : "They all stay?"; }
+    var n = f.moves.length, same = f.moves.every(function (m) { return m.stays; }), what = same ? "Rename" : "Move", count = n + (n === 1 ? " file" : " files");
+    var head = el("h3", { text: alike ? asks(n) : swap ? (swap.length === 1 ? "Put it in place of yours?" : "Put them in place of yours?") : what + " " + count + "?" }), row = el("div", { cls: "row two" });
+    var hold = el("div", { cls: "box filing" }, [head, alike ? el("p", { cls: "hint", text: "The one I would keep is marked in each row. Tap a photo to change that. Nothing is deleted." }) : null, alike || swap && el("ul", { cls: "moves" }, swap.map(function (m) { return el("li", {}, [el("span", { text: m.from }), el("small", { text: "yours stays beside it as " + m.to })]); })) || el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
+      return el("li", {}, [el("span", { cls: "was", text: m.from }), el("span", { text: m.from === m.to ? "" : m.to }), m.stays ? null : el("small", { text: "to " + m.in })]);
+    })), row]);
+    function say(t, after, words) {
+      row.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      return send(t === "file-yes" && alike ? { t: t, key: f.key, goes: alike.goes() } : { t: t, key: f.key }).then(function (r) {
+        if (r.ok !== true) { row.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); toast(r.offline ? OFFLINE : "That didn't go through."); return; }
+        hold.answer = null; after(r); if (over) over();
+      });
+    }
+    function done(words, more) { if (alike) { alike.over = true; hold.querySelectorAll(".alike, .hint").forEach(function (x) { x.remove(); }); } head.textContent = words; row.replaceChildren.apply(row, more || []); if (more) more[0].focus(); }
+    hold.answer = function (yes) {
+      return yes && !(alike && !alike.count()) ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
+        : say("file-no", function () { done("Left as they are."); });
+    };
+    var first = btn(swap ? "Put in place" : what + (n === 1 && !alike ? " it" : " them"), function () { hold.answer(true); }, "primary");
+    row.append(first, btn(swap ? "Leave mine" : alike ? "Keep them all" : "Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
+    return hold;
+  }
+  // One press in another program: what it would press, and what that is about. It waits for the word of the person.
+  function pressOf(p, over) {
+    if (!p || !p.key || !p.name) return null;
+    var head = el("h3", { text: "Press \u201c" + p.name + "\u201d?" }), row = el("div", { cls: "row two" });
+    var about = "In " + (p.app || "the window in front") + (p.title ? ", in the window \u201c" + p.title + "\u201d" : "") + "." + (p.picked && p.picked.length ? " Picked there: " + p.picked.join(", ") + "." : "");
+    var hint = el("p", { cls: "hint", text: about }), hold = el("div", { cls: "box filing" }, [head, hint, row]);
+    hold.answer = function (yes) {
+      row.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+      return send({ t: yes ? "press-yes" : "press-no", key: p.key }).then(function (r) {
+        if (r.ok !== true) { row.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); toast(r.offline ? OFFLINE : "That didn't go through."); return; }
+        hold.answer = null; head.textContent = r.sentence; hint.remove(); row.remove();
+        var more = pressOf(r.press, over);
+        if (more) { hold.replaceWith(more); more.insertBefore(el("p", { cls: "hint", text: r.sentence }), more.firstChild); more.querySelector("button").focus(); }
+        else if (over) over();
+      });
+    };
+    row.append(btn("Press it", function () { hold.answer(true); }, "primary"), btn("No", function () { hold.answer(false); }, "quiet"));
+    return hold;
+  }
+  // "Yes" to the question that stands there, typed or said, is the same as its button.
+  function answersFiling(words) {
+    var last = thread.lastElementChild, box_ = last && Array.prototype.find.call(last.querySelectorAll(".filing"), function (b) { return b.answer; });   // the first one still open
+    if (!box_) return false;
+    var w = words.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+    var yes = /^(yes|yeah|yep|ok|okay|sure|yes please|please do|do it|yes do it|go ahead|yes go ahead|(yes )?((move|rename|press) (it|them|all|all of them)|all|all of them))$/.test(w), no = /^(no|nope|no thanks|don't|leave (it|them)|no leave (it|them))$/.test(w);
+    if (!yes && !no) return false;
+    box_.answer(yes); return true;
+  }
+  // What it drew, under its words: in a frame that reaches nothing, neither the web nor this window.
+  var frames = [];
+  function drawnOf(p) {
+    if (!p || !/^[0-9a-f]{64}$/.test(p.sha || "")) return null;
+    var f = el("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: p.title || "A page" }), hold = el("div", { cls: "drawn" }, [f]);
+    send({ t: "page", sha: p.sha }).then(function (r) {
+      if (!r.at) { hold.remove(); return; }
+      frames = frames.filter(function (x) { return x.f.isConnected; }).concat({ f: f, sha: p.sha });
+      f.src = r.at;
+      hold.appendChild(el("div", { cls: "row" }, [btn("Open it bigger", function () { send({ t: "page-window", sha: p.sha }); }, "quiet")]));
+    });
+    return hold;
+  }
+  window.addEventListener("message", function (ev) {
+    var x = frames.filter(function (y) { return y.f.contentWindow === ev.source; })[0], m = ev.data;
+    if (!x || !m || typeof m !== "object") return;
+    if (m.rappter === "size" && m.h > 0) { var stick = nearBottom(); x.f.style.height = Math.max(60, Math.min(m.h, Math.max(240, innerHeight * .7))) + "px"; if (stick) toBottom(); }
+    else if (m.rappter === "leave") box.focus();
+    else if (m.rappter === "keep" && typeof m.content === "string") send({ t: "page-keep", sha: x.sha, content: m.content });
+  });
+  // The pages it really read, to look for oneself. The app says which: not the answer.
+  function site(url) { var m = /^https?:\/\/(?:www\.)?([^\/?#:]+)/i.exec(url); return m ? m[1] : ""; }
+  // Six of them, and the rest with one press.
+  function fewThenAll(line, some, make) {
+    some.slice(0, 6).forEach(function (x) { line.appendChild(make(x)); });
+    if (some.length < 7) return;
+    var more = btn("and " + (some.length - 6) + " more", function () { var next = null; some.slice(6).forEach(function (x) { var b = make(x); line.insertBefore(b, more); next = next || b; }); more.remove(); next.focus(); }, "quiet");
+    line.appendChild(more);
+  }
+  function pagesOf(all) {
+    var seen = {}, some = (Array.isArray(all) ? all : []).filter(function (p) { var s = p && typeof p.url === "string" && site(p.url); if (!s || seen[p.url]) return false; seen[p.url] = 1; return true; });
+    if (!some.length) return null;
+    var line = el("div", { cls: "from" }, [el("span", { text: some[0].read ? "Read:" : "Found:" })]);
+    fewThenAll(line, some, function (p) { var b = btn(site(p.url), function () { openThing(p.url); }, "page", "Open " + (p.title || site(p.url))); b.title = p.title || site(p.url); return b; });
+    return line;
+  }
+  // The files it read for this, each to open with one press.
+  function readOf(all) {
+    var some = (Array.isArray(all) ? all : []).filter(function (f) { return f && f.name && f.path; });
+    var both = some.filter(function (f) { return f.mail; }).map(mailBox);
+    [["Made:", true], ["From:", false]].forEach(function (w) { both.push(filesLine(w[0], some.filter(function (f) { return !f.mail && !!f.made === w[1]; }))); });
+    both = both.filter(Boolean);
+    return both.length ? el("div", {}, both) : null;
+  }
+  // A mail it wrote, to read before the mail program opens. Nothing here sends it.
+  function mailBox(f) {
+    var m = f.mail, all = String(m.text || ""), few = clip(all, 9, 520), words = el("p", { text: few }), row = el("div", { cls: "row" });
+    var list = function (word, l) { return Array.isArray(l) && l.length ? el("small", { text: word + " " + l.join(", ") }) : null; };
+    if (few !== all) { var more = btn("Show all of it", function () { words.textContent = all; more.remove(); }, "quiet"); }
+    row.appendChild(btn("Open in my mail program", function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }));
+    if (more) row.appendChild(more);
+    return el("div", { cls: "box letter", role: "group", "aria-label": "Mail: " + (m.subject || "no subject") }, [list("To", m.to) || el("small", { text: "To: you fill it in" }), list("Copy to", m.cc), el("h3", { text: m.subject || "No subject" }), words, list("With", m.files), row, el("small", { text: "Not sent. You send it there." })]);
+  }
+  function filesLine(word, some) {
+    if (!some.length) return null;
+    var made = some[0].made, line = el("div", { cls: made ? "from made" : "from" }, [el("span", { text: word })]);
+    fewThenAll(line, some, function (f) { var b = btn(made ? f.name.replace(/\.eml$/, "") : f.name, function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }, made ? "" : "page", "Open " + f.name); b.title = "In " + f.in; return b; });
+    return line;
   }
   function howIKnow(a) {
     var r = a.receipt, s = a.summary;
@@ -467,6 +680,7 @@ body.dragging #drop { display: grid; }
   function ask(words, files, opts) {
     opts = opts || {}; files = files || [];
     if (hurry) hurry();
+    if (!opts.quiet && !files.length && !hand && !opts.card && opts.command == null && answersFiling(words)) return;
     var run = running.filter(function (x) { return x.to === now && x.open; }).pop();
     if (run && !opts.quiet && !opts.alone && !files.length && !hand && !opts.card && opts.command == null) { cutIn(run, words, opts); return; }
     var m = null;
@@ -476,7 +690,7 @@ body.dragging #drop { display: grid; }
     }
     var end = waiting(m || opts.under), holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [end.line]), true);
     var card = opts.card || hand, to = now, msg = { t: "desk", words: words, files: files };
-    if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
+    if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, files: files, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
     else if (to.old) msg = { t: "ask-helper", words: words, key: to.key };
     else if (to.outside && !files.length && opts.command == null && !opts.quiet) msg = { t: "message", words: words, assistant: to.outside };
     if (opts.command != null) msg.command = opts.command;
@@ -540,6 +754,16 @@ body.dragging #drop { display: grid; }
   }
   function quietEars() { here.listening = false; latched = false; box.placeholder = hint(); showNow(); }
   function hint() { return now.kind === "egg" ? "Something is hatching…" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
+  // In the calm first sight the empty line says, one after another, what one could ask. Never while somebody writes or talks.
+  var ASKS = [/Mac/.test(navigator.platform) ? "What is on my week?" : "Remind me on Friday to call the bank", "Fill in this form. (Drop it here.)", "Is this mail real?", "When a bill lands in my Downloads, tell me", "Put the dates on this flyer in my calendar", "What did heating cost me, year by year?", "Every Monday at 8, look at the prices"], asked = 0;
+  if (!still.matches) setInterval(function () {
+    if (document.body.classList.contains("talking") || document.hidden || box.value || here.listening || here.speaking || hint() !== HINT) return;
+    box.classList.add("turning");
+    setTimeout(function () {
+      box.classList.remove("turning");
+      if (!document.body.classList.contains("talking") && !here.listening && hint() === HINT) box.placeholder = ASKS[asked++ % ASKS.length];
+    }, 350);
+  }, 5000);
   function done() {
     var t = turn;
     if (!here.listening) return;
@@ -596,10 +820,10 @@ body.dragging #drop { display: grid; }
   // ---------- who you talk to (the Hatch Brainstem's short list) ----------
   function faceOf(r, into) {
     var n = into || el("span", { cls: "face", "aria-hidden": "true" });
-    var trike = r.dino ? r.dino === "trike" : /trike|tricera/i.test(r.name);
+    var trike = !r.dino && /trike|tricera/i.test(r.name), drawn = $(trike ? "trike" : /^(trike|stego|ptero|anky)$/.test(r.dino) ? r.dino : "");
     var pic = el("span", { cls: "pic" });   // the color is the dino's alone, not its ring's
     n.replaceChildren(pic);
-    if (trike) pic.appendChild($("trike").content.cloneNode(true));
+    if (drawn) pic.appendChild(drawn.content.cloneNode(true));
     else pic.textContent = r.kind === "egg" ? "🥚" : r.kind === "computer" ? "💻" : r.old || r.outside ? "💬" : r.kind === "me" || r.dino === "rex" ? "🦖" : r.dino === "bronto" ? "🦕" : /rex/i.test(r.name) ? "🦖" : /bronto/i.test(r.name) || hue(r.key) % 2 ? "🦕" : "🦖";
     // The first three have colors of their own; every other one gets its color from its key.
     pic.style.filter = r.kind !== "here" || r.dino && !r.own && r.dino !== "rex" || !r.dino && trike ? "" : r.dino && !r.own ? "hue-rotate(-95deg)" : "hue-rotate(" + (40 + hue(r.key) % 280) + "deg)";
@@ -615,7 +839,7 @@ body.dragging #drop { display: grid; }
       var line = add(el("div", { cls: "msg them", "aria-busy": "true" }, [el("div", { cls: "wait on", "aria-hidden": "true" }, [el("span", { cls: "dots" }, [el("i"), el("i"), el("i")])])]));
       after(900).then(function () { if (now !== next) return; line.textContent = ""; line.removeAttribute("aria-busy"); deliver(line, next.turns[0].content, function () {}); });
     }
-    else (next.turns || []).slice(-40).forEach(function (t) { thread.appendChild(el("div", { cls: t.role === "user" ? "msg me" : "msg them" }, [t.role === "user" ? el("div", { cls: "words", text: hidePaths(t.content) }) : shown(t.content)])); });
+    else (next.turns || []).slice(-40).forEach(function (t) { thread.appendChild(el("div", { cls: t.role === "user" ? "msg me" : "msg them" }, [t.role === "user" ? el("div", { cls: "words", text: hidePaths(t.content) }) : shown(t.content), drawnOf(t.page)])); });
     if (next.kind !== "me" && next.kind !== "egg" && !(next.turns || []).length) thread.appendChild(next.kind === "here" ? el("div", { cls: "meet" }, [faceOf(next), el("h1", { text: next.name }), next.about ? el("p", { text: next.about }) : null, el("p", { cls: "small", text: "What you tell " + next.name + " stays with " + next.name + "." })]) : el("div", { cls: "quietline", text: next.name + " is here." }));
     if (next.old) thread.appendChild(el("div", { cls: "quietline", text: "This is an old chat. Write, and I go on from here." }));
     document.body.classList.toggle("talking", !(next.kind === "me" && thread.children.length <= 1));
@@ -662,12 +886,51 @@ body.dragging #drop { display: grid; }
           var back = said(on.name + " is out. It forgets nothing.", [btn("Bring " + on.name + " back", function () { send({ t: "come-back", key: on.key }).then(function () { back.remove(); visit(on); }); })]);
         });
       }, "quiet"));
-      others.appendChild(btn("New raptr", hatchOne, "quiet"));
+      if (now.kind === "me" || now.kind === "here") { var whom = now; others.appendChild(btn("What " + (whom === ME ? "I know" : whom.name + " knows") + " about you", function () { known(whom); }, "quiet")); }
+      others.appendChild(btn("New dino", hatchOne, "quiet"));
       others.appendChild(btn("Old chats", oldChats, "quiet"));
       if (r.raptrs.some(function (x) { return x.kind === "computer"; })) send({ t: "herd-computers" }).then(function (c) {
         (c.computers || []).forEach(function (m) { var n = others.querySelector('[data-raptr="' + CSS.escape(m.key) + '"]'); if (n && !m.here) { n.classList.add("away"); n.querySelector("small").textContent = m.words; } });
       });
     });
+  }
+  // What it remembers about its person, line by line: press one to change it or have it forgotten (notebook.rs).
+  function known(who_) {
+    var key = who_ === ME ? "" : who_.key, back = btn("Back", function () { listOthers(true); }, "quiet");
+    others.replaceChildren(back, el("p", { cls: "hint", text: "Looking…" })); back.focus();
+    send({ t: "known", key: key }).then(function (r) {
+      if (others.hidden || !back.isConnected) return;
+      if (!r.lines) { others.lastChild.textContent = r.sentence || OFFLINE; return; }
+      others.lastChild.textContent = r.lines.length ? "Press one to change it, or to have it forgotten." : "Nothing yet. What you mention about yourself stands here.";
+      r.lines.forEach(function (l) { others.appendChild(oneKnown(key, l)); });
+    });
+  }
+  function oneKnown(key, l) {
+    var hold = el("div", { cls: "known" });
+    function plain(focus) { var b = btn(l.words, change, "line"); hold.replaceChildren(b); if (focus) b.focus(); }
+    function change() {
+      var t = el("textarea", { rows: String(Math.min(6, 1 + Math.ceil(l.words.length / 34))), "aria-label": "What stands there" }); t.value = l.words;
+      function save() {
+        var w = t.value.trim(); if (!w || w === l.words) { plain(true); return; }
+        send({ t: "known-fix", key: key, line: l.line, words: w }).then(function (r) {
+          if (!r.ok) { toast(r.sentence || OFFLINE); return; }
+          if (l.line.indexOf("fact:") === 0) l.line = "fact:" + w;
+          l.words = w; plain(true);
+        });
+      }
+      t.addEventListener("keydown", function (e) { if (e.isComposing) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); plain(true); } });
+      hold.replaceChildren(t, el("div", { cls: "row" }, [btn("Keep it so", save, "primary"), btn("Forget it", forgetIt), btn("Cancel", function () { plain(true); }, "quiet")]));
+      t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    }
+    function forgetIt() {
+      send({ t: "known-forget", key: key, line: l.line }).then(function (r) {
+        if (!r.ok) { toast(r.sentence || OFFLINE); return; }
+        var again = btn("Put it back", function () { send({ t: "known-back", key: key, line: l.line, back: r.back }).then(function (x) { if (x.ok) plain(true); else toast(x.sentence || OFFLINE); }); }, "quiet");
+        hold.replaceChildren(el("p", { role: "status", text: "Forgotten." }), el("div", { cls: "row" }, [again])); again.focus();
+      });
+    }
+    plain();
+    return hold;
   }
   // ---------- a new one hatches ----------
   function nest(r) {
@@ -743,6 +1006,9 @@ body.dragging #drop { display: grid; }
     return b;
   }
   var herd = [], whose = null;   // every raptr here with its cards, and the one whose binder lies open
+  // What came from a Brainstem that was here before, and what rests, is a long wall of machine words: folded until it is wanted.
+  var unfolded = {};
+  function brought(c) { return c.ours === false && !c.loose; }
   function showCards() {
     var want = $("find").value.trim().toLowerCase(), some = ((whose && whose.cards) || []).filter(function (c) { return !want || (c.name + " " + c.about + " " + c.file).toLowerCase().indexOf(want) !== -1; });
     var many = herd.length > 1, name = whose ? whose.name : "", kids = [];
@@ -758,9 +1024,11 @@ body.dragging #drop { display: grid; }
       }
       return b;
     }));
-    [[many ? "Only " + name + " has these" : "Mine", function (c) { return c.ready && c.own; }], ["Every raptr here has these", function (c) { return c.ready && !c.own; }], ["Resting. Use one and it wakes up", function (c) { return !c.ready; }]].forEach(function (g) {
-      var those = some.filter(g[1]);
-      if (those.length) kids.push(el("h3", { text: g[0] }));
+    [[many ? "Only " + name + " has these" : "Mine", function (c) { return c.ready && c.own; }], ["Every dino here has these", function (c) { return c.ready && !c.own && !brought(c); }],
+      ["From your Brainstem", function (c) { return c.ready && !c.own && brought(c); }, "brought"], ["Resting. Use one and it wakes up", function (c) { return !c.ready; }, "resting"]].forEach(function (g) {
+      var those = some.filter(g[1]), shut = g[2] && !want && !unfolded[g[2]] && those.length > 4;
+      if (those.length) kids.push(el("h3", null, [g[0], shut ? btn("Show " + those.length, function () { unfolded[g[2]] = true; showCards(); }, "quiet") : null]));
+      if (shut) return;
       those.forEach(function (c) { kids.push(card(c, function () { lift(c); })); });
     });
     $("cardGrid").replaceChildren.apply($("cardGrid"), kids);
@@ -784,7 +1052,7 @@ body.dragging #drop { display: grid; }
     var big = $("big"); lifted = c ? document.activeElement : lifted; big.hidden = !c;
     if (!c) { if (lifted && lifted.focus) lifted.focus(); return; }
     var to = whose, use = btn("Use it", function () { lift(null); binder(false); if (to) visit(to, c); else hold(c); }, "primary");
-    big.replaceChildren(card(c), el("div", { cls: "where", text: c.file + ". " + (!c.ready ? "Resting, not loaded." : c.own ? "Loaded in " + (to ? to.name : "me") + " only." : "Loaded in every raptr here.") }), el("div", { cls: "row" }, [use, c.loose ? btn("Forget this", function () { forget(c); }, "quiet") : null, btn("Close", function () { lift(null); }, "quiet")]));
+    big.replaceChildren(card(c), el("div", { cls: "where", text: c.file + ". " + (!c.ready ? "Resting, not loaded." : c.own ? "Loaded in " + (to ? to.name : "me") + " only." : "Loaded in every dino here.") }), el("div", { cls: "row" }, [use, c.loose ? btn("Forget this", function () { forget(c); }, "quiet") : null, btn("Close", function () { lift(null); }, "quiet")]));
     var others_ = herd.filter(function (r) { return r !== to && lacks(r, c); }).slice(0, 8);
     if (others_.length) big.appendChild(el("div", { cls: "row give" }, [el("small", { text: "Give it to" })].concat(others_.map(function (r) { return btn(r.name, function () { lift(null); give(c, r); }, "quiet"); }))));
     use.focus();
@@ -827,11 +1095,30 @@ body.dragging #drop { display: grid; }
     if (dragged) return;
     var paths = [], dt = e.dataTransfer, uris = dt.getData && dt.getData("text/uri-list");
     (uris || "").split(/\r?\n/).forEach(function (u) { if (/^file:/i.test(u.trim())) { try { paths.push(decodeURIComponent(new URL(u.trim()).pathname)); } catch (x) { /* not a file after all */ } } });
-    if (!paths.length && dt.files) Array.prototype.forEach.call(dt.files, function (f) { paths.push(f.path || f.name); });
-    if (!paths.length) return;
-    if (now.kind !== "me") meet(ME);
+    if (paths.length) handOver(paths); else bring(dt.files);
+  });
+  // Given to whoever one talks to; a raptr on another computer can't read what is here, nor can an old chat.
+  function handOver(paths) {
+    if (now.kind !== "me" && now.kind !== "here") meet(ME);
     var typed = box.value.trim(); box.value = ""; grow();
     ask(typed || "Look at " + paths.map(lastPart).join(", "), paths);
+  }
+  // A picture or a file that comes without its place on the disk: its bytes are handed over, and kept.
+  function bring(some) {
+    some = Array.prototype.slice.call(some || [], 0, 10); if (!some.length) return;
+    if (some.some(function (f) { return f.size > 40 * 1024 * 1024; })) { toast("That is too big for me: over 40 MB."); return; }
+    Promise.all(some.map(function (f) { return new Promise(function (done) {
+      var r = new FileReader(); r.onerror = function () { done(null); };
+      r.onload = function () { send({ t: "hand-over", name: f.name || "pasted", b64: String(r.result).split(",")[1] || "" }).then(function (a) { done(a.path || null); }); };
+      r.readAsDataURL(f);
+    }); })).then(function (paths) { paths = paths.filter(Boolean); if (paths.length) handOver(paths); else toast("I couldn't take that."); });
+  }
+  window.addEventListener("paste", function (e) {
+    var c = e.clipboardData, some = c && c.files;
+    // Copied words may bring a picture of themselves: the words count. A copied file brings only its name.
+    var t = some && some.length ? c.getData("text/plain").trim() : "";
+    if (!some || !some.length || t && lastPart(t) !== some[0].name) return;
+    e.preventDefault(); bring(some);
   });
 
   // ---------- finished work that waits for a yes ----------
@@ -864,7 +1151,7 @@ body.dragging #drop { display: grid; }
       });
       (r.planned || []).forEach(function (j) {
         var li = there[j.key] || planned(j); delete there[j.key];
-        li.querySelector(".is").textContent = "Next: " + j.next;
+        li.querySelector(".is").textContent = (j.quiet ? "Nothing new on " + j.quiet + ". " : "") + (j.shut ? "I can\u2019t look into it. Was it moved, or not allowed?" : j.next ? "Next: " + j.next : "Watching");
         $("plays").appendChild(li);
       });
       Object.keys(there).forEach(function (k) { var had = there[k].contains(document.activeElement); there[k].remove(); if (had) $("forYouClose").focus(); });
@@ -904,6 +1191,7 @@ body.dragging #drop { display: grid; }
   }
   function item(it) {
     var li = el("li", { cls: "box", "data-id": String(it.id) }), pen = null;
+    if (it.only) { li.className = ""; li.appendChild((it.press ? pressOf : filingOf)(it.press || it.filing, function () { items = items.filter(function (x) { return x.id !== it.id; }); $("forYouBtn").hidden = !items.length; $("forYouBtn").textContent = items.length + " for you"; })); return li; }
     var p = it.preview ? el("p", { cls: "preview", text: hidePaths(it.preview) }) : null;
     var yes = btn("Good", function () { act(it, pen ? "edit" : "approve", li, pen && pen.value); }, "primary");
     var edit = btn("Change it", function () {
@@ -913,7 +1201,7 @@ body.dragging #drop { display: grid; }
     });
     var row_ = el("div", { cls: "row" }, [yes, edit, btn("Throw away", function () { act(it, "discard", li); }, "quiet")]);
     var further = it.job ? teller(it.job, it.title, "Take it further", "It is at it again.", function () { li.remove(); setItems(items.filter(function (x) { return x.id !== it.id; })); $("forYouClose").focus(); lookAtJobs(); }) : null;
-    [el("h3", { text: title(it.title) }), p, further, row_].forEach(function (n) { if (n) li.appendChild(n); });
+    [el("h3", { text: title(it.title) }), p, $("forYou").hidden ? null : drawnOf(it.page), filingOf(it.filing), readOf(it.read), pagesOf(it.pages), further, row_].forEach(function (n) { if (n) li.appendChild(n); });
     return li;
   }
   function act(it, kind, li, text) {
@@ -966,7 +1254,14 @@ body.dragging #drop { display: grid; }
     if (card_ && thread.contains(card_)) card_.replaceChildren(b); else card_ = add(el("div", { cls: "msg them" }, [b]));
     if (c.done) { card_ = null; signed(true); }
   }
-  function signed(yes) { here.out = !yes; showNow(); var l = $("signline"); if (yes && l) l.remove(); if (!yes && !l) add(el("div", { cls: "msg them", id: "signline" }, [wrong("I'm not signed in yet, so I can't think.", btn("Sign in", signIn, "primary"))])); }
+  function signed(yes) {
+    here.out = !yes && !here.small; showNow();
+    var l = $("signline"), g = $("again"); if (yes) { here.small = false; if (l) l.remove(); if (g) g.remove(); }
+    if (yes || l) return;
+    // With the small AI it is a quiet line under the herd: the welcome stays the first thing to see.
+    if (here.small) $("hello").appendChild(el("div", { id: "signline", cls: "small" }, [el("p", { text: "The small AI on this computer answers for now. It is private, but it knows less." }), btn("Sign in for a better one", signIn)]));
+    else add(el("div", { cls: "msg them", id: "signline" }, [wrong("I'm not signed in yet, so I can't think.", btn("Sign in", signIn, "primary"))]));
+  }
 
   // ---------- what the app tells ----------
   window.rappter = {
@@ -983,10 +1278,20 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "jobs") { $("jobsBtn").hidden = !ev.n && !ev.planned; $("jobsBtn").textContent = ev.n ? ev.n + (ev.n > 1 ? " jobs" : " job") : (ev.planned || 0) + " planned"; }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
-      else if (ev.type === "shown") { looked = true; if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
+      else if (ev.type === "shown") { looked = true; away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
     },
     state: function () { return { now: document.body.dataset.now, items: items.length, to: now.name }; }
   };
+
+  // Back after some hours: one quiet line on what happened meanwhile (away.rs). It is not part of the talk.
+  function away() {
+    send({ t: "away" }).then(function (r) {
+      if (!r.line) return;
+      if ($("away")) $("away").remove();
+      var p = el("p", { id: "away" }, [el("span", { text: hidePaths(r.line) + (r.open ? " " : "") }), r.open ? btn("Show me", function () { forYou(true); }, "link") : null]);
+      if (document.body.classList.contains("talking")) { thread.appendChild(p); toBottom(); } else $("hello").appendChild(p);
+    });
+  }
 
   // Escape goes back one step, and at the end puts the window away.
   document.addEventListener("keydown", function (e) {
@@ -1014,7 +1319,7 @@ body.dragging #drop { display: grid; }
     send({ t: "first-herd" }).then(function (r) {
       if (r.offline || !r.herd) return;
       if (!r.ready && tries++ < 100) setTimeout(firstHerd, 3000);
-      var egg = el("button", { type: "button", cls: "other", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
+      var egg = el("button", { type: "button", cls: "other new", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
       egg.addEventListener("click", hatchOne);
       if (!r.herd.length && !r.ready) return;
       var all = r.herd.map(function (x) { return row(x, function () { visit(x); }); });
@@ -1029,7 +1334,7 @@ body.dragging #drop { display: grid; }
       begin();
     });
   }
-  function look() { if (!document.hidden && document.hasFocus()) looked = true; }
+  function look() { if (!document.hidden && document.hasFocus()) { if (!looked) away(); looked = true; } }
   window.addEventListener("focus", look); look();
 
   // ---------- start ----------
@@ -1039,12 +1344,13 @@ body.dragging #drop { display: grid; }
     if (r.name) { ME.name = r.name; if (now === ME) $("name").textContent = document.title = r.name; }
     ME.outside = r.assistant || null;
     if (r.getting) thread.appendChild(el("div", { cls: "quietline", text: r.getting }));
+    here.small = r.small === true;
     if (r.signed_in === false) signed(false);
     setItems(Array.isArray(r.inbox) ? r.inbox : []);
     // What was said before stands above, one scroll up; the first thing to see is one calm line.
     send({ t: "past" }).then(function (p) {
       var hello = $("hello"), at = hello.parentNode, stick = nearBottom();
-      (p.turns || []).forEach(function (t) { at.insertBefore(el("div", { cls: t.me ? "msg me" : "msg them" }, [t.me ? el("div", { cls: "words", text: hidePaths(t.text) }) : shown(t.text)]), hello); });
+      (p.turns || []).forEach(function (t) { at.insertBefore(el("div", { cls: t.me ? "msg me" : "msg them" }, [t.me ? el("div", { cls: "words", text: hidePaths(t.text) }) : shown(t.text), drawnOf(t.page)]), hello); });
       if (stick) toBottom();
     });
   });

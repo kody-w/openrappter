@@ -32,6 +32,9 @@ jobs:
           # Without a sign-in only a Mac has a model of its own; elsewhere it says how to sign in.
           grep -qE '51|Sign in' said.txt && ! grep -q 'think yet' said.txt
           test -d ~/.openrappter/mind/python && test ! -e ~/.brainstem
+      - name: every line of the dino's menu does something, chosen with real keys
+        if: runner.os == 'macOS'
+        run: bash scripts/try-menu.sh target/release/openrappter
       - name: the Windows download carries no kernel copy (one brain, ADR 0001)
         if: runner.os == 'Windows'
         shell: bash

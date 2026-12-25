@@ -951,6 +951,16 @@ pub fn first_launch(home: &Path) -> bool {
     std::fs::write(&file, welcome_page(home)).is_ok() && crate::ui_page::show_later(home, &file).is_ok()
 }
 
+/// The opening shows in its place (opening.rs): the welcome is there when asked for (`welcome`), and not by itself.
+pub fn opening_instead(home: &Path) {
+    let marker = dir(home).join("welcomed");
+    if marker.exists() { return; }
+    let _ = std::fs::create_dir_all(dir(home));
+    crate::kept::automatic_history(home);
+    let _ = std::fs::write(&marker, now_ms().to_string());
+    log(home, "opening.shown", json!({"how": "first launch"}));
+}
+
 /// A chat line that is an onboarding step, answered here with no mind. None: not one of ours.
 pub fn answer(home: &Path, text: &str) -> Option<String> {
     let t = text.trim();

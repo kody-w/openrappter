@@ -82,12 +82,20 @@ pub struct MindClient {
     pub timeout: Duration,
     /// What its chats can be called off by (`keyed`).
     key: Option<String>,
+    /// The picture of the window in front, for one question (`seeing`).
+    window: Option<String>,
+    /// The person sits at this computer and asks (`here`).
+    here: bool,
 }
 
 impl MindClient {
     /// The Mac app's own limit for a call: 45 seconds.
     pub fn new(base_url: &str) -> Self { Self::with_timeout(base_url, Duration::from_secs(45)) }
-    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None } }
+    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None, window: None, here: false } }
+    /// The person asks this themselves, at this computer: what they ask for may happen on their screen.
+    pub fn here(mut self) -> Self { self.here = true; self }
+    /// What this one question is about can be seen, too: a JPEG in base64.
+    pub fn seeing(mut self, window: Option<&str>) -> Self { self.window = window.map(String::from); self }
     pub fn port(&self) -> Option<u16> { parts(&self.base_url).map(|p| p.1) }
 
     /// One call: the status and the body, or why the mind could not be reached.
@@ -185,6 +193,9 @@ impl MindClient {
         if let Some(s) = session_id { body["session_id"] = json!(s); }
         if let Some(g) = to { body["user_guid"] = json!(g); }
         if let Some(k) = &self.key { body["idempotency_key"] = json!(k); }
+        // The person sits here and asks: what needs no AI may open on their screen (at_once.rs).
+        if self.here { body["here"] = json!(true); }
+        if let Some(p) = &self.window { body["window"] = json!({"name": "the window in front", "jpeg": p}); }
         let (status, data) = self.call("POST", "chat", Some(body.to_string().as_bytes()))?;
         let obj = object(&data).unwrap_or_default();
         let err = text(&obj, "error").unwrap_or_default();
@@ -213,21 +224,29 @@ pub fn without_note(words: &str) -> &str { words.split(NOTE).next().unwrap_or(wo
 
 /// Earlier turns as the mind should see them. An answer that ran agents (its `agent_logs`) goes back as real
 /// tool-call structure: assistant tool_calls, each agent's result, then the words. Text alone made the mind
-/// deny, 4 times in 5, that it had checked anything. The call arguments are not returned by the mind, so they
-/// are marked as not recorded rather than shown as empty.
+/// deny, 4 times in 5, that it had checked anything. What each was asked stands there too when it was kept (`calls`,
+/// transcript.rs); else it is marked as not recorded rather than shown as empty.
 pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
     let mut out = Vec::new();
+    let ran = |h: &BTreeMap<String, String>| h.get("agent_logs").is_some_and(|l| !l.trim().is_empty());
+    let newest = history.iter().rposition(ran);
     for (turn, h) in history.iter().enumerate() {
         let role = h.get("role").cloned().unwrap_or_default();
         let content = h.get("content").cloned().unwrap_or_default();
         let calls = if role == "assistant" { agent_calls(h.get("agent_logs").map(String::as_str).unwrap_or("")) } else { vec![] };
         if !calls.is_empty() {
-            let ids: Vec<String> = (0..calls.len()).map(|i| format!("call_hist_{turn}_{i}")).collect();
-            out.push(json!({"role": "assistant", "content": "", "tool_calls": calls.iter().zip(&ids).map(|((name, _), id)| json!({
-                "id": id, "type": "function",
-                "function": {"name": name, "arguments": "{\"note\": \"the arguments of this earlier call were not recorded\"}"}})).collect::<Vec<_>>()}));
-            for ((name, result), id) in calls.iter().zip(&ids) {
-                out.push(json!({"role": "tool", "tool_call_id": id, "name": name, "content": result.chars().take(2000).collect::<String>()}));
+            let mut kept: Vec<Value> = h.get("calls").and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+            let rows: Vec<(String, &str, &str, String, Value)> = calls.iter().enumerate().map(|(i, (name, result))| {
+                let own = kept.iter().position(|c| c["name"] == name.as_str()).map(|i| kept.remove(i)).unwrap_or_default();
+                let args = Some(own["args"].to_string()).filter(|a| a.starts_with('{') && a.len() <= if Some(turn) == newest { 12_000 } else { 4000 }).unwrap_or_else(|| "{\"note\": \"the arguments of this earlier call were not recorded\"}".into());
+                (format!("call_hist_{turn}_{i}"), name.as_str(), result.as_str(), args, own["round"].clone())
+            }).collect();
+            // What was asked for together stands together; what was asked for after an answer stands after it.
+            for group in rows.chunk_by(|a, b| a.4 == b.4) {
+                out.push(json!({"role": "assistant", "content": "", "tool_calls": group.iter().map(|(id, name, _, args, _)| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}})).collect::<Vec<_>>()}));
+                for (id, name, result, _, _) in group {
+                    out.push(json!({"role": "tool", "tool_call_id": id, "name": name, "content": as_seen(result, if Some(turn) == newest { 12_000 } else { 2000 })}));
+                }
             }
         }
         out.push(json!({"role": role, "content": content}));
@@ -235,8 +254,77 @@ pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
     out
 }
 
+/// The same for a talk that some other program sends along (a Brainstem's page, a kept transcript): what ran stands beside
+/// its answers there. A talk that is already in the mind's own form, or holds nothing that ran, stays as it is.
+pub fn with_what_ran(ask: &mut serde_json::Map<String, Value>) {
+    let Some(all) = ask.get("conversation_history").and_then(Value::as_array) else { return };
+    let ran = |m: &Value| m["agent_logs"].as_str().is_some_and(|l| !l.trim().is_empty());
+    let plain = |m: &Value| m["content"].is_string() && m["tool_calls"].is_null() && matches!(m["role"].as_str(), Some("user" | "assistant"));
+    if !all.iter().any(ran) || !all.iter().all(plain) { return; }
+    let turns: Vec<BTreeMap<String, String>> = all.iter().map(|m| ["role", "content", "agent_logs"].iter().filter_map(|k| Some((k.to_string(), m[*k].as_str()?.to_string())))
+        .chain(m["calls"].is_array().then(|| ("calls".to_string(), m["calls"].to_string()))).collect()).collect();
+    ask.insert("conversation_history".into(), json!(history_messages(&turns)));
+}
+
+/// The pages on the web that were really read for an answer, and what a search brought when none was: from what ran
+/// (`agent_logs`), never from what the answer says of itself. Each once, as {"title", "url", "read"}.
+pub fn pages(logs: &str) -> Vec<Value> {
+    let (mut read, mut found): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+    let add = |to: &mut Vec<Value>, v: &Value, is: bool| if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+        let u: String = u.chars().take(1500).collect();
+        if !u.contains(char::is_whitespace) && !to.iter().any(|p| p["url"] == u) { to.push(json!({"title": v["title"].as_str().unwrap_or("").chars().take(120).collect::<String>(), "url": u, "read": is})); }
+    };
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "Web") {
+        let Ok(v) = serde_json::from_str::<Value>(result) else { continue };
+        if v["status"] != "success" { continue; }
+        if v["text"].as_str().is_some_and(|t| !t.trim().is_empty()) { add(&mut read, &v, true); }
+        for r in v["results"].as_array().into_iter().flatten().take(4) { add(&mut found, r, false); }
+    }
+    let mut all = if read.is_empty() { found } else { read };
+    all.truncate(8);
+    all
+}
+
+/// The files that were really read for an answer, by the names ReadFile gave them. Of a search only those that held the words;
+/// of one through a folder only when none of them was then read by its name, for then that one was meant.
+pub fn files_read(logs: &str) -> Vec<String> {
+    let (mut out, mut found): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let add = |to: &mut Vec<String>, r: &Value| if let Some(f) = r["file"].as_str().filter(|_| r["text"].is_string()) { if !to.iter().any(|o| o == f) { to.push(f.into()); } };
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "ReadFile") {
+        let Ok(v) = serde_json::from_str::<Value>(result) else { continue };
+        if v["status"] != "success" || v["places"] == 0 { continue; }
+        for r in std::iter::once(&v).chain(v["read"].as_array().into_iter().flatten()) { add(&mut out, r); }
+        for r in v["files"].as_array().into_iter().flatten() { add(&mut found, r); }
+    }
+    if !found.iter().any(|f| out.contains(f)) { out.extend(found); }
+    out.truncate(100);
+    out
+}
+
+/// The files that were made for an answer: the filled copies of forms (forms.rs), of one form only the last, calendar files (dates.rs), and letters and tables (`agents/make_file_agent.py`).
+pub fn files_made(logs: &str) -> Vec<String> {
+    let mut out: Vec<(String, String)> = vec![];
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "ChangeFile" || n == "DraftMail" || n == "Photo" || n == "WorkItOut") {
+        let Some(v) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success") else { continue };
+        // One, or several at once (photos made smaller).
+        for f in v["made"].as_str().into_iter().chain(v["made"].as_array().into_iter().flatten().filter_map(|f| f.as_str())) {
+            // Made again under the same name in one answer: the first try came out wrong. Only the last is shown; the file itself stays where it is.
+            let of = v["named"].as_str().unwrap_or(f.split(" filled").next().unwrap_or("")).to_string();
+            out.retain(|(o, _)| *o != of); out.push((of, f.to_string()));
+        }
+    }
+    out.into_iter().map(|(_, f)| f).collect()
+}
+
+/// An earlier result, no longer than `most`. A cut says that it is one: without that a mind takes back what it rightly read.
+fn as_seen(result: &str, most: usize) -> String {
+    let all = result.chars().count();
+    if all <= most { return result.into(); }
+    format!("{} [Cut here to save room: {} more letters stood here when you read it. What you said about them then still holds.]", result.chars().take(most).collect::<String>(), all - most)
+}
+
 /// `[Agent] result` blocks from a mind's agent_logs (a result may span lines until the next `[Agent]`).
-fn agent_calls(logs: &str) -> Vec<(String, String)> {
+pub(crate) fn agent_calls(logs: &str) -> Vec<(String, String)> {
     let mut calls: Vec<(String, String)> = Vec::new();
     for line in logs.lines() {
         let head = line.strip_prefix('[').and_then(|r| r.split_once(']'))
@@ -258,6 +346,25 @@ mod history_tests {
         m
     }
     #[test]
+    fn the_files_behind_an_answer_are_those_that_were_read() {
+        let logs = r#"[ReadFile] {"status": "success", "files": 3, "read": [{"file": "water.pdf", "text": "Due"}, {"file": "shut.pdf", "message": "It is locked."}]}
+[ReadFile] {"status": "error", "file": "x.pdf", "message": "no"}
+[ReadFile] {"status": "success", "file": "water.pdf", "text": "Due January 3"}
+[ReadFile] {"status": "success", "file": "none.txt", "places": 0, "text": "These words do not stand in it."}
+[Web] {"status": "success", "file": "web.txt", "text": "x"}"#;
+        assert_eq!(files_read(logs), ["water.pdf"]);
+        let search = "[ReadFile] {\"status\":\"success\",\"folder\":\"Papers\",\"found\":3,\"files\":[{\"file\":\"a.pdf\",\"text\":\"x\"},{\"file\":\"b.pdf\",\"text\":\"y\"},{\"file\":\"c.pdf\"}]}";
+        assert_eq!(files_read(search), ["a.pdf", "b.pdf"]);
+        let form = |m: &str| format!("[FillForm] {{\"status\":\"success\",\"made\":\"{m}\"}}\n");
+        assert_eq!(files_made(&format!("{}{}{}[FillForm] {{\"status\":\"success\",\"fields\":[]}}", form("lease filled.pdf"), form("tax filled.pdf"), form("lease filled 2.pdf"))), ["tax filled.pdf", "lease filled 2.pdf"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Letter.docx\"}\n[MakeFile] {\"status\":\"error\",\"message\":\"no\"}"), ["Letter.docx"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Year.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Rent.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Year 2.pdf\",\"named\":\"Year.pdf\"}"), ["Rent.pdf", "Year 2.pdf"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":\"Part 1.pdf\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"Part 2.pdf\"}"), ["Part 1.pdf", "Part 2.pdf"]);
+        assert_eq!(files_made("[DraftMail] {\"status\":\"success\",\"made\":\"Mail Hi.eml\"}"), ["Mail Hi.eml"]);
+        assert_eq!(files_made("[MakeFile] {\"status\":\"success\",\"made\":[\"a.jpg\",\"b.jpg\"]}"), ["a.jpg", "b.jpg"]);
+        assert_eq!(files_read(&format!("{search}\n[ReadFile] {{\"status\":\"success\",\"file\":\"b.pdf\",\"text\":\"y and all\"}}")), ["b.pdf"], "the one it then read whole");
+    }
+    #[test]
     fn an_answer_that_ran_agents_goes_back_as_tool_calls() {
         let h = vec![turn("user", "newest download?", None), turn("assistant", "a.html", Some("[Files] Newest:\n- a.html\n[Battery] 80%"))];
         let m = history_messages(&h);
@@ -268,6 +375,33 @@ mod history_tests {
         assert_eq!(m[2]["tool_call_id"], m[1]["tool_calls"][0]["id"]);
         assert_eq!(m[4]["content"], "a.html");
         assert!(m.iter().all(|x| x.get("agent_logs").is_none()));
+        // What was asked, when it was kept: each call gets its own, and one that was not kept says so.
+        let mut h = h; h[1].insert("calls".into(), r#"[{"name":"Battery","args":{"of":"mouse"}},{"name":"Other","args":{}}]"#.into());
+        let m = history_messages(&h);
+        assert_eq!(m[1]["tool_calls"][1]["function"]["arguments"], r#"{"of":"mouse"}"#);
+        assert!(m[1]["tool_calls"][0]["function"]["arguments"].as_str().unwrap().contains("not recorded"));
+        // One after the other, not together.
+        h[1].insert("calls".into(), r#"[{"name":"Files","args":{},"round":1},{"name":"Battery","args":{},"round":2}]"#.into());
+        let m = history_messages(&h);
+        assert_eq!(m.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "assistant", "tool", "assistant", "tool", "assistant"], "{m:?}");
+    }
+    #[test]
+    fn a_long_result_goes_back_whole_while_it_is_the_newest_and_a_cut_says_so() {
+        let long = format!("[Web] {}", "é".repeat(9000));
+        let h = [turn("assistant", "one", Some(&long)), turn("assistant", "two", Some(&long)), turn("user", "go on", None)];
+        let m = history_messages(&h);
+        let (old, new) = (m[1]["content"].as_str().unwrap(), m[4]["content"].as_str().unwrap());
+        assert_eq!(new.chars().count(), 9000);
+        assert!(old.starts_with(&"é".repeat(2000)) && old.contains("7000 more letters stood here"), "{}", &old[4000..]);
+    }
+    #[test]
+    fn the_pages_come_from_what_ran() {
+        let search = r#"[Web] {"status": "success", "results": [{"title": "A", "url": "https://a.example/1"}, {"title": "Bad", "url": "javascript:alert(1)"}]}"#;
+        let read = r#"[Web] {"status": "success", "url": "https://b.example/2", "title": "B", "text": "[Web] is a word here"}"#;
+        assert_eq!(pages(search), vec![json!({"title": "A", "url": "https://a.example/1", "read": false})]);
+        let both = format!("{search}\n{read}\n{read}\n[Web] {{\"status\": \"error\", \"url\": \"https://c.example\"}}\n[Notes] {{\"status\": \"success\", \"url\": \"https://d.example\", \"text\": \"x\"}}");
+        assert_eq!(pages(&both), vec![json!({"title": "B", "url": "https://b.example/2", "read": true})], "what was read counts, and only what the web ability read");
+        assert!(pages("").is_empty());
     }
     #[test]
     fn plain_turns_stay_plain() {
@@ -298,7 +432,7 @@ fn safe_page(url: &str) -> bool {
 
 /// Split a reply into its main words and its senses: `|||VOICE||| spoken version` becomes senses["voice"].
 /// A marker is three bars, a capital letter, 1 to 15 more capitals, digits or underscores, three bars.
-fn parse_senses(reply: &str) -> (String, BTreeMap<String, String>) {
+pub(crate) fn parse_senses(reply: &str) -> (String, BTreeMap<String, String>) {
     let b = reply.as_bytes();
     let mut marks: Vec<(usize, usize, String)> = vec![];   // where it starts, where it ends, its name
     let mut i = 0;
@@ -349,7 +483,7 @@ impl MindRunner {
         if let Some(s) = env.get("OPENRAPPTER_MIND").filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace)) { candidates.push(s.clone()); }
         let global = own_mind_url();
         if global != NO_MIND && !candidates.contains(&global) { candidates.push(global); }
-        Self { candidates, log: Arc::new(|_| {}), make_client: Arc::new(|url, limit| MindClient::with_timeout(url, limit)),
+        Self { candidates, log: Arc::new(|_| {}), make_client: Arc::new(MindClient::with_timeout),
             heal: Arc::new(crate::one_mind::wake) }
     }
 
@@ -481,8 +615,35 @@ pub const TAKE_BACK: (&str, &str) = ("take_back_agent.py", include_str!("../agen
 pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_agent.py"));
 /// Do a long job in the background with its own deck (play.rs).
 pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents/long_job_agent.py"));
+/// Look something up: read a page, or search the web (look_up.rs).
+pub const WEB: (&str, &str) = ("web_agent.py", include_str!("../agents/web_agent.py"));
+/// Read a file the person handed over: a PDF, a photo, a Word or Excel file (given.rs).
+pub const READ_FILE: (&str, &str) = ("read_file_agent.py", include_str!("../agents/read_file_agent.py"));
+/// Propose where files go; the person says yes in the window (filing.rs).
+pub const FILE_AWAY: (&str, &str) = ("file_away_agent.py", include_str!("../agents/file_away_agent.py"));
+/// Fill in a PDF form the person handed over, as a copy (forms.rs).
+pub const CALENDAR: (&str, &str) = ("calendar_agent.py", include_str!("../agents/calendar_agent.py"));
+pub const FILL_FORM: (&str, &str) = ("fill_form_agent.py", include_str!("../agents/fill_form_agent.py"));
+/// Make a Word, Excel or text file of what was written; it stands under the answer.
+pub const MAKE_FILE: (&str, &str) = ("make_file_agent.py", include_str!("../agents/make_file_agent.py"));
+/// Change a file of theirs as they asked, as a copy.
+pub const WORK_IT_OUT: (&str, &str) = ("work_it_out_agent.py", include_str!("../agents/work_it_out_agent.py"));
+pub const CHANGE_FILE: (&str, &str) = ("change_file_agent.py", include_str!("../agents/change_file_agent.py"));
+/// Write a mail that the person sends themselves (mail.rs).
+pub const PHOTO: (&str, &str) = ("photo_agent.py", include_str!("../agents/photo_agent.py"));
+pub const DRAFT_MAIL: (&str, &str) = ("draft_mail_agent.py", include_str!("../agents/draft_mail_agent.py"));
+/// One button in the window in front, pressed after a yes (press.rs).
+pub const PRESS: (&str, &str) = ("press_button_agent.py", include_str!("../agents/press_button_agent.py"));
+/// A mark on the button they look for (show_where.rs).
+pub const SHOW_WHERE: (&str, &str) = ("show_where_agent.py", include_str!("../agents/show_where_agent.py"));
+/// Lots, teams, dice: drawn by the computer, never thought up.
+pub const CHANCE: (&str, &str) = ("chance_agent.py", include_str!("../agents/chance_agent.py"));
+/// Find what was said in earlier talks, and when (transcript.rs keeps them).
+pub const PAST_TALKS: (&str, &str) = ("past_talks_agent.py", include_str!("../agents/past_talks_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
 pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));
+/// The person's own raptr asks another one of the herd (herd.rs); no other raptr has it, so none can ask in circles.
+pub const HERD: (&str, &str) = ("herd_agent.py", include_str!("../agents/herd_agent.py"));
 pub const SHOW_PAGE: (&str, &str) = ("show_page_agent.py", include_str!("../agents/show_page_agent.py"));
 
 /// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,

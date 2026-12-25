@@ -72,30 +72,27 @@ pub fn desk(words: &str, files: &[String], cwd: &Path) -> Value {
 /// The conversation of the window's own box, kept as a brainstem.json (transcript.rs).
 pub const WINDOW: &str = "openrappter-app";
 
-/// Whether the words name a file or folder that is there: only then is it work for a helper.
-fn names_a_file(words: &str, cwd: &Path) -> bool {
-    let home = crate::needs::home();
-    words.split_whitespace().map(|w| w.trim_matches(|c: char| "\"'`,;:!?()".contains(c)).trim_end_matches('.')).filter(|w| w.len() > 2 && w.contains(['.', '/']))
-        .any(|w| match w.strip_prefix("~/") { Some(r) => home.join(r).exists(), None => cwd.join(w).exists() })
-}
-
-/// One message from the window's box. The mind answers it, as through any other door; only work on a file or folder that
-/// is named goes to a helper first, and what the helper has only a question or small talk for goes to the mind too.
+/// One message from the window's box. The mind answers it, as through any other door, also what comes with files. Only
+/// "later ..." is work for a helper.
 pub fn answer(words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value { answer_after(None, words, files, cwd, mind, home) }
 /// `heard`: the last answer was read aloud and cut off, and this is as much of it as the person heard.
 pub fn answer_after(heard: Option<&str>, words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value {
     // Private words go to the mind, which keeps them here; a helper might ask an AI outside.
     if crate::one_mind::private(words, &crate::pack::python_for(&front_desk().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or(".".into()))) {
-        return ask_mind_as(words, mind, home, None, note(files, heard).as_deref());
+        return ask_mind_as(words, mind, home, None, note(home, words, files, heard).as_deref());
     }
-    if !files.is_empty() || words.trim_start().starts_with("later ") || names_a_file(words, cwd) {
+    if words.trim_start().starts_with("later ") {
         let done = desk(words, files, cwd);
         if !done["receipt"].is_null() || done["later"].is_object() || done["card"].is_object() { return done; }
     }
-    ask_mind_as(words, mind, home, None, note(files, heard).as_deref())
+    ask_mind_as(words, mind, home, None, note(home, words, files, heard).as_deref())
 }
-fn note(files: &[String], heard: Option<&str>) -> Option<String> {
-    let v: Vec<String> = [(!files.is_empty()).then(|| about(files)), heard.map(cut_off)].into_iter().flatten().collect();
+/// The texts in a list the page sent.
+pub fn list(v: &Value) -> Vec<String> { v.as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }
+fn note(home: &Path, words: &str, files: &[String], heard: Option<&str>) -> Option<String> {
+    crate::given::name_folders(home, &crate::herd::me(home), words);
+    let given = crate::given::hand(home, &crate::herd::me(home), &[files.to_vec(), crate::given::named(words)].concat());
+    let v: Vec<String> = [(!given.is_empty()).then(|| crate::given::note(&given)), heard.map(cut_off)].into_iter().flatten().collect();
     (!v.is_empty()).then(|| v.join("; and "))
 }
 /// What it is told when the person cut its voice off. Only the end of what they heard: the whole answer is in the talk.
@@ -106,15 +103,29 @@ pub fn cut_off(heard: &str) -> String {
     format!("your last answer was read aloud and the person cut you off. They heard it as far as \"{end}\" and nothing after that. Do not begin it again; what they did not hear, they do not know")
 }
 
-fn about(files: &[String]) -> String { format!("it is about these files: {}", files.join(", ")) }
-
 /// What was said in the window before, also before a restart.
 pub fn past(home: &Path) -> Value {
-    let turns = crate::transcript::said_before(home, WINDOW, 20);
-    json!({"turns": turns.iter().map(|(who, words)| json!({"me": who == "user", "text": words})).collect::<Vec<_>>()})
+    json!({"turns": crate::transcript::shown_before(home, home, WINDOW, 20).into_iter().map(|t| {
+        let mut one = json!({"me": t["role"] == "user", "text": t["content"]});
+        if t["page"].is_object() { one["page"] = t["page"].clone(); }
+        one
+    }).collect::<Vec<_>>()})
 }
 
 /// `to`: another raptr's home (herd.rs), whose talk is its own. `note`: goes along for this turn only.
+/// The pages it read go to the window with the answer; only those can be opened from there (thread_bridge.rs).
+static SHOWN: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+pub fn show_pages(p: Vec<Value>) -> Vec<Value> {
+    let mut all = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() > 2000 { all.clear(); }
+    all.extend(p.iter().filter_map(|x| x["url"].as_str().map(String::from)));
+    p
+}
+pub fn was_shown(url: &str) -> bool { SHOWN.lock().unwrap_or_else(|e| e.into_inner()).contains(url) }
+
+/// What the person hears when no sign-in here is good any more.
+const TURNED_DOWN: &str = "GitHub no longer accepts my sign-in, so I need you to sign in again.";
+
 pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note: Option<&str>) -> Value {
     // The first start on a new computer: the question waits until there is something to think with.
     let late = crate::own_brainstem::wait(std::time::Duration::from_secs(600)).then(crate::mind::own_mind_url);   // where it opened
@@ -122,11 +133,27 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     let talks = to.map(|g| crate::herd::talks(home, g));
     // The mind keeps nothing between two asks, like any Brainstem: the talk so far goes along.
     let before = crate::transcript::turns_before(talks.as_deref().unwrap_or(home), WINDOW, 20);
-    let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150));
+    let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150)).here();
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
-        Ok(r) => json!({"ok": true, "sentence": r.text}),
+        Ok(r) => {
+            let p = show_pages(crate::mind::pages(&r.agent_logs));
+            let mut v = json!({"ok": true, "sentence": r.text});
+            if !p.is_empty() { v["pages"] = p.into(); }
+            // What it drew stands under its words (ui_page.rs).
+            if let (words, Some(page)) = crate::ui_page::in_talk(home, &r.raw, &r.agent_logs) { v["sentence"] = json!(words); v["page"] = page; }
+            let read = crate::filing::read_for(home, &to.map_or_else(|| crate::herd::me(home), String::from), &r.agent_logs);
+            if !read.is_empty() { v["read"] = read.into(); }
+            // What it proposes to move, with the button that does it.
+            let f = crate::filing::all_fresh(home, to);
+            if !f.is_empty() { v["filing"] = f.into(); }
+            // The button it would press, and the yes that is needed for it.
+            if let Some(p) = crate::press::fresh(home) { v["press"] = p; }
+            // The small AI here answered because GitHub no longer accepts the sign-in: that is said, with the button.
+            if crate::brainstem::turned_down(home) { v["again"] = json!(TURNED_DOWN); }
+            v
+        }
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
-            json!({"ok": false, "fix": "signin", "sentence": "I'm not signed in yet, so I can't think. Nothing was done."}),
+            json!({"ok": false, "fix": "signin", "sentence": if crate::brainstem::turned_down(home) { format!("{TURNED_DOWN} Nothing was done.") } else { "I'm not signed in yet, so I can't think. Nothing was done.".into() }}),
         // It has the question, but its answer did not come: some of the work may be done.
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),
@@ -155,13 +182,16 @@ fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let draft = e.refs.iter().find(|r| Path::new(r).is_file()).and_then(|r| std::fs::read_to_string(r).ok());
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
     let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join("\n").chars().take(200).collect();
-    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r))})
+    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "filing": e.refs.first().and_then(|r| crate::play::of_result(home, r)).and_then(|j| crate::filing::of_job(home, &j)), "read": e.refs.first().map_or(vec![], |r| crate::play::read_of(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
 }
 
 /// Finished work waiting for a yes, newest first (fix-voice's inbox, read from the Record).
 pub fn inbox(home: &Path) -> Vec<Value> {
     let mut w: Vec<Value> = crate::inbox::waiting(home).iter().map(|e| item_json(home, e)).collect();
     w.reverse();
+    // Files that somebody was asked about and gave no word on. For the first minutes the question stands in the talk.
+    w.extend(crate::filing::waiting(home, 600.0).into_iter().map(|f| json!({"id": f["key"], "only": true, "filing": f})));
+    w.extend(crate::press::waiting(home).map(|p| json!({"id": p["key"], "only": true, "press": p})));
     w
 }
 
@@ -195,6 +225,8 @@ pub fn hello(home: &Path) -> Value { json!({"name": crate::name::get(home).unwra
 /// The script that hands a reply to the page.
 pub fn reply_script(id: &str, mut r: Value) -> String { r["id"] = json!(id); format!("window.rappter&&rappter.reply({r})") }
 pub fn event_script(ev: &Value) -> String { format!("window.rappter&&rappter.event({ev})") }
+/// The event in such a script, for another page of ours (the opening's).
+pub fn event_in(js: &str) -> Option<Value> { serde_json::from_str(js.strip_prefix("window.rappter&&rappter.event(")?.strip_suffix(')')?).ok() }
 
 #[cfg(test)]
 mod tests {
@@ -252,7 +284,7 @@ mod tests {
         let h = std::env::temp_dir().join(format!("orp-chat-past-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         assert_eq!(past(&h), json!({"turns": []}));
-        crate::transcript::keep(&h, WINDOW, false, "hi", &json!({"response": " Hello. ", "model": "m"}));
+        crate::transcript::keep(&h, WINDOW, false, "hi", &json!({"response": " Hello. ", "model": "m"}), &serde_json::Value::Null);
         assert_eq!(past(&h), json!({"turns": [{"me": true, "text": "hi"}, {"me": false, "text": "Hello."}]}));
         let (url, asked) = mind("200 OK", r#"{"response":"ok","session_id":"openrappter-app"}"#);
         answer("asdfadsf", &[], Path::new("/"), &url, &h);
@@ -269,17 +301,16 @@ mod tests {
         assert!(answer("asdfadsf", &[], Path::new("/"), "http://127.0.0.1:0", Path::new("/nowhere"))["sentence"].as_str().unwrap().contains("couldn't think"));
     }
     #[test]
-    fn a_helper_only_gets_work_on_a_file_that_is_there_and_never_answers_with_a_question() {
+    fn whatever_is_asked_also_about_a_file_goes_to_the_mind() {
         let d = std::env::temp_dir().join(format!("orp-chat-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("todo.md"), "- [ ] call the bank").unwrap();
-        assert!(names_a_file("plan my week from todo.md", &d) && names_a_file("What does \"./todo.md\" say?", &d));
-        for w in ["plan my week from other.md", "How many days until 21 June 2027?", "is it 3.5 or 4/5", "Learn to count the days until a date"] { assert!(!names_a_file(w, &d), "{w}"); }
-        // The words that a helper once met with "Which file has your numbers?".
-        for w in ["Learn to count the days until a date", "How many days from 24 December 2026 until 21 June 2027?", "who are you", "what is in ./"] {
+        // Words that a helper once took for its own: "Here is the plan for today", "Which file has your numbers?".
+        let todo = d.join("todo.md").to_string_lossy().into_owned();
+        for w in ["What does this say, and what do I have to do today?", "plan my week from todo.md", "Learn to count the days until a date", "How many days from 24 December 2026 until 21 June 2027?", "who are you", "what is in ./"] {
             let (url, asked) = mind("200 OK", r#"{"response":"the mind","session_id":"openrappter-app"}"#);
-            assert_eq!(answer(w, &[], &d, &url, Path::new("/nowhere"))["sentence"], "the mind", "{w}");
+            assert_eq!(answer(w, std::slice::from_ref(&todo), &d, &url, Path::new("/nowhere"))["sentence"], "the mind", "{w}");
             asked.join().unwrap();
         }
         let _ = std::fs::remove_dir_all(&d);

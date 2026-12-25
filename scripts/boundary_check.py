@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse added lines that look like private material (docs/PACK-ENGINE.md, "Boundary check").
 
-Usage: boundary_check.py [BASE]   judge lines added since BASE (default origin/main).
+Usage: boundary_check.py [BASE [HEAD]]   judge lines added since BASE (default origin/main). With no BASE to compare with it fails.
 Generic patterns only; BOUNDARY_DENY (one regex per line) adds more without committing them.
 """
 import os, re, subprocess, sys
@@ -22,9 +22,13 @@ def rules():
     return r
 
 
-def main(base):
-    diff = subprocess.run(["git", "diff", "-U0", "--no-color", f"{base}...HEAD"], capture_output=True, text=True,
-                          errors="ignore").stdout
+def main(base, head="HEAD"):
+    diff = subprocess.run(["git", "diff", "-U0", "--no-color", f"{base}...{head}"], capture_output=True, text=True,
+                          errors="ignore")
+    if diff.returncode:
+        print(f"boundary_check: nothing was checked, there is no {base} to compare with")
+        return 2
+    diff = diff.stdout
     path, n, hits = "?", 0, []
     rs = rules()
     for t in diff.splitlines():
@@ -48,4 +52,4 @@ def main(base):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "origin/main"))
+    sys.exit(main(*(sys.argv[1:3] or ["origin/main"])))

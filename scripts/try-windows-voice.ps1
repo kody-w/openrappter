@@ -1,0 +1,36 @@
+# try-windows-voice.ps1 <openrappter.exe> [folder for pictures]: on a Windows computer nobody sits at (GitHub's), in an empty
+# home: Ctrl, Alt and Space are really held down, a recording of "What time is it?" stands in for the microphone, the answer
+# has to come, and holding the keys again while it speaks has to stop it. No sound is made (OPENRAPPTER_NO_SIDE_EFFECTS).
+param([Parameter(Mandatory)][string]$App, [string]$Shots = "")
+$ErrorActionPreference = 'Stop'
+$at = Join-Path ([IO.Path]::GetTempPath()) ("hear-" + [Guid]::NewGuid()); New-Item -ItemType Directory $at | Out-Null
+Add-Type -AssemblyName System.Speech, System.Drawing, System.Windows.Forms
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile("$at\ask.wav"); $s.Speak('What time is it?'); $s.Dispose()
+Add-Type -Name Keys -Namespace Try -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+function Hold([bool]$down) { foreach ($k in $(if ($down) { 0x11, 0x12, 0x20 } else { 0x20, 0x12, 0x11 })) { [Try.Keys]::keybd_event($k, 0, $(if ($down) { 0 } else { 2 }), [UIntPtr]::Zero) } }
+function Shot($name) { if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$Shots\$name.png"); $g.Dispose(); $p.Dispose() } }
+function Said { if (Test-Path "$at\out.txt") { $f = [IO.File]::Open("$at\out.txt", 'Open', 'Read', 'ReadWrite'); $r = New-Object IO.StreamReader $f; $t = $r.ReadToEnd(); $r.Dispose(); $t } else { '' } }
+# Waits until the card says something that fits, after the first $from letters.
+function Until($fits, $secs, $from = 0) { $end = (Get-Date).AddSeconds($secs); while ((Get-Date) -lt $end) { $t = Said; if ($t.Length -gt $from -and $t.Substring($from) -match $fits) { return $true }; Start-Sleep -Milliseconds 60 }; return $false }
+foreach ($e in @{ USERPROFILE = $at; HOME = $at; OPENRAPPTER_HEAR_FILE = "$at\ask.wav"; OPENRAPPTER_SAY_CARD = '1'; OPENRAPPTER_NO_SIDE_EFFECTS = '1'; OPENRAPPTER_LAN_ALONE = '1' }.GetEnumerator()) { Set-Item "env:$($e.Key)" $e.Value }
+$p = Start-Process $App -PassThru -RedirectStandardOutput "$at\out.txt" -RedirectStandardError "$at\err.txt"
+$bad = @()
+try {
+  Start-Sleep 25   # the helper that hears is ready, and the first look for a mind is over
+  Hold $true
+  if (-not (Until 'card: Listening' 10)) { $bad += 'it does not listen while the keys are held' }
+  Start-Sleep 3; Shot listening; Hold $false
+  if (-not (Until "card: (Speaking|Idle|Answering|\w+): It.s \d" 40)) { $bad += 'no answer with the time' }
+  Shot answer
+  if (Until 'card: Speaking' 5) {
+    $from = (Said).Length; Hold $true
+    if (-not (Until 'card: Listening' 4 $from)) { $bad += 'it goes on speaking while the keys are held' }
+    Hold $false
+  } else { $bad += 'it did not speak' }
+  Start-Sleep 2; Shot after
+} finally {
+  Hold $false; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; Start-Sleep 1
+  Write-Host (Said); if (Test-Path "$at\err.txt") { Write-Host '--- err'; Get-Content "$at\err.txt" -Tail 20 }
+}
+if ($bad) { $bad | ForEach-Object { Write-Host "NO: $_" }; exit 1 }
+Write-Host 'works: hold the keys, ask for the time, hear it, cut it off'

@@ -21,7 +21,7 @@ fn only_safe_leftovers_are_offered_each_with_a_reason() {
         assert!(git(&clean, &["add", "."]) && git(&clean, &["commit", "-qm", "x"]));
         assert!(git(&clean, &["remote", "add", "origin", &bare.to_string_lossy()]) && git(&clean, &["push", "-q", "-u", "origin", "HEAD"]));
     }
-    let r = ai_leftovers_after(&root, &[temp.clone()], 0);
+    let r = ai_leftovers_after(&root, std::slice::from_ref(&temp), 0);
     let names: Vec<String> = r["items"].as_array().unwrap().iter().map(|i| std::path::Path::new(i["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().to_string()).collect();
     assert!(names.contains(&"claude-scratch-1".to_string()), "{names:?}");
     assert!(!names.iter().any(|n| n == "notes-from-me" || n == "codex-keepme"), "{names:?}");

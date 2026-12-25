@@ -127,6 +127,7 @@ def changes(began, tip):
     found = []
     for line in git("log", "--first-parent", "--reverse", "--format=%H%x09%cI%x09%s", f"{began}..{tip}").splitlines():
         commit, when, what = line.split("\t", 2)
+        when = re.sub("Z$", "+00:00", when)  # A newer git writes UTC as Z. The same change has to read the same with any git.
         counts = [row.split("\t") for row in git("diff", "--numstat", "--no-renames", "--diff-algorithm=myers", f"{commit}^1", commit).splitlines()]
         says = []
         for row in git("diff", "--no-renames", "--diff-filter=AM", "--name-status", f"{commit}^1", commit, "--", "changes/").splitlines():

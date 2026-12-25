@@ -17,8 +17,8 @@ import { common, workList, type PackFinding } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
-  toRepair, failsOnMain, isFailOnMain, type Attempt, type Job as Work, type Settings } from './state.js';
+import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, isStuck, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
+  toRepair, failsOnMain, isFailOnMain, type Attempt, type Job as Work, type Settings, type State } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -70,7 +70,7 @@ export interface Deps {
 // Watches one program from outside. When its time is up, when it is told to (its input closes), or when this process
 // ends in any way (its input closes then too), it ends the program with everything that program started: a tool can put
 // itself in a group of its own, so descendants are found by parent first and ended with the group.
-// It is started first and told what to watch at once, so the time a program runs unwatched is as short as it can be.
+// It is started first and told what to watch before the program may begin, so no program runs unwatched.
 const watchdog = `const {execFileSync}=require('child_process');let root=0;
 const end=()=>{if(!root)process.exit();const all=[];try{const kids={};for(const row of execFileSync('/bin/ps',['-axo','pid=,ppid='],{encoding:'utf8',timeout:5000}).split('\\n')){
 const [pid,up]=row.trim().split(/\\s+/).map(Number);if(pid)(kids[up]??=[]).push(pid)}
@@ -97,7 +97,10 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     const dog = group ? spawn(process.execPath, ['-e', watchdog, String(ms + 30_000)], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: {} }) : undefined;
     dog?.on('error', () => undefined);
     dog?.stdin.on('error', () => undefined);
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // The program waits until its watchdog knows it: were we killed in between, nobody would end it. If we are, `read` finds nothing and it never starts.
+    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdin?.on('error', () => undefined);
     let out = '';
     const add = (chunk: string) => { out = (out + chunk).slice(-400_000); };
     child.stdout.setEncoding('utf8').on('data', add);
@@ -113,6 +116,7 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
       fallback = setTimeout(() => { alone(); child.stdout.destroy(); child.stderr.destroy(); }, 10_000); // Should the watchdog itself be gone.
     };
     if (child.pid) dog?.stdin.write(String(child.pid));
+    child.stdin?.end('\n');
     const timer = setTimeout(kill, ms);
     running.add(kill);
     const end = () => { clearTimeout(timer); clearTimeout(fallback); running.delete(kill); if (!late) dog?.kill('SIGKILL'); };
@@ -122,7 +126,8 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
       fallback ??= setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000);
     });
     child.on('error', error => { end(); done({ code: null, out: error.message }); });
-    child.on('close', code => { end(); done({ code: late ? null : code, out: late ? `${out}\n${stopping ? 'Stopped by hand' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
+    // 126 and 127 are the shell's word that it could not start the program.
+    child.on('close', code => { end(); done({ code: late || group && (code === 126 || code === 127) ? null : code, out: late ? `${out}\n${stopping ? 'Stopped by hand' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
 }
 
@@ -230,14 +235,17 @@ let kept: { of: string; env: Promise<NodeJS.ProcessEnv> } | undefined;
  * not push, and gh takes such a token over the sign-in it keeps itself. So the person's own sign-in comes first, and a
  * token from the environment only where gh keeps none.
  */
-export function signedIn(): Promise<NodeJS.ProcessEnv> {
+export function signedIn(ms = minute): Promise<NodeJS.ProcessEnv> {
   const { GH_TOKEN, GITHUB_TOKEN, PATH } = process.env;
   if (!GH_TOKEN && !GITHUB_TOKEN) return Promise.resolve(process.env);
   const of = JSON.stringify([GH_TOKEN, GITHUB_TOKEN, PATH]);
   if (kept?.of !== of) {
     const own: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: '1' };
     delete own.GH_TOKEN; delete own.GITHUB_TOKEN;
-    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: minute, env: own }).then(() => own, () => process.env) };
+    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: ms, env: own }).then(() => own, error => {
+      if ((error as { killed?: boolean }).killed) kept = undefined; // No answer in time is none: ask again next time.
+      return process.env;
+    }) };
   }
   return kept.env;
 }
@@ -358,6 +366,20 @@ export function assistants(set: Settings, has = installed) {
 
 /** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
 export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
+
+/** Whether gh failed because GitHub does not take its sign-in, or it has none: no rate limit, and no network that is down. Only
+ * what gh itself wrote counts. The error's message also has the whole command in it, with the title of a pull request. */
+const signedOut = (error: unknown) => /\bHTTP 401\b|\bgh auth login\b/.test(String((error as { stderr?: unknown } | undefined)?.stderr ?? ''));
+/** Whether the sign-in is still lost that the last tries by itself met. gh is asked now: the note stays until the next try, and
+ * where this machine never rests there is none. No answer when they met something else, or when gh cannot tell. */
+export async function stillSignedOut(s: State): Promise<boolean | undefined> {
+  if (!isStuck(s) || !/gh is not signed in (to GitHub|with .*it says no answer)/s.test(s.stuck.why)) return undefined;
+  // Ten seconds for all of it: which sign-in counts is a question to gh too, and a locked keychain can keep it waiting.
+  const until = Date.now() + 10_000, env = await signedIn(10_000), left = until - Date.now();
+  if (left <= 0) return undefined;
+  return exec('gh', ['api', 'user'], { timeout: left, env: { ...env, GH_PROMPT_DISABLED: '1' } })
+    .then(() => false, error => signedOut(error) || undefined);
+}
 
 /** The last JSON object in an answer that fits. Assistants put words, or a code fence, round it. */
 export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
@@ -926,8 +948,12 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   try {
     let merged: string[] = [];
     if (!opts.local) {
-      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission')
-        .catch(error => `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`);
+      let unsure = false;
+      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(error => {
+        unsure = !signedOut(error);
+        return `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`;
+      });
+      if (unsure) return refused(`gh could not tell whether it may push to ${repo} (${right})`);
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo} (it says ${right || 'nothing'})`);
       // Another builder may use its own branch names; the finding's id is what they share.
       const other = z.object({ number: z.int(), headRefName: z.string().default(''), isCrossRepository: z.boolean().default(false) }).array()
@@ -1108,7 +1134,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       // Kept as it was, so that a later builder can show whether it would have seen it.
       // Kept only when the builder thought it good: one it had left as a draft with objections it had not let through.
       const thoughtGood = a.approved && a.outcome === 'opened';
-      const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
+      const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail, step: f.step, file: f.file }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
         mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, own: !!own, held: !!held, heard: ids, unsettled, conflict, fork }, started: () => {
           started = true;
@@ -1745,7 +1771,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${own} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}${a.pr === own ? '' : ` in #${a.pr}`}`);
-    } catch (error) { lines.push(`#${a.pr}: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
+    } catch (error) { lines.push(`#${a.pr}: could not look (${signedOut(error) ? 'gh is not signed in to GitHub: ' : ''}${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
     const s = buildState(home);
     // A repair can finish while this waits for GitHub. What it wrote is newer than what was looked at here.
     if (JSON.stringify(s.attempts[id]) !== was) continue;
@@ -1799,5 +1825,5 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
       }
     }
     return looked();
-  } catch (error) { return [`main: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`]; }
+  } catch (error) { return [`main: could not look (${signedOut(error) ? 'gh is not signed in to GitHub: ' : ''}${tail(error instanceof Error ? error.message : 'unknown error', 160)})`]; }
 }

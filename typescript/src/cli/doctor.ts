@@ -14,6 +14,7 @@
  *   - Memory system status
  *   - Disk space
  *   - Gateway port availability
+ *   - Builder: only when it is on, has something to do and gh has lost its sign-in
  *   - Pack: LAN listener, each paired member answering and advertising, unpaired machines nearby
  *
  * Output: colored table of check results (pass/warn/fail)
@@ -21,6 +22,9 @@
 
 import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
+import { upNext } from '../builder/growth.js';
+import { buildSettings, buildState, openPulls, stillSignedOut } from '../builder/index.js';
+import { installRoot } from '../update/index.js';
 import type { Command } from 'commander';
 import { execSync } from 'child_process';
 import { existsSync, statfsSync, statSync } from 'fs';
@@ -168,6 +172,15 @@ export function checkApiKeys(): CheckResult {
     message: `${configured.length} provider(s) configured`,
     detail: configured.map((p) => p.name).join(', '),
   };
+}
+
+/** Only a lost sign-in of gh: the builder met it at its last tries, and it is still so now. Nothing while it is off or has nothing to do. */
+export async function checkBuilder(home = homeDir()): Promise<CheckResult | undefined> {
+  const set = buildSettings(home);
+  if (set.mode === 'off') return undefined;
+  const s = buildState(home);
+  if (!(openPulls(s).length || upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
+  return { name: 'Builder', status: 'warn', message: 'gh is not signed in to GitHub, so the builder cannot work', detail: 'On this machine run: gh auth login' };
 }
 
 export async function checkDatabase(install = fileURLToPath(new URL('../../', import.meta.url))): Promise<CheckResult> {
@@ -322,6 +335,12 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checks.push(...await packChecks(HOME_DIR));
   } catch {
     checks.push({ name: 'Pack', status: 'warn', message: 'Could not check the pack' });
+  }
+  try {
+    const builder = await checkBuilder();
+    if (builder) checks.push(builder);
+  } catch {
+    checks.push({ name: 'Builder', status: 'warn', message: 'Could not check the builder' });
   }
   const older = olderBody(HOME_DIR);
   if (older) checks.unshift(

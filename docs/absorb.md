@@ -369,6 +369,8 @@ which members read as "holdings unknown". `peer.holdings` and a fold wait for a 
 requests. The CLI scans inline, so `openrappter absorb scan` always reads the disk.
 
 `openrappter doctor` reports the last scan time and any stall over one second in the last hour.
+A stall is named after what ran for most of the time the gateway did not answer: `check-in` when a check-in was in
+progress, otherwise `between check-ins`. What is running when the stall is reported, just after, does not count.
 On macOS and Windows, whose clocks run on during sleep, the time the system says it slept is taken off (on Windows for
 gaps of five seconds or more, from a minute after the gateway started). A gateway that
 was starved or stopped while the machine was awake still counts as stalled.

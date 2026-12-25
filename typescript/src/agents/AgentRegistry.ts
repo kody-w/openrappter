@@ -13,6 +13,7 @@ import { hotAgents, log } from '../lan/fold.js';
 import { activeVersion } from '../lan/holdings.js';
 import { pathToFileURL } from 'url';
 import { BasicAgent, grew } from './BasicAgent.js';
+import { takeInPython } from './python.js';
 import type { AgentInfo } from './types.js';
 
 export async function loadUserAgent(filePath: string) {
@@ -29,13 +30,18 @@ export class AgentRegistry {
   private agents: Map<string, BasicAgent> = new Map();
   private folded = new Map<string, BasicAgent>();
   private loaded = false;
+  private builtin = false;
 
   constructor(agentsDir: string) {
     this.agentsDir = agentsDir;
   }
 
   async discoverAgents(): Promise<void> {
-    if (this.loaded) return this.refreshFolded();
+    if (this.loaded) {
+      this.refreshFolded();
+      if (this.builtin) await takeInPython(this.agents);
+      return;
+    }
 
     let builtinFound = false;
     try {
@@ -75,6 +81,8 @@ export class AgentRegistry {
 
     this.loaded = true;
     this.refreshFolded();
+    this.builtin = builtinFound;
+    if (builtinFound) await takeInPython(this.agents);
   }
 
   private refreshFolded() {

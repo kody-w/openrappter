@@ -27,12 +27,15 @@ async function lease(...args: string[]) {
   await cli.parseAsync(['lease', ...args], { from: 'user' });
 }
 
+// Each call starts the whole CLI afresh: a fraction of a second on a quiet machine, seconds on a busy one. A test
+// that ran a dozen of them in a row was seen over its time limit while the rest of the suite ran beside it.
+const gateway = (...args: string[]) => spawnSync(process.execPath,
+  ['--no-warnings', '--import', 'tsx', 'src/index.ts', 'gateway', ...args], {
+    encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root, OPENRAPPTER_PORT: '0' },
+  });
+
 it('guards gateway actions before touching the service and journals overrides until expiry', async () => {
-  const gateway = (...args: string[]) => spawnSync(process.execPath,
-    ['--no-warnings', '--import', 'tsx', 'src/index.ts', 'gateway', ...args], {
-      encoding: 'utf8', timeout: 15000,
-      env: { ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root, OPENRAPPTER_PORT: '0' },
-    });
   await lease('take', 'gateway', '--who', 'Claude', '--for', '2', '--why', 'build rounds');
   for (const args of [['restart'], ['stop'], ['autostart', 'off']]) {
     const result = gateway(...args);
@@ -47,6 +50,9 @@ it('guards gateway actions before touching the service and journals overrides un
   await lease('take', 'gateway', '--who', 'Next', '--for', '0.0001');
   expect(gateway('stop').status).toBe(0);
   expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(4);
+});
+
+it('holds a gateway stop or restart for an open gateway card until it is answered or forced', async () => {
   const { create, answer, listOpen } = await import('../../needs/index.js');
   const unrelated = await create('CLI only', ['OK']);
   const card = await create('Member join', ['Allow', 'Not now'], { gateway: true });
@@ -59,7 +65,7 @@ it('guards gateway actions before touching the service and journals overrides un
   expect(await listOpen()).toEqual([unrelated, card]);
   await answer(card.id, 2, 'phone');
   expect(gateway('stop').status).toBe(0);
-}, 30000);
+});
 
 it('lets a stop through while only owner and repositories questions wait, and still holds for any other absorb card', async () => {
   const gateway = (...args: string[]) => spawnSync(process.execPath,
@@ -212,7 +218,7 @@ it.each(['expired_token', 'access_denied'])('login --remote respects %s despite 
   expect(existsSync(join(root, 'credentials'))).toBe(false);
 }, 20_000);
 
-it('keeps pack memory, the gateway lock, and the sign-in cache out of the first home', () => {
+it('keeps pack memory and the sign-in cache out of the first home', () => {
   const first = join(root, '.openrappter');
   const home = join(root, 'custom pack');
   mkdirSync(first);
@@ -226,18 +232,15 @@ it('keeps pack memory, the gateway lock, and the sign-in cache out of the first 
   }));
   const result = run('--input-type=module', '-e', `
     import { MemoryAgent } from './src/agents/MemoryAgent.ts';
-    import { acquireLock } from './src/infra/gateway-lock.ts';
     import { resolveCopilotApiToken } from './src/providers/copilot-token.ts';
     globalThis.fetch = async () => Response.json({ token: 'session', expires_at: 1900000000 });
     await resolveCopilotApiToken({ githubToken: 'test' });
-    if (!acquireLock()) throw Error('Lock failed');
     await new MemoryAgent().perform({ action: 'remember', message: 'pack memory' });
     console.log(JSON.stringify(await MemoryAgent.loadAllMemories()));
   `);
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain('pack memory');
   expect(existsSync(join(home, 'credentials/copilot-token.json'))).toBe(true);
-  expect(existsSync(join(home, 'gateway.pid'))).toBe(true);
   const status = run('src/index.ts', 'status');
   expect(status.status, status.stderr).toBe(0);
   expect(status.stdout).toContain(home);

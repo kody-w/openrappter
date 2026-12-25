@@ -20,7 +20,7 @@ beforeEach(async () => {
   await server.start();
   at = `http://127.0.0.1:${server.getStatus().port}`;
 });
-afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 }); }); // Windows lets go of a watched folder late.
+afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 }); }); // Windows lets go of a watched folder late.
 const post = async (body: object) => (await fetch(`${at}/chat`, { method: 'POST', body: JSON.stringify(body) })).json() as Promise<Record<string, unknown>>;
 const read = (id: string) => transcript.parse(JSON.parse(readFileSync(transcriptFile(home, id), 'utf8')));
 

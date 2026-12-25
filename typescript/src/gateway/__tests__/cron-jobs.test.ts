@@ -22,7 +22,7 @@ const open = async () => {
 };
 const close = async () => { service.stop(); await server.stop(); };
 beforeEach(async () => { home = mkdtempSync(join(tmpdir(), 'cron-')); file = join(home, 'cron.json'); vi.stubEnv('OPENRAPPTER_HOME', home); ran = []; await open(); });
-afterEach(async () => { await close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(async () => { await close(); vi.unstubAllEnvs(); vi.restoreAllMocks(); await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 }); });
 
 // As the web page sends it, and as the menu bar app does.
 const web = { name: 'Brief', agentId: 'default', enabled: true, schedule: { kind: 'cron', expr: '0 9 * * *' }, sessionTarget: 'main', payload: { kind: 'agentTurn', message: 'brief me' } };

@@ -81,7 +81,8 @@ nobody is waiting for: a pull request that was closed or pushed again, or a run 
 has moved past. A run on `main` that has started is left to finish. It needs no member awake. Nothing is deleted and a
 cancelled run can be started again. When GitHub had no machine for a check on a commit that still matters, it is asked
 for again, up to five attempts. The TypeScript tests on a Mac run once a night on `main`; when they failed they are asked for once
-more, and again when `main` has moved on, so a mend is proven without waiting for the next night. If GitHub leaves any question unanswered, that pass cancels nothing.
+more, and again when `main` has moved on, so a mend is proven without waiting for the next night. GitHub may leave out a run that is due at a set
+time: when the Macs' tests or the day of trouble had no turn on `main` for 26 hours, they are started. If GitHub leaves any question unanswered, that pass cancels nothing.
 `python3 scripts/ci_tidy.py --dry-run` shows what it would do.
 
 ## A day of trouble
@@ -89,7 +90,7 @@ more, and again when `main` has moved on, so a mend is proven without waiting fo
 Every night `.github/workflows/trouble.yml` runs `tests/trouble/day.mjs` on a machine that is thrown away. A member is used as a person
 uses it, with a stand-in for the model, and then broken on purpose: killed in the middle of an answer, without its model, with
 a full disk, and with an update cut off at three moments. After each it must answer by itself within two minutes and still know what it was told
-and what it learned. What it does not survive yet is in `tests/trouble/pending.txt`. A fault found this way gets a mend, and its line leaves the list.
+and what it learned. It runs on Linux and on Windows; no disk is filled on Windows. What it does not survive yet is in `tests/trouble/pending.txt`. A fault found this way gets a mend, and its line leaves the list.
 
 ## Changes, not replacement
 

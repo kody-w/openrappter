@@ -24,6 +24,8 @@ Ctrl-C stops a build and frees what it held.
 **Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
 pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
 It uses the sign-in `gh` keeps; a `GITHUB_TOKEN` in the environment, often one for Copilot only, counts where `gh` keeps none.
+When `gh` has lost its sign-in, `openrappter builder` and `openrappter doctor` say so from the second try in a row on,
+until `gh` is signed in again.
 It runs on macOS and Linux; repairing needs git 2.38 or newer.
 
 ## Whose faults
@@ -155,7 +157,8 @@ because it changes the builder's own code, a person merges it.
 
 ## Whether it got better
 
-Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
+Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`;
+a step of growth with its whole text and file, so that the breaker is asked about the step as the build was), and
 one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
 main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
 a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says

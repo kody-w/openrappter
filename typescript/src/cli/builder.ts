@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { steps, upNext } from '../builder/growth.js';
-import { build, buildSettings, buildState, followMain, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followMain, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, stillSignedOut, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings } from '../findings/pack.js';
 import { resources } from '../lan/homeostasis.js';
@@ -58,7 +58,7 @@ export function registerBuilderCommand(program: Command): void {
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
     const work = !!item || openPulls(s).length > 0;
-    if (set.mode !== 'off' && work && isStuck(s)) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    if (set.mode !== 'off' && work && isStuck(s) && await stillSignedOut(s) !== false) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
     // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
     if (set.mode === 'off' || !work || wait) return;
     const why = await cannotRest(home).catch(() => undefined); // What cannot be told is left out.
@@ -99,7 +99,12 @@ export function registerBuilderCommand(program: Command): void {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     let blind = '';
-    const say = (text: string) => { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; };
+    const say = (text: string) => {
+      deps.log(text);
+      if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.';
+      // From its start: further on there can be the subject of a fault, which says anything.
+      else if (/^(#\d+|main): could not look \(gh is not signed in/.test(text)) blind = 'gh is not signed in to GitHub. On this machine run: gh auth login.';
+    };
     if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) say(text);
     // What fails on main is a finding too, or nobody but a person reading failed runs sees it.
     for (const text of await followMain(home, deps)) say(text);
@@ -108,7 +113,7 @@ export function registerBuilderCommand(program: Command): void {
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
-    const why = /no coding assistant found|gh is not signed in/.test(done.message) ? done.message : blind;
+    const why = /no coding assistant found|gh is not signed in|gh could not tell/.test(done.message) ? done.message : blind;
     const s = buildState(home);
     s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
     storeState(home, s);

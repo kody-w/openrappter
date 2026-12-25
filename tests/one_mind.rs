@@ -540,6 +540,35 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
     }
 }
 
+/// With the next questions the picture comes along again: an AI that no longer sees one takes back what it rightly saw.
+#[test]
+fn what_it_looked_at_it_still_sees_with_the_next_question() {
+    let see = "o=json.loads(p) if p.startswith('{\"type') else None; c=o['message']['content'] if o else [{'text': p}]; t='%d %s %s' % (len(c)-1, 'It stands here again' in c[0]['text'], 'aGk=' in c[0]['text']); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content': t})}) if o else json.dumps({'content': t}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (rig_name, one, sees) in [("again", claude, true), ("again-words", account("other", see), false)] {
+        let r = rig_with(rig_name, 4, 5000, vec![one]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("read_file_agent.py"), "def given():\n    return [('miro.jpg', '/new/miro.jpg'), ('b.jpg', '/b.jpg'), ('c.jpg', '/c.jpg')]\ndef look(path):\n    return 'aGk=' if path != '/c.jpg' else None\nclass Ability:\n    name = 'ReadFile'\n    def perform(self):\n        return given() and look('')\n").unwrap();
+        let ask = |files: &[&str], between: usize, looked: bool, own: &str| {
+            let mut h = vec![];
+            for f in files {
+                let note = if looked { "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again." } else { "x" };
+                h.push(json!({"role": "user", "content": own}));
+                h.push(json!({"role": "assistant", "content": "His eyes are yellow.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "file": f, "note": note, "text": ""}))}));
+            }
+            for _ in 0..between { h.push(json!({"role": "user", "content": "and?"})); h.push(json!({"role": "assistant", "content": "yes"})); }
+            post(r.port, json!({"user_input": "then put a reward on it", "conversation_history": h})).1["response"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(ask(&["miro.jpg"], 0, true, "a poster"), if sees { "1 True False" } else { "0 False False" }, "{rig_name}");
+        if !sees { continue; }
+        assert_eq!(ask(&["miro.jpg", "b.jpg", "miro.jpg"], 0, true, "a poster"), "2 True False", "each once");
+        assert_eq!(ask(&["miro.jpg"], 9, true, "a poster"), "0 False False", "long ago");
+        assert_eq!(ask(&["miro.jpg"], 0, false, "a poster"), "0 False False", "never looked at");
+        assert_eq!(ask(&["gone.jpg", "c.jpg"], 0, true, "a poster"), "0 False False", "not there any more");
+        assert!(ask(&["miro.jpg"], 0, true, "my card is 4111 1111 1111 1111").contains("Nothing was sent anywhere"), "something in the talk stays here");
+    }
+}
+
 /// An AI has no clock: every call says what day it is here, once.
 #[test]
 fn every_ai_is_told_what_day_it_is() {
@@ -732,6 +761,18 @@ fn a_question_is_answered_beside_what_is_remembered() {
     assert_eq!(ask("think My name is Sam."), "I'll remember that.");
     assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 5, "nothing was asked, so nothing goes back");
     let _ = std::fs::remove_dir_all(&seen);
+}
+
+/// What the window said when they came back is known in the talk, and nowhere else.
+#[test]
+fn the_talk_knows_what_the_window_told_them() {
+    let r = rig_with("told", 4, 5000, vec![account("x", "print(json.dumps({'content': 'KNOWS' if 'When they opened the window today, you told them' in p and 'mended Tides' in p and 'Tides, mended' in p else 'no'}))")]);
+    std::fs::write(r.home.join("mind/grow.json"), json!({"faults": [{"id": "a", "name": "Tides", "file": "x", "state": "mended", "error": "KeyError: 'high'", "settled": openrappter::jobs::now() - 3600.0}]}).to_string()).unwrap();
+    std::fs::write(r.home.join("mind/away.json"), json!({"seen": openrappter::jobs::now() - 9.0 * 3600.0}).to_string()).unwrap();
+    let ask = |who: &str| post(r.port, json!({"user_input": "when what was wrong with it?", "session_id": who})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("openrappter-app"), "no");
+    assert_eq!(openrappter::away::handle(&r.home, &json!({"t": "away"}), openrappter::jobs::now())["line"], "While you were away I mended Tides.");
+    assert_eq!(ask("openrappter-app"), "KNOWS"); assert_eq!(ask("another-program"), "no");
 }
 
 /// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.

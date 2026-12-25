@@ -87,6 +87,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6p
 #hello > .face, .meet > .face, .meet > .nest .face { width: 92px; height: 92px; font-size: 54px; margin-bottom: 8px; }
 #hello h1, .meet h1 { font-size: 25px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
 #hello p, .meet p { margin: 0; color: var(--muted); }
+#away, #hello #away { margin: 22px auto 0; max-width: 460px; font-size: 14px; line-height: 1.5; color: var(--muted); text-align: center; } #away button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 body.talking #hello { display: none; } #signline.small { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; }
 #herd { display: flex; justify-content: center; gap: 12px; margin-top: 30px; width: 100%; max-width: 480px; } #herd:empty { display: none; }
 #herd .other { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 7px; padding: 16px 8px 13px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: center; transition: transform .18s, border-color .18s; }
@@ -396,7 +397,7 @@ body.dragging #drop { display: grid; }
     return node;
   }
   function said(text, extra) { return add(el("div", { cls: "msg them" }, [shown(text)].concat(extra || []))); }
-  function told(text) { return add(el("div", { cls: "msg me" }, [el("div", { cls: "words", text: hidePaths(text) })]), true); }
+  function told(text) { if ($("away")) $("away").remove(); send({ t: "away", here: true }); return add(el("div", { cls: "msg me" }, [el("div", { cls: "words", text: hidePaths(text) })]), true); }
   function wrong(text, mend) { return el("div", { cls: "box wrong" }, [shown(text), mend ? el("div", { cls: "row" }, [mend]) : null]); }
 
   function normalize(a) {
@@ -1194,10 +1195,20 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "jobs") { $("jobsBtn").hidden = !ev.n && !ev.planned; $("jobsBtn").textContent = ev.n ? ev.n + (ev.n > 1 ? " jobs" : " job") : (ev.planned || 0) + " planned"; }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
-      else if (ev.type === "shown") { looked = true; if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
+      else if (ev.type === "shown") { looked = true; away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
     },
     state: function () { return { now: document.body.dataset.now, items: items.length, to: now.name }; }
   };
+
+  // Back after some hours: one quiet line on what happened meanwhile (away.rs). It is not part of the talk.
+  function away() {
+    send({ t: "away" }).then(function (r) {
+      if (!r.line) return;
+      if ($("away")) $("away").remove();
+      var p = el("p", { id: "away" }, [el("span", { text: hidePaths(r.line) + (r.open ? " " : "") }), r.open ? btn("Show me", function () { forYou(true); }, "link") : null]);
+      if (document.body.classList.contains("talking")) { thread.appendChild(p); toBottom(); } else $("hello").appendChild(p);
+    });
+  }
 
   // Escape goes back one step, and at the end puts the window away.
   document.addEventListener("keydown", function (e) {
@@ -1240,7 +1251,7 @@ body.dragging #drop { display: grid; }
       begin();
     });
   }
-  function look() { if (!document.hidden && document.hasFocus()) looked = true; }
+  function look() { if (!document.hidden && document.hasFocus()) { if (!looked) away(); looked = true; } }
   window.addEventListener("focus", look); look();
 
   // ---------- start ----------

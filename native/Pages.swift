@@ -35,9 +35,24 @@ private func turned(_ l: [Line], _ i: CGImage) -> Int {
     return votes.firstIndex(of: votes.max()!)!
 }
 
-private func add(_ photo: URL, _ c: CGContext) -> Bool {
+/// Kept as a JPEG in the PDF: as plain dots a page would weigh 20 MB.
+private func light(_ i: CGImage) -> CGImage? {
+    let d = NSMutableData()
+    guard let out = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    guard CGImageDestinationFinalize(out), let p = CGDataProvider(data: d) else { return nil }
+    return CGImage(jpegDataProviderSource: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+}
+/// A photo upright, no more than 2600 dots long. Nothing of where and when it was taken goes with it.
+private func upright(_ photo: URL) -> CGImage? {
     let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2600] as [CFString: Any]
-    guard let from = CGImageSourceCreateWithURL(photo as CFURL, nil), var i = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary) else { return false }
+    return CGImageSourceCreateWithURL(photo as CFURL, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, how as CFDictionary) }
+}
+/// One for a page with words (native/Paper.swift).
+func picture(_ photo: URL) -> CGImage? { upright(photo).flatMap(light) }
+
+private func add(_ photo: URL, _ c: CGContext) -> Bool {
+    guard var i = upright(photo) else { return false }
     var l = read(i)
     if letters(l) >= 40 {   // a sheet with words, not a picture of something: that one stays as it is
         var n = turned(l, i)
@@ -48,11 +63,7 @@ private func add(_ photo: URL, _ c: CGContext) -> Bool {
         let gray = CIImage(cgImage: i).applyingFilter("CIDocumentEnhancer", parameters: ["inputAmount": 1.0])
         if let white = CIContext().createCGImage(gray, from: gray.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) { i = white }
     }
-    // Kept as a JPEG in the PDF: as plain dots a page would weigh 20 MB.
-    let d = NSMutableData()
-    guard let out = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil) else { return false }
-    CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-    guard CGImageDestinationFinalize(out), let p = CGDataProvider(data: d), let small = CGImage(jpegDataProviderSource: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return false }
+    guard let small = light(i) else { return false }
     let k = 792 / CGFloat(max(i.width, i.height))
     var box = CGRect(x: 0, y: 0, width: CGFloat(i.width) * k, height: CGFloat(i.height) * k)
     c.beginPage(mediaBox: &box); c.setFillColor(gray: 1, alpha: 1); c.fill(box); c.draw(small, in: box)

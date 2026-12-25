@@ -1,4 +1,8 @@
-**OpenRappter 4.25.0.** "What do they say in this?" Hand it a voice memo, a recorded talk or a video: it listens on your Mac and knows the words with their minutes. (Needs macOS 26.)
+**OpenRappter 4.27.0.** It knows the weather for any town. It makes signs and posters that can be read from the street, with your photo, and letters as big as you want. And a photo you showed it stays before its eyes.
+
+**New in 4.26.0.** Open the window after some hours, and one quiet line says what happened while you were away. Nothing happened, nothing is said.
+
+**New in 4.25.0.** "What do they say in this?" Hand it a voice memo, a recorded talk or a video: it listens on your Mac and knows the words with their minutes. (Needs macOS 26.)
 
 **New in 4.24.0.** What you have to ask twice makes it better: it sees that an ability fell short, and mends it while nobody asks anything.
 

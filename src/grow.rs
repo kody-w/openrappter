@@ -134,8 +134,8 @@ impl Grow {
         ok
     }
     /// What it mended in the last days, of the abilities this talk has used: else the mind goes on saying that they are broken.
-    pub fn mended_since(&self, talk: &Value) -> Vec<String> {
-        let used: std::collections::HashSet<&str> = talk.as_array().into_iter().flatten().flat_map(|m| m["tool_calls"].as_array().into_iter().flatten()).filter_map(|c| c["function"]["name"].as_str()).collect();
+    pub fn mended_since(&self, talk: &Value, named: &[String]) -> Vec<String> {
+        let used: std::collections::HashSet<&str> = talk.as_array().into_iter().flatten().flat_map(|m| m["tool_calls"].as_array().into_iter().flatten()).filter_map(|c| c["function"]["name"].as_str()).chain(named.iter().map(String::as_str)).collect();
         if used.is_empty() { return vec![]; }
         self.read()["faults"].as_array().into_iter().flatten().filter(|f| f["state"] == "mended" && f["name"].as_str().is_some_and(|n| used.contains(n))).filter_map(|f| {
             let ago = ((crate::jobs::now() - f["settled"].as_f64()?) / 60.0) as u64;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.27.0
+
+- **"What's the weather tomorrow?"** It knows now, for any town, by the hour for today and tomorrow and up to 16 days on. No account and no key; only the name of the town goes out. (From Open-Meteo.)
+- **"Make a poster for our lost cat, with this photo."** Signs and posters fill the sheet and can be read from the street, with a photo or without. (On a Mac.)
+- **"Bigger letters, my mother's eyes are bad."** A PDF or a Word file in letters as big as you want, or all of it on one page, as big as the page holds. It says how many pages it takes.
+- A photo you showed it stays before its eyes for your next questions. Before, it could take back what it had rightly seen in it ("I made that up, sorry").
+- Reading "all my files" means yours, not the letters and calendar files it made for you itself.
+
+## 4.26.0
+
+- **While you were away.** Open the window after some hours, and one quiet line says what happened: which jobs are done, what it mended, what needs a word from you. Nothing happened, nothing is said. It never pings, and it is gone once you talk. Ask about it ("what was wrong with it?") and it knows what it told you.
+
 ## 4.25.0
 
 - **"What do they say in this?"** Hand it a voice memo, a recorded talk or a video: it listens on your Mac, nothing is sent away as sound, and it knows the words with their minutes. A talk of an hour and a half takes about a minute. Ask for the points, for one place, or for a Word file of it. It says what may be misheard, and that it does not know who is speaking. (Needs macOS 26.)

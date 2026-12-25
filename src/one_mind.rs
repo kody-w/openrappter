@@ -346,7 +346,10 @@ impl Door {
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
-        let since = self.grow.mended_since(&ask["conversation_history"]);
+        // What the window told them when they came back (away.rs), so that they can ask about it.
+        let told = (rank == PERSON && ask["session_id"] == crate::chat::WINDOW).then(|| crate::away::told(self.home(), crate::jobs::now())).flatten();
+        if let Some((line, _)) = &told { job["told"] = json!(line); }
+        let since = self.grow.mended_since(&ask["conversation_history"], told.as_ref().map_or(&[], |t| &t.1));
         if !since.is_empty() { job["since"] = json!(since); }
         // What a person mentions in passing is kept (synapse/worker.py, KEEP); a job's reading is not.
         job["person"] = json!(rank == PERSON && job["deck"].is_null());

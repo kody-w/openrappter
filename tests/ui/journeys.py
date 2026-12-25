@@ -38,6 +38,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   if (m.t === 'hello') r = {name: 'Rappter', signed_in: f.signed_in, small: f.small, inbox: f.inbox};
   else if (m.t === 'first-herd') r = {ok: true, herd: f.first, fresh: f.fresh, ready: true};
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
+  else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
@@ -131,6 +132,16 @@ def the_first_herd_stands_in_the_opening_frame(ctx):
     ask(pg, "I want to sell honey"); assert sent(pg, "ask-raptr")[0]["key"] == "e" * 32 and not pg.is_visible(".meet")
     pg.click("#who"); pg.click("#others .other >> nth=0"); until(pg, "document.getElementById('name').textContent === 'Rappter'"); assert pg.is_visible("#herd")
     pg = page(ctx, first=[]); assert pg.locator("#herd .other").count() == 1, "one can always hatch another"
+
+@journey
+def back_after_a_night_one_line_says_what_happened(ctx):
+    line = "While you were away I finished \u201cCompare the three roof quotes\u201d."
+    pg = page(ctx, away=line, inbox=[ITEM]); pg.evaluate("rappter.event({type: 'shown'})"); until(pg, "!!document.getElementById('away')")
+    assert line in pg.inner_text("#away") and pg.is_visible("#hello h1") and pg.is_visible("#herd"); shot(pg, "1d-while-you-were-away"); plain(pg)
+    pg.click("#away button"); assert pg.is_visible("#forYou"); pg.keyboard.press("Escape")
+    pg.evaluate("rappter.event({type: 'shown'})"); assert pg.locator("#away").count() == 1, "it is said once"
+    ask(pg, "plan my week"); assert pg.locator("#away").count() == 0 and sent(pg, "away")[-1]["here"], "and it is gone once somebody talks"
+    pg = page(ctx); pg.evaluate("rappter.event({type: 'shown'})"); pg.wait_for_timeout(100); assert pg.locator("#away").count() == 0, "nothing happened, nothing is said"
 
 @journey
 def the_talk_before_is_one_scroll_up(ctx):

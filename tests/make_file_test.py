@@ -90,4 +90,17 @@ if os.environ.get("OPENRAPPTER_BIN"):
     for bad, why in (([{"file": "two.pdf", "pages": "9"}], "no page 9"), (["a.pdf"], "a.pdf: It can't be opened")):
         r = make(kind="pdf", name="No", pages=bad); assert r["status"] == "error" and why in r["message"], r
     assert len(os.listdir(lies)) == n, "nothing is left behind"
+# Letters as big as asked for, and all of it on one page; it knows how many pages came out.
+card = "# Potatoes\n\n" + "\n".join("## Way %d\nStart in cold water.\n\n| Kind | Time |\n| Medium whole (baked) | 35 min |\n| Cubed, for mash | 15 min |\n" % n for n in range(4)) + "\n- Shake it\n- Not too full"
+r = make(kind="word", name="Big", text=card, letters=20); z = zipfile.ZipFile(os.path.join(lies, r["made"])).read("word/styles.xml").decode(); assert '<w:sz w:val="40"/></w:rPr></w:rPrDefault>' in z and '<w:sz w:val="62"/>' in z, z
+if sys.platform == "darwin":
+    r = make(kind="pdf", name="Card", text=card); usual = r["pages"]; assert r["letters"] == 11, r
+    r = make(kind="pdf", name="Card", text=card, letters=20); assert r["letters"] == 20 and r["pages"] >= max(usual, 2), r
+    r = make(kind="pdf", name="Card", text=card, letters=20, one_page=True); assert r["pages"] == 1 and 8 <= r["letters"] < 20, r
+    r = make(kind="pdf", name="Sign", text="# No parking\nThe gate opens to the street.", sign=True); assert r["pages"] == 1 and r["letters"] > 45 and "No parking" in words(os.path.join(lies, r["made"])).replace("\n", " "), r
+    long = make(kind="pdf", name="Sign", text="# Donaudampfschifffahrtsgesellschaft", sign=True); assert long["pages"] == 1 and "Donaudampfschifffahrtsgesellschaft" in words(os.path.join(lies, long["made"])), long
+    r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["status"] == "error", r
+    hand(big); r = make(kind="pdf", name="Lost", text="# Lost cat\nCall 555 0142", sign=True, photo="Big.png"); assert r["pages"] == 1 and b"/Image" in open(os.path.join(lies, r["made"]), "rb").read(), r
+    broken = os.path.join(mine, "broken.jpg"); open(broken, "w").write("no picture"); hand(broken); r = make(kind="pdf", name="Lost", text="Hello", photo="broken.jpg"); assert "can't be opened" in r["message"], r
+    for odd in ("huge", 900, -3): assert make(kind="pdf", name="Odd", text="Hello", letters=odd)["status"] == "success"
 print("files are made, all right")

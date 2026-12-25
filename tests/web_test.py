@@ -77,5 +77,26 @@ def broken(q): raise OSError("down")
 w.bing = w.wikipedia = broken; w.helper = lambda q: good
 assert json.loads(w.perform(action="search", query="copper gutter price"))["results"] == good
 assert w.perform(action="search") and ask(action="search")["status"] == "error"
+
+# The weather: the right place of its name, by its days, and nothing made up when nobody answers.
+geo = "https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&format=json&name="
+towns = [{"name": "Ghent", "latitude": 51.05, "longitude": 3.71, "country": "Belgium", "country_code": "BE", "admin1": "Flanders"}, {"name": "Ghent", "latitude": 42.3, "longitude": -73.6, "country": "United States", "country_code": "US", "admin1": "New York"}]
+sent = []
+def service(url):
+    sent.append(url); m = head(Content_Type="application/json")
+    if url.startswith(geo): return 200, m, json.dumps({"results": towns} if url.endswith("Ghent") else {}).encode()
+    return 200, m, json.dumps({"current": {"time": "2026-12-24T13:15", "temperature_2m": 12.6, "weather_code": 3, "wind_speed_10m": 15.1},
+        "hourly": {"time": ["2026-12-24T12:00", "2026-12-24T15:00", "2026-12-25T09:00"], "temperature_2m": [12, 11, 0], "weather_code": [3, 61, 71], "precipitation_probability": [5, 60, 80]},
+        "daily": {"time": ["2026-12-24", "2026-12-25", "2026-12-26"], "weather_code": [61, 71, 4242], "temperature_2m_min": [8, -2, None], "temperature_2m_max": [13, 1, 5], "precipitation_sum": [2, 4, 0], "precipitation_probability_max": [60, 80, None], "wind_speed_10m_max": [18, 20, 9]}}).encode()
+W.one_step = service
+r = ask(action="weather", place="Ghent"); assert r["place"] == "Ghent, Flanders, Belgium" and r["also called so"] == ["Ghent, New York, United States"], r
+assert "Friday 2026-12-25: light snow, -2 °C (28 °F) to 1 °C (34 °F), chance of rain or snow 80%, 4 mm" in r["text"] and "15:00 light rain, 11 °C" in r["text"] and "12:00" not in r["text"] and "unknown sky, ? to 5 °C" in r["text"], r["text"]
+assert "latitude=51.05&" in sent[-1] and "forecast_days=7" in sent[-1]
+for there in ("Ghent, New York", "Ghent, US", "Ghent, USA", "Ghent, united states"): r = ask(action="weather", place=there, days=99); assert "latitude=42.3&" in sent[-1] and "forecast_days=16" in sent[-1] and "also called so" not in r, (there, r)
+r = ask(action="weather", place="Ghent, France"); assert r["status"] == "error" and "Ghent, Flanders, Belgium" in r["message"], r
+assert ask(action="weather", place="Nowhereville")["status"] == "error" and "ask them" in ask(action="weather")["message"]
+W.one_step = lambda url: (503, head(Content_Type="text/plain"), b"busy")
+r = ask(action="weather", place="Ghent"); assert r["status"] == "error" and "make nothing up" in r["message"], r
+W.one_step = service
 shutil.rmtree(box)
 print("the web ability: all right")

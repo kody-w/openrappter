@@ -93,8 +93,8 @@ fn an_ability_that_hides_its_own_mistake_is_mended_too() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), mended);
     // A talk that used it hears of it; another one does not.
     let talk = |n: &str| json!([{"role": "assistant", "tool_calls": [{"function": {"name": n}}]}]);
-    let told = r.door.grow().mended_since(&talk("Split"));
-    assert!(told.len() == 1 && told[0].starts_with("Split, mended a minute ago: before that it broke with \"") && r.door.grow().mended_since(&talk("Web")).is_empty(), "{told:?}");
+    let told = r.door.grow().mended_since(&talk("Split"), &[]);
+    assert!(told.len() == 1 && told[0].starts_with("Split, mended a minute ago: before that it broke with \"") && r.door.grow().mended_since(&talk("Web"), &[]).is_empty(), "{told:?}");
 }
 
 /// It ran, but the person had to ask again: an AI judges whether the ability fell short, and only then it is made better.
@@ -129,7 +129,7 @@ fn what_was_asked_twice_makes_an_ability_better() {
     let log = asked(&r);
     assert!(log[2]["used"].as_str().unwrap().contains("it still answers the same as before") && log[3]["used"].as_str().unwrap().contains("Now it gives: each pays 2, 2 is left"), "{:?}", log.iter().map(tail).collect::<Vec<_>>());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), better);
-    let told = r.door.grow().mended_since(&json!([{"role": "assistant", "tool_calls": [{"function": {"name": "Split"}}]}]));
+    let told = r.door.grow().mended_since(&json!([{"role": "assistant", "tool_calls": [{"function": {"name": "Split"}}]}]), &[]);
     assert!(told[0].starts_with("Split, made better a minute ago: before that its answer lacked this"), "{told:?}");
 }
 

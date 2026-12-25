@@ -622,7 +622,7 @@ class ReadFileAgent(BasicAgent):
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "file": {"type": "string", "description": "Its name, exactly; or * for all of them at once.", **({"enum": ["*"] + [n for n, _ in files]} if files else {})},
+                    "file": {"type": "string", "description": "Its name, exactly; or * for all of theirs at once.", **({"enum": ["*"] + [n for n, _ in files]} if files else {})},
                     "part": {"type": "integer", "description": "Which part of a long one, from 1."},
                     "find": {"type": "string", "description": "Only the places where these words stand."},
                     "older": {"type": "string", "description": "The older version of the same thing: tells every difference between the two, also in very long ones. Always use this to compare versions, and never compare by eye."},
@@ -720,6 +720,8 @@ class ReadFileAgent(BasicAgent):
             return self.beside(files, str(kwargs["older"]).strip(), name)
         find = str(kwargs.get("find") or "").strip().lower()
         self.pictures = []
+        if name == "*":   # theirs, not the letters and calendar files that were made here for them
+            files = [f for f in files if os.path.basename(os.path.dirname(f[1])) != "filled"] or files
         if name == "*" and len(files) > 1:
             return self.all_at_once(files, find)
         name = "" if name == "*" else name
@@ -752,7 +754,7 @@ class ReadFileAgent(BasicAgent):
             out.update(along)
             out["about that"] = "Whoever gets the file can find it. Speak of it only when they want to send or show the file, or ask; ChangeFile makes a copy without it."
         if not words:
-            return json.dumps(dict(out, text=""), ensure_ascii=False)
+            return json.dumps(dict(out, text="(No words stand on it: it is a picture of something, to be looked at.)"), ensure_ascii=False)
         if find:
             spots = places(words, find)
             out.update({"find": find, "places": len(spots), "text": "\n...\n".join(spots) if spots else "These words do not stand in it."})

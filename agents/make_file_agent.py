@@ -158,13 +158,13 @@ def word(text):
     return body, starts
 
 
-def docx(text):
+def docx(text, letters=11):
     body, starts = word(text)
     lists = len(starts)
-    size = lambda n, before: '<w:style w:type="paragraph" w:styleId="Heading%d"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="80"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr><w:b/><w:sz w:val="%d"/></w:rPr></w:style>' % (n, n, before, n - 1, {1: 34, 2: 28, 3: 24}[n])
-    styles = HEAD + ('<w:styles xmlns:w="%s"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>'
+    size = lambda n, before: '<w:style w:type="paragraph" w:styleId="Heading%d"><w:name w:val="heading %d"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="%d" w:after="80"/><w:outlineLvl w:val="%d"/></w:pPr><w:rPr><w:b/><w:sz w:val="%d"/></w:rPr></w:style>' % (n, n, before, n - 1, round({1: 34, 2: 28, 3: 24}[n] * letters / 11))
+    styles = HEAD + ('<w:styles xmlns:w="%s"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="%d"/></w:rPr></w:rPrDefault>'
                      '<w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>%s</w:styles>'
-                     % (W, "".join(size(n, b) for n, b in ((1, 240), (2, 200), (3, 160)))))
+                     % (W, letters * 2, "".join(size(n, b) for n, b in ((1, 240), (2, 200), (3, 160)))))
     level = lambda n, kind, mark, start=1: '<w:lvl w:ilvl="%d"><w:start w:val="%d"/><w:numFmt w:val="%s"/><w:lvlText w:val="%s"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr></w:lvl>' % (n, start, kind, mark, 720 * (n + 1) - 360 * n)
     kinds = ['<w:abstractNum w:abstractNumId="0">%s%s</w:abstractNum>' % (level(0, "bullet", "\u2022"), level(1, "bullet", "\u2013"))]
     kinds += ['<w:abstractNum w:abstractNumId="%d">%s</w:abstractNum>' % (n + 1, level(0, "decimal", "%1.", starts[n])) for n in range(lists)]
@@ -380,7 +380,7 @@ def shown(rows):
     return out
 
 
-def paper(text, rows, title):
+def paper(text, rows, title, letters=11, one=False, sign=False, photo=None):
     """What native/Paper.swift draws."""
     out, counted = [], 0
     for kind, n, what in blocks(text) if text.strip() else []:
@@ -394,7 +394,7 @@ def paper(text, rows, title):
             out.append({"k": kind, "n": n, "runs": pieces(what)})
     if rows:
         out.append({"k": "table", "rows": [[{"runs": [(w, False, False)] if w else [], "right": r} for w, r in line] for line in shown(rows)]})
-    return {"title": title, "blocks": out}
+    return {"title": title, "blocks": out, "letters": letters, "one page": one, "sign": sign, **({"photo": photo} if photo else {})}
 
 
 # --- slides ---
@@ -662,6 +662,10 @@ class MakeFileAgent(BasicAgent):
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
+                    "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
+                    "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list for the fridge: with `letters` at most that big, smaller when it must be."},
+                    "sign": {"type": "boolean", "description": "For pdf: always for a sign or a poster, with a photo or without: few words, read from afar. They fill one sheet, in its middle; # makes a line the biggest. Only what shall be read, no note beside it."},
+                    "photo": {"type": "string", "description": "For pdf with text: one photo they gave you, by its name, to stand over the words, as on a poster."},
                     "small": {"type": "boolean", "description": "With pages: small enough to mail (a photo about 1600 dots wide)."},
                     "sheets": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}}}}},
                                "description": "For excel with more than one sheet: each with its name and rows, in place of rows."},
@@ -785,11 +789,23 @@ class MakeFileAgent(BasicAgent):
                 rows = read_rows(kwargs.get("rows")) if ending == "pdf" and kwargs.get("rows") else []
             except ValueError:
                 return sorry("Hand me the rows as a list of lists.")
+            photo = None
+            if ending == "pdf" and kwargs.get("photo"):
+                given = page_list([str(kwargs["photo"])])
+                if isinstance(given, str):
+                    return sorry(given)
+                photo = given[0]["path"]
+                if photo.lower().endswith(".pdf"):
+                    return sorry("The photo has to be a picture. For a page of a PDF make it a JPG first (kind jpg).")
             if not text.strip() and not rows:
                 return sorry("Hand me the words that shall stand in it.")
             if len(text) + sum(len(str(c)) for r in rows for c in r) > MOST:
                 return sorry("That is too much for one file.")
-            data = docx(text) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
+            try:
+                letters = min(36, max(8, round(float(kwargs.get("letters") or 11))))
+            except (TypeError, ValueError):
+                letters = 11
+            data = docx(text, letters) if ending == "docx" else text.encode("utf-8") if ending == "txt" else b""
             if ending == "pptx":
                 data, more["slides"] = pptx(text)
         try:
@@ -797,10 +813,15 @@ class MakeFileAgent(BasicAgent):
             with os.fdopen(f, "wb") as out:
                 out.write(data)
             if ending == "pdf":
-                drawn = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4])).encode("utf-8"), capture_output=True, timeout=60).returncode == 0
+                p = program() and subprocess.run([program(), "--paper", to], input=json.dumps(paper(text, rows, os.path.basename(to)[:-4], letters, str(kwargs.get("one_page")).lower() == "true", str(kwargs.get("sign")).lower() == "true", photo)).encode("utf-8"), capture_output=True, timeout=60)
+                drawn = p and p.returncode == 0
+                try:
+                    more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are
+                except ValueError:
+                    pass
                 if not drawn or not os.path.getsize(to):
                     os.remove(to)
-                    return sorry("I can make a PDF only on a Mac for now. Offer a Word file.")
+                    return sorry("That photo can't be opened." if p and p.returncode == 1 and photo else "I can make a PDF only on a Mac for now. Offer a Word file.")
         except (OSError, subprocess.TimeoutExpired) as e:
             return sorry("I could not write the file (%s)." % (getattr(e, "strerror", None) or type(e).__name__))
         return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)

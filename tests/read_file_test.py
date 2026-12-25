@@ -125,6 +125,11 @@ R = ability(me, "read_file_agent"); r = json.loads(R.ReadFileAgent().perform(fil
 assert r["differences"] == 2 and r["all of them"][0] == {"was": "The price is 900 dollars.", "now": "The price is 950 dollars."} and "complete" in r["note"], r
 assert json.loads(R.ReadFileAgent().perform(file="v2.txt", older="secret.txt"))["status"] == "error"
 assert R.places("[0:09 of sound]\n[0:00] " + "a" * 50 + "\n[12:04] " + "so " * 130 + "the price is 900", "price")[0].startswith("[12:04] so")
+# All at once means the person's own files, not what was made here for them.
+os.makedirs(box + "/filled", exist_ok=True); open(box + "/filled/Plan.txt", "w").write("made here"); g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/filled/Plan.txt", "to": "me"}], open(mind + "/given.json", "w"))
+r = json.loads(R.ReadFileAgent().perform(file="*")); assert "Plan.txt" not in [x["file"] for x in r["read"]] and "v1.txt" in [x["file"] for x in r["read"]], r
+assert json.loads(R.ReadFileAgent().perform(file="Plan.txt"))["text"] == "made here"
+json.dump(g, open(mind + "/given.json", "w"))
 # A recording: listened to by the app, and told as something heard, not seen; larger than a paper may be.
 open(box + "/memo.m4a", "wb").write(b"x"); g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/memo.m4a", "to": "me"}], open(mind + "/given.json", "w"))
 asked, run, size, R.program = [], subprocess.run, os.path.getsize, lambda: "app"

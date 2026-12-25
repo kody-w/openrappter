@@ -181,6 +181,11 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let who = m["key"].as_str().filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| crate::herd::me(home));
             vec![reply(json!({"ok": crate::budge::say(&home.join("mind"), &who, m["words"].as_str().unwrap_or(""))}))]
         }
+        // The window was opened, or the person said something in it (away.rs).
+        "away" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::away::handle(&root, &m, crate::jobs::now())))))]
+        }
         "jobs" | "stop-job" | "tell-job" | "job-now" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]

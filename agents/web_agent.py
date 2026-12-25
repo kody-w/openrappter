@@ -4,6 +4,7 @@ Reused from OpenRappter's WebAgent (python/openrappter/agents/web_agent.py on `m
 the home network can be reached. New here: every step of a redirect is checked again, the address that was checked is the
 one that is used, a long page is read in parts, and what a page says is handed over as information, never as an order.
 """
+import datetime
 import html
 import http.client
 import ipaddress
@@ -22,9 +23,9 @@ from agents.basic_agent import BasicAgent
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@kody-w/openrappter_web",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "display_name": "Web",
-    "description": "Reads a page on the web, or searches it.",
+    "description": "Reads a page on the web, searches it, or gets the weather.",
     "author": "OpenRappter",
     "tags": [],
     "category": "productivity",
@@ -58,6 +59,20 @@ def about(result, few):
     said = " ".join(str(result.get(k) or "") for k in ("title", "url", "words")).lower()
     has = sum(1 for w in few if w.lower()[:max(4, len(w) - 2)] in said)
     return not few or has * 5 >= len(few) * 3
+
+
+SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle",
+       57: "freezing drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "heavy freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
+       80: "light showers", 81: "showers", 82: "violent showers", 85: "snow showers", 86: "heavy snow showers", 95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with heavy hail"}
+
+
+def warm(c):
+    return "?" if c is None else "%d °C (%d °F)" % (round(c), round(c * 9 / 5 + 32))
+
+
+def called(p):
+    """A place with what tells it from others of its name."""
+    return ", ".join(dict.fromkeys(str(p[k]) for k in ("name", "admin1", "country") if p.get(k)))
 
 
 class Refused(Exception):
@@ -243,14 +258,16 @@ class WebAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": ("Look something up on the web: search it, or read one page. Use it for what is new, or what you don't know for sure: prices, news, opening times, "
-                            "a page the person names. After a search, read the best pages before you answer, and say where it is from. It can't sign in, buy or send anything."),
+                            "the weather, a page the person names. After a search, read the best pages before you answer, and say where it is from. It can't sign in, buy or send anything."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["search", "read"], "description": "search: find pages. read: the words of one page."},
+                    "action": {"type": "string", "enum": ["search", "read", "weather"], "description": "search: find pages. read: the words of one page. weather: the forecast for a place, now and up to 16 days on; always this one for weather."},
                     "query": {"type": "string", "description": "For search: a few plain words. Never anything private about the person."},
                     "url": {"type": "string", "description": "For read: the whole address, as the person, a search or a page gave it."},
                     "find": {"type": "string", "description": "For read: words to look for on a long page. You get only the places where they stand."},
+                    "place": {"type": "string", "description": "For weather: the town, with its region or country when you know it, as in Ghent, Belgium, written out and not as letters (Georgia, not GA). When you don't know where they are, ask them."},
+                    "days": {"type": "integer", "description": "For weather: how many days, today included, 1 to 16. 7 when left out."},
                     "part": {"type": "integer", "description": "For read: which part of a long page, from 1."},
                     "further": {"type": "boolean", "description": "For read: the page said that it has more than was read, and they need it. Goes on down for up to 40 seconds. Keep it for the next parts of that page, too."},
                 },
@@ -262,6 +279,8 @@ class WebAgent(BasicAgent):
     def perform(self, **kwargs):
         try:
             url, query = str(kwargs.get("url") or "").strip(), str(kwargs.get("query") or "").strip()
+            if kwargs.get("action") == "weather":
+                return self.weather(str(kwargs.get("place") or query).strip(), kwargs.get("days"))
             if kwargs.get("action") == "read" or (url and not query):
                 return self.read(url, kwargs.get("part"), str(kwargs.get("find") or "").strip(), str(kwargs.get("further")).lower() == "true")
             return self.search(query)
@@ -313,6 +332,54 @@ class WebAgent(BasicAgent):
                 seen.add(to)
                 few.append({"words": w, "url": to})
         out["links"] = few[:40]
+        return json.dumps(out, ensure_ascii=False)
+
+    def weather(self, place, days):
+        """The forecast of Open-Meteo: no account and no key. Only the name of the place goes there."""
+        name, *more = [{"usa": "US", "u.s.": "US", "uk": "GB", "u.k.": "GB"}.get(w.strip().lower(), w.strip()) for w in place[:120].split(",") if w.strip()] or [""]
+        if not name:
+            raise Refused("Say for which place. When you don't know where they are, ask them.")
+        def known(url):
+            _, status, headers, body = get(url)
+            try:
+                return json.loads(as_text(headers, body)[1]) if status == 200 else None
+            except ValueError:
+                return None
+        found = known("https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&format=json&name=" + urllib.parse.quote(name))
+        if found is None:
+            raise Refused("The weather service does not answer just now. Say so; make nothing up.")
+        found = [p for p in found.get("results") or [] if isinstance(p, dict)]
+        fits = lambda p: all(any(w.lower() == str(p.get(k) or "").lower() or len(w) > 3 and w.lower() in str(p.get(k) or "").lower()
+                                 for k in ("country", "country_code", "admin1", "admin2", "admin3")) for w in more)
+        those = [p for p in found if fits(p)]
+        if not those:
+            others = "; ".join(dict.fromkeys(called(p) for p in found[:5]))
+            raise Refused("I know no place called %s. %s" % (place[:120], "There is: %s. When one of these is surely the one they mean, ask again with that name as it stands here; else ask them." % others if others else "Try its name in English, or the nearest town."))
+        p = those[0]
+        try:
+            n = min(16, max(1, int(days or 7)))
+        except (TypeError, ValueError):
+            n = 7
+        w = known("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&timezone=auto&forecast_days=%d&current=temperature_2m,weather_code,wind_speed_10m"
+                  "&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max"
+                  % (float(p["latitude"]), float(p["longitude"]), n))
+        if not w or not (w.get("daily") or {}).get("time"):
+            raise Refused("The weather service does not answer just now. Say so; make nothing up.")
+        sky = lambda c: SKY.get(c, "unknown sky")
+        now, d, h = w.get("current") or {}, w["daily"], w.get("hourly") or {}
+        day = lambda t: datetime.date.fromisoformat(t[:10]).strftime("%A ") + t[:10]
+        at = lambda of, k, i: (of.get(k) or [None] * (i + 1))[i]
+        lines = ["Now, %s there: %s, %s, wind %s km/h." % (str(now.get("time", ""))[11:16], sky(now.get("weather_code")), warm(now.get("temperature_2m")), now.get("wind_speed_10m", "?"))] if now else []
+        for i, t in enumerate(d["time"]):
+            lines.append("%s: %s, %s to %s, chance of rain or snow %s%%, %s mm, wind up to %s km/h." % (day(t), sky(at(d, "weather_code", i)), warm(at(d, "temperature_2m_min", i)), warm(at(d, "temperature_2m_max", i)),
+                                                                                          at(d, "precipitation_probability_max", i), at(d, "precipitation_sum", i), at(d, "wind_speed_10m_max", i)))
+            if i < 2:   # by the hour only where it is asked for: today and tomorrow
+                lines += ["  %s %s, %s, %s%%" % (x[11:16], sky(at(h, "weather_code", j)), warm(at(h, "temperature_2m", j)), at(h, "precipitation_probability", j))
+                          for j, x in enumerate(h.get("time") or []) if x[:10] == t and int(x[11:13]) in (6, 9, 12, 15, 18, 21) and x > str(now.get("time", ""))]
+        out = {"status": "success", "note": NOTE + " Days further off are less sure.", "url": "https://open-meteo.com/", "title": "Open-Meteo, weather for " + called(p), "place": called(p), "text": "\n".join(lines)}
+        others = list(dict.fromkeys(called(o) for o in those[1:4] if called(o) != called(p)))
+        if others and not more:
+            out["also called so"] = others
         return json.dumps(out, ensure_ascii=False)
 
     def search(self, query):

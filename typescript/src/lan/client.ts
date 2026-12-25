@@ -25,6 +25,9 @@ export function unreachable(error: unknown) {
     'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }
 
+/** The connection was taken, then nothing came: the machine is on, but it or its gateway is stuck. */
+export const mute = (error: unknown) => (error as { mute?: boolean } | null)?.mute === true;
+
 export const slow = (error: unknown) => (error as { slow?: boolean } | null)?.slow === true;
 
 export class PeerError extends Error {
@@ -42,7 +45,11 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
   timeout = transfers.has(method) ? transferTimeout : 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
     // Connected and identified, then silent: the member is there but slow, not gone.
-    const failed = (error: Error) => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error);
+    const failed = (error: Error) => {
+      const timedOut = ['ETIMEDOUT', 'ABORT_ERR'].includes((error as NodeJS.ErrnoException).code ?? '');
+      reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true })
+        : taken && timedOut ? Object.assign(error, { mute: true }) : error);
+    };
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
@@ -72,6 +79,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       });
     });
     let remoteId: string;
+    let taken = false;
     // Don't spend the long approval/agent timeout trying to connect to a firewall.
     const connect = setTimeout(() => {
       req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' }));
@@ -80,6 +88,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     req.on('error', failed);
     req.on('socket', socket => {
       if (!(socket instanceof TLSSocket)) return req.destroy(new Error('TLS required'));
+      socket.once('connect', () => { taken = true; });
       socket.once('secureConnect', () => {
         clearTimeout(connect);
         const id = peerId(socket.getPeerCertificate().raw);

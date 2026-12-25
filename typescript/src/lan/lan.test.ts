@@ -3,7 +3,7 @@ import { ClientRequest, ServerResponse } from 'node:http';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createConnection, type Socket } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { members } from '../update/follow.js';
@@ -731,6 +731,18 @@ describe('LAN peers', () => {
     const gone = await packChecks(home, fake, 0);
     expect(gone[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(gone[1].message).toContain('no answer');
+    // On, but stuck: its port still takes connections and nothing comes back. Not asleep, and not a firewall.
+    const held: Socket[] = [];
+    const stuck = createServer(socket => { held.push(socket.on('error', () => {})); }).listen(b.local.port, host);
+    await once(stuck, 'listening');
+    try {
+      const silent = await packChecks(home, fake, 0);
+      expect(silent[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
+      expect(silent[1].message).toContain('then says nothing');
+    } finally {
+      held.forEach(socket => socket.destroy());
+      stuck.close();
+    }
     // LAN off with a paired machine is worth saying; LAN off with none is not a pack at all.
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: a.local.port } }));
     expect(await packChecks(home, fake, 0)).toEqual([expect.objectContaining({ name: 'Pack', status: 'warn' })]);

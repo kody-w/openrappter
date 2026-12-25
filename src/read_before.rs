@@ -24,12 +24,14 @@ pub fn kept(home: &Path, p: &Path) -> Option<Result<String, String>> {
     if of != p.to_string_lossy() || when != stamp(p)? { return None; }
     Some(if how == "read" { Ok(words.into()) } else { Err(words.into()) })
 }
-/// The words in a PDF or a picture: from before, else read now and kept.
+/// The words in a PDF, a picture or a recording: from before, else read now and kept.
 pub fn words(home: &Path, p: &Path) -> Result<String, String> {
     if let Some(w) = kept(home, p) { return w; }
     let when = stamp(p);
     let r = crate::senses::words_in(p);
-    if let Some(when) = when.filter(|w| stamp(p).as_ref() == Some(w) && !p.to_string_lossy().contains('\n')) {
+    // What this Mac can't do yet it may do after an update: that is asked again.
+    let not_yet = matches!(&r, Err(e) if e.starts_with("To listen"));
+    if let Some(when) = when.filter(|w| !not_yet && stamp(p).as_ref() == Some(w) && !p.to_string_lossy().contains('\n')) {
         let (how, words) = match &r { Ok(w) => ("read", w), Err(e) => ("not", e) };
         if words.len() < 2_000_000 { let _ = write(home, p, &format!("{}\n{when}\n{how}\n{words}", p.to_string_lossy())); }
     }

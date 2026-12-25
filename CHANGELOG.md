@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.25.0
+
+- **"What do they say in this?"** Hand it a voice memo, a recorded talk or a video: it listens on your Mac, nothing is sent away as sound, and it knows the words with their minutes. A talk of an hour and a half takes about a minute. Ask for the points, for one place, or for a Word file of it. It says what may be misheard, and that it does not know who is speaking. (Needs macOS 26.)
+- "In which memo did I talk about the roof?" A search in a folder listens to the recordings in it too, after the papers and the pictures, and names the file and the minute. What it listened to once it finds at once.
+- Pressing the name of a recording under an answer plays it.
+- Now and then an answer said only "I'll remember that your name is Sam", and what was asked stayed open. Such an answer goes back to the AI once, and the person gets the whole one.
+
 ## 4.24.0
 
 - **What you have to ask twice makes it better.** When you ask the same again in other words, or say "no, I meant", it looks at both later, when it is quiet. If one of its learned abilities fell short, it mends that ability the careful way: in a copy, tried out, read by a second AI, with a way back. Until now it only mended what broke. What is private is not looked at.

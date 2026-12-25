@@ -168,12 +168,13 @@ pub fn read_for(home: &Path, to: &str, logs: &str) -> Vec<Value> {
 }
 /// It lies where only what was made for the person to look at lies (forms::place).
 pub fn made_here(home: &Path, p: &Path) -> bool { p.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| home.join("given").join("filled").canonicalize().is_ok_and(|f| f == d)) }
-/// What pressing one opens: the file itself when it is a paper or a picture; else the folder it lies in, so that a
+/// What pressing one opens: the file itself when it is a paper, a picture or a recording; else the folder it lies in, so that a
 /// program that calls itself a bill never starts from here. Only files that were handed over.
 pub fn to_open(home: &Path, path: &str) -> Option<PathBuf> {
     let p = PathBuf::from(path);
     if !crate::given::was_given(home, &p) || !p.is_file() { return None; }
-    const PAPERS: [&str; 22] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers"];
+    const PAPERS: [&str; 33] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers",
+        "m4a", "mp3", "wav", "aif", "aiff", "aac", "flac", "mp4", "m4v", "mov", "3gp"];
     // A calendar file (dates.rs) or a mail (mail.rs) only when it was made here: one from elsewhere may ask for more.
     let ours = p.extension().is_some_and(|e| e == "ics" || e == "eml") && made_here(home, &p);
     if ours || p.extension().is_some_and(|e| PAPERS.contains(&e.to_string_lossy().to_lowercase().as_str())) { Some(p) } else { p.parent().map(Path::to_owned) }

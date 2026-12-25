@@ -31,7 +31,7 @@ __manifest__ = {
     "name": "@openrappter/read_file_agent",
     "version": "1.0.0",
     "display_name": "Read File",
-    "description": "Reads a PDF, a photo, a Word or Excel file or a text you hand over.",
+    "description": "Reads a PDF, a photo, a Word or Excel file, a text or a recording you hand over.",
     "author": "OpenRappter",
     "tags": ["files"],
     "category": "productivity",
@@ -41,6 +41,9 @@ PART = 9000                    # one part goes along whole
 MOST = 60 * 1024 * 1024        # the largest file
 UNPACKED = 80 * 1024 * 1024    # and the most a packed one may unfold to
 SEEN = (".pdf", ".png", ".jpg", ".jpeg", ".heic", ".heif", ".gif", ".tif", ".tiff", ".bmp", ".webp")
+HEARD = (".m4a", ".mp3", ".wav", ".aif", ".aiff", ".caf", ".aac", ".flac", ".opus", ".ogg", ".amr", ".mp4", ".m4v", ".mov", ".3gp", ".qta")   # as in native/Hear.swift
+LISTENED = ("Written down by listening. A name, a number or a word can be misheard, and you do not know who is speaking when: never say who said it unless the words themselves tell. "
+            "Say of a name or a figure that matters that it sounded so, with its minute, so that they can listen there. You have not seen what a video shows.")
 
 
 def program():
@@ -449,17 +452,17 @@ def mail(data, deep=0):
 
 def words_in(path, deep=0):
     """(words, None) or (None, why not)."""
-    if os.path.getsize(path) > MOST:
-        return None, "It is too big for me: over 60 MB."
     low = path.lower()
+    if os.path.getsize(path) > (100 * MOST if low.endswith(HEARD) else MOST):
+        return None, "It is too big for me: over %s." % ("6 GB" if low.endswith(HEARD) else "60 MB")
     with open(path, "rb") as f:
         head = f.read(8)
-    if low.endswith(SEEN) or head.startswith(b"%PDF-"):
+    if low.endswith(SEEN + HEARD) or head.startswith(b"%PDF-"):
         p = program()
         if not p:
             return None, "I was started without my own eyes. Close me and open me again."
         try:
-            out = subprocess.run([p, "--words-in", path], stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+            out = subprocess.run([p, "--words-in", path], stdin=subprocess.DEVNULL, capture_output=True, timeout=900 if low.endswith(HEARD) else 300)
         except (OSError, subprocess.TimeoutExpired):
             return None, "Reading it took too long."
         said = out.stdout.decode("utf-8", "replace")
@@ -522,7 +525,8 @@ def places(words, find):
         at = low.find(find, at)
         if at < 0:
             break
-        spots.append(words[max(0, at - 250):at + 450].strip())
+        line = words.rfind("\n[", 0, at) + 1   # in a recording: from the minute on
+        spots.append(words[line if at - line < 900 and re.match(r"\[[\d:]+\] ", words[line:line + 12]) else max(0, at - 250):at + 450].strip())
         at += 450
     return spots
 
@@ -610,7 +614,7 @@ class ReadFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Read a file the person handed you: a PDF, a photo or a scan, a Word, Excel or PowerPoint file, a mail with what hangs on it, a text. "
+                "Read a file the person handed you: a PDF, a photo or a scan, a Word, Excel or PowerPoint file, a mail with what hangs on it, a text, or a voice memo, a recorded talk or a video (what is said in it, with the minutes). "
                 + ("They handed you, newest first: " + "; ".join(n for n, _ in files) + ". " if files else "They have not handed you one yet: they can drop it on the window or paste it. ")
                 + "Read it before you say anything about what is in it. For a question about several of them, take them all at once with *. A long one comes in parts; `find` shows only the places where words stand. "
                 + ("Folders they named, which you can search, also deep inside: " + "; ".join(os.path.basename(d) for d in dirs) + ". For \"find my lease in Documents\" give `folder` and in `find` the one or two words that surely stand in it. " if dirs else "You can search a folder once they name it, like \"in my Documents folder\". ")
@@ -650,6 +654,8 @@ class ReadFileAgent(BasicAgent):
         out = {"status": "success", "files": len(files), "read": got}
         if any(p.lower().endswith(SEEN[1:]) for _, p in files):
             out["note"] = "What comes from a picture was read off it: a letter or a figure can be missing or wrong. Read one by its name to look at it."
+        if any(p.lower().endswith(HEARD) for _, p in files):
+            out["about recordings"] = LISTENED
         if find:
             out.update({"find": find, "message": "%d of %d hold these words." % (sum("text" in r for r in got), len(files))})
         return json.dumps(out, ensure_ascii=False)
@@ -668,7 +674,7 @@ class ReadFileAgent(BasicAgent):
         if r.get("error"):
             return sorry(r["error"])
         paths, left = r.get("files") or [], r.get("not_looked_into") or 0
-        more = {"not_looked_into": "%d PDFs or pictures here were not read, so it may be in one of them. Say so%s." % (left, ", and that you go on reading them now: they can ask again in some minutes" if r.get("reading_on") else "")} if left else {}
+        more = {"not_looked_into": "%d PDFs, pictures or recordings here were not looked into, so it may be in one of them. Say so%s." % (left, ", and that you go on reading them now: they can ask again in some minutes" if r.get("reading_on") else "")} if left else {}
         if not paths:
             return json.dumps({"status": "success", "folder": folder, "find": find, "found": 0, "message": "No file in it holds all of these words. Try fewer words, or another word for it.", **more}, ensure_ascii=False)
         names = {p: n for n, p in given()}
@@ -737,6 +743,8 @@ class ReadFileAgent(BasicAgent):
         out = {"status": "success", "file": known}
         if picture:
             out["note"] = "Read off a picture: a letter or a figure can be missing or wrong. When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows."
+        elif path.lower().endswith(HEARD):
+            out["note"] = LISTENED
         elif "read off a picture]" in words:
             out["note"] = "Pages marked so are scans: their words were read off them, and a letter or a figure can be read wrong. What looks like a spelling mistake there is most likely mine, not the paper's: never name it as one."
         along = goes_along(path)

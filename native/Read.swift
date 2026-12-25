@@ -113,9 +113,17 @@ private func picture(_ url: URL) -> (Int32, String) {
     return (0, lines(image, way))
 }
 
-/// 0 read (the words may be none), 1 not a PDF or a picture, 2 locked with a password. Free the words.
+/// 0 read (the words may be none), 1 not a PDF, a picture or a recording, 2 locked with a password, 3 this Mac can't listen, 5 no sound. Free the words.
 @_cdecl("rappter_words_in") public func rappterWordsIn(_ path: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
     let url = URL(fileURLWithPath: String(cString: path))
+    if soundFiles.contains(url.pathExtension.lowercased()) {
+        final class Said: @unchecked Sendable { var it: (Int32, String) = (1, "") }
+        let said = Said(), wait = DispatchSemaphore(value: 0)
+        Task.detached { said.it = await heard(url); wait.signal() }
+        wait.wait()
+        out.pointee = strdup(said.it.1)
+        return said.it.0
+    }
     let isPdf = (try? FileHandle(forReadingFrom: url).read(upToCount: 1024)).flatMap { $0 }?.range(of: Data("%PDF-".utf8)) != nil
     let (code, words) = autoreleasepool { isPdf ? pdf(url) : picture(url) }
     out.pointee = strdup(words)

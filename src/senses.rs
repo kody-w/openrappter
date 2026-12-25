@@ -109,7 +109,7 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 pub use mac::{days, form, hold_keys, mail, page_in, paper, pdf_unseen, picture_in, words_in, MacSenses, Recording};
 /// The words in a PDF or a picture need the Mac's own eyes.
 #[cfg(not(target_os = "macos"))]
-pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
+pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs, pictures or recordings yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path, _: bool, _: u32) -> bool { false }
 #[cfg(not(target_os = "macos"))]
@@ -162,7 +162,9 @@ mod mac {
         let mut out = std::ptr::null_mut();
         let code = unsafe { rappter_words_in(at.as_ptr(), &mut out) };
         let words = unsafe { owned(out) };
-        match code { 0 => Ok(words), 2 => Err("It is locked with a password. Open it, save it without one, and give it to me again.".into()), _ => Err("That is not a PDF or a picture I can open.".into()) }
+        match code { 0 => Ok(words), 2 => Err("It is locked with a password. Open it, save it without one, and give it to me again.".into()),
+            3 => Err("To listen to a recording I need macOS 26 or newer, with its own speech recognition.".into()), 5 => Err("There is no sound in it.".into()),
+            _ => Err("That is not a PDF, a picture or a recording I can open.".into()) }
     }
 
     /// The fields of a PDF form as JSON; with values and a place, a filled copy there (forms.rs).
@@ -300,6 +302,8 @@ mod mac {
         let small = d.join("small.jpg");
         assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small, false, 0) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
         assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg"), true, 0));
+        std::fs::write(d.join("no.m4a"), "no sound").unwrap();
+        assert!(words_in(&d.join("no.m4a")).is_err_and(|e| e.contains("recording")), "a broken recording says so");
         assert!(words_in(&d.join("a.txt")).unwrap_err().contains("not a PDF") && words_in(&d.join("none")).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

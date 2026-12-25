@@ -1,3 +1,4 @@
+import subprocess
 """The ReadFile and Herd abilities by themselves: what may be read, and how each kind of file comes out.
     python3 tests/read_file_test.py <folder with the Brainstem's agents/basic_agent.py>
 """
@@ -123,4 +124,12 @@ g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/v%d.t
 R = ability(me, "read_file_agent"); r = json.loads(R.ReadFileAgent().perform(file="v2.txt", older="v1.txt"))
 assert r["differences"] == 2 and r["all of them"][0] == {"was": "The price is 900 dollars.", "now": "The price is 950 dollars."} and "complete" in r["note"], r
 assert json.loads(R.ReadFileAgent().perform(file="v2.txt", older="secret.txt"))["status"] == "error"
+assert R.places("[0:09 of sound]\n[0:00] " + "a" * 50 + "\n[12:04] " + "so " * 130 + "the price is 900", "price")[0].startswith("[12:04] so")
+# A recording: listened to by the app, and told as something heard, not seen; larger than a paper may be.
+open(box + "/memo.m4a", "wb").write(b"x"); g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/memo.m4a", "to": "me"}], open(mind + "/given.json", "w"))
+asked, run, size, R.program = [], subprocess.run, os.path.getsize, lambda: "app"
+class Said: returncode, stdout = 0, b"[0:09 of sound, written down by listening in English]\n[0:00] The builder comes on Tuesday."
+R.subprocess.run = lambda c, **k: asked.append((c[1:2], k["timeout"])) or Said; os.path.getsize = lambda p: 900 * 1024 * 1024
+r = json.loads(R.ReadFileAgent().perform(file="memo.m4a")); R.subprocess.run, os.path.getsize = run, size
+assert "[0:00] The builder comes on Tuesday." in r["text"] and "misheard" in r["note"] and "never say who said it" in r["note"] and asked == [(["--words-in"], 900)], (r, asked)
 os.chdir("/"); shutil.rmtree(box); print("ok")

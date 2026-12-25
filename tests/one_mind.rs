@@ -719,6 +719,21 @@ fn whoever_sends_a_talk_along_gets_a_mind_that_knows_what_ran() {
     assert_eq!(seen(got.clone()), got, "a talk in the mind's own form stays as it is");
 }
 
+/// An answer that only says what it will remember goes back when something was asked, and stands when nothing was.
+#[test]
+fn a_question_is_answered_beside_what_is_remembered() {
+    let seen = std::env::temp_dir().join(format!("only-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},'%02d'%n),'w').write(p)\nkeep={{'tool_calls':[{{'name':'ManageMemory','arguments':{{'content':'The name is Sam.','memory_type':'fact'}}}}]}}\nsays=[keep,{{'content':\"I'll also remember that your name is Sam.\"}},{{'content':'It is three metres long, Sam.'}},keep,{{'content':\"I'll remember that.\"}}]\nprint(json.dumps(says[n]))", seen.display().to_string());
+    let r = rig_with("only-kept", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("think I'm Sam. How long is the hedge?"), "It is three metres long, Sam.");
+    assert!(std::fs::read_to_string(seen.join("02")).unwrap().contains("has no answer yet"));
+    assert_eq!(ask("think My name is Sam."), "I'll remember that.");
+    assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 5, "nothing was asked, so nothing goes back");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
 /// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.
 #[test]
 fn an_answer_is_held_to_what_really_ran() {

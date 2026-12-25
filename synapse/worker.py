@@ -294,22 +294,41 @@ def _claims(text):
     return None
 
 
+_KEEPS = re.compile(r"\b(?:remember|noted?|saved?|memory|keep (?:it |that |this )?in mind|written? (?:it |that )?down)\b", re.I)
+ONLY_KEPT = ("[From this computer, not from the person: all they see is this: \"%s\" What they asked has no answer yet, and nothing you found out was shown to them. "
+             "Answer it now, in full; do not speak of this note.]")
+
+
+def _only_kept(text, messages):
+    """The answer speaks of nothing but remembering, though there was something to answer."""
+    text = (text or "").strip()
+    if not text or len(text) > 240 or "ManageMemory" not in called:
+        return False
+    if not all(_KEEPS.search(s) for s in re.split(r"(?<=[.!?])\s+", text) if re.search(r"\w", s)):
+        return False
+    asked = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+    return any(n != "ManageMemory" for n in called) or isinstance(asked, str) and "?" in asked
+
+
 def _held_to_what_ran():
-    """An answer that says something was done although nothing ran goes back once: do it now, or do not say so."""
+    """An answer that says something was done although nothing ran goes back once: do it now, or do not say so. So does one
+    that only says what it will remember, when something was asked."""
     call, asked = K.call_copilot, [False]
 
     def held(messages, tools=None, *given, **args):
         got = call(messages, tools, *given, **args)
         try:
             said = got[0]["choices"][0]["message"]
-            says = tools and not asked[0] and not calls and not said.get("tool_calls") and _claims(said.get("content"))
+            if asked[0] or said.get("tool_calls"):
+                return got
+            says = NOTHING_RAN % says if tools and not calls and (says := _claims(said.get("content"))) else ONLY_KEPT % said["content"].strip() if _only_kept(said.get("content"), messages) else None
         except (KeyError, IndexError, TypeError):
             return got
         if not says:
             return got
         asked[0] = True
         messages.append({"role": "assistant", "content": said["content"]})
-        messages.append({"role": "user", "content": NOTHING_RAN % says})
+        messages.append({"role": "user", "content": says})
         try:
             return call(messages, tools, *given, **args)
         except Exception:   # nobody could answer a second time: the first answer is better than none

@@ -1,4 +1,6 @@
-**OpenRappter 4.24.0.** What you have to ask twice makes it better: it sees that an ability fell short, and mends it while nobody asks anything.
+**OpenRappter 4.25.0.** "What do they say in this?" Hand it a voice memo, a recorded talk or a video: it listens on your Mac and knows the words with their minutes. (Needs macOS 26.)
+
+**New in 4.24.0.** What you have to ask twice makes it better: it sees that an ability fell short, and mends it while nobody asks anything.
 
 **New in 4.23.0.** "It is too big to mail." It makes a PDF of scans smaller, often to a sixth, still sharp to read.
 

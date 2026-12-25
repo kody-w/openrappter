@@ -547,7 +547,7 @@ body.dragging #drop { display: grid; }
     function asks(k) { return k ? "Move " + k + (k === 1 ? " photo" : " photos") + " into Alike?" : "They all stay?"; }
     var n = f.moves.length, same = f.moves.every(function (m) { return m.stays; }), what = same ? "Rename" : "Move", count = n + (n === 1 ? " file" : " files");
     var head = el("h3", { text: alike ? asks(n) : swap ? (swap.length === 1 ? "Put it in place of yours?" : "Put them in place of yours?") : what + " " + count + "?" }), row = el("div", { cls: "row two" });
-    var hold = el("div", { cls: "box filing" }, [head, alike ? el("p", { cls: "hint", text: "The one I would keep is marked in each row. Tap a photo to change that. Nothing is deleted." }) : null, alike || swap && el("ul", { cls: "moves" }, swap.map(function (m) { return el("li", {}, [el("span", { text: m.from }), el("small", { text: "yours stays beside it as " + m.to })]); })) || el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
+    var hold = el("div", { cls: "box filing" }, [head, alike ? el("p", { cls: "hint", text: "The one I would keep is marked in each row. Tap a photo to change that. Nothing is deleted." }) : null, alike || swap && el("ul", { cls: "moves" }, swap.map(function (m) { return el("li", {}, [el("span", { text: m.from }), el("small", { text: "I keep yours as it is now" })]); })) || el("ul", { cls: "moves", tabindex: n > 6 ? "0" : undefined }, n > 40 && !same ? byFolder(f.moves) : f.moves.map(function (m) {
       return el("li", {}, [el("span", { cls: "was", text: m.from }), el("span", { text: m.from === m.to ? "" : m.to }), m.stays ? null : el("small", { text: "to " + m.in })]);
     })), row]);
     function say(t, after, words) {

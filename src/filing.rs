@@ -99,10 +99,12 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
     }
     asked(home, to, job, moves, "")
 }
-/// A file an ability made (`given/filled`) takes the place of the person's own: theirs stays beside it as `<name> before`.
+/// A file an ability made (`given/filled`) takes the place of the person's own: theirs is kept here as `<name> before`
+/// (`given/before`), not in their folder, where a second file of nearly that name is in the way of whatever reads all of them.
 /// Two moves for each, so the window shows both and one press puts all back.
 fn swap(home: &Path, to: &str, job: &str, pairs: &[Value]) -> Result<Filing, String> {
     let mut moves: Vec<Move> = vec![];
+    let keep = kept_in(home).join(((crate::jobs::now() * 1000.0) as u64).to_string());
     for w in pairs.iter().take(20) {
         let (made, theirs) = (w["made"].as_str().unwrap_or(""), w["file"].as_str().unwrap_or(""));
         let new = home.join("given").join("filled").join(plain(made).unwrap_or_default());
@@ -113,13 +115,14 @@ fn swap(home: &Path, to: &str, job: &str, pairs: &[Value]) -> Result<Filing, Str
         if !no_link(&base, old.parent().unwrap_or(&base)) { return Err("That leads out of the folder the person gave.".into()); }
         if moves.iter().any(|m| Path::new(&m.from) == old) { continue; }
         let ext = old.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-        let aside = free(&old.with_file_name(format!("{} before{ext}", old.file_stem().unwrap_or_default().to_string_lossy())), &moves);
+        let aside = free(&keep.join(format!("{} before{ext}", old.file_stem().unwrap_or_default().to_string_lossy())), &moves);
         let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         moves.push(Move { from: old.to_string_lossy().into(), to: aside.to_string_lossy().into(), size: size(&old), done: false });
         moves.push(Move { from: new.to_string_lossy().into(), to: old.to_string_lossy().into(), size: size(&new), done: false });
     }
     asked(home, to, job, moves, "swap")
 }
+fn kept_in(home: &Path) -> PathBuf { home.join("given").join("before") }
 fn asked(home: &Path, to: &str, job: &str, moves: Vec<Move>, by: &str) -> Result<Filing, String> {
     if moves.is_empty() { return Err("They all lie there already, under these names.".into()); }
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -373,7 +376,11 @@ fn photos_cli(home: &Path, args: &[String]) -> Option<i32> {
 /// Move one file without ever putting it over another.
 fn go(from: &Path, to: &Path) -> Result<(), ()> {
     if !std::fs::symlink_metadata(from).is_ok_and(|m| m.is_file()) || std::fs::symlink_metadata(to).is_ok() { return Err(()); }
-    std::fs::rename(from, to).map_err(|_| ())
+    if std::fs::rename(from, to).is_ok() { return Ok(()); }
+    // Another disk: a whole copy first, and only then the old one goes.
+    let size = std::fs::metadata(from).map_err(|_| ())?.len();
+    if std::fs::copy(from, to).is_ok_and(|n| n == size) && std::fs::remove_file(from).is_ok() { return Ok(()); }
+    let _ = std::fs::remove_file(to); Err(())
 }
 /// The person said yes to what they saw. How many moved, and how many could not.
 fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
@@ -384,7 +391,8 @@ fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         // Changed since it was shown, or no longer given: left where it is.
         let Some(into) = to.parent() else { continue };
-        let Some(base) = crate::given::folder_of(home, &f.to, &to) else { continue };
+        let own = f.by == "swap" && i % 2 == 0 && to.starts_with(kept_in(home));
+        let Some(base) = (if own { Some(home.to_owned()) } else { crate::given::folder_of(home, &f.to, &to) }) else { continue };
         if std::fs::metadata(&from).map(|m| m.len()).ok() != Some(f.moves[i].size) || !no_link(&base, into) { continue; }
         let mut new: Vec<String> = into.ancestors().take_while(|a| !a.is_dir()).map(|a| a.to_string_lossy().into_owned()).collect();
         new.reverse(); f.made.extend(new);
@@ -400,6 +408,8 @@ fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
         if f.moves[i].done && !f.moves.get(i + 1).is_some_and(|m| m.done) && go(Path::new(&f.moves[i].to), Path::new(&f.moves[i].from)).is_ok() { f.moves[i].done = false; }
     }
     let _ = save(home, &f);
+    // The old one can still be read, and be asked for tomorrow.
+    if f.by == "swap" { let old: Vec<String> = f.moves.iter().step_by(2).filter(|m| m.done).map(|m| m.to.clone()).collect(); crate::given::hand(home, &f.to, &old); }
     let done = f.moves.iter().filter(|m| m.done).count();
     Some((done, f.moves.len() - done))
 }
@@ -492,7 +502,9 @@ pub fn handle(home: &Path, m: &Value) -> Value {
     if let (Some(s), Some(f)) = (v["sentence"].as_str(), get(home, id)) {
         let names: Vec<String> = f.moves.iter().take(8).map(|m| { let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned(); if f.state == "moved" { format!("{} is now {}", n(&m.from), n(&m.to)) } else { n(&m.from) } }).collect();
         let me = f.to == crate::herd::me(home);
-        crate::transcript::add(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {}.", names.join(", ")));
+        let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let what = if f.by == "swap" && f.state == "moved" { f.moves.iter().step_by(2).filter(|m| m.done).map(|m| format!("{} in their folder is the mended one now, and the old one can be read as {}", n(&m.from), n(&m.to))).collect::<Vec<_>>().join("; ") } else { names.join(", ") };
+        crate::transcript::add(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {what}."));
     }
     v
 }
@@ -509,8 +521,8 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
             let beside: Vec<String> = get(home, id).into_iter().flat_map(|f| f.moves).step_by(2).filter(|m| m.done).map(|m| Path::new(&m.to).file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
             json!({"ok": true, "n": n, "sentence": match (beside.is_empty(), left) {
                 (true, _) => "Nothing changed: yours is different from when I read it, or gone.".to_string(),
-                (_, 0) => format!("In place. As it was, it lies beside it: {}.", beside.join(", ")),
-                _ => format!("In place, but not all of them. As they were: {}.", beside.join(", ")) }})
+                (_, 0) => if beside.len() == 1 { "In place. I keep yours as it was.".to_string() } else { "In place. I keep yours as they were.".to_string() },
+                _ => "In place, but not all of them. I keep yours as they were.".to_string() }})
         }
         Some("file-yes") => { let named = get(home, id).is_some_and(|f| f.moves.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent())); say(yes(home, id), if named { "Renamed" } else { "Moved" }) }
         Some("file-back") => say(back(home, id), "Put back"),
@@ -571,7 +583,8 @@ mod tests {
         let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap();
         assert_eq!((read("calc.py").as_str(), shown(&h, &f)["swap"].clone()), ("old", json!(true)));
         let v = handle(&h, &json!({"t": "file-yes", "key": f.id}));
-        assert_eq!(v["sentence"], "In place. As it was, it lies beside it: calc before.py."); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("mended", "old"));
+        assert_eq!(v["sentence"], "In place. I keep yours as it was."); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("mended", ""), "nothing is left lying in their folder");
+        assert_eq!(std::fs::read_to_string(crate::given::file(&h, "a", "calc before.py").unwrap()).unwrap(), "old", "and it can still be read");
         // Another raptr that was given the folder has the mended one under that name, not the old one set aside.
         assert!(crate::given::file(&h, "b", &theirs).is_some() && crate::given::file(&h, "b", "calc.py").is_some_and(|p| p.ends_with("calc.py")) && crate::given::file(&h, "b", "calc before.py").is_none());
         crate::given::hand(&h, "a", &[made.join("calc.py").to_string_lossy().into()]);

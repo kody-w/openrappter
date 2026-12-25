@@ -25,6 +25,10 @@ public static class Ears {
       foreach (RecognizerInfo r in SpeechRecognitionEngine.InstalledRecognizers()) if (best == null || Fits(r.Culture, mine) > Fits(best.Culture, mine)) best = r;
       if (best == null) { Say("deaf words"); return; }
       e = new SpeechRecognitionEngine(best); e.LoadGrammar(new DictationGrammar());
+      string known = Environment.GetEnvironmentVariable("OPENRAPPTER_EARS_KNOWN");
+      if (!String.IsNullOrEmpty(known) && best.Culture.TwoLetterISOLanguageName == "en") {
+        GrammarBuilder b = new GrammarBuilder(new Choices(known.Split('|'))); b.Culture = best.Culture; e.LoadGrammar(new Grammar(b));
+      }
     } catch (Exception) { Drop(); Say("deaf words"); return; }
     ManualResetEvent mineOver = new ManualResetEvent(false); over = mineOver;
     e.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs a) { Say("part " + a.Result.Text); };
@@ -42,9 +46,16 @@ public static class Ears {
 }
 "#;
 
+/// Short things people ask for, word for word. Windows' free dictation is weak at so few words ("what I was it" for "what
+/// time is it"); beside a list of them it hears them. Everything else still goes through the free dictation.
+const KNOWN: &str = "what time is it|what's the time|what day is it|what's the date|what's today|what's the weather|what's the weather today|what's the weather tomorrow|\
+what's on my calendar|what's on my calendar today|what's on my calendar tomorrow|what's next today|what do I have today|what do I have tomorrow|\
+open my downloads|open my documents|open my desktop|open the last PDF|what can you do|who are you|help|stop|cancel|never mind|yes|no|thank you|thanks|good morning|hello|\
+read that again|say that again|remind me tomorrow|what did I ask yesterday|what did you do today";
+
 fn helper() -> Command {
     let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -ReferencedAssemblies System.Speech -TypeDefinition $env:OPENRAPPTER_EARS; [Ears]::Run()"]).env("OPENRAPPTER_EARS", HELPER);
+    c.args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -ReferencedAssemblies System.Speech -TypeDefinition $env:OPENRAPPTER_EARS; [Ears]::Run()"]).env("OPENRAPPTER_EARS", HELPER).env("OPENRAPPTER_EARS_KNOWN", KNOWN);
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }   // no window
     c
 }
@@ -192,19 +203,39 @@ mod tests {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    /// Windows' own voice says it into a file, and Windows' own ears hear it: no microphone and no sound.
+    fn bare() -> Command { let mut c = helper(); c.env_remove("OPENRAPPTER_EARS_KNOWN"); c }
+    fn plain(t: &str) -> Vec<String> { t.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(String::from).collect() }
+    /// How many words would have to be put right, for each word that was said.
+    fn wrong(said: &str, heard: &str) -> f64 {
+        let (a, b) = (plain(said), plain(heard)); let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, x) in a.iter().enumerate() { let mut last = row[0]; row[0] = i + 1; for (j, y) in b.iter().enumerate() { let up = row[j + 1]; row[j + 1] = (last + usize::from(x != y)).min(up + 1).min(row[j] + 1); last = up; } }
+        row[b.len()] as f64 / a.len() as f64
+    }
+    /// Windows' own voices say it into files, and Windows' own ears hear it: no microphone and no sound.
     #[test]
     fn windows_hears_what_windows_said() {
-        let file = std::env::temp_dir().join(format!("openrappter-hear-{}.wav", std::process::id()));
-        let made = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile($env:HEAR_TO); $s.Speak('What time is it?'); $s.Dispose()"])
-            .env("HEAR_TO", &file).output().unwrap();
-        assert!(file.is_file(), "{}", String::from_utf8_lossy(&made.stderr));
-        std::env::set_var("OPENRAPPTER_HEAR_FILE", &file);
-        let s = WinSenses::default();
-        s.listen(1, Arc::new(|_, w| println!("so far: {w}"))).expect("it listens");
-        std::thread::sleep(Duration::from_secs(4));
-        let words = s.heard(1).to_lowercase(); println!("heard: {words}");
-        assert!(words.contains("time"), "{words}");
-        let _ = std::fs::remove_file(&file);
+        const LISTED: [&str; 4] = ["What time is it?", "What's on my calendar tomorrow?", "Open my downloads.", "What's the weather today?"];
+        const FREE: [&str; 5] = ["Remind me to call the dentist on Friday at nine.", "What time is the meeting with the new customer?", "Write a short letter to my landlord about the broken heater.",
+            "Open the letter that I wrote yesterday.", "How many days are there until the end of March?"];
+        let dir = std::env::temp_dir().join(format!("openrappter-hear-{}", std::process::id())); std::fs::create_dir_all(&dir).unwrap();
+        let all: Vec<&str> = LISTED.into_iter().chain(FREE).collect();
+        let made = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; $v = 0; foreach ($n in 'Microsoft David Desktop', 'Microsoft Zira Desktop') { $i = 0; foreach ($t in $env:HEAR_ALL.Split('|')) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SelectVoice($n); $s.SetOutputToWaveFile(\"$env:HEAR_TO\\$v-$i.wav\"); $s.Speak($t); $s.Dispose(); $i++ }; $v++ }"])
+            .env("HEAR_TO", &dir).env("HEAR_ALL", all.join("|")).output().unwrap();
+        assert!(dir.join("1-8.wav").is_file(), "{}", String::from_utf8_lossy(&made.stderr));
+        let mut sums = vec![];
+        for (name, make) in [("dictation alone", bare as fn() -> Command), ("with the list", helper)] {
+            let s = WinSenses::with(make); let (mut listed, mut free) = (0.0, 0.0);
+            for v in 0..2 { for (i, said) in all.iter().enumerate() {
+                std::env::set_var("OPENRAPPTER_HEAR_FILE", dir.join(format!("{v}-{i}.wav")));
+                let id = (v * 100 + i + 1) as i64;
+                s.listen(id, Arc::new(|_, _| {})).expect("it listens"); std::thread::sleep(Duration::from_millis(3500));
+                let heard = s.heard(id); let w = wrong(said, &heard); println!("{name}: {w:.2} {said} -> {heard}");
+                if i < LISTED.len() { listed += w / (2 * LISTED.len()) as f64 } else { free += w / (2 * FREE.len()) as f64 }
+            } }
+            println!("SUM {name}: wrong words, listed {listed:.2}, free {free:.2}"); sums.push((listed, free));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sums[1].0 <= 0.1, "the short asks are heard: {sums:?}");
+        assert!(sums[1].1 <= sums[0].1 + 0.05, "and the list spoils nothing else: {sums:?}");
     }
 }

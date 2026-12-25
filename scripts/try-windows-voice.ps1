@@ -1,11 +1,12 @@
 # try-windows-voice.ps1 <openrappter.exe> [folder for pictures]: on a Windows computer nobody sits at (GitHub's), in an empty
 # home: Ctrl, Alt and Space are really held down, a recording of "What time is it?" stands in for the microphone, the answer
-# has to come, and holding the keys again while it speaks has to stop it. No sound is made (OPENRAPPTER_NO_SIDE_EFFECTS).
+# has to come, and holding the keys again in the middle of a long answer has to stop it and be heard. No sound is made (OPENRAPPTER_NO_SIDE_EFFECTS).
 param([Parameter(Mandatory)][string]$App, [string]$Shots = "")
 $ErrorActionPreference = 'Stop'
 $at = Join-Path ([IO.Path]::GetTempPath()) ("hear-" + [Guid]::NewGuid()); New-Item -ItemType Directory $at | Out-Null
 Add-Type -AssemblyName System.Speech, System.Drawing, System.Windows.Forms
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile("$at\ask.wav"); $s.Speak('What time is it?'); $s.Dispose()
+function Asks($words) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile("$at\ask.wav"); $s.Speak($words); $s.Dispose() }
+Asks 'What time is it?'
 Add-Type -Name Keys -Namespace Try -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
 function Hold([bool]$down) { foreach ($k in $(if ($down) { 0x11, 0x12, 0x20 } else { 0x20, 0x12, 0x11 })) { [Try.Keys]::keybd_event($k, 0, $(if ($down) { 0 } else { 2 }), [UIntPtr]::Zero) } }
 function Shot($name) { if ($Shots) { New-Item -ItemType Directory -Force $Shots | Out-Null; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($p); $g.CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save("$Shots\$name.png"); $g.Dispose(); $p.Dispose() } }
@@ -17,17 +18,22 @@ $p = Start-Process $App -PassThru -RedirectStandardOutput "$at\out.txt" -Redirec
 $bad = @()
 try {
   Start-Sleep 25   # the helper that hears is ready, and the first look for a mind is over
-  Hold $true
-  if (-not (Until 'card: Listening' 10)) { $bad += 'it does not listen while the keys are held' }
+  $from = (Said).Length; Hold $true
+  if (-not (Until 'card: Listening' 10 $from)) { $bad += 'it does not listen while the keys are held' }
   Start-Sleep 3; Shot listening; Hold $false
-  if (-not (Until "card: (Speaking|Idle|Answering|\w+): It.s \d" 40)) { $bad += 'no answer with the time' }
-  Shot answer
-  if (Until 'card: Speaking' 5) {
-    $from = (Said).Length; Hold $true
+  if (-not (Until "card: Speaking: It.s \d" 40 $from)) { $bad += 'no answer with the time' }
+  Shot answer; Start-Sleep 5
+  # Something with a long answer, and the keys again in the middle of it: it is quiet at once, and hears the next thing.
+  Asks 'What can you do?'; $from = (Said).Length; Hold $true; [void](Until 'card: Listening' 10 $from); Start-Sleep 3; Hold $false
+  if (Until 'card: Speaking' 40 $from) {
+    Asks 'What time is it?'; Start-Sleep -Milliseconds 700; $from = (Said).Length; $since = Get-Date; Hold $true
     if (-not (Until 'card: Listening' 4 $from)) { $bad += 'it goes on speaking while the keys are held' }
-    Hold $false
+    Write-Host ("cut off and listening again after {0:n1} s" -f ((Get-Date) - $since).TotalSeconds)
+    if ((Said).Substring($from) -match 'card: Idle') { $bad += 'it had finished by itself, so nothing was cut off' }
+    Start-Sleep 3; Hold $false
+    if (-not (Until "card: Speaking: It.s \d" 40 $from)) { $bad += 'no answer after it was cut off' }
   } else { $bad += 'it did not speak' }
-  Start-Sleep 2; Shot after
+  Shot after
 } finally {
   Hold $false; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; Start-Sleep 1
   Write-Host (Said); if (Test-Path "$at\err.txt") { Write-Host '--- err'; Get-Content "$at\err.txt" -Tail 20 }

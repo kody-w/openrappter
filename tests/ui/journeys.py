@@ -302,7 +302,7 @@ def of_photos_that_look_alike_the_person_says_which_stay(ctx):
 def a_mended_file_takes_the_place_of_mine_when_i_say_so(ctx):
     f = {"key": "filing-7", "swap": True, "moves": [{"from": "calc.py", "to": "calc before.py", "in": "proj", "stays": True}, {"from": "calc.py", "to": "calc.py", "in": "proj", "stays": False}]}
     pg = page(ctx, plan={"ok": True, "sentence": "All 4 tests pass with it.", "filing": f}); ask(pg, "mend it"); pg.wait_for_selector(".filing"); t = pg.inner_text(".filing")
-    assert "Put it in place of yours?" in t and "yours stays beside it as calc before.py" in t and t.count("calc.py") == 1 and "Move" not in t, t
+    assert "Put it in place of yours?" in t and "I keep yours" in t and t.count("calc.py") == 1 and "Move" not in t, t
     shot(pg, "2i-swap"); plain(pg); assert not sent(pg, "file-yes"); pg.click("text=Put in place"); assert sent(pg, "file-yes")[0]["key"] == "filing-7" and not pg.errors, pg.errors
     # Two questions in one answer: both stand there, and a typed yes answers the first one that is still open.
     move = {"key": "filing-6", "moves": [{"from": "old.txt", "to": "old.txt", "in": "proj \u203a kept", "stays": False}]}

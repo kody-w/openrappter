@@ -5,7 +5,7 @@
 Played people used 4.59.0 for three days each, and this is what stopped or annoyed them (card "Would They Keep It?").
 
 - "How much did I spend at each shop?" over a long table is worked out by a small program on copies of the files, not in the AI's head. It can also run the Python tests of a folder, try a mend and run them again. The program has no internet, starts nothing else and sees nothing but those copies; where that can't be held (Windows and Linux so far), it doesn't run and says so.
-- A mended file takes the place of yours only after "Put in place" in the window. Yours stays beside it as `<name> before`, and "Put back" undoes it.
+- A mended file takes the place of yours only after "Put in place" in the window. Yours is kept here, not in your folder; "Put back" undoes it, and a day later you can still ask for the old one.
 - A folder named by its path, "look at shop/ in my home folder" or `~/shop`, is handed over as if it had been dropped. Not the whole home, not a hidden folder, and not Downloads, Desktop, Documents and their like.
 - A mail it wrote stands in the chat to be read, with its address and what goes along, before the mail program opens.
 - "Remind me on the 1st of every month", "on the last day of the month", "every year on March 5". Missed because the computer was off, it still comes in the week after. A missed reminder says which day it was for.
@@ -13,7 +13,7 @@ Played people used 4.59.0 for three days each, and this is what stopped or annoy
 - In a talk over several days the AI is told which words are from which day. Before, it could beg pardon for a mistake it had not made.
 - Times are said as the clock of this computer says them: "Saturday 26 December at 9:00 AM" in New York, 09:00 in Berlin. A reminder in the talk reads "Reminder, 9:00 AM: call Ann", and a long one is no longer cut off in the list of what is planned.
 - Two questions in one answer ("Move 3 files?" and "Put it in place of yours?") both stand there. Before, the second one was never shown.
-- After "Put in place" each dino that was given the folder has the mended file. Before, another dino was led to the old one set aside. `test_x before.py` is not run as a test.
+- After "Put in place" each dino that was given the folder has the mended file. Before, another dino was led to the old one.
 - What came along from a Brainstem is folded away under Cards behind "Show 73", and is found by its name as before. A card with no words of its own no longer shows the next word in its file.
 
 ## 4.59.0

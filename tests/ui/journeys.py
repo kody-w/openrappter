@@ -304,6 +304,11 @@ def a_mended_file_takes_the_place_of_mine_when_i_say_so(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "All 4 tests pass with it.", "filing": f}); ask(pg, "mend it"); pg.wait_for_selector(".filing"); t = pg.inner_text(".filing")
     assert "Put it in place of yours?" in t and "I keep yours" in t and t.count("calc.py") == 1 and "Move" not in t, t
     shot(pg, "2i-swap"); plain(pg); assert not sent(pg, "file-yes"); pg.click("text=Put in place"); assert sent(pg, "file-yes")[0]["key"] == "filing-7" and not pg.errors, pg.errors
+    # What changes can be looked at first: line by line, by eye and by ear.
+    d = dict(f, moves=[dict(m, **{"from": "list.txt"}) for m in f["moves"]], differs=[[["-", "Smith edit"], ["+", "Smith edit, done"], ["\u2026", ""], ["-", "Park invoice"]]])
+    pg = page(ctx, plan={"ok": True, "sentence": "Ticked off.", "filing": d}); ask(pg, "update my list"); pg.click("text=Show what changes"); t = pg.inner_text(".differs")
+    assert "Smith edit, done" in t and "Taken out: " in pg.text_content(".differs") and "New: " in pg.text_content(".differs"), t
+    shot(pg, "2k-differs"); plain(pg); pg.click("text=Hide what changes"); assert not pg.query_selector(".differs") and not sent(pg, "file-yes") and not pg.errors, pg.errors
     # Two questions in one answer: both stand there, and a typed yes answers the first one that is still open.
     move = {"key": "filing-6", "moves": [{"from": "old.txt", "to": "old.txt", "in": "proj \u203a kept", "stays": False}]}
     pg = page(ctx, plan={"ok": True, "sentence": "Two things.", "filing": [move, f]}); ask(pg, "tidy and mend"); pg.wait_for_selector("text=Put in place")
@@ -321,6 +326,14 @@ def the_files_behind_an_answer_open_with_one_press(ctx):
     pg.click("text=doc11.pdf"); assert sent(pg, "open-read")[0]["path"].endswith("doc11.pdf") and not pg.errors, pg.errors; plain(pg)
     pg = page(ctx, plan={"ok": True, "sentence": "Filled in. Sign it yourself.", "read": [{"name": "lease filled.pdf", "in": "given", "path": "/Users/me/given/lease filled.pdf", "made": True}, {"name": "lease.pdf", "in": "Papers", "path": "/Users/me/Papers/lease.pdf", "made": False}]}); ask(pg, "fill in my lease form")
     pg.wait_for_selector(".from"); assert [t.split(":")[0] for t in pg.locator(".from").all_inner_texts()] == ["Made", "From"]; shot(pg, "2g-made"); pg.click("text=lease filled.pdf"); assert sent(pg, "open-read")[0]["path"].endswith("lease filled.pdf") and not pg.errors, pg.errors
+
+@journey
+def what_came_of_the_night_can_be_read_whole_before_the_yes(ctx):
+    short = dict(ITEM, id="a", draft="One doesn't match:\n\n| Claim | Source |\n|---|---|\n| 40% | 25% |\n\nLast words.", preview="One doesn't match:")
+    long_ = dict(ITEM, id="b", draft="\n".join(f"Line {n} of it." for n in range(120)), preview="Line 0 of it.\u2026")
+    pg = page(ctx, inbox=[short, long_]); pg.click("#forYouBtn"); pg.wait_for_selector("#items .whole"); t = pg.inner_text("#items")
+    assert "Last words." in t and pg.query_selector("#items table") and "Line 119" not in t, t; shot(pg, "2l-whole")
+    pg.click("text=Show all of it"); assert "Line 119 of it." in pg.inner_text("#items") and not sent(pg, "inbox-act"); plain(pg); assert not pg.errors, pg.errors
 
 @journey
 def what_it_made_yesterday_is_there_today_and_goes_into_my_folder(ctx):

@@ -209,6 +209,7 @@ header .btn { white-space: nowrap; flex: none; }
 #forYou .all { overflow-y: auto; flex: 1; }
 #items, #plays { list-style: none; margin: 0; padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 11px; } #plays:empty { display: none; }
 #plays .row { align-items: center; justify-content: space-between; } #plays .row.two { justify-content: flex-end; flex-wrap: nowrap; } #plays small { color: var(--muted); font-size: 13px; }
+#items .whole { font-size: 15px; overflow-wrap: anywhere; overflow-x: auto; outline: none; } .differs { margin: 6px 0 0; max-height: 260px; overflow: auto; font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; } .differs div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px; } .differs .old { background: rgba(200, 60, 50, .13); } .differs .new { background: rgba(40, 150, 90, .15); } .differs .same { color: var(--muted); }
 #items .preview { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .tell { width: 100%; margin-top: 8px; }
 #items textarea { width: 100%; min-height: 110px; resize: vertical; }
@@ -564,6 +565,16 @@ body.dragging #drop { display: grid; }
       return yes && !(alike && !alike.count()) ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
         : say("file-no", function () { done("Left as they are."); });
     };
+    var lines = swap ? [].concat.apply([], (f.differs || []).filter(function (d) { return d.length; }).map(function (d, i, all) { return (all.length > 1 ? [["=", swap[i] ? swap[i].from : ""]] : []).concat(d); })) : [];
+    if (lines.length) {
+      var see = btn("Show what changes", function () {
+        var had = hold.querySelector(".differs"); see.setAttribute("aria-expanded", String(!had)); see.textContent = had ? "Show what changes" : "Hide what changes";
+        if (had) { had.remove(); return; }
+        hold.insertBefore(el("div", { cls: "differs", role: "group", "aria-label": "What changes", tabindex: "0" }, lines.map(function (l) {
+          var gone = l[0] === "-", new_ = l[0] === "+"; return el("div", { cls: gone ? "old" : new_ ? "new" : "same" }, [gone || new_ ? el("span", { cls: "sr", text: gone ? "Taken out: " : "New: " }) : null, (gone ? "\u2212 " : new_ ? "+ " : "") + (gone || new_ || l[0] === "=" ? l[1] : "\u2026")]);
+        })), see);
+      }, "quiet"); see.setAttribute("aria-expanded", "false"); hold.insertBefore(see, row);
+    }
     var first = btn(swap ? "Put in place" : what + (n === 1 && !alike ? " it" : " them"), function () { hold.answer(true); }, "primary");
     row.append(first, btn(swap ? "Leave mine" : alike ? "Keep them all" : "Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
     return hold;
@@ -1206,7 +1217,13 @@ body.dragging #drop { display: grid; }
   function item(it) {
     var li = el("li", { cls: "box", "data-id": String(it.id) }), pen = null;
     if (it.only) { li.className = ""; li.appendChild((it.press ? pressOf : filingOf)(it.press || it.filing, function () { items = items.filter(function (x) { return x.id !== it.id; }); $("forYouBtn").hidden = !items.length; $("forYouBtn").textContent = items.length + " for you"; })); return li; }
-    var p = it.preview ? el("p", { cls: "preview", text: hidePaths(it.preview) }) : null;
+    // A short one stands there whole, a long one behind one press: what waits for a yes can be read before it.
+    var whole = String(it.draft || ""), p = null;
+    if (whole.trim() && whole.length <= 700) p = el("div", { cls: "whole" }, [shown(whole)]);
+    else if (it.preview) {
+      var some = el("p", { cls: "preview", text: hidePaths(it.preview) });
+      p = el("div", {}, [some, whole.trim() ? btn("Show all of it", function () { var all = el("div", { cls: "whole", tabindex: "-1" }, [shown(whole)]); p.replaceChildren(all); all.focus(); }, "quiet") : null]);
+    }
     var yes = btn("Good", function () { act(it, pen ? "edit" : "approve", li, pen && pen.value); }, "primary");
     var edit = btn("Change it", function () {
       if (pen) { pen.remove(); pen = null; if (p) p.hidden = false; yes.textContent = "Good"; edit.textContent = "Change it"; return; }

@@ -5,7 +5,7 @@ src = open(os.path.join(here, "synapse", "worker.py"), encoding="utf-8").read()
 sys.path.insert(0, os.path.join(here, "synapse")); sys.dont_write_bytecode = True
 import datetime, gate
 ns = {"json": json, "os": os, "re": re, "datetime": datetime, "_gate": lambda how: (gate, None)}
-exec(compile(ast.Module([n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in ("_older", "_can_replace")], []), "worker.py", "exec"), ns)
+exec(compile(ast.Module([n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in ("_older", "_nearly", "_can_replace")], []), "worker.py", "exec"), ns)
 
 
 class Store:
@@ -56,6 +56,11 @@ assert m.perform(forget="The person drinks tea and never coffee") == 'Forgotten:
 assert m.perform(forget="tea").startswith("Error") and holds() == ["The person lives in Denver."] and m.perform().startswith("Error")
 m.storage_manager.update_json(lambda d: {k: {**v, "owner_fixed": True} for k, v in d.items()})
 m.perform(forget="The person lives in Denver."); assert not holds()
+# The same list, a line longer: it is told that the older one still stands there, and the second call names it without writing twice.
+m, holds, aside = fresh("Open errands of the person: dry cleaning; book dentist; keyboard."); new = "Open errands of the person: dry cleaning; book dentist; keyboard; coffee beans."
+said = m.perform(content=new); assert "Nearly the same" in said and "book dentist; keyboard.\"" in said and len(holds()) == 2, said
+said = m.perform(content=new, replaces="Open errands of the person: dry cleaning; book dentist; keyboard."); assert holds() == [new] and "took the place" in said and aside(), (said, holds())
+assert "Nearly" not in m.perform(content="The dentist is Dr. Ray on Main Street.")
 m, holds, aside = fresh("The person lives in Denver."); m.perform(content="The person lives in Boston.", replaces="The person lives in Denver."); assert aside()
 m.perform(content="The person lives in Denver."); m.perform(forget="The person lives in Denver."); assert holds() == ["The person lives in Boston."] and not aside()
 gone = list(m.storage_manager.files[os.path.join("/m", "forgotten.json")].values()); assert len(gone) == 1 and "denver" not in json.dumps(gone).lower() and gone[0]["marks"] == gate.marks("lives in DENVER")

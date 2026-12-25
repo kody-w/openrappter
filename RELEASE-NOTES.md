@@ -1,4 +1,6 @@
-**OpenRappter 4.62.0.** What it makes is yours: press "Put in Bakery" under a file, or say "put it next to idea.txt", and a copy lies in your own folder. Nothing there is replaced. The files it made yesterday are still in the talk today.
+**OpenRappter 4.63.0.** "Update my backlog.txt" changes that file, after one press: see line by line what changes, and "Put back" undoes it. A morning job knows what you told it to remember, and its card stands there whole.
+
+**New in 4.62.0.** What it makes is yours: press "Put in Bakery" under a file, or say "put it next to idea.txt", and a copy lies in your own folder. Nothing there is replaced. The files it made yesterday are still in the talk today.
 
 **New in 4.61.0.** "Remind me tomorrow at 9 to call the dentist, on my phone too": it goes into the Reminders of your Mac as well, and your iPhone rings by itself. macOS asks you once, only when you want that.
 

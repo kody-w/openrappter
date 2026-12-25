@@ -297,6 +297,11 @@ pub fn was_given(home: &Path, p: &Path) -> bool { let p = p.to_string_lossy(); r
 pub fn folder_of(home: &Path, to: &str, p: &Path) -> Option<PathBuf> {
     read_list(home).iter().filter(|g| g["to"] == to).filter_map(|g| g["folder"].as_str()).map(PathBuf::from).filter(|d| p.starts_with(d) && p != d).min_by_key(|d| d.components().count())
 }
+/// Where a changed file may take the place of theirs: in the folder they gave, or, for a file they dropped by itself, right where it lies.
+pub fn own_place(home: &Path, to: &str, p: &Path) -> Option<PathBuf> {
+    let kept = |p: &Path| p.starts_with(home) || home.canonicalize().is_ok_and(|h| p.starts_with(h));
+    folder_of(home, to, p).or_else(|| { let s = p.to_string_lossy(); if kept(p) || !read_list(home).iter().any(|g| g["to"] == to && g["path"] == *s) { return None; } p.parent().map(Path::to_owned) })
+}
 /// The folders this raptr knows from the person, the newest first: one handed over whole, or where a file they gave lies.
 pub fn places(home: &Path, to: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
@@ -332,7 +337,16 @@ fn named_in(home: &Path, words: &str) -> Vec<String> {
     let quoted = words.split(['"', '\'', '`']).skip(1).step_by(2).map(str::to_string);
     let plain = words.split_whitespace().map(|w| w.trim_matches(|c: char| "\"'`,;:!?()".contains(c)).to_string());
     let mut out: Vec<String> = vec![];
-    for w in quoted.chain(plain) { if let Some(p) = whole(&w).or_else(|| whole(w.trim_end_matches('.'))) { if !out.contains(&p) { out.push(p); } } }
+    let all: Vec<String> = quoted.chain(plain).collect();
+    // Without the dot of the sentence first: Windows finds a folder with it as well.
+    for w in &all { if let Some(p) = whole(w.trim_end_matches('.')).or_else(|| whole(w)) { if !out.contains(&p) { out.push(p); } } }
+    // "Check update.md against research/": a file they name lies beside that folder, or in it.
+    let dirs: Vec<PathBuf> = out.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
+    for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| !w.starts_with(['.', '/', '~']) && !w.contains("..") && !w.contains('\\') && w.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()))) {
+        let Some(p) = dirs.iter().flat_map(|d| [d.parent().map(|u| u.join(w)), Some(d.join(w))]).flatten().find(|p| p.is_file()) else { continue };
+        let there = p.to_string_lossy().into_owned();
+        if !out.contains(&there) && !dirs.iter().any(|d| p.starts_with(d)) { out.push(there); }
+    }
     out.truncate(10);
     out
 }
@@ -477,6 +491,9 @@ mod tests {
         for d in ["shop/tests", "Downloads", ".ssh", "Documents/Tax"] { std::fs::create_dir_all(mine.join(d)).unwrap(); }
         let at = |d: &str| mine.join(d).to_string_lossy().into_owned();
         assert_eq!(named_in(&mine, "run the tests in shop/ and look at ~/Documents/Tax."), [at("shop"), at("Documents/Tax")]);
+        std::fs::write(mine.join("update.md"), "x").unwrap(); std::fs::write(mine.join("shop/till.md"), "x").unwrap(); std::fs::write(mine.join(".ssh/key.txt"), "x").unwrap();
+        assert_eq!(named_in(&mine, "Check update.md and till.md against shop/ tonight."), [at("shop"), at("update.md")], "one beside it, and the other came with the folder");
+        assert!(named_in(&mine, "Check update.md, please.").is_empty() && named_in(&mine, "see shop/ and .ssh/key.txt or ../x.md").len() == 1);
         assert!(named_in(&mine, "watch ~/Downloads, ~/.ssh, ~/ and/or shop, or Downloads/").is_empty(), "{:?}", named_in(&mine, "watch ~/Downloads, ~/.ssh, ~/ and/or shop, or Downloads/"));
         let _ = std::fs::remove_dir_all(&mine);
         let kept = keep(&h, "../../../x: my shot.png", "aGk=").unwrap();

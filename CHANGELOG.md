@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.63.0
+
+Four new played people used 4.62.0 for three days (card "Would They Keep It?"). This is what stopped or annoyed them.
+
+- **"Every morning at 9 show me the errands that are still open"** shows them. The job of the first dino could not see what that dino remembers, and said there were none. A job of any other dino could.
+- **"Update my backlog.txt" changes that file**: it asks "Put it in place of yours?", also for a file dropped by itself, and there is no second file beside it. "Show what changes" shows it line by line before you say yes. Another version, or a copy to send, stays a file of its own.
+- What came of the night stands whole on its card, tables too; a long one behind "Show all of it". Before, it broke off in the middle of a word. What the dino notes for its own next time is no longer on it.
+- "Check update.md against research/" finds the file that lies beside the folder.
+- "Why do the tests fail? Don't change anything" gets the names of the tests and the reason, and no question about putting a file in place.
+- The list of what is planned shows your words, not how the dino will do it.
+- A list that it remembers twice, a line longer the second time: the older one is put aside.
+- On Windows, a folder named at the end of a sentence is found with its right name.
+
 ## 4.62.0
 
 A file it made is yours (card "Would They Keep It?"). One of eight played people did not reach her goal because of this.

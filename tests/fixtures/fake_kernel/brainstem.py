@@ -70,6 +70,7 @@ def _chat(d):
         time.sleep(0.3)
         if job.startswith("count"): last = "DONE " + ",".join(sorted(load_agents())) if turn >= int(job.split()[1]) else "CONTINUE"
         elif job.startswith("watch"): last = "DONE NOTHING NEW: still 40 euros"
+        elif job.startswith("leave a note"): last = "DONE 3 errands are open.\n**FOR NEXT TIME:**\nlook at the dentist"
         elif job.startswith("claim"): last = "DONE it is so" if "did not happen" in said else "DONE I read the tides"
         elif job.startswith("ask"): last = "NEEDS the red key" if "answered" not in said else "DONE " + said.split("answered: ")[1].split(".")[0]
         else: last = "CONTINUE"; time.sleep(20)

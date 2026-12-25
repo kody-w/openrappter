@@ -350,7 +350,7 @@ class WorkItOutAgent(BasicAgent):
                 "Run a small Python program here, on copies of the person's files: for exact figures (sums, averages, counts, dates, comparing "
                 "lists or tables, more than a few numbers; never add those up in your head), and to run the tests of code and try a mend. "
                 "It has no internet and sees nothing but those copies. For code: first `tests` as it is and say what failed; then `tests` with "
-                "`changes`, until it says ALL PASSED; then once more with `give`. Only `give` puts a question in the window: without it, don't say that something is ready to be put in place. pytest itself may be missing here, so write new tests that need no `import pytest`. Say that something works only when this said so, with what it printed."
+                "`changes`, until it says ALL PASSED; then once more with `give`. Only `give` puts a question in the window: without it, don't say that something is ready to be put in place. They only want to know why a test fails, or said not to change anything? Then no `give`: name each failing test, say why, and offer the mend. pytest itself may be missing here, so write new tests that need no `import pytest`. Say that something works only when this said so, with what it printed."
             ),
             "parameters": {
                 "type": "object",

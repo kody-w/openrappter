@@ -144,13 +144,33 @@ pub fn who_here(home: &Path) -> (String, String) {
 fn dress(home: &Path, by: &str, to: &str) {
     let (from, to) = (mind(home).join("homes").join(by), mind(home).join("homes").join(to));
     if let Ok(soul) = std::fs::read(from.join("soul.md")) { let _ = std::fs::write(to.join("soul.md"), [&soul[..], AT_WORK.as_bytes()].concat()); }
-    for d in ["memory", "agents"] { if from.join(d).is_dir() { let _ = crate::synapse::copy_dir(&from.join(d), &to.join(d)); } }
+    if from.join("agents").is_dir() { let _ = crate::synapse::copy_dir(&from.join("agents"), &to.join("agents")); }
     let _ = std::fs::remove_file(to.join("agents").join("purpose_agent.py"));
+    remember(home, by, &card_home(&to));
 }
-const AT_WORK: &str = "\n\nYou are at work on one long job.\n";
+fn card_home(at: &Path) -> String { at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
+/// What its raptr was told to remember, as it is now. Without it a job that goes by "my errands" would find none, and say so.
+fn remember(home: &Path, by: &str, to: &str) {
+    let at = |g: &str| mind(home).join("homes").join(g).join("memory");
+    if at(by).is_dir() { let _ = crate::synapse::copy_dir(&at(by), &at(to)); }
+}
+const AT_WORK: &str = "\n\nYou are at work on one long job. What the person told you to remember is with you, as it was when the job began: look there with ContextMemory when the job speaks of something of theirs, like their list. What you save there now is gone when the job is over.\n";
+/// What it wrote for its own next time (clock.rs) stands below this line. The person's card is without it.
+pub const FOR_NEXT: &str = "FOR NEXT TIME:";
+fn next_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.next")) }
+/// The words for the person, and what is only for its next time.
+fn parted(said: &str) -> (String, String) {
+    let bare = |l: &str| l.trim().trim_matches(['*', '#', '_', ' ']).to_uppercase();
+    let mut at = 0;
+    for l in said.split_inclusive('\n') {
+        if bare(l).starts_with(FOR_NEXT) || bare(l).starts_with("NOTES FOR NEXT TIME:") { return (said[..at].trim().to_string(), said[at..].trim().to_string()); }
+        at += l.len();
+    }
+    (said.trim().to_string(), String::new())
+}
 fn result_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.md")) }
 /// What came of a job that was finished.
-pub fn came_of(home: &Path, id: &str) -> Option<String> { get(home, id).filter(|p| p.state == "done")?; std::fs::read_to_string(result_at(home, id)).ok().map(|t| t.trim().chars().take(2000).collect()).filter(|t: &String| !t.is_empty()) }
+pub fn came_of(home: &Path, id: &str) -> Option<String> { get(home, id).filter(|p| p.state == "done")?; std::fs::read_to_string(result_at(home, id)).ok().map(|t| format!("{}\n{}", t.trim(), std::fs::read_to_string(next_at(home, id)).unwrap_or_default()).trim().chars().take(2000).collect()).filter(|t: &String| !t.is_empty()) }
 /// The job a finished piece of work came from, when it is one.
 pub fn of_result(home: &Path, file: &str) -> Option<String> {
     let f = Path::new(file);
@@ -252,7 +272,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         match crate::one_mind::hatch(&home, AT_WORK) {
             Ok(g) => {
                 p.home = g;
-                if !p.by.is_empty() { dress(&home, &p.by, &p.home); }
+                if p.by.is_empty() { remember(&home, &crate::herd::me(&home), &p.home); } else { dress(&home, &p.by, &p.home); }
                 let _ = crate::kept::write_private(&mind(&home).join("homes").join(&p.home).join("raptr.json"), json!({"name": title(&p.words), "play": id, "by": if p.by.is_empty() { crate::herd::me(&home) } else { p.by.clone() }}).to_string().as_bytes());
                 set(&mut p, "going", "");
             }
@@ -325,7 +345,11 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         match word {
             Word::Done if idle && !p.ran && !doubted && deck(&home, &p.deck).is_some_and(|d| !files(&d).is_empty()) => { doubted = true; more = format!("{NOT_SO} If the job needs one, use it now. If it needs none, end with JOB: DONE again.") }
             Word::Done if !closed(&home, id) => {}   // the person said something more in this moment
-            Word::Done => { let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") };
+            Word::Done => {
+                // Its note for the next time goes to the very end, wherever it wrote it: nothing for the person is lost below it.
+                let ((last, one), (body, two)) = (parted(&last), parted(&body));
+                let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") };
+                let r = [r, one, two].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
                 // Only a job on a clock may keep to itself what it did.
                 let calm = r.strip_prefix(crate::clock::NOTHING).filter(|_| p.words.contains(crate::clock::AGAIN)).map(|r| r.trim_start_matches([':', '.', ',', ' ', '\n']).to_string());
                 p.quiet = calm.is_some() && crate::filing::of_job(&home, id).is_none();   // what waits for a yes is news
@@ -364,6 +388,9 @@ pub fn drive(door: &Arc<Door>, id: &str) {
 /// It is over: what came of it is written to a file, which waits under "for you" with the other finished work. Its home is
 /// put aside whole, and the hand that was dealt for it goes back. Only then does it count as ended.
 fn end(home: &Path, mut p: Play, state: &str, line: &str) {
+    let (line, next) = parted(line);
+    let line = line.as_str();
+    if !next.is_empty() { let _ = std::fs::write(next_at(home, &p.id), &next); }
     if state != "stopped" {
         let out = result_at(home, &p.id);
         let head = if state == "done" { title(&p.words) } else { format!("Stopped early: {}", title(&p.words)) };

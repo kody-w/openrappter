@@ -55,7 +55,8 @@ class LongJobAgent(BasicAgent):
                 "properties": {
                     "action": {"type": "string", "enum": ["start", "list", "tell", "stop", "decks"], "description": "start: begin. list: how the jobs stand, and for a planned one what came of it each time (`before`: day and note), as for \"how did that price move?\". tell: pass on what the person wants changed or added in one that is under way, or take a finished one further with all it knew. stop: end one. decks: which decks there are."},
                     "jobs": {"type": "array", "items": {"type": "string"}, "description": (
-                        "For start: each job whole, in the person's words, with every name, place and limit it needs, because it does not see this talk. Several run side by side.")},
+                        "For start: each job whole, in the person's words, with every name, place and limit it needs, because it does not see this talk. What you remember of them it knows. "
+                        "The first line is what the person sees in their list: a few plain words of theirs, like 'My open errands'; how it is to be done goes on the lines below. Several run side by side.")},
                     "remind": {"type": "string", "description": "For start, in place of jobs: at that time they are only told these words, on a card and aloud, like 'Take the bread out'. With in_minutes, or a time."},
                     "phone": {"type": "boolean", "description": "With remind: it shall ring on their phone too, because they said so or will be away from this computer. The answer's `phone` says whether that worked; pass that on."},
                     "in_minutes": {"type": "number", "description": "For start: so many minutes from now; half a minute is 0.5. It is counted here, so never work out a clock time from it yourself."},

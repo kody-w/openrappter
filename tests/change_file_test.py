@@ -175,6 +175,15 @@ r, z = change(made, {"after": "two", "add": "three"}); assert z.read("word/docum
 
 # Plain text keeps its line ends and its letters.
 hand("list.csv", "Name;Pay\r\nZo\xeb;10\r\n".encode("cp1252")); r, _ = change("list.csv", {"after": "Zo\xeb;10", "add": ["Lee; Sam", 5]}, {"find": "Pay", "replace": "Paid"}); assert open(os.path.join(lies, r["made"]), "rb").read() == 'Name;Paid\r\nZo\xeb;10\r\n"Lee; Sam";5\r\n'.encode("cp1252"), r
+# "Update my list": the window is asked to put it in place of theirs. Not for another version, nor for a copy to send.
+run, count, asked = C.subprocess.run, C.counter, []
+def window(argv, **more): asked.append(json.loads(argv[2])["swap"][0]); return types.SimpleNamespace(returncode=0, stdout=b'{"asked": 2, "moves": []}')
+C.subprocess.run, C.counter = window, lambda: types.SimpleNamespace(program=lambda: "me")
+hand("todo.txt", b"a\nb\n"); r, _ = change("todo.txt", {"find": "b", "replace": "c"}); assert asked == [{"made": r["made"], "file": os.path.join(mine, "todo.txt")}] and "Put back" in r["note"] and r["window"]["asked"] == 2, r
+r = json.loads(C.ChangeFileAgent().perform(file="todo.txt", changes=[{"find": "b", "replace": "c"}], in_place=False)); assert len(asked) == 1 and "stands under your answer" in r["note"], r
+r, _ = change("todo.txt", {"black_out": ["a"]}); assert len(asked) == 1 and "window" not in r, r
+C.subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b'{"error": "no"}'); r, _ = change("todo.txt", {"find": "b", "replace": "c"}); assert "window" not in r and "stands under" in r["note"], r
+C.subprocess.run, C.counter = run, count
 # Nothing that was not handed over, and nothing it cannot open.
 open(os.path.join(mine, "secret.txt"), "w").write("x"); assert change("secret.txt", {"find": "x", "replace": "y"})[0]["status"] == "error"
 hand("locked.xlsx", b"\xd0\xcf\x11\xe0 locked"); assert "password" in change("locked.xlsx", {"cell": "A1", "to": 1})[0]["message"]

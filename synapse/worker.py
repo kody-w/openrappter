@@ -649,8 +649,20 @@ def _older(memories, was, theirs=False):
     plain = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))
     want = plain(was)
     hits = {k: plain(v.get("message")) for k, v in memories.items() if isinstance(v, dict) and v.get("message") and (theirs or not v.get("owner_fixed"))}
+    exact = [k for k, t in hits.items() if t and t == want]
+    if exact:   # word for word: then a longer list that holds the shorter one makes no doubt
+        return exact
     hits = {k: t for k, t in hits.items() if t and (t == want or (min(len(t), len(want)) >= 12 and min(len(t), len(want)) >= 0.6 * max(len(t), len(want)) and (t in want or want in t)))}
     return list(hits) if len(set(hits.values())) == 1 else []
+
+
+def _nearly(memories, new):
+    """The newest line that says nearly the same in other words, like the same list a day before. Only told, never taken out here:
+    "Mom's birthday is May 3" and "Dad's birthday is May 3" are as near."""
+    import difflib
+    a = re.findall(r"\w+", new.lower())
+    near = [str(v.get("message")) for v in memories.values() if isinstance(v, dict) and v.get("message") and v.get("message") != new and difflib.SequenceMatcher(None, a, re.findall(r"\w+", str(v["message"]).lower()), autojunk=False).ratio() >= 0.7]
+    return near[-1][:600] if near and len(a) >= 5 else ""
 
 
 def _can_replace(one):
@@ -697,9 +709,19 @@ def _can_replace(one):
             args.pop("replaces", None)
             return said + "\n" + str(do(*given, **args)) if stays and not said.startswith("Error") else said
         was = args.pop("replaces", None)
-        said = do(*given, **args)
-        if not was or not str(said).startswith("Successfully stored"):
+        try:
+            store.set_memory_context(args.get("user_guid"))
+            stand, content = dict(store.read_json()), str(args.get("content") or "")
+        except Exception:
+            stand, content = {}, ""
+        # Said once more, only to name the older line: it is not written down twice.
+        again = bool(was and content and any(isinstance(v, dict) and v.get("message") == content for v in stand.values()) and " ".join(str(was).split()) != " ".join(content.split()))
+        said = 'Successfully stored: "%s"' % content if again else do(*given, **args)
+        if not str(said).startswith("Successfully stored"):
             return said
+        if not was:
+            near = _nearly(stand, content)
+            return said + ('\nNearly the same stands there already: "%s". If the new one makes it wrong, call this again with the same content and `replaces`: those words.' % near if near else "")
         gone = {}
 
         def without(memories):

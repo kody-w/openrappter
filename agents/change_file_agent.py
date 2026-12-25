@@ -1800,7 +1800,8 @@ class ChangeFileAgent(BasicAgent):
             "name": self.name,
             "description": (
                 "Change a Word, Excel, PowerPoint or text file the person gave you, or one you made: correct it, fill in, add a line, a row or a column. A changed copy stands "
-                "under your answer; it keeps its looks, and their own file stays as it was. Read the file first (ReadFile) and take words and places as they stand "
+                "under your answer and keeps its looks; the window asks them whether it shall take the place of theirs, and until that yes theirs stays as it was. So for 'update my list' "
+                "this is the way: one press, no second file, and never ask them to swap or delete anything by hand. Read the file first (ReadFile) and take words and places as they stand "
                 "there. Change only what they asked for. Say in a sentence or two what is different, not the whole text."
             ),
             "parameters": {
@@ -1832,11 +1833,25 @@ class ChangeFileAgent(BasicAgent):
                             },
                         },
                     },
+                    "in_place": {"type": "boolean", "description": "False only when they want another one beside theirs: a second version, a copy to send, one for somebody else. Else the window asks to put it in place of theirs."},
                 },
                 "required": ["file", "changes"],
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
+
+    def ask(self, made, path):
+        """The question in the window (src/filing.rs). None: nobody can be asked, so the copy stands by itself."""
+        maker = counter()
+        p = maker and maker.program()
+        if not p:
+            return None
+        try:
+            r = subprocess.run([p, "--file-away", json.dumps({"swap": [{"made": made, "file": path}]})], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            v = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return None
+        return v if r.returncode == 0 and v.get("asked") else None
 
     def perform(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words, "note": "Nothing was changed."}, ensure_ascii=False)
@@ -1849,6 +1864,7 @@ class ChangeFileAgent(BasicAgent):
         if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
             return sorry("Hand me the changes as a list.")
         changes = [{k: v for k, v in c.items() if v is not None or k == "to"} for c in changes]
+        to_send = any(c.get("clean") or c.get("black_out") for c in changes)   # a copy for somebody else never takes the place of theirs
         name = os.path.basename(str(kwargs.get("file") or ""))
         path = files_here().get(name.lower())
         if not path:
@@ -1901,6 +1917,10 @@ class ChangeFileAgent(BasicAgent):
         except Exception as e:   # a file built in a way nobody thought of: say so, and leave no half copy
             return sorry("I could not change that file (%s). Offer to write it anew with MakeFile." % type(e).__name__)
         said = {"status": "success", "made": os.path.basename(to), "changed": told[:60], "note": "The copy stands under your answer. Their own file is as it was."}
+        ask = kwargs.get("in_place") is not False and ending in (".docx", ".xlsx", ".pptx") + TEXTS and not to_send
+        window = self.ask(os.path.basename(to), path) if ask else None
+        if window:
+            said["window"], said["note"] = window, "The window asks with a button whether this one shall take the place of theirs. Until then theirs is as it was; after it the old one is kept by you, and Put back brings it back. Say that in a few words."
         if counted:
             said["counts now"] = counted
         if open_:

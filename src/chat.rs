@@ -181,7 +181,8 @@ pub fn from_json(words: &str, mut v: Value) -> Value {
 fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let draft = e.refs.iter().find(|r| Path::new(r).is_file()).and_then(|r| std::fs::read_to_string(r).ok());
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
-    let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join("\n").chars().take(200).collect();
+    let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(8).collect::<Vec<_>>().join("\n");
+    let preview = match preview.char_indices().nth(500) { Some((i, _)) => format!("{}\u{2026}", preview[..i].rsplit_once(char::is_whitespace).map_or(&preview[..i], |x| x.0)), None => preview };
     json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "filing": e.refs.first().and_then(|r| crate::play::of_result(home, r)).and_then(|j| crate::filing::of_job(home, &j)), "read": e.refs.first().map_or(vec![], |r| crate::play::read_of(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
 }
 

@@ -180,6 +180,29 @@ fn a_raptr_takes_a_job_with_what_it_is_and_remembers() {
     assert!(at.is_dir() && at.join("memory/notes.txt").is_file(), "the raptr stays as it was");
 }
 
+/// What a job notes for its own next time is not on the person's card, and it finds it again.
+#[test]
+fn a_note_for_the_next_time_is_not_for_the_person() {
+    let r = rig("next", 3);
+    let p = play::start(&r.home, "leave a note for the next time", None).unwrap(); let e = over(&r, &p);
+    let card = std::fs::read_to_string(r.home.join("mind/plays").join(format!("{}.md", p.id))).unwrap();
+    assert!(e.line.starts_with("3 errands are open.") && card.trim() == "3 errands are open.\n\nStep 1.", "{} {card}", e.line);
+    assert_eq!(play::came_of(&r.home, &p.id).unwrap(), "3 errands are open.\n\nStep 1.\n**FOR NEXT TIME:**\nlook at the dentist");
+}
+
+/// "Tell me every morning which errands are open": the list is in the memory of the person's own first dino, and its job has it too.
+#[test]
+fn a_job_of_the_first_dino_knows_what_it_was_told_to_remember() {
+    let r = rig("errands", 3);
+    let at = r.home.join("mind/homes").join(r.door.me());
+    std::fs::create_dir_all(at.join("memory/shared_memories")).unwrap(); std::fs::write(at.join("memory/shared_memories/memory.json"), r#"{"1": {"message": "Errands: book dentist"}}"#).unwrap();
+    let p = play::start(&r.home, "forever about the errands", None).unwrap();
+    until("its first step", || now(&r, &p).line == "Beginning");
+    let own = r.home.join("mind/homes").join(now(&r, &p).home);
+    assert!(own != at && std::fs::read_to_string(own.join("memory/shared_memories/memory.json")).unwrap().contains("book dentist"));
+    assert!(play::stop(&r.home, &p.id)); over(&r, &p);
+}
+
 /// "Tell me when it changes": a job on a clock that found nothing new leaves the person in peace, and knows it the next time.
 #[test]
 fn a_job_on_a_clock_with_nothing_new_is_quiet() {

@@ -1129,7 +1129,7 @@ rm -rf "$code_tmp"
 
 # ── A running gateway gets the new version ──
 gw="$(mktemp -d)"
-printf '#!/bin/sh\necho "$OPENRAPPTER_HOME $*" >> "%s/calls"\necho "one line"; echo "held by a lease"; exit "$(cat "%s/code")"\n' "$gw" "$gw" > "$gw/openrappter"
+printf '#!/bin/sh\necho "$OPENRAPPTER_HOME $OPENRAPPTER_PORT $*" >> "%s/calls"\necho "one line"; echo "held by a lease"; exit "$(cat "%s/code")"\n' "$gw" "$gw" > "$gw/openrappter"
 chmod +x "$gw/openrappter"; : > "$gw/calls"; echo 0 > "$gw/code"
 upgrade() { # $1: what curl says of the port
   (says="$1"; OPENRAPPTER_HOME="$gw"; resolve_openrappter_bin() { echo "$gw/openrappter"; }
@@ -1143,8 +1143,8 @@ assert_eq "$(cat "$gw/calls")" "" "a gateway that crashed is not started"
 assert_contains "$(cat "$gw/asked")" "127.0.0.1:18999/health" "it asks at the port the gateway noted"
 assert_contains "$(upgrade 0)" "Gateway restarted" "a running gateway is restarted"
 upgrade 28 >/dev/null
-assert_eq "$(cat "$gw/calls")" "$gw gateway restart
-$gw gateway restart" "a busy gateway is restarted too, both in their own home"
+assert_eq "$(cat "$gw/calls")" "$gw 18999 gateway restart
+$gw 18999 gateway restart" "a busy gateway is restarted too, both in their own home and at their own port"
 echo 75 > "$gw/code"
 out="$(upgrade 0)"; rc=$?
 assert_eq "$rc" 0 "a gateway that is held does not fail the upgrade"

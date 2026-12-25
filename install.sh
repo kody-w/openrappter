@@ -1421,11 +1421,11 @@ detect_and_restart_gateway() {
     fi
 
     ui_info "Restarting the gateway, so that it runs the new version"
-    if out="$(OPENRAPPTER_HOME="$home" "$bin" gateway restart 2>&1)"; then
+    if out="$(OPENRAPPTER_HOME="$home" OPENRAPPTER_PORT="$port" "$bin" gateway restart 2>&1)"; then
         ui_success "Gateway restarted"
     else
         # A lease or an open question may hold it, and it says so. The installation itself is done.
-        ui_warn "The gateway still runs the old version: ${out##*$'\n'}"
+        ui_warn "The gateway was not restarted: ${out##*$'\n'}"
         ui_info "Restart it later: $BIN_NAME gateway restart"
     fi
 }

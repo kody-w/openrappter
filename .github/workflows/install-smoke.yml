@@ -80,6 +80,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Copy install.sh to Docker context
-        run: cp install.sh tests/install/docker/git-method/install.sh
+        run: cp install.sh tests/install/upgrade-restarts-gateway.sh tests/install/docker/git-method/
       - name: Build and run git method test
         run: docker build --no-cache -t openrappter-test-git tests/install/docker/git-method/

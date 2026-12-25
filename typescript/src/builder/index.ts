@@ -1245,7 +1245,7 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
       if (answer?.tried.length && left.length && await deps.trials(copy, left, Math.min(10 * minute, Math.max(minute, until - Date.now())))) return answer;
       const why = code !== 0 ? `it ended with ${code ?? 'no code'}` : !answer ? 'it gave no answer in the form asked for' : !answer.tried.length ? 'it named nothing it tried'
         : !left.length ? 'it left no test' : 'the tests it left do not run';
-      deps.log(`Attempt ${time + 1} to break it does not count: ${why}. Its last words: ${redact(tail(out, 400)).replace(/\s+/g, ' ') || 'none'}`);
+      deps.log(`Attempt ${time + 1} to break it does not count: ${why}. Its last words: ${redact(tail(out)).replace(/\s+/g, ' ').slice(-400) || 'none'}`);
     }
   } finally { clearTrials(home); }
 }

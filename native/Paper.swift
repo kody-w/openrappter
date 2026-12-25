@@ -19,16 +19,30 @@ private var close: CGFloat = 1, group = 0
 private func apart(_ b: [String: Any]) -> [String: Any] {
     guard let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
     let says = { (c: [String: Any]) in runs(c["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces) }, names = head.map(says)
-    guard let w = (1...max(1, names.count / 2)).first(where: { w in w < names.count && names.count % w == 0 && names.indices.allSatisfy { names[$0] == names[$0 % w] } }), rows.allSatisfy({ $0.count <= names.count }), w > 1 || names.count > 1 else { return b }
-    var out = b
-    out["rows"] = [Array(head.prefix(w))] + stride(from: 0, to: names.count, by: w).flatMap { k in rows.dropFirst().compactMap { r in let part = Array(r.dropFirst(k).prefix(w)); return part.allSatisfy { says($0).isEmpty } ? nil : part } }
+    func again(_ w: Int) -> Bool { names.count % w == 0 && names.indices.allSatisfy { names[$0] == names[$0 % w] } }
+    guard names.count > 1, let w = (1...names.count / 2).first(where: again), rows.allSatisfy({ $0.count <= names.count }) else { return b }
+    var all: [[[String: Any]]] = [Array(head.prefix(w))]
+    for k in stride(from: 0, to: names.count, by: w) {
+        for r in rows.dropFirst() {
+            let part: [[String: Any]] = Array(r.dropFirst(k).prefix(w))
+            if part.contains(where: { !says($0).isEmpty }) { all.append(part) }
+        }
+    }
+    var out = b; out["rows"] = all
     return out
 }
 private func beside(_ b: [String: Any], _ parts: Int) -> [String: Any] {
     guard parts > 1, let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
     let wide = rows.map(\.count).max() ?? 0, body = Array(rows.dropFirst()), deep = (body.count + parts - 1) / parts
     func full(_ r: [[String: Any]]) -> [[String: Any]] { r + Array(repeating: ["runs": [[Any]](), "right": false], count: wide - r.count) }
-    var out = b; out["rows"] = [Array(repeating: full(head), count: parts).flatMap { $0 }] + (0..<deep).map { r in (0..<parts).flatMap { k in k * deep + r < body.count ? full(body[k * deep + r]) : full([]) } }
+    var all: [[[String: Any]]] = [[]]
+    for _ in 0..<parts { all[0] += full(head) }
+    for r in 0..<deep {
+        var line: [[String: Any]] = []
+        for k in 0..<parts { let at = k * deep + r; line += full(at < body.count ? body[at] : []) }
+        all.append(line)
+    }
+    var out = b; out["rows"] = all
     return out
 }
 private func color(_ x: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }

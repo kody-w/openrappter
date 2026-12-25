@@ -1,4 +1,6 @@
-**OpenRappter 4.42.0.** A long list on one page comes out big: it runs on beside itself, as wide as the sheet.
+**OpenRappter 4.43.0.** Asked again about a folder of photos, it stands by what it saw.
+
+**New in 4.42.0.** A long list on one page comes out big: it runs on beside itself, as wide as the sheet.
 
 **New in 4.41.0.** A film can be told by a voice, for somebody who can't read well any more, and it can stand upright for a phone. And lots, teams, dice and coins are drawn by real chance.
 

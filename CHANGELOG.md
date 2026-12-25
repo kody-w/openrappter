@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.43.0
+
+- After it looked at more than twelve photos, the next question showed it only the first twelve again, and it took back what it had rightly said of the others. Now it sees all of them again.
+
 ## 4.42.0
 
 - A long, narrow table on one page is laid in parts beside each other, with letters up to twice as big, and the answer says how it is laid out.

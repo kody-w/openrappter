@@ -565,7 +565,7 @@ fn what_it_looked_at_it_still_sees_with_the_next_question() {
     for (rig_name, one, sees) in [("again", claude, true), ("again-words", account("other", see), false)] {
         let r = rig_with(rig_name, 4, 5000, vec![one]);
         let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(agents.join("read_file_agent.py"), "def given():\n    return [('miro.jpg', '/new/miro.jpg'), ('b.jpg', '/b.jpg'), ('c.jpg', '/c.jpg')]\ndef look(path):\n    return 'aGk=' if path != '/c.jpg' else None\ndef overview(photos):\n    return [{'name': 'all', 'jpeg': 'aGk='}] if len(photos) > 1 else []\nclass Ability:\n    name = 'ReadFile'\n    def perform(self):\n        return given() and look('')\n").unwrap();
+        std::fs::write(agents.join("read_file_agent.py"), "def given():\n    return [('miro.jpg', '/new/miro.jpg'), ('b.jpg', '/b.jpg'), ('c.jpg', '/c.jpg')] + [('%d.jpg' % n, '/%d' % n) for n in range(24)]\ndef look(path):\n    return 'aGk=' if path != '/c.jpg' else None\ndef overview(photos):\n    return [{'name': 'all %d' % n, 'jpeg': 'aGk='} for n in range(0, len(photos), 12)] if len(photos) > 1 else []\nclass Ability:\n    name = 'ReadFile'\n    def perform(self):\n        return given() and look('')\n").unwrap();
         let ask = |files: &[&str], between: usize, looked: bool, own: &str| {
             let mut h = vec![];
             for f in files {
@@ -581,6 +581,10 @@ fn what_it_looked_at_it_still_sees_with_the_next_question() {
         // An overview comes along again too; and more than three at once go on one, none of them left out unsaid.
         let over = json!([{"role": "user", "content": "our trip"}, {"role": "assistant", "content": "A cat and a boat.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "on the overview": ["miro.jpg", "b.jpg", "gone.jpg"], "note": "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again."}))}]);
         assert_eq!(post(r.port, json!({"user_input": "then which day", "conversation_history": over})).1["response"], "1 True False");
+        // One of 24 photos had two sheets: both come again, or it takes back what it rightly said of the second.
+        let names: Vec<String> = (0..24).map(|n| format!("{n}.jpg")).collect();
+        let over = json!([{"role": "user", "content": "our week"}, {"role": "assistant", "content": "20.jpg is blurred.", "agent_logs": format!("[ReadFile] {}", json!({"status": "success", "on the overview": names, "note": "You looked at the picture itself for that answer, so what you said it shows was seen, not guessed. It does not come along again: to look anew, read it again."}))}]);
+        assert_eq!(post(r.port, json!({"user_input": "then which ones did you leave out", "conversation_history": over})).1["response"], "2 True False");
         std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(MANY)]\n        return 'seen'\n".replace("MANY", "5")).unwrap();
         assert_eq!(said(r.port, "look Photos"), "1 False False", "five photos, one sheet");
         std::fs::write(agents.join("photos_agent.py"), "class Ability:\n    name = 'Photos'\n    def perform(self):\n        self.pictures = [{'name': str(n), 'jpeg': 'aGk%d' % n, 'path': '/p%d' % n} for n in range(3)]\n        return 'seen'\n").unwrap();

@@ -93,13 +93,20 @@ def cells(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def bare(rows):
+    """Whether the first row is one like the others: a price stands in it where all the others have one too."""
+    amounts = lambda x: [str(r[x]).replace("*", "").strip() for r in rows if x < len(r)]
+    return len(rows) > 1 and any(MONEY.fullmatch(amounts(x)[0]) and all(MONEY.fullmatch(w) or NUMBER.fullmatch(w) for w in amounts(x)) for x in range(len(rows[0])))
+
+
 def word_table(rows):
+    heading = not bare(rows)
     many = max(len(r) for r in rows)
     edge = "".join('<w:%s w:val="single" w:sz="4" w:space="0" w:color="BBBBBB"/>' % s for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
     out = '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>%s</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>%s</w:tblGrid>' % (
         edge, '<w:gridCol w:w="%d"/>' % (9000 // many) * many)
     for n, row in enumerate(rows):
-        out += "<w:tr>" + "".join('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr>%s</w:p></w:tc>' % (9000 // many, runs(c, n == 0))
+        out += "<w:tr>" + "".join('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr>%s</w:p></w:tc>' % (9000 // many, runs(c, n == 0 and heading))
                                   for c in row + [""] * (many - len(row))) + "</w:tr>"
     return out + "</w:tbl>"
 
@@ -889,7 +896,7 @@ def paper(text, rows, title, letters=11, one=False, sign=False, photo=None, labe
     for kind, n, what in blocks(text) if text.strip() else []:
         if kind == "table":
             right = [all(number(r[c].replace("**", "")) is not None for r in what[1:] if c < len(r) and r[c]) and len(what) > 1 for c in range(max(len(r) for r in what))]
-            out.append({"k": "table", "rows": [[{"runs": pieces(c), "right": right[x]} for x, c in enumerate(r)] for r in what]})
+            out.append({"k": "table", "rows": [[{"runs": pieces(c), "right": right[x]} for x, c in enumerate(r)] for r in what], **({"bare": True} if bare(what) else {})})
         elif kind in ("number", "first number"):
             counted = n if kind == "first number" else counted + 1
             out.append({"k": "item", "n": 0, "mark": "%d." % counted, "runs": pieces(what)})
@@ -917,6 +924,11 @@ WIDE, HIGH, EDGE = 12192000, 6858000, 838200
 TOP, TEXT = (EDGE, 420000, WIDE - 2 * EDGE, 1000000), (EDGE, 1600000, WIDE - 2 * EDGE, 4550000)
 
 
+MOVING = (".mov", ".mp4", ".m4v")
+SOUNDS = (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".caf", ".flac")
+OWN_VOICE = re.compile(r"\[voice:\s*(.+?)\s*\]", re.I)
+
+
 def slide_plan(text):
     """[(title, [(level, words)], rows, notes)]: a # begins a slide; what does not fit goes on to one more of the same name."""
     plan = []
@@ -932,9 +944,11 @@ def slide_plan(text):
         if not plan:
             plan.append(["", [], [], [], False, []])
         now = plan[-1]
-        photo = re.fullmatch(r"(?i)\s*!?\[(?:photo|picture|image):?\s*(.+?)\s*\]\s*", line)
+        photo = re.fullmatch(r"(?i)\s*!?\[(?:photo|picture|image|video|film|clip|movie):?\s*(.+?)\s*\]\s*", line)
         if photo:
             now[5].append(photo.group(1))
+        elif OWN_VOICE.fullmatch(line.strip()):   # for a film; it stands with what is spoken there
+            now[3].insert(0, line.strip())
         elif note:
             now[3] += [note.group(1)] if note.group(1).strip() else []
             now[4] = True   # what follows is spoken too
@@ -981,7 +995,7 @@ def on_paper(plan, photos):
         wide = max(map(len, rows)) if rows else 0
         right = [x > 0 and len(rows) > 1 and all(MONEY.fullmatch(w) or NUMBER.fullmatch(w) or w in ("", "-") for w in (str(r[x]).replace("*", "").strip() for r in rows[1:] if x < len(r))) for x in range(wide)]
         out.append({"title": pieces(title) if title else [], "opening": opens(n, len(plan), title, lines, rows), "lines": [{"level": l, "runs": pieces(w), "item": i} for l, w, i in lines],
-                    "rows": [[pieces(str(w)) for w in r] for r in rows], "right": right, **({"photo": photos[photo]} if photo else {})})
+                    "rows": [[pieces(str(w)) for w in r] for r in rows], "right": right, **({"bare": True} if rows and bare(rows) else {}), **({"photo": photos[photo], **({"clip": True} if photos[photo].lower().endswith(MOVING) else {})} if photo else {})})
     return out
 
 
@@ -997,6 +1011,7 @@ def box(n, name, ph, paras, at=None, fit=""):
 
 def slide_table(rows, n):
     wide = max(len(r) for r in rows)
+    top = -1 if bare(rows) else 0   # the row that heads it
     rows = [list(r) + [""] * (wide - len(r)) for r in rows]
     most = [min(max(len(str(r[x])) for r in rows) + 3, 40) for x in range(wide)]
     full = min(TEXT[2], max(sum(most) * 150000, TEXT[2] // 2))
@@ -1007,16 +1022,16 @@ def slide_table(rows, n):
     for y, r in enumerate(rows):
         out += '<a:tr h="400000">'
         for x, w in enumerate(r):
-            look = '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % ("bg1" if y == 0 else "tx1")
+            look = '<a:solidFill><a:schemeClr val="%s"/></a:solidFill>' % ("bg1" if y == top else "tx1")
             words = said(str(w), look).replace('lang="en-US"', 'lang="en-US" sz="1800"').replace(' b="1"', "")
-            words = words.replace('sz="1800"', 'sz="1800" b="1"') if y == 0 or "**" in str(w) else words
+            words = words.replace('sz="1800"', 'sz="1800" b="1"') if y == top or "**" in str(w) else words
             out += ('<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="%s"/>%s<a:endParaRPr lang="en-US" sz="1800"/></a:p></a:txBody><a:tcPr anchor="ctr">%s%s</a:tcPr></a:tc>'
                     % ("r" if right[x] else "l", words, line("L", "") + line("R", "") + line("T", "") + line("B", "bg2"),
-                       '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>' if y == 0 else "<a:noFill/>"))
+                       '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>' if y == top else "<a:noFill/>"))
         out += "</a:tr>"
     return ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="%d" y="%d"/>'
-            '<a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>%s</a:tblGrid>%s</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
-            % (n, TEXT[0], TEXT[1], sum(widths), 400000 * len(rows), "".join('<a:gridCol w="%d"/>' % w for w in widths), out))
+            '<a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="%d"/><a:tblGrid>%s</a:tblGrid>%s</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
+            % (n, TEXT[0], TEXT[1], sum(widths), 400000 * len(rows), top + 1, "".join('<a:gridCol w="%d"/>' % w for w in widths), out))
 
 
 def shown_in(photo, at, name):
@@ -1234,7 +1249,7 @@ class MakeFileAgent(BasicAgent):
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
+                    "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. A short film they gave you goes in the same way, [video: its name], and plays there with its own sound. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown. A line [photo: name.jpg] puts a photo they gave you on that slide: beside its lines, or over all of it when there are none (its title then stands on it); under the first title behind that. For photos shown as slides: one on each, few words."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
@@ -1243,8 +1258,8 @@ class MakeFileAgent(BasicAgent):
                               "description": "For a pdf made of photos (each a page, cut out and set straight) and of other PDFs, in place of text: in the order they shall have. Joins, takes out and reorders; one file alone with `small` makes it smaller. With kind jpg: photos of any kind (iPhone's HEIC too), and pages of a PDF, each as a JPG of its own. Look at the photos first (ReadFile) to get the order right."},
                     "letters": {"type": "integer", "description": "For word and pdf: how big the letters are, in points. 11 when left out; 18 or more for large print. Everything grows with it, so never make headings of plain words to get them big."},
                     "as_slides": {"type": "boolean", "description": "For pdf: slides, with `text` written as for powerpoint (its [photo: ...] lines too) and `color`: for somebody without PowerPoint, or a phone. Slides you made before: the same text and color again, never photos made for it."},
-                    "music": {"type": "string", "description": "For film: a piece of music they gave you, by its name. You have none of your own: without it the film is silent; say that they can hand you one."},
-                    "read_aloud": {"type": "boolean", "description": "For film: a voice of this computer tells it, when they want it told or read to somebody. It reads the words of each slide, or what stands behind 'Notes: ' on it: write there what one would tell, one or two sentences, only what they told you or what the photo shows: it is their life, add nothing to it."},
+                    "music": {"type": "string", "description": "For film: a piece of music they gave you, by its name. You have none of your own: without it the film is silent; say that they can hand you one. While somebody speaks it plays softly."},
+                    "read_aloud": {"type": "boolean", "description": "For film: a voice of this computer tells it, when they want it told or read to somebody. It reads the words of each slide, or what stands behind 'Notes: ' on it: write there what one would tell, one or two sentences, only what they told you or what the photo shows: it is their life, add nothing to it. When they gave you recordings of their own voice for it, listen to each first, put [voice: its name] alone on a line of the slide it belongs to, and it plays there."},
                     "stands": {"type": "boolean", "description": "For film: upright, for a phone, a status or a story."},
                     "seconds": {"type": "integer", "description": "For film: how long all of it shall last, when they say so. Left out, each slide stays as long as it takes to read."},
                     "one_page": {"type": "boolean", "description": "For pdf: all of it on one page, for a card, a list or a chart for the fridge (boxes to tick as \u2610; a chart fills the sheet, a long list gets two columns): with `letters` at most that big, smaller when it must be."},
@@ -1289,18 +1304,26 @@ class MakeFileAgent(BasicAgent):
         if str(kwargs.get("music") or "").strip():
             name = str(kwargs["music"]).strip()
             at = handed().get(name)
-            if not at or not at.lower().endswith((".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".caf", ".flac")):
+            if not at or not at.lower().endswith(SOUNDS):
                 return sorry("They gave you no music with that name. Ask them to drop the piece on the window, or make the film without.")
             what["music"] = at
         if not program():
             return sorry("I can make a film only on a Mac for now. Offer the photos as slides.")
         what["stands"] = str(kwargs.get("stands")).lower() == "true"
+        own = 0   # what they spoke themselves: played from where it lies, and left there
+        for s, slide in zip(plan, what["film"]):
+            memo = OWN_VOICE.search(s[3])
+            if memo:
+                at = handed().get(memo.group(1).strip())
+                if not at or not at.lower().endswith(SOUNDS):
+                    return sorry("They gave you no recording named %s." % memo.group(1).strip())
+                slide["voice"], own = at, own + 1
         voices = []
         if str(kwargs.get("read_aloud")).lower() == "true":
             whole = " ".join(self.told(s) for s in plan)
             for s, slide in zip(plan, what["film"]):
                 words = self.told(s)
-                if not words:
+                if not words or "voice" in slide or "clip" in slide and not s[3]:   # a film of theirs has a sound of its own
                     continue
                 v, f = place("Voice for a film", "m4a")
                 os.close(f)
@@ -1315,7 +1338,7 @@ class MakeFileAgent(BasicAgent):
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 bad = {}
                 voices, _ = [], [os.path.exists(v[0]) and os.remove(v[0]) for v in voices]
-            if bad or not voices:
+            if bad or not voices and not own:
                 for v in voices:
                     os.path.exists(v[0]) and os.remove(v[0])
                 return sorry((bad or {}).get("error") or ("The voice of this Mac did not answer." if whole.strip() else "There are no words on the slides to read. Write 'Notes: ' lines."))
@@ -1334,7 +1357,9 @@ class MakeFileAgent(BasicAgent):
         if not said.get("seconds") or not os.path.getsize(to):
             os.remove(to)
             return sorry("One of the photos can't be opened: the one on slide %d." % (said["photo"] + 1) if isinstance(said.get("photo"), int) else said.get("error") or "The film could not be made.")
-        more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": ("a voice of this computer tells it, their music softly under it from the start to the very end (a short piece begins again)" if "music" in what else "a voice of this computer tells it") if voices else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "none: it is silent"})
+        more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": (("their own voice tells it on %d of the slides%s" % (own, ", a voice of this computer the rest" if voices else "") if own else "a voice of this computer tells it") + (", their music softly under it from the start to the very end (a short piece begins again)" if "music" in what else "")) if voices or own else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "only what is in their own films" if any("clip" in s for s in what["film"]) else "none: it is silent"})
+        if found:
+            more["how the photos lie in it"] = ("wide photos whole, a soft copy of themselves above and below; standing ones fill it, cut at the sides" if what["stands"] else "standing photos whole, a soft copy of themselves left and right; wide ones fill it, cut at top and bottom") + " to its shape (a phone photo loses about a quarter), faces kept in"
         if os.path.basename(to) != wanted(kwargs.get("name"), "mp4"):
             more["named"] = wanted(kwargs.get("name"), "mp4")
         return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)
@@ -1623,6 +1648,12 @@ class MakeFileAgent(BasicAgent):
                 names = [n for s in slide_plan(text) for n in s[4:] if n]
                 found = {}
                 for n in names[:80]:
+                    clip = handed().get(n.lower())
+                    if clip and clip.lower().endswith(MOVING):
+                        if ending != "mp4":
+                            return sorry("%s is a film, and only a film can hold it (kind film). Leave it out here, or offer them that." % n)
+                        found[n] = clip
+                        continue
                     given = page_list([n])
                     if isinstance(given, str) or given[0]["path"].lower().endswith(".pdf"):
                         return sorry(given if isinstance(given, str) else "On a slide goes a photo. %s is a PDF: make it a JPG first (kind jpg)." % n)

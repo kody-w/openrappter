@@ -1,5 +1,6 @@
 // The words in a PDF or a picture, read on this Mac by Apple's own frameworks. Called from src/given.rs for a file the
 // person handed over. Nothing is sent anywhere.
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -165,6 +166,8 @@ private func picture(_ url: URL) -> (Int32, String) {
             CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: whole == 0 ? 0.8 : 0.9] as CFDictionary)
             return CGImageDestinationFinalize(out) ? 0 : 1
         }
+        let at = String(cString: path)
+        if isFilm(at) { let few = moments(at, 800); return few.isEmpty ? 1 : onOneSheet(few.map { m in ({ _ in m.0 }, m.1) }, String(cString: to)) }
         let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: whole == 0 ? 1568 : 16000] as [CFString: Any]
         guard let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: String(cString: path)) as CFURL, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary),
@@ -174,28 +177,53 @@ private func picture(_ url: URL) -> (Int32, String) {
     }
 }
 
+private func isFilm(_ path: String) -> Bool { [".mov", ".mp4", ".m4v"].contains { path.lowercased().hasSuffix($0) } }
+/// Pictures out of a film, spread over all of it, each with its time: what an AI sees of it. `one`: a single one, from its first third.
+private func moments(_ path: String, _ most: Int, one: Bool = false) -> [(CGImage, String)] {
+    let film = AVURLAsset(url: URL(fileURLWithPath: path)), wait = DispatchSemaphore(value: 0); var long = 0.0
+    Task { long = (try? await film.load(.duration).seconds) ?? 0; wait.signal() }
+    wait.wait()
+    guard long > 0, long.isFinite else { return [] }
+    let eye = AVAssetImageGenerator(asset: film); eye.appliesPreferredTrackTransform = true; eye.maximumSize = CGSize(width: most, height: most)
+    let near = CMTime(seconds: min(0.5, long / 30), preferredTimescale: 600); eye.requestedTimeToleranceBefore = near; eye.requestedTimeToleranceAfter = near
+    let many = one ? 1 : long < 6 ? 4 : long < 20 ? 6 : 12, at = one ? [long / 3] : (0..<many).map { long * (Double($0) + 0.5) / Double(many) }
+    return at.compactMap { t in
+        guard let i = try? eye.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return nil }
+        return (i, String(format: "%d:%02d", Int(t) / 60, Int(t) % 60))
+    }
+}
+
 /// Up to twelve pictures small on one sheet, each with its name under it: so an AI sees a whole trip at once.
 /// `json`: [[path, name], ...]. 0 written, 1 when none of them could be drawn.
 @_cdecl("rappter_overview") public func rappterOverview(_ json: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
     guard let all = (try? JSONSerialization.jsonObject(with: Data(String(cString: json).utf8))) as? [[String]], !all.isEmpty else { return 1 }
-    let few = all.filter { $0.count == 2 }.prefix(12), over = few.count > 6 ? 4 : few.count > 4 ? 3 : 2, down = (few.count + over - 1) / over
+    return onOneSheet(all.filter { $0.count == 2 }.map { one in
+        ({ wide in
+            if isFilm(one[0]) { return moments(one[0], wide, one: true).first?.0 }
+            let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: wide] as [CFString: Any]
+            return CGImageSourceCreateWithURL(URL(fileURLWithPath: one[0]) as CFURL, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, how as CFDictionary) }
+        }, one[1])
+    }, String(cString: to))
+}
+/// Each picture is made only when its place is known, as large as that.
+private func onOneSheet(_ all: [((Int) -> CGImage?, String)], _ to: String) -> Int32 {
+    let few = all.prefix(12), over = few.count > 6 ? 4 : few.count > 4 ? 3 : 2, down = (few.count + over - 1) / over
     let wide = 1568 / over, high = wide * 3 / 4 + 30, (w, h) = (wide * over, high * down)
     guard h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return 1 }
     c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
     var drawn = 0
     for (n, one) in few.enumerated() { autoreleasepool {
         let box = CGRect(x: n % over * wide, y: h - (n / over + 1) * high, width: wide, height: high)
-        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: wide] as [CFString: Any]
-        if let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: one[0]) as CFURL, nil), let i = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary) {
+        if let i = one.0(wide) {
             let room = CGSize(width: box.width - 12, height: box.height - 38), k = min(room.width / CGFloat(i.width), room.height / CGFloat(i.height)), s = CGSize(width: CGFloat(i.width) * k, height: CGFloat(i.height) * k)
             c.draw(i, in: CGRect(x: box.midX - s.width / 2, y: box.maxY - 4 - room.height / 2 - s.height / 2, width: s.width, height: s.height)); drawn += 1
         }
         let look: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 17), .foregroundColor: NSColor.black]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: one[1], attributes: look))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: one.1, attributes: look))
         let cut = CTLineCreateTruncatedLine(line, Double(wide - 12), .middle, CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: look))) ?? line
         c.textPosition = CGPoint(x: box.midX - CGFloat(CTLineGetTypographicBounds(cut, nil, nil, nil)) / 2, y: box.minY + 10); CTLineDraw(cut, c)
     } }
-    guard drawn > 0, let i = c.makeImage(), let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: String(cString: to)) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
+    guard drawn > 0, let i = c.makeImage(), let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: to) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
     CGImageDestinationAddImage(out, i, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
     return CGImageDestinationFinalize(out) ? 0 : 1
 }

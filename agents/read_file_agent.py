@@ -44,8 +44,10 @@ UNPACKED = 80 * 1024 * 1024    # and the most a packed one may unfold to
 SEEN = (".pdf", ".png", ".jpg", ".jpeg", ".heic", ".heif", ".gif", ".tif", ".tiff", ".bmp", ".webp")
 ONLY_ITS_WORDS = "When the picture itself does not come with this, you know only its words: say so, and guess nothing about what it shows."   # synapse/worker.py
 HEARD = (".m4a", ".mp3", ".wav", ".aif", ".aiff", ".caf", ".aac", ".flac", ".opus", ".ogg", ".amr", ".mp4", ".m4v", ".mov", ".3gp", ".qta")   # as in native/Hear.swift
+MOVING = (".mov", ".mp4", ".m4v")
+UNSEEN = "You have not seen what a video shows."
 LISTENED = ("Written down by listening. A name, a number or a word can be misheard, and you do not know who is speaking when: never say who said it unless the words themselves tell. "
-            "Say of a name or a figure that matters that it sounded so, with its minute, so that they can listen there. You have not seen what a video shows.")
+            "Say of a name or a figure that matters that it sounded so, with its minute, so that they can listen there. " + UNSEEN)
 
 
 def program():
@@ -703,7 +705,7 @@ class ReadFileAgent(BasicAgent):
         out = {"status": "success", "files": len(files), "read": got}
         if any(p.lower().endswith(SEEN[1:]) for _, p in files):
             out["note"] = "What comes from a picture was read off it: a letter or a figure can be missing or wrong. Read one by its name to look at it."
-        photos, words = [f for f in files if f[1].lower().endswith(SEEN[1:])], {r["file"]: r.get("text") or "" for r in got}
+        photos, words = [f for f in files if f[1].lower().endswith(SEEN[1:] + MOVING)], {r["file"]: r.get("text") or "" for r in got}
         if photos and (len(photos) > 1 or len(files) == 1) and not find and any(len(words.get(n, "")) < 40 for n, _ in photos):   # with words on all of them the words do
             parts = (len(photos) + 35) // 36
             part = min(max(1, part), parts)
@@ -817,6 +819,12 @@ class ReadFileAgent(BasicAgent):
             words, why = words_in(path)
         except OSError:
             words, why = None, "It can't be opened."
+        film = path.lower().endswith(MOVING)   # pictures out of it, with their times, beside what is said in it
+        if film:
+            seen = look(path)
+            self.pictures = [{"name": "pictures out of %s, under each its time" % os.path.basename(path), "jpeg": seen, "path": path}] if seen else []
+            if why and seen:
+                words, why = "", None
         if why:   # what goes along with it can be told all the same
             return json.dumps(dict(json.loads(sorry(why)), **goes_along(path)), ensure_ascii=False)
         words = tidy(words)
@@ -824,13 +832,13 @@ class ReadFileAgent(BasicAgent):
         if picture:
             seen = look(path)
             self.pictures = [{"name": os.path.basename(path), "jpeg": seen, "path": path}] if seen else []
-        if not words and not (picture and self.pictures):
+        if not words and not self.pictures:
             return json.dumps(dict(json.loads(sorry("There are no words in it that I can read.")), **goes_along(path)), ensure_ascii=False)
         out = {"status": "success", "file": known}
         if picture:
             out["note"] = "Read off a picture: a letter or a figure can be missing or wrong. " + ONLY_ITS_WORDS
         elif path.lower().endswith(HEARD):
-            out["note"] = LISTENED
+            out["note"] = LISTENED if not film or not self.pictures else (LISTENED if words else UNSEEN).replace(UNSEEN, "You get some pictures out of it, with their times: what happens between them you have not seen. " + ONLY_ITS_WORDS)
         elif "read off a picture]" in words:
             out["note"] = "Pages marked so are scans: their words were read off them, and a letter or a figure can be read wrong. What looks like a spelling mistake there is most likely mine, not the paper's: never name it as one."
         along = goes_along(path)
@@ -838,7 +846,7 @@ class ReadFileAgent(BasicAgent):
             out.update(along)
             out["about that"] = "Whoever gets the file can find it. Speak of it only when they want to send or show the file, or ask; ChangeFile makes a copy without it."
         if not words:
-            return json.dumps(dict(out, text="(No words stand on it: it is a picture of something, to be looked at.)"), ensure_ascii=False)
+            return json.dumps(dict(out, text="(Nothing is said in it that I can hear.)" if film else "(No words stand on it: it is a picture of something, to be looked at.)"), ensure_ascii=False)
         if find:
             spots = places(words, find)
             out.update({"find": find, "places": len(spots), "text": "\n...\n".join(spots) if spots else "These words do not stand in it."})

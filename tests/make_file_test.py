@@ -143,6 +143,11 @@ if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same 
     assert a["pages"] == b["pages"] == 1 and a["letters in the table"] == b["letters in the table"] >= 17 and "parts beside" in a["the long table"], (a, b)
     read = [subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, x["made"])], stdin=subprocess.DEVNULL, capture_output=True).stdout.decode() for x in (a, b)]
     assert read[0].split() == read[1].split() and all(str(n * n) in read[0].split() for n in range(1, 51)), read
+    # A price list in groups: big in two columns, and its first line is no heading.
+    cakes = "# Cake Stand\n\n" + "\n\n".join("## " + g + "\n" + "\n".join("| %s %d | $%d.50 |" % (g, n, n) for n in range(1, 5)) for g in ("Drinks", "Cakes", "Savory", "Kids"))
+    f = make(kind="pdf", name="Prices", one_page=True, letters=20, color="orange", text=cakes); assert f["pages"] == 1 and f["letters"] >= 17, f
+    assert M.bare([["Coffee", "$2.00"], ["Tea", "$1.50"]]) and not M.bare([["Drink", "Price"], ["Tea", "$1.50"]]) and not M.bare([["2024", "2025"], ["3", "4"]]) and not M.bare([["Tea", "$2"]])
+    assert M.word_table([["Coffee", "$2.00"], ["Tea", "$1.50"]]).count("<w:b/>") == 0 and M.word_table([["Drink", "Price"], ["Tea", "$1.50"]]).count("<w:b/>") == 2
     tune = os.path.join(home, "tune.wav")
     import wave
     with wave.open(tune, "w") as w: w.setparams((1, 2, 8000, 0, "NONE", "")); w.writeframes(b"\x10\x05\xf0\xfa" * 8000)
@@ -150,9 +155,17 @@ if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same 
     f = make(kind="film", name="Trip", text=said, music="tune.wav", seconds=8); assert f["made"] == "Trip.mp4" and f["seconds"] == 8 and f["slides"] == 4 and "to the very end" in f["sound"] and not [n for n in os.listdir(lies) if ".mp4." in n] and os.stat(os.path.join(lies, "Trip.mp4")).st_mode & 0o77 == 0 and os.path.getsize(os.path.join(lies, "Trip.mp4")) > 20000, f
     f = make(kind="film", name="Told", text="# Hills\n[photo: logo.png]\nNotes: We went up early, and it was still dark when we came to the hut.\n\n# Soup", music="tune.wav", read_aloud=True, stands=True)
     if f["status"] == "success":   # a Mac without any voice says so instead
-        assert f["slides"] == 2 and f["seconds"] > 8 and "a voice" in f["sound"], f
+        assert f["slides"] == 2 and f["seconds"] > 8 and "a voice" in f["sound"] and "wide photos whole" in f["how the photos lie in it"], f
     else: assert "voice" in f["message"], f
     assert not [n for n in os.listdir(lies) if n.startswith("Voice for")], os.listdir(lies)
+    # Their own voice on one slide: it plays as long as it lasts, and their recording is still there.
+    f = make(kind="film", name="Own", text="# Hills\n[photo: logo.png]\n[voice: tune.wav]\n\n# Soup"); assert f["slides"] == 2 and "their own voice tells it on 1 of the slides" in f["sound"] and f["seconds"] > 5 and os.path.getsize(tune) > 1000, f
+    # A film of theirs on a slide plays there; slides on paper can't hold one.
+    json.dump([{"path": p, "to": "me"} for p in (logo, tune, os.path.join(lies, "Own.mp4"))], open(os.path.join(home, "mind", "given.json"), "w"))
+    g = make(kind="film", name="Both", text="# Hills\n[photo: logo.png]\n\n#\n[video: Own.mp4]"); assert g["status"] == "success" and abs(g["seconds"] - 4 - f["seconds"]) < 0.3 and "their own" in g["sound"], (f, g)
+    peek = os.path.join(home, "peek.jpg"); subprocess.run([os.environ["OPENRAPPTER_BIN"], "--picture-in", os.path.join(lies, "Both.mp4"), peek], stdin=subprocess.DEVNULL, check=True); assert M.dots(open(peek, "rb").read())[0] > 1000   # pictures out of a film, on one sheet
+    assert "only a film can hold it" in make(kind="powerpoint", name="Both", text="# Hills\n[video: Own.mp4]")["message"]
+    assert "no recording named gone.m4a" in make(kind="film", name="Own", text="# Hills\n[voice: gone.m4a]")["message"]
     assert "no music with that name" in make(kind="film", name="Trip", text=said, music="gone.mp3")["message"] and not os.path.exists(os.path.join(lies, "Trip 2.mp4"))
     assert all(w in seen for w in ("Hills", "Summer", "Early", "Soup", "Hut", "$240", "Goodbye", "See you")) and "[page 4]" in seen, seen
 assert M.dots(b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08\0\xf0\x02\x58" + b"\0" * 9) == (600, 240) and M.dots(b"GIF89a") is None

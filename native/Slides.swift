@@ -61,7 +61,7 @@ func slide(_ s: [String: Any], _ n: Int, on c: CGContext, photo: CGImage?, color
     var z = big, head = says(name, z, on, bold: true)
     while z > 18, high(head, wide) > room || !whole(head, wide) { z -= 1; head = says(name, z, on, bold: true) }
     let h = high(head, wide); put(head, c, CGRect(x: edge, y: foot, width: wide, height: h))
-    if !rows.isEmpty { table(rows, s["right"] as? [Bool] ?? [], c, CGRect(x: edge, y: 40, width: wide, height: foot - 54), ink: ink, pale: pale, dark: dark, white: white) }
+    if !rows.isEmpty { table(rows, s["right"] as? [Bool] ?? [], c, CGRect(x: edge, y: 40, width: wide, height: foot - 54), ink: ink, pale: pale, dark: dark, white: white, bare: s["bare"] as? Bool ?? false) }
     else if !lines.isEmpty {
         let listed = lines.contains { $0["item"] as? Bool ?? false }, box = opening ? CGRect(x: edge, y: 40, width: wide, height: foot - 52) : CGRect(x: edge, y: 44, width: wide, height: foot - 62)
         func body(_ z: CGFloat) -> NSAttributedString {
@@ -96,9 +96,9 @@ func slides(_ all: [[String: Any]], _ to: URL, title: String, colors: (UInt32, U
     return ["pages": all.count]
 }
 
-private func table(_ rows: [[Any]], _ right: [Bool], _ c: CGContext, _ box: CGRect, ink: CGColor, pale: CGColor, dark: CGColor, white: CGColor) {
+private func table(_ rows: [[Any]], _ right: [Bool], _ c: CGContext, _ box: CGRect, ink: CGColor, pale: CGColor, dark: CGColor, white: CGColor, bare: Bool) {
     let many = rows.map(\.count).max() ?? 0; if many == 0 { return }
-    func cell(_ r: Int, _ k: Int, _ z: CGFloat) -> NSAttributedString { says(k < rows[r].count ? rows[r][k] : nil, z, r == 0 ? white : dark, bold: r == 0, right: k < right.count && right[k]) }
+    func cell(_ r: Int, _ k: Int, _ z: CGFloat) -> NSAttributedString { says(k < rows[r].count ? rows[r][k] : nil, z, r == 0 && !bare ? white : dark, bold: r == 0 && !bare, right: k < right.count && right[k]) }
     var z: CGFloat = 22, wides: [CGFloat] = [], highs: [CGFloat] = []
     while true {
         let want = (0..<many).map { k in rows.indices.map { width(cell($0, k, z)) }.max()! + 26 }, sum = want.reduce(0, +)
@@ -113,7 +113,7 @@ private func table(_ rows: [[Any]], _ right: [Bool], _ c: CGContext, _ box: CGRe
     var y = box.maxY; let all = wides.reduce(0, +)
     for r in rows.indices {
         y -= highs[r]
-        if r == 0 { c.setFillColor(ink); c.fill(CGRect(x: box.minX, y: y, width: all, height: highs[r])) }
+        if r == 0, !bare { c.setFillColor(ink); c.fill(CGRect(x: box.minX, y: y, width: all, height: highs[r])) }
         else { c.setStrokeColor(pale); c.setLineWidth(1); c.move(to: CGPoint(x: box.minX, y: y)); c.addLine(to: CGPoint(x: box.minX + all, y: y)); c.strokePath() }
         var x = box.minX
         for k in 0..<many { let s = cell(r, k, z), h = high(s, wides[k] - 24); put(s, c, CGRect(x: x + 12, y: y + (highs[r] - h) / 2, width: wides[k] - 24, height: h)); x += wides[k] }

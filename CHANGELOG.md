@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.48.0
+
+- A clip handed over is looked at as well as listened to: 4 to 12 pictures out of it, with their times. It says that it has not seen what happens between them.
+- Clips stand on the overview of a folder, among the photos.
+
+## 4.47.0
+
+- A film can hold short clips of the person's own among the photos: with their sound, upright ones whole over a soft copy, two minutes of each at most.
+- The music of a film goes down only while somebody speaks, and comes up again after.
+
+## 4.46.0
+
+- Several small tables on one page (a price list, a phone list by letters) stand in two columns under one title when that makes the letters bigger.
+- A table whose first row already holds a price has no heading: in PDF, Word and slides.
+
+## 4.45.0
+
+- A film can be told in the person's own voice: it listens to their recordings, puts each with the photo it belongs to, and their music plays softly under it.
+- It is told how the photos lie in a film (whole, over a soft copy), so it no longer guesses that they are cut.
+
 ## 4.44.0
 
 - Handed many photos, it is told which are blurred and which look alike, measured on this Mac on every one of them.

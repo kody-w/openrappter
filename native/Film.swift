@@ -28,6 +28,62 @@ private func heard(_ at: String) -> (AVURLAsset, AVAssetTrack, CMTime)? {
     return track.flatMap { lasts.seconds > 0.2 ? (from, $0, lasts) : nil }
 }
 
+/// A short film of theirs on a slide: its pictures one after another, upright as it was held, in the colors of a screen.
+private final class Clip {
+    static let most = 120.0
+    let file: AVURLAsset, seconds: Double, cut: Bool
+    private let reader: AVAssetReader, out: AVAssetReaderVideoCompositionOutput
+    private var now: CGImage?, next: (CGImage, Double)?, over = false
+    var ground: (soft: CGImage?, place: CGRect)?
+    init?(_ at: String) {
+        let from = AVURLAsset(url: URL(fileURLWithPath: at)), wait = DispatchSemaphore(value: 0)
+        var tracks: [AVAssetTrack] = [], lasts = 0.0, look: AVMutableVideoComposition?
+        Task {
+            tracks = (try? await from.loadTracks(withMediaType: .video)) ?? []
+            lasts = (try? await from.load(.duration).seconds) ?? 0
+            look = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: from)
+            wait.signal()
+        }
+        wait.wait()
+        guard !tracks.isEmpty, lasts > 0.3, let look, look.renderSize.width > 1, let r = try? AVAssetReader(asset: from) else { return nil }
+        look.frameDuration = CMTime(value: 1, timescale: each)
+        look.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2; look.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2; look.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        let o = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        o.videoComposition = look; o.alwaysCopiesSampleData = false
+        guard r.canAdd(o) else { return nil }
+        r.add(o); r.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: min(lasts, Clip.most), preferredTimescale: 600))
+        guard r.startReading() else { return nil }
+        file = from; seconds = min(lasts, Clip.most); cut = lasts > Clip.most; reader = r; out = o
+        guard let first = read() else { return nil }
+        now = first.0
+    }
+    private func read() -> (CGImage, Double)? {
+        guard !over, let s = out.copyNextSampleBuffer(), let b = CMSampleBufferGetImageBuffer(s) else { over = true; return nil }
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: CVPixelBufferGetWidth(b), height: CVPixelBufferGetHeight(b), bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b),
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let i = c?.makeImage() else { return nil }
+        return (i, CMSampleBufferGetPresentationTimeStamp(s).seconds)
+    }
+    /// The picture of that moment; after the end the last one stays.
+    func at(_ t: Double) -> CGImage? {
+        while true {
+            if next == nil { next = read() }
+            guard let n = next, n.1 <= t + 0.001 else { return now }
+            now = n.0; next = nil
+        }
+    }
+    /// Where it stands in that box: filling it, or whole over a soft copy when it was held the other way.
+    func into(_ box: CGRect) -> (soft: CGImage?, place: CGRect) {
+        if let ground { return ground }
+        guard let i = now else { return (nil, box) }
+        let w = CGFloat(i.width), h = CGFloat(i.height), soft = laid(i, box.width / box.height)
+        let k = soft == nil ? max(box.width / w, box.height / h) : min(box.width / w, box.height / h)
+        let g = (soft, CGRect(x: box.midX - w * k / 2, y: box.midY - h * k / 2, width: w * k, height: h * k))
+        ground = g; return g
+    }
+}
+
 func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any] {
     if all.isEmpty { return ["error": "Nothing to show."] }
     slidesStand = v["stands"] as? Bool ?? false
@@ -35,13 +91,22 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
     var long = all.map(stands)
     if let want = (v["seconds"] as? NSNumber)?.doubleValue, want > 0 { let k = want / long.reduce(0, +); long = long.map { max(1.6, $0 * k) } }
     // A voice that tells it: a slide stays until all is said.
-    let told = all.map { ($0["voice"] as? String).flatMap(heard) }
-    for (n, t) in told.enumerated() { if let t { long[n] = max(long[n], t.2.seconds + (n == 0 ? 1.4 : 1.7)) } }
+    var told = all.map { ($0["voice"] as? String).flatMap(heard) }
+    // A film of theirs stands as long as it lasts, with its own sound where nobody speaks over it.
+    var clips: [Int: Clip] = [:], own: Set<Int> = []
+    for (n, s) in all.enumerated() where s["clip"] as? Bool == true {
+        guard let at = s["photo"] as? String, let c = Clip(at) else { return ["photo": n] }
+        clips[n] = c; long[n] = max(1.6, c.seconds)
+        if told[n] == nil, let h = heard(at) { told[n] = (h.0, h.1, CMTimeMinimum(h.2, CMTime(seconds: c.seconds, preferredTimescale: 600))); own.insert(n) }
+    }
+    for (n, t) in told.enumerated() { if let t, !own.contains(n) { long[n] = max(long[n], t.2.seconds + (n == 0 ? 1.4 : 1.7)) } }
+    let short = clips.filter { $0.value.cut }.map { $0.key + 1 }.sorted()
     let ends = long.reduce(into: [Double]()) { $0.append(($1) + ($0.last ?? 0)) }, whole = ends.last!, frames = Int((whole * Double(each)).rounded())
 
     // The music first: a file that can't be played shall not cost a film.
     var sound: (AVAssetReader, AVAssetReaderAudioMixOutput)?
     let tells = told.contains { $0 != nil }
+    func begins(_ n: Int) -> Double { (n == 0 ? 0 : ends[n - 1]) + (own.contains(n) ? 0 : n == 0 ? 0.6 : 0.9) }
     if v["music"] is String || tells {
         let room = AVMutableComposition(), mix = AVMutableAudioMix(), end = CMTime(seconds: whole, preferredTimescale: 600)
         func time(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 600) }
@@ -54,13 +119,28 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
                 at = CMTimeAdd(at, part)
             }
             withExtendedLifetime(file) {}   // a track lives only as long as its file is held
-            let soft = AVMutableAudioMixInputParameters(track: into), out = min(3, whole / 4), loud: Float = tells ? 0.2 : 1   // under a voice it stays in the back
-            soft.setVolumeRamp(fromStartVolume: 0, toEndVolume: loud, timeRange: CMTimeRange(start: .zero, duration: time(0.6)))
-            soft.setVolumeRamp(fromStartVolume: loud, toEndVolume: 0, timeRange: CMTimeRange(start: time(whole - out), duration: time(out)))
+            // Under a voice it stays in the back, and comes up again where nobody speaks for a while.
+            let soft = AVMutableAudioMixInputParameters(track: into), out = min(3, whole / 4)
+            var spoken: [(Double, Double)] = []
+            for (n, t) in told.enumerated() {
+                guard let t else { continue }
+                let from = begins(n), to = from + t.2.seconds
+                if let last = spoken.last, from - last.1 < 4 { spoken[spoken.count - 1].1 = to } else { spoken.append((from < 4 ? 0 : from, to)) }
+            }
+            if let last = spoken.last, whole - last.1 < 4 { spoken[spoken.count - 1].1 = whole }
+            func loud(_ t: Double) -> Double {
+                var v = 1.0
+                for (a, b) in spoken { v = min(v, t < a ? min(1, 0.2 + 0.8 * (a - t) / 0.8) : t > b ? min(1, 0.2 + 0.8 * (t - b) / 0.8) : 0.2) }
+                return v * min(1, max(0, t / 0.6)) * min(1, max(0, (whole - t) / out))
+            }
+            var marks: [Double] = [0, 0.6, whole - out, whole]
+            for (a, b) in spoken { marks += [a - 0.8, a, b, b + 0.8] }
+            marks = Set(marks.filter { $0 >= 0 && $0 <= whole }.map { ($0 * 600).rounded() / 600 }).sorted()
+            for (a, b) in zip(marks, marks.dropFirst()) { soft.setVolumeRamp(fromStartVolume: Float(loud(a)), toEndVolume: Float(loud(b)), timeRange: CMTimeRange(start: time(a), end: time(b))) }
             mix.inputParameters = [soft]
         }
         if tells, let into = room.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            for (n, t) in told.enumerated() { if let t { guard (try? into.insertTimeRange(CMTimeRange(start: .zero, duration: t.2), of: t.1, at: time((n == 0 ? 0 : ends[n - 1]) + (n == 0 ? 0.6 : 0.9)))) != nil else { return ["error": "The voice did not fit in."] } } }
+            for (n, t) in told.enumerated() { if let t { guard (try? into.insertTimeRange(CMTimeRange(start: .zero, duration: t.2), of: t.1, at: time(begins(n)))) != nil else { return ["error": "The voice did not fit in."] } } }
         }
         withExtendedLifetime(told) {}
         let into = room.tracks(withMediaType: .audio)
@@ -88,10 +168,10 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
     var kept: [Int: Layers] = [:], broken: Int?
     func layers(_ n: Int) -> Layers? {
         if let l = kept[n] { return l }
-        kept = kept.filter { $0.key >= n - 1 }
+        kept = kept.filter { $0.key >= n - 1 }; for k in clips.keys where k < n - 1 { clips[k] = nil }
         return autoreleasepool {
             let s = all[n], place = slidePhoto(s); var photo: CGImage?
-            if let place, let at = s["photo"] as? String { photo = around(at, place.width / place.height, 2400); if photo == nil { broken = n; return nil } }
+            if let place, clips[n] == nil, let at = s["photo"] as? String { photo = around(at, place.width / place.height, 2400); if photo == nil { broken = n; return nil } }
             guard let c = sheet() else { return nil }
             slide(s, n, on: c, photo: nil, colors: colors, numbered: false)
             guard let still = c.makeImage() else { return nil }
@@ -102,6 +182,10 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
         guard let l = layers(n) else { return false }
         c.saveGState(); defer { c.restoreGState() }
         c.setAlpha(alpha); c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
+        if let clip = clips[n], let i = clip.at(t) {
+            let g = clip.into(l.place)
+            c.saveGState(); c.clip(to: l.place); if let s = g.soft { c.draw(s, in: l.place) }; c.draw(i, in: g.place); c.restoreGState()
+        }
         if let p = l.photo {   // nearer on one, farther on the next
             let part = min(1, max(0, t / (long[n] + melt))), z = 1 + 0.07 * CGFloat(n % 2 == 0 ? part : 1 - part), b = l.place
             c.saveGState(); c.clip(to: b); c.draw(p, in: CGRect(x: b.midX - b.width * z / 2, y: b.midY - b.height * z / 2, width: b.width * z, height: b.height * z)); c.restoreGState()
@@ -145,5 +229,5 @@ func film(_ all: [[String: Any]], _ v: [String: Any], _ to: URL) -> [String: Any
     let end = DispatchSemaphore(value: 0); w.finishWriting { end.signal() }; end.wait()
     guard w.status == .completed else { try? FileManager.default.removeItem(at: to); return ["error": "The film could not be written."] }
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: to.path)
-    return ["seconds": (whole * 10).rounded() / 10, "slides": all.count]
+    return ["seconds": (whole * 10).rounded() / 10, "slides": all.count].merging(short.isEmpty ? [:] : ["cut after two minutes, on the slides": short]) { a, _ in a }
 }

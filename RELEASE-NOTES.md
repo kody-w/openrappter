@@ -1,4 +1,12 @@
-**OpenRappter 4.44.0.** "A film of this folder, without the blurry ones": blur is measured on every photo, not guessed.
+**OpenRappter 4.48.0.** It sees into a clip: pictures out of it, with their times, beside what is said in it.
+
+**New in 4.47.0.** "Make one film of all this": photos and short clips from the phone together, the clips with their own sound, your song softer while somebody speaks.
+
+**New in 4.46.0.** A price list to hang up: groups in two columns with letters twice as big, and its first line is no longer dressed up as a heading.
+
+**New in 4.45.0.** A film in your own voice: speak a memo for each photo, hand them over with the photos, and each is heard with its picture.
+
+**New in 4.44.0.** "A film of this folder, without the blurry ones": blur is measured on every photo, not guessed.
 
 **New in 4.43.0.** Asked again about a folder of photos, it stands by what it saw.
 

@@ -165,4 +165,11 @@ class Said: returncode, stdout = 0, b"[0:09 of sound, written down by listening 
 R.subprocess.run = lambda c, **k: asked.append((c[1:2], k["timeout"])) or Said; os.path.getsize = lambda p: 900 * 1024 * 1024
 r = json.loads(R.ReadFileAgent().perform(file="memo.m4a")); R.subprocess.run, os.path.getsize = run, size
 assert "[0:00] The builder comes on Tuesday." in r["text"] and "misheard" in r["note"] and "never say who said it" in r["note"] and asked == [(["--words-in"], 900)], (r, asked)
+# A clip: some pictures out of it come along beside what is said, also when nothing is said; without them it says that it saw nothing.
+open(box + "/ben.mov", "wb").write(b"x"); g = json.load(open(mind + "/given.json")); json.dump(g + [{"path": box + "/ben.mov", "to": "me"}], open(mind + "/given.json", "w")); looks, words = R.look, R.words_in
+for heard, shown in ((("[0:00] Ben tries it.", None), "aGk="), ((None, "Nothing is said in it."), "aGk="), (("[0:00] Ben tries it.", None), None)):
+    R.words_in, R.look = (lambda p, deep=0: heard), (lambda p: shown); a = R.ReadFileAgent(); r = json.loads(a.perform(file="ben.mov"))
+    assert r["status"] == "success" and len(a.pictures) == bool(shown) and ("some pictures out of it" in r["note"]) == bool(shown) and ("not seen what a video shows" in r["note"]) != bool(shown), r
+    assert ("Ben tries" if heard[0] else "Nothing is said") in r["text"], r
+R.look, R.words_in = looks, words
 os.chdir("/"); shutil.rmtree(box); print("ok")

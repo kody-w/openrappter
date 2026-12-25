@@ -14,10 +14,10 @@ func slideColors(_ name: Any?) -> (UInt32, UInt32) { paints[name as? String ?? "
 /// How much bigger than the words the letters of a chart for the wall may be.
 private var grown: CGFloat = 1.55
 /// A long table on one page: how close its lines stand, and how many columns one part of it has when it runs on beside itself (0: it doesn't).
-private var close: CGFloat = 1, group = 0
+private var close: CGFloat = 1, group = 0, spread = false   // spread: tables as wide as their place
 /// A table that was already written in halves beside each other, as the one long table it is.
 private func apart(_ b: [String: Any]) -> [String: Any] {
-    guard let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
+    guard b["bare"] == nil, let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
     let says = { (c: [String: Any]) in runs(c["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces) }, names = head.map(says)
     func again(_ w: Int) -> Bool { names.count % w == 0 && names.indices.allSatisfy { names[$0] == names[$0 % w] } }
     guard names.count > 1, let w = (1...names.count / 2).first(where: again), rows.allSatisfy({ $0.count <= names.count }) else { return b }
@@ -33,10 +33,10 @@ private func apart(_ b: [String: Any]) -> [String: Any] {
 }
 private func beside(_ b: [String: Any], _ parts: Int) -> [String: Any] {
     guard parts > 1, let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
-    let wide = rows.map(\.count).max() ?? 0, body = Array(rows.dropFirst()), deep = (body.count + parts - 1) / parts
+    let wide = rows.map(\.count).max() ?? 0, bare = b["bare"] != nil, body = bare ? rows : Array(rows.dropFirst()), deep = (body.count + parts - 1) / parts
     func full(_ r: [[String: Any]]) -> [[String: Any]] { r + Array(repeating: ["runs": [[Any]](), "right": false], count: wide - r.count) }
-    var all: [[[String: Any]]] = [[]]
-    for _ in 0..<parts { all[0] += full(head) }
+    var all: [[[String: Any]]] = []
+    if !bare { all.append([]); for _ in 0..<parts { all[0] += full(head) } }
     for r in 0..<deep {
         var line: [[String: Any]] = []
         for k in 0..<parts { let at = k * deep + r; line += full(at < body.count ? body[at] : []) }
@@ -76,7 +76,9 @@ private final class Paper {
     let c: CGContext, page: CGSize, edge: CGFloat, z: CGFloat, sign: Bool, photo: CGImage?, logo: Bool; var y: CGFloat = 0, n = 0, broke = false, numbered = true
     /// Columns beside each other (a long list on one page), and a chart to write in that takes the rest of its sheet.
     var tabled: CGFloat = 0; let columns: Int; var column = 0, fills = false, broad = false
-    var wide: CGFloat { (page.width - 2 * edge - CGFloat(columns - 1) * 28) / CGFloat(columns) }
+    /// The title runs over all columns (`over`), and those begin under it (`roof`).
+    var over = false, roof: CGFloat? = nil
+    var wide: CGFloat { over ? page.width - 2 * edge : (page.width - 2 * edge - CGFloat(columns - 1) * 28) / CGFloat(columns) }
     var left: CGFloat { edge + CGFloat(column) * (wide + 28) }
     /// `z`: how much bigger than usual the letters are. `to` nil: only to see how many pages it takes.
     init?(_ to: URL?, title: String, z: CGFloat = 1, edge: CGFloat = 72, sign: Bool = false, down: CGFloat = 0, photo: CGImage? = nil, logo: Bool = false, columns: Int = 1, lying: Bool = false) {
@@ -91,7 +93,7 @@ private final class Paper {
         self.c = c; turn(); y -= down
     }
     func turn() {
-        if n > 0, column + 1 < columns { column += 1; y = page.height - edge; return }
+        if n > 0, column + 1 < columns { column += 1; y = n == 1 ? roof ?? page.height - edge : page.height - edge; return }
         column = 0
         if n > 0 { c.endPDFPage() }
         n += 1; c.beginPDFPage(nil); y = page.height - edge
@@ -121,7 +123,8 @@ private final class Paper {
         }
         y -= after
     }
-    func table(_ rows: [[(all: [Run], right: Bool)]]) {
+    /// `bare`: its first row is one like the others (a price list without a heading).
+    func table(_ rows: [[(all: [Run], right: Bool)]], bare: Bool = false) {
         let many = rows.map(\.count).max() ?? 0; guard many > 0 else { return }
         let side: CGFloat = 5 * min(z, 1.4), pad = side * close   // beside the words, and over and under them
         var size: CGFloat = (many > 7 ? 8 : many > 5 ? 9 : 10.5) * z
@@ -135,14 +138,14 @@ private final class Paper {
         tabled = tabled == 0 ? size : min(tabled, size)
         func text(_ r: Int, _ k: Int) -> NSAttributedString { let l = rows[r]; guard k < l.count else { return NSAttributedString() }
             let box = broad && r > 0 && l[k].all.map(\.text).joined().trimmingCharacters(in: .whitespaces) == "\u{2610}"
-            return words(l[k].all, size: size * (box ? 1.5 : 1), bold: r == 0, head: box, right: l[k].right, mid: box || broad && k > 0 && !l[k].right) }
+            return words(l[k].all, size: size * (box ? 1.5 : 1), bold: r == 0 && !bare, head: box, right: l[k].right, mid: box || broad && k > 0 && !l[k].right) }
         // Each column as wide as its words want, shared out when they want more than there is.
         var want = (0..<many).map { k in min(260 * z, (rows.indices.map { r in CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text(r, k)), nil, nil, nil)) }.max() ?? 0) + 2 * side + 2) }
         let all = want.reduce(0, +)
         if all > wide {   // the narrow ones keep what they need
             let fair = wide / CGFloat(many), small = want.filter { $0 <= fair }.reduce(0, +), big = want.filter { $0 > fair }.reduce(0, +)
             want = want.map { $0 <= fair ? $0 : $0 / big * (wide - small) }
-        } else if group > 0 || close < 1 { want = want.map { $0 * wide / all } } else if all < wide * 0.6 { want = want.map { $0 * wide * 0.6 / all } }
+        } else if group > 0 || close < 1 || spread { want = want.map { $0 * wide / all } } else if all < wide * 0.6 { want = want.map { $0 * wide * 0.6 / all } }
         var deep = rows.indices.map { r in (0..<many).map { high(text(r, $0), want[$0] - 2 * side) }.max()! + 2 * pad }
         if (deep.max() ?? 0) > page.height - 2 * edge - deep[0] {   // a cell longer than a page: its words, one after another
             for r in rows { for x in r where !x.all.isEmpty { write(words(x.all, size: 11 * z), before: 0, after: 3) }; y -= 6 }
@@ -157,7 +160,7 @@ private final class Paper {
             var x = left
             for k in 0..<many {
                 let box = CGRect(x: x, y: y - deep[r], width: want[k], height: deep[r]), s = text(r, k)
-                if r == 0 { c.setFillColor(paint?.pale ?? CGColor(gray: 0.95, alpha: 1)); c.fill(box); c.setFillColor(gray: 0, alpha: 1) }
+                if r == 0, !bare { c.setFillColor(paint?.pale ?? CGColor(gray: 0.95, alpha: 1)); c.fill(box); c.setFillColor(gray: 0, alpha: 1) }
                 c.setStrokeColor(gray: 0.75, alpha: 1); c.setLineWidth(0.5); c.stroke(box)
                 if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: box.insetBy(dx: side, dy: broad ? max(pad - 0.5, (box.height - high(s, box.width - 2 * side)) / 2 - 0.5) : pad - 0.5), transform: nil), nil), c) }
                 if group > 0, k > 0, k % group == 0 { c.setStrokeColor(gray: 0.35, alpha: 1); c.setLineWidth(1.6); c.move(to: CGPoint(x: x, y: y)); c.addLine(to: CGPoint(x: x, y: y - deep[r])); c.strokePath() }
@@ -167,7 +170,7 @@ private final class Paper {
         }
         if y < page.height - edge { y -= 6 }
         if y - deep[0] - (deep.count > 1 ? deep[1] : 0) < edge { turn() }
-        for r in rows.indices { if y - deep[r] < edge { turn(); if r > 0 { row(0) } }; row(r) }
+        for r in rows.indices { if y - deep[r] < edge { turn(); if r > 0, !bare { row(0) } }; row(r) }
         y -= 12
     }
     /// The photo over the words, no higher than half the sheet.
@@ -249,6 +252,12 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
                 while t * 11 > 8, let p = Paper(nil, title: title, z: t, edge: edge, photo: photo, logo: logo, columns: 1) { draw(set, p, false, wall: one); if p.n == 1 { if p.tabled > best.size * 1.12 { best = (p.tabled, t, parts, near) }; break }; t -= 1 / 11 }
             } }
             group = best.parts > 1 ? many : 0; close = best.close; blocks[at[0]] = beside(whole, best.parts); z = max(best.z, 8.0 / 11)
+        }
+        // Several small ones, a price list in groups: beside each other or closer, whichever gives the biggest letters.
+        else if at.count > 1, a < most, photo == nil, !blocks.contains(where: open), at.allSatisfy({ k in (blocks[k]["rows"] as? [[Any]] ?? []).allSatisfy { $0.count < 4 } }) {
+            var best: (z: CGFloat, columns: Int, close: CGFloat) = (max(a, 8.0 / 11), 1, 1); spread = true
+            for (k, near) in [(1, 0.6), (2, 1), (2, 0.6)] as [(Int, CGFloat)] { close = near; let now = fit(k); if now > best.z * 1.1 { best = (now, k, near) } }
+            (z, columns, close) = best
         }
         else if a == 0 && b == 0 { z = 8.0 / 11 } else if a < most, b > a * 1.15 { z = b; columns = 2 } else { z = a }
     }
@@ -475,15 +484,17 @@ private func draw(_ blocks: [[String: Any]], _ p: Paper, _ fills: Bool = false, 
         switch b["k"] as? String {
         case "head":
             let title = paint != nil && !p.sign && k == 0
+            p.over = p.columns > 1 && k == 0 && n == 1 && !blocks.dropFirst().contains { $0["k"] as? String == "head" && $0["n"] as? Int == 1 }
             p.write(words(all, size: (title ? 24 : [18, 14.5, 12.5][min(max(n, 1), 3) - 1]) * z, bold: true, head: true, mid: p.sign), before: 10 * z, after: (title ? 3 : 5) * z, needs: p.sign ? 0 : 70 * z)
             if title, let ink = paint?.ink {   // a short bar under it
                 p.c.setFillColor(ink); p.c.addPath(CGPath(roundedRect: CGRect(x: p.left, y: p.y - 4 * z, width: 46 * z, height: 3.5 * z), cornerWidth: 1.7 * z, cornerHeight: 1.7 * z, transform: nil)); p.c.fillPath(); p.c.setFillColor(gray: 0, alpha: 1); p.y -= 14 * z
             }
+            if p.over { p.over = false; p.roof = p.y }
         case "item": p.write(words(all, size: 11 * z, indent: (22 + 18 * CGFloat(n)) * z, mark: b["mark"] as? String ?? "\u{2022}", hang: 18 * z), before: 0, after: 3 * z)
         case "rule": p.line()
         case "page": if p.y < p.page.height - p.edge { p.turn() }
-        case "table": p.table((b["rows"] as? [[[String: Any]]] ?? []).map { $0.map { (runs($0["runs"]), $0["right"] as? Bool ?? false) } })
-        default: if all.allSatisfy({ $0.text.trimmingCharacters(in: .whitespaces).isEmpty }) { p.y -= p.sign ? 0 : 13 * z } else { p.write(words(all, size: 11 * z, mid: p.sign), before: 0, after: 4 * z) }
+        case "table": p.table((b["rows"] as? [[[String: Any]]] ?? []).map { $0.map { (runs($0["runs"]), $0["right"] as? Bool ?? false) } }, bare: b["bare"] as? Bool ?? false)
+        default: if all.allSatisfy({ $0.text.trimmingCharacters(in: .whitespaces).isEmpty }) { p.y -= p.sign ? 0 : 13 * z; if k == 1, p.roof != nil { p.roof = p.y } } else { p.write(words(all, size: 11 * z, mid: p.sign), before: 0, after: 4 * z) }
         }
     } }
     p.done()

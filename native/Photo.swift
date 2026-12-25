@@ -54,7 +54,7 @@ private func cut(_ i: CGImage, _ shape: CGFloat, _ side: String) -> (CGImage, St
     return i.cropping(to: CGRect(x: min(at.x.rounded(), w - a), y: min((h - at.y - box.height).rounded(), h - b), width: a, height: b)).map { ($0, why) }
 }
 /// A photo that stands, whole, in a place that lies (or the other way round): over a soft, darker copy of itself. Cut, it would lose heads or feet.
-private func laid(_ i: CGImage, _ shape: CGFloat) -> CGImage? {
+func laid(_ i: CGImage, _ shape: CGFloat) -> CGImage? {
     let is_ = CGFloat(i.width) / CGFloat(i.height), lies = shape < 0.8 && is_ > shape * 1.6
     guard lies || shape > 1.2 && is_ < shape * 0.66 else { return nil }
     let high = lies ? Int((CGFloat(min(1080, i.width)) / shape).rounded()) : min(1080, i.height), wide = Int((CGFloat(high) * shape).rounded()), all = CGRect(x: 0, y: 0, width: wide, height: high)

@@ -14,7 +14,7 @@ import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken, saveGitHubTo
 import { chat, displayResult } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
 import { readWords } from './words.js';
@@ -547,6 +547,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
   }
 
+  setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();

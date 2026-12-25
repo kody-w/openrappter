@@ -114,6 +114,8 @@ Working today: a copy remembers which ability it was asked for and lacks, and of
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
 alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so.
+Once the card is approved it does what the card names
+and says so in the same conversation; it uses what it learned only when somebody asks.
 The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
 days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
 card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.

@@ -47,11 +47,21 @@ export function runPeerTask(name: string, task: string, run: () => Promise<strin
   });
 }
 
+/** What waits for a card in a conversation: once it is answered, `again` does what was asked for, with that answer. */
+export interface Waiting { card: string; again: () => Promise<string> }
+/** Set around a turn of a conversation that can be answered later (gateway/later.ts). */
+export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
+/** Cards whose answer was used. Each counts once: whoever says "go on" and what goes on by itself must not both use it. */
+const used = new Set<string>();
+export const answerUsed = (card: string) => used.has(card);
+
 export async function askFirst(kind: string, title: string, detail: string, opts: {
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
   request?: string;
   waitSeconds?: number;
+  /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
+  again?: () => Promise<string>;
 }): Promise<Decision> {
   const waitSeconds = opts.waitSeconds ?? 300;
   const policy = opts.approvalPolicy ?? approvalPolicy();
@@ -69,7 +79,10 @@ export async function askFirst(kind: string, title: string, detail: string, opts
     session.pending.set(key, pending);
     try {
       const card = await pending;
-      if (!peer) return 'pending';
+      if (!peer) {
+        if (opts.again) waitsForCard.getStore()?.({ card: card.id, again: opts.again });
+        return 'pending';
+      }
       if (!await wait(card.id, waitSeconds)) {
         session.pending.delete(key);
         return 'expired';
@@ -85,8 +98,13 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   // Only one concurrent retry can consume this answer.
   if (session.pending.get(key) !== pending) return 'declined';
   const open = card?.expires != null && card.expires > Date.now() / 1000;
-  if (open && !reply) return 'pending';
+  if (open && !reply) {
+    // Another conversation can wait for the same card.
+    if (!peer && opts.again) waitsForCard.getStore()?.({ card: id, again: opts.again });
+    return 'pending';
+  }
   session.pending.delete(key);
+  used.add(id);
   // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
   if (!open) return reply ? 'declined' : 'expired';
   if (!reply || (reply.choice !== 1 && reply.choice !== 3)) return 'declined';
@@ -107,16 +125,18 @@ export async function wasAllowed(session: ApprovalSession, kind: string, request
   return false;
 }
 
-export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300): string {
+export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300, goesOn = false): string {
   const minutes = Math.round(waitSeconds / 60);
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? 'Waiting for your OK on the card I just showed you.'
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
         ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",
     // Who reads this said "just say OK", and an OK in the chat is none: any program could type it.
-    ...(decision === 'pending' ? { next: 'Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in this chat does not. Tell the person exactly that, and to say so here once they pressed it. Then do the same again, in the same words.' } : {}),
+    ...(decision === 'pending' ? { next: 'Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in this chat does not. Tell the person exactly that, ' + (goesOn
+      ? 'and that it goes on by itself once they pressed it. Do not do it again yourself.'
+      : 'and to say so here once they pressed it. Then do the same again, in the same words.') } : {}),
   });
 }

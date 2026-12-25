@@ -65,6 +65,32 @@ def program():
     return p if os.path.isfile(p) else None
 
 
+def given(name):
+    """The person's own SKILL.md, or a folder with some, that they handed over or named (src/given.rs). Nothing else here."""
+    at = os.getcwd()
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(at)), "given.json"), encoding="utf-8") as f:
+            all_ = [g for g in json.load(f) if isinstance(g, dict) and g.get("to") == os.path.basename(at)]
+    except (OSError, ValueError):
+        return None
+    want = os.path.expanduser(str(name).strip()).rstrip("/\\")
+    ends = os.path.join("", *want.replace("\\", "/").split("/")) if want else ""
+    hits = []
+    for g in reversed(all_):
+        p = str(g.get("path") or g.get("folder") or "")
+        if g.get("path") and os.path.basename(p).lower() != "skill.md":
+            continue
+        if p and os.path.exists(p) and (p == want or p.endswith(os.sep + ends) or os.path.dirname(p).endswith(os.sep + ends)):
+            hits.append(p)
+        elif g.get("folder") and p and want.startswith(p + os.sep) and os.path.exists(want):
+            hits.append(want)
+        elif g.get("folder") and p and ends and ".." not in ends.split(os.sep):   # "standup" in the folder of skills they gave
+            inside = os.path.join(p, ends)
+            if os.path.isfile(os.path.join(inside, "SKILL.md")) or os.path.basename(inside).lower() == "skill.md" and os.path.isfile(inside):
+                hits.append(inside)
+    return hits[0] if hits else None
+
+
 def run(args, timeout=900):
     p = program()
     if not p:
@@ -84,7 +110,9 @@ class ShelfAgent(BasicAgent):
             "name": self.name,
             "description": (
                 "Skills and accounts, done for the person. "
-                "action=keep keeps every skill from a GitHub link (a person, a repo, or one skill's folder). "
+                "action=keep keeps every skill from a GitHub link (a person, a repo, or one skill's folder), or the person's own "
+                "SKILL.md (of Claude Code, OpenClaw or any other tool) that they dropped here or named, or a folder with several: file=its name. It becomes "
+                "one of your abilities and follows their file when they change it. Never say that it must be on GitHub. "
                 "action=give copies kept skills into every AI tool on this computer (which=a skill's name or 'all'); "
                 "a tool's own skill of the same name is never replaced. action=take_back removes only what was given. "
                 "action=show says what is kept and which tool has what. "
@@ -103,6 +131,7 @@ class ShelfAgent(BasicAgent):
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["keep", "give", "take_back", "show", "accounts", "send", "waiting", "doing", "record", "watch", "unwatch", "watches", "watch_now"]},
+                    "file": {"type": "string", "description": "For keep: the person's own SKILL.md or folder of skills, by the name or place they said."},
                     "link": {"type": "string", "description": "For keep: the GitHub link. For watch and unwatch: the page's link."},
                     "which": {"type": "string", "description": "For give and take_back: a skill's name, or all."},
                     "words": {"type": "string", "description": "For send: the job, in the person's words."},
@@ -114,10 +143,14 @@ class ShelfAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, action="show", link="", which="all", words="", account="", since="24h", **kwargs):
+    def perform(self, action="show", link="", which="all", words="", account="", since="24h", file="", **kwargs):
         if action == "keep":
-            if not link.startswith("https://"):
-                ok, said = False, "Give me the link to the library (it starts with https://)."
+            own = file or ("" if link.startswith("https://") else link)
+            if own:
+                p = given(own)
+                ok, said = run(["--add", p]) if p else (False, "They did not hand that over yet. Ask them to drop the SKILL.md, or the folder with their skills, on the window.")
+            elif not link.startswith("https://"):
+                ok, said = False, "Give me the link to the library (it starts with https://), or the SKILL.md itself."
             else:
                 ok, said = run(["--add", link])
         elif action == "give":

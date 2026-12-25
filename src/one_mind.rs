@@ -91,6 +91,12 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
     std::fs::create_dir_all(root.join("agents")).map_err(say)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).map_err(say)?; }
     crate::brainstem::copy_kernel(&s.brainstem, &root)?;
+    // Its own hands first, always those of this version: an older OpenRappter may have left its own of the same name in the
+    // person's Brainstem, and that one would come along below and stand in the way of every later one.
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::WORK_IT_OUT, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS].into_iter().chain(crate::mind::hands()) {
+        if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
+    }
+    crate::estate::drop_copies(&s.home, &s.brainstem, &root.join("agents"), &crate::mind::hands().map(|(n, _)| n));
     // What the person's Brainstem can do comes along, on a shelf of its own (shelves.rs); nothing there is changed.
     crate::estate::copy_abilities(&s.home, &s.brainstem, &root.join("agents"));
     let worker = root.join("worker.py");
@@ -98,9 +104,6 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
     for (name, words) in [("gate.py", GATE), ("reach.py", REACH), ("addresses.py", ADDRESSES)] {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
-    }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::WORK_IT_OUT, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS] {
-        if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
     if let Ok(b) = std::fs::read(crate::brainstem::own_kernel(&root).join("agents").join("basic_agent.py")) {

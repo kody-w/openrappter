@@ -9,6 +9,8 @@ use std::path::Path;
 
 /// More than this is no list any more.
 const MOST: usize = 12;
+/// How the key of a rule begins: something it may do, not something it did.
+const RULE: &str = "always-";
 /// The kind of a line in the Record: a button pressed in another program.
 pub const PRESSED: &str = "pressed";
 
@@ -37,7 +39,7 @@ fn all(home: &Path, who: &str, days: i64, now: f64, zone: i64) -> Vec<Did> {
     let from = day(now - (days - 1) as f64 * 86400.0);
     let mut out: Vec<Did> = vec![];
     let mut add = |key: String, what: String, t: f64, back: &'static str, look: String| { let d = day(t); if d >= from { out.push(Did { key, what, at: t, day: d, back, look }); } };
-    for (id, to, what, t, lies) in crate::filing::did(home) { if of(&to) { add(id, what + &by(&to), t, "Put back", lies); } }
+    for (id, to, what, t, lies, last) in crate::filing::did(home) { if of(&to) { add(id, what + &by(&to), t, if last { "Put back" } else { "" }, lies); } }
     for c in crate::clock::all(home) {
         let t = c.id.split('-').nth(1).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
         if of(&c.by) { let w = c.when(); add(c.id.clone(), format!("Planned: {}, {}{}", crate::play::title(&c.words).trim_end_matches('.'), w[..1].to_lowercase() + &w[1..], by(&c.by)), t, "Stop", String::new()); }
@@ -58,6 +60,8 @@ fn all(home: &Path, who: &str, days: i64, now: f64, zone: i64) -> Vec<Did> {
             out.push(Did { key: String::new(), what: e.what.clone(), at: crate::past::secs(&e.time).unwrap_or(0) as f64 - zone as f64, day: e.day().into(), back: "", look: String::new() });
         }
     }
+    // A word of theirs that holds until they take it back: it stands there whatever day it is from.
+    if mine { let today = day(now); for (p, _) in crate::filing::always(home) { out.push(Did { key: format!("{RULE}{p}"), what: format!("I may change {} without asking", p.rsplit(['/', '\\']).next().unwrap_or("")), at: 0.0, day: today.clone(), back: "Ask again", look: String::new() }); } }
     let book = crate::notebook::Notebook::new(crate::notebook::of_home(&home.join("mind/homes").join(who)), None);
     // Its clock is not told apart from UTC everywhere, so only the day is taken from it: these stand after the others of that day.
     for (id, words, d) in book.since(&from) { out.push(Did { key: format!("known-{id}"), what: format!("Remembered: {}", crate::play::title(&words)), at: 0.0, day: d, back: "Forget", look: String::new() }); }
@@ -83,7 +87,7 @@ pub fn answer(home: &Path, who: &str, asked: &str) -> Option<String> {
     let (now, zone) = (crate::jobs::now(), crate::record::offset());
     let v = all(home, who, days, now, zone);
     let today = at(now, zone)[..10].to_string();
-    let mut say = head(days, v.len());
+    let mut say = head(days, v.iter().filter(|d| !d.key.starts_with(RULE)).count());
     for d in v.iter().take(MOST) { let w = when(d, &today, zone); say += &format!("\n- {}{}{}", w, if w.is_empty() { "" } else { ": " }, d.what); }
     if v.len() > MOST { say += &format!("\n- and {} before that", v.len() - MOST); }
     Some(say)
@@ -112,6 +116,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
     if m["read"] == true { return match crate::play::card_of(home, key) { Some(t) => json!({"ok": true, "text": t}), None => json!({"ok": false, "sentence": "That is not kept any more."}) }; }
     let gone = || json!({"ok": true, "sentence": "That is gone already."});
     let r = if key.starts_with("filing-") { return crate::filing::handle(home, &json!({"t": "file-back", "key": key})); }
+        else if let Some(p) = key.strip_prefix(RULE) { json!({"ok": true, "sentence": if crate::filing::ask_again(home, p) { "I ask again before I change it." } else { "That is gone already." }}) }
         else if key.starts_with("clock-") { match crate::clock::stopped(home, key) { Some(more) => json!({"ok": true, "sentence": format!("Stopped. {more}").trim_end()}), None => gone() } }
         else if let Some(n) = key.strip_prefix("learned-") {
             let a = crate::abilities::Abilities::new(&home.join("mind"), vec![]);
@@ -125,7 +130,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
             r
         } else { json!({"ok": false}) };
     // The talk knows it, without the words of something forgotten.
-    if let Some(s) = r["sentence"].as_str() { crate::transcript::add(&if who == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &who) }, crate::chat::WINDOW, s); }
+    if let Some(s) = r["sentence"].as_str() { crate::transcript::pressed(&if who == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &who) }, crate::chat::WINDOW, s); }
     r
 }
 
@@ -166,6 +171,10 @@ mod tests {
         assert!(handle(&h, &json!({"key": key("Take back")}))["sentence"].as_str().unwrap().starts_with("Taken back") && !ab.join("tides_agent.py").exists());
         let r = handle(&h, &json!({"key": key("Forget")})); assert!(r["sentence"] == "Forgotten." && r["back"]["message"] == "The person sells boats.", "{r}");
         assert!(shown(&h, "", 1).is_empty(), "{:?}", shown(&h, "", 1));
+        // What it may do without asking is no thing it did, stands there each day, and goes with a button.
+        std::fs::write(h.join("mind/always.json"), json!({"/Users/me/todo.txt": 5.0}).to_string()).unwrap();
+        let said = answer(&h, "", "what did you do today").unwrap(); assert!(said.starts_with("Today I changed nothing") && said.ends_with("- I may change todo.txt without asking"), "{said}");
+        assert_eq!(handle(&h, &json!({"key": "always-/Users/me/todo.txt"}))["sentence"], "I ask again before I change it."); assert!(shown(&h, "", 1).is_empty());
         assert_eq!(handle(&h, &json!({"key": "../../x"}))["ok"], false);
         let _ = std::fs::remove_dir_all(&h);
     }

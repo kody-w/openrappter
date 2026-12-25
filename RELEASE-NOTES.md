@@ -1,4 +1,6 @@
-**OpenRappter 4.64.0.** Ask "What did you do today?" and see everything it changed, planned, learned and remembered, with a button on each line that takes it back.
+**OpenRappter 4.65.0.** Drop a SKILL.md of Claude Code or OpenClaw on it, and the dino can do that. "Draft a reply, don't send it yet" gives you a draft again. And a list that changes every day can be changed without a question, with the way back always there.
+
+**New in 4.64.0.** Ask "What did you do today?" and see everything it changed, planned, learned and remembered, with a button on each line that takes it back.
 
 **New in 4.63.0.** "Update my backlog.txt" changes that file, after one press: see line by line what changes, and "Put back" undoes it. A morning job knows what you told it to remember, and its card stands there whole.
 

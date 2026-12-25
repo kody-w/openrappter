@@ -109,8 +109,9 @@ How it goes:
 End every reply with exactly one of these lines:
 JOB: CONTINUE            there is more to do now
 JOB: WAIT <seconds>      nothing to do until then (5 to 3600)
-JOB: NEEDS <what>        only the person can do or decide the next step
-JOB: DONE <the result>   the job is finished, and you checked it";
+JOB: NEEDS <what>        you can't go on without something only the person can do or decide. A question for a yes or no ends with ?
+JOB: DONE <the result>   the job is finished, and you checked it. A finding, a draft or a proposal is finished when it is ready:
+                         it waits for the person's Good by itself, so never ask with NEEDS whether they approve of it";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Word { Continue, Wait, Needs, Done, None }
@@ -361,7 +362,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
                 wrong = 0;
                 let what = if last.is_empty() { line } else { last };
                 let card = format!("{id}-{}", p.turns);
-                let mut n = crate::needs::Need::new(&card, &what.chars().take(300).collect::<String>(), vec![crate::needs::NeedOption::new("I did it, go on"), crate::needs::NeedOption::new("Go on without it"), crate::needs::NeedOption::new("Stop the job")])
+                let mut n = crate::needs::Need::new(&card, &what.chars().take(300).collect::<String>(), vec![crate::needs::NeedOption::new(if what.trim_end().ends_with('?') { "Yes, go on" } else { "I did it, go on" }), crate::needs::NeedOption::new("Go on without it"), crate::needs::NeedOption::new("Stop the job")])
                     .source("play").steer("play:words").created(crate::jobs::now());
                 n.ctx = Some(format!("For the job: {}", title(&p.words)));
                 let box_ = home.join("needs");

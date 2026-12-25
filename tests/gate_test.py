@@ -7,8 +7,10 @@ STAY = ["My social is 123-45-6789, is that safe to give a landlord?", "the wifi 
         "I was diagnosed with diabetes last week, what now?", "What are the side effects of my medication?", "Sarah's biopsy came back, how do I help?",
         "Private: what should I get for the party?", "This is confidential. We are selling the firm.", "keep this on this Mac: we are moving in May",
         "between you and me, I want to quit", "here is the key ghp_" + "a1B2" * 9, "My mom has dementia", "my password is: hunter22", "my password is swordfish", "my password for Netflix is hunter22", "The passcode to the gate was bluebird",
+        "Here is my letter to the board. Don't send this.", "Draft a reply to my lawyer, but don't send this to any AI outside", "Write a poem from it. Never send this off my computer", "Draft an answer. Don't share it", "Draft it, don't send it yet. This is confidential.",
         "my social security number is 123456789", "SSN 123 45 6789, is it safe?", "I'm pregnant, which cheeses are fine?"]
-GO = ["What did Steve Jobs do in 1984?", "Is $200 enough for dinner for 8?", "Write a confidentiality agreement template", "How do password managers work?",
+GO = ["Can you draft a reply to the client email in inbox/acme.txt using my notes? Don't send it yet, just leave it for me.", "Draft a quick reply to Alex, who asked what 3 icons cost. Don't send it.", "Mail Sam the plan, but do not send it until I say so",
+      "What did Steve Jobs do in 1984?", "Is $200 enough for dinner for 8?", "Write a confidentiality agreement template", "How do password managers work?",
       "What is the capital of France?", "remember my launch is Friday", "What is cancer research?", "Explain token: never expires", "Which hospital is the biggest in the world?",
       "What's 4111 plus 9?", "Is anxiety common in cats?", "call me at 555-123-4567", "Build a private API in Rust", "The order is 1234567890123", "my password is wrong", "my password is not working", "Is my password for Netflix too short?", "What is a password: explain", "The social network has 123456789 users"]
 for t in STAY: assert G.private(t), t

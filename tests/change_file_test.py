@@ -182,6 +182,7 @@ C.subprocess.run, C.counter = window, lambda: types.SimpleNamespace(program=lamb
 hand("todo.txt", b"a\nb\n"); r, _ = change("todo.txt", {"find": "b", "replace": "c"}); assert asked == [{"made": r["made"], "file": os.path.join(mine, "todo.txt")}] and "Put back" in r["note"] and r["window"]["asked"] == 2, r
 r = json.loads(C.ChangeFileAgent().perform(file="todo.txt", changes=[{"find": "b", "replace": "c"}], in_place=False)); assert len(asked) == 1 and "stands under your answer" in r["note"], r
 r, _ = change("todo.txt", {"black_out": ["a"]}); assert len(asked) == 1 and "window" not in r, r
+C.subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=b'{"asked": 2, "done": true, "note": "It is in place already."}'); r, _ = change("todo.txt", {"find": "b", "replace": "c"}); assert r["note"] == "It is in place already.", r
 C.subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=b'{"error": "no"}'); r, _ = change("todo.txt", {"find": "b", "replace": "c"}); assert "window" not in r and "stands under" in r["note"], r
 C.subprocess.run, C.counter = run, count
 # Nothing that was not handed over, and nothing it cannot open.

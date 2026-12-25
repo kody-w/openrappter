@@ -238,6 +238,7 @@ pub fn agent_file_name(p: &Path) -> String {
 /// What was made is kept in `shelves.json` under `_learned`. Returns the files newly put on the shelf.
 pub fn stock(home: &Path, agents: &Path) -> Vec<String> {
     let skills = crate::skills::dir(home);
+    crate::skills::follow(home);
     let shelf = agents.join(LEARNED);
     let mut ix = read(&index_path(home));
     let mut learned = ix["_learned"].as_object().cloned().unwrap_or_default();

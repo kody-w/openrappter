@@ -992,3 +992,21 @@ fn no_long_text_is_handed_over_on_a_command_line() {
     let all = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/one_mind.rs")).unwrap();
     assert!(!all.contains("\"-c\", GATE") && !all.contains("arg(GATE)") && !all.contains("arg(WORKER)"));
 }
+
+/// An older OpenRappter left its Shelf in the person's Brainstem. This version's own one answers, not that one.
+#[test]
+fn its_own_hands_are_those_of_this_version() {
+    let r = rig("ownhands", 2, 200);
+    let agents = r.home.join("mind/agents"); let shelf = agents.join("shelf_agent.py");
+    let new = std::fs::read_to_string(&shelf).unwrap(); assert!(new.contains("Never say that it must be on GitHub"));
+    // As it was until now: the old one came along on its shelf, and none of its own beside it.
+    std::fs::write(r.from.join("agents/shelf_agent.py"), "old = 1\n").unwrap(); std::fs::remove_file(&shelf).unwrap();
+    openrappter::estate::copy_abilities(&r.home, &r.from, &agents);
+    let old = || openrappter::shelves::list(&agents).into_iter().filter(|a| a.file == "shelf_agent.py").collect::<Vec<_>>();
+    assert!(old().len() == 1 && old()[0].shelf.is_some());
+    r.door.stop();
+    let again = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 2, wait_ms: 200, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    assert!(old().len() == 1 && old()[0].shelf.is_none()); assert_eq!(std::fs::read_to_string(&shelf).unwrap(), new);
+    assert_eq!(std::fs::read_to_string(r.from.join("agents/shelf_agent.py")).unwrap(), "old = 1\n", "theirs is only read");
+    again.stop();
+}

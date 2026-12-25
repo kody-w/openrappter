@@ -41,7 +41,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'press-yes') r = window.PRESSED || {ok: true, sentence: 'Pressed.'}; else if (m.t === 'press-no') r = {ok: true, sentence: 'Nothing was pressed.'};
-  else if (m.t === 'keep-made') r = {ok: true, in: 'Bakery', sentence: 'In Bakery.'}; else if (m.t === 'did-back' && m.read) r = {ok: true, text: 'Two claims **do not match**.'}; else if (m.t === 'did-back') r = m.key[0] === 'k' ? {ok: true, sentence: 'Forgotten.', back: {message: 'x'}, line: 'a'} : {ok: true, sentence: 'Put back 1 file.'}; else if (m.t === 'file-yes') r = {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
+  else if (m.t === 'keep-made') r = {ok: true, in: 'Bakery', sentence: 'In Bakery.'}; else if (m.t === 'did-back' && m.read) r = {ok: true, text: 'Two claims **do not match**.'}; else if (m.t === 'did-back') r = m.key[0] === 'k' ? {ok: true, sentence: 'Forgotten.', back: {message: 'x'}, line: 'a'} : {ok: true, sentence: 'Put back 1 file.'}; else if (m.t === 'file-yes') r = window.ALWAYS ? {ok: true, n: 2, sentence: 'In place. I keep yours as it was.', always: true} : {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-always') r = {ok: true, sentence: 'From now on I change backlog.txt at once.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
   else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
@@ -676,6 +676,23 @@ def opened(p):
         except Exception as e: print("did not open:", exe or "playwright's own", "-", str(e).split("\n")[0][:120], flush=True)
     sys.exit("0 journeys tried: no browser opened")
 
+@journey
+def a_list_of_theirs_can_be_changed_without_asking(ctx):
+    f = {"key": "filing-9", "swap": True, "moves": [{"from": "backlog.txt", "to": "backlog before.txt", "in": "work", "stays": True}, {"from": "backlog changed.txt", "to": "backlog.txt", "in": "work", "stays": False}], "differs": [[["-", "Park invoice"]]]}
+    pg = page(ctx, plan={"ok": True, "sentence": "Park is off.", "filing": f}); pg.evaluate("window.ALWAYS = 1"); ask(pg, "Park is done"); pg.click("text=Put in place"); pg.wait_for_selector("text=Don't ask again for this file")
+    shot(pg, "2g-always"); plain(pg); assert not sent(pg, "file-always"); pg.click("text=Don't ask again for this file"); until(pg, "document.querySelector('.filing h3').textContent.includes('From now on')")
+    assert sent(pg, "file-always")[0]["key"] == "filing-9" and pg.locator("text=Don't ask again").count() == 0 and pg.locator(".filing >> text=Put back").count() == 1
+    pg = page(ctx, plan={"ok": True, "sentence": "Jones is off.", "filing": dict(f, done=True)}); ask(pg, "Jones is done"); pg.wait_for_selector("text=In place. I keep yours as it was.")
+    assert pg.locator("text=Put in place").count() == 0; pg.click("text=Show what changes"); assert "Park invoice" in pg.inner_text(".differs"); pg.click(".filing >> text=Put back"); until(pg, "document.querySelector('.filing h3').textContent.includes('Put back')"); assert not sent(pg, "file-yes")
+    ask(pg, "yes"); assert not sent(pg, "file-yes"), "there is no open question"
+@journey
+def a_press_beside_for_you_counts(ctx):
+    f = {"key": "filing-7", "swap": True, "moves": [{"from": "a.txt", "to": "a before.txt", "in": "proj", "stays": True}, {"from": "a.txt", "to": "a.txt", "in": "proj", "stays": False}]}
+    pg = page(ctx, plan={"ok": True, "sentence": "Ticked off.", "filing": f}, inbox=[ITEM]); ask(pg, "update a.txt"); pg.wait_for_selector("text=Put in place"); pg.click("#forYouBtn"); assert pg.is_visible("#forYou")
+    pg.click("text=Put in place"); assert pg.is_hidden("#forYou") and sent(pg, "file-yes")[0]["key"] == "filing-7", "one press does it"
+    pg.click("#forYouBtn"); assert pg.is_visible("#forYou"); pg.mouse.click(40, 400); assert pg.is_hidden("#forYou") and not pg.errors, pg.errors
+    # What is pressed in it leaves it open, also when that button goes away with the press.
+    pg.click("#forYouBtn"); pg.wait_for_selector("#items li"); pg.click("text=Change it"); assert pg.is_visible("#items textarea")
 @journey
 def what_it_did_stands_there_with_a_way_back(ctx):
     did = [{"key": "filing-7", "what": "Changed backlog.txt", "when": "10:03 AM", "back": "Put back"}, {"key": "", "what": "Made: Letter.docx", "when": "9:40 AM", "back": "", "look": "/Users/me/.openrappter/given/filled/Letter.docx"},

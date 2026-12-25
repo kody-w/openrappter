@@ -104,6 +104,7 @@ fn it_asks_when_only_the_person_can_and_goes_on_with_the_answer() {
     let c: Value = serde_json::from_slice(&std::fs::read(&card).unwrap()).unwrap();
     assert_eq!(c["title"], "the red key");
     assert!(c["opts"].as_array().unwrap().iter().all(|o| o["rec"].is_null()), "it is never answered for the person");
+    assert_eq!(c["opts"][0]["label"], "I did it, go on");
     // The app closes and opens while the card waits: the same card, not a second one.
     r.door.stop();
     std::thread::sleep(Duration::from_millis(1500));
@@ -178,6 +179,16 @@ fn a_raptr_takes_a_job_with_what_it_is_and_remembers() {
     let told = openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &rex), openrappter::chat::WINDOW, 9);
     assert!(told.len() == 1 && told[0].0 == "assistant" && told[0].1.contains("forever about the tides"), "its raptr knows what came of it: {told:?}");
     assert!(at.is_dir() && at.join("memory/notes.txt").is_file(), "the raptr stays as it was");
+}
+
+/// A question gets a yes, not "I did it".
+#[test]
+fn a_question_of_a_job_is_answered_with_yes() {
+    let r = rig("question", 3);
+    let p = play::start(&r.home, "may I ask", None).unwrap();
+    until("its card", || now(&r, &p).state == "asks");
+    let c: Value = serde_json::from_slice(&std::fs::read(r.home.join("needs").join(format!("{}-1.json", p.id))).unwrap()).unwrap();
+    assert_eq!((c["title"].as_str(), c["opts"][0]["label"].as_str(), c["opts"][2]["label"].as_str()), (Some("Shall I paint it green?"), Some("Yes, go on"), Some("Stop the job")));
 }
 
 /// What a job notes for its own next time is not on the person's card, and it finds it again.

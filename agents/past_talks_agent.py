@@ -77,7 +77,7 @@ def pairs(where, rules):
                 continue
             seen.add(key)
             both = q.get("content", "") + "\n" + t["content"]
-            if why or rules.HEALTH.search(both) or rules.SAID_SO.search(both) or rules.hidden(both):
+            if why or rules.HEALTH.search(both) or rules.said_so(both) or rules.hidden(both):
                 kept_back += 1
                 continue
             when = local(t.get("timestamp"))

@@ -511,15 +511,9 @@ impl MindRunner {
 
 impl Default for MindRunner { fn default() -> Self { Self::new() } }
 
-/// The hands OpenRappter gives the person's Brainstem: agent files it adds through the Brainstem's agents folder
-/// (the migration lays them down, with an undo). Name and source.
-pub fn hands() -> Vec<(&'static str, &'static str)> {
-    let mut v = vec![];
-    if let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") { v.push((*name, *src)); }
-    v.push(CONTROLLER_SHELF);
-    v.push(SHOW_PAGE);
-    v
-}
+/// Skills and accounts, the controllers of this computer, and pages. An older OpenRappter laid them into the person's Brainstem.
+pub fn hands() -> [(&'static str, &'static str); 3] { [SHELF, CONTROLLER_SHELF, SHOW_PAGE] }
+pub const SHELF: (&str, &str) = ("shelf_agent.py", include_str!("../agents/shelf_agent.py"));
 
 // ---- The creature's own mind thinks with the strongest model the account can use ----
 

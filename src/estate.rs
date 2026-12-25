@@ -174,6 +174,22 @@ fn refresh(home: &Path, from: &Path, agents: &Path) {
     if changed { let _ = std::fs::write(copies_file(home), serde_json::to_vec_pretty(&all).unwrap_or_default()); }
 }
 
+/// Copies of what OpenRappter brings itself, which came along from an older one: they go from their shelf while nobody
+/// changed them, or the old one would answer instead of this version's. The Brainstem they came from keeps its own.
+pub fn drop_copies(home: &Path, from: &Path, agents: &Path, own: &[&str]) {
+    let Some(mut all) = std::fs::read(copies_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
+    let Some(list) = all["copied"][from.display().to_string()].as_array_mut() else { return };
+    let (n, shelves) = (list.len(), crate::shelves::list(agents));
+    list.retain(|e| {
+        let Some(name) = e["name"].as_str().filter(|n| own.contains(n)) else { return true };
+        for at in shelves.iter().filter(|a| a.file == name).filter_map(|a| Some(agents.join(a.shelf.as_ref()?).join(name))) {
+            if print_of(&at).as_deref() == e["print"].as_str() { let _ = std::fs::remove_file(at); }
+        }
+        false
+    });
+    if list.len() < n { let _ = std::fs::write(copies_file(home), serde_json::to_vec_pretty(&all).unwrap_or_default()); }
+}
+
 /// Undo a copy: take back only the copies still exactly as they were copied, wherever the shelves moved them (the
 /// top of the agents folder or any shelf). Copies the person changed stay, and stay remembered. Keyed by the
 /// other Brainstem's folder, so it works even when that Brainstem is not running.

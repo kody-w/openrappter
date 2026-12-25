@@ -1,5 +1,24 @@
 # Changelog
 
+## 4.65.0
+
+What the last four played people ran into (card "Would They Keep It?"): 3 of 4 reached their goal on 4.64.0, with a mean score of 70.
+
+- **"Draft a reply to Alex. Don't send it yet"** goes to your usual AI again. The words "don't send it" were taken for "this is
+  private", so the small AI on the computer answered, made up a date and gave no draft. "Don't send this to anyone", "keep this on
+  this Mac" and all the other ways to say that something is private still keep it here.
+- **A file you name by its path is given**: "read inbox/acme.txt" works without dropping it on the window. Only a file you name,
+  never what is hidden, and never through a link that leads elsewhere.
+- **Your own SKILL.md becomes an ability**: drop it on the window, or say "take in my skills/ folder". No GitHub. Your file stays the
+  one that counts: change it, and the dino works by the new words. One that wants to take over is left out, and that is said.
+- **Don't ask again for this file**: offered after you said "Put in place" to the same list twice. From then on it changes that file at
+  once and shows what is different. "What did you do today?" brings each change back, and there you can have it ask again. Only
+  lists, tables and letters; a job at night still asks.
+- A job that has a finding ready is done and waits for your Good. Before, one asked "I did it, go on" when there was nothing to do.
+- A press beside the open "For you" closes it and does what the button says. Before, it took two presses.
+- Its own Shelf is always the one of this version. An old one, left by an earlier OpenRappter in your Brainstem, used to win.
+- What a button did stands in the talk as a note of the window. The AI no longer takes it for words of its own.
+
 ## 4.64.0
 
 What it did, in one place, with the way back on each line (card "Undo Everything"). Two of four played people had looked for it.

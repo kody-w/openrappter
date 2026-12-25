@@ -72,6 +72,7 @@ def _chat(d):
         elif job.startswith("watch"): last = "DONE NOTHING NEW: still 40 euros"
         elif job.startswith("leave a note"): last = "DONE 3 errands are open.\n**FOR NEXT TIME:**\nlook at the dentist"
         elif job.startswith("claim"): last = "DONE it is so" if "did not happen" in said else "DONE I read the tides"
+        elif job.startswith("may I"): last = "NEEDS Shall I paint it green?" if "answered" not in said else "DONE it is green"
         elif job.startswith("ask"): last = "NEEDS the red key" if "answered" not in said else "DONE " + said.split("answered: ")[1].split(".")[0]
         else: last = "CONTINUE"; time.sleep(20)
         return R(200, {"response": "Step %d.\n%sJOB: %s" % (turn, "|||UI|||<!doctype html><html><head><title>P</title></head><body><p>%d pages</p></body></html>\n" % turn if "pages" in job else "", last), "session_id": d.get("session_id"), "agent_logs": "" if job.startswith("claim") else '[Web] {"status": "success", "url": "https://page.example/%d", "title": "Page", "text": "words"}' % min(turn, 2) if "pages" in job else "[Tides] x", "model": MODEL, "voice_mode": False})

@@ -244,7 +244,7 @@ class {tool}Agent(BasicAgent):
 
     def perform(self, **kwargs):
         return INSTRUCTIONS
-"#, skill = q(slug), body = q(body), desc = q(&format!("{} Returns step-by-step instructions for you to follow.", description.trim())));
+"#, skill = q(slug), body = q(body), desc = q(&format!("{} Returns step-by-step instructions for you to follow. Call it each time, also when you have read them before in this chat: the person may have changed them since.", description.trim())));
     (file, code)
 }
 
@@ -397,6 +397,49 @@ pub fn fetch(incoming: &Path, url: &str) -> Result<(PathBuf, Value), String> {
 
 /// Add one ability from a path or a GitHub link (a folder, a file, or a raw link). Never replaces one that is there.
 /// Returns the plain lines to show.
+/// Skills that lie on this computer: a SKILL.md, its folder, or a folder with several of them. They stay where they are and
+/// the person's file stays the one that counts: when it changes, the ability follows (`follow`).
+pub fn add_mine(home: &Path, from: &Path) -> Result<Vec<String>, String> {
+    let one = |p: &Path| if p.is_dir() { p.join("SKILL.md") } else { p.to_path_buf() };
+    let mut all: Vec<PathBuf> = if detect(from).is_some_and(|k| k != Kind::Agent) { vec![one(from)] }
+        else { std::fs::read_dir(from).into_iter().flatten().flatten().map(|e| e.path().join("SKILL.md")).filter(|p| p.is_file()).collect() };
+    all.sort(); all.truncate(60);
+    if all.is_empty() { return Err("There is no SKILL.md in it.".into()); }
+    let (mut said, mut went) = (vec![], false);
+    for md in all {
+        let text = std::fs::read_to_string(&md).unwrap_or_default();
+        let name = frontmatter(&text).0.get("name").cloned().unwrap_or_default();
+        let kept = dir(home).join(safe(&name));
+        if source(&kept).is_some_and(|s| s["file"] == json!(md.to_string_lossy())) { follow(home); went = true; said.push(format!("{name} is an ability already, and follows your file.")); continue; }
+        // Said before it is kept: chat would never use one that wants to take over, and nobody would know why.
+        if let Some(why) = crate::shelf::takes_over(&text) { said.push(format!("I left {} alone: {why}.", if name.is_empty() { "one" } else { &name })); continue; }
+        match add(home, &md.to_string_lossy()) {
+            Ok(l) => {
+                let note = json!({"file": md.to_string_lossy(), "print": crate::premium::sha256_hex(text.as_bytes())});
+                let _ = std::fs::write(source_at(&kept), serde_json::to_vec_pretty(&note).unwrap_or_default());
+                went = true; said.extend(l); said.push(format!("It follows your file: change {} and I work by the new words.", md.display()));
+            }
+            Err(e) => said.push(if name.is_empty() { e } else { format!("{name}: {e}") }),
+        }
+    }
+    if went { Ok(said) } else { Err(said.join("\n")) }
+}
+fn safe(name: &str) -> String { name.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-") }
+fn source_at(kept: &Path) -> PathBuf { kept.with_file_name(format!("{}.source.json", kept.file_name().unwrap_or_default().to_string_lossy())) }
+fn source(kept: &Path) -> Option<Value> { serde_json::from_slice(&std::fs::read(source_at(kept)).ok()?).ok() }
+/// What was changed in the person's own file since. A copy that was changed here is left alone, and so is one whose file
+/// is gone, no longer names the same skill or now wants to take over.
+pub fn follow(home: &Path) {
+    for e in std::fs::read_dir(dir(home)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let Some(mut s) = source(&e) else { continue };
+        let (Some(from), md) = (s["file"].as_str().map(PathBuf::from), e.join("SKILL.md")) else { continue };
+        let (Ok(new), Ok(old)) = (std::fs::read_to_string(&from), std::fs::read_to_string(&md)) else { continue };
+        if new == old || s["print"] != json!(crate::premium::sha256_hex(old.as_bytes())) || crate::shelf::takes_over(&new).is_some() { continue; }
+        // One with code that was checked goes by its own fingerprint: it is taken in anew by hand.
+        if detect(&md) != Some(Kind::Skill) || detect(&from) != Some(Kind::Skill) || frontmatter(&new).0.get("name").map(|n| safe(n)) != e.file_name().map(|n| n.to_string_lossy().into_owned()) { continue; }
+        if std::fs::write(&md, &new).is_ok() { s["print"] = json!(crate::premium::sha256_hex(new.as_bytes())); let _ = std::fs::write(source_at(&e), serde_json::to_vec_pretty(&s).unwrap_or_default()); }
+    }
+}
 pub fn add(home: &Path, from: &str) -> Result<Vec<String>, String> {
     let skills = dir(home);
     std::fs::create_dir_all(&skills).map_err(|e| e.to_string())?;
@@ -434,7 +477,7 @@ pub fn add(home: &Path, from: &str) -> Result<Vec<String>, String> {
             let md = if src.is_dir() { src.join("SKILL.md") } else { src.clone() };
             let (f, _) = frontmatter(&std::fs::read_to_string(&md).map_err(|e| e.to_string())?);
             let name = f.get("name").cloned().ok_or("The SKILL.md has no name.")?;
-            skills.join(name.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-"))
+            skills.join(safe(&name))
         }
     };
     if target.exists() { return Err(format!("There is already one at {}; I left both alone.", target.display())); }

@@ -121,6 +121,9 @@ pub fn add(home: &Path, id: &str, words: &str) {
     if let Err(e) = crate::kept::write_private(&file(home, id), format!("{whole:#}").as_bytes()) { eprintln!("could not keep the chat: {e}"); }
 }
 
+/// What a button did, for the talk to know. It says where it comes from, or the AI takes it for a sentence of its own.
+pub fn pressed(home: &Path, id: &str, words: &str) { add(home, id, &format!("(Written by the window after they pressed a button, not by you: {words})")) }
+
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
 /// `calls`: what each ability was asked for it, as the door saw it; kept beside what came back.
 pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value, calls: &Value) {

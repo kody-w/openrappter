@@ -204,7 +204,7 @@ header .btn { white-space: nowrap; flex: none; }
 @media (max-width: 460px) { header .btn { padding-left: 9px; padding-right: 9px; font-size: 14px; } }
 
 /* What is finished and waits for a yes. */
-#scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .3); z-index: 29; }
+#scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .3); z-index: 29; pointer-events: none; }
 #forYou { position: fixed; top: 0; right: 0; bottom: 0; width: min(390px, 94vw); z-index: 30; background: var(--bg); box-shadow: var(--shadow); display: flex; flex-direction: column; }
 #forYou .top { display: flex; align-items: center; padding: 13px 14px 6px 18px; } #forYou h2 { margin: 0; font-size: 18px; flex: 1; }
 #forYou .all { overflow-y: auto; flex: 1; }
@@ -268,7 +268,7 @@ body.dragging #drop { display: grid; }
 
 <div id="big" role="dialog" aria-modal="true" aria-label="A card" hidden></div>
 <div id="scrim" hidden></div>
-<aside id="forYou" role="dialog" aria-modal="true" aria-labelledby="forYouTitle" hidden>
+<aside id="forYou" role="dialog" aria-labelledby="forYouTitle" hidden>
   <div class="top"><h2 id="forYouTitle">For you</h2><button type="button" class="btn quiet" id="forYouClose">Close</button></div>
   <div class="all">
   <ul id="plays" aria-label="Under way"></ul>
@@ -564,8 +564,13 @@ body.dragging #drop { display: grid; }
       });
     }
     function done(words, more) { if (alike) { alike.over = true; hold.querySelectorAll(".alike, .hint").forEach(function (x) { x.remove(); }); } head.textContent = words; row.replaceChildren.apply(row, more || []); if (more) more[0].focus(); }
+    function back(always) {   // offered after the second time, for a list of theirs that changes again and again
+      var ways = [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")];
+      if (always) ways.push(btn("Don't ask again for this file", function () { say("file-always", function (r) { done(r.sentence, back()); }); }, "quiet"));
+      return ways;
+    }
     hold.answer = function (yes) {
-      return yes && !(alike && !alike.count()) ? say("file-yes", function (r) { done(r.sentence, r.n ? [btn("Put back", function () { say("file-back", function (b) { done(b.sentence); }); }, "quiet")] : null); })
+      return yes && !(alike && !alike.count()) ? say("file-yes", function (r) { done(r.sentence, r.n ? back(r.always) : null); })
         : say("file-no", function () { done("Left as they are."); });
     };
     var lines = swap ? [].concat.apply([], (f.differs || []).filter(function (d) { return d.length; }).map(function (d, i, all) { return (all.length > 1 ? [["=", swap[i] ? swap[i].from : ""]] : []).concat(d); })) : [];
@@ -578,6 +583,7 @@ body.dragging #drop { display: grid; }
         })), see);
       }, "quiet"); see.setAttribute("aria-expanded", "false"); hold.insertBefore(see, row);
     }
+    if (f.done) { hold.answer = null; head.textContent = "In place. I keep yours as it was."; row.append.apply(row, back()); return hold; }   // they said it may be done at once
     var first = btn(swap ? "Put in place" : what + (n === 1 && !alike ? " it" : " them"), function () { hold.answer(true); }, "primary");
     row.append(first, btn(swap ? "Leave mine" : alike ? "Keep them all" : "Leave " + (n === 1 ? "it" : "them"), function () { hold.answer(false); }, "quiet"));
     return hold;
@@ -1284,17 +1290,21 @@ body.dragging #drop { display: grid; }
       toast(kind === "discard" ? "Thrown away" : "Done"); if (!items.length) forYou(false); else $("forYouClose").focus();
     });
   }
-  function forYou(open) {
+  function forYou(open, stay) {   // `stay`: the keys stay with what was pressed beside it
     if ($("forYou").hidden === !open) return;
     if (open) before = document.activeElement;
     $("forYou").hidden = $("scrim").hidden = !open;
     if (open) { $("forYouClose").focus(); lookAtJobs(); send({ t: "inbox" }).then(function (r) { if (Array.isArray(r.items)) setItems(r.items); }); }
-    else { clearTimeout(jobTimer); if (before && before.offsetParent) before.focus(); else box.focus(); }
+    else { clearTimeout(jobTimer); if (stay) return; if (before && before.offsetParent) before.focus(); else box.focus(); }
   }
   $("forYouBtn").addEventListener("click", function () { forYou(true); });
   $("jobsBtn").addEventListener("click", function () { forYou(true); });
   $("forYouClose").addEventListener("click", function () { forYou(false); });
-  $("scrim").addEventListener("click", function () { forYou(false); });
+  // A press beside it closes it, and does what it says as well: nobody presses the same button twice.
+  document.addEventListener("click", function (e) {
+    if ($("forYou").hidden || !$("big").hidden || !e.isTrusted || $("forYou").contains(e.target)) return;
+    forYou(false, !!e.target.closest("button, a, input, textarea, select, summary"));
+  }, true);
   function finished(it) {
     setItems(items.filter(function (x) { return x.id !== it.id; }).concat([it]));
     var hit = laters.filter(function (l) { return !l.done && (it.job == null || l.job == null || l.job === it.job); })[0];

@@ -51,6 +51,11 @@ A_LETTER = re.compile(r"(?i)\byour\s+(?:[\w'’-]+\s+){0,3}?(?:diagnosis|surgery
 SAID_SO = re.compile(r"(?i)^\s*private(?:ly)?\s*[:,.!-]|\bbetween (?:us|you and me)\b|\boff the record\b|\bthis is (?:private|confidential|a secret)\b|"
                      r"\bkeep (?:this|it|that) (?:private|secret|to yourself|here|on (?:this|my) (?:mac|computer|laptop|machine))\b|"
                      r"\b(?:don'?t|don’t|do not|never) (?:send|share|upload) (?:this|it|that)\b")
+# "Draft a reply to Alex. Don't send it yet" is about a letter that is to be written, not a secret.
+NOT_YET = re.compile(r"(?i)\b(?:don'?t|don’t|do not|never) send (?:this|it|that)\b(?P<then>[^.!?\n]{0,40})")
+A_DRAFT = re.compile(r"(?i)\b(?:draft|repl(?:y|ies)|write|compose|prepare|answer)\b")
+YET = re.compile(r"(?i)^\s*(?:off )?(?:yet|until|till|before|for now|now|without|myself|by yourself|yourself)\b")
+AWAY = re.compile(r"(?i)^\s*(?:to (?:any|the cloud|the internet|an? |copilot|claude|openai|google|microsoft)|any|out\b|off (?:my|this|the)|outside|online|elsewhere|over)")
 FOLLOWS = re.compile(r"(?i)\b(?:it|that|this|those|these|them|he|she|him|her|and|also|more|again|why|else)\b")
 # "This week" points at a day, not at what was said.
 A_TIME = re.compile(r"(?i)\b(?:this|these|that)\s+(?:past\s+|coming\s+)?(?:week|weekend|month|year|morning|afternoon|evening|night|spring|summer|autumn|fall|winter|christmas|season|days|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b")
@@ -114,13 +119,21 @@ def contacts(text):
     return out + [(m.group(1).rstrip("-"), "ACCOUNT") for m in ACCOUNT.finditer(text)]
 
 
+def said_so(text):
+    """Whether the person says that this is private."""
+    def of_a_letter(m):
+        then = m.group("then")
+        return m.group(0) if AWAY.search(then) or not (YET.search(then) or A_DRAFT.search(text)) else then
+    return SAID_SO.search(NOT_YET.sub(of_a_letter, text))
+
+
 def private(text, strict=False):
     """Why this may only be answered here, or None."""
     if hidden(text) or any(m.group(1).strip(".,;:!?()[]{}'\"").lower() not in ABOUT | {""} for m in SPOKEN.finditer(text)):
         return "it holds a secret or an ID number"
     if HEALTH.search(text):
         return "it is about somebody's health"
-    if SAID_SO.search(text):
+    if said_so(text):
         return "you said it is private"
     if strict and contacts(text):
         return "it holds somebody's contact details"
@@ -253,7 +266,7 @@ class Gate:
         return text
 
     def _lines(self, text):
-        return "\n".join(STAYED if (about_health(l) or SAID_SO.search(l)) else l for l in text.split("\n"))
+        return "\n".join(STAYED if (about_health(l) or said_so(l)) else l for l in text.split("\n"))
 
     def outside(self, messages):
         """The same messages without what may not leave."""

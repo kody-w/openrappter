@@ -340,6 +340,14 @@ fn named_in(home: &Path, words: &str) -> Vec<String> {
     let all: Vec<String> = quoted.chain(plain).collect();
     // Without the dot of the sentence first: Windows finds a folder with it as well.
     for w in &all { if let Some(p) = whole(w.trim_end_matches('.')).or_else(|| whole(w)) { if !out.contains(&p) { out.push(p); } } }
+    // "Read inbox/acme.txt": a file by its way from the home folder. Never what hides behind a dot, nor the Library.
+    for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| w.contains('/') && !w.starts_with(['/', '~']) && !w.contains(['\\', ':'])) {
+        if w.split('/').any(|p| p.is_empty() || p.starts_with('.')) || w.starts_with("Library/") { continue; }
+        let (Ok(p), Ok(h)) = (home.join(w).canonicalize(), home.canonicalize()) else { continue };
+        let there = home.join(w).to_string_lossy().into_owned();
+        // A link in the way may lead out of the home, or behind a dot.
+        if p.is_file() && p.strip_prefix(&h).is_ok_and(|r| !r.starts_with("Library") && !r.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))) && !out.contains(&there) && !out.iter().any(|d| Path::new(&there).starts_with(d)) { out.push(there); }
+    }
     // "Check update.md against research/": a file they name lies beside that folder, or in it.
     let dirs: Vec<PathBuf> = out.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
     for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| !w.starts_with(['.', '/', '~']) && !w.contains("..") && !w.contains('\\') && w.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()))) {
@@ -494,6 +502,9 @@ mod tests {
         std::fs::write(mine.join("update.md"), "x").unwrap(); std::fs::write(mine.join("shop/till.md"), "x").unwrap(); std::fs::write(mine.join(".ssh/key.txt"), "x").unwrap();
         assert_eq!(named_in(&mine, "Check update.md and till.md against shop/ tonight."), [at("shop"), at("update.md")], "one beside it, and the other came with the folder");
         assert!(named_in(&mine, "Check update.md, please.").is_empty() && named_in(&mine, "see shop/ and .ssh/key.txt or ../x.md").len() == 1);
+        std::fs::create_dir_all(mine.join("inbox")).unwrap(); std::fs::write(mine.join("inbox/acme.txt"), "a").unwrap(); std::fs::create_dir_all(mine.join(".hid")).unwrap(); std::fs::write(mine.join(".hid/k.txt"), "a").unwrap();
+        assert_eq!(named_in(&mine, "Read inbox/acme.txt, inbox/none.txt, .hid/k.txt and inbox/../.hid/k.txt now, and/or 3/4."), [at("inbox/acme.txt")]);
+        #[cfg(unix)] { std::os::unix::fs::symlink(mine.join(".hid"), mine.join("inbox/way")).unwrap(); assert!(named_in(&mine, "read inbox/way/k.txt").is_empty(), "a link does not lead behind the dot"); }
         assert!(named_in(&mine, "watch ~/Downloads, ~/.ssh, ~/ and/or shop, or Downloads/").is_empty(), "{:?}", named_in(&mine, "watch ~/Downloads, ~/.ssh, ~/ and/or shop, or Downloads/"));
         let _ = std::fs::remove_dir_all(&mine);
         let kept = keep(&h, "../../../x: my shot.png", "aGk=").unwrap();

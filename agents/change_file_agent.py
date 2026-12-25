@@ -1920,7 +1920,7 @@ class ChangeFileAgent(BasicAgent):
         ask = kwargs.get("in_place") is not False and ending in (".docx", ".xlsx", ".pptx") + TEXTS and not to_send
         window = self.ask(os.path.basename(to), path) if ask else None
         if window:
-            said["window"], said["note"] = window, "The window asks with a button whether this one shall take the place of theirs. Until then theirs is as it was; after it the old one is kept by you, and Put back brings it back. Say that in a few words."
+            said["window"], said["note"] = window, window["note"] if window.get("done") else "The window asks with a button whether this one shall take the place of theirs. Until then theirs is as it was; after it the old one is kept by you, and Put back brings it back. Say that in a few words."
         if counted:
             said["counts now"] = counted
         if open_:

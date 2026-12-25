@@ -74,7 +74,9 @@ pub fn cli(args: &[String]) -> Option<i32> {
         });
     }
     if let Some(from) = after(args, "--add") {
-        return Some(match crate::skills::add(&home, from) { Ok(lines) => {
+        let there = std::path::Path::new(from).canonicalize().ok().map(|p| std::path::PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\")));
+        let theirs = there.filter(|p| !p.starts_with(&home) && (p.is_dir() || p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("SKILL.md"))));
+        return Some(match theirs.map_or_else(|| crate::skills::add(&home, from), |p| crate::skills::add_mine(&home, &p)) { Ok(lines) => {
             let name = std::path::Path::new(from).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| from.clone());
             let _ = crate::record::log_in(&home, &crate::record::Event::new("you", "skill", &format!("Added the skill {name}")).refs(&[crate::skills::dir(&home).display().to_string()]));
             for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });

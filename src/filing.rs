@@ -412,6 +412,32 @@ fn go(from: &Path, to: &Path) -> Result<(), ()> {
     if std::fs::copy(from, to).is_ok_and(|n| n == size) && std::fs::remove_file(from).is_ok() { return Ok(()); }
     let _ = std::fs::remove_file(to); Err(())
 }
+/// Files that may be changed at once: the person said so with a button, for one file of theirs, after they had said yes to it
+/// twice. Only lists, tables and letters, never what a program runs; a job at night still asks. Each change stands on the list
+/// of what was done with its way back, and so does this word itself (did.rs).
+const LISTS: [&str; 6] = ["txt", "md", "csv", "tsv", "docx", "xlsx"];
+fn always_at(home: &Path) -> PathBuf { home.join("mind").join("always.json") }
+pub fn always(home: &Path) -> Vec<(String, f64)> {
+    let v: Value = std::fs::read(always_at(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v.as_object().into_iter().flatten().filter_map(|(p, t)| Some((p.clone(), t.as_f64()?))).collect()
+}
+fn write_always(home: &Path, v: Vec<(String, f64)>) -> bool {
+    let o: serde_json::Map<String, Value> = v.into_iter().map(|(p, t)| (p, json!(t))).collect();
+    crate::kept::write_private(&always_at(home), Value::Object(o).to_string().as_bytes()).is_ok()
+}
+/// Ask again for this file.
+pub fn ask_again(home: &Path, path: &str) -> bool {
+    let (n, v) = { let v = always(home); (v.len(), v.into_iter().filter(|(p, _)| p != path).collect::<Vec<_>>()) };
+    v.len() < n && write_always(home, v)
+}
+/// The one file of theirs it is about, when it may be changed at once some day.
+fn one_list(f: &Filing) -> Option<&str> {
+    let p = f.moves.first().filter(|_| f.by == "swap" && f.moves.len() == 2 && f.job.is_empty())?;
+    Path::new(&p.from).extension().is_some_and(|e| LISTS.contains(&e.to_string_lossy().to_lowercase().as_str())).then_some(p.from.as_str())
+}
+fn may_offer(home: &Path, f: &Filing) -> bool {
+    one_list(f).is_some_and(|p| f.state == "moved" && !always(home).iter().any(|(a, _)| a == p) && all(home).iter().filter(|o| o.state == "moved" && one_list(o) == Some(p)).count() >= 2)
+}
 fn alike_to_the_byte(a: &Path, b: &Path) -> bool {
     let size = |p: &Path| std::fs::metadata(p).ok().map(|m| m.len());
     size(a).is_some() && size(a) == size(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
@@ -420,7 +446,7 @@ fn alike_to_the_byte(a: &Path, b: &Path) -> bool {
 fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut f = get(home, id).filter(|f| f.state == "asked")?;
-    f.state = "moved".into(); f.at = crate::jobs::now();
+    f.state = "moved".into(); f.at = crate::jobs::now(); f.shown = true;
     for i in 0..f.moves.len() {
         let (from, to) = (PathBuf::from(&f.moves[i].from), PathBuf::from(&f.moves[i].to));
         // Changed since it was shown, or no longer given: left where it is.
@@ -514,8 +540,12 @@ fn noted(home: &Path, to: &str, m: Move) {
     while dir(home).join(format!("filing-{n}.json")).exists() { n += 1; }
     let _ = save(home, &Filing { id: format!("filing-{n}"), to: to.into(), job: String::new(), state: "moved".into(), moves: vec![m], made: vec![], shown: true, by: "keep".into(), alike: vec![], at: crate::jobs::now() });
 }
-/// What lies somewhere else now because of it: its id, the raptr, the words, when, and where the one file lies (did.rs).
-pub fn did(home: &Path) -> Vec<(String, String, String, f64, String)> {
+/// Whether nothing newer lies in the place of the same file of theirs: only the last change can go back, one after the other.
+fn newest(home: &Path, f: &Filing) -> bool {
+    f.by != "swap" || !all(home).iter().any(|o| o.by == "swap" && o.state == "moved" && o.at > f.at && o.moves.iter().step_by(2).any(|m| m.done && f.moves.iter().step_by(2).any(|n| n.from == m.from)))
+}
+/// What lies somewhere else now because of it: its id, the raptr, the words, when, where the one file lies, and whether it can go back now (did.rs).
+pub fn did(home: &Path) -> Vec<(String, String, String, f64, String, bool)> {
     all(home).into_iter().filter(|f| f.state == "moved").filter_map(|f| {
         let step = if f.by == "swap" { 2 } else { 1 };
         let done: Vec<&Move> = f.moves.iter().step_by(step).filter(|m| m.done).collect();
@@ -527,7 +557,7 @@ pub fn did(home: &Path) -> Vec<(String, String, String, f64, String)> {
             else if done.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent()) { format!("Renamed {names}") }
             else if done.iter().all(|m| Path::new(&m.to).parent() == to.parent()) { format!("Moved {names} to {there}") } else { format!("Moved {names} into folders") };
         let lies = if done.len() == 1 { if f.by == "swap" { first.from.clone() } else { first.to.clone() } } else { String::new() };
-        Some((f.id.clone(), f.to.clone(), what, f.at, lies))
+        Some((f.id.clone(), f.to.clone(), what, f.at, lies, newest(home, &f)))
     }).collect()
 }
 /// The papers written here since then that still lie only here: name and time.
@@ -577,7 +607,7 @@ fn shown(home: &Path, f: &Filing) -> Value {
     json!({"key": f.id, "by": if f.to == crate::herd::me(home) { Value::Null } else { crate::herd::name_of(home, &f.to).into() }, "moves": f.moves.iter().map(|m| {
         let (from, to) = (Path::new(&m.from), Path::new(&m.to));
         json!({"from": from.file_name().unwrap_or_default().to_string_lossy(), "to": to.file_name().unwrap_or_default().to_string_lossy(), "in": place(home, &f.to, to), "stays": from.parent() == to.parent()})
-    }).collect::<Vec<_>>(), "swap": f.by == "swap", "differs": if f.by == "swap" && f.state == "asked" { f.moves.chunks(2).filter(|m| m.len() == 2).map(|m| differs(Path::new(&m[0].from), Path::new(&m[1].from))).collect::<Vec<_>>() } else { vec![] }, "alike": f.alike.iter().map(|s| s.iter().map(|o| json!({"name": Path::new(&o.mv.from).file_name().unwrap_or_default().to_string_lossy(), "goes": o.goes})).collect::<Vec<_>>()).collect::<Vec<_>>()})
+    }).collect::<Vec<_>>(), "swap": f.by == "swap", "done": f.state == "moved", "differs": if f.by == "swap" && f.state == "moved" { f.moves.chunks(2).filter(|m| m.len() == 2).map(|m| differs(Path::new(&m[0].to), Path::new(&m[1].to))).collect::<Vec<_>>() } else if f.by == "swap" && f.state == "asked" { f.moves.chunks(2).filter(|m| m.len() == 2).map(|m| differs(Path::new(&m[0].from), Path::new(&m[1].from))).collect::<Vec<_>>() } else { vec![] }, "alike": f.alike.iter().map(|s| s.iter().map(|o| json!({"name": Path::new(&o.mv.from).file_name().unwrap_or_default().to_string_lossy(), "goes": o.goes})).collect::<Vec<_>>()).collect::<Vec<_>>()})
 }
 /// All that was proposed in this turn, the first one first.
 pub fn all_fresh(home: &Path, to: Option<&str>) -> Vec<Value> { let mut v: Vec<Value> = std::iter::from_fn(|| fresh(home, to)).take(6).collect(); v.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str())); v }
@@ -585,7 +615,7 @@ pub fn all_fresh(home: &Path, to: Option<&str>) -> Vec<Value> { let mut v: Vec<V
 /// The person's own raptr may have asked another one, so in its talk (`to`: None) that one's stands too.
 pub fn fresh(home: &Path, to: Option<&str>) -> Option<Value> {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut f = all(home).into_iter().find(|f| f.state == "asked" && to.is_none_or(|t| f.to == t) && f.job.is_empty() && !f.shown)?;
+    let mut f = all(home).into_iter().find(|f| (f.state == "asked" || f.state == "moved" && f.by == "swap") && to.is_none_or(|t| f.to == t) && f.job.is_empty() && !f.shown)?;
     f.shown = true; let _ = save(home, &f);
     Some(shown(home, &f))
 }
@@ -593,6 +623,12 @@ pub fn fresh(home: &Path, to: Option<&str>) -> Option<Value> {
 pub fn of_job(home: &Path, job: &str) -> Option<Value> { all(home).iter().find(|f| f.state == "asked" && f.job == job && !job.is_empty()).map(|f| shown(home, f)) }
 /// What waits for a word longer than `secs` and stands under no finished job.
 pub fn waiting(home: &Path, secs: f64) -> Vec<Value> { all(home).iter().filter(|f| f.state == "asked" && f.job.is_empty() && crate::jobs::now() - f.at >= secs).take(20).map(|f| shown(home, f)).collect() }
+
+/// They said it may be done at once for this file. It stands under the answer as done, with its way back.
+fn at_once(home: &Path, f: &Filing) -> bool {
+    one_list(f).is_some_and(|p| always(home).iter().any(|(a, _)| a == p)) && yes(home, &f.id).is_some_and(|(n, left)| n == 2 && left == 0)
+        && { let _g = ONE.lock().unwrap_or_else(|e| e.into_inner()); get(home, &f.id).is_some_and(|mut f| { f.shown = false; save(home, &f).is_ok() }) }
+}
 
 /// The window's words: `file-yes`, `file-no`, `file-back`. Only the window sends them.
 pub fn handle(home: &Path, m: &Value) -> Value {
@@ -604,7 +640,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         let Some(first) = at.first() else { return json!({"ok": false, "sentence": no.unwrap_or_else(|| "There is nothing to put there.".into())}) };
         let there = named_dir(first.parent().unwrap_or(first));
         let names = at.iter().map(|p| named_dir(p)).collect::<Vec<_>>().join(", ");
-        crate::transcript::add(&if to == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &to) }, crate::chat::WINDOW, &format!("Put in {there}: {names}."));
+        crate::transcript::pressed(&if to == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &to) }, crate::chat::WINDOW, &format!("Put in {there}: {names}."));
         return json!({"ok": no.is_none(), "in": there, "path": first.to_string_lossy(), "sentence": no.unwrap_or_else(|| format!("In {there}."))});
     }
     if m["t"] == "file-pics" { return pictures(home, id, m["set"].as_u64().unwrap_or(0) as usize); }
@@ -615,8 +651,8 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         let names: Vec<String> = f.moves.iter().take(8).map(|m| { let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned(); if f.state == "moved" { format!("{} is now {}", n(&m.from), n(&m.to)) } else { n(&m.from) } }).collect();
         let me = f.to == crate::herd::me(home);
         let n = |p: &str| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let what = if f.by == "swap" && f.state == "moved" { f.moves.iter().step_by(2).filter(|m| m.done).map(|m| format!("{} in their folder is the mended one now. The old one is not in their folder: I keep it, Put back brings it back, and I can read it as {}", n(&m.from), n(&m.to))).collect::<Vec<_>>().join("; ") } else { names.join(", ") };
-        crate::transcript::add(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {what}."));
+        let what = if f.by == "swap" && f.state == "moved" { f.moves.iter().step_by(2).filter(|m| m.done).map(|m| format!("{} in your folder is the changed one now. The old one is with me as \"{}\", not in your folder, and Put back brings it back", n(&m.from), n(&m.to))).collect::<Vec<_>>().join("; ") } else { names.join(", ") };
+        crate::transcript::pressed(&if me { home.to_owned() } else { crate::herd::talks(home, &f.to) }, crate::chat::WINDOW, &format!("{s} {what}."));
     }
     v
 }
@@ -631,13 +667,20 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
         Some("file-yes") if get(home, id).is_some_and(|f| f.by == "swap") => {
             let Some((n, left)) = yes(home, id) else { return json!({"ok": false}) };
             let beside: Vec<String> = get(home, id).into_iter().flat_map(|f| f.moves).step_by(2).filter(|m| m.done).map(|m| Path::new(&m.to).file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
-            json!({"ok": true, "n": n, "sentence": match (beside.is_empty(), left) {
+            json!({"ok": true, "n": n, "always": get(home, id).is_some_and(|f| may_offer(home, &f)), "sentence": match (beside.is_empty(), left) {
                 (true, _) => "Nothing changed: yours is different from when I read it, or gone.".to_string(),
                 (_, 0) => if beside.len() == 1 { "In place. I keep yours as it was.".to_string() } else { "In place. I keep yours as they were.".to_string() },
                 _ => "In place, but not all of them. I keep yours as they were.".to_string() }})
         }
+        // Pressed under a change that is in place: from now on for this file without the question.
+        Some("file-always") => {
+            let Some(p) = get(home, id).filter(|f| may_offer(home, f)).and_then(|f| one_list(&f).map(String::from)) else { return json!({"ok": false}) };
+            let mut v = always(home); let name = named_dir(Path::new(&p)); v.push((p, crate::jobs::now()));
+            json!({"ok": write_always(home, v), "sentence": format!("From now on I change {name} at once. \"What did you do today?\" shows each change and brings it back, and there you can have me ask again.")})
+        }
         Some("file-yes") => { let named = get(home, id).is_some_and(|f| f.moves.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent())); say(yes(home, id), if named { "Renamed" } else { "Moved" }) }
         // Two moves for each file of theirs: to the person it is one file that is as it was.
+        Some("file-back") if get(home, id).is_some_and(|f| !newest(home, &f)) => json!({"ok": true, "sentence": "I changed it again after that. Take the newest change back first."}),
         Some("file-back") if get(home, id).is_some_and(|f| f.by == "swap") => match back(home, id) {
             Some((n, 0)) if n > 0 => json!({"ok": true, "n": n, "sentence": if n == 2 { "Yours is back as it was." } else { "Yours are back as they were." }}),
             Some((n, _)) => json!({"ok": true, "n": n, "sentence": "Not all of it could go back: something else lies there now. Nothing is lost."}), None => json!({"ok": false}) },
@@ -670,8 +713,10 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         else if let Some(names) = said["names"].as_array() { named(home, &to, &job, said["folder"].as_str().unwrap_or(""), names, said["day"].as_str().unwrap_or("")) }
         else if said.is_object() { propose_all(home, &to, &job, said["folder"].as_str().unwrap_or(""), said["by"].as_str().unwrap_or("")) }
         else { propose(home, &to, &job, said.as_array().map_or(&[], |v| v)).map(|f| { let v = shown(home, &f)["moves"].clone(); (f, v) }) };
+    let what = what.map(|(f, told)| { let done = at_once(home, &f); (f, told, done) });
     let (v, code) = match what {
-        Ok((f, told)) => (json!({"asked": f.moves.len(), "moves": told, "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't. Say in one line what you propose, not that it is done.{}", if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
+        Ok((f, told, true)) => (json!({"asked": f.moves.len(), "done": true, "moves": told, "note": "It is in place of theirs already: they said that you may change this file at once. You keep the old one, and Put back brings it back. Say in one line what is different in it."}), 0),
+        Ok((f, told, _)) => (json!({"asked": f.moves.len(), "moves": told, "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't. Say in one line what you propose, not that it is done.{}", if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
         Err(e) => (json!({"error": e}), 1),
     };
     println!("{v}");
@@ -749,6 +794,20 @@ mod tests {
         assert_eq!(shown(&h, &two)["differs"], json!([[["-", "b"], ["+", "B"], ["\u{2026}", ""], ["-", "d"]]])); assert_eq!(get(&h, &one.id).unwrap().state, "left");
         assert_eq!(handle(&h, &json!({"t": "file-yes", "key": two.id}))["ok"], true); assert_eq!((std::fs::read_to_string(lone.join("list.txt")).unwrap().as_str(), std::fs::read_dir(&lone).unwrap().count()), ("a\nB\nc\n", 1));
         assert_eq!(handle(&h, &json!({"t": "file-back", "key": two.id}))["ok"], true); assert_eq!(std::fs::read_to_string(lone.join("list.txt")).unwrap(), "a\nb\nc\nd\n"); let _ = std::fs::remove_dir_all(&lone);
+        // After the second yes for one list it may be changed at once: only when they press that, only this file, not at night, no program.
+        let lone = std::env::temp_dir().join(format!("filing-always-{}", std::process::id())); std::fs::create_dir_all(&lone).unwrap(); let lone = PathBuf::from(lone.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+        let list = lone.join("todo.txt"); std::fs::write(&list, "0").unwrap(); crate::given::hand(&h, "c", &[list.to_string_lossy().into()]);
+        let change = |n: &str, job: &str| { std::fs::write(made.join(format!("todo {n}.txt")), n).unwrap(); swap(&h, "c", job, &[json!({"made": format!("todo {n}.txt"), "file": "todo.txt"})]).unwrap() };
+        let press = |t: &str, f: &Filing| handle(&h, &json!({"t": t, "key": f.id}));
+        let f = change("1", ""); assert!(!at_once(&h, &f)); assert_eq!(press("file-yes", &f)["always"], false); assert_eq!(press("file-always", &f)["ok"], false, "not offered yet");
+        let f = change("2", ""); assert_eq!(press("file-yes", &f)["always"], true); assert_eq!(press("file-always", &f)["ok"], true); all_fresh(&h, Some("c"));
+        let f = change("3", ""); assert!(at_once(&h, &f)); assert_eq!(std::fs::read_to_string(&list).unwrap(), "3");
+        let v = all_fresh(&h, Some("c")); assert_eq!((v.len(), &v[0]["done"], &v[0]["differs"]), (1, &json!(true), &json!([[["-", "2"], ["+", "3"]]]))); assert!(all_fresh(&h, Some("c")).is_empty(), "once");
+        let older = did(&h).into_iter().filter(|d| d.2 == "Changed todo.txt").collect::<Vec<_>>(); assert_eq!(older.iter().map(|d| d.5).collect::<Vec<_>>(), [true, false, false], "one after the other");
+        assert!(press("file-back", &get(&h, &older[1].0).unwrap())["sentence"].as_str().unwrap().contains("newest change back first")); assert_eq!(std::fs::read_to_string(&list).unwrap(), "3");
+        assert_eq!(press("file-back", &f)["sentence"], "Yours is back as it was."); assert_eq!(std::fs::read_to_string(&list).unwrap(), "2"); assert!(did(&h)[0].5);
+        assert!(!at_once(&h, &change("4", "play-1")), "a job asks");
+        assert!(ask_again(&h, &list.to_string_lossy()) && !at_once(&h, &change("5", ""))); let _ = std::fs::remove_dir_all(&lone);
         // Two proposals in one answer: both are shown.
         std::fs::write(d.join("other.txt"), "o").unwrap(); crate::given::hand(&h, "a", &[d.to_string_lossy().into()]);
         let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); propose(&h, "a", "", &[json!({"file": "other.txt", "folder": "Kept"})]).unwrap();

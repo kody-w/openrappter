@@ -146,7 +146,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         if let j = try? JSONSerialization.data(withJSONObject: r) { FileHandle.standardOutput.write(j) }
         return r["error"] == nil ? 0 : 1
     }
-    guard let blocks = v["blocks"] as? [[String: Any]] else { return 1 }
+    guard var blocks = v["blocks"] as? [[String: Any]] else { return 1 }
     var photo: CGImage?
     if let at = v["photo"] as? String { photo = picture(URL(fileURLWithPath: at)); if photo == nil { return 2 } }
     if let says = v["scan"] as? String { photo = code(says); if photo == nil { return 2 } }
@@ -177,6 +177,20 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
         }
         let (a, b) = (fit(1), photo == nil && !blocks.contains { $0["k"] as? String == "table" } ? fit(2) : 0)
         if a == 0 && b == 0 { z = 8.0 / 11 } else if a < most, b > a * 1.15 { z = b; columns = 2 } else { z = a }
+    }
+    // With two columns the second begins with a heading where it can, so that no list is torn in two.
+    if columns == 2, !blocks.contains(where: { $0["k"] as? String == "page" }) {
+        let heads = blocks.indices.filter { $0 > 0 && blocks[$0]["k"] as? String == "head" }.sorted { (blocks[$0]["n"] as? Int ?? 1, -$0) < (blocks[$1]["n"] as? Int ?? 1, -$1) }
+        for i in heads {
+            var set = blocks; set.insert(["k": "page"], at: i)
+            if let t = Paper(nil, title: title, z: z, edge: edge, logo: logo, columns: 2) { draw(set, t, fills); if t.n == 1 { blocks = set; break } }
+        }
+    }
+    // Parts that each begin a page: a little smaller when that keeps every one on its own page.
+    let own = blocks.filter { $0["k"] as? String == "page" }.count + 1
+    if own > 1, !one {
+        var t = z
+        while t > z * 0.8, let p = Paper(nil, title: title, z: t, edge: edge, photo: photo, logo: logo, columns: 1) { draw(blocks, p); if p.n <= own { z = t; break }; t -= 0.25 / 11 }
     }
     var down: CGFloat = 0; let sign = v["sign"] as? Bool ?? false
     if sign {   // a few words, as big as the sheet holds them, in its middle
@@ -248,6 +262,15 @@ private func labels(_ all: [[[String: Any]]], on p: Paper, many: Int, _ photo: C
     func holds(_ s: NSAttributedString) -> Bool { p.holds(s, inside.width, high) }
     var z: CGFloat = 6
     while z > 0.55, !all.allSatisfy({ holds(text($0, z)) }) { z *= 0.96 }
+    // Names and other short lines each on one line, when that makes them only a little smaller: not "Ana Bell" beside "Tom / Reed".
+    func whole(_ s: NSAttributedString) -> Bool {
+        s.string.split(separator: "\n").reduce((true, 0)) { was, l in
+            let r = (s.string as NSString).range(of: String(l), range: NSRange(location: was.1, length: s.length - was.1))
+            return (was.0 && CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(s.attributedSubstring(from: r)), nil, nil, nil)) <= inside.width, r.location + r.length)
+        }.0
+    }
+    var y = z; while y > z * 0.7, !all.allSatisfy({ whole(text($0, y)) }) { y *= 0.97 }
+    if y > z * 0.7 { z = y }
     let each = all.count == 1 ? Array(repeating: all[0], count: room) : all
     p.numbered = false
     for (n, blocks) in each.enumerated() {
@@ -273,6 +296,7 @@ private func draw(_ blocks: [[String: Any]], _ p: Paper, _ fills: Bool = false) 
         case "head": p.write(words(all, size: [18, 14.5, 12.5][min(max(n, 1), 3) - 1] * z, bold: true, mid: p.sign), before: 10 * z, after: 5 * z, needs: p.sign ? 0 : 70 * z)
         case "item": p.write(words(all, size: 11 * z, indent: (22 + 18 * CGFloat(n)) * z, mark: b["mark"] as? String ?? "\u{2022}", hang: 18 * z), before: 0, after: 3 * z)
         case "rule": p.line()
+        case "page": if p.y < p.page.height - p.edge { p.turn() }
         case "table": p.table((b["rows"] as? [[[String: Any]]] ?? []).map { $0.map { (runs($0["runs"]), $0["right"] as? Bool ?? false) } })
         default: if all.allSatisfy({ $0.text.trimmingCharacters(in: .whitespaces).isEmpty }) { p.y -= p.sign ? 0 : 13 * z } else { p.write(words(all, size: 11 * z, mid: p.sign), before: 0, after: 4 * z) }
         }

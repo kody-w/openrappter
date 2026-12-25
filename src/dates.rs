@@ -56,7 +56,7 @@ fn one(e: &Value, uid: &str, today: &str, stamp: &str) -> Result<(String, Value)
     line(&mut l, "SUMMARY", &what);
     let flat = |d: &str| d.replace('-', "");
     let mut when = format!("{is}, {on}");
-    let mut at = None;
+    let (mut at, mut reminds) = (None, String::new());
     match from {
         None => {
             plain(&mut l, &format!("DTSTART;VALUE=DATE:{}", flat(&on))); plain(&mut l, &format!("DTEND;VALUE=DATE:{}", flat(&crate::clock::after(&last, 1)))); plain(&mut l, "TRANSP:TRANSPARENT");
@@ -85,10 +85,16 @@ fn one(e: &Value, uid: &str, today: &str, stamp: &str) -> Result<(String, Value)
     }
     for (k, key) in [("where", "LOCATION"), ("note", "DESCRIPTION")] { let w = said(e, k, 2000); if !w.is_empty() { line(&mut l, key, &w); } }
     if let Some(m) = e["remind_minutes"].as_u64().or_else(|| e["remind_minutes"].as_str()?.trim().parse().ok()).filter(|m| *m <= 60 * 24 * 60) {
-        l += "BEGIN:VALARM\r\nACTION:DISPLAY\r\n"; line(&mut l, "DESCRIPTION", &what); plain(&mut l, &format!("TRIGGER:-PT{m}M")); l += "END:VALARM\r\n";
+        // A whole day begins at midnight, when nobody wants to be told: whole days before it ring at nine in the morning.
+        let lead = m as i64 - if from.is_none() && m % 1440 == 0 { 540 } else { 0 };
+        let rings = from.map_or(0, |(h, m)| h as i64 * 60 + m as i64) - lead;
+        if every.is_empty() { reminds = format!("{} {:02}:{:02}", crate::clock::after(&on, rings.div_euclid(1440)), rings.rem_euclid(1440) / 60, rings.rem_euclid(1440) % 60); }
+        let sign = if lead > 0 { "-" } else { "" };
+        l += "BEGIN:VALARM\r\nACTION:DISPLAY\r\n"; line(&mut l, "DESCRIPTION", &what); plain(&mut l, &format!("TRIGGER:{sign}PT{}M", lead.abs())); l += "END:VALARM\r\n";
     }
     l += "END:VEVENT\r\n";
     let mut told = json!({"what": what, "when": when});
+    if !reminds.is_empty() { told["reminds"] = reminds.into(); }
     if let Some((a, b)) = at { told["from"] = a.into(); told["to"] = b.into(); }
     if last.as_str() < today && every.is_empty() { told["note"] = "This day is over already. Is the year right?".into(); }
     Ok((l, told))
@@ -252,6 +258,10 @@ mod tests {
         assert_eq!(uid(&std::fs::read_to_string(crate::given::file(&h, "a", r["made"].as_str().unwrap()).unwrap()).unwrap())[0], two[2]);
         assert!(work(&h, "b", &json!({"dates": [{"what": "school's out", "day": "2099-03-12"}]}), false).unwrap()["dates"][0].get("changes").is_none());
         for (d, w) in [(json!({"what": "x", "day": "2027-02-29"}), "a day like"), (json!({"what": "x", "day": "2099-05-15", "weekday": "Monday"}), "is a Friday"), (json!({"what": "x", "day": "2099-05-15", "from": "25:00"}), "a time like"), (json!({"day": "2099-05-15"}), "no name"), (json!({"what": "x", "day": "2099-05-15", "every": "moon"}), "must be day")] { assert!(work(&h, "a", &json!({"dates": [d]}), false).unwrap_err().contains(w), "{w}"); }
+        // Told at nine in the morning for a whole day, not at midnight; and the answer says when.
+        let r = work(&h, "c", &json!({"dates": [{"what": "Objection", "day": "2099-01-19", "remind_minutes": 10080}, {"what": "Trash", "day": "2099-03-01", "remind_minutes": 0}, {"what": "Call", "day": "2099-03-01", "from": "0:30", "remind_minutes": 60}, {"what": "Eve", "day": "2099-03-01", "remind_minutes": 360}]}), false).unwrap();
+        let raw = std::fs::read_to_string(crate::given::file(&h, "c", r["made"].as_str().unwrap()).unwrap()).unwrap();
+        for (n, (at, t)) in [("2099-01-12 09:00", "TRIGGER:-PT9540M"), ("2099-03-01 09:00", "TRIGGER:PT540M"), ("2099-02-28 23:30", "TRIGGER:-PT60M"), ("2099-02-28 18:00", "TRIGGER:-PT360M")].into_iter().enumerate() { assert!(r["dates"][n]["reminds"] == at && raw.contains(t), "{t}: {r} {raw}"); }
         for d in [&h, &away] { let _ = std::fs::remove_dir_all(d); }
     }
 }

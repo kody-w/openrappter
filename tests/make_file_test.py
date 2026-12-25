@@ -122,6 +122,13 @@ if sys.platform == "darwin":
     begins, w, h, deep = struct.unpack("<I", b[10:14])[0], *struct.unpack("<ii", b[18:26]), b[28] // 8; line = (w * deep + 3) // 4 * 4
     dot = lambda x, y: (lambda o: b[o:o + deep])(begins + (y if h < 0 else abs(h) - 1 - y) * line + x * deep)
     assert dot(80, 80) == dot(200, 120) != dot(10, 10) == dot(215, 80) == dot(80, 135), "72 to 207 across, 54 high"
+    # Answers on a page of their own; and what stands on which page is told.
+    r = make(kind="pdf", name="Test", text="# Test\n1. a\n2. b\n---\n[new page]\n---\n# Answers\n1. c"); assert r["pages"] == 2 and r["each page"]["1"].startswith("Test ... 2") and r["each page"]["2"].startswith("Answers"), r
+    r = make(kind="pdf", name="Test", text="# Test\n" + "\n\n".join("%d. Problem" % n for n in range(1, 25)) + "\n[new page]\n# Answers"); assert r["pages"] == 2 and 8.8 <= r["letters"] < 11, r
+    assert '<w:br w:type="page"/>' in inside(make(kind="word", name="Test", text="a\n[new page]\nb")["made"])["word/document.xml"]
+    # Names each on one line, all of one size; and a list is not torn over two columns when its heading can begin the second.
+    r = make(kind="pdf", name="Cards", labels=["Ana Bell", "Tom Reed", "Joe Park", "Mia Hill", "Sam Cole"]); assert r["pages"] == 1 and 24 < r["letters"] < 60, r
+    seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdout=subprocess.PIPE).stdout.decode(); assert all(n in seen for n in ("Tom Reed", "Joe Park", "Sam Cole")), seen
     # Read aloud into a file: words handed in, and a file whose words go to nobody.
     tale = os.path.join(mine, "tale.txt"); open(tale, "w").write("# The garden\n\nBulbs go in before the first frost. " * 4); hand(tale)
     r = make(kind="sound", name="Garden", pages=["tale.txt"]); assert r["made"] == "Garden.m4a" and r["language"] == "en" and "frost" not in json.dumps(r) and open(os.path.join(lies, r["made"]), "rb").read(12)[4:8] == b"ftyp", r

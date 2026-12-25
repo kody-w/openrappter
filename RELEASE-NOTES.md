@@ -1,4 +1,6 @@
-**OpenRappter 4.33.0.** "Make a collage of the nice ones for grandma." "In ten minutes tell me to take the bread out." "Read this to me, I want to hear it in the car." And your logo on an invoice.
+**OpenRappter 4.34.0.** "Make an invitation I can put in our chat group": a picture in color. Tests with the answers on their own page, and reminders for a whole day at nine in the morning, not at midnight.
+
+**New in 4.33.0.** "Make a collage of the nice ones for grandma." "In ten minutes tell me to take the bread out." "Read this to me, I want to hear it in the car." And your logo on an invoice.
 
 **New in 4.32.0.** Five shots of one scene? They stand side by side, the best is marked, and you say which stay.
 

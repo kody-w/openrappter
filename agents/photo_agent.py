@@ -15,6 +15,7 @@ except ImportError:
 PHOTOS = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp", ".gif", ".bmp")
 SHAPES = {"square": 1.0, "wide": 16 / 9, "tall": 9 / 16, "profile": 1.0, "phone": 9 / 16, "landscape": 4 / 3, "portrait": 3 / 4}
 COLORS = ("black and white", "warmer", "cooler", "stronger", "paler", "old")
+MOODS = ("warm", "sunny", "fresh", "sky", "rose", "night", "paper")
 MANY, LAID = 60, 40
 
 
@@ -75,14 +76,15 @@ class PhotoAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Change photos the person gave you, or make one picture of several (a collage). Cut to a shape, turn, set level, lighter or darker, better on the whole, black and white, take the background away, words on them, all in one call when they want more than one thing. "
+                "Change photos the person gave you, make one picture of several (a collage), or a picture of words alone (an invitation, a greeting, a notice for a chat group). Cut to a shape, turn, set level, lighter or darker, better on the whole, black and white, take the background away, words on them, all in one call when they want more than one thing. "
                 "It makes new pictures, theirs stay. They stand under your answer, so give no path. You are shown the result: look at it, and when it is not what they asked for, call again with other values. "
                 "It can't paint: nothing new comes into a photo and no single thing is wiped out of it. For smaller files or a JPG of an iPhone photo use MakeFile (jpg)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "photos": {"type": "array", "items": {"type": "string"}, "description": "Their names, as you know them, also of those in a folder they named; one made here before too. [\"*\"] is all they gave. For a collage: in the order they shall stand."},
+                    "photos": {"type": "array", "items": {"type": "string"}, "description": "Their names, as you know them, also of those in a folder they named; one made here before too. [\"*\"] is all they gave. For a collage: in the order they shall stand. Left out: a picture of `words` alone."},
+                    "mood": {"type": "string", "enum": list(MOODS), "description": "Colors of a picture of words alone."},
                     "collage": {"type": "boolean", "description": "All of them as one picture, each whole. `words` stand under it then, `shape` is that of the whole (landscape when left out)."},
                     "shape": {"type": "string", "description": "Cut to square, 4:5, 16:9, 3:2, 9:16 ... It keeps the faces, else what draws the eye. square for a profile."},
                     "keep": {"type": "string", "enum": ["left", "right", "top", "bottom", "middle"], "description": "With shape: the side to keep, only when they say so or the cut was wrong."},
@@ -93,12 +95,12 @@ class PhotoAgent(BasicAgent):
                     "light": {"type": "number", "description": "-1 to 1: 0.3 is a little lighter, 0.6 much."},
                     "color": {"type": "string", "enum": list(COLORS)},
                     "background": {"type": "string", "enum": ["none", "white", "blur"], "description": "What stands behind the person or the thing in front: gone (see-through), white, or out of focus."},
-                    "words": {"type": "string", "description": "To stand on the photo, or under a collage. Only what they want to read there."},
+                    "words": {"type": "string", "description": "To stand on the photo, or under a collage. Only what they want to read there. For a picture of words alone, short lines: an emoji alone on a line stands large, the first line of words is the title."},
                     "where": {"type": "string", "enum": ["bottom", "top", "middle", "under"], "description": "Where on the photo the words stand: where they hide nothing. When they would hide something anywhere: under, on a white band of their own."},
                     "long_side": {"type": "integer", "description": "At most so many dots long, when they name a size (a profile: 1080)."},
                     "name": {"type": "string", "description": "What the new picture is called."},
                 },
-                "required": ["photos"],
+                "required": [],
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
@@ -119,7 +121,12 @@ class PhotoAgent(BasicAgent):
             pass
         want = [str(w).strip() for w in (want if isinstance(want, list) else [want] if want else []) if str(w).strip()]
         names, handed = theirs(reader)
-        if want in (["*"], []):
+        whole = str(kwargs.get("collage")).lower() == "true"
+        text = str(kwargs.get("words") or "").strip()
+        drawn = bool(text) and not want and not whole
+        if drawn:
+            paths = [""]
+        elif want in (["*"], []):
             paths = handed
         else:
             missing = [w for w in want if w.lower() not in names]
@@ -128,14 +135,15 @@ class PhotoAgent(BasicAgent):
             paths = [names[w.lower()] for w in want]
         if not paths:
             return sorry("They have not given you a photo yet. They can drop one on the window or paste it.")
-        text = str(kwargs.get("words") or "").strip()
-        if len(text) > 300:
-            return sorry("That is too much to stand on a photo. Keep it under 300 letters.")
+        if len(text) > (900 if drawn else 300):
+            return sorry("That is too much to stand on a picture. Keep it under %d letters." % (900 if drawn else 300))
         form = shape(kwargs.get("shape"))
         if kwargs.get("shape") and not form:
             return sorry("Say the shape like square, 4:5 or 16:9.")
-        whole = str(kwargs.get("collage")).lower() == "true"
-        if whole:
+        if drawn:
+            mood = str(kwargs.get("mood") or "warm").lower()
+            jobs = [({"poster": re.sub(r"(?m)^\s*#+\s*|\*\*", "", text.replace("\r", "")), "shape": form or 0.8, "mood": mood if mood in MOODS else "warm"}, kwargs.get("name") or "Picture", "jpg")]
+        elif whole:
             if not 2 <= len(paths) <= LAID:
                 return sorry("A collage takes 2 to %d photos, and these are %d. %s" % (LAID, len(paths), "Choose the best with them." if len(paths) > LAID else ""))
             jobs = [({"photos": paths, "shape": form or 1.4, "words": text}, kwargs.get("name") or "Collage", "jpg")]
@@ -186,7 +194,7 @@ class PhotoAgent(BasicAgent):
             if r.get("error") or not os.path.getsize(to):
                 if to and os.path.isfile(to):
                     os.remove(to)
-                at = paths[r["at"]] if whole and isinstance(r.get("at"), int) else what.get("photo") or "The collage"
+                at = paths[r["at"]] if whole and isinstance(r.get("at"), int) else what.get("photo") or "The picture"
                 why = r.get("error") or "could not be done."
                 wrong.append(why if why.startswith("I can do that only") else "%s %s" % (os.path.basename(at), why))
                 continue
@@ -198,4 +206,4 @@ class PhotoAgent(BasicAgent):
         self.pictures = [{"name": os.path.basename(p), "jpeg": j, "path": p} for p, j in ((p, reader.look(p)) for p in made[:6]) if j]
         names = [os.path.basename(p) for p in made]
         return json.dumps({"status": "success", "made": names if len(names) > 1 else names[0], "about": told[:20], **({"not done": wrong[:20]} if wrong else {}),
-                           "note": "New pictures, under your answer; theirs are as they were. Look at what you are shown before you say how it came out."}, ensure_ascii=False)
+                           "note": "Under your answer; photos of theirs are as they were. Look at what you are shown before you say how it came out."}, ensure_ascii=False)

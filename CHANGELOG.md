@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.34.0
+
+- "Make an invitation I can put in our chat group": a picture of words in color, with a large emoji, upright or square, in seven moods.
+- The answers to a test stand on a page of their own, in PDF and Word (`[new page]`). It knows what is on which page before it tells you.
+- A reminder for a whole day comes at nine in the morning, no longer at midnight, and the answer says when.
+- Name cards: every name on one line. On one page with two columns, a list begins the second one and is not torn in two.
+
 ## 4.33.0
 
 - **"In ten minutes tell me to take the bread out."** It counts the minutes itself, to the second, and says it on a card and aloud, once. The card stays until you have seen it, and has a button for ten minutes more. "Every weekday at 7:40 remind me to feed the cat" works the same way. No AI is needed when the time comes. Before, "in two minutes" could go off at once.

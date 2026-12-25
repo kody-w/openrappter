@@ -128,8 +128,13 @@ def blocks(text):
             counting = False
         if head:
             out.append(("head", len(head.group(1)), head.group(2)))
+        elif re.fullmatch(r"(?i)\s*\[(?:new page|page break)\]\s*", line):
+            if out and out[-1][0] == "rule":   # a line drawn there says the same
+                out.pop()
+            out.append(("page", 0, ""))
         elif re.fullmatch(r"\s*(-{3,}|\*{3,}|_{3,})\s*", line):
-            out.append(("rule", 0, ""))
+            if not out or out[-1][0] != "page":
+                out.append(("rule", 0, ""))
         elif item:
             out.append(("item", min(1, len(item.group(1)) // 2), item.group(2)))
         else:
@@ -154,6 +159,8 @@ def word(text):
             body.append(para(runs("\u2610\u00a0\u00a0" + BOX.sub("", what)), '<w:spacing w:after="40"/><w:ind w:left="%d" w:hanging="360"/>' % (360 + 360 * n)))
         elif kind == "item":
             body.append(para(runs(what), '<w:numPr><w:ilvl w:val="%d"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="40"/>' % n))
+        elif kind == "page":
+            body.append(para('<w:r><w:br w:type="page"/></w:r>'))
         elif kind == "rule":
             body.append(para("", '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="BBBBBB"/></w:pBdr>'))
         else:
@@ -742,7 +749,7 @@ class MakeFileAgent(BasicAgent):
                 "properties": {
                     "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound"], "description": "sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
-                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, and | a | b | a table. For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
+                    "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting."},
                     "pages": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string", "description": "A photo or a PDF, by its name."}, "pages": {"type": "string", "description": "Only these of a PDF, like 1-3, 5."}}, "required": ["file"]},
@@ -1008,6 +1015,10 @@ class MakeFileAgent(BasicAgent):
                     more.update(json.loads(p.stdout.decode("utf-8")) if drawn else {})   # how many pages it takes, and how big the letters are
                 except ValueError:
                     pass
+                if drawn and 1 < more.get("pages", 1) <= 12:   # what stands where, so that nobody says "the answers are on page 2" when they are not
+                    seen = subprocess.run([program(), "--words-in", to], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
+                    sheets_ = re.split(r"(?m)^\[page (\d+)\]\n", seen)
+                    more["each page"] = {n: "%s ... %s" % (w.strip().split("\n")[0][:60], w.strip().split("\n")[-1][:60]) for n, w in zip(sheets_[1::2], sheets_[2::2]) if w.strip()}
                 if drawn and scan and more.get("pages", 9) <= 6:   # read again as a phone would: no sign goes out with a dead code
                     seen = subprocess.run([program(), "--words-in", to], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
                     more["the code"] = "I read it again on the finished sheet, and it works. It says: " + seen.split("[a code to scan stands on it, and says: ", 1)[1].split("]\n")[0].strip().rstrip("]")[:300] if "[a code to scan stands on it, and says: " in seen else "I could NOT read it on the finished sheet: say so, and offer fewer on a sheet."

@@ -219,11 +219,47 @@ private func collage(_ paths: [String], _ shape: CGFloat, _ title: String, _ to:
     return ["wide": i.width, "high": i.height, "photos": n]
 }
 
+/// A picture made of words alone, for a chat group: an invitation, a greeting, a notice. An emoji alone on its line is large, the
+/// first line of words is the title, the others stand under it.
+private func poster(_ text: String, _ shape: CGFloat, _ mood: String, _ to: URL) -> [String: Any] {
+    let looks: [String: (UInt32, UInt32, UInt32)] = [   // from the top left, to the lower right, the letters
+        "warm": (0xFFE3C2, 0xFFB199, 0x5A2A1E), "sunny": (0xFFF4B8, 0xFFD36B, 0x5B3E00), "fresh": (0xE3F7D9, 0xA9DFBF, 0x1E4D36), "sky": (0xDDF0FF, 0xA7CFF7, 0x173A5E),
+        "rose": (0xFFE4EC, 0xF7B6CB, 0x64203A), "night": (0x2B2F5B, 0x0F1230, 0xFFF3D6), "paper": (0xFFFDF7, 0xF3EBDC, 0x3A332A)]
+    let (a, b, ink) = looks[mood] ?? looks["warm"]!
+    let rgb = { (x: UInt32) in NSColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }
+    let w: CGFloat = shape >= 1 ? 1600 : (1600 * shape).rounded(), h = (w / shape).rounded(), short = min(w, h), edge = short * 0.09
+    guard let c = sheet(Int(w), Int(h)), let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(a).cgColor, rgb(b).cgColor] as CFArray, locations: [0, 1]) else { return ["error": "could not be drawn."] }
+    c.drawLinearGradient(g, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: [])
+    // Soft rounds in two corners, so that it is no plain sheet.
+    c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: mood == "night" ? 0.05 : 0.28))
+    c.fillEllipse(in: CGRect(x: w - short * 0.34, y: h - short * 0.30, width: short * 0.56, height: short * 0.56)); c.fillEllipse(in: CGRect(x: -short * 0.24, y: -short * 0.26, width: short * 0.6, height: short * 0.6))
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+    let sign = { (l: String) in !l.isEmpty && l.unicodeScalars.allSatisfy { !$0.properties.isAlphabetic && !(48...57).contains($0.value) && ($0.properties.isEmoji || $0.properties.isJoinControl || $0.properties.isVariationSelector || $0 == " ") } }
+    let title = lines.firstIndex { !$0.isEmpty && !sign($0) }
+    var k: CGFloat = 1, parts: [(CTFrame, CGSize, CGFloat)] = []
+    while true {   // all of it on the sheet, however much it is
+        parts = []; var gap: CGFloat = 0
+        for (n, l) in lines.enumerated() {
+            if l.isEmpty { gap = max(gap, short * 0.045 * k); continue }
+            let big = sign(l) ? 0.2 : n == title ? 0.125 : 0.058
+            let (f, box) = words(l, w - 2 * edge, h, short * big * k, rgb(ink)); parts.append((f, box, gap)); gap = short * (n == title ? 0.04 : 0.018) * k
+        }
+        if parts.reduce(0, { $0 + $1.1.height + $1.2 }) <= h - 2 * edge || k < 0.2 { break }; k *= 0.95
+    }
+    guard !parts.isEmpty else { return ["error": "has no words."] }
+    parts[0].2 = 0
+    var y = (h + parts.reduce(0) { $0 + $1.1.height + $1.2 }) / 2
+    for (f, box, before) in parts { y -= before + box.height; c.saveGState(); c.translateBy(x: (w - box.width) / 2, y: y); CTFrameDraw(f, c); c.restoreGState() }
+    guard let i = c.makeImage(), keep(i, to) else { return ["error": "could not be written."] }
+    return ["wide": i.width, "high": i.height]
+}
+
 /// JSON in, JSON out.
 @_cdecl("rappter_photo")
 public func rappterPhoto(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard let v = (try? JSONSerialization.jsonObject(with: Data(String(cString: what).utf8))) as? [String: Any] else { return nil }
     let at = URL(fileURLWithPath: String(cString: to))
+    if let t = v["poster"] as? String { return (try? JSONSerialization.data(withJSONObject: poster(t, CGFloat(v["shape"] as? Double ?? 0.8), v["mood"] as? String ?? "", at))).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) } }
     let r = (v["photos"] as? [String]).map { $0.isEmpty ? ["error": "no photos"] : collage($0, CGFloat(v["shape"] as? Double ?? 1.4), v["words"] as? String ?? "", at) } ?? change(v, at)
     return (try? JSONSerialization.data(withJSONObject: r)).flatMap { String(data: $0, encoding: .utf8) }.flatMap { strdup($0) }
 }

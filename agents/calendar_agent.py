@@ -84,7 +84,7 @@ class CalendarAgent(BasicAgent):
                                 "was_day": {"type": "string", "description": "The day it was on before, when it moves to another day: else it stands there twice."},
                                 "where": {"type": "string"},
                                 "note": {"type": "string", "description": "What to bring, how much, a number to call."},
-                                "remind_minutes": {"type": "integer", "description": "Remind this long before, when they want it: 0 is at the time itself, 60 an hour before, 1440 a day."},
+                                "remind_minutes": {"type": "integer", "description": "Remind this long before, when they want it: 0 is at the time itself, 60 an hour before, 1440 a day. For a whole day it rings at 9:00: 0 that morning, 1440 the morning before, 10080 a week before."},
                             },
                             "required": ["what", "day"],
                         },

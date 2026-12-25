@@ -12,7 +12,7 @@ beforeEach(async () => {
   server = new GatewayServer({ port: 0 });
   await server.start();
 });
-afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 }); });
 const ask = async (method: string, params: object = {}) => (await fetch(`http://127.0.0.1:${server.getStatus().port}/`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
 })).json() as Promise<{ result?: any; error?: { code: number; message: string } }>;

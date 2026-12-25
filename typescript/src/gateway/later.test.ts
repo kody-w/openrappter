@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { chatReply, drainLater, saveForLater } from './later.js';
+import { chatReply, drainLater, putAside, saveForLater } from './later.js';
+import { ModelClosedError } from '../providers/copilot.js';
 import { modelState } from './model-state.js';
 
 const question = { channel: 'telegram', conversationId: '42', sessionId: 'telegram_42', text: 'Hello\nthere' };
@@ -111,4 +112,63 @@ it('keeps no question for later that was stopped', async () => {
   const assistant = { getResponse: vi.fn(async () => { halt.abort(); throw new Error('Copilot API error: HTTP 401'); }) };
   await expect(chatReply(assistant, question, undefined, false, halt.signal)).rejects.toThrow('401');
   expect(existsSync(path)).toBe(false);
+});
+
+it('says when the AI takes questions again, keeps the question, and answers it then', async () => {
+  const closed = new ModelClosedError(Date.now() + 9_483_000);
+  const reply = await chatReply({ getResponse: vi.fn().mockRejectedValue(closed) }, question);
+  expect(reply).toMatch(/takes new ones from about .*\d.* I saved your question and I'll answer it then\.$/);
+  expect(putAside(reply)).toBe(true);
+  expect(putAside("I can't think right now, sorry.")).toBe(false);
+  expect(modelState()).toBe(false);
+  saveForLater({ ...question, text: 'second' });
+  const channels = { getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]), sendMessage: vi.fn().mockResolvedValue(undefined) };
+  const server = { getConnections: () => [], deliverChat: vi.fn() };
+  const told = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const getResponse = vi.fn().mockRejectedValue(closed);
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse }, channels, server);
+  expect(getResponse).toHaveBeenCalledTimes(1);
+  expect(told).not.toHaveBeenCalled();
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse: vi.fn().mockResolvedValue({ content: 'Now', agentLogs: [] }) }, channels, server);
+  expect(channels.sendMessage).toHaveBeenCalledTimes(2);
+});
+
+it('fails with the time, and saves nothing, when nobody would hear a later answer', async () => {
+  await expect(chatReply({ getResponse: vi.fn().mockRejectedValue(new ModelClosedError(Date.now() + 9e6)) }, question, undefined, true)).rejects.toThrow('until');
+  expect(existsSync(path)).toBe(false);
+});
+
+it('while the AI is closed, an answer that is there already still goes out', async () => {
+  saveForLater(question);
+  saveForLater({ ...question, text: 'second' });
+  const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  rows[1].answer = 'Ready';
+  writeFileSync(path, rows.map(row => JSON.stringify(row) + '\n').join(''));
+  const channels = { getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]), sendMessage: vi.fn().mockResolvedValue(undefined) };
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse: vi.fn().mockRejectedValue(new ModelClosedError(Date.now() + 9e6)) }, channels, { getConnections: () => [], deliverChat: vi.fn() });
+  expect(channels.sendMessage.mock.calls.map(([sent]) => sent.content)).toEqual(['Ready']);
+});
+
+const chat = (id: string, text = 'hi') => ({ channel: 'telegram', conversationId: id, sessionId: `telegram_${id}`, text });
+
+it('keeps ten questions of a chat while the AI is closed, and says so when it did not keep one', () => {
+  for (const why of [new ModelClosedError(Date.now() + 9e6), undefined]) {
+    rmSync(path, { force: true });
+    for (let i = 0; i < 10; i++) expect(saveForLater(chat('many', `q${i}`), why)).toContain('I saved your question');
+    const no = saveForLater(chat('many', 'one more'), why);
+    expect(no).toMatch(/^I can't think right now: .+ I keep 10 questions of this chat already, and did not save this one\.$/);
+    expect(putAside(no)).toBe(true);
+    expect(readFileSync(path, 'utf8')).not.toContain('one more');
+    expect(saveForLater(chat('other'), why)).toContain('I saved your question');
+  }
+});
+
+it('answers one question of each chat in turn, past a line that was cut off', async () => {
+  writeFileSync(path, '{"id":"half');
+  for (const [id, text] of [['a', 'a1'], ['a', 'a2'], ['a', 'a3'], ['b', 'b1'], ['c', 'c1'], ['c', 'c2']]) saveForLater(chat(id, text));
+  const getResponse = vi.fn().mockResolvedValue({ content: 'yes', agentLogs: [] });
+  const channels = { getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]), sendMessage: vi.fn().mockResolvedValue(undefined) };
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse }, channels, { getConnections: () => [], deliverChat: vi.fn() });
+  expect(getResponse.mock.calls.map(([text]) => text)).toEqual(['a1', 'b1', 'c1', 'a2', 'c2', 'a3']);
+  expect(readFileSync(path, 'utf8')).toBe('');
 });

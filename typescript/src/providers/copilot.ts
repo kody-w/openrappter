@@ -130,6 +130,16 @@ export async function* parseSSEStream(body: ReadableStream<Uint8Array>): AsyncGe
 const RATE_LIMIT_MAX_RETRIES = 3;
 const RATE_LIMIT_BASE_DELAY_MS = 2_000;
 const RATE_LIMIT_MAX_DELAY_MS = 60_000;
+/** Nobody waits longer than this before a silent screen: a longer limit is told, with its end. */
+const RATE_LIMIT_LONGEST_WAIT_MS = 20_000;
+
+/** The model's service takes no more questions for a while. */
+export class ModelClosedError extends Error {
+  constructor(readonly until: number) {
+    super(`The AI service takes no more questions from this account until ${new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
+    this.name = 'ModelClosedError';
+  }
+}
 
 /** Parse Retry-After header (seconds or HTTP-date) into ms to wait. */
 function parseRetryAfter(header: string | null): number | null {
@@ -275,6 +285,9 @@ export class CopilotProvider implements LLMProvider {
     return this.resolvedToken;
   }
 
+  /** Until when each model takes no questions. The limits are the service's, per kind of model. */
+  private readonly closed = new Map<string, number>();
+
   /**
    * Fetch with automatic retry on 429 (rate-limit / quota exceeded).
    * Respects the Retry-After header when present; falls back to
@@ -283,17 +296,30 @@ export class CopilotProvider implements LLMProvider {
   private async fetchWithRateRetry(
     url: string,
     init: RequestInit,
+    model: string,
   ): Promise<Response> {
+    // Asking again before the time it named only makes a limit last.
+    const until = this.closed.get(model);
+    if (until !== undefined && until > Date.now()) throw new ModelClosedError(until);
+    this.closed.delete(model);
     for (let attempt = 0; attempt <= RATE_LIMIT_MAX_RETRIES; attempt++) {
       const res = await (this.fetchImpl ?? fetch)(url, init);
 
       if (res.status !== 429) return res;
 
+      const named = parseRetryAfter(res.headers.get('Retry-After'));
+      if (named !== null && named > RATE_LIMIT_LONGEST_WAIT_MS) {
+        await res.body?.cancel().catch(() => undefined);
+        const end = Date.now() + named;
+        this.closed.set(model, end);
+        throw new ModelClosedError(end);
+      }
+
       // Last attempt — don't wait, just surface the error
       if (attempt === RATE_LIMIT_MAX_RETRIES) return res;
 
       const retryMs =
-        parseRetryAfter(res.headers.get('Retry-After')) ??
+        named ??
         Math.min(
           RATE_LIMIT_BASE_DELAY_MS * Math.pow(2, attempt) + Math.random() * 1_000,
           RATE_LIMIT_MAX_DELAY_MS,
@@ -323,7 +349,7 @@ export class CopilotProvider implements LLMProvider {
           'Copilot-Integration-Id': 'vscode-chat',
         },
         body,
-      });
+      }, options.model ?? '');
       if (res.ok) return res;
       const errBody = await res.text().catch(() => '');
       if (isRequestTooLargeError(res.status, errBody)) {
@@ -352,14 +378,17 @@ export class CopilotProvider implements LLMProvider {
       throw new Error('Copilot API returned no choices');
     }
 
-    const toolCalls: ToolCall[] | null = choice.message.tool_calls?.map((tc) => ({
+    // For a Claude model the service sends the words and each tool call as choices of their own, all parts of one answer.
+    const parts = (data.choices ?? []).map(({ message }) => message);
+    const calls = parts.flatMap(message => message.tool_calls ?? []).map((tc) => ({
       id: tc.id,
       type: 'function' as const,
       function: { name: tc.function.name, arguments: tc.function.arguments },
-    })) ?? null;
+    }));
+    const toolCalls: ToolCall[] | null = calls.length ? calls : null;
 
     return {
-      content: choice.message.content,
+      content: parts.find(message => message.content)?.content ?? choice.message.content ?? null,
       tool_calls: toolCalls,
       usage: data.usage
         ? { input_tokens: data.usage.prompt_tokens, output_tokens: data.usage.completion_tokens }

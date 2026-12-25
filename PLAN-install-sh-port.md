@@ -57,10 +57,7 @@ The current `"files": ["dist/", "bin/"]` includes compiled test files in the npm
 - Backup old launchers when switching methods
 
 ### 2.5 Gateway Daemon Restart
-**Function:** `detect_and_restart_gateway`
-- PID file: `~/.openrappter/gateway.pid` (confirmed from `typescript/src/infra/gateway-lock.ts`)
-- Check if process alive with `kill -0`
-- Interactive prompt to restart (skip with `--no-prompt`)
+Left out: it waited for a file that nothing writes. `openrappter update` updates a home in use and restarts its gateway.
 
 ### 2.6 Doctor/Migration
 **Function:** `run_doctor_if_available`

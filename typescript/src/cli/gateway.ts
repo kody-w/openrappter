@@ -188,6 +188,27 @@ export function recordCrashes() {
   });
 }
 
+/**
+ * On Windows nothing starts a gateway again that crashed or was ended, as launchd and systemd do elsewhere. So it starts a
+ * small process that does (bin/keep-gateway.mjs), when it runs as a service: with the Startup script of this home, or by
+ * `gateway start`. One that a person runs in a window of their own is theirs. Stopped on purpose, it takes the keeper along.
+ */
+export function keepGateway(program = entry, platform = process.platform) {
+  const asked = process.env.OPENRAPPTER_KEEPER;
+  delete process.env.OPENRAPPTER_KEEPER; // Not for what this gateway starts, such as an update.
+  if (platform !== 'win32' || asked === String(process.ppid) || (asked !== 'ask' && !ownsGatewayService(homeDir()))) return;
+  endKeeping(); // This one takes the place of a run that an older keeper still waits to start again.
+  const keeper = spawn(process.execPath, [fileURLToPath(new URL('../../bin/keep-gateway.mjs', import.meta.url)), program],
+    { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  keeper.on('error', error => console.error('Nothing will start the gateway again after a crash:', error.message));
+  keeper.stdin.on('error', () => {});
+  keeper.unref();
+  (keeper.stdin as unknown as { unref(): void }).unref();
+  process.once('exit', code => { if (code === 0) keeper.kill(); });
+}
+/** A keeper that waits to start the gateway again, or is just doing so, gives way when its claim is gone. */
+const endKeeping = () => rmSync(join(homeDir(), 'gateway-keeper'), { force: true });
+
 const here = new URL('../../', import.meta.url).href;
 /** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
  * count up one finding, not write a new one each time. */
@@ -224,6 +245,7 @@ export function watchGatewayStop(port: number) {
 }
 
 export async function stopGateway() {
+  endKeeping();
   const file = join(homeDir(), 'gateway-run.json');
   if (!existsSync(file)) {
     if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
@@ -313,11 +335,13 @@ export async function restartGateway() {
 export async function startGateway(quiet = false) {
   if (!await gatewayRunning()) {
     const detached = async () => {
-      const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore' });
+      const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore',
+        env: { ...process.env, OPENRAPPTER_KEEPER: 'ask' } });
       await once(child, 'spawn');
       child.unref();
     };
     if (process.platform === 'win32') {
+      endKeeping();
       await detached();
     } else if (process.platform === 'darwin') {
       const domain = `gui/${process.getuid!()}`;

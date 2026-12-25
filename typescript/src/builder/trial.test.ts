@@ -28,6 +28,7 @@ const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners'
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
 // A gateway with a door: over HTTP by its header, over its socket by the first thing said. Frames here are short.
 const serve = (port, token, up) => {
+  setTimeout(() => process.exit(), /*LIFE*/ 180_000); // Longer than any test may take. When the tests are killed, nobody else ends it.
   const may = said => !token || said === token;
   const s = createServer((q, r) => {
     const know = (q.headers.authorization ?? '').replace('Bearer ', '');
@@ -190,6 +191,18 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const done = await liveTrial(tree, base, dir, 60_000, () => stop.abort(), stop.signal);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers'], unsure: 'stopped by hand' });
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it.each([['--daemon'], ['gateway', '--port', '0', '--token', 'x']])('leaves no gateway for good when these tests are killed: %s ends by itself', async (...args) => {
+    change('/*LIFE*/ 180_000', '2000');
+    const entry = join(tree, 'typescript', 'dist', 'index.js');
+    cpSync(source(), entry);
+    const gateway = spawn(process.execPath, [entry, ...args], { env: { ...memberEnv(dir, 0), OPENRAPPTER_HOME: dir }, stdio: 'ignore' });
+    try {
+      const ended = new Promise(done => gateway.once('exit', (code, signal) => done(code ?? signal)));
+      expect(await Promise.race([ended, new Promise(done => setTimeout(done, 20_000, 'still runs'))])).toBe(0);
+      if (args[0] === '--daemon') expect(existsSync(join(dir, 'gateway-run.json'))).toBe(true); // It was up, and nobody stopped it.
+    } finally { gateway.kill('SIGKILL'); }
   });
 
   it('gives the member nothing of the owner\'s environment', () => {

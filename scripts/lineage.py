@@ -5,6 +5,8 @@
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py catch <decisions.json>
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py add <kind> <payload.json>
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py verify
+  RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py lore            adds what changed on origin/main since the last frame of it
+  scripts/lineage.py lore read                                         the whole of it as one text, newest first
 
 A frame lists every part the lineage grew since the two parted: where it is, what it says it is for, what it offers and
 why it was added. The bytes stay in git, and each part names its blob, so a lineage can be
@@ -20,7 +22,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("RAPP1", ""))
-import rapp  # noqa: E402  (the reference of kody-w/rapp-1; not copied here)
+try:
+    import rapp  # the reference of kody-w/rapp-1; not copied here
+except ImportError:
+    rapp = None  # `lore read` needs none
 
 ANCESTOR = "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163"
 OUT = Path(__file__).resolve().parent.parent / "docs" / "lineages"
@@ -102,6 +107,75 @@ def write(name, commit, start=ANCESTOR):
         "commits": int(git("rev-list", "--count", f"{began}..{tip}")), **parts(tip, began)})
 
 
+def points(text):
+    """The points of a file in changes/, each whole, also when it runs over several lines."""
+    found, open_ = [], False
+    for line in text.splitlines():
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+            open_ = True
+        elif not line.strip() or line.startswith("#"):
+            open_ = False
+        elif open_:
+            found[-1] += " " + line.strip()
+    return found
+
+
+def changes(began, tip):
+    """Every change that went into main between the two, oldest first, as git has it: nobody's account of it. What it says is
+    the text the change itself left in changes/."""
+    found = []
+    for line in git("log", "--first-parent", "--reverse", "--format=%H%x09%cI%x09%s", f"{began}..{tip}").splitlines():
+        commit, when, what = line.split("\t", 2)
+        when = re.sub("Z$", "+00:00", when)  # A newer git writes UTC as Z. The same change has to read the same with any git.
+        counts = [row.split("\t") for row in git("diff", "--numstat", "--no-renames", "--diff-algorithm=myers", f"{commit}^1", commit).splitlines()]
+        says = []
+        for row in git("diff", "--no-renames", "--diff-filter=AM", "--name-status", f"{commit}^1", commit, "--", "changes/").splitlines():
+            how, path = row.split("\t")
+            if path.endswith(".md") and path != "changes/README.md":
+                before = points(git("show", f"{commit}^1:{path}")) if how == "M" else []
+                says += [text for text in points(git("show", f"{commit}:{path}")) if text not in before]
+        pull = re.search(r"\(#(\d+)\)$", what)
+        found.append({"commit": commit, "when": when, "what": what, "pull": int(pull[1]) if pull else None, "files": len(counts),
+                      "added": sum(int(n) for n, _, _ in counts if n != "-"), "removed": sum(int(n) for _, n, _ in counts if n != "-"),
+                      "says": says})
+    return found
+
+
+def tell(old, tip):
+    """The next frame of the lore: what changed since the last, and the sum of all so far."""
+    began = old[-1]["payload"]["tip"] if old else tip
+    new, before = changes(began, tip), old[-1]["payload"]["so_far"] if old else {"since": tip, "changes": 0, "added": 0, "removed": 0}
+    return {"schema": "openrappter-lore/1", "began": began, "tip": tip,
+            "version": json.loads(git("show", f"{tip}:typescript/package.json"))["version"], "changes": new,
+            "so_far": {"since": before["since"], "changes": before["changes"] + len(new),
+                       **{k: before[k] + sum(c[k] for c in new) for k in ("added", "removed")}}}
+
+
+def lore():
+    tip, old = git("rev-parse", "origin/main^{commit}").strip(), frames("lore")
+    if old and old[-1]["payload"]["tip"] == tip:
+        return print(f"lore: nothing new since frame {old[-1]['seq']}")
+    add("lore", "body.lore", tell(old, tip))
+
+
+def read():
+    """All frames as one text. The newest is bound by hash to every one before it, so nothing can go missing in between unseen."""
+    old = frames("lore")
+    if not old:
+        return "Nothing is told yet."
+    sums = old[-1]["payload"]["so_far"]
+    lines = [f"# The lore of OpenRappter\n\n{sums['changes']} changes since {old[0]['utc'][:10]}, {sums['added']} lines added and "
+             f"{sums['removed']} removed. It began at {sums['since'][:8]} and stands at {old[-1]['payload']['tip'][:8]}, version {old[-1]['payload']['version']}."]
+    day = None
+    for change in (c for f in reversed(old) for c in reversed(f["payload"]["changes"])):
+        if day != (day := change["when"][:10]):
+            lines.append(f"\n## {day}\n")
+        lines.append(f"- {change['what']} · {change['commit'][:8]} · {change['files']} files, +{change['added']} -{change['removed']}")
+        lines += [f"  - {text}" for text in change["says"]]
+    return "\n".join(lines)
+
+
 def unknown(payload):
     """Parts a decision names that its lineage does not have."""
     has = {name: {c["path"] for f in frames(name) if f["frame_hash"] == wave for c in f["payload"]["code"]}
@@ -114,7 +188,7 @@ def unknown(payload):
 
 
 def catch(source):
-    lineages = sorted(p.name for p in OUT.iterdir() if p.is_dir() and p.name != "genus")
+    lineages = sorted(p.name for p in OUT.iterdir() if p.is_dir() and p.name not in ("genus", "lore"))
     payload = {"schema": "openrappter-catch/1", "from": {n: frames(n)[-1]["frame_hash"] for n in lineages},
                **json.loads(Path(source).read_text(encoding="utf-8"))}
     if missing := unknown(payload):
@@ -124,7 +198,7 @@ def catch(source):
 
 def verify():
     for folder in sorted(p for p in OUT.iterdir() if p.is_dir()):
-        head = None
+        head, told = None, []
         for path in sorted(folder.glob("*.json"), key=lambda p: int(p.stem)):
             frame = json.loads(path.read_text(encoding="utf-8"))
             ok, step, reason = rapp.verify_frame(frame, head, head["stream_id"] if head else frame["stream_id"])
@@ -134,6 +208,10 @@ def verify():
             if folder.name == "genus":
                 if missing := frame["kind"] == "body.catch" and unknown(body):
                     raise SystemExit(f"{path}: not in its lineage: {', '.join(missing)}")
+            elif folder.name == "lore":
+                if body != tell(told, body["tip"]):
+                    raise SystemExit(f"{path}: does not match git")
+                told.append(frame)
             elif any(body[k] != v for k, v in parts(body["tip"], body["began"]).items()):
                 raise SystemExit(f"{path}: does not match git")
             head = frame
@@ -147,6 +225,11 @@ if __name__ == "__main__":
         catch(sys.argv[2])
     elif sys.argv[1:2] == ["add"] and len(sys.argv) == 4:
         add("genus", sys.argv[2], json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")))
+    elif sys.argv[1:] == ["lore"]:
+        lore()
+    elif sys.argv[1:] == ["lore", "read"]:
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(read())
     elif sys.argv[1:] == ["verify"]:
         verify()
     else:

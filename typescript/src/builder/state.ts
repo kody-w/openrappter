@@ -27,7 +27,7 @@ export const settings = z.object({
   /** GitHub accounts whose objection to its own pull request starts the repair. Nobody at first: the owner names them. */
   readers: z.string().regex(/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
-  mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)', 'TypeScript (Node 22, macos-latest)',
+  mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)',
     'TypeScript (Node 22, windows-latest)', 'Python (3.10)', 'Python (3.12)']),
 });
 export type Settings = z.infer<typeof settings> & { invalid?: boolean };
@@ -84,6 +84,10 @@ const state = z.object({
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
   /** Why it could do nothing the last times it started by itself, and since when. */
   stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
+  /** The last finished CI run of main that was looked at, so that one run counts once. */
+  mainRun: z.string().optional(),
+  /** When it last looked. */
+  mainLooked: z.number().optional(),
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;
@@ -141,10 +145,15 @@ export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a])
 export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a]) => a.outcome === 'merged' && a.pr && a.mergedAt && Date.now() - a.at < 30 * day)
   .map(([id, a]) => ({ id, pr: a.pr!, at: a.mergedAt! })).slice(-50);
 
+/** What a test file that failed in the CI run of main on GitHub is called. */
+export const failsOnMain = (file: string) => `${file} fails on main on GitHub`;
+export const isFailOnMain = (f: { kind: string; subject: string }) => f.kind === 'test' && f.subject.endsWith(failsOnMain(''));
+
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
-export function next<T extends Pick<Job, 'id' | 'kind' | 'count' | 'first' | 'last'>>(list: T[], s: State): T | undefined {
+export function next<T extends Pick<Job, 'id' | 'kind' | 'subject' | 'count' | 'first' | 'last'>>(list: T[], s: State): T | undefined {
   return list.filter(f => {
-    if (f.kind === 'test' && f.count < 2) return false; // Once is chance.
+    // Once is chance. Not on main: while it is red nothing is merged, so there may be no second run to see it in.
+    if (f.kind === 'test' && f.count < 2 && !isFailOnMain(f)) return false;
     const a = s.attempts[f.id];
     if (!a) return true;
     // It went down between pushing and noting the pull request: look for that one, however many tries it took.

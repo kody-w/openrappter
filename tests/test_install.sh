@@ -627,7 +627,6 @@ assert_contains "$script_content" "detect_existing_install" "script has install 
 assert_contains "$script_content" "choose_install_method" "script has method chooser"
 assert_contains "$script_content" "ensure_build_tools" "script has build tool detection"
 assert_contains "$script_content" "resolve_npm_conflicts" "script has conflict resolution"
-assert_contains "$script_content" "detect_and_restart_gateway" "script has gateway restart"
 assert_contains "$script_content" "run_doctor_if_available" "script has doctor/migration"
 assert_contains "$script_content" "--method" "script supports --method flag"
 assert_contains "$script_content" "--no-prompt" "script supports --no-prompt flag"

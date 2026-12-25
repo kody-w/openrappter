@@ -79,7 +79,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         );
         process.stdout.write('\n\n');
         for (const log of result.agentLogs) {
-          console.log(chalk.dim(`  ${log}`));
+          console.log(chalk.dim(`  ${log.slice(0, 200)}`));
         }
 
         // TTS: speak the response on macOS using `say`

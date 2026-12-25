@@ -64,4 +64,10 @@ class ApprovalSession:
 def blocked(decision):
     message = ("Waiting for your OK on the card I just showed you." if decision == "pending"
                else "I didn't do that because permission was declined.")
-    return json.dumps({"status": "error", "approval": decision, "message": message})
+    answer = {"status": "error", "approval": decision, "message": message}
+    if decision == "pending":
+        # Who reads this said "just say OK", and an OK in the chat is none: any program could type it.
+        answer["next"] = ("Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in "
+                          "this chat does not. Tell the person exactly that, and to say so here once they pressed it. Then do "
+                          "the same again, in the same words.")
+    return json.dumps(answer)

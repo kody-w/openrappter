@@ -139,6 +139,9 @@ export interface AgentResponse {
   toolCalls?: ToolCallResult[];
   usage?: TokenUsage;
   finishReason?: 'stop' | 'tool_calls' | 'length' | 'error';
+  /** What ran for this answer, one `[Agent] result` each, and the model that gave it: as a Brainstem says it. */
+  agentLogs?: string[];
+  model?: string;
 }
 
 export interface ToolCallResult {
@@ -175,6 +178,11 @@ export interface ChatMessage {
   content: string;
   toolCalls?: ToolCallResult[];
   toolCallId?: string;
+  /** What ran for this answer. */
+  agentLogs?: string;
+  model?: string;
+  /** Given late, when an AI was there again: the question it answers. */
+  answers?: string;
   timestamp: string;
 }
 
@@ -232,6 +240,10 @@ export interface HealthResponse {
     agents?: boolean;
     copilot?: boolean;
   };
+  /** The rest is what a Brainstem's /health has, so that whoever asks need not know which of the two it is. */
+  model?: string;
+  voice_mode?: boolean;
+  agents?: string[];
 }
 
 /** The caller's mistake: answered as JSON-RPC "invalid params". */

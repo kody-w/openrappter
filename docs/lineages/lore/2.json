@@ -1,0 +1,111 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 2,
+ "utc": "2026-12-25T07:45:47.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "c0807e25ee85f16ec23aafef810d47c045d8b7eb",
+  "tip": "2a4df4b8ce42dc9171389553fccf977ca6c10b4c",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "db70bb674b2e079c682c8fc4dad5335eb480a917",
+    "when": "2026-12-24T02:49:41-05:00",
+    "what": "Start the nightly runs that GitHub left out (#884)",
+    "pull": 884,
+    "files": 4,
+    "added": 66,
+    "removed": 4,
+    "says": [
+     "The nightly tests on a Mac and the nightly day of trouble run also when GitHub leaves out their turn: the pass that tidies the checks starts them once a day has gone by without one."
+    ]
+   },
+   {
+    "commit": "02ae8b081bd971128a99d83227df7ceeef7253eb",
+    "when": "2026-12-24T03:39:59-05:00",
+    "what": "Look back: one answer to whether an update is out (#885)",
+    "pull": 885,
+    "files": 4,
+    "added": 56,
+    "removed": 156,
+    "says": [
+     "Asked in a chat, OpenRappter tells whether a newer build is out, as `openrappter update --check` does. It compared version numbers of releases before, and so said \"You are on the latest version\" to copies hundreds of builds behind."
+    ]
+   },
+   {
+    "commit": "523df2d5fc3a5aa55664d09bf68bd101b382bd46",
+    "when": "2026-12-24T03:40:50-05:00",
+    "what": "The lore, frame 1: what changed until 24 December (#886)",
+    "pull": 886,
+    "files": 4,
+    "added": 325,
+    "removed": 0,
+    "says": [
+     "The lore checks out with any version of git. A newer one writes the time of a change in UTC as \"Z\" and not \"+00:00\", so a true frame counted as altered."
+    ]
+   },
+   {
+    "commit": "b0274e01e4561143c2669c230f6c38bbd89a283f",
+    "when": "2026-12-24T05:40:03-05:00",
+    "what": "One program cannot use up the AI that everybody shares (#874)",
+    "pull": 874,
+    "files": 6,
+    "added": 210,
+    "removed": 9,
+    "says": [
+     "One program cannot use up the AI for everybody. One that asked in a loop closed it for hours. A program now gets 120 answers an hour for each conversation through `/chat`, and 60 through the `agent` method, and all programs together 240; after that it gets an error with the time it may go on. People in the chat window and in channels are not counted.",
+     "While the AI is closed, 10 questions of a chat are kept, and it says so when it did not keep one. When the AI opens again, each chat gets one answer in turn. A line in the list that was cut off no longer stops all the others."
+    ]
+   },
+   {
+    "commit": "dcd34d42ca5fb871c72c0872f9c1b537328c76bd",
+    "when": "2026-12-24T06:58:40-05:00",
+    "what": "The builder's tests say what still runs when a program was not ended (#887)",
+    "pull": 887,
+    "files": 2,
+    "added": 14,
+    "removed": 3,
+    "says": [
+     "The builder's tests that end a program say what still runs when they fail, and no longer take one that has ended for one that runs."
+    ]
+   },
+   {
+    "commit": "81d9d4629c2975061cceb1eafd0f00bd6e488ffd",
+    "when": "2026-12-24T10:50:50-05:00",
+    "what": "Ask again for each job that got no machine, not only the first (#890)",
+    "pull": 890,
+    "files": 3,
+    "added": 49,
+    "removed": 6,
+    "says": [
+     "When GitHub had no machine for two jobs of one run, only the first was asked for again; the second stayed cancelled for good. Now both are."
+    ]
+   },
+   {
+    "commit": "2a4df4b8ce42dc9171389553fccf977ca6c10b4c",
+    "when": "2026-12-24T18:37:32+00:00",
+    "what": "A gateway run from source no longer tells the pack that it follows builds (#888)",
+    "pull": 888,
+    "files": 6,
+    "added": 30,
+    "removed": 10,
+    "says": [
+     "**A gateway run from source no longer holds up the pack.** It never updates itself, but told the pack that it follows builds, so the others could name it first in line and wait for it. It now tells them that it is updated by hand."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 30,
+   "added": 4289,
+   "removed": 3802
+  }
+ },
+ "payload_hash": "fb2b91b313cc0dd4cd0b70477d7d36da8584828a7aceff6763cc9cb901803f50",
+ "prev": "4dc1be841bae4e45589dd173c7c0ffe5e48e2075d05c2f0b0cf17a12c477712e",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "2e263bfb6c7b889ed04048758c1ea54f8d33cc5582f771792c20a8b07daf110c"
+}

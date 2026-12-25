@@ -197,6 +197,24 @@ async function cleanStage(root: string, stage: string) {
   await succeeds(root, 'worktree', 'prune');
 }
 
+/**
+ * On Windows the build that an updater had started outlives it when it is killed, and holds the staging folder until it is done.
+ * So wait for that, three minutes at most. Elsewhere nothing is held like that, and a refusal is one that waiting does not cure.
+ * -> undefined once the folder is free, or the system's reason.
+ */
+async function freeStage(root: string, stage: string, deps: Deps) {
+  for (let n = 0; ; n++) {
+    try { await cleanStage(root, stage); return undefined; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(code)) throw error;
+      if (n >= 60) return code;
+      if (!n) deps.say(`What an earlier update left cannot be removed yet (${code}). It may still be building; waiting for it to end.`);
+      await deps.pause(3000);
+    }
+  }
+}
+
 export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
   let done: Outcome | undefined;
   try { return done = await attempt(home, deps, opts); }
@@ -256,7 +274,10 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   deps.say(`Building ${short(to)} beside the running copy (${behind} commit(s) newer than ${short(from)}).`);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
-  await cleanStage(root, stage);
+  const held = await freeStage(root, stage, deps);
+  if (held) {
+    return { status: 'refused', from, to, message: `${stage}, which an earlier update left, cannot be removed (${held}): something still uses it, or this user may not delete it. Nothing changed; it is tried again later.` };
+  }
   let lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
     !existsSync(join(ts, 'node_modules'));
   const stageTs = join(stage, 'typescript');

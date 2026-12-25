@@ -25,6 +25,11 @@ export const updateSettings = (home: string) => settings.parse(config(home).data
 /** The folder this code runs from: typescript/dist/update (or src/update) sits three folders below it. */
 export const installFolder = fileURLToPath(new URL('../../../', import.meta.url));
 export const hasCheckout = (root: string) => existsSync(join(root, '.git'));
+/**
+ * Whether this process runs from a build. A copy run from source (a workbench, a test) is not an installation and never updates itself.
+ * It is for the gateway to ask, which does the updating: a command can run from source beside an installed gateway.
+ */
+export const isInstalled = () => /[\\/]dist[\\/]update[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url)));
 /** What the pack is told: whether this machine takes builds by itself or asks about them. Without a checkout it does neither. */
 export const follows = (home: string, root = installFolder) => updateSettings(home).mode !== 'off' && hasCheckout(root);
 
@@ -112,6 +117,9 @@ export const tried = (s: State, target: string, now = Date.now()) =>
 const has = (m: Member, build: string, now: number, soakMs: number) =>
   !!m.proven?.includes(build) || (m.build === build && m.since !== undefined && now - m.since >= soakMs);
 
+/** How long a member that does not move is waited for. */
+const PATIENCE = 3 * 3_600_000;
+
 /** The builds this copy has yet to take, newest first. */
 const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? s.checked.newer : [target];
 
@@ -125,20 +133,22 @@ export function watchMembers(s: State, members: Member[], now: number) {
 
 /**
  * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
- * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
+ * for three hours holds up nobody any more: its owner has not answered, or it is a laptop that is in use or asleep. It looks for
+ * a build every hour, so three is time enough, and who goes first is only a matter of order.
+ *
+ * One that takes only proven builds (`after`) is never waited for. It may see nobody but this machine, and then waits for this
+ * machine to prove the build: on 22 December 2026 two members stood still like that for most of a day.
  */
-function lower(s: State, members: Member[], self: string, target: string, now: number, soakMs: number): Member | undefined {
+function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
   const newer = ahead(s, target);
   const all = newer.map(short), at = all.indexOf(short(target));
-  const day = 24 * 3_600_000;
-  const known = members.some(m => has(m, short(target), now, soakMs));
   return members.find(m => {
     if (!m.follows || m.id >= self || m.proven?.includes(short(target)) || m.passed?.includes(short(target))) return false;
-    if (m.after && !known) return false; // It will not try this one, so nobody waits for it to.
+    if (m.after) return false;
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
     const still = s.still[m.id];
-    return now - (s.seen[target] ?? now) < day && !(still && (!m.build || still.build === m.build) && now - still.at >= day);
+    return now - (s.seen[target] ?? now) < PATIENCE && !(still && (!m.build || still.build === m.build) && now - still.at >= PATIENCE);
   });
 }
 
@@ -157,7 +167,7 @@ export function choose(s: State, members: Member[], self: string, now: number, s
   const proven = open.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
     !members.some(m => m.bad?.includes(short(sha))));
   const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
-  return proven.find(sha => !lower(s, members, self, sha, now, soakMs) && !trying(sha)) ?? proven[0] ?? known.target;
+  return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
 }
 
 /**
@@ -167,7 +177,7 @@ export function choose(s: State, members: Member[], self: string, now: number, s
 function held(s: State, members: Member[], now: number): string {
   const first = members.filter(m => m.follows && m.after === false).sort((a, b) => a.id < b.id ? -1 : 1)[0];
   const still = first && s.still[first.id];
-  if (!still || still.build !== first.build || now - still.at < 3 * 3_600_000) return '';
+  if (!still || still.build !== first.build || now - still.at < PATIENCE) return '';
   const since = new Date(still.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const why = first.asks ? '. It asks its owner first' : first.waits ? `. It says: ${first.waits}` : '';
   return `. ${first.name} goes first and has taken none since ${since}${why}`;
@@ -176,7 +186,7 @@ function held(s: State, members: Member[], now: number): string {
 /**
  * Whether this member should take a build now. The lowest id goes first; each next member waits until every member
  * before it has run the build for the soak time, nobody moves while another member is still soaking, and nobody takes
- * a build that any member put back. A member that never moves holds the others for a day, no longer.
+ * a build that any member put back. A member that does not move holds the others for three hours, no longer.
  */
 export function decide(input: { mode: Settings['mode']; self: string; target: string; state: State; members: Member[];
   now: number; soakMs: number; onlyProven?: boolean }): Decision {
@@ -200,7 +210,7 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
   if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
   if (input.onlyProven && !proven) return { action: 'wait', line: `Build ${build} is out; this machine waits until another one has run it for ${minutes} minutes${held(s, members, now)}` };
-  const first = lower(s, members, self, target, now, soakMs);
+  const first = lower(s, members, self, target, now);
   if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
   }

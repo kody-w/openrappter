@@ -3,7 +3,6 @@
  * out, members take it one at a time (state.ts decide): in `ask` mode the owner gets one card per build, in `auto` the
  * machine updates itself while idle. The update runs in its own process because it restarts the gateway.
  */
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
 import { config, localPeer, peers, save, type LocalPeer } from '../lan/peers.js';
@@ -12,7 +11,7 @@ import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../nee
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
 import { says } from './says.js';
-import { choose, decide, follows, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
+import { choose, decide, follows, isInstalled, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').trim();
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
@@ -82,8 +81,7 @@ function takeProvenAlone(home: string) {
 }
 
 export interface Follow { check: typeof check; members: typeof members; start: typeof start; now: () => number; installed: boolean }
-// A copy run from source (a workbench, a test) is not an installation and never updates itself.
-const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]dist[\\/]update[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url))) };
+const real: Follow = { check, members, start, now: Date.now, installed: isInstalled() };
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
 export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {

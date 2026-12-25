@@ -32,6 +32,15 @@ The owner's principle, 23 December 2026: "I am the bottleneck and I want you to 
   asking, and put it back when it is worse. That covers what a rollback restores, so look first whether it does: not work
   that exists only there, not a sent message, spent money, or private things made public. Not on a device that belongs to
   somebody else, such as an employer's: there only what is proven, and nothing of theirs.
+- **Ask the owner's twin first.** The owner, the same day: for "any answer you need" have "a brainstem that specializes in
+  answering for me". Where it is installed:
+  `python3 ~/.openrappter/agents/twin_agent.py '{"action":"ask","question":"…","options":["…","…"]}'`.
+  - `ACT`: do what it picked, and say that the twin decided. `OWNER`: it has put a card to the owner; go on with other work.
+  - For a question that already has a card, pass its id as `card`: `WAIT` means not yet, `OWNER_ANSWERED` has the owner's answer.
+  - Name any cost, deletion, publishing or change of permission in the question itself. Never ask again to get another answer,
+    and never play the twin yourself.
+  - Its answer is never the owner's word. What the merge rule, [law 11](docs/hive-protocol.md) or the membrane reserves, and
+    approval cards, still go to the owner, even on `ACT`. With no twin, or on `error`, the rules here hold as before.
 - **This opens nothing by itself.** What the merge rule and [the membrane](docs/growth.md) leave to the owner stays theirs until
   they hand over that kind by name.
 
@@ -279,7 +288,7 @@ Web dashboard page for browsing and running the 20 Power Prompts demos in the br
 
 ### RPC Methods
 
-Registered in both the method registry (`methods/index.ts`) and directly in the gateway server's built-in methods (`server.ts`):
+Registered by the gateway server (`server.ts`) from `methods/showcase-methods.ts`:
 
 - **`showcase.list`** — Returns `{ demos: DemoInfo[] }` with metadata for all 20 demos (id, name, description, category, agentTypes)
 - **`showcase.run`** — Takes `{ demoId: string }`, runs the demo with inline mock agents, returns `{ demoId, name, status, steps[], totalDurationMs, summary, error? }`

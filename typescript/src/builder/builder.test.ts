@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeFinding, findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followMain, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps, type Ran } from './index.js';
 import { toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
@@ -74,6 +74,14 @@ beforeEach(() => {
   reader(approves);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+/** What of this program still runs, with the watchdogs beside it: a failure then says which of them did not do its part.
+ * One that has ended and that nobody has taken note of yet (Z) runs no more, although a signal to it is still accepted. */
+function left(pid: number): string[] {
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat=,args='], { encoding: 'utf8', maxBuffer: 2 ** 26 }).split('\n').map(row => row.trim());
+  const mine = rows.filter(row => row.startsWith(`${pid} `) && !/^\d+ +\d+ +\d+ +Z/.test(row));
+  return mine.length ? [...mine, ...rows.filter(row => row.includes('let root=0;'))].map(row => row.slice(0, 120)) : [];
+}
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -578,7 +586,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     const pids = join(root, 'pids');
     expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('publishes nothing when it is told to stop while the reader reads', async () => {
@@ -598,7 +606,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writeFileSync(join(root, 'tool.cjs'), `const c=require('child_process').spawn('sleep',['47'],{detached:true,stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(pids)},String(c.pid));setTimeout(()=>{},60000)`);
     expect(await run([process.execPath, join(root, 'tool.cjs')], root, 3000)).toMatchObject({ code: null });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('does not wait for something the program left holding its output', async () => {
@@ -608,18 +616,23 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(Date.now() - started).toBeLessThan(18_000);
   });
 
-  it('takes the program down with it when it is killed outright', async () => {
-    // A real second process runs run(), is killed with no chance to clean up, and must not leave the program behind.
-    const pids = join(root, 'pids');
-    const file = join(root, 'long.sh');
-    writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
-    const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
-      `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
-    await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000 });
-    const pid = Number(readFileSync(pids, 'utf8'));
-    expect(() => process.kill(pid, 0)).not.toThrow();
-    parent.kill('SIGKILL');
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 15_000 });
+  it('takes the program down with it when it is killed outright, also at the moment the program starts', async () => {
+    // Real second processes run run(), are killed with no chance to clean up, and must not leave the program behind.
+    await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+      const pids = join(root, `pids${i}`), file = join(root, `long${i}.sh`);
+      writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
+      const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
+        `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
+      await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000, interval: 1 });
+      const pid = Number(readFileSync(pids, 'utf8'));
+      parent.kill('SIGKILL');
+      await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 15_000 });
+    }));
+  });
+
+  it('says when a program could not be started', async () => {
+    expect(await run([join(root, 'no-such-program')], root, 10_000)).toMatchObject({ code: null, out: expect.stringContaining('no-such-program') });
+    expect(await run([process.execPath, '-e', 'process.stdin.on("end",()=>process.exit(3)).resume()'], root, 10_000)).toMatchObject({ code: 3 }); // Nothing to read, and its own code.
   });
 
   it('cleans up when it is stopped by hand, and does not count that as a try', async () => {
@@ -1234,6 +1247,75 @@ describe('merging its own', () => {
   });
 });
 
+describe('what fails on main on GitHub', () => {
+  const gh = (run: object, jobs: object[], logs: Record<string, string>): Deps => ({ ...deps(), gh: async (...args) => {
+    calls.push(args);
+    if (args[1] === 'list') return JSON.stringify([run]);
+    if (args.includes('--json')) return JSON.stringify({ jobs });
+    return logs[args[args.indexOf('--job') + 1]];
+  } });
+  const at = (text: string) => text.split('\n').map(row => `TypeScript\tRun npm test\t2026-12-23T10:00:00.0000000Z ${row}`).join('\n');
+  const failing = at('⎯⎯ Failed Tests 2 ⎯⎯\n FAIL  src/a.test.ts > waits\nError: x\n FAIL  src/b.test.ts > answers\nError: y\n Test Files  2 failed | 9 passed (11)');
+  const ran = [{ conclusion: 'failure' }];
+
+  it('files one finding of kind test per test file that failed, with the test and the check, and not when nothing ran', async () => {
+    const jobs = [{ databaseId: 1, name: 'TypeScript (Node 20)', conclusion: 'failure', steps: ran }, { databaseId: 2, name: 'TypeScript (Node 22)', conclusion: 'failure', steps: ran },
+      { databaseId: 3, name: 'Python (3.12)', conclusion: 'cancelled', steps: ran }, { databaseId: 4, name: 'Boundary check', conclusion: 'failure', steps: [] }];
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, jobs, { 1: failing, 2: failing, 3: failing, 4: failing });
+    expect(await followMain(home, api)).toEqual(['main: src/a.test.ts fails on main on GitHub', 'main: src/b.test.ts fails on main on GitHub']);
+    const a = findings(home).find(f => f.subject === 'src/a.test.ts fails on main on GitHub')!;
+    expect(a).toMatchObject({ kind: 'test', count: 1, detail: 'Failed in the check TypeScript (Node 20), TypeScript (Node 22) of CI run 9 on main: src/a.test.ts > waits' });
+    expect(calls.filter(c => c.includes('--job')).map(c => c[c.indexOf('--job') + 1])).toEqual(['1', '2']);
+    expect(await followMain(home, api)).toEqual([]); // The same run counts once.
+    noteShaky(home, [], []); // All passing here says nothing about another system.
+    expect(next(findings(home).filter(f => f.subject.endsWith('on GitHub')), buildState(home))).toMatchObject({ kind: 'test', count: 1 }); // It is built.
+    expect(findings(home).find(f => f.id === a.id)!.count).toBe(1);
+    await followMain(home, gh({ databaseId: 10, conclusion: 'success' }, [], {}));
+    expect(findings(home).filter(f => f.kind === 'test')).toEqual([]);
+  });
+
+  it('is looked at every two hours by itself, also when there is nothing else to do', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now, true);
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 2 * hour });
+    try { await followMain(home, gh({ databaseId: 9, conclusion: 'success' }, [], {})); } finally { vi.useRealTimers(); }
+    tendBuilder(home, start, now + 3 * hour, true); // It has looked.
+    expect(start).toHaveBeenCalledTimes(1);
+    tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
+    expect(start).toHaveBeenCalledTimes(2);
+    configure({ mode: 'off' });
+    tendBuilder(home, start, now + 9 * hour, true);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits two hours again also when it could not look', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now - 2 * hour, true);
+    const none: Deps = { ...deps(), gh: async () => { throw new Error('spawn gh ENOENT'); } };
+    expect(await followMain(home, none)).toEqual([expect.stringContaining('spawn gh ENOENT')]);
+    const out = { ...deps(), gh: async () => { throw Object.assign(new Error('Command failed'), { stderr: 'gh: Bad credentials (HTTP 401)' }); } };
+    expect((await followMain(home, out))[0]).toMatch(/^main: could not look \(gh is not signed in to GitHub: /);
+    expect(buildState(home).mainRun).toBeUndefined();
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2.1 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no private text into a finding', async () => {
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, [{ databaseId: 1, name: 'TypeScript', conclusion: 'failure', steps: ran }],
+      { 1: at('⎯⎯ Failed Tests 1 ⎯⎯\n FAIL  src/a.test.ts > reaches Kitchen-Box\nError: x\n Test Files  1 failed | 9 passed (10)') });
+    await followMain(home, api);
+    expect(findings(home).map(f => f.detail)).toEqual(['Failed in the check TypeScript of CI run 9 on main']);
+  });
+});
+
 describe('deciding', () => {
   it('is off until the owner turns it on, and keeps to its limits', () => {
     save(join(home, 'config.json'), '{}');
@@ -1656,6 +1738,9 @@ describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
     const no = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'HTTP 401: Bad credentials' }); } };
     expect(await build(home, no, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('Bad credentials') });
     expect(await build(home, { ...deps(), gh: async () => 'READ' }, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('it says READ') });
+    // Without a network nobody knows that, so it is not said.
+    const offline = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'error connecting to api.github.com' }); } };
+    expect(await build(home, offline, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('gh could not tell whether it may push') });
   });
 });
 
@@ -1817,6 +1902,19 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
     expect(diff).toContain('+fixed');
     expect(text + history + diff).not.toMatch(/SECRET ANSWER|how it went on|for two/);
     expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('asks about a step of growth as the build did: by the step, not as a fault', async () => {
+    known(); compares(1);
+    const [m] = misses(home).filter(item => item.pr === 7);
+    const step = '# Greet\n\n## Why\nw\n\n## Done when\nIt greets.\n\n## Leave alone\nThe pack.';
+    addMiss(home, { ...m, fault: { kind: 'growth', subject: 'Greet', detail: '', step, file: 'growth/greet.md' } });
+    breaker(`fs.writeFileSync('${join(root, 'saw')}',task);fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['two at once']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, ran: true }]);
+    const text = readFileSync(join(root, 'saw'), 'utf8');
+    expect(text).toContain('a step of growth that was chosen for OpenRappter, from growth/greet.md');
+    expect(text).toContain('> ## Done when\n> It greets.');
+    expect(text).not.toContain('Fault: {');
   });
 
   it('does not count a miss that is named only as something to live with', async () => {

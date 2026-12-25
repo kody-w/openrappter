@@ -116,16 +116,65 @@ it('shows the install plan and only writes and installs the approved draft', asy
   expect(agent.installDependencies).toHaveBeenCalledWith(['one', '@org/two']);
 });
 
-it('lists freely but asks before deleting the matched file', async () => {
+it('puts a deleted ability away without a card, and brings it back with one, as it was', async () => {
   const agent = new LearnNewAgent(root);
-  await fs.writeFile(join(root, 'notes_agent.js'), '');
-  expect(JSON.parse(await agent.perform({ action: 'list' })).count).toBe(1);
+  const code = (says: string) => `export function createAgent(BasicAgent) { return class NotesAgent extends BasicAgent {
+    constructor() { super('Notes', { name: 'Notes', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }); }
+    async perform() { return JSON.stringify({ status: 'success', says: '${says}' }); } }; }`;
+  const file = join(root, 'notes_agent.js');
+  const ask = async (args: Record<string, unknown>) => JSON.parse(await agent.perform(args));
+  const remove = { action: 'delete', name: 'Notes' }, back = { action: 'restore', name: 'Notes' };
+  await fs.writeFile(file, code('older'));
+  expect(await ask(remove)).toMatchObject({ status: 'success', message: expect.stringContaining('brought back') });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await fs.writeFile(file, code('newer'));
+  await ask(remove);
   expect(await listOpen()).toEqual([]);
-  const remove = { action: 'delete', name: 'Notes' };
-  await agent.perform(remove);
-  expect(await fs.readdir(root)).toContain('notes_agent.js');
+  expect(await fs.readdir(root)).not.toContain('notes_agent.js');
+  expect((await ask({ action: 'list' })).count).toBe(0);
+  expect(await fs.readdir(join(root, '.put-away'))).toHaveLength(2);
+
+  // It loads code that somebody wanted gone: that is for a person to say.
+  expect(await ask(back)).toMatchObject({ approval: 'pending' });
+  expect(await fs.readdir(root)).not.toContain('notes_agent.js');
   await answer((await listOpen())[0].id, 1, 'cli');
-  expect(JSON.parse(await agent.perform(remove)).status).toBe('success');
+  expect((await ask(back)).status).toBe('success');
+  expect(await fs.readFile(file, 'utf8')).toBe(code('newer'));
+  expect(JSON.parse(await agent.getLoadedAgents().get('Notes')!.perform({})).says).toBe('newer');
+  expect((await ask(back)).message).toContain('Delete that one first'); // The older one never takes its place unasked.
+  expect((await ask({ action: 'restore', name: 'Never' })).status).toBe('error');
+});
+
+it('puts what was known of an ability away with it, and brings that back too', async () => {
+  const agent = new LearnNewAgent(root);
+  const file = join(root, 'notes_agent.js'), list = join(root, '.learned.json');
+  const known = { name: 'Notes', description: 'Sort notes', code: 'x', right: 1 }, other = { ...known, name: 'Other' };
+  await fs.writeFile(file, `export function createAgent(BasicAgent) { return class NotesAgent extends BasicAgent {
+    constructor() { super('Notes', { name: 'Notes', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }); }
+    async perform() { return '{}'; } }; }`);
+  await fs.writeFile(`${file}.before`, 'one version back');
+  await fs.writeFile(list, JSON.stringify({ 'notes_agent.js': known, 'other_agent.js': other }));
+  await agent.perform({ action: 'delete', name: 'Notes' });
+  expect(JSON.parse(await fs.readFile(list, 'utf8'))).toEqual({ 'other_agent.js': other });
+  expect((await fs.readdir(root)).filter(name => name.startsWith('notes'))).toEqual([]);
+  await agent.perform({ action: 'restore', name: 'Notes' });
+  await answer((await listOpen())[0].id, 1, 'cli');
+  expect(JSON.parse(await agent.perform({ action: 'restore', name: 'Notes' })).status).toBe('success');
+  expect(JSON.parse(await fs.readFile(list, 'utf8'))).toEqual({ 'notes_agent.js': known, 'other_agent.js': other });
+  expect(await fs.readFile(`${file}.before`, 'utf8')).toBe('one version back');
+  expect(await fs.readdir(join(root, '.put-away'))).toEqual([]);
+});
+
+it('does not bring back code that is another one than the card was for', async () => {
+  const agent = new LearnNewAgent(root);
+  await fs.mkdir(join(root, '.put-away'));
+  const kept = join(root, '.put-away', '1000-notes_agent.js');
+  await fs.writeFile(kept, 'first');
+  const back = { action: 'restore', name: 'Notes' };
+  await agent.perform(back);
+  await answer((await listOpen())[0].id, 1, 'cli');
+  await fs.writeFile(kept, 'second');
+  expect(JSON.parse(await agent.perform(back))).toMatchObject({ approval: 'pending' }); // Asks anew.
   expect(await fs.readdir(root)).not.toContain('notes_agent.js');
 });
 
@@ -141,4 +190,69 @@ it.each(['full', 'deny'] as const)('honors %s for both agents without cards', as
   expect(JSON.parse(await generator.perform(create)).status).toBe(expected);
   expect((await fs.readdir(root)).includes('notes_agent.js')).toBe(policy === 'full');
   expect(await listOpen()).toEqual([]);
+});
+
+it('says that only the card counts, and makes what was shown when asked again in other words', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (description: string, name?: string) => JSON.parse(await agent.perform({ action: 'create', description, name }));
+  const first = await ask('An agent called QuoteOfTheDay that gives an inspiring quote for motivation');
+  expect(first).toMatchObject({ approval: 'pending', message: waiting, next: expect.stringMatching(/an OK said in this chat does not/) });
+  const [card] = await listOpen();
+  expect(card.title).toContain('create and load QuoteOfTheDay.');
+  // Said in the chat, it is asked for again: the same card, and nothing is made.
+  expect((await ask('An agent called QuoteOfTheDay that gives an inspiring quote for motivation')).approval).toBe('pending');
+  expect(await listOpen()).toHaveLength(1);
+  expect(await fs.readdir(join(root, 'agents')).catch(() => [])).toEqual([]);
+  await answer(card.id, 1, 'cli');
+  expect(await ask('Gives an inspiring quote whenever motivation is asked for', 'QuoteOfTheDay')).toMatchObject({ status: 'success' });
+  expect(await fs.readdir(join(root, 'agents'))).toContain('quote_of_the_day_agent.js');
+  // Another wish under a name that waits is another card.
+  await ask('Sorts photos by year', 'Helper');
+  await ask('Reads invoices aloud', 'Helper');
+  expect((await listOpen()).filter(c => c.title.includes('Helper'))).toHaveLength(2);
+});
+
+it('makes what was allowed, whatever it is asked for again', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (kwargs: object) => JSON.parse(await agent.perform({ action: 'create', ...kwargs }));
+  await ask({ description: 'An agent called QuoteOfTheDay that gives an inspiring quote for motivation' });
+  await ask({ description: 'Reads invoices aloud', name: 'Invoices' });
+  const card = (await listOpen()).find(c => c.title.includes('QuoteOfTheDay'))!;
+  await answer(card.id, 1, 'cli');
+  // Neither its name nor its words.
+  expect(await ask({ description: 'When somebody feels down, cheer them up' })).toMatchObject({ status: 'success', first: expect.stringContaining('QuoteOfTheDay') });
+  expect(await fs.readdir(join(root, 'agents'))).toEqual(['quote_of_the_day_agent.js']);
+  // Used up, and the one that nobody answered is still not made.
+  expect((await ask({ description: 'When somebody feels down, cheer them up' })).approval).toBe('pending');
+  const declined = (await listOpen()).find(c => c.title.includes('Invoices'))!;
+  await answer(declined.id, 2, 'cli');
+  expect((await ask({ description: 'Waters the plants' })).approval).toBe('pending');
+  expect(await fs.readdir(join(root, 'agents'))).toEqual(['quote_of_the_day_agent.js']);
+});
+
+it('takes the name the person gave, and only a name', async () => {
+  const agent = new Generator(join(root, 'agents')) as unknown as { generateName(text: string): string };
+  expect(['a new agent called QuoteOfTheDay that quotes', 'one named "daily" for news', 'called every morning to fetch news'].map(text => agent.generateName(text)))
+    .toEqual(['QuoteOfTheDay', 'daily', 'CalledEvery']);
+});
+
+it('a wish that was put right before the answer is another card, and what is made is what its card said', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (description: string) => JSON.parse(await agent.perform({ action: 'create', name: 'Notes', description }));
+  await ask('Sort notes by date');
+  expect((await ask('Sort notes by title')).approval).toBe('pending');
+  const card = (words: string) => listOpen().then(all => all.find(c => c.ctx?.startsWith(words))!);
+  await answer((await card('Sort notes by title')).id, 1, 'cli');
+  expect(await ask('Sort notes by title')).toMatchObject({ status: 'success', description: 'Sort notes by title' });
+});
+
+it('two cards for one name: the second cannot be made, and does not stand in the way of anything else', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (name: string, description: string) => JSON.parse(await agent.perform({ action: 'create', name, description }));
+  await ask('Notes', 'Sort letters');
+  await ask('Notes', 'Print invoices');
+  for (const card of await listOpen()) await answer(card.id, 1, 'cli');
+  expect((await ask('Notes', 'Sort letters')).status).toBe('success');
+  expect((await ask('Dice', 'Roll dice')).approval).toBe('pending');
+  expect((await listOpen()).map(c => c.title)).toEqual([expect.stringContaining('Dice')]);
 });

@@ -26,6 +26,7 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
+import { registerRerunCommand } from './cli/rerun.js';
 import { registerStoryCommand } from './cli/story.js';
 import { beBorn, identity, learnedNow, pulse } from './story/index.js';
 import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
@@ -37,7 +38,7 @@ import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
-import { gatewayAutostart, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAutostart, keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -436,7 +437,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
         const conversationId = incoming.conversationId || 'self';
         const content = modelUnavailable(err)
-          ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content })
+          ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content }, err)
           : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
         await imessage.send(conversationId, { channel: 'imessage', content });
       }
@@ -480,6 +481,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setChannelRegistry(channelRegistry);
 
+  server.setModelName(() => assistant.getModel());
+
   // Expose agents to UI
   server.setAgentList(() => {
     const list: { id: string; type: string; description?: string }[] = [];
@@ -496,17 +499,20 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
+    let agentLogs: string[] = [];
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal,
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, logs => { agentLogs = logs; },
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
+      agentLogs,
+      model: assistant.getModel(),
       finishReason: 'stop' as const,
     };
   });
@@ -791,8 +797,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   };
 
   process.on('SIGINT', async () => {
-    await cleanup();
-    process.exit(0);
+    // Stopped on purpose, also when cleaning up fails: any other code makes a supervisor start it again.
+    try { await cleanup(); } catch (error) { console.error('Stopping was not clean:', error); } finally { process.exit(0); }
   });
 
   return { port, cleanup };
@@ -914,6 +920,7 @@ program
 
     if (options.daemon) {
       recordCrashes();
+      keepGateway();
       const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);
@@ -972,6 +979,7 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
+registerRerunCommand(program);
 registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
@@ -1512,6 +1520,7 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
+      { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];
 
     console.log(`\n${EMOJI} This will delete:\n`);
@@ -1537,7 +1546,7 @@ program
     for (const f of filesToDelete) {
       try {
         if (fs.existsSync(f.path)) {
-          fs.unlinkSync(f.path);
+          fs.rmSync(f.path, { recursive: true });
           console.log(chalk.green(`  ✓ Deleted ${f.label}`));
           deleted++;
         }
@@ -1679,7 +1688,11 @@ channelCmd
     }
   });
 
-program.parseAsync().catch(error => {
+// The Mac app starts its gateway with these words, also one installed long ago. A `--port` of the whole program would take the one of `gateway --port` away.
+const args = process.argv.slice(2);
+if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
+
+program.parseAsync(args, { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
 });

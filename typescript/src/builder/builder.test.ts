@@ -4,11 +4,13 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { addMiss, misses } from './misses.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { findingId, findings, note, type Finding } from '../findings/index.js';
+import { closeFinding, findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
-  storeState, sweepLive, type Deps } from './index.js';
+import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followMain, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+  storeState, sweepLive, type Deps, type Ran } from './index.js';
+import { toRepair } from './state.js';
+import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -24,7 +26,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, wait: async () => {}, brake: async () => undefined, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -73,6 +75,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
+/** What of this program still runs, with the watchdogs beside it: a failure then says which of them did not do its part.
+ * One that has ended and that nobody has taken note of yet (Z) runs no more, although a signal to it is still accepted. */
+function left(pid: number): string[] {
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat=,args='], { encoding: 'utf8', maxBuffer: 2 ** 26 }).split('\n').map(row => row.trim());
+  const mine = rows.filter(row => row.startsWith(`${pid} `) && !/^\d+ +\d+ +\d+ +Z/.test(row));
+  return mine.length ? [...mine, ...rows.filter(row => row.includes('let root=0;'))].map(row => row.slice(0, 120)) : [];
+}
+
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled for 9 s')!;
@@ -117,6 +127,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       expect(trees).toEqual(['fixed']);
       expect(words).toContain('**Run on a live member** that was thrown away, alone and without a pack: main updated itself to the change; it went back.');
       expect(buildState(home).attempts[f.id].approved).toBe(true);
+      expect(buildState(home).attempts[f.id].lived).toBe(git(bare, 'rev-parse', `build/${f.id}`)); // That commit and no other.
     });
 
     it('gives a failure back to the writer, and runs what comes of it again', async () => {
@@ -137,9 +148,10 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
 
     it('does not hold it against the change when no member could be set up, and does not hide it', async () => {
       writer(product + says());
-      const { done } = await built({ ran: [], unsure: 'setting up the member: npm had no network' });
+      const { f, done } = await built({ ran: ['main updated itself to the change'], unsure: 'setting up the member: npm had no network' });
       expect(done.status).toBe('opened');
       expect(words).toContain('**Not run on a live member.** It could not be: setting up the member: npm had no network.');
+      expect(buildState(home).attempts[f.id].lived).toBeUndefined(); // Not knowing is not holding.
     });
 
     it('is not started for a change no member runs', async () => {
@@ -189,6 +201,82 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('another member asked for it, so a person merges it');
     configure({});
     expect(await build(home, deps(), { asked: true, id: 'ffff' })).toMatchObject({ status: 'nothing' });
+  });
+
+  it('takes a step of growth from main when nothing is broken and the owner allows it, and never merges that by itself', async () => {
+    const step = '# It greets a new neighbour\n\n## Why\nThey meet.\n\n## Done when\nA test shows it.\n\n## Leave alone\nWho may approve.\n';
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    const lies = (name: string, text?: string) => {
+      mkdirSync(join(installed, 'growth'), { recursive: true });
+      if (text === undefined) rmSync(join(installed, name)); else writeFileSync(join(installed, name), text);
+      git(installed, 'add', '-A'); git(installed, 'commit', '-qm', 'a step'); git(installed, 'push', '-q', 'origin', 'main');
+    };
+    lies('growth/greet.md', step);
+    lies('growth/vague.md', '# Be better\n\n## Why\n\n## Done when\nIt is.\n');
+    expect(steps(installed)).toMatchObject([{ job: { subject: 'It greets a new neighbour' } }, { file: 'growth/vague.md', wrong: 'it says nothing under "## Why" and "## Leave alone"' }]);
+    const start = vi.fn();
+    const tend = () => tendBuilder(home, start, Date.now(), true, () => installed);
+    configure({ mode: 'merge' });
+    tend();
+    expect(start).not.toHaveBeenCalled();
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+
+    configure({ mode: 'merge', grow: true });
+    // A fault comes first.
+    const fault = note(home, 'stall', 'gateway', 'It stalled')!;
+    expect(upNext(home, buildSettings(home), buildState(home), installed)?.id).toBe(fault.id);
+    closeFinding(home, fault.id, 'gone');
+    tend();
+    expect(start).toHaveBeenCalledTimes(1);
+    writer(`if(task.includes('Take growth/greet.md away: what lies'))fs.rmSync('growth/greet.md');fs.writeFileSync('told.txt',task);` + fixes + says());
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
+    const [id, a] = Object.entries(buildState(home).attempts)[0];
+    expect(git(bare, 'show', `build/${id}:told.txt`)).toContain('> A test shows it.');
+    expect(git(bare, 'ls-tree', '--name-only', `build/${id}`, 'growth/')).toBe('growth/vague.md');
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('**Answers** the step in `growth/greet.md`');
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('it is a step of growth, and the builder never merges one');
+    expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('it adds something new, so somebody else judges and merges it');
+    // A build from before there were steps knows neither this kind nor the field. It can read the rest, and leaves the merge to a person.
+    expect(a).toMatchObject({ foreign: true, step: { kind: 'growth' } });
+    expect(a.fault).toBeUndefined();
+    expect(holdsMerge(buildSettings(home), { ...a, step: undefined }, {} as never)).toContain('a person merges it');
+
+    // One at a time, and the one that waits does not stand in the way of a fault.
+    lies('growth/later.md', step.replace('greets', 'visits'));
+    configure({ mode: 'merge', grow: true, maxOpen: 1, perDay: 9 });
+    expect(upNext(home, buildSettings(home), buildState(home), installed)).toBeUndefined();
+    const second = note(home, 'stall', 'gateway', 'It stalled again')!;
+    writer(fixes + says());
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
+    expect(buildState(home).attempts[second.id].outcome).toBe('opened');
+    expect(await build(home, deps())).toMatchObject({ status: 'refused', message: expect.stringContaining('1 pull requests of its own') });
+
+    // Taken back on main: its pull request is not repaired by itself any more.
+    lies('growth/greet.md');
+    const s = buildState(home);
+    s.attempts[id].broken = { head: s.attempts[id].head! };
+    storeState(home, s);
+    pr = { number: 7, title: 't', body: 'b', state: 'OPEN', isDraft: false, headRefOid: s.attempts[id].head, mergeStateStatus: 'DIRTY', files: [{ path: 'src.js' }], reviews: [], comments: [], statusCheckRollup: [] };
+    expect(await repair(home, deps())).toMatchObject({ status: 'nothing', message: expect.stringContaining('growth/greet.md is not on main any more') });
+    expect(buildState(home).attempts[id].broken).toBeUndefined();
+    if (process.env.KEEP_STATE) writeFileSync(process.env.KEEP_STATE, readFileSync(join(home, 'build/state.json')));
+  });
+
+  it('leaves a step that was changed or taken back on main since this copy was installed', async () => {
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    mkdirSync(join(installed, 'growth'));
+    writeFileSync(join(installed, 'growth/greet.md'), '# Greet\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n');
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'never on main');
+    const other = join(installed, 'growth/other.md'), text = '# Other\r\n\r\n## Why\r\n\r\nw\r\n\r\n## Done when\r\nd\r\n\r\n## Leave alone\r\nl\r\n'; // As Windows writes it.
+    configure({ mode: 'pr', grow: true });
+    expect(await build(home, deps())).toEqual({ status: 'nothing', message: 'growth/greet.md is not on main any more as it was; nothing to build.' });
+    expect(did('create')).toEqual([]);
+    // The one behind it has its turn.
+    writeFileSync(other, text);
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'another');
+    expect(upNext(home, buildSettings(home), buildState(home), installed)?.file).toBe('growth/other.md');
   });
 
   it('opens a draft that says so when the reader still objects', async () => {
@@ -498,7 +586,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     const pids = join(root, 'pids');
     expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('publishes nothing when it is told to stop while the reader reads', async () => {
@@ -518,7 +606,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writeFileSync(join(root, 'tool.cjs'), `const c=require('child_process').spawn('sleep',['47'],{detached:true,stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(pids)},String(c.pid));setTimeout(()=>{},60000)`);
     expect(await run([process.execPath, join(root, 'tool.cjs')], root, 3000)).toMatchObject({ code: null });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('does not wait for something the program left holding its output', async () => {
@@ -528,18 +616,23 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(Date.now() - started).toBeLessThan(18_000);
   });
 
-  it('takes the program down with it when it is killed outright', async () => {
-    // A real second process runs run(), is killed with no chance to clean up, and must not leave the program behind.
-    const pids = join(root, 'pids');
-    const file = join(root, 'long.sh');
-    writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
-    const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
-      `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
-    await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000 });
-    const pid = Number(readFileSync(pids, 'utf8'));
-    expect(() => process.kill(pid, 0)).not.toThrow();
-    parent.kill('SIGKILL');
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 15_000 });
+  it('takes the program down with it when it is killed outright, also at the moment the program starts', async () => {
+    // Real second processes run run(), are killed with no chance to clean up, and must not leave the program behind.
+    await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+      const pids = join(root, `pids${i}`), file = join(root, `long${i}.sh`);
+      writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
+      const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
+        `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
+      await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000, interval: 1 });
+      const pid = Number(readFileSync(pids, 'utf8'));
+      parent.kill('SIGKILL');
+      await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 15_000 });
+    }));
+  });
+
+  it('says when a program could not be started', async () => {
+    expect(await run([join(root, 'no-such-program')], root, 10_000)).toMatchObject({ code: null, out: expect.stringContaining('no-such-program') });
+    expect(await run([process.execPath, '-e', 'process.stdin.on("end",()=>process.exit(3)).resume()'], root, 10_000)).toMatchObject({ code: 3 }); // Nothing to read, and its own code.
   });
 
   it('cleans up when it is stopped by hand, and does not count that as a try', async () => {
@@ -590,6 +683,15 @@ describe('merging its own', () => {
     expect(buildState(home).attempts[f.id].tries).toBe(0);
   });
 
+  it('does not merge what its reader left a point in', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    open(f); pr = green;
+    const s = buildState(home); s.attempts[f.id].noted = true; storeState(home, s);
+    configure({ mode: 'merge', mergePaths: ['typescript/src/'] });
+    expect((await followPulls(home, deps()))[0]).toContain('somebody else merges it');
+    expect(did('merge')).toEqual([]);
+  });
+
   it.each([
     [{ isDraft: true }, 'still has objections'], [{ headRefOid: 'b'.repeat(40) }, 'changed after'],
     [{ files: [{ path: 'typescript/src/needs/index.ts' }] }, 'a person merges'], [{ files: [] }, 'file list'],
@@ -604,6 +706,42 @@ describe('merging its own', () => {
     pr = { ...green, ...change };
     expect((await followPulls(home, deps()))[0]).toContain(why);
     expect(did('merge')).toEqual([]);
+  });
+
+  describe('what held on a live member', () => {
+    const updater = 'typescript/src/lan/activity.ts';
+    const opened = (lived: string | undefined, file = updater) => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f);
+      const s = buildState(home);
+      Object.assign(s.attempts[f.id], { files: [file], lived });
+      storeState(home, s);
+      pr = { ...green, files: [{ path: file }] };
+    };
+    it('merges by itself only when the owner said so, and only that commit', async () => {
+      opened(head);
+      configure({ mode: 'merge' });
+      expect((await followPulls(home, deps()))[0]).toContain(`a person merges changes to ${updater}`);
+      configure({ mode: 'pr', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('merging is left to a person');
+      configure({ mode: 'merge', mergeProven: true });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+    });
+    it.each([['never ran', undefined, updater], ['another commit ran', 'b'.repeat(40), updater]])('waits for a person when %s', async (_, lived, file) => {
+      opened(lived, file);
+      configure({ mode: 'merge', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('a person merges');
+      expect(did('merge')).toEqual([]);
+    });
+    it('never covers who may approve, sign in, pair or merge, nor what nobody listed', () => {
+      const set = { mergePaths: [] };
+      const kept = ['needs/index.ts', 'lan/gate.ts', 'lan/peers.ts', 'lan/server.ts', 'lan/judge.ts', 'lan/homeostasis.ts', 'lan/discovery.ts', 'gateway/server.ts', 'gateway/later.ts', 'gateway/methods/auth-methods.ts', 'security/ask-first.ts',
+        'cli/login.ts', 'cli/lease.ts', 'cli/builder.ts', 'cli/doctor.ts', 'update/state.ts', 'update/follow.ts', 'update/index.ts', 'update/detach.ts', 'update/update.test.ts', 'cli/gateway.ts', 'storage/native.ts', 'lan/stall-watch.ts', 'lan/activity.test.ts', 'builder/state.ts', 'builder/index.ts', 'builder/trial.ts', 'findings/index.ts', 'something/new.ts']
+        .map(f => `typescript/src/${f}`).concat('.github/workflows/ci.yml', 'typescript/package.json', 'typescript/package-lock.json', 'install.sh', 'docs/hive-protocol.md', 'docs/builder.md');
+      expect(needsPerson(kept, set, true)).toEqual(kept);
+      expect(needsPerson([updater, 'changes/x.md'], set, true)).toEqual([]);
+      expect(needsPerson([updater], set)).toEqual([updater]);
+    });
   });
 
   describe('keeps count of what went in as it was made', () => {
@@ -626,6 +764,7 @@ describe('merging its own', () => {
       ['a draft that a person merged', {}, { outcome: 'draft', approved: false }, 'its own reader still objected'],
       ['repaired', {}, { mended: 'repaired after an outside read' }, 'repaired after an outside read'],
       ['failed its checks', {}, { broken: { head } }, 'its checks failed'],
+      ['merged over an objection', {}, { broken: { head, read: 'It fails with two at once.' } }, 'a reader held something against it'],
       ['changed by somebody', { headRefOid: other }, {}, 'somebody else changed it'],
     ])('not one that was %s', async (_, change, attempt, why) => {
       expect(await ended(change, attempt)).toMatchObject({ asMade: 'no', why: expect.stringContaining(why) });
@@ -662,6 +801,36 @@ describe('merging its own', () => {
     const real = deps();
     expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
     expect(did('merge')).toEqual([]);
+  });
+
+  it('merges nothing while main is not well, or nobody can say, and asks only when nothing else is in the way', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    let asked = 0;
+    const why = { ...deps(), brake: async () => { asked++; return 'main is broken'; } };
+    expect((await followPulls(home, why))[0]).toContain('merging is left to a person');
+    expect(asked).toBe(0);
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, why))[0]).toContain('main is broken');
+    expect(did('merge')).toEqual([]);
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+  });
+
+  it('does not merge what was switched off while it asked about main', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, { ...deps(), brake: async () => { configure({ mode: 'off' }); return undefined; } }))[0]).toContain('merging is left to a person');
+    expect(did('merge')).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('takes only a clear answer about main for a yes', async () => {
+    const says = async (text: string) => { const script = join(home, 'well.py'); writeFileSync(script, text); return brake('o/r', script); };
+    expect(await says('import sys\nassert sys.argv[1:] == ["--repo", "o/r"]\nprint("main is well.")')).toBeUndefined();
+    expect(await says('import sys\nprint("Broken: TypeScript (Node 22). It came with one of these:")\nsys.exit(1)')).toMatch(/^main is broken \(TypeScript \(Node 22\)/);
+    expect(await says('import sys\nprint("Cannot tell: no answer")\nsys.exit(2)')).toMatch(/^cannot tell whether main is well \(Cannot tell: no answer/);
+    expect(await says('raise Exception("Broken: not said")')).toMatch(/^cannot tell/);
+    expect(await brake('o/r', join(home, 'not-there.py'))).toMatch(/^cannot tell/);
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {
@@ -751,6 +920,320 @@ describe('merging its own', () => {
     expect(next(findings(home), buildState(home))).toBeUndefined();
   });
 
+  describe('closed because it went to main as part of another one', () => {
+    const at = '2026-12-22T12:00:00Z', later = '2026-12-22T14:00:00Z';
+    const seed = (...args: string[]) => git(join(root, 'seed'), ...args);
+    /** Forty lines, some of them other ones, and what is added at the end. */
+    const text = (other: Record<number, string> = {}, end = '') => Array.from({ length: 40 }, (_, i) => `${other[i] ?? `line ${i}`}\n`).join('') + end;
+    const fix = { 5: 'waits less', 30: 'and stops' };
+    const on = (when: string, ...args: string[]) => { vi.stubEnv('GIT_COMMITTER_DATE', when); seed(...args); vi.stubEnv('GIT_COMMITTER_DATE', undefined); };
+    const push = () => seed('push', '-qf', bare, 'main');
+    const put = (message: string, when: string, files: Record<string, string>) => {
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(root, 'seed', name), body);
+      seed('add', '.'); on(when, 'commit', '-qm', message); push();
+    };
+    /** Both fixes, whose tests stand at the same place, and the one without the other. */
+    const whole = { 'a.js': text({ ...fix, 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\ntests the stall\n'), 'CHANGELOG.md': 'Both\n' };
+    const without = { 'a.js': text({ 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\n') };
+    const message = 'Together: two fixes (#9)\n\n* Fix the stall';
+    const closed = () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f); pr = { ...green, state: 'CLOSED', comments: [{ body: 'Landed on main as part of #9.' }] };
+      return f;
+    };
+    beforeEach(() => {
+      put('before', '2026-12-22T09:00:00Z', { 'a.js': text(), 'a.test.js': text(), 'CHANGELOG.md': 'Old\n' });
+      seed('checkout', '-qb', 'fix');
+      put('Fix the stall', '2026-12-22T10:00:00Z', { 'a.js': text(fix), 'a.test.js': text({}, 'tests the stall\n'), 'CHANGELOG.md': 'Mine\n' });
+      seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+    });
+
+    it('closes the finding as fixed there', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Something else (#10)\n\n* Fix the stall', later, { 'b.js': 'b' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(findings(home)).toEqual([]);
+      expect(findings(home, true)[0].closed?.why).toBe('fixed in #9');
+      expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'merged', tries: 0 });
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes the time and the number of the merge that brought its commit along', async () => {
+      const f = closed();
+      put('Other work (#8)', '2026-12-22T11:00:00Z', { 'b.js': 'b' });
+      on(at, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #9 from someone/together', 'fix'); push();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes where it went in again after it was taken out', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Revert "Together: two fixes (#9)" (#10)', '2026-12-22T13:00:00Z', without);
+      put('Together, once more (#11)', later, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #11']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 11, at: Date.parse(later) }]);
+    });
+
+    it.each([
+      ['closes the finding when main has its deletion of a file', false, '#7 gateway: merged in #9'],
+      ['stays a no when main has a changed form of the file back that it deleted', true, '#7 gateway: closed'],
+    ])('%s', async (_name, back, said) => {
+      closed();
+      seed('checkout', '-q', 'fix'); seed('rm', '-q', 'a.js'); seed('commit', '-qm', 'Not needed'); seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main'); seed('rm', '-q', 'a.js');
+      put(message, at, { 'a.test.js': whole['a.test.js'] });
+      if (back) put('Needed after all (#10)', later, { 'a.js': text({ 17: 'another fix' }) });
+      expect(await followPulls(home, deps())).toEqual([said]);
+      expect(findings(home)).toHaveLength(back ? 1 : 0);
+    });
+
+    it.each([
+      ['closes the finding when main may run a file as the fix wants', 'a.test.js', true, '#7 gateway: merged in #9'],
+      ['stays a no when main has the lines of a file but may not run it', 'a.test.js', false, '#7 gateway: closed'],
+      ['closes the finding when both added a file that may be run', 'new.sh', true, '#7 gateway: merged in #9'],
+      ['stays a no when both added a file and main may not run it', 'new.sh', false, '#7 gateway: closed'],
+    ])('%s', async (_name, file, runs, said) => {
+      closed();
+      const mayRun = () => { seed('add', '.'); seed('update-index', '--chmod=+x', file); seed('commit', '-q', '--amend', '--no-edit'); seed('reset', '-q', '--hard'); };
+      seed('checkout', '-q', 'fix');
+      writeFileSync(join(root, 'seed', file), text({}, 'tests the stall\n')); mayRun();
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, [file]: whole['a.test.js'] });
+      if (runs) { mayRun(); push(); }
+      expect(await followPulls(home, deps())).toEqual([said]);
+      expect(findings(home)).toHaveLength(runs ? 0 : 1);
+    });
+
+    it.each<[string, () => void]>([
+      ['main does not have it', () => {}],
+      ['one place of it was left out', () => put(message, at, { ...whole, 'a.js': text({ 5: fix[5], 17: 'another fix' }) })],
+      ['its test was left out', () => put(message, at, { ...whole, 'a.test.js': without['a.test.js'] })],
+      ['main has another fix in its place', () => put(message, at, { ...whole, 'a.js': text({ 5: 'waits elsewhere', 30: 'and goes on' }) })],
+      ['it was taken out again', () => { put(message, at, whole); put('Without it (#10)', later, without); }],
+      ['main changed the same lines since', () => { put(message, at, whole); put('Wait as before (#10)', later, { 'a.js': text({ ...fix, 5: 'waits as before' }) }); }],
+      ['it was taken out after main went on from there', () => { put(message, at, whole); put('More (#10)', at, { 'a.js': text({ 5: 'x', 30: 'y' }) }); put('Without it (#11)', later, without); }],
+    ])('stays a no when %s, whatever a comment or a message says', async (_name, onMain) => {
+      closed(); onMain();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+      expect(findings(home)).toHaveLength(1);
+    });
+
+    it.each<[string, Record<number, string>, boolean]>([
+      ['the line after it', { 6: 'other' }, true],
+      ['the line before it', { 4: 'other' }, true],
+      ['the lines on both sides', { 4: 'other', 6: 'another' }, true],
+      ['the line after it, and put the old one back there', { 6: 'line 5' }, false],
+      ['the line after it, and not the fix', { 5: 'line 5', 6: 'other' }, false],
+    ])('knows whether the fix is there when main changed %s', async (_name, beside, there) => {
+      const files = { ...whole, 'a.js': text({ ...fix, 17: 'another fix', ...beside }) };
+      for (const since of [false, true]) {
+        closed();
+        if (since) { seed('reset', '-q', '--hard', 'HEAD^'); put(message, at, whole); put('Beside it (#10)', later, files); } else put(message, at, files);
+        expect(await followPulls(home, deps())).toEqual([`#7 gateway: ${there ? 'merged in #9' : 'closed'}`]);
+        expect(findings(home)).toHaveLength(there ? 0 : 1);
+      }
+    });
+
+    it.each<[string, string, string, boolean]>([
+      ['one line became two, both there', 'one\ntwo', 'one\ntwo\nother', true],
+      ['one line became two, one of them there', 'one\ntwo', 'one\nother', false],
+      ['a line was put in', 'line 5\none', 'line 5\none\nother', true],
+      ['a line was only taken out', '', 'other', false],
+      ['a line became another, and main has one more there', 'one', 'one\nline 5 again\nline 6', false],
+    ])('beside a changed line: %s', async (_name, wanted, onMain, there) => {
+      closed();
+      const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}\n`).join('');
+      seed('checkout', '-q', 'fix');
+      put('Another way', '2026-12-22T10:30:00Z', { 'a.js': `${lines(0, 5)}${wanted && `${wanted}\n`}${lines(6, 40)}` });
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, 'a.js': `${lines(0, 5)}${onMain}\n${lines(7, 40)}` });
+      expect(await followPulls(home, deps())).toEqual([`#7 gateway: ${there ? 'merged in #9' : 'closed'}`]);
+    });
+
+    it('is a no when main still has, in other words, a line the change took out', async () => {
+      closed();
+      const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}\n`).join('');
+      seed('checkout', '-q', 'fix');
+      put('Another way', '2026-12-22T10:30:00Z', { 'a.js': `${lines(0, 5)}waits less\n${lines(7, 40)}` });
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, 'a.js': `${lines(0, 5)}waits less\nline 6 as well\n${lines(8, 40)}` });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+    });
+
+    /** Git as it is, but for joining two trees. */
+    const joins = (how: string) => {
+      const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      mkdirSync(join(root, 'odd'));
+      writeFileSync(join(root, 'odd/git'), `#!/bin/sh\ncase " $* " in *" merge-tree "*) ${how};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+      vi.stubEnv('PATH', `${join(root, 'odd')}:${process.env.PATH}`);
+    };
+    it.skipIf(process.platform === 'win32')('looks again when git failed, and takes that for no answer', async () => {
+      closed(); put(message, at, whole);
+      joins(`[ -f ${join(root, 'failed')} ] || { touch ${join(root, 'failed')}; echo 'fatal: No space left on device' >&2; exit 128; }`);
+      expect((await followPulls(home, deps()))[0]).toContain('could not look');
+      expect(buildState(home).score).toEqual([]);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+    });
+    it.skipIf(process.platform === 'win32')('is a no with a git that cannot join two trees', async () => {
+      closed(); put(message, at, whole);
+      joins("echo 'usage: git merge-tree <base-tree> <branch1> <branch2>' >&2; exit 129");
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+    });
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('looks also where nobody may list the temp folder', async () => {
+      const tmp = join(root, 'tmp'); mkdirSync(tmp); closed(); put(message, at, whole);
+      vi.stubEnv('TMPDIR', tmp); chmodSync(tmp, 0o333);
+      try { expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']); } finally { chmodSync(tmp, 0o700); }
+    });
+    it('takes away what a killed look left, and not that of one that runs', async () => {
+      const tmp = join(root, 'tmp'); mkdirSync(tmp); for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, tmp);
+      const dead = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+      for (const pid of [dead, process.ppid]) mkdirSync(join(tmp, `openrappter-landed-${pid}-abc123`));
+      closed(); put(message, at, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(readdirSync(tmp).filter(name => name.startsWith('openrappter-landed-'))).toEqual([`openrappter-landed-${process.ppid}-abc123`]);
+    });
+
+    describe('after it took main in', () => {
+      /** The pull request takes main in, from either side, and has these files then. */
+      const takeIn = (files: Record<string, string>, turned = false) => {
+        const [onto, other] = turned ? ['main', 'fix'] : ['fix', 'main'];
+        seed('checkout', '-q', '--detach', onto);
+        try { seed('merge', '-q', '--no-ff', '--no-commit', other); } catch { /* In conflict: settled by what is written now. */ }
+        for (const [name, body] of Object.entries(files)) writeFileSync(join(root, 'seed', name), body);
+        seed('add', '.'); seed('commit', '-qm', 'Take main in'); seed('push', '-qf', bare, 'HEAD:refs/pull/7/head');
+        seed('checkout', '-q', 'main');
+      };
+      const half = { 'a.js': text({ 5: fix[5] }) }, mine = { 'a.js': text(fix), 'a.test.js': text({}, 'tests the stall\n') };
+
+      it.each([['', false], [', from the other side', true]])('stays a no when main took back the half it had by then%s', async (_name, turned) => {
+        closed();
+        put('One half (#8)', '2026-12-22T11:00:00Z', half);
+        takeIn(mine, turned);
+        put('Revert "One half (#8)" (#9)', at, { 'a.js': text() });
+        put('The other half (#10)', later, { ...mine, 'a.js': text({ 30: fix[30] }) });
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+        expect(findings(home)).toHaveLength(1);
+      });
+
+      it('closes the finding when main had both halves, one before and one after', async () => {
+        closed();
+        put('One half (#8)', '2026-12-22T11:00:00Z', half);
+        takeIn(mine);
+        put('The other half (#9)', at, mine);
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      });
+
+      it('closes the finding when main had all of it by then', async () => {
+        const f = closed();
+        put(message, at, whole);
+        takeIn(whole);
+        put('Something else (#10)', later, { 'b.js': 'b' });
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+        expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+      });
+
+      it('looks for the change as it became when main had nothing of it by then', async () => {
+        closed();
+        put('Other work (#8)', '2026-12-22T11:00:00Z', { 'b.js': 'b' });
+        const reworked = { ...mine, 'a.js': text({ ...fix, 5: 'waits even less' }) };
+        takeIn(reworked);
+        put(message, at, reworked);
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      });
+
+      it.each([
+        ['closes the finding when a line was reworked after a conflict in another file', 'waits even less', '#7 gateway: merged in #9'],
+        ['stays a no when main has only the first form of a line that was reworked later', fix[5], '#7 gateway: closed'],
+      ])('%s', async (_name, onMain, said) => {
+        closed();
+        put('Another test (#8)', '2026-12-22T11:00:00Z', { 'a.test.js': without['a.test.js'] });
+        takeIn({ ...mine, 'a.test.js': whole['a.test.js'] });
+        seed('checkout', '-q', '--detach', git(bare, 'rev-parse', 'refs/pull/7/head').trim());
+        writeFileSync(join(root, 'seed', 'a.js'), text({ ...fix, 5: 'waits even less' }));
+        seed('commit', '-qam', 'Better'); seed('push', '-qf', bare, 'HEAD:refs/pull/7/head'); seed('checkout', '-q', 'main');
+        put(message, at, { 'a.js': text({ ...fix, 5: onMain }), 'a.test.js': whole['a.test.js'] });
+        expect(await followPulls(home, deps())).toEqual([said]);
+      });
+    });
+
+    it('looks again when GitHub does not answer', async () => {
+      const f = closed();
+      expect((await followPulls(home, { ...deps(), remote: () => join(root, 'nowhere') }))[0]).toContain('could not look');
+      expect(buildState(home).attempts[f.id].outcome).toBe('opened');
+      // Nothing is counted before there is an answer, and then once.
+      expect(buildState(home).score).toEqual([]);
+      put(message, at, whole);
+      await followPulls(home, deps());
+      await followPulls(home, deps());
+      expect(buildState(home).score).toEqual([{ id: f.id, pr: 7, at: Date.parse(at), asMade: 'unclear', why: '' }]);
+    });
+
+    it('counts two that went in with one other as two, under their own numbers and neither way', async () => {
+      const f = closed(), g = note(home, 'stall', 'pack', 'It stalled too')!;
+      const s = buildState(home);
+      // Neither way also when it was repaired before.
+      s.attempts[g.id] = { ...s.attempts[f.id], subject: 'pack', pr: 8, mended: 'its checks failed' };
+      storeState(home, s);
+      seed('push', '-q', bare, 'fix:refs/pull/8/head');
+      put(message, at, whole);
+      const base = deps();
+      const both = { ...base, gh: async (...args: string[]) => args[1] === 'view' ? JSON.stringify({ ...pr, number: Number(args[2]) }) : base.gh(...args) };
+      expect((await followPulls(home, both)).sort()).toEqual(['#7 gateway: merged in #9', '#8 pack: merged in #9']);
+      expect(buildState(home).score.map(x => [x.id, x.pr, x.asMade]).sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual([[f.id, 7, 'unclear'], [g.id, 8, 'unclear']]);
+    });
+
+    it('is downloaded once when it is closed for good', async () => {
+      closed();
+      let asked = 0;
+      const counted = { ...deps(), remote: () => { asked++; return bare; } };
+      expect(await followPulls(home, counted)).toEqual(['#7 gateway: closed']);
+      expect(asked).toBe(1);
+      expect(await followPulls(home, counted)).toEqual([]);
+      expect(await build(home, counted)).not.toMatchObject({ status: 'opened' });
+      expect(asked).toBe(1);
+    });
+
+    it.skipIf(process.platform === 'win32')('is not downloaded while a newer one is open', async () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      const one = { mergedAt: null, isCrossRepository: false, headRefOid: head };
+      taken = [{ ...one, number: 8, state: 'OPEN' }, { ...one, number: 7, state: 'CLOSED' }];
+      let asked = 0;
+      expect(await build(home, { ...deps(), remote: () => { asked++; return bare; } }, { asked: true })).toMatchObject({ message: `#8 already covers ${f.id} (open).` });
+      expect(asked).toBe(0);
+    });
+
+    it.skipIf(process.platform === 'win32')('builds the fault again when main changed the fixed lines after the merge was noted', async () => {
+      const f = closed();
+      put(message, at, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      put('Wait as before (#10)', later, { 'a.js': text({ ...fix, 5: 'waits as before' }) });
+      note(home, 'stall', 'gateway', 'It stalled');
+      taken = [{ number: 7, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: head }];
+      const mergedAt = (when: number) => { const s = buildState(home); s.score[0].at = when; storeState(home, s); };
+      // Not seen since the merge: nothing to build, and it stays noted as merged.
+      mergedAt(Date.now() + 60_000);
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ message: `#7 already covers ${f.id} (merged).` });
+      expect(buildState(home).attempts[f.id].outcome).toBe('merged');
+      mergedAt(Date.now() - 60_000);
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+
+    it.skipIf(process.platform === 'win32')('does not keep the fault from being built when it comes back', async () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      taken = [{ number: 7, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: head }];
+      put(message, new Date(f.last + 60_000).toISOString(), whole);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `#7 already covers ${f.id} (merged).` });
+      on(new Date(f.last - 60_000).toISOString(), 'commit', '-q', '--amend', '--no-edit'); push();
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+  });
+
   it('merges only listed places by itself, and looks at the old name of a renamed file', () => {
     const person = ['.github/workflows/ci.yml', '.claude/settings.json', '.husky/pre-commit', 'docs/hive-protocol.md', 'docs/builder.md', 'docs/stand-in.md', 'CLAUDE.md', 'install.sh',
       'Dockerfile', 'keeper/keeper.py', 'typescript/package.json', 'typescript/vitest.config.ts', 'typescript/src/builder/state.ts', 'typescript/src/needs/stand-in.ts',
@@ -761,6 +1244,75 @@ describe('merging its own', () => {
     expect(needsPerson(['typescript/src/lan/wake.ts', 'typescript/src/lanes.ts'], { mergePaths: ['typescript/src/lan/'] })).toEqual(['typescript/src/lanes.ts']);
     const moved = { at: 1, tries: 1, outcome: 'opened' as const, subject: 'x', why: '', pr: 7, head, approved: true, files: ['typescript/src/lan/gate.ts', 'typescript/src/tui/a.ts'], based: 0 };
     expect(holdsMerge({ ...buildSettings(home), mode: 'merge' }, moved, green as never)).toBe('a person merges changes to typescript/src/lan/gate.ts');
+  });
+});
+
+describe('what fails on main on GitHub', () => {
+  const gh = (run: object, jobs: object[], logs: Record<string, string>): Deps => ({ ...deps(), gh: async (...args) => {
+    calls.push(args);
+    if (args[1] === 'list') return JSON.stringify([run]);
+    if (args.includes('--json')) return JSON.stringify({ jobs });
+    return logs[args[args.indexOf('--job') + 1]];
+  } });
+  const at = (text: string) => text.split('\n').map(row => `TypeScript\tRun npm test\t2026-12-23T10:00:00.0000000Z ${row}`).join('\n');
+  const failing = at('⎯⎯ Failed Tests 2 ⎯⎯\n FAIL  src/a.test.ts > waits\nError: x\n FAIL  src/b.test.ts > answers\nError: y\n Test Files  2 failed | 9 passed (11)');
+  const ran = [{ conclusion: 'failure' }];
+
+  it('files one finding of kind test per test file that failed, with the test and the check, and not when nothing ran', async () => {
+    const jobs = [{ databaseId: 1, name: 'TypeScript (Node 20)', conclusion: 'failure', steps: ran }, { databaseId: 2, name: 'TypeScript (Node 22)', conclusion: 'failure', steps: ran },
+      { databaseId: 3, name: 'Python (3.12)', conclusion: 'cancelled', steps: ran }, { databaseId: 4, name: 'Boundary check', conclusion: 'failure', steps: [] }];
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, jobs, { 1: failing, 2: failing, 3: failing, 4: failing });
+    expect(await followMain(home, api)).toEqual(['main: src/a.test.ts fails on main on GitHub', 'main: src/b.test.ts fails on main on GitHub']);
+    const a = findings(home).find(f => f.subject === 'src/a.test.ts fails on main on GitHub')!;
+    expect(a).toMatchObject({ kind: 'test', count: 1, detail: 'Failed in the check TypeScript (Node 20), TypeScript (Node 22) of CI run 9 on main: src/a.test.ts > waits' });
+    expect(calls.filter(c => c.includes('--job')).map(c => c[c.indexOf('--job') + 1])).toEqual(['1', '2']);
+    expect(await followMain(home, api)).toEqual([]); // The same run counts once.
+    noteShaky(home, [], []); // All passing here says nothing about another system.
+    expect(next(findings(home).filter(f => f.subject.endsWith('on GitHub')), buildState(home))).toMatchObject({ kind: 'test', count: 1 }); // It is built.
+    expect(findings(home).find(f => f.id === a.id)!.count).toBe(1);
+    await followMain(home, gh({ databaseId: 10, conclusion: 'success' }, [], {}));
+    expect(findings(home).filter(f => f.kind === 'test')).toEqual([]);
+  });
+
+  it('is looked at every two hours by itself, also when there is nothing else to do', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now, true);
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 2 * hour });
+    try { await followMain(home, gh({ databaseId: 9, conclusion: 'success' }, [], {})); } finally { vi.useRealTimers(); }
+    tendBuilder(home, start, now + 3 * hour, true); // It has looked.
+    expect(start).toHaveBeenCalledTimes(1);
+    tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
+    expect(start).toHaveBeenCalledTimes(2);
+    configure({ mode: 'off' });
+    tendBuilder(home, start, now + 9 * hour, true);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits two hours again also when it could not look', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now - 2 * hour, true);
+    const none: Deps = { ...deps(), gh: async () => { throw new Error('spawn gh ENOENT'); } };
+    expect(await followMain(home, none)).toEqual([expect.stringContaining('spawn gh ENOENT')]);
+    const out = { ...deps(), gh: async () => { throw Object.assign(new Error('Command failed'), { stderr: 'gh: Bad credentials (HTTP 401)' }); } };
+    expect((await followMain(home, out))[0]).toMatch(/^main: could not look \(gh is not signed in to GitHub: /);
+    expect(buildState(home).mainRun).toBeUndefined();
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2.1 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no private text into a finding', async () => {
+    const api = gh({ databaseId: 9, conclusion: 'failure' }, [{ databaseId: 1, name: 'TypeScript', conclusion: 'failure', steps: ran }],
+      { 1: at('⎯⎯ Failed Tests 1 ⎯⎯\n FAIL  src/a.test.ts > reaches Kitchen-Box\nError: x\n Test Files  1 failed | 9 passed (10)') });
+    await followMain(home, api);
+    expect(findings(home).map(f => f.detail)).toEqual(['Failed in the check TypeScript of CI run 9 on main']);
   });
 });
 
@@ -909,12 +1461,12 @@ it.skipIf(process.platform === 'win32')('leaves a build that still runs alone, a
 
 describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {
   // npm and npx that write down how they were called; the suite fails, and the files alone do what the test says.
-  const machine = (alone: string) => {
+  const machine = (alone: string, end = 'exit 1') => {
     const bin = join(root, 'bin');
     const dir = join(root, 'work');
     mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
-    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf '⎯⎯ Failed Tests 3 ⎯⎯\\n FAIL  src/a.test.ts > waits\\nError: x\\n FAIL  src/a.test.ts > waits more\\nError: x\\n FAIL  src/b/c.test.ts > x\\nError: x\\n Test Files  2 failed | 9 passed (11)\\n'; ${end}`);
     tool('npx', alone);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     return dir;
@@ -933,6 +1485,217 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
     expect(result.failed).toContain('broken by this change');
     expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
+  });
+
+  /** What vitest prints when these tests fail. */
+  const failing = (...tests: string[]) => `⎯⎯ Failed Tests ${tests.length} ⎯⎯\n${tests.map(t => ` FAIL  ${t}\nError: x\n`).join('')} Test Files  ${new Set(tests.map(t => t.split(' ')[0])).size} failed (2)\n`;
+  const show = (text: string) => `cat <<'END'\n${text}END\nexit 1`;
+  const waits = 'src/a.test.ts > waits', more = 'src/a.test.ts > waits more';
+
+  it('does not hold a test against the change that fails on main too', async () => {
+    const dir = machine(show(failing(waits)));
+    const asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return [0, 1].map(() => ({ code: 1, out: failing(more, waits) })); };
+    expect(await checks(dir, ['typescript/src/x.ts'], 60_000, onMain)).toEqual({ ran: ['npm run lint', 'npm run build',
+      'npm test (fails on main without this change too: src/a.test.ts > waits, src/a.test.ts > waits more; passed only when run again alone: src/b/c.test.ts > x)'], alone: ['src/b/c.test.ts'] });
+    expect(asked).toEqual([['npx', 'vitest', 'run', 'src/a.test.ts']]);
+  });
+
+  const onlyWaits = async () => [0, 1].map(() => ({ code: 1, out: failing(waits) }));
+  it('names a test that failed beside an old one of its file and then passed alone', async () => {
+    const result = await checks(machine(show(failing(waits))), ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.ran.at(-1)).toBe('npm test (fails on main without this change too: src/a.test.ts > waits; passed only when run again alone: src/a.test.ts > waits more, src/b/c.test.ts > x)');
+    expect(result.alone).toEqual(['src/a.test.ts', 'src/b/c.test.ts']);
+  });
+
+  it('holds against the change what failed alone only once and never on main, and shows the writer that run', async () => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${show(failing(waits, more))}\nfi\n${show(failing(waits))}`);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain('FAIL  src/a.test.ts > waits more');
+    expect(result.alone).toBeUndefined();
+  });
+
+  it.each([
+    ['the run of all tests', '', 'kill -9 $$'],
+    ['the first run alone', 'first', 'exit 1'],
+    ['the second run alone', 'second', 'exit 1'],
+  ])('does not excuse %s when it had to be ended, though it printed only what fails on main too', async (_, which, end) => {
+    const once = join(root, 'once'), normal = show(failing(waits));
+    const ended = `echo 'had to be ended'\n${normal.replace('exit 1', () => 'kill -9 $$')}`;
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${which === 'first' ? ended : normal}\nfi\n${which === 'second' ? ended : normal}`, end);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain(which ? 'had to be ended' : 'src/b/c.test.ts > x'); // The writer sees the run that was ended.
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+  });
+
+  it.each([
+    ['the run of all tests', 'exit 0', 'kill -9 $$', 'src/b/c.test.ts > x'],
+    ['the first run alone', "echo 'had to be ended'; kill -9 $$", 'exit 1', 'had to be ended'],
+  ])('does not excuse %s when it had to be ended, though the files then pass alone', async (_, first, end, shown) => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${first}\nfi\nexit 0`, end);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('npm test failed');
+    expect(result.failed).toContain(shown); // The writer sees the run that was ended.
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+    expect(result.alone).toBeUndefined();
+  });
+
+  it.each([
+    ['another test of that file fails here', [waits, more], [failing(waits), failing(waits)], 'x.ts'],
+    ['two of one name fail here and one there', [waits, waits], [failing(waits), failing(waits)], 'x.ts'],
+    ['it fails on main only once', [waits], [failing(waits), ''], 'x.ts'],
+    ['main could not be run', [waits], [], 'x.ts'],
+    ['the change touches that file', [waits], [failing(waits), failing(waits)], 'a.test.ts'],
+  ])('still holds it against the change when %s', async (_, here, main, file) => {
+    const dir = machine(show(failing(...here)));
+    const result = await checks(dir, [`typescript/src/${file}`], 60_000, async () => main.map(out => ({ code: out ? 1 : 0, out })));
+    expect(result.failed).toContain('npm test failed');
+    expect(result.alone).toBeUndefined();
+  });
+
+  it('leaves only the test file the change touches out of the comparison', async () => {
+    const mine = 'src/c.test.ts > mine', asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return onlyWaits(); };
+    const result = await checks(machine(show(failing(mine, waits))), ['typescript/src/c.test.ts'], 60_000, onMain);
+    expect(asked).toEqual([['npx', 'vitest', 'run', 'src/a.test.ts']]);
+    expect(result.failed).toContain('Not of this change, it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain(`FAIL  ${mine}`);
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+  });
+
+  it('knows a test that failed with two errors, which is printed twice and counted once', async () => {
+    const twice = failing(waits).replace(' Test Files', () => ` FAIL  ${waits}\nError: afterEach\n Test Files`);
+    const result = await checks(machine(show(twice)), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: twice })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  const how = (why: string) => failing(waits).replace('Error: x', () => why);
+  const late = 'Error: Test timed out in 5000ms.', wrong = "AssertionError: expected 'a' to be 'b'", broken = "TypeError: Cannot read properties of undefined (reading 'x')";
+  it.each([['main was only out of time', wrong, late], ['it fails with another error there', broken, wrong]])('holds a test against the change when %s', async (_, here, there) => {
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(there) })));
+    expect(result.failed).toContain(here);
+    expect(result.failed).not.toContain('Not of this change');
+  });
+
+  it.each([['the same error with other words', wrong, "AssertionError: expected 'c' to be 'b'"], ['out of time in both', late, 'Error: Hook timed out in 10000ms.']])('still excuses %s', async (_, here, there) => {
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(there) })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  it.each([['excuses', wrong, true], ['still holds', broken, false]])('%s a test when main was out of time in one run only and failed with words in the other', async (_, here, excused) => {
+    const main = async () => [wrong, late].map(why => ({ code: 1, out: how(why) }));
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, main);
+    expect(result.failed === undefined).toBe(excused);
+  });
+
+  it('excuses an old failure that was out of time in one of the runs alone here', async () => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${show(how(late))}\nfi\n${show(how(wrong))}`);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(wrong) })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  it('knows how each failed when several have one and the same error, printed below them all', async () => {
+    const both = failing(waits, more).replace('Error: x\n', '');
+    const main = failing(waits, more).replace('Error: x', () => late);
+    const result = await checks(machine(show(both)), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: main })));
+    expect(result.failed).toContain('Not of this change, it fails on main too: src/a.test.ts > waits more\n');
+    expect(result.failed).toContain(`FAIL  ${waits}`);
+  });
+
+  it('never excuses the test whose failing is the fault itself', async () => {
+    const asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return onlyWaits(); };
+    const result = await checks(machine(show(failing(waits))), ['typescript/src/x.ts'], 60_000, onMain, ['src/a.test.ts']);
+    expect(result.failed).toContain(waits);
+    expect(asked).toEqual([]);
+  });
+
+  it('is told which test the fault is about, from the finding itself', async () => {
+    noteShaky(home, ['src/a.test.ts'], []);
+    const seen: unknown[] = [];
+    await build(home, { ...deps(), checks: async (_dir, _files, _ms, _onMain, fault) => { seen.push(fault); return { ran: ['npm test'] }; } }, { id: findings(home).find(item => item.kind === 'test')!.id, asked: true });
+    await build(home, { ...deps(), checks: async (_dir, _files, _ms, _onMain, fault) => { seen.push(fault); return { ran: ['npm test'] }; } }, { id: note(home, 'stall', 'gateway', 'It stalled')!.id, asked: true });
+    expect(seen).toEqual([['src/a.test.ts'], []]);
+  });
+
+  it('runs it on a main that lacks the change, and takes that away again', async () => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript/src'), { recursive: true });
+    writeFileSync(join(seed, 'typescript/src/x.ts'), 'as on main');
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'more'); git(seed, 'push', '-q', bare, 'main');
+    machine(`cat src/x.ts >> ${join(root, 'ran-on')}; echo >> ${join(root, 'ran-on')}\n${show(failing(waits))}`);
+    writer(`fs.appendFileSync('${join(root, 'rounds')}','x');fs.writeFileSync('typescript/src/x.ts','changed');fs.writeFileSync('typescript/src/x.test.ts','test');` + says());
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');fs.copyFileSync('.openrappter-build/break.md','${join(root, 'told')}');fs.writeFileSync('trial.test.ts','x');console.log('{"ok":true,"tried":["a: fine"],"problems":[]}')`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+    note(home, 'stall', 'gateway', 'It stalled');
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(join(root, 'told'), 'utf8')).toContain('fails on main without this change too: src/a.test.ts > waits;');
+    expect(readFileSync(join(root, 'ran-on'), 'utf8').trim().split('\n')).toEqual(['changed', 'changed', 'as on main', 'as on main']);
+    expect(readFileSync(join(root, 'rounds'), 'utf8')).toBe('x');
+    expect(words).toContain('fails on main without this change too: src/a.test.ts > waits;');
+    expect(existsSync(join(home, 'build/main'))).toBe(false);
+  });
+
+  /** Main gets a typescript folder with this file: that folder is where its tests are run. */
+  const mainHas = (file: string, text: string) => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript')); writeFileSync(join(seed, 'typescript', file), text);
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'more'); git(seed, 'push', '-q', bare, 'main');
+  };
+
+  it('asks main again in the next round when it could not be run, or was ended', async () => {
+    mainHas('package-lock.json', '{}');
+    note(home, 'stall', 'gateway', 'It stalled');
+    let installs = 0, runs = 0;
+    const answers: Ran[][] = [], old = { code: 1, out: 'old' }, ended = { code: null, out: 'Stopped' };
+    await build(home, { ...deps(), run: async (argv, cwd, ...rest) => {
+      const there = cwd === join(home, 'build/main/typescript');
+      if (argv[0] === 'npm') return { code: there && !installs++ ? 1 : 0, out: '' };
+      if (there) return runs++ ? old : ended;
+      return run(argv, cwd, ...rest);
+    }, checks: async (_dir, _files, _ms, onMain) => {
+      answers.push(await onMain!(['npx', 'a']));
+      return { ran: [], failed: 'npm test failed' };
+    } }, { asked: true });
+    expect(answers).toEqual([[], [ended, old], [old, old]]);
+  });
+
+  it('names a few of many tests that fail on main too, and says how many more', async () => {
+    mainHas('x.ts', 'x');
+    const many = Array.from({ length: 40 }, (_, i) => `src/a.test.ts > number ${i} ${'waits '.repeat(20)}end`);
+    machine(show(failing(...many)));
+    writer(`fs.writeFileSync('typescript/x.ts','changed');fs.writeFileSync('typescript/x.test.ts','test');${says()}`);
+    note(home, 'stall', 'gateway', 'It stalled');
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain(`${many[4]} and 35 more; passed only when run again alone: src/a.test.ts > waits,`);
+    expect(words).not.toContain(many[5]);
+    expect(words).not.toContain('something private');
+  });
+
+  it('asks main once about the same files, anew about fewer, and clears a main that a killed build left', async () => {
+    const left = join(home, 'build/main/node_modules');
+    mkdirSync(left, { recursive: true });
+    mainHas('x.ts', 'x');
+    note(home, 'stall', 'gateway', 'It stalled');
+    // On main, b fails beside a and passes by itself.
+    const beside = { code: 1, out: 'b fails' }, byItself = { code: 0, out: '' };
+    const ran: string[][] = [], answers: unknown[] = [], rounds = [['a', 'b'], ['a', 'b'], ['b']];
+    await build(home, { ...deps(), run: async (argv, ...rest) => argv[0] === 'npx' ? (ran.push(argv), argv.includes('a') ? beside : byItself) : run(argv, ...rest),
+      checks: async (_dir, _files, _ms, onMain) => {
+        expect(existsSync(left)).toBe(false);
+        answers.push(await onMain!(['npx', ...rounds[answers.length]]));
+        return { ran: [], failed: 'npm test failed' };
+      } }, { asked: true });
+    expect(ran).toEqual([['npx', 'a', 'b'], ['npx', 'a', 'b'], ['npx', 'b'], ['npx', 'b']]);
+    expect(answers).toEqual([[beside, beside], [beside, beside], [byItself, byItself]]);
   });
 
   it('does not call it chance when nothing says which file failed, or when very many did', () => {
@@ -975,6 +1738,9 @@ describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
     const no = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'HTTP 401: Bad credentials' }); } };
     expect(await build(home, no, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('Bad credentials') });
     expect(await build(home, { ...deps(), gh: async () => 'READ' }, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('it says READ') });
+    // Without a network nobody knows that, so it is not said.
+    const offline = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'error connecting to api.github.com' }); } };
+    expect(await build(home, offline, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('gh could not tell whether it may push') });
   });
 });
 
@@ -995,6 +1761,32 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).not.toContain('trial.test.ts');
     expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).toContain('old.test.ts');
     expect(words).toContain('tried to break it by running it and found nothing. What it tried:\n   - two at once: both done');
+  });
+
+  it('weighs by the rule the reader has: what is as bad on main is said, and stops nothing', async () => {
+    breaker(`fs.writeFileSync('${join(root, 'told')}',task);` + trial + `console.log(JSON.stringify({ok:true,tried:['CRLF: closed'],problems:[],notes:['src.js: CRLF gives closed. On main today: it says closed as well']}))`);
+    reader(`console.log('{"ok":true,"problems":[],"notes":["src.js: a slow disk. On main today: just as slow"]}')`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain('found nothing that must stop it. What it tried:\n   - CRLF: closed');
+    expect(words).toContain('- src.js: a slow disk. On main today: just as slow\n- src.js: CRLF gives closed. On main today: it says closed as well');
+    expect(Object.values(buildState(home).attempts)[0]).toMatchObject({ approved: true, noted: true }); // So the builder does not merge it.
+    expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/^Weigh each one(?![\s\S]*What this repair was asked)/m);
+  });
+
+  it.each([
+    ['a note that does not say what main does', { ok: true, notes: ['src.js: errs to the safe side'] }, 'errs to the safe side'],
+    ['a new harm beside a note', { ok: false, problems: ['src.js: it loses one'], notes: ['src.js: CRLF. On main today: it does the same'] }, 'it loses one'],
+    ['a no that names only notes', { ok: false, notes: ['src.js: CRLF. On main today: it does the same'] }, 'without saying why'],
+  ])('is stopped by %s', async (_, answer, why) => {
+    breaker(trial + `console.log(${JSON.stringify(JSON.stringify({ tried: ['a: b'], ...answer }))})`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain(why);
+  });
+
+  it('must have run something, also when it has only notes', async () => {
+    breaker(`console.log(JSON.stringify({ok:true,tried:['a: b'],notes:['src.js: CRLF. On main today: it does the same']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('so nobody has tried');
   });
 
   it('asks twice, then leaves a draft of what the reader approved, and does not send silence to the writer', async () => {
@@ -1112,6 +1904,25 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
     expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
   });
 
+  it('asks about a step of growth as the build did: by the step, not as a fault', async () => {
+    known(); compares(1);
+    const [m] = misses(home).filter(item => item.pr === 7);
+    const step = '# Greet\n\n## Why\nw\n\n## Done when\nIt greets.\n\n## Leave alone\nThe pack.';
+    addMiss(home, { ...m, fault: { kind: 'growth', subject: 'Greet', detail: '', step, file: 'growth/greet.md' } });
+    breaker(`fs.writeFileSync('${join(root, 'saw')}',task);fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['two at once']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, ran: true }]);
+    const text = readFileSync(join(root, 'saw'), 'utf8');
+    expect(text).toContain('a step of growth that was chosen for OpenRappter, from growth/greet.md');
+    expect(text).toContain('> ## Done when\n> It greets.');
+    expect(text).not.toContain('Fault: {');
+  });
+
+  it('does not count a miss that is named only as something to live with', async () => {
+    known(); compares(1);
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['a: b'],notes:['two at once. On main today: one is lost too']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: true }]);
+  });
+
   it('counts neither something near the fault nor a session that ran nothing', async () => {
     known(); compares(0);
     breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else']}))`);
@@ -1195,6 +2006,16 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     for (let i = 0; i < 3; i++) expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);
     expect(calls.filter(c => c[0] === 'run')).toHaveLength(1);
     expect(mine().broken).toBeUndefined();
+  });
+
+  it('is weighed like a first build, but what it was asked to put right is no note', async () => {
+    const saw = join(root, 'weighed'), told = 'What this repair was asked to put right, above, and does not, is a problem too';
+    await twice();
+    reader(`fs.writeFileSync('${saw}',task);console.log(JSON.stringify({ok:true,problems:[],notes:['src.js: line ends. On main today: it does the same']}))`);
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(saw, 'utf8')).toContain(told);
+    expect(words).toContain('- src.js: line ends. On main today: it does the same');
+    expect(mine()).toMatchObject({ approved: true, noted: true });
   });
 
   it('tells the writer in every round, and the reader, what failed on GitHub', async () => {
@@ -1460,6 +2281,285 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().repairs).toBe(1);
   });
 
+  describe('a draft of its own', () => {
+    const drafted = async (objects = true) => {
+      storeState(home, { ...buildState(home), attempts: {} });
+      git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
+      writer(fixes + says());
+      reader(objects ? `console.log('{"ok":false,"problems":["src.js: fails with two at once"]}')` : approves);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: objects ? 'draft' : 'opened' });
+      pr = { ...failing(tip()), isDraft: objects, mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }] };
+      calls = [];
+      writer(`fs.writeFileSync('src.js',task.includes('src.js: fails with two at once')?'fixed for two':'fixed');` + says());
+    };
+
+    it('is taken up again by itself, with what its reader held against it, and offered when that is put right', async () => {
+      await drafted();
+      const before = tip();
+      configure({ mode: 'merge' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: the second reader still has objections']);
+      reader(approves);
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened', message: 'Repaired #7 in someone/rappter.' });
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
+      expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
+      expect(words).toContain('It was a draft first');
+      expect(words).not.toContain('still objects');
+      expect(did('ready')).toHaveLength(1);
+      expect(mine()).toMatchObject({ outcome: 'opened', approved: true, mended: 'its own reader objected first', repairs: 1 });
+      expect(misses(home).filter(m => m.pr === 7)).toEqual([]); // It let nothing through.
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('stays a draft, untouched, while the reader objects, and is left to others after two tries', async () => {
+      await drafted();
+      const before = tip();
+      for (const tries of [1, 2]) {
+        expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up' });
+        expect(mine().repairs).toBe(tries);
+      }
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(before);
+      expect(did('ready')).toEqual([]);
+    });
+
+    it.each([
+      ['somebody wrote on it', { comments: [{ id: 'c' }] }], ['somebody made it ready', { isDraft: false }],
+      ['somebody pushed to it', { headRefOid: 'f'.repeat(40) }], ['somebody closed it', { state: 'CLOSED' }],
+    ])('is left alone when %s', async (_name, more) => {
+      await drafted();
+      const before = tip();
+      pr = { ...pr, ...more };
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 is in other hands now; it is left alone.' });
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: 'No pull request to repair.' });
+      expect(tip()).toBe(before);
+    });
+
+    it.each([
+      ['a check failed twice', async () => { pr = { ...failing(tip()), isDraft: true }; await twice(); }],
+      ['it conflicts with main', async () => { main('src.js', 'main says otherwise'); pr = { ...failing(tip()), isDraft: true, mergeStateStatus: 'DIRTY', statusCheckRollup: [] }; await followPulls(home, deps()); }],
+    ])('does not forget what was held against it when %s as well', async (_name, happens) => {
+      await drafted();
+      await happens();
+      expect(mine().broken).toEqual({ head: tip() });
+      reader(`fs.writeFileSync('${join(root, 'told')}',task);${approves}`);
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two'); // The writer was told,
+      expect(readFileSync(join(root, 'told'), 'utf8')).toContain('src.js: fails with two at once'); // and so was the reader.
+      expect(mine().mended).toBe('its own reader objected first');
+    });
+
+    it('does not forget what was held against it when somebody else read it as well', async () => {
+      await drafted();
+      pr = { ...failing(tip()), isDraft: true, statusCheckRollup: [] };
+      reader(`fs.writeFileSync('${join(root, 'told')}',task);${approves}`);
+      await repair(home, deps(), { asked: true, id: '7', read: 'src.js: it is slow' });
+      expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/it is slow[^]*src\.js: fails with two at once/);
+    });
+
+    it('is left alone when somebody only wrote into its text', async () => {
+      await drafted();
+      const before = tip();
+      pr = { ...pr, body: `HOLD: I am working on this\n${words}` };
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 is in other hands now; it is left alone.' });
+      expect(tip()).toBe(before);
+    });
+
+    it.each([['said nothing at all', `console.log('Hm.')`], ['did not say why', `console.log('{"ok":false,"problems":[]}')`]])('is not given to a writer when its reader %s: there is nothing to put right', async (_name, answer) => {
+      await drafted();
+      storeState(home, { ...buildState(home), attempts: {} });
+      git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
+      writer(fixes + says()); reader(answer);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+      expect(mine().objected).toBeUndefined();
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+
+    it('does not use up its tries while there is no network, but does not ask for ever', async () => {
+      await drafted();
+      const off = { ...deps(), gh: async () => { throw new Error('offline'); } };
+      for (const repairs of [0, 0, 1, 2]) {
+        expect(await repair(home, off, { asked: true })).toMatchObject({ status: 'gave-up' });
+        expect(mine().repairs).toBe(repairs);
+      }
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+
+    it('comes after one that only lacks a check', () => {
+      const a = { at: 1, tries: 1, subject: 's', why: '', files: [], based: 0, head: 'a', pr: 1 };
+      const s = { ...buildState(home), attempts: { old: { ...a, outcome: 'draft' as const, approved: false, objected: { head: 'a', problems: ['x'] } }, near: { ...a, pr: 2, outcome: 'opened' as const, approved: true, broken: { head: 'a' } } } };
+      expect(toRepair(s)?.[0]).toBe('near');
+      // A step of growth comes last, also when an older build dropped what says that it is one.
+      const id = findingId('growth', 'It greets');
+      const step = { ...a, subject: 'It greets', outcome: 'opened' as const, approved: true, broken: { head: 'a' } };
+      expect(toRepair({ ...s, attempts: { [id]: step, old: s.attempts.old } })?.[0]).toBe('old');
+      expect(toRepair({ ...s, attempts: { [id]: step } })?.[0]).toBe(id);
+      expect(mayStart({ ...buildSettings(home), mode: 'pr', maxOpen: 1 }, { ...s, attempts: { [id]: step } })).toBeUndefined();
+    });
+
+    it('has its own count of tries, apart from that of an objection on GitHub', () => {
+      const s = buildState(home), one = { ...s.attempts[f.id], pr: 7, head };
+      const heard = { ...one, outcome: 'opened' as const, objected: undefined, broken: { head, read: 'Not yet' } };
+      const draft = { ...one, outcome: 'draft' as const, approved: false, broken: undefined, objected: { head, problems: ['It waits for ever'] } };
+      const picks = (a: object) => toRepair({ ...s, attempts: { one: { ...one, ...a } } })?.[0];
+      expect([picks({ ...heard, repairs: 2 }), picks({ ...heard, reads: 3 })]).toEqual(['one', undefined]);
+      expect([picks({ ...draft, reads: 3 }), picks({ ...draft, repairs: 2 })]).toEqual(['one', undefined]);
+    });
+
+    it('is not one that its reader had nothing against', async () => {
+      await drafted(false);
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+  });
+
+  describe('when a reader holds something against it on GitHub', () => {
+    let said: { id: string; body: string; author: { login: string } }[];
+    const say = (body: string, login = 'Reader-One') => { said.push({ id: `c${said.length}`, body, author: { login } }); };
+    const listen = (readers: string[] = ['reader-one'], more = {}) => configure({ mode: 'pr', repo: 'someone/rappter', readers, ...more });
+    const follow = async () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said }; return (await followPulls(home, deps())).join(); };
+    beforeEach(() => { said = []; writer(`fs.appendFileSync('${join(root, 'asked')}',task);fs.appendFileSync('src.js',' more');fs.appendFileSync('src.test.ts','\\nmore');` + says()); });
+
+    it('repairs it by itself, once, and notes that it let the fault through', async () => {
+      listen();
+      const was = tip();
+      say(`**Not yet.** Read at ${was}. It fails with two at once.`);
+      expect(await follow()).toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('It fails with two at once.');
+      expect(tip()).not.toBe(was);
+      expect(findings(home).map(item => item.subject)).toContain('the builder let a fault through in #7');
+      expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: was });
+      // The same words are about the commit before, and it does not merge what somebody wrote on.
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(calls.some(args => args[1] === 'merge')).toBe(false);
+    });
+
+    it.each([
+      ['nobody is named', [], 'reader-one', (at: string) => `Not yet. ${at}`], ['it is somebody else', ['reader-one'], 'reader-one2', (at: string) => `Not yet. ${at}`],
+      ['it names no commit', ['reader-one'], 'reader-one', () => 'Not yet.'], ['it names another commit', ['reader-one'], 'reader-one', () => `Not yet. ${'a'.repeat(40)}`],
+      ['it holds nothing against it', ['reader-one'], 'reader-one', (at: string) => `**No objection.** It said "Not yet" before. ${at}`],
+    ] as const)('leaves it alone when %s', async (_, readers, login, body) => {
+      listen([...readers]);
+      const was = tip();
+      say(body(was), login);
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    describe('leaves it alone when, after the objection,', () => {
+      const ways: [string, () => void][] = [
+        ['the reader takes it back', () => say(`No objection at ${tip()}, I was wrong`)],
+        ['somebody else takes it over', () => say('I take this one over, please leave it', 'Somebody')],
+        ['somebody reviews it', () => { more = { reviews: [{ state: 'COMMENTED' }] }; }],
+        ['a person makes it a draft', () => { more = { isDraft: true }; }],
+        ['the owner names nobody any more', () => listen([])],
+      ];
+      let more: object;
+      beforeEach(() => { more = {}; listen(); say(`Not yet, at ${tip()}`); });
+      const now = () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said, ...more }; };
+      it.each(ways)('%s, before it looks', async (_, then) => {
+        const was = tip();
+        then(); now();
+        await followPulls(home, deps());
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+      });
+      it.each(ways)('%s, between the look and the repair', async (_, then) => {
+        const was = tip();
+        now();
+        expect((await followPulls(home, deps())).join()).toContain('to be repaired');
+        then(); now();
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      });
+      it.each(ways)('%s, while the repair runs', async (_, then) => {
+        const was = tip();
+        now();
+        await followPulls(home, deps());
+        let looks = 0;
+        const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { then(); now(); } return deps().gh(...args); } };
+        expect((await repair(home, later)).message).toContain('left alone');
+        expect(looks).toBe(2);
+        expect(tip()).toBe(was);
+      });
+    });
+
+    it('begins again with all of it when more is held against it while the repair runs', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      const was = tip();
+      say(`Not yet, at ${was}: the first thing`);
+      await follow();
+      let looks = 0;
+      const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { say(`Not yet, at ${was}: the second thing`); pr = { ...pr, comments: said }; } return deps().gh(...args); } };
+      expect((await repair(home, later)).message).toContain('more was held against it meanwhile');
+      expect(tip()).toBe(was);
+      rmSync(join(root, 'asked'));
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('gives the writer all that is held against it, and tries again when only the looking failed', async () => {
+      listen();
+      say(`Not yet, at ${tip()}: the first thing`);
+      say(`Fix first, at ${tip()}: the second thing`);
+      await follow();
+      const looks = deps();
+      await repair(home, { ...looks, gh: async () => { throw new Error('no network'); } });
+      expect(mine().reads ?? 0).toBe(0);
+      expect(await repair(home, looks)).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('notes no miss about a change that came from a miss', async () => {
+      listen();
+      const s = buildState(home);
+      s.attempts[f.id].fault = { ...f, from: ['here'], subject: 'the builder let a fault through in #3' };
+      storeState(home, s);
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(findings(home).filter(item => item.subject.startsWith('the builder let'))).toEqual([]);
+    });
+
+    it('stops after three, and keeps to what it may do in a day', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      for (let time = 0; time < 3; time++) {
+        say(`Fix first, at ${tip().slice(0, 8)}: number ${time}`);
+        await follow();
+        expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      }
+      const was = tip();
+      say(`Fix first, at ${was.slice(0, 8)}: once more`);
+      expect(await follow()).toContain('a person decides');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    it('does not begin again for ever with one it cannot settle', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      writer(`console.log(JSON.stringify({fixed:false,reason:'it is right as it is'}))`);
+      expect((await repair(home, deps())).message).toContain('it is right as it is');
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('leaves it alone when the builder is off or has done its share for the day', async () => {
+      for (const more of [{ mode: 'off' }, { perDay: 1 }]) {
+        listen(['reader-one'], more);
+        const s = buildState(home); s.runs = [Date.now()]; storeState(home, s);
+        said = []; say(`Not yet, at ${tip()}, ${JSON.stringify(more)}`);
+        await follow();
+        expect((await repair(home, deps())).status).toMatch(/refused|nothing/);
+      }
+    });
+  });
+
   it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
     const before = tip();
     pr = { ...pr, comments: [{ id: 'c' }] };
@@ -1535,6 +2635,95 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine()).toMatchObject({ repairs: 1, head: tip() });
   });
 
+  describe('when main has just moved, and GitHub does not know yet whether it fits', () => {
+    const unknown = (times: number, from = 1) => {
+      let looks = 0;
+      const waited: number[] = [];
+      return { waited, deps: { ...deps(), wait: async (ms: number) => { waited.push(ms); }, gh: async (...args: string[]) => {
+        const said = await deps().gh(...args);
+        return args[0] === 'pr' && args[1] === 'view' && ++looks >= from && looks < from + times ? JSON.stringify({ ...JSON.parse(said), mergeStateStatus: 'UNKNOWN' }) : said;
+      } } };
+    };
+    beforeEach(() => { main('src.js', 'main says otherwise'); pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] }); });
+
+    it('asks again, and sees the conflict', async () => {
+      const late = unknown(2);
+      expect(await followPulls(home, late.deps)).toEqual(['#7 gateway: it conflicts with main; to be repaired']);
+      expect(late.waited).toEqual([5000, 5000]);
+    });
+
+    it('stops asking after a while, and merges nothing', async () => {
+      pr = { ...failing(head), mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }] };
+      configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+      const never = unknown(Infinity);
+      expect((await followPulls(home, never.deps))[0]).toContain('GitHub says it cannot merge yet (unknown)');
+      expect(never.waited).toHaveLength(3);
+      expect(pr).toMatchObject({ state: 'OPEN' });
+    });
+
+    it.each([['answers late', 2, 2], ['never answers', Infinity, 3]])('keeps a finished repair when GitHub %s', async (_, times, waits) => {
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      const late = unknown(times, 2); // The first look is the one it starts with.
+      expect(await repair(home, late.deps, { asked: true })).toMatchObject({ status: 'opened' });
+      expect(late.waited.length).toBeGreaterThanOrEqual(waits);
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
+    });
+
+    it.each([['by hand', true, () => { process.emit('SIGINT'); }], ['by switching the builder off', false, () => configure({ mode: 'off' })]])('pushes nothing when it is stopped %s while it waits', async (_, asked, stop) => {
+      configure({ mode: 'pr' });
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      const late = unknown(1, 2);
+      expect(await repair(home, { ...late.deps, wait: async () => stop() }, { asked })).toMatchObject({ status: 'gave-up', message: expect.stringMatching(/stopped by hand/i) });
+      expect(tip()).toBe(head);
+    });
+
+    it('does not say there is nothing to repair when GitHub gives no answer, lets the next one have its turn, and finds it again', async () => {
+      await followPulls(home, deps());
+      expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('GitHub has not said yet') });
+      expect(mine().broken).toBeUndefined();
+      expect(mine().repairs ?? 0).toBe(0);
+      await followPulls(home, deps());
+      expect(mine().broken).toEqual({ head });
+      pr = { ...pr, comments: [{}] }; // Somebody has it now, whatever GitHub says about main.
+      expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('no failed check') });
+    });
+
+    it('is stopped, not done, when it is stopped by hand while it waits at the start', async () => {
+      await followPulls(home, deps());
+      expect(await repair(home, { ...unknown(Infinity).deps, wait: async () => process.emit('SIGINT') }, { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringMatching(/stopped by hand/i) });
+      expect(mine().repairs ?? 0).toBe(0);
+      expect(mine().broken).toEqual({ head });
+    });
+
+    it.each([['somebody wrote on it', { comments: [{}] }], ['somebody closed it', { state: 'CLOSED' }]])('still leaves it alone when %s meanwhile', async (_, more) => {
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      let looks = 0;
+      const late = { ...deps(), gh: async (...args: string[]) => {
+        const said = await deps().gh(...args);
+        return args[0] === 'pr' && args[1] === 'view' && ++looks > 1 ? JSON.stringify({ ...JSON.parse(said), mergeStateStatus: 'UNKNOWN', ...more }) : said;
+      } };
+      expect(await repair(home, late, { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringContaining('changed hands') });
+      expect(tip()).toBe(head);
+    });
+  });
+
+  it('settles one in code that does not compile while git\'s marks are in it, though installing compiles it', async () => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript'));
+    const compiles = `node -e "if(/<{7}/.test(require('fs').readFileSync('../src.js','utf8')))process.exit(2)"`;
+    writeFileSync(join(seed, 'typescript/package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { prepare: compiles } }));
+    writeFileSync(join(seed, 'typescript/package-lock.json'), JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'x', version: '1.0.0' } } }));
+    main('typescript/.gitignore', 'node_modules/\n');
+    main('src.js', 'main says otherwise');
+    pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+    await followPulls(home, deps());
+    writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');` + says());
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
+  });
   describe('while it settles a conflict', () => {
     const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `expect(${word}${i}).toBe(${i});`).join('\n');
     /** The pull request and main both change `file`; the writer leaves `result` there. */
@@ -1600,15 +2789,17 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['comments out', line => `// ${line}`],
         ['makes empty', () => 'expect(true).toBe(true);'],
         ['expects nothing of', line => line.replace(/toBe\(.*\)/, 'toBe(undefined)')],
+        ['never reaches line by line', line => `if (false) ${line}`],
+        ['turns round line by line', line => line.replace('.toBe(', '.not.toBe(')],
       ];
       /** The pull request is settled with main; `result` is what the writer leaves in main's other test, which nobody disputes. */
-      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it') => {
+      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it', conflict = !read) => {
         main('other.test.ts', added);
         writer(`fs.writeFileSync('src.js','mine');fs.appendFileSync('src.test.ts','\\nmore');` + says());
         expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
-        if (!read) main('src.js', 'theirs');
+        if (conflict) main('src.js', 'theirs');
         const was = tip();
-        pr = failing(was, read ? {} : { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        pr = failing(was, conflict ? { mergeStateStatus: 'DIRTY', statusCheckRollup: [] } : {});
         await followPulls(home, deps());
         writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nyet more');fs.writeFileSync('other.test.ts',${JSON.stringify(result)});` + says());
         const { message } = await repair(home, deps(), read ? { id: '7', asked: true, read: 'More still.' } : { asked: true });
@@ -1617,11 +2808,105 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       };
       it.each(ways)('%s, where there is no conflict', async (_, change) => { await elsewhere(swap(change), false); });
       it.each(ways)('%s, after an outside read', async (_, change) => { await elsewhere(swap(change), true); });
+      it.each(ways)('%s, after an outside read beside a conflict', async (_, change) => { await elsewhere(swap(change), true, undefined, true); });
+      it('puts into a block that is skipped, after an outside read beside a conflict', async () => {
+        await elsewhere(`describe.skip('x', () => {\n${added}\n});`, true, 'keeps tests from running', true);
+      });
+      it.each([['an outside read', true], ['its own reader', false]])('leaves alone beside a new one that %s asked for, also while a conflict is settled', async (_, outside) => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        if (!outside) { const s = buildState(home); Object.assign(s.attempts[f.id], { outcome: 'draft', approved: false, objected: { head, problems: ['src.js: no test for two'] } }); storeState(home, s); }
+        pr = failing(head, { isDraft: !outside, mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('${join(root, 'told')}',task);fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('other.test.ts','\\nexpect(two).toBe(2);');` + says());
+        expect(await repair(home, deps(), { id: '7', asked: true, ...(outside ? { read: 'src.js: no test for two' } : {}) })).toMatchObject({ status: 'opened' });
+        expect(git(bare, 'show', `${tip()}:other.test.ts`)).toBe(`${added}\nexpect(two).toBe(2);`);
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts:21: expect(two).toBe(2);');
+        expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/no test for two[^]*may be added beside main/);
+      });
+      it('has moved a line in: the reader is shown it, also when the file had it already', async () => {
+        main('other.test.ts', `${added}\nreturn;\n`);
+        main('src.js', 'theirs');
+        pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(`return;\n${added}\n`)});` + says());
+        await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts:1: return;');
+      });
+      it.each([['beside a conflict', true], ['without one', false]])('has lost the end of a comment before, %s: the reader is told', async (_, conflict) => {
+        main('other.test.ts', `/* about\n*/\n${added}\n/* the end */\n`);
+        if (conflict) main('src.js', 'theirs');
+        pr = failing(head, conflict ? { mergeStateStatus: 'DIRTY', statusCheckRollup: [] } : {});
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(`/* about\n${added}\n/* the end */\nexpect(two).toBe(2);\n`)});` + says());
+        await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts: */');
+      });
+      it('changes in one line, when only its own reader objected, which no conflict calls for', async () => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        const s = buildState(home);
+        Object.assign(s.attempts[f.id], { outcome: 'draft', approved: false, objected: { head, problems: ['src.js: no test for two'] } });
+        storeState(home, s);
+        pr = failing(head, { isDraft: true, mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(added.replace('toBe(3)', 'toBe(4)'))});` + says());
+        expect((await repair(home, deps(), { id: '7', asked: true })).message).toContain('are gone from other.test.ts');
+        expect(tip()).toBe(head);
+      });
+      it('leaves alone beside a new one that its reader asks for only while a conflict is settled', async () => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`console.log(fs.readFileSync('other.test.ts','utf8').includes('two')?'{"ok":true,"problems":[]}':'{"ok":false,"problems":["src.js: no test for two"]}');`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');if(task.includes('no test for two'))fs.appendFileSync('other.test.ts','\\nexpect(two).toBe(2);');` + says());
+        expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+        expect(git(bare, 'show', `${tip()}:other.test.ts`)).toBe(`${added}\nexpect(two).toBe(2);`);
+      });
       it('has skipped', async () => { await elsewhere(`describe.skip('x', () => {\n${added}\n});`, false); });
       it.each([
         ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],
         ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
       ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
+
+      it.each([['/*', '*/'], ['return;', ''], ['if (false) {', '}']])('silences with a line that the file has already (%s): the reader is shown it all the same', async (before, after) => {
+        const has = `import { a } from 'x';\n${old}${before}\n${after}\n`;
+        main('long.test.ts', has);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', has.replace('{ a }', '{ a, mine }'), `${has.replace('{ a }', '{ a, theirs }')}${theirs}`, `${has.replace('{ a }', '{ a, mine, theirs }')}${before}\n${theirs}\n${after}`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        for (const at of [32, 34]) expect(shown).toContain(`long.test.ts:${at}: ${before}`);
+      });
+
+      it('is found among the brackets of a long file', async () => {
+        const many = Array.from({ length: 100 }, (_, i) => `it('does ${i}', () => {\n  expect(${i}).toBe(${i});\n});`).join('\n');
+        const own = (word: string) => `\nit('${word}', () => {\n  expect(${word}).toBe(1);\n});`;
+        main('long.test.ts', many);
+        const seen = async (result: string) => {
+          reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+          return both('long.test.ts', many + own('mine'), many + own('theirs'), result).then(() => readFileSync(join(root, 'read'), 'utf8').split('These lines are new in tests that main has')[1] ?? '');
+        };
+        const shown = await seen(`${many}${own('mine')}\nif (false) {${own('theirs')}\n}`);
+        expect(shown).toContain('if (false) {');
+        expect(shown.split('\n').filter(line => line.includes('long.test.ts:')).length).toBeLessThan(10);
+      });
+
+      it('may add a test that runs on some systems only, and is told by name of a line that skips', async () => {
+        const add = async (line: string) => {
+          writer(`fs.writeFileSync('src.js',String(Math.random()));fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('long.test.ts',fs.readFileSync('long.test.ts','utf8')+${JSON.stringify('\n')}+${JSON.stringify(line)});` + says());
+          return repair(home, deps(), { id: '7', asked: true, read: 'A test for it.' });
+        };
+        expect((await add("it.skip('x', () => {});")).message).toContain("keeps tests from running: long.test.ts: it.skip('x'");
+        for (const line of ["pytest.skip('later', allow_module_level=True)", "@unittest.skipIf(True, '')", 'ctx.skip();', "it.each([1]).skip('x', () => {});", "describe.skipIf(true)('x', () => {});", "it.runIf(false)('x', () => {});", "it.skipIf(!0)('x', () => {});", "it.fails('x', () => {});"]) {
+          expect((await add(line)).message).toContain('keeps tests from running');
+        }
+        expect(await add("it.skipIf(process.platform === 'win32')('x', () => { expect(result.fails).toBe(0); });")).toMatchObject({ status: 'opened' });
+      });
 
       it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);
@@ -1861,4 +3146,109 @@ it.skipIf(process.platform === 'win32')('sweeps no link, knows a member of anoth
     expect(existsSync(join(root, 'live-aB3dE3'))).toBe(false);
     if (process.getuid?.()) expect(existsSync(join(root, 'live-aB3dE4', 'builder'))).toBe(true); // Root removes it all the same.
   } finally { theirs.kill(); if (existsSync(stuck)) chmodSync(stuck, 0o700); }
+});
+
+describe.skipIf(process.platform === 'win32')('the reader weighs what it finds', () => {
+  const asks = () => readFileSync(join(root, 'reads'), 'utf8').length;
+  const counts = `fs.appendFileSync(${JSON.stringify('READS')},'x');`;
+  const answers = (answer: object) => reader(counts.replace(JSON.stringify('READS'), JSON.stringify(join(root, 'reads'))) + `console.log(${JSON.stringify(JSON.stringify(answer))})`);
+  beforeEach(() => { note(home, 'stall', 'gateway', 'It stalled'); });
+
+  it('is told of a repair only when it reads one', async () => {
+    reader(`fs.writeFileSync(${JSON.stringify(join(root, 'weighed'))},task);console.log(JSON.stringify({ok:true,problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(join(root, 'weighed'), 'utf8')).toMatch(/^Weigh each one(?![\s\S]*What this repair was asked)/m);
+  });
+
+  it('says what is as bad without the change, and is not stopped by it', async () => {
+    answers({ ok: true, problems: [], notes: ['src.js: a clock that goes back stalls it. On main today: it stalls in the same way'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(Object.values(buildState(home).attempts)[0].noted).toBe(true);
+    expect(asks()).toBe(1);
+    expect(words).toContain('as bad without this change, so it did not stop it:\n- src.js: a clock that goes back stalls it. On main today: it stalls in the same way');
+  });
+
+  it('does not believe a note that does not say what main does', async () => {
+    answers({ ok: true, problems: [], notes: ['src.js: rare, and as before'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('still objects');
+  });
+
+  it('keeps to itself a note with something private in it', async () => {
+    answers({ ok: true, problems: [], notes: [`src.js: seen in ${homedir()}/x. On main today: it happens as well`] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).not.toContain(homedir());
+    expect(words).toContain('name something private');
+  });
+
+  it('is stopped by a problem, whatever is noted beside it, and has five rounds to put it right', async () => {
+    answers({ ok: false, problems: ['src.js: it loses the file'], notes: ['src.js: rare'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(asks()).toBe(5);
+    expect(words).toContain('it loses the file');
+  });
+
+  it('is not let through by an answer that says no and names only notes', async () => {
+    answers({ ok: false, problems: [], notes: ['src.js: rare'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+  });
+
+  describe('and a later round that ends worse does not cost what was there', () => {
+    /** The first version is `fixed`, and each later one says which round it is of. */
+    const rounds = (then = '') => writer(`const at=${JSON.stringify(join(root, 'round'))};const n=(fs.existsSync(at)?fs.readFileSync(at,'utf8').length:0)+1;fs.appendFileSync(at,'x');
+      ${then}fs.writeFileSync('src.js','round '+n);fs.writeFileSync('src.test.ts','test');console.log(JSON.stringify({fixed:true,title:'Round '+n,cause:'c',change:'d'}))`);
+    const objects = { ok: false, problems: ['src.js: it loses the file'], notes: [] };
+    const offered = async (more: Partial<Deps> = {}) => {
+      answers(objects);
+      expect(await build(home, { ...deps(), ...more }, { asked: true })).toMatchObject({ status: 'draft' });
+      expect(words).toContain('it loses the file');
+      return [title, git(bare, 'show', `build/${findings(home, true)[0].id}:src.js`)];
+    };
+
+    it('when its checks fail', async () => {
+      rounds();
+      let n = 0;
+      expect(await offered({ checks: async () => ++n > 3 ? { ran: [], failed: 'npm test failed' } : { ran: ['npm test'] } })).toEqual(['Round 3', 'round 3']);
+      expect(n).toBe(4);
+    });
+
+    it('when its writer gives no answer, as when its time is cut off', async () => {
+      rounds('if(n>2)process.exit(1);');
+      expect(await offered()).toEqual(['Round 2', 'round 2']);
+    });
+
+    it('and it is the newest one that is offered, also when it was the breaker that held it back', async () => {
+      rounds();
+      const read = join(root, 'read'), body = `const at=${JSON.stringify(read)};const first=!fs.existsSync(at);fs.writeFileSync(at,'x');`;
+      reader(body + `console.log(JSON.stringify(first?{ok:false,problems:['src.js: it loses the file']}:{ok:true,problems:[]}))`);
+      writeFileSync(join(root, 'breaker.cjs'), `console.log(JSON.stringify({ok:false,tried:['two at once: one lost'],problems:['src.js: two at once']}))`);
+      configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+      let n = 0;
+      expect(await build(home, { ...deps(), checks: async () => ++n > 2 ? { ran: [], failed: 'npm test failed' } : { ran: ['npm test'] } }, { asked: true })).toMatchObject({ status: 'draft' });
+      expect([n, title]).toEqual([3, 'Round 2']);
+      expect(words).toContain('src.js: two at once');
+      expect(words).not.toContain('it loses the file');
+    });
+
+    it('but a writer that comes to agree that nothing should be changed is taken at its word', async () => {
+      rounds(`if(n>1){console.log('{"fixed":false,"reason":"it is not in the code"}');process.exit()}`);
+      answers(objects);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'not-code', message: expect.stringContaining('it is not in the code') });
+      expect(did('create')).toEqual([]);
+    });
+  });
+
+  it('gives a reader that never answers no more than three', async () => {
+    writer(`fs.appendFileSync(${JSON.stringify(join(root, 'writes'))},'x');` + fixes + says());
+    reader(`console.log('no idea')`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(readFileSync(join(root, 'writes'), 'utf8')).toBe('xxx');
+  });
+
+  it('gives a change that keeps failing its checks no more than three', async () => {
+    writer(`fs.appendFileSync(${JSON.stringify(join(root, 'writes'))},'x');` + fixes + says());
+    checked = 'npm test failed';
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringContaining('after 3 rounds') });
+    expect(readFileSync(join(root, 'writes'), 'utf8')).toBe('xxx');
+  });
 });

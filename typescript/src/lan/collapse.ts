@@ -6,7 +6,7 @@ import { choiceLog, choices, type Choice } from './choices.js';
 import { call } from './client.js';
 import { checkpoint, install, log } from './fold.js';
 import { brainAgents, readRegular, stat } from './holding-files.js';
-import { activeVersion, canFold, holdings, inspect, item, key, localFiles, ownerPick, reference, route, selectVersion, useVersion, verify, type Item } from './holdings.js';
+import { activeHash, activeVersion, canFold, holdings, inspect, item, key, localFiles, ownerPick, reference, route, selectVersion, useVersion, verify, type Item } from './holdings.js';
 import { pastCalls } from './life.js';
 import { judge, weld, type Candidate, type Verdict } from './judge.js';
 import { config, localPeer, peers, type Peer } from './peers.js';
@@ -162,9 +162,18 @@ export async function applyCollapseAnswer(home: string, answer: Answer) {
   const id = z.string().parse(answer.action);
   const journal = choices(home, id);
   const entry = journal.entries.at(-1);
-  if (!entry || entry.card !== answer.id || entry.status !== 'waiting') return;
+  if (!entry || entry.card !== answer.id) return;
+  // Who said it is kept: only a person's yes switches on code that came from another computer, and only a person's no ends it.
+  const person = answer.standIn ? {} : { person: true };
+  if (entry.status !== 'waiting') {
+    // A stand-in was first, and now the person says it: the same yes becomes theirs, or their no is written down.
+    if (answer.standIn || entry.person || entry.status !== 'selected') return;
+    if (answer.choice === 2) journal.record({ ...entry, status: answer.label, ...person });
+    else if (answer.choice === 1 && activeHash(home, id) === entry.winner) journal.record({ ...entry, ...person });
+    return;
+  }
   if (answer.choice !== 1) {
-    journal.record({ ...entry, child: undefined, status: answer.label });
+    journal.record({ ...entry, child: undefined, status: answer.label, ...(answer.choice === 2 ? person : {}) });
     return;
   }
   const name = id.slice(id.indexOf(':') + 1);
@@ -182,7 +191,7 @@ export async function applyCollapseAnswer(home: string, answer: Answer) {
   if (remote) await retain(home, next, remote.bytes);
   if (choices(home, id).entries.at(-1)?.card !== answer.id) throw new Error('Selection changed');
   selectVersion(home, next.item, true);
-  journal.record({ ...entry, child: undefined, status: 'selected' });
+  journal.record({ ...entry, child: undefined, status: 'selected', ...person });
 }
 
 export function undoCollapse(home: string, card: string) {
@@ -263,7 +272,7 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
         .map(s => `${s.sha256.slice(0, 4)}: ${s.notes.slice(0, 100) || `score ${s.score}`}`);
       if (!await get(card, home)) await create(title, ['Use it', 'Keep mine', 'Show why'].map(label => ({ label, action: id })), {
         id: card, class: 'collapse', source: 'absorb',
-        ctx: `Margin ${margin}\n${why.join('\n')}${next.item.large ? `\nLarge: ${name}` : ''}`,
+        ctx: `Margin ${margin}\n${why.join('\n')}${next.item.large ? `\nLarge: ${name}` : ''}${current ? '' : '\nFirst version: there is none to go back to'}`,
       }, home);
       return [...lines, 'Waiting for your answer'];
     }

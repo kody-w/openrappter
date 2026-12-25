@@ -3,9 +3,10 @@ import { ClientRequest, ServerResponse } from 'node:http';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createConnection, type Socket } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { members } from '../update/follow.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
@@ -25,6 +26,8 @@ import { BUILD, buildOf } from '../version.js';
 import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
+import { history as decisions, switchAuto } from '../needs/stand-in.js';
+import { trusted, vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
@@ -33,7 +36,7 @@ import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
+import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, turnedAway, updatePeer } from './peers.js';
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
@@ -102,6 +105,7 @@ describe('LAN peers', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'lan-'));
     vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(root, 'needs'));
+    vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // These cover the owner's own answers.
     // A member also checks in by itself: every 30 seconds, and once as it starts. These tests drive check-ins by hand. On
     // a slow machine one of its own can land in the middle, add a request or replace what is about to be folded. So here
     // the timer never comes round, and a test begins when both have finished starting.
@@ -118,8 +122,9 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    // Windows can hold a deleted file for some seconds, and its folder is not empty until then.
-    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
+    // Windows can hold a deleted file for some seconds, and work that was under way can still write one. rmSync looks into a folder
+    // only once and its own retries do not see what came later, so all of it is tried again.
+    await vi.waitFor(() => rmSync(root, { recursive: true, force: true }), { timeout: 8000 });
   });
 
   async function show(server = b) {
@@ -694,6 +699,14 @@ describe('LAN peers', () => {
     expect(isAway(home, b.local.id)).toBe(true);
   }, 30_000);
 
+  it('says why it stays on its build to a paired machine, and to no other', async () => {
+    put(b.local.home, 'homeostasis/state.json', JSON.stringify({ waiting: { update: [{ text: 'Low is trying\u001b[31m a build', since: 1 }] } }));
+    expect((await call(a.local, target(), 'peer.joinInfo', {})).result).not.toHaveProperty('waits');
+    await pair(a.local, target(), await show());
+    // What is shown of it is plain text, whatever the other machine sends.
+    expect((await members(a.local))[0].waits).toBe('Low is trying [31m a build');
+  });
+
   it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {
     const home = a.local.home;
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
@@ -718,6 +731,18 @@ describe('LAN peers', () => {
     const gone = await packChecks(home, fake, 0);
     expect(gone[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(gone[1].message).toContain('no answer');
+    // On, but stuck: its port still takes connections and nothing comes back. Not asleep, and not a firewall.
+    const held: Socket[] = [];
+    const stuck = createServer(socket => { held.push(socket.on('error', () => {})); }).listen(b.local.port, host);
+    await once(stuck, 'listening');
+    try {
+      const silent = await packChecks(home, fake, 0);
+      expect(silent[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
+      expect(silent[1].message).toContain('then says nothing');
+    } finally {
+      held.forEach(socket => socket.destroy());
+      stuck.close();
+    }
     // LAN off with a paired machine is worth saying; LAN off with none is not a pack at all.
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: a.local.port } }));
     expect(await packChecks(home, fake, 0)).toEqual([expect.objectContaining({ name: 'Pack', status: 'warn' })]);
@@ -1299,6 +1324,162 @@ describe('LAN peers', () => {
     await expect(waiting).rejects.toThrow('declined');
     expect(peers(a.local.home)).toEqual([]);
   }, 30_000);
+
+  describe('the pack answers a join', () => {
+    let c: typeof a;
+    const joinCard = () => vi.waitFor(async () => {
+      const card = (await listOpen()).find(card => card.class === 'join');
+      expect(card).toBeDefined();
+      return card!;
+    }, { timeout: 10_000 });
+    // No pack yet on the member: the owner answers, as before.
+    async function ownerAdmits(joiner: typeof a, member: typeof a) {
+      const waiting = joinPack(joiner.local, { host, port: member.local.port });
+      const card = await joinCard();
+      expect((await decisions()).filter(d => d.decision === 'accepted')).toEqual([]);
+      await answer(card.id, 1, 'cli');
+      await waiting;
+    }
+    beforeEach(async () => {
+      vi.stubEnv('OPENRAPPTER_STAND_IN', '');
+      c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    });
+    afterEach(() => c?.stop());
+
+    it('admits a machine another member already paired with, without the owner', async () => {
+      await ownerAdmits(c, b);
+      await ownerAdmits(c, a);
+      const voucher = peers(b.local.home).find(p => p.id === c.local.id)!.name;
+      expect(await joinPack(a.local, target())).toContain('B');
+      const [entry] = (await decisions()).filter(d => d.class === 'join');
+      expect(entry).toMatchObject({ class: 'join', decision: 'accepted', choice: 1, by: 'The pack for owner',
+        hash: 'built-in', facts: { joiner: a.local.id, known: true, vouchedBy: [voucher] } });
+      expect(await readAnswer(entry.card)).toMatchObject({ choice: 1, by: 'The pack for owner', standIn: true });
+      expect(peers(b.local.home).map(p => p.id).sort()).toEqual([a.local.id, c.local.id].sort());
+    }, 30_000);
+
+    it('answers a join the same way while auto-approve is on: a known machine comes in, a stranger waits', async () => {
+      if (process.platform === 'win32') { // A list of its own: the switch refuses a temporary folder that others can reach, as on CI.
+        const system = (exe: string) => join(process.env.SystemRoot!, 'System32', exe);
+        const sid = /"(S-1-[\d-]+)"/.exec(execFileSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![1];
+        execFileSync(system('icacls.exe'), [await needsDir(), '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`], { stdio: 'ignore' });
+      }
+      await ownerAdmits(c, b);
+      await switchAuto('on');
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine' }]));
+      await answer(card.id, 2, 'cli');
+      await expect(waiting).rejects.toThrow('declined');
+      await switchAuto('off');
+      const other = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, other);
+        await switchAuto('on');
+        expect(await joinPack(other.local, target())).toContain('B');
+        expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ decision: 'accepted', by: 'The pack for owner', hash: 'built-in',
+          facts: { joiner: other.local.id, known: true } });
+      } finally { await other.stop(); }
+    }, 30_000);
+
+    it('two machines cannot let each other in past the owner', async () => {
+      await ownerAdmits(b, c); // b joined c, and nobody else knows c.
+      await ownerAdmits(a, c);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine', facts: { joiner: a.local.id, vouchedBy: [] } }));
+      await answer(card.id, 1, 'The pack for owner', undefined, true); // Had it been let in all the same,
+      await waiting.catch(() => {}); // b got a new name when it joined c, which its listener here does not know yet.
+      expect(peers(b.local.home).map(p => p.id)).toContain(a.local.id);
+      const [first] = peers(b.local.home).filter(p => p.id === c.local.id);
+      expect(await trusted(b.local.home, first)).toEqual([]); // its word would count for nothing.
+    }, 30_000);
+
+    it('a member the pack let in speaks for nobody, also when it is known itself', async () => {
+      const d = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, d);
+        await ownerAdmits(c, a);
+        await ownerAdmits(c, b);
+        await joinPack(d.local, target());
+        const inB = (id: string) => peers(b.local.home).find(p => p.id === id)!;
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([inB(c.local.id).name]);
+        // Now as if the owner had admitted d here, and the pack c.
+        for (const [id, standIn] of [[d.local.id, undefined], [c.local.id, true]] as const) {
+          const card = inB(id).joinCard!;
+          writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+            label: 'Allow', by: 'somebody', answered: Date.now() / 1000, standIn }));
+        }
+        expect(await trusted(b.local.home, inB(c.local.id))).toEqual([inB(d.local.id).name]);
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      } finally { await d.stop(); }
+    }, 30_000);
+
+    it('leaves a machine no member knows to the owner', async () => {
+      await ownerAdmits(c, b);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{ card: card.id, decision: 'deferred',
+        choice: null, reason: 'No pack member knows this machine', facts: { joiner: a.local.id, known: false, vouchedBy: [] } }]));
+      expect(await readAnswer(card.id)).toBeNull();
+      await answer(card.id, 2, 'cli');
+      await expect(waiting).rejects.toThrow('declined');
+    }, 30_000);
+
+    it('does not admit a machine the owner declined or unpaired, however many members know it', async () => {
+      await ownerAdmits(c, b);
+      await ownerAdmits(c, a);
+      turnAway(b.local.home, a.local.id);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{
+        card: card.id, decision: 'deferred', reason: 'No pack member knows this machine', facts: { known: false, vouchedBy: [] } }]));
+      // The owner's own yes pairs it and lifts the refusal; unpairing or undoing puts it back.
+      await answer(card.id, 1, 'cli');
+      await waiting;
+      expect(turnedAway(b.local.home)).toEqual([]);
+      updatePeer(b.local.home, a.local.id);
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // A damaged list forgets nobody: it stays as it is, and until it is repaired the pack vouches for no one.
+      const list = join(b.local.home, 'lan', 'turned-away.json');
+      writeFileSync(list, '["');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      turnAway(b.local.home, c.local.id);
+      expect(readFileSync(list, 'utf8')).toBe('["');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('admits nobody by itself'));
+    }, 30_000);
+
+    it('remembers the owner\'s Not now, and does not pass on a pairing the pack made by itself', async () => {
+      await ownerAdmits(c, b);
+      const refused = joinPack(a.local, target());
+      await answer((await joinCard()).id, 2, 'cli');
+      await expect(refused).rejects.toThrow('declined');
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // b admitted c by the owner's answer, so b vouches for c. Had the pack admitted c, b would not pass that on.
+      const [member] = peers(c.local.home);
+      const known = (home: string, id: string) => vouch(home, member.id, id);
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: true });
+      const card = peers(b.local.home).find(p => p.id === c.local.id)!.joinCard!;
+      writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+        label: 'Allow', by: 'The pack for owner', answered: Date.now() / 1000, standIn: true }));
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: false });
+      expect(await known(b.local.home, a.local.id)).toEqual({ known: false });
+    }, 30_000);
+
+    it('vouches only for an exact current pairing, never for the asker', async () => {
+      await ownerAdmits(c, b);
+      const [member] = peers(c.local.home);
+      const ask = (id: string) => call(c.local, member, 'peer.vouch', { id }, member.token_we_use).then(r => r.result);
+      expect(await ask(a.local.id)).toEqual({ known: false });
+      expect(await ask(c.local.id)).toEqual({ known: false });
+      await expect(call(c.local, member, 'peer.vouch', { id: 'C' }, member.token_we_use)).rejects.toThrow();
+      await expect(call(a.local, target(), 'peer.vouch', { id: c.local.id })).rejects.toThrow();
+      expect(await vouchers(b.local.home, c.local.id)).toEqual([]); // Nobody but b itself knows c.
+    }, 30_000);
+  });
 
   it('assigns an automatic joiner above the member and its paired peers', async () => {
     const c = await localPeer(join(root, 'c'), { ...settings, name: 'RAPPTER-7', port: 18791 });
@@ -2555,26 +2736,26 @@ process.exit(${code});
     let scans = 0;
     let running = 0;
     let most = 0;
+    // Stands in for git across many checkouts. It ends when the test says so: a request that waited for it would never be answered,
+    // on a quick machine and on a busy one.
+    let go = () => {};
+    let slow = Promise.resolve();
+    const pause = () => { slow = new Promise(done => { go = done; }); };
+    pause();
     const stop = serveHoldings(home, async dir => {
       most = Math.max(most, ++running);
-      await new Promise(done => setTimeout(done, 1500)); // Stands in for git across many checkouts.
+      await slow;
       scans++;
       running--;
       return collect(dir);
     })!;
     try {
-      const timed = async <T>(ask: () => Promise<T>) => {
-        const began = performance.now();
-        const value = await ask();
-        return { value, ms: performance.now() - began };
-      };
-      // Before the first scan ends: an answer at once, holdings unknown, never a wait.
-      const early = await timed(() => helloDetails(a.local, peer, undefined));
-      // Half a scan: a request that waited for one would take nearly all of it, and a busy test machine still fits.
-      expect(early.ms).toBeLessThan(750);
-      expect(early.value.digest).toBeUndefined();
+      // Before the first scan ends: an answer, holdings unknown, never a wait.
+      expect((await helloDetails(a.local, peer, undefined)).digest).toBeUndefined();
       expect(quickHoldings(home, a.local.id)).toBeUndefined();
       expect(scanStatus(home)).toMatchObject({ ready: false });
+      expect(running).toBe(1);
+      go();
       const first = (await freshHoldings(home, a.local.id)).digest;
       expect(scans).toBe(1);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
@@ -2582,26 +2763,24 @@ process.exit(${code});
       // A change is not seen by a request; an invalidation rescans in the background, one scan at a time.
       put(home, 'skills/second/SKILL.md', 'description: second');
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+      pause();
       invalidate(home);
       invalidate(home);
-      const worst: number[] = [];
-      while (scans < 2) {
-        for (const ask of [
-          (): Promise<unknown> => helloDetails(a.local, peer, undefined),
-          () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
-          () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
-        ]) worst.push((await timed(ask)).ms);
-        // Keep the probes within the member request budget even on fast loopback connections.
-        await new Promise(done => setTimeout(done, 10));
+      await vi.waitFor(() => expect(running).toBe(1), { timeout: 5000 });
+      for (let round = 0; round < 3; round++) {
+        expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+        await call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use);
+        await call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
       }
-      expect(worst.length).toBeGreaterThan(3);
-      expect(Math.max(...worst)).toBeLessThan(750);
+      expect({ scans, running }).toEqual({ scans: 1, running: 1 });
+      go();
       const next = (await freshHoldings(home, a.local.id)).digest;
       expect(next).not.toBe(first);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(next);
       expect(most).toBe(1);
       expect(scanStatus(home)).toMatchObject({ ready: true });
     } finally {
+      go();
       stop();
     }
     // Stopped serving: scans are inline again.

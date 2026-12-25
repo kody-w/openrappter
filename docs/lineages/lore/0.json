@@ -1,0 +1,25 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 0,
+ "utc": "2026-12-23T15:58:16.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "9b54e9bbe827326cf424949a853618d31249a001",
+  "tip": "9b54e9bbe827326cf424949a853618d31249a001",
+  "version": "3.9.1",
+  "changes": [],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 0,
+   "added": 0,
+   "removed": 0
+  }
+ },
+ "payload_hash": "86dac8397b2e8e71de6fa0155a0ec6ba10b91c676dfb27c448455a56f0d3b9bf",
+ "prev": null,
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "13245efd8ab07bd5f32947a1aa6c1448c2fe41b5e46fc625f6283594cebbafcd"
+}

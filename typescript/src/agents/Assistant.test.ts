@@ -45,6 +45,23 @@ vi.mock('../providers/copilot.js', () => ({
   COPILOT_DEFAULT_MODEL: 'gpt-4.1',
 }));
 
+// ── What the random name of a trial folder ends with, when a test says so ─────
+
+const trialFolder = vi.hoisted(() => ({ end: '' }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    mkdtempSync: (prefix: string) => {
+      const folder = actual.mkdtempSync(prefix);
+      if (!trialFolder.end || !prefix.endsWith('learn-try-')) return folder;
+      actual.renameSync(folder, folder + trialFolder.end);
+      return folder + trialFolder.end;
+    },
+  };
+});
+
 // ── Mock the workspace module ────────────────────────────────────────────────
 
 let mockWorkspaceFiles: Array<{ name: string; path: string; content?: string; missing: boolean }> = [];
@@ -310,6 +327,23 @@ describe('Assistant (direct Copilot API)', () => {
         expect(second).not.toContain('"42"');
       });
 
+      it('does not pass by the name of the folder it was tried in', async () => {
+        const { shared } = grow();
+        shared.useProvider(model([adds("'Tuesday'"), adds("realpathSync('.').split('/').pop() + '-42.zip'")]).provider);
+        trialFolder.end = 'x42';
+        try {
+          expect((await learn(shared)).message).toMatch(/did not pass its trial.*x42.*The trial expects "42"/);
+          expect(await learn(shared)).toMatchObject({ status: 'success' }); // A right answer does, also straight after that name.
+        } finally { trialFolder.end = ''; }
+      });
+
+      it('does not pass by the letter that takes the place of that name', async () => {
+        const { shared } = grow();
+        shared.useProvider(model([adds("'Tuesday'"), adds("'\u1401'")], '{"query": "write the sound e in Cree", "expect": "\u1401"}', 'ANSWER: \u1401').provider);
+        expect((await learn(shared)).message).toContain('did not pass its trial');
+        expect(await learn(shared)).toMatchObject({ status: 'success' });
+      });
+
       it('leaves it to the person after two failures, as the trial can be what is wrong', async () => {
         const learned = new LearnNewAgent(join(home, 'agents')); // With real cards.
         vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
@@ -404,7 +438,7 @@ describe('Assistant (direct Copilot API)', () => {
           for (let time = 0; time < 2; time++) {
             const said = await use();
             expect(said).toContain('Sum was learned here, and no longer answers its trial');
-            expect(said).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
+            expect(said.replace(/learn-try-\w+/g, '')).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
             expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false); // Not a call that worked.
           }
         });
@@ -466,8 +500,10 @@ describe('Assistant (direct Copilot API)', () => {
           expect(JSON.parse(await shared.getLoadedAgents().get('Sum')!.execute({ query: 'add 2 and 3' }))).toMatchObject({ answer: 5 });
           expect((await learn(shared)).message).toContain('already exists');
           expect(JSON.parse(await shared.execute({ action: 'delete', name: 'Sum' }))).toMatchObject({ status: 'success' });
-          expect(readdirSync(join(home, 'agents'))).toEqual(['.learned.json']);
+          expect(readdirSync(join(home, 'agents')).sort()).toEqual(['.learned.json', '.put-away']);
           expect(readFileSync(list(), 'utf8')).toBe('{}');
+          // What was known of it, and the version before, lie beside it.
+          expect(readdirSync(join(home, 'agents', '.put-away')).map(name => name.replace(/^\d+-/, '')).sort()).toEqual(['sum_agent.js', 'sum_agent.js.before', 'sum_agent.js.learned']);
         });
 
         it('goes on using the old one when the new one cannot take its place', async () => {
@@ -518,6 +554,7 @@ describe('Assistant (direct Copilot API)', () => {
             expect(Math.round(card.expires! - card.created)).toBe(300);
             expect(noted).toEqual(goesOn ? [card.id] : []);
             expect(String(result.message).includes('I do what the card says and tell you here')).toBe(goesOn);
+            expect(String(result.next).includes('Do not do it again yourself')).toBe(goesOn); // Not both "by itself" and "do the same again".
             await answer(card.id, 2, 'cli');
           }
         } finally { vi.unstubAllEnvs(); }
@@ -548,7 +585,8 @@ describe('Assistant (direct Copilot API)', () => {
       });
 
       it('drops a trial whose answer somebody else works out differently, or that only repeats the question', async () => {
-        for (const [says, second] of [[trial.content, 'ANSWER: 41'], [trial.content, 'no idea'], ['{"query":"say 42","expect":"42"}', 'ANSWER: 42']]) {
+        for (const [says, second] of [[trial.content, 'ANSWER: 41'], [trial.content, 'no idea'], ['{"query":"say 42","expect":"42"}', 'ANSWER: 42'],
+          ['{"query":"cheer me up","expect":"varies"}', 'Many would do.\nANSWER: VARIES'], ['{"query":"quote","expect":"\\""}', 'ANSWER: "x"']]) {
           rmSync(join(home, 'agents'), { recursive: true, force: true });
           const { shared } = grow();
           shared.useProvider(model([adds("'wrong'")], says, second).provider);
@@ -563,8 +601,8 @@ describe('Assistant (direct Copilot API)', () => {
           shared.useProvider(model([answers(`return ${JSON.stringify(said)};`)], JSON.stringify({ query: 'q', expect: expect_ }), `ANSWER: ${expect_}`).provider);
           return (await learn(shared)).status === 'success';
         };
-        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3']]) expect(await kept(wanted, said), said).toBe(true);
-        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
+        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3'], ['6.21', '10 km are 6.21371 miles']]) expect(await kept(wanted, said), said).toBe(true);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['2.5', '2.57'], ['6.21', '-6.21371'], ['6.21', '16.21371'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
       });
 
       it('installs only what it takes in itself', async () => {

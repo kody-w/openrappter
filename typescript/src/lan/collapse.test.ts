@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,10 +28,10 @@ beforeEach(() => {
   vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '');
   mkdirSync(join(home, 'agents'));
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 });
 });
 
 it('uses a throwaway home, blocks absolute reads and network, and bounds execution', async () => {
@@ -256,6 +257,7 @@ it('keeps one decision across 100 identical collapses and does not move the orig
 }, 60000);
 
 it('fetches verified peer bytes for judging only and rechecks the pairing on approval', async () => {
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // The owner answers here.
   const lan = { enabled: true, port: 18791, name: 'A' };
   const host = '127.0.0.1';
   writeFileSync(join(home, 'config.json'), JSON.stringify({ lan }));
@@ -363,7 +365,8 @@ it('gives the same verdict when one more use is remembered, so an answer to its 
 }, 30_000);
 
 it.runIf(process.platform === 'darwin')('names the real Python and not the stand-in of Apple, which stops in the sandbox', () => {
-  expect(realTool('/usr/bin/python3')).not.toBe('/usr/bin/python3');
+  const tools = spawnSync('/usr/bin/xcode-select', ['-p']).status === 0; // Without them there is no real one.
+  expect(realTool('/usr/bin/python3') === '/usr/bin/python3').toBe(!tools);
   for (const other of ['/opt/homebrew/bin/python3', '/usr/bin/git']) expect(realTool(other)).toBe(other);
 });
 
@@ -382,3 +385,26 @@ class Rain(BasicAgent):
   expect(await score("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9')")).toBe(pretends);
   expect(await score('return missing')).toBe(pretends - 2);
 }, 30_000);
+
+it('keeps who said yes: a stand-in first, then the person on the same card', async () => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  const [card] = await listOpen(home);
+  await answer(card.id, 1, 'stand-in', home, true);
+  expect(journal().at(-1)).toMatchObject({ status: 'selected' });
+  expect(journal().at(-1)?.person).toBeUndefined();
+  await answer(card.id, 1, 'test', home);
+  expect(journal().at(-1)).toMatchObject({ status: 'selected', person: true });
+  expect(active()).toBe(join(side(other), name));
+});
+
+it('writes down a person\'s no after a stand-in\'s yes', async () => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  const [card] = await listOpen(home);
+  await answer(card.id, 1, 'stand-in', home, true);
+  await answer(card.id, 2, 'test', home);
+  expect(journal().at(-1)).toMatchObject({ status: 'Keep mine', person: true });
+});

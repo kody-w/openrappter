@@ -22,7 +22,7 @@ openrappter findings --all --json
 | `stall` | the gateway did not answer for five seconds or more (other members see that as vanishing); sleep that macOS or Windows recorded does not count | by hand, or by a builder that fixed the cause |
 | `crash` | an error nobody caught, or a rejected promise nobody handled, ended the gateway; it exits with code 1 so a supervisor starts it again, and prints the full error on standard error | by hand, or by a builder that fixed the cause |
 | `complaint` | the gateway said the same thing went wrong three times or more, over an hour or longer; counted once a day | by hand, or by a builder that fixed the cause |
-| `test` | a test file failed beside the others and passed alone while the builder checked a change that does not touch it; built once it was seen twice | a later run in which all pass together |
+| `test` | a test file failed beside the others and passed alone while the builder checked a change that does not touch it; built once it was seen twice. Or, while the builder is on, a test file failed in the latest finished CI run of `main` on GitHub, looked at with each build and every two hours (with the tests and the checks; a job that was cancelled or never ran a step does not count); that one is built at once | a later run in which all pass together, for `main` a later run there |
 | `note` | someone ran `findings add` | by hand |
 
 The same fault seen again raises the count on the same item; a closed one that

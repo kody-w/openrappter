@@ -5,36 +5,21 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # A draft that is marked ready is checked again, then on a Mac too.
-    types: [opened, synchronize, reopened, ready_for_review]
 
-# A newer push to a pull request replaces its older run. Every commit on main keeps its own. Marking a draft ready leaves
-# the draft's run alone: cancelled checks would stay on that commit and read as failed.
+# A newer push to a pull request replaces its older run. Every commit on main keeps its own.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
   boundary:
     name: Boundary check
     runs-on: ubuntu-latest
-    outputs:
-      macos: ${{ steps.changed.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - run: python3 scripts/boundary_check.py "$BASE"
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      # macOS runners are few. The menu bar app is built only when it, or this file, changed. If git cannot tell, build.
-      - id: changed
-        run: |
-          if git diff --quiet "$BASE...HEAD" -- macos .github/workflows/ci.yml; then
-            echo "macos=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "macos=true" >> "$GITHUB_OUTPUT"
-          fi
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
@@ -59,18 +44,15 @@ jobs:
     # The Linux job keeps its old name: branch protection may require it by name.
     name: ${{ matrix.os == 'ubuntu-latest' && format('TypeScript (Node {0})', matrix.node-version) || format('TypeScript (Node {0}, {1})', matrix.node-version, matrix.os) }}
     runs-on: ${{ matrix.os }}
-    # Takes three to five minutes. A stuck run must not hold one of the few macOS runners.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # A pack has macOS, Windows and Linux members; a change is checked on all three.
+        # A pack has macOS, Windows and Linux members. macOS has its turn once a night (mac-proof.yml): GitHub gives five Macs
+        # at a time, and each change held one for 13 minutes after waiting up to an hour for it.
         # On Windows the files in typescript/windows-pending.txt are left out until they are fixed.
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: [22]
-        # A draft does not ask for one of the few Macs: it cannot be merged, and marking it ready starts the full run.
-        exclude:
-          - os: ${{ github.event.pull_request.draft && 'macos-latest' || 'nothing' }}
     defaults:
       run:
         working-directory: typescript
@@ -96,23 +78,6 @@ jobs:
       # The control panel: its types, its tests and its build. The same on every system, so once.
       - if: runner.os == 'Linux'
         run: npm ci --prefix ui && npm test --prefix ui && npm run build --prefix ui
-
-  macos-menu-bar:
-    needs: boundary
-    if: needs.boundary.outputs.macos == 'true' && !github.event.pull_request.draft
-    name: macOS Menu Bar App
-    runs-on: macos-latest
-    # Builds in under a minute on a Mac. Without a limit one stuck build held a runner for almost three hours.
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: macos
-    steps:
-      - uses: actions/checkout@v4
-      # The runner's own Swift: a separately installed toolchain cannot read the runner's newer macOS SDK.
-      - run: swift --version
-      - run: swift build -c release --product OpenRappterBar
-      - run: swift build --product RunTests && .build/debug/RunTests
 
   python:
     needs: boundary

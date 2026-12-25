@@ -204,7 +204,11 @@ Status: proven.
 4. A card names the machine, the requester and the action in plain words.
 5. Answering once does not approve the next request.
 6. Tell the owner what a card is before it arrives, when you can.
-7. On an approval card, [a stand-in the owner named](stand-in.md) may answer within the scope he set; outside it, only the owner.
+7. The owner is not the bottleneck for routine cards. In a pack, [the stand-in](stand-in.md) answers what a
+   known member offers, the scored version choice, and a join by a machine another member is already paired
+   with. A member is known when the owner admitted it here or another member vouches for it. A machine the
+   owner declined or unpaired stays out. Everything else is the owner's, and he is told once a day what the
+   pack answered.
 8. Before restarting or updating any member's gateway, list its open cards and take the gateway lease
    ([side by side](side-by-side.md)). A machine can arrive at any moment, and its card is waiting on the owner.
    `openrappter update` and `openrappter gateway restart` do both for you; doing it by hand is the exception.
@@ -418,7 +422,8 @@ merge put all other open pull requests in conflict.
    (`openrappter findings show <id>`, or the owner's words). No drive-by rewrites.
 2. **The checks are green** on every system CI runs. A check that failed for a
    reason outside the change is run again, never skipped or overridden with
-   admin rights.
+   admin rights. No change waits for a Mac: those tests run once a night on `main` (the owner, 23 December 2026), and
+   a red night makes `main` broken by rule 6. A change to the Mac app or the installer is still tried on a Mac first.
 3. **Someone who did not write it read it.** Another session or a person. The
    writer fixes what the reader confirms and says what was left and why.
    An objection holds the change until it is answered: by a fix that somebody who did not write it has read, or by the
@@ -433,6 +438,7 @@ merge put all other open pull requests in conflict.
    which builds it put back), and becomes a finding on the member that put it back.
 6. **main is well.** `python3 scripts/main_is_well.py` says so just before the merge. When it says broken, only the mend or
    the undo goes in, under the same rules, until it is well again. When it cannot tell, wait: that is not a yes.
+   `--undo` opens the undo as a pull request when one merge alone can have broken it; that one is read and checked too.
 
 Never without the owner's own word at that moment: anything paid, anything
 published outside the repository (a release, a tag, a package, a post), deleting

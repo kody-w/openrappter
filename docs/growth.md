@@ -31,6 +31,10 @@ The owner's stories judge every change. They are in the canon (RAPP's `HERO_USEC
 - **Mom's Mixtape.** Someone who is not technical can do it alone.
 - **The Pizza Place.** Leave room for a life tied to a place.
 
+**How we know it is there: seven days without a hand** (the owner's yes, 23 December 2026). Someone who is not technical installs it on a
+blank computer and uses it for seven days, and nobody has to touch it. That is Mom's Mixtape as a measure. Of two pieces of work, take
+the one that brings those seven days closer.
+
 If the owner uses a name you don't know, look in the frame, then the canon. If the frame didn't hold it, say so, and change
 what makes the frame, with a check, so that the next one does.
 
@@ -125,7 +129,7 @@ store is copied beside the other today, never merged.
 
 ## One cycle
 
-1. **Feel.** A real failure in real use becomes a finding. A change answers a finding or something the person asked for;
+1. **Feel.** A real failure in real use, or in [a day of trouble](homeostasis.md#a-day-of-trouble), becomes a finding. A change answers a finding or something the person asked for;
    a builder with neither invents work.
 2. **Look first.** Search what exists before writing, here and in [the owner's canon](canon.md). Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.
@@ -153,12 +157,17 @@ the step that let it through. The second is worth more, because every later chan
 
 ## The person is not on the path
 
+The owner calls this **the human is the bottleneck principle** (22 December 2026): "remember that I am the bottleneck and I
+want you to get me out of the loop fully."
+
 A person who has to say yes to each step sets the speed of the whole. So nothing waits for them that does not have to:
 
 - What the project can decide, it decides, and reports.
 - What is theirs to decide (below) is put to them once, as one plain question, and **the work goes round it**. One question
   that waits stops one thing, never the line.
 - "Stopped, waiting for a person" is itself a fault of the loop, to be looked into like any other.
+- A step that only a person can do by hand (paste a text, press a button, carry a message from one chat to another) is such a
+  fault too. Whoever finds one looks for the way without it first.
 
 This takes the person out of the building, not out of the deciding. Silence stays no.
 
@@ -176,8 +185,22 @@ Builders add. This is the part that takes away.
    checks and second reader as any other. A thing the owner asked for by name is not removed; it is raised with them.
    Safety checks, tests that still guard something and people's data are not cut to make a number smaller.
 4. **Say what was learnt**, in a few plain lines. This is a pulse: it records and suggests, and changes nothing by itself. "Nothing to cut" is a good result.
+5. **Write the lore.** `scripts/lineage.py lore` adds what went into `main` since the last frame, as a pull request of its own, also on
+   a night with nothing to cut. See [the lore](#the-lore).
 
 The look back judges its own past cuts and itself by the same signs.
+
+### The lore
+
+The owner asked for it on 23 December 2026: one log, as a RAPP frame, "that keeps track of exactly what's changed over the
+lifetime" of OpenRappter, from that day on. It is the stream [`lineages/lore`](lineages/lore/0.json), read as one with
+`python3 scripts/lineage.py lore read`.
+
+- **Exactly:** each entry is taken from git: the commit, when, what, the pull request, how much it added and removed, and the
+  words the change left in `changes/`. CI takes them from git again, so one that is missing, added or altered fails.
+- **One log, many frames:** a frame is never written again, so what is new goes into the next. Each is bound by hash to the one before
+  it, so the newest stands for all of them, and carries the sum.
+- **A night missed loses nothing:** the next frame begins where the last one ended.
 
 ## The membrane
 

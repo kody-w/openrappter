@@ -112,14 +112,31 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   return 'allowed';
 }
 
+/** Whether the card for this very request was allowed and nothing came of it yet. Only looks: `askFirst` still decides, and uses it up. */
+export async function wasAllowed(session: ApprovalSession, kind: string, request: string): Promise<boolean> {
+  if (peerSession.getStore()) return false;
+  for (const [key, pending] of session.pending) {
+    const [of, , , about] = JSON.parse(key) as (string | undefined)[];
+    if (of !== kind || about !== request) continue;
+    const { id } = await pending;
+    const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
+    return card?.expires != null && card.expires > Date.now() / 1000 && (reply?.choice === 1 || reply?.choice === 3);
+  }
+  return false;
+}
+
 export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300, goesOn = false): string {
   const minutes = Math.round(waitSeconds / 60);
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Only the card counts, not an OK in this conversation. Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
         ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",
+    // Who reads this said "just say OK", and an OK in the chat is none: any program could type it.
+    ...(decision === 'pending' ? { next: 'Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in this chat does not. Tell the person exactly that, ' + (goesOn
+      ? 'and that it goes on by itself once they pressed it. Do not do it again yourself.'
+      : 'and to say so here once they pressed it. Then do the same again, in the same words.') } : {}),
   });
 }

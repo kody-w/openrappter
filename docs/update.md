@@ -81,7 +81,8 @@ Members take a build **one at a time**:
 
 - With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
   that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
-  off on at least one. `openrappter update` by hand goes at once, as always.
+  off on at least one. `openrappter update` by hand goes at once, as always. When the member that goes first has taken
+  nothing for three hours, the waiting line of the others names it, says since when, and gives its reason if it told one.
 - Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
 - Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.
@@ -90,7 +91,7 @@ Members take a build **one at a time**:
   which builds it has proven.
 - If any member put a build back, or it did not compile there, no other member takes it. Each says so in Heal's
   waiting list. When a member could not take a build for a reason of its own, the others take it without waiting for it.
-- A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
+- A member that does not move (its owner has not answered, a laptop is in use or asleep) holds the others for three hours, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
 
@@ -105,8 +106,12 @@ the flag, npm's `ignore-scripts` setting makes a rebuild print success and build
 ## What it needs
 
 - A copy installed by the installer (a git checkout). A copy with no checkout is told to run the installer again.
+  It never takes a build by itself, so it tells the pack that it is updated by hand, and no member waits for it.
+- No task that runs there. A restart would cut it off, so a build waits until it ends. After an hour the machine says so to
+  the pack, and goes on looking after itself. After three hours no member waits for it any more.
 - git, node and npm on the path, as the installer set them up.
-- A copy run from source (`npm run dev`, a workbench) never updates itself.
+- A gateway run from source (`npm run dev`, a workbench) never updates itself, and tells the pack so in the same way.
+  `openrappter pack` on that machine does not know it, and still shows the machine itself as one that follows.
 
 ## Not proven yet
 

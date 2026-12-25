@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { BUILD } from '../version.js';
-import { call, PeerError, unreachable } from './client.js';
+import { call, mute, PeerError, unreachable } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { config, localPeer, peers } from './peers.js';
 import { again, short, updateSettings, updateState, tried as triedHere } from '../update/state.js';
@@ -86,6 +86,11 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     } catch (error) {
       if (error instanceof PeerError && (error.status === 429 || error.status === 403)) {
         checks.push({ name, status: 'warn', message: error.status === 429 ? 'refused: busy' : 'refused: not paired' });
+        continue;
+      }
+      if (mute(error)) {
+        checks.push({ name, status: 'warn', message: `takes the connection at ${peer.host}:${peer.port}, then says nothing`,
+          detail: 'It is on, but its gateway or the whole machine is stuck. If this lasts, restart its gateway, or the machine when you cannot sign in to it either.' });
         continue;
       }
       checks.push({ name, status: 'warn', message: `no answer at ${peer.host}:${peer.port}`,

@@ -14,7 +14,7 @@ beforeEach(async () => {
   server = new GatewayServer({ port: 0 });
   await server.start();
 });
-afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 }); });
 
 const mind = (reply: string | Error = '391') => server.setAgentHandler(async request => {
   asked.push(request);

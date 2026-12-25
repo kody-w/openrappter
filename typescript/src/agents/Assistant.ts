@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
@@ -27,6 +28,7 @@ import {
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
+import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
 import { ensureWorkspace, loadWorkspaceFiles, buildWorkspaceContext, parseIdentityMarkdown, isOnboardingCompleted, WORKSPACE_DIR } from './workspace.js';
 import type { AgentIdentity } from './workspace.js';
@@ -73,11 +75,16 @@ const asTool = (agent: BasicAgent): Tool => ({ type: 'function', function: { nam
 const ofRun = Symbol('ofRun');
 type Tagged = { [ofRun]?: symbol };
 
+/** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
+const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
+
 export class Assistant {
   private agents: Map<string, BasicAgent>;
   private config: AssistantConfig;
   private provider: CopilotProvider;
-  private agentLogs: string[] = [];
+  /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
+  private readonly ran = new AsyncLocalStorage<string[]>();
+  private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
   /** Maps conversation keys to message history for multi-turn continuity */
   private conversations: Map<string, Message[]> = new Map();
   private workspaceDir: string;
@@ -133,6 +140,17 @@ const now = learn.getLoadedAgents();
     for (const [name, agent] of now) if (mayGo(name)) this.agents.set(name, agent);
   }
 
+  /** Agent files (agent.py) as they are at this message, and what they want known for it. Nothing about them stops an answer. */
+  private async takeInFiles(): Promise<string> {
+    try {
+      await takeInPython(this.agents);
+      return await pythonContext(this.agents);
+    } catch (error) {
+      console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
+      return '';
+    }
+  }
+
   /** Update the GitHub token at runtime (e.g. after device-code login) */
   setGithubToken(token: string): void {
     this.config.githubToken = token;
@@ -170,14 +188,12 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal));
+    return this.ran.run([], () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal)));
   }
 
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    this.agentLogs = [];
-
     // Build tools from agent metadata
     let tools = this.buildTools();
 
@@ -199,7 +215,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Build system prompt
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
@@ -295,7 +311,7 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal));
+    return this.ran.run([], () => duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal)));
   }
 
   private async streamResponse(
@@ -305,8 +321,6 @@ const now = learn.getLoadedAgents();
     if (!this.hasStreamSupport()) {
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
-
-    this.agentLogs = [];
 
     let tools = this.buildTools();
 
@@ -320,7 +334,7 @@ const now = learn.getLoadedAgents();
     const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
 
     const key = conversationKey ?? 'default';
     const add = this.adder(key, signal);
@@ -590,11 +604,11 @@ const now = learn.getLoadedAgents();
       if (!wrong && !failed(result) && (!file || existsSync(file))) lived(homeDir(), agent, asked);
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
-      this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);
+      this.agentLogs.push(ranLine(agentName, resultStr));
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
-      this.agentLogs.push(`Performed ${agentName} → ${truncate(errMsg, 200)}`);
+      this.agentLogs.push(ranLine(agentName, errMsg));
       return toolResult(errMsg, 'error');
     }
   }
@@ -611,7 +625,7 @@ const now = learn.getLoadedAgents();
   }
 
   /** Build the system prompt content */
-  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string): string {
+  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string): string {
     const displayName = this.cachedIdentity?.name || this.config.name;
 
     const agentList = Array.from(this.agents.values())
@@ -630,13 +644,13 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${workspaceBlock}${memoryBlock}
+${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>
 
 <memory_instructions>
-- When the user shares personal facts, preferences, or important information, use the Memory agent to store them.
+- When the user shares personal facts, preferences, or important information, use the Memory agent to store them: everything they said, and say who each fact is about. "My name is ..." is stored as "The user's name is ..."; a fact about someone else stays about them.
 - When memories are available in <memory_context>, reference them naturally in your responses.
 - NEVER say "I can't remember" or "I don't have memory of" when relevant memories exist in your context.
 - Proactively recall stored memories when they are relevant to the conversation.

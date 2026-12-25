@@ -12,7 +12,9 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 1. **Every consent, sign-in and pairing step has a path the owner can finish remotely, and the answer is still their
    own.** Approval cards reach the phone through `needs.notify` (see [needs.md](needs.md)); the owner's reply answers
    the card. A machine without a notifier can use `openrappter needs relay <paired-name>` to reach one that has
-   it. Only a [stand-in the owner named](stand-in.md) may answer within the scope the owner set.
+   it. Only the [stand-in](stand-in.md) may answer for the owner, and only inside its scope: the pack's
+   fixed rules for routine, undoable cards, or a stand-in the owner named. The owner can turn it off and
+   can replace any answer it gave.
 2. **Nothing waits silently on a screen.** A waiting task says who must act and where. A card nobody answered says it
    timed out, not that it was declined.
 3. **Steps that truly need hands are queued, not asked one at a time.** A firewall click, an admin (UAC/sudo) prompt,
@@ -57,6 +59,8 @@ the local Brainstem. If GitHub expires a pending grant, the installer closes the
 
 The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
+A gateway that crashes is started again: by launchd, by systemd, and on Windows by a small process of its own
+(`typescript/bin/keep-gateway.mjs`), after 5 seconds, then less and less often. One that was stopped stays stopped.
 `openrappter gateway start` starts the configured service and waits for the gateway and enabled LAN listener.
 
 For paired machines on different networks, [carriers and negotiated channels](carriers.md)

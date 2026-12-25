@@ -8,7 +8,8 @@ const sha = z.string().regex(/^[0-9a-f]{40}$/);
 export const miss = z.object({
   /** The pull request it was, the commit that was thought good, and the main it was written against. */
   pr: z.number().int().positive(), head: sha, base: sha,
-  fault: z.object({ kind: z.string(), subject: z.string(), detail: z.string() }),
+  /** With a step of growth also its whole text and file, so that a proof asks what the build was asked. */
+  fault: z.object({ kind: z.string(), subject: z.string(), detail: z.string(), step: z.string().max(8000).optional(), file: z.string().optional() }),
   said: z.object({ cause: z.string(), change: z.string(), left: z.string() }),
   /** What somebody else then found. Never shown to the breaker. */
   found: z.string().min(1).max(4000),

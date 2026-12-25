@@ -188,6 +188,12 @@ class {class_name}(BasicAgent):
     
     def _generate_name(self, description: str) -> str:
         """Generate agent name from description."""
+        # The person gave it one: "a new agent called QuoteOfTheDay that ...".
+        # One in lower case only in quotes: "called every morning" is no name.
+        given = re.search(r"\b(?:called|named)\s+(?:[\"'“‘`]([A-Za-z][\w-]{1,40})|([A-Z][\w-]{1,40}))", description)
+        if given:
+            return given.group(1) or given.group(2)
+
         # Try Copilot first
         try:
             result = subprocess.run(

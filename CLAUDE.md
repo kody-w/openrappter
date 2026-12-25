@@ -18,6 +18,32 @@ Assume the owner is away from every machine (see `docs/remote-first.md`). Consen
 waits silently on a local screen; a step that truly needs hands is queued with `openrappter visit add` and batched for
 the owner's next short window at that machine. Prefer outbound connections and pull over inbound listeners.
 
+## The Human Is the Bottleneck
+
+The owner's principle, 23 December 2026: "I am the bottleneck and I want you to get me out of the loop fully."
+
+- **Decide, do it, report.** Ask only when a rule reserves the step for the owner, or when it cannot be undone. Never ask what a
+  check, a trial or a second reader can answer. Never ask the same thing twice, except where the merge rule wants the
+  owner's word at that moment.
+- **A wait is a fault.** When work stops for the owner, look for what would make that wait unnecessary next time (a proof,
+  an undo, a brake, a limit agreed once) and propose that, not only the one answer.
+- **Ask once, for the whole kind.** One question a yes settles for good beats one for each change. Go on with other work meanwhile.
+- **Trying is free on the owner's devices**, on which "nothing is essential" (the owner, the same day). Try it there without
+  asking, and put it back when it is worse. That covers what a rollback restores, so look first whether it does: not work
+  that exists only there, not a sent message, spent money, or private things made public. Not on a device that belongs to
+  somebody else, such as an employer's: there only what is proven, and nothing of theirs.
+- **Ask the owner's twin first.** The owner, the same day: for "any answer you need" have "a brainstem that specializes in
+  answering for me". Where it is installed:
+  `python3 ~/.openrappter/agents/twin_agent.py '{"action":"ask","question":"…","options":["…","…"]}'`.
+  - `ACT`: do what it picked, and say that the twin decided. `OWNER`: it has put a card to the owner; go on with other work.
+  - For a question that already has a card, pass its id as `card`: `WAIT` means not yet, `OWNER_ANSWERED` has the owner's answer.
+  - Name any cost, deletion, publishing or change of permission in the question itself. Never ask again to get another answer,
+    and never play the twin yourself.
+  - Its answer is never the owner's word. What the merge rule, [law 11](docs/hive-protocol.md) or the membrane reserves, and
+    approval cards, still go to the owner, even on `ACT`. With no twin, or on `error`, the rules here hold as before.
+- **This opens nothing by itself.** What the merge rule and [the membrane](docs/growth.md) leave to the owner stays theirs until
+  they hand over that kind by name.
+
 ## Git Worktree Etiquette
 
 Differences between machines are holdings by design. Scan first, fold beside the active copy, never reset it. See [Absorb](docs/absorb.md).
@@ -262,7 +288,7 @@ Web dashboard page for browsing and running the 20 Power Prompts demos in the br
 
 ### RPC Methods
 
-Registered in both the method registry (`methods/index.ts`) and directly in the gateway server's built-in methods (`server.ts`):
+Registered by the gateway server (`server.ts`) from `methods/showcase-methods.ts`:
 
 - **`showcase.list`** — Returns `{ demos: DemoInfo[] }` with metadata for all 20 demos (id, name, description, category, agentTypes)
 - **`showcase.run`** — Takes `{ demoId: string }`, runs the demo with inline mock agents, returns `{ demoId, name, status, steps[], totalDurationMs, summary, error? }`

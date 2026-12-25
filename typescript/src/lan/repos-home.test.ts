@@ -17,7 +17,7 @@ beforeEach(() => {
   put(home, 'config.json', '{}');
   try { addRepo(home, home); } catch { /* It is known by itself. */ }
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+afterEach(async () => { vi.unstubAllEnvs(); await vi.waitFor(() => rmSync(root, { recursive: true, force: true }), { timeout: 8000 }); });
 
 const work = () => repos(home).filter(({ repo }) => repo.wip);
 const offered = () => {

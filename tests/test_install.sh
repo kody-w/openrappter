@@ -1127,6 +1127,34 @@ code_line="$(brainstem_code_from_log "$code_tmp/log")"
 assert_eq "$code_line" "ABCD-1234" "the GitHub sign-in code is read out of the grail installer's log, colours stripped"
 rm -rf "$code_tmp"
 
+# ── A running gateway gets the new version ──
+gw="$(mktemp -d)"
+printf '#!/bin/sh\necho "$OPENRAPPTER_HOME $*" >> "%s/calls"\necho "one line"; echo "held by a lease"; exit "$(cat "%s/code")"\n' "$gw" "$gw" > "$gw/openrappter"
+chmod +x "$gw/openrappter"; : > "$gw/calls"; echo 0 > "$gw/code"
+upgrade() { # $1: what curl says of the port
+  (says="$1"; OPENRAPPTER_HOME="$gw"; resolve_openrappter_bin() { echo "$gw/openrappter"; }
+   curl() { echo "$*" >> "$gw/asked"; return "$says"; }; detect_and_restart_gateway 2>&1)
+}
+upgrade 0 >/dev/null
+assert_eq "$(cat "$gw/calls")" "" "no gateway: nothing is restarted"
+printf '{"id":"0","port":18999,"node":"/usr/bin/node"}' > "$gw/gateway-run.json"
+upgrade 7 >/dev/null
+assert_eq "$(cat "$gw/calls")" "" "a gateway that crashed is not started"
+assert_contains "$(cat "$gw/asked")" "127.0.0.1:18999/health" "it asks at the port the gateway noted"
+assert_contains "$(upgrade 0)" "Gateway restarted" "a running gateway is restarted"
+upgrade 28 >/dev/null
+assert_eq "$(cat "$gw/calls")" "$gw gateway restart
+$gw gateway restart" "a busy gateway is restarted too, both in their own home"
+echo 75 > "$gw/code"
+out="$(upgrade 0)"; rc=$?
+assert_eq "$rc" 0 "a gateway that is held does not fail the upgrade"
+assert_contains "$out" "held by a lease" "it says what holds the gateway"
+printf '#!/bin/sh\necho "beside $*" >> "%s/calls"\n' "$gw" > "$gw/openrappter-pack"
+chmod +x "$gw/openrappter-pack"; : > "$gw/calls"
+(BIN_NAME=openrappter-pack; get_bin_dir() { echo "$gw"; }; upgrade 0) >/dev/null
+assert_eq "$(cat "$gw/calls")" "beside gateway restart" "an installation beside another restarts with its own program"
+rm -rf "$gw"
+
 printf "\033[1m Results: %d passed, %d failed, %d total\033[0m\n" "$TESTS_PASSED" "$TESTS_FAILED" "$TESTS_RUN"
 printf "\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n\n"
 

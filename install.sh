@@ -1400,50 +1400,33 @@ resolve_npm_conflicts() {
     fi
 }
 
-# ── Gateway Daemon Restart ─────────────────────────────────
+# ── Gateway Restart ────────────────────────────────────────
+# A gateway that was running before the upgrade still runs the old version. It notes itself in its home (typescript/src/cli/gateway.ts).
 detect_and_restart_gateway() {
-    local pid_file="$INSTALL_DIR/gateway.pid"
-    if [[ ! -f "$pid_file" ]]; then
-        return 0
-    fi
-
-    local pid
-    pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -z "$pid" ]]; then
-        return 0
-    fi
-
-    # Check if process is still alive
-    if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pid_file"
-        return 0
-    fi
-
-    ui_info "Gateway daemon running (PID $pid)"
-
-    if [[ "$OPT_NO_PROMPT" == "true" ]]; then
-        ui_info "Restarting gateway (--no-prompt)"
-        kill "$pid" 2>/dev/null || true
-        sleep 1
-        # The gateway will auto-start on next openrappter invocation
-        rm -f "$pid_file"
-        ui_success "Gateway stopped (will auto-start on next use)"
-        return 0
-    fi
-
-    if [[ -n "$GUM" ]] && gum_is_tty; then
-        local choice
-        choice="$(ui_choose "Restart gateway daemon?" "Yes (recommended)" "No")" || true
-        if [[ "$choice" == "Yes (recommended)" ]]; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            rm -f "$pid_file"
-            ui_success "Gateway stopped (will auto-start on next use)"
-        else
-            ui_info "Gateway left running (you may want to restart it manually)"
-        fi
+    local home="${OPENRAPPTER_HOME:-$INSTALL_DIR}" bin port out status=0
+    port="$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$home/gateway-run.json" 2>/dev/null || true)"
+    if [[ "$BIN_NAME" == openrappter ]]; then
+        bin="$(resolve_openrappter_bin 2>/dev/null || true)"
     else
-        ui_info "Restart the gateway manually if needed: kill $pid"
+        bin="$(get_bin_dir)/$BIN_NAME" # An installation beside another one: never with the other one's program.
+    fi
+    if [[ -z "$port" || ! -x "$bin" ]]; then
+        return 0
+    fi
+
+    # The note outlives a gateway that crashed. One too busy to answer in time (28) is there all the same.
+    curl -fsS --max-time 5 "http://127.0.0.1:$port/health" >/dev/null 2>&1 || status=$?
+    if [[ "$status" != 0 && "$status" != 28 ]]; then
+        return 0
+    fi
+
+    ui_info "Restarting the gateway, so that it runs the new version"
+    if out="$(OPENRAPPTER_HOME="$home" "$bin" gateway restart 2>&1)"; then
+        ui_success "Gateway restarted"
+    else
+        # A lease or an open question may hold it, and it says so. The installation itself is done.
+        ui_warn "The gateway still runs the old version: ${out##*$'\n'}"
+        ui_info "Restart it later: $BIN_NAME gateway restart"
     fi
 }
 

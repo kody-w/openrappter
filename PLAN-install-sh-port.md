@@ -58,9 +58,9 @@ The current `"files": ["dist/", "bin/"]` includes compiled test files in the npm
 
 ### 2.5 Gateway Daemon Restart
 **Function:** `detect_and_restart_gateway`
-- PID file: `~/.openrappter/gateway.pid` (confirmed from `typescript/src/infra/gateway-lock.ts`)
-- Check if process alive with `kill -0`
-- Interactive prompt to restart (skip with `--no-prompt`)
+- A running gateway notes itself in `~/.openrappter/gateway-run.json` (`typescript/src/cli/gateway.ts`)
+- Ask it at the port it noted; busy counts as there, silent does not
+- Restart it with `gateway restart`, which respects leases and open questions; never fails the upgrade
 
 ### 2.6 Doctor/Migration
 **Function:** `run_doctor_if_available`

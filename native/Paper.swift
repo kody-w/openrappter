@@ -13,6 +13,24 @@ private let paints: [String: (UInt32, UInt32)] = ["green": (0x2E7D5B, 0xE4F3EA),
 func slideColors(_ name: Any?) -> (UInt32, UInt32) { paints[name as? String ?? ""] ?? (0x1E6B4C, 0xD9E2DD) }
 /// How much bigger than the words the letters of a chart for the wall may be.
 private var grown: CGFloat = 1.55
+/// A long table on one page: how close its lines stand, and how many columns one part of it has when it runs on beside itself (0: it doesn't).
+private var close: CGFloat = 1, group = 0
+/// A table that was already written in halves beside each other, as the one long table it is.
+private func apart(_ b: [String: Any]) -> [String: Any] {
+    guard let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
+    let says = { (c: [String: Any]) in runs(c["runs"]).map(\.text).joined().trimmingCharacters(in: .whitespaces) }, names = head.map(says)
+    guard let w = (1...max(1, names.count / 2)).first(where: { w in w < names.count && names.count % w == 0 && names.indices.allSatisfy { names[$0] == names[$0 % w] } }), rows.allSatisfy({ $0.count <= names.count }), w > 1 || names.count > 1 else { return b }
+    var out = b
+    out["rows"] = [Array(head.prefix(w))] + stride(from: 0, to: names.count, by: w).flatMap { k in rows.dropFirst().compactMap { r in let part = Array(r.dropFirst(k).prefix(w)); return part.allSatisfy { says($0).isEmpty } ? nil : part } }
+    return out
+}
+private func beside(_ b: [String: Any], _ parts: Int) -> [String: Any] {
+    guard parts > 1, let rows = b["rows"] as? [[[String: Any]]], let head = rows.first else { return b }
+    let wide = rows.map(\.count).max() ?? 0, body = Array(rows.dropFirst()), deep = (body.count + parts - 1) / parts
+    func full(_ r: [[String: Any]]) -> [[String: Any]] { r + Array(repeating: ["runs": [[Any]](), "right": false], count: wide - r.count) }
+    var out = b; out["rows"] = [Array(repeating: full(head), count: parts).flatMap { $0 }] + (0..<deep).map { r in (0..<parts).flatMap { k in k * deep + r < body.count ? full(body[k * deep + r]) : full([]) } }
+    return out
+}
 private func color(_ x: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(x >> 16 & 255) / 255, green: CGFloat(x >> 8 & 255) / 255, blue: CGFloat(x & 255) / 255, alpha: 1) }
 
 private func words(_ all: [Run], size: CGFloat, bold: Bool = false, head: Bool = false, indent: CGFloat = 0, mark: String = "", hang: CGFloat = 18, right: Bool = false, mid: Bool = false, font: String = "Helvetica") -> NSAttributedString {
@@ -91,27 +109,27 @@ private final class Paper {
     }
     func table(_ rows: [[(all: [Run], right: Bool)]]) {
         let many = rows.map(\.count).max() ?? 0; guard many > 0 else { return }
-        let pad: CGFloat = 5 * min(z, 1.4)
+        let side: CGFloat = 5 * min(z, 1.4), pad = side * close   // beside the words, and over and under them
         var size: CGFloat = (many > 7 ? 8 : many > 5 ? 9 : 10.5) * z
         // Big letters never break a word in two: a table gets smaller ones when its longest words want more than there is.
         if z > 1 || broad {
             func longest(_ k: Int) -> CGFloat { rows.indices.map { r in k < rows[r].count ? rows[r][k].all.flatMap { x in x.text.split(separator: " ").map { CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(words([(String($0), true, false)], size: size)), nil, nil, nil)) } }.max() ?? 0 : 0 }.max() ?? 0 }
-            while size > 8, (0..<many).map({ longest($0) + 2 * pad + 4 }).reduce(0, +) > wide { size -= 1 }
+            while size > 8, (0..<many).map({ longest($0) + 2 * side + 4 }).reduce(0, +) > wide { size -= 1 }
             // A chart for the wall is read from afar: as big as its longest words allow.
-            while broad, size < 11 * grown * z, (0..<many).map({ longest($0) + 2 * pad + 8 }).reduce(0, +) < wide * 0.94 { size += 0.5 }
+            while broad, size < 11 * grown * z, (0..<many).map({ longest($0) + 2 * side + 8 }).reduce(0, +) < wide * 0.94 { size += 0.5 }
         }
         tabled = tabled == 0 ? size : min(tabled, size)
         func text(_ r: Int, _ k: Int) -> NSAttributedString { let l = rows[r]; guard k < l.count else { return NSAttributedString() }
             let box = broad && r > 0 && l[k].all.map(\.text).joined().trimmingCharacters(in: .whitespaces) == "\u{2610}"
             return words(l[k].all, size: size * (box ? 1.5 : 1), bold: r == 0, head: box, right: l[k].right, mid: box || broad && k > 0 && !l[k].right) }
         // Each column as wide as its words want, shared out when they want more than there is.
-        var want = (0..<many).map { k in min(260 * z, (rows.indices.map { r in CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text(r, k)), nil, nil, nil)) }.max() ?? 0) + 2 * pad + 2) }
+        var want = (0..<many).map { k in min(260 * z, (rows.indices.map { r in CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text(r, k)), nil, nil, nil)) }.max() ?? 0) + 2 * side + 2) }
         let all = want.reduce(0, +)
         if all > wide {   // the narrow ones keep what they need
             let fair = wide / CGFloat(many), small = want.filter { $0 <= fair }.reduce(0, +), big = want.filter { $0 > fair }.reduce(0, +)
             want = want.map { $0 <= fair ? $0 : $0 / big * (wide - small) }
-        } else if all < wide * 0.6 { want = want.map { $0 * wide * 0.6 / all } }
-        var deep = rows.indices.map { r in (0..<many).map { high(text(r, $0), want[$0] - 2 * pad) }.max()! + 2 * pad }
+        } else if group > 0 || close < 1 { want = want.map { $0 * wide / all } } else if all < wide * 0.6 { want = want.map { $0 * wide * 0.6 / all } }
+        var deep = rows.indices.map { r in (0..<many).map { high(text(r, $0), want[$0] - 2 * side) }.max()! + 2 * pad }
         if (deep.max() ?? 0) > page.height - 2 * edge - deep[0] {   // a cell longer than a page: its words, one after another
             for r in rows { for x in r where !x.all.isEmpty { write(words(x.all, size: 11 * z), before: 0, after: 3) }; y -= 6 }
             return
@@ -127,7 +145,8 @@ private final class Paper {
                 let box = CGRect(x: x, y: y - deep[r], width: want[k], height: deep[r]), s = text(r, k)
                 if r == 0 { c.setFillColor(paint?.pale ?? CGColor(gray: 0.95, alpha: 1)); c.fill(box); c.setFillColor(gray: 0, alpha: 1) }
                 c.setStrokeColor(gray: 0.75, alpha: 1); c.setLineWidth(0.5); c.stroke(box)
-                if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: box.insetBy(dx: pad, dy: broad ? max(pad - 0.5, (box.height - high(s, box.width - 2 * pad)) / 2 - 0.5) : pad - 0.5), transform: nil), nil), c) }
+                if s.length > 0 { CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(s), CFRange(), CGPath(rect: box.insetBy(dx: side, dy: broad ? max(pad - 0.5, (box.height - high(s, box.width - 2 * side)) / 2 - 0.5) : pad - 0.5), transform: nil), nil), c) }
+                if group > 0, k > 0, k % group == 0 { c.setStrokeColor(gray: 0.35, alpha: 1); c.setLineWidth(1.6); c.move(to: CGPoint(x: x, y: y)); c.addLine(to: CGPoint(x: x, y: y - deep[r])); c.strokePath() }
                 x += want[k]
             }
             y -= deep[r]
@@ -206,7 +225,18 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
             grown = best.1
         }
         let (a, b) = (fit(1), photo == nil && !blocks.contains { $0["k"] as? String == "table" } ? fit(2) : 0)
-        if a == 0 && b == 0 { z = 8.0 / 11 } else if a < most, b > a * 1.15 { z = b; columns = 2 } else { z = a }
+        // One long table: closer lines, or its second half beside the first, when that makes the letters clearly bigger.
+        let at = blocks.indices.filter { blocks[$0]["k"] as? String == "table" }, whole = at.count == 1 ? apart(blocks[at[0]]) : [:], long = whole["rows"] as? [[[String: Any]]] ?? [], many = long.map(\.count).max() ?? 0
+        if long.count > 13, a < most, !open(blocks[at[0]]) {
+            var best: (size: CGFloat, z: CGFloat, parts: Int, close: CGFloat) = (0, a, 1, 1)
+            for parts in 1...4 where parts == 1 || many * parts <= 8 && long.count > 6 * parts { for near in [1, 0.45] as [CGFloat] {
+                var set = blocks; set[at[0]] = beside(whole, parts); group = parts > 1 ? many : 0; close = near
+                var t = most
+                while t * 11 > 8, let p = Paper(nil, title: title, z: t, edge: edge, photo: photo, logo: logo, columns: 1) { draw(set, p, false, wall: one); if p.n == 1 { if p.tabled > best.size * 1.12 { best = (p.tabled, t, parts, near) }; break }; t -= 1 / 11 }
+            } }
+            group = best.parts > 1 ? many : 0; close = best.close; blocks[at[0]] = beside(whole, best.parts); z = max(best.z, 8.0 / 11)
+        }
+        else if a == 0 && b == 0 { z = 8.0 / 11 } else if a < most, b > a * 1.15 { z = b; columns = 2 } else { z = a }
     }
     // With two columns the second begins with a heading where it can, so that no list is torn in two.
     if columns == 2, !blocks.contains(where: { $0["k"] as? String == "page" }) {
@@ -230,6 +260,7 @@ public func rappterPaper(_ what: UnsafePointer<CChar>, _ to: UnsafePointer<CChar
     guard let p = Paper(URL(fileURLWithPath: String(cString: to)), title: title, z: z, edge: sign ? 48 : edge, sign: sign, down: down, photo: photo, logo: logo && !sign, columns: columns) else { return 1 }
     draw(blocks, p, fills, wall: one)
     var said: [String: Any] = ["pages": p.n, "letters": Double((z * 110).rounded() / 10)]
+    if group > 0, let many = (blocks.first { $0["k"] as? String == "table" }?["rows"] as? [[Any]])?.first?.count { said["the long table"] = "laid in \(many / group) parts beside each other, each read from top to bottom" }
     if p.tabled > 0, abs(p.tabled - 11 * z) > 0.6 { said["letters in the table"] = Double((p.tabled * 10).rounded() / 10) }
     if let j = try? JSONSerialization.data(withJSONObject: said) { FileHandle.standardOutput.write(j) }
     return 0

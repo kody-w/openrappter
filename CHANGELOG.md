@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.42.0
+
+- A long, narrow table on one page is laid in parts beside each other, with letters up to twice as big, and the answer says how it is laid out.
+
 ## 4.41.0
 
 - Films: a voice of the Mac tells them, with the music softly under it, and each slide stays until all is said. Upright films for a phone or a story.

@@ -126,6 +126,13 @@ if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same 
     said = "# Hills\nSummer\n[photo: logo.png]\n\n# Up\n- Early\n- Soup\n[photo: logo.png]\n\n# Cost\n| What | Cost |\n|---|---|\n| Hut | $240 |\n\n# Goodbye\nSee you"
     r = make(kind="pdf", name="Trip", as_slides=True, color="rose", text=said); assert r["pages"] == 4 and r["photos in it"] == 2, r
     seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdin=subprocess.DEVNULL, capture_output=True).stdout.decode()
+    # A long narrow table on one page runs on beside itself, big; one the AI wrote in halves comes out the same, in the right order.
+    long_ = "# Squares\n\n| n | sq |\n|---|---|\n" + "\n".join("| %d | %d |" % (n, n * n) for n in range(1, 51))
+    halves = "# Squares\n\n| n | sq | n | sq |\n|---|---|---|---|\n" + "\n".join("| %d | %d | %d | %d |" % (n, n * n, n + 25, (n + 25) ** 2) for n in range(1, 26))
+    a, b = (make(kind="pdf", name="Squares", one_page=True, letters=20, text=t) for t in (long_, halves))
+    assert a["pages"] == b["pages"] == 1 and a["letters in the table"] == b["letters in the table"] >= 17 and "parts beside" in a["the long table"], (a, b)
+    read = [subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, x["made"])], stdin=subprocess.DEVNULL, capture_output=True).stdout.decode() for x in (a, b)]
+    assert read[0].split() == read[1].split() and all(str(n * n) in read[0].split() for n in range(1, 51)), read
     tune = os.path.join(home, "tune.wav")
     import wave
     with wave.open(tune, "w") as w: w.setparams((1, 2, 8000, 0, "NONE", "")); w.writeframes(b"\x10\x05\xf0\xfa" * 8000)

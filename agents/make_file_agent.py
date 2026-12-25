@@ -1334,7 +1334,7 @@ class MakeFileAgent(BasicAgent):
         if not said.get("seconds") or not os.path.getsize(to):
             os.remove(to)
             return sorry("One of the photos can't be opened: the one on slide %d." % (said["photo"] + 1) if isinstance(said.get("photo"), int) else said.get("error") or "The film could not be made.")
-        more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": ("a voice of this computer tells it, their music softly under it" if "music" in what else "a voice of this computer tells it") if voices else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "none: it is silent"})
+        more.update(said, **{"megabytes": round(os.path.getsize(to) / 1e6, 1), "sound": ("a voice of this computer tells it, their music softly under it from the start to the very end (a short piece begins again)" if "music" in what else "a voice of this computer tells it") if voices else "their music, from the start to the very end (a short piece begins again), softly out at the end" if "music" in what else "none: it is silent"})
         if os.path.basename(to) != wanted(kwargs.get("name"), "mp4"):
             more["named"] = wanted(kwargs.get("name"), "mp4")
         return json.dumps(dict({"status": "success", "made": os.path.basename(to), "note": "It stands under your answer. They open it with one press."}, **more), ensure_ascii=False)

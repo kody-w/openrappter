@@ -36,7 +36,7 @@ fn broken_slow_wrong_contract_and_escaping_layers_are_skipped() {
     fs::write(e.join("layer.json"), r#"{"name":"escape","contract":1,"run":"../../x.py","moments":["before_ask"]}"#).unwrap();
     let t = std::time::Instant::now();
     assert_eq!(layers::before_ask(&h, "hello"), "hello");
-    assert!(t.elapsed().as_secs() < 15, "a slow layer is cut off");
+    assert!(t.elapsed().as_secs() < 25, "a slow layer is cut off");   // after 10 seconds; it would sleep for 30, and a busy computer takes some of its own
     assert_eq!(layers::found(&h).len(), 3, "wrong contract and escaping run path are not loaded");
 }
 

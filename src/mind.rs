@@ -227,7 +227,7 @@ pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
             let mut kept: Vec<Value> = h.get("calls").and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
             let rows: Vec<(String, &str, &str, String, Value)> = calls.iter().enumerate().map(|(i, (name, result))| {
                 let own = kept.iter().position(|c| c["name"] == name.as_str()).map(|i| kept.remove(i)).unwrap_or_default();
-                let args = Some(own["args"].to_string()).filter(|a| a.starts_with('{') && a.len() <= 4000).unwrap_or_else(|| "{\"note\": \"the arguments of this earlier call were not recorded\"}".into());
+                let args = Some(own["args"].to_string()).filter(|a| a.starts_with('{') && a.len() <= if Some(turn) == newest { 12_000 } else { 4000 }).unwrap_or_else(|| "{\"note\": \"the arguments of this earlier call were not recorded\"}".into());
                 (format!("call_hist_{turn}_{i}"), name.as_str(), result.as_str(), args, own["round"].clone())
             }).collect();
             // What was asked for together stands together; what was asked for after an answer stands after it.

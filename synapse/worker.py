@@ -154,7 +154,7 @@ def _new_pictures(messages):
         sheets = _overview(alone)
         if sheets:
             each = [p for p in each if not p.get("path")] + sheets
-    return each[-4:] if len(alone) <= 3 or any(not p.get("path") for p in each) else each[-3:]
+    return each[-6:]   # six sheets are 72 photos
 
 
 def _overview(photos):
@@ -275,11 +275,12 @@ def _watch(name, one):
         call = {"name": name, "file": getattr(code, "co_filename", ""), "round": ROUND[0]}
         try:
             text = json.dumps(args)
-            call["args"] = args if len(text) <= 4000 else None
+            call["args"] = args if len(text) <= 12000 else None
         except (TypeError, ValueError):
             call["args"] = None
-        if len(calls) < 20:
-            calls.append(call)
+        # The newest forty: after a look at many photos the film came last, and with only the first ones kept nobody knew what is in it.
+        calls.append(call)
+        del calls[:-40]
         nobody_gave = GIVEN.refuses(name, args) if GIVEN else None
         if nobody_gave:
             return json.dumps({"status": "error", "message": ADDRESSES.SAY % nobody_gave})

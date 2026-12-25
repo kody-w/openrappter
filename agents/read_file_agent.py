@@ -576,6 +576,20 @@ def overview(photos):
     return out
 
 
+def measured(photos):
+    """Which of these photos are blurred and which look alike, measured by the app on all of them: small pictures on a sheet do not show it."""
+    p = program()
+    if not p or len(photos) < 2:
+        return {}
+    try:
+        r = json.loads(subprocess.run([p, "--alike"], input=json.dumps([path for _, path in photos]).encode("utf-8"), capture_output=True, timeout=150).stdout.decode("utf-8", "replace"))
+        names = {path: n for n, path in photos}
+        return {"blurred": [names[x] for x in r["blurred"]], "alike, the best of each first": [[names[x] for x in s] for s in r["alike"]],
+                "measured": "Blurred and alike were measured by this computer on the photos themselves, all %d of them: go by that, not by the small pictures." % len(photos)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return {}
+
+
 def sentences(words, pdf=False):
     """The text as a list of sentences, so that two versions can be laid side by side, also when their lines break elsewhere."""
     lines = [re.sub(r"^\d+: ", "", l).strip() for l in words.split("\n")]
@@ -657,7 +671,7 @@ class ReadFileAgent(BasicAgent):
                 "type": "object",
                 "properties": {
                     "file": {"type": "string", "description": "Its name, exactly; or * for all of theirs at once.", **({"enum": ["*"] + [n for n, _ in files]} if files else {})},
-                    "part": {"type": "integer", "description": "Which part of a long one, from 1."},
+                    "part": {"type": "integer", "description": "Which part of a long one, or of many photos (36 at a time), from 1."},
                     "find": {"type": "string", "description": "Only the places where these words stand."},
                     "older": {"type": "string", "description": "The older version of the same thing: tells every difference between the two, also in very long ones. Always use this to compare versions, and never compare by eye."},
                     "folder": {"type": "string", "description": "Search this folder for the files that hold the words in `find`. Leave `file` out."},
@@ -668,7 +682,7 @@ class ReadFileAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def all_at_once(self, files, find):
+    def all_at_once(self, files, find, part=1):
         """The beginning of each, or the places where the words stand, side by side."""
         room = max(600, min(6000, 40000 // len(files)))
 
@@ -691,10 +705,17 @@ class ReadFileAgent(BasicAgent):
             out["note"] = "What comes from a picture was read off it: a letter or a figure can be missing or wrong. Read one by its name to look at it."
         photos, words = [f for f in files if f[1].lower().endswith(SEEN[1:])], {r["file"]: r.get("text") or "" for r in got}
         if photos and (len(photos) > 1 or len(files) == 1) and not find and any(len(words.get(n, "")) < 40 for n, _ in photos):   # with words on all of them the words do
-            self.pictures = overview(photos)
+            parts = (len(photos) + 35) // 36
+            part = min(max(1, part), parts)
+            now = photos[(part - 1) * 36:part * 36]
+            self.pictures = overview(now)
+            if part == 1:
+                out.update(measured(photos))
+            else:   # what is written in them all came with the first
+                out["read"] = []
         if self.pictures:
-            out["on the overview"] = [n for n, _ in photos[:36]]
-            out["note"] = "What comes from a picture was read off it: a letter or a figure can be missing or wrong. " + ONLY_ITS_WORDS + (" %d more photos are not on it: read those by their names." % (len(photos) - 36) if len(photos) > 36 else "")
+            out["on the overview"] = [n for n, _ in now]
+            out["note"] = "What comes from a picture was read off it: a letter or a figure can be missing or wrong. " + ONLY_ITS_WORDS + (" This is part %d of %d of the photos: look at each part (`file` *, `part` %d) before you say anything about all of them." % (part, parts, part + 1) if part < parts else "")
         if any(p.lower().endswith(HEARD) for _, p in files):
             out["about recordings"] = LISTENED
         if find:
@@ -782,7 +803,11 @@ class ReadFileAgent(BasicAgent):
         if name == "*":   # theirs, not the letters and calendar files that were made here for them
             files = [f for f in files if os.path.basename(os.path.dirname(f[1])) != "filled"] or files
         if name == "*" and len(files) > 1:
-            return self.all_at_once(files, find)
+            try:
+                part = int(kwargs.get("part") or 1)
+            except (TypeError, ValueError):
+                part = 1
+            return self.all_at_once(files, find, part)
         name = "" if name == "*" else name
         sorry = lambda why: json.dumps({"status": "error", "file": name, "message": why}, ensure_ascii=False)
         known, path = asked(files, name) if name else files[0] if files else (None, None)

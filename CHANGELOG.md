@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.44.0
+
+- Handed many photos, it is told which are blurred and which look alike, measured on this Mac on every one of them.
+- More than 36 photos are looked at in parts of 36, no longer one by one.
+- After many steps it still knows the last ones, so it can say what it put into a film.
+
 ## 4.43.0
 
 - After it looked at more than twelve photos, the next question showed it only the first twelve again, and it took back what it had rightly said of the others. Now it sees all of them again.

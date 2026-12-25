@@ -126,6 +126,16 @@ if sys.platform == "darwin" and os.environ.get("OPENRAPPTER_BIN"):   # the same 
     said = "# Hills\nSummer\n[photo: logo.png]\n\n# Up\n- Early\n- Soup\n[photo: logo.png]\n\n# Cost\n| What | Cost |\n|---|---|\n| Hut | $240 |\n\n# Goodbye\nSee you"
     r = make(kind="pdf", name="Trip", as_slides=True, color="rose", text=said); assert r["pages"] == 4 and r["photos in it"] == 2, r
     seen = subprocess.run([os.environ["OPENRAPPTER_BIN"], "--words-in", os.path.join(lies, r["made"])], stdin=subprocess.DEVNULL, capture_output=True).stdout.decode()
+    # Blurred is measured: one picture with hard edges, one soft all over, and a plain one that nobody can judge.
+    import math, struct
+    def bmp(name, light):
+        rows = bytes(v for x in range(400) for v in [light(x)] * 3) * 300
+        with open(os.path.join(home, name), "wb") as f:
+            f.write(b"BM" + struct.pack("<IHHI", 54 + len(rows), 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, 400, 300, 1, 24, 0, len(rows), 2835, 2835, 0, 0) + rows)
+        return os.path.join(home, name)
+    three = [bmp("hard.bmp", lambda x: 30 if x // 50 % 2 else 220), bmp("soft.bmp", lambda x: int(125 + 95 * math.sin(x / 16))), bmp("wall.bmp", lambda x: 128)]
+    told = json.loads(subprocess.run([os.environ["OPENRAPPTER_BIN"], "--alike"], input=json.dumps(three).encode(), capture_output=True).stdout)
+    assert told["blurred"] == three[1:2], told
     # A long narrow table on one page runs on beside itself, big; one the AI wrote in halves comes out the same, in the right order.
     long_ = "# Squares\n\n| n | sq |\n|---|---|\n" + "\n".join("| %d | %d |" % (n, n * n) for n in range(1, 51))
     halves = "# Squares\n\n| n | sq | n | sq |\n|---|---|---|---|\n" + "\n".join("| %d | %d | %d | %d |" % (n, n * n, n + 25, (n + 25) ** 2) for n in range(1, 26))

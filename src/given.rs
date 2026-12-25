@@ -352,6 +352,7 @@ pub fn warm(home: PathBuf) {
 /// `openrappter --words-in <file>`: the words in a PDF, a picture or a recording. 0 with the words, else 1 with why not.
 /// `openrappter --picture-in <file> <copy.jpg> [whole] [page=2]`: a small copy of a picture, or one in its own size, with nothing in it but the picture; or that page of a PDF, drawn.
 /// `openrappter --overview <sheet.jpg>`: up to twelve pictures on one sheet, [[path, name], ...] on the input.
+/// `openrappter --alike`: which of the photos on the input (a JSON list of paths) are blurred, and which look alike, the best of each first.
 /// `openrappter --pdf-unseen <file> [copy.pdf [black]]`: what goes along with a PDF unseen, as JSON, and a copy without it, in which
 /// the words on the input (a JSON list) are blacked out.
 pub fn cli(args: &[String]) -> Option<i32> {
@@ -362,6 +363,13 @@ pub fn cli(args: &[String]) -> Option<i32> {
         let mut which = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut which);
         return Some(i32::from(!args.get(i + 1).is_some_and(|to| crate::senses::overview(&which, Path::new(to)))));
+    }
+    if args.iter().any(|a| a == "--alike") {
+        let mut which = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 1 << 20), &mut which);
+        let told = crate::senses::alike(&which);
+        println!("{}", told.as_deref().unwrap_or("{}"));
+        return Some(i32::from(told.is_none()));
     }
     if let Some(i) = args.iter().position(|a| a == "--pdf-unseen") {
         // The words to black out come on the input: a list of programs that run would show them to everybody on this computer.

@@ -5,7 +5,7 @@ import Foundation
 import ImageIO
 import Vision
 
-private struct Seen { let path: String, print: VNFeaturePrintObservation, dots: Int, taken: Date?, sharp: Double, faces: Double, colour: [Int] }
+private struct Seen { let path: String, print: VNFeaturePrintObservation, dots: Int, taken: Date?, sharp: Double, soft: Bool, faces: Double, colour: [Int] }
 
 private func small(_ from: CGImageSource, _ most: Int) -> CGImage? {
     CGImageSourceCreateThumbnailAtIndex(from, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: most] as [CFString: Any] as CFDictionary)
@@ -35,6 +35,35 @@ private func sharpness(_ i: CGImage) -> Double {
     for y in 1..<(h - 1) { for x in 1..<(w - 1) { let n = y * w + x, e = Double(4 * Int(d[n]) - Int(d[n - 1]) - Int(d[n + 1]) - Int(d[n - w]) - Int(d[n + w])); sum += e * e } }
     return sum / Double(w * h)
 }
+/// Blurred everywhere: even its hardest edges climb slowly, seen over two dots against sixteen. How much is in the picture does
+/// not matter, and one sharp thing in it is enough. Measured on 64 pictures that come with a Mac: none of them counted as blurred
+/// (all over 0.4), all 55 did when softened by three dots. Without any real edge (a plain wall, fog) nobody can say: not blurred.
+private func isSoft(_ i: CGImage) -> Bool {
+    let w = i.width, h = i.height, off = 8
+    guard w > 64, h > 64 else { return false }
+    var d = [UInt8](repeating: 0, count: w * h)
+    let drew = d.withUnsafeMutableBytes { m -> Bool in
+        guard let c = CGContext(data: m.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
+    }
+    guard drew else { return false }
+    var close = [Int](repeating: 0, count: 256), wide = close
+    func step(_ a: Int, _ b: Int) -> Int { abs(Int(d[a]) - Int(d[b])) }
+    for y in off..<(h - off) {
+        for x in off..<(w - off) {
+            let n = y * w + x
+            close[max(step(n + 1, n - 1), step(n + w, n - w))] += 1
+            wide[max(step(n + off, n - off), step(n + off * w, n - off * w))] += 1
+        }
+    }
+    func hardest(_ steps: [Int], _ share: Int) -> Int {
+        var left = max(1, w * h / share)
+        for v in stride(from: 255, to: 0, by: -1) { left -= steps[v]; if left <= 0 { return v } }
+        return 0
+    }
+    let all = hardest(wide, 1500)
+    return all >= 30 && Double(hardest(close, 10000)) < 0.36 * Double(all)
+}
 private func seen(_ path: String) -> Seen? {
     guard let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil), let i = small(from, 1024) else { return nil }
     // All made equally small first, or a small copy of a photo looks like another photo.
@@ -47,7 +76,7 @@ private func seen(_ path: String) -> Seen? {
     let about = CGImageSourceCopyPropertiesAtIndex(from, 0, nil) as? [CFString: Any], exif = about?[kCGImagePropertyExifDictionary] as? [CFString: Any]
     let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy:MM:dd HH:mm:ss"
     let wide = about?[kCGImagePropertyPixelWidth] as? Int ?? i.width, high = about?[kCGImagePropertyPixelHeight] as? Int ?? i.height
-    return Seen(path: path, print: print, dots: wide * high, taken: (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap(f.date(from:)), sharp: sharpness(i),
+    return Seen(path: path, print: print, dots: wide * high, taken: (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap(f.date(from:)), sharp: sharpness(i), soft: isSoft(i),
                 faces: (face.results ?? []).reduce(0) { $0 + Double($1.faceCaptureQuality ?? 0) }, colour: colours(tiny))
 }
 /// Two bills of one sender look the same and are not: a photo of a page with words is never counted as like another.
@@ -73,7 +102,7 @@ private func each<A, B>(_ all: [A], _ f: @escaping (A) -> B?) -> [B?] {
     return out
 }
 
-/// `json`: the paths. `{"alike": [[path, ...], ...], "pages": how many were left out}`: the best of each first.
+/// `json`: the paths. `{"alike": [[path, ...], ...], "pages": how many were left out, "blurred": [path, ...]}`: the best of each first.
 @_cdecl("rappter_alike") public func rappterAlike(_ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard let paths = (try? JSONSerialization.jsonObject(with: Data(String(cString: json).utf8))) as? [String] else { return nil }
     let all = each(paths, seen).compactMap { $0 }
@@ -88,7 +117,7 @@ private func each<A, B>(_ all: [A], _ f: @escaping (A) -> B?) -> [B?] {
         let good = { (x: Seen) -> Double in (x.dots * 2 >= most ? 10 : 0) + x.faces + 0.15 * x.sharp / max(clear, 0.001) + 0.15 * Double(x.dots) / Double(max(most, 1)) }
         out.append(v.sorted { good($0) > good($1) }.map { $0.path })
     }
-    guard let d = try? JSONSerialization.data(withJSONObject: ["alike": out, "pages": pages] as [String: Any]), let s = String(data: d, encoding: .utf8) else { return nil }
+    guard let d = try? JSONSerialization.data(withJSONObject: ["alike": out, "pages": pages, "blurred": all.filter { $0.soft }.map { $0.path }] as [String: Any]), let s = String(data: d, encoding: .utf8) else { return nil }
     return strdup(s)
 }
 /// A small copy to look at in the window. 0 written.

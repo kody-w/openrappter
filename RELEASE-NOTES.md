@@ -1,4 +1,6 @@
-**OpenRappter 4.43.0.** Asked again about a folder of photos, it stands by what it saw.
+**OpenRappter 4.44.0.** "A film of this folder, without the blurry ones": blur is measured on every photo, not guessed.
+
+**New in 4.43.0.** Asked again about a folder of photos, it stands by what it saw.
 
 **New in 4.42.0.** A long list on one page comes out big: it runs on beside itself, as wide as the sheet.
 

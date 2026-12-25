@@ -138,10 +138,14 @@ real, sheets, seen_, run = R.given, [], R.words_in, subprocess.run
 R.given = lambda: [("P%d.jpg" % n, "/trip/P%d.jpg" % n) for n in range(40)]; R.words_in = lambda p, deep=0: ("", None); R.program = lambda: "app"
 class Drawn: returncode, stdout = 0, b""
 def draws(c, **k):
+    if c[1] == "--alike": Drawn.stdout = b'{"alike": [["/trip/P3.jpg", "/trip/P39.jpg"]], "pages": 0, "blurred": ["/trip/P7.jpg"]}'; return Drawn
     assert c[1] == "--overview" and "P" not in "".join(c[3:]); sheets.append(json.loads(k["input"])); open(c[2], "wb").write(b"jpg"); return Drawn
 R.subprocess.run = draws; a = R.ReadFileAgent(); r = json.loads(a.perform(file="*")); R.subprocess.run = run
 assert [len(s) for s in sheets] == [12, 12, 12] and sheets[0][1] == ["/trip/P1.jpg", "P1.jpg"] and len(a.pictures) == 3 and "P0.jpg" in a.pictures[0]["name"], sheets
-assert len(r["on the overview"]) == 36 and "guess nothing" in r["note"] and "4 more photos are not on it" in r["note"], r["note"]
+assert len(r["on the overview"]) == 36 and "guess nothing" in r["note"] and "part 1 of 2" in r["note"], r["note"]
+assert r["blurred"] == ["P7.jpg"] and r["alike, the best of each first"] == [["P3.jpg", "P39.jpg"]] and "all 40" in r["measured"], r
+sheets.clear(); R.subprocess.run = draws; a = R.ReadFileAgent(); r = json.loads(a.perform(file="*", part=2)); R.subprocess.run = run
+assert [len(s) for s in sheets] == [4] and r["on the overview"] == ["P36.jpg", "P37.jpg", "P38.jpg", "P39.jpg"] and "look at each part" not in r["note"] and "measured" not in r, r
 R.words_in = lambda p, deep=0: ("Total 67.50 paid by card, thank you, come again", None); a = R.ReadFileAgent(); r = json.loads(a.perform(file="*")); assert not a.pictures and "on the overview" not in r
 # A day out of a folder of any size: the app picks its photos, and tells how many parts there are.
 R.words_in, R.program = (lambda p, deep=0: ("", None)), lambda: "app"

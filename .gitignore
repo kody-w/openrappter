@@ -23,6 +23,7 @@ ObsidianVault/
 memory.json
 /benches/
 /leases/
+/logs/
 /gateway-run.json
 /stop-*.json
 

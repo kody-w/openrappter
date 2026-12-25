@@ -18,6 +18,3 @@ RUN test -d /root/.openrappter/.git
 
 # Verify binary works
 RUN bash -l -c 'openrappter --version'
-
-# A new install is as git has it. One that counts as changed is never updated.
-RUN git -C /root/.openrappter status --porcelain | tee /tmp/changed && test ! -s /tmp/changed

@@ -171,4 +171,11 @@ for heard, shown in ((("[0:00] Ben tries it.", None), "aGk="), ((None, "Nothing 
     assert r["status"] == "success" and len(a.pictures) == bool(shown) and ("some pictures out of it" in r["note"]) == bool(shown) and ("not seen what a video shows" in r["note"]) != bool(shown), r
     assert ("Ben tries" if heard[0] else "Nothing is said") in r["text"], r
 R.look, R.words_in = looks, words
+# What it was not given it asks for with one button, and never for what it has.
+class Asked: returncode, stdout = 0, json.dumps({"asked": 1, "note": "The window asks."}).encode()
+did = []; R.subprocess.run = lambda c, **k: did.append(c[1:]) or Asked
+r = json.loads(R.ReadFileAgent().perform(ask_for=["proj", "notes/a.txt"])); assert r["status"] == "waiting" and did == [["--let-read", json.dumps(["proj", "notes/a.txt"])]], (r, did)
+have = R.given()[0][1]; r = json.loads(R.ReadFileAgent().perform(ask_for=[have])); assert r["status"] == "success" and len(did) == 1, r
+Asked.stdout = b'{"error": "no"}'; r = json.loads(R.ReadFileAgent().perform(ask_for=["none"])); assert r["status"] == "error" and "Look for its right place" in r["message"], r
+R.subprocess.run = run
 os.chdir("/"); shutil.rmtree(box); print("ok")

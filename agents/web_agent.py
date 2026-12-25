@@ -387,8 +387,9 @@ class WebAgent(BasicAgent):
             raise Refused("Say what to search for.")
         few = [w for w in re.findall(r"[\w'-]+", query) if len(w) > 1 and w.lower() not in SMALL]
         best = []
-        # The free list knows more with fewer words, so it is asked again with fewer. The helper takes its time and comes after.
-        tries = [(self.bing, few[:n]) for n in (6, 4, 3) if n == 6 or len(few) > n] + [(self.bing, None), (self.helper, None), (self.wikipedia, few[:3])]
+        # The free list answers a common question at once and hardly any other, so an AI program that can search comes right after it;
+        # only without one the list is asked again with fewer words.
+        tries = [(self.bing, None), (self.helper, None)] + [(self.bing, few[:n]) for n in (6, 4, 3) if n == 6 or len(few) > n] + [(self.wikipedia, few[:3])]
         for find, words in tries:
             try:
                 found = find(query[:300] if words is None else " ".join(("+" + w if find == self.bing else w) for w in words)) if words is None or words else []

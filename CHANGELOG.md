@@ -1,5 +1,37 @@
 # Changelog
 
+## 4.67.0
+
+What the four people kept aside ran into on 4.66.0 (card "Would They Keep It?"): 2 of 4 reached their goal, with a mean score of 80.6.
+
+- **"Next time I change sales.csv, have the new total ready for me"** watches that one file, wherever it lies. Before, it wanted to
+  watch the whole folder, and refused when that was your home folder. The rest of the folder stays closed to it.
+- **"Put it next to post.md"** and **"save it in my home folder"** work. Nothing there is replaced, and "What did you do today?" takes it back.
+- **"So I can approve it when I'm back"**: the file waits under "For you" with Good and Throw away, and with its button to save it.
+- **The cards that come with it have names people say**: Sort My Files, Ask Another Dino, Bigger Jobs, each with one line on what it is for.
+- **A question the free search list can't answer goes to Claude Code**, if you are signed in to it on this computer, right after the first try.
+  Without it, uncommon questions still often find nothing, and it says so.
+- **A "/" alone in a sentence is no folder any more** (card "Private Stays Home"). "Fix calc.py / test_calc.py" was taken as if you had named the
+  whole disk, so it could look up files there by name. Neither the disk nor your whole home can be named by accident now, and one
+  noted by an earlier version no longer counts.
+- After a press, the talk of the day before shows "Saved in Taxes: Plan.docx.", without the words meant for the AI. And who reads at the end of
+  the talk stays there when a paper's words arrive a moment later.
+
+## 4.66.0
+
+One press in place of looking for a file (card "Would They Keep It?").
+
+- **"May I read this?"** You ask "do the tests in my proj folder pass?", and under the answer stands the folder with one button, "Let me read
+  it". Press it (or say yes) and it goes on by itself. Before, it asked you to find the folder and drop it on the window. It sees nothing before
+  the press, asks once for all it needs, and never for what is hidden, for your whole home, or for everything in Downloads.
+- **"Save it in my notes folder"** works by the folder's name. Before, it asked you to drag the folder onto the window.
+- **One paper it made can be read right under the answer**, and copied with one press: a letter, a plan, a mail for a text message. No
+  other program needs to open. (Word files on a Mac; plain text everywhere.)
+- **Each of several files has its own "Save in notes"**, so the drafts you turned down stay out of your folder. It says Save now, not Put.
+- A draft that was changed twice is saved as "Plan.docx", not as "Plan changed 2.docx". The changed copy of a file of yours keeps its word.
+- **Larger words**: Command and plus, minus or zero, as in every other program, or "Larger" under the dino's name. It stays so.
+- `--let-read` lets an ability ask for a file. It only asks; the yes comes from the window.
+
 ## 4.65.0
 
 What the last four played people ran into (card "Would They Keep It?"): 3 of 4 reached their goal on 4.64.0, with a mean score of 70.

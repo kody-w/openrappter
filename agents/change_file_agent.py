@@ -71,6 +71,18 @@ class Names(dict):
         return self[name] if name in self else next((p for n, p in self.items() if plain(n) == plain(name)), other)
 
 
+def let_me(p, *names):
+    """The window asks the person with one button whether this may be read (src/let_read.rs). None: nobody can be asked."""
+    if not p or not all(names):
+        return None
+    try:
+        r = subprocess.run([p, "--let-read", json.dumps(names)], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        v = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return json.dumps({"status": "waiting", "asked for": list(names), "note": v["note"]}, ensure_ascii=False) if v.get("asked") else None
+
+
 def files_here():
     """The files the person handed to this raptr, newest first and named as ReadFile names them, and those made for them."""
     at = os.getcwd()
@@ -1800,7 +1812,7 @@ class ChangeFileAgent(BasicAgent):
             "name": self.name,
             "description": (
                 "Change a Word, Excel, PowerPoint or text file the person gave you, or one you made: correct it, fill in, add a line, a row or a column. A changed copy stands "
-                "under your answer and keeps its looks; the window asks them whether it shall take the place of theirs, and until that yes theirs stays as it was. So for 'update my list' "
+                "under your answer and keeps its looks; of a file of theirs the window asks them whether it shall take its place, and until that yes theirs stays as it was. So for 'update my list' "
                 "this is the way: one press, no second file, and never ask them to swap or delete anything by hand. Read the file first (ReadFile) and take words and places as they stand "
                 "there. Change only what they asked for. Say in a sentence or two what is different, not the whole text."
             ),
@@ -1868,6 +1880,10 @@ class ChangeFileAgent(BasicAgent):
         name = os.path.basename(str(kwargs.get("file") or ""))
         path = files_here().get(name.lower())
         if not path:
+            maker = counter()
+            asks = let_me(maker and maker.program(), str(kwargs.get("file") or ""))
+            if asks:
+                return asks
             return sorry("I have no file called '%s'. Ask the person to drop it on the window." % name[:100])
         ending = os.path.splitext(path)[1].lower()
         try:
@@ -1919,6 +1935,8 @@ class ChangeFileAgent(BasicAgent):
         said = {"status": "success", "made": os.path.basename(to), "changed": told[:60], "note": "The copy stands under your answer. Their own file is as it was."}
         ask = kwargs.get("in_place") is not False and ending in (".docx", ".xlsx", ".pptx") + TEXTS and not to_send
         window = self.ask(os.path.basename(to), path) if ask else None
+        if os.path.realpath(os.path.dirname(path)) == os.path.realpath(folder()):
+            said["note"] = "It was a draft you made, so nothing is asked and nothing of theirs changes: the new one stands under your answer with its words and a button that saves it. Say only what is different."
         if window:
             said["window"], said["note"] = window, window["note"] if window.get("done") else "The window asks with a button whether this one shall take the place of theirs. Until then theirs is as it was; after it the old one is kept by you, and Put back brings it back. Say that in a few words."
         if counted:

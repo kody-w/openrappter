@@ -57,6 +57,8 @@ pub fn shown_before(app: &Path, home: &Path, id: &str, to: &str, limit: usize) -
     all[all.len().saturating_sub(limit)..].iter().map(|t| {
         let said = t["content"].as_str().unwrap_or("").trim();
         if t["role"] == "user" { return match asked_by(said) { Some((who, words)) => json!({"role": "user", "by": who, "content": words}), None => json!({"role": "user", "content": said}) }; }
+        // The person reads what came of their press, not the words the mind needs around it.
+        if let Some(w) = said.strip_prefix(BY_THE_WINDOW).and_then(|w| w.strip_suffix(')')) { return json!({"role": "assistant", "note": true, "content": w}); }
         let (words, page) = crate::ui_page::in_talk(app, said, t["agent_logs"].as_str().unwrap_or(""));
         let mut one = json!({"role": "assistant", "content": a_reminder(&words).unwrap_or(words)});
         if let Some(p) = page { one["page"] = p; }
@@ -122,7 +124,8 @@ pub fn add(home: &Path, id: &str, words: &str) {
 }
 
 /// What a button did, for the talk to know. It says where it comes from, or the AI takes it for a sentence of its own.
-pub fn pressed(home: &Path, id: &str, words: &str) { add(home, id, &format!("(Written by the window after they pressed a button, not by you: {words})")) }
+pub fn pressed(home: &Path, id: &str, words: &str) { add(home, id, &format!("{BY_THE_WINDOW}{words})")) }
+const BY_THE_WINDOW: &str = "(Written by the window after they pressed a button, not by you: ";
 
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
 /// `calls`: what each ability was asked for it, as the door saw it; kept beside what came back.
@@ -171,6 +174,8 @@ mod tests {
         keep(&h, "w", false, "(I think) it asks this for the person:) no", &json!({"response": "Yes."}), &Value::Null);
         let v = shown_before(&h, &h, "w", own, 9);
         assert_eq!((v[0]["by"].as_str(), v[0]["content"].as_str(), v[2]["by"].as_str()), (Some("Rappter"), Some("Run the tests in shop/"), None), "{v:?}");
+        pressed(&h, "w", "Saved in Taxes: Plan.docx."); let n = shown_before(&h, &h, "w", own, 9);
+        assert_eq!((n[4]["note"].as_bool(), n[4]["content"].as_str(), n[4]["role"].as_str()), (Some(true), Some("Saved in Taxes: Plan.docx."), Some("assistant")), "the words around it are for the mind: {n:?}");
         // The file it made then is still under that answer.
         assert_eq!((v[1]["read"][0]["name"].as_str(), v[3].get("read")), (Some("Plan.docx"), None), "{v:?}");
         let _ = std::fs::remove_dir_all(&h);

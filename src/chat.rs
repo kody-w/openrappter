@@ -107,7 +107,7 @@ pub fn cut_off(heard: &str) -> String {
 pub fn past(home: &Path) -> Value {
     json!({"turns": crate::transcript::shown_before(home, home, WINDOW, &crate::herd::me(home), 20).into_iter().map(|t| {
         let mut one = json!({"me": t["role"] == "user", "text": t["content"]});
-        for k in ["page", "read", "by"] { if !t[k].is_null() { one[k] = t[k].clone(); } }
+        for k in ["page", "read", "by", "note"] { if !t[k].is_null() { one[k] = t[k].clone(); } }
         one
     }).collect::<Vec<_>>()})
 }
@@ -148,6 +148,8 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             if !f.is_empty() { v["filing"] = f.into(); }
             // What it did, with the way back of each.
             if let Some((first, did)) = crate::did::under(home, to, words, &r.agent_logs) { v["did"] = did.into(); if let Some(f) = first { v["sentence"] = f.into(); } }
+            // What it found and would like to read, with the button that gives it.
+            if let Some(l) = crate::let_read::fresh(home, &to.map_or_else(|| crate::herd::me(home), String::from)) { v["let"] = l; }
             // The button it would press, and the yes that is needed for it.
             if let Some(p) = crate::press::fresh(home) { v["press"] = p; }
             // The small AI here answered because GitHub no longer accepts the sign-in: that is said, with the button.
@@ -185,9 +187,26 @@ fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
     let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(8).collect::<Vec<_>>().join("\n");
     let preview = match preview.char_indices().nth(500) { Some((i, _)) => format!("{}\u{2026}", preview[..i].rsplit_once(char::is_whitespace).map_or(&preview[..i], |x| x.0)), None => preview };
-    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "filing": e.refs.first().and_then(|r| crate::play::of_result(home, r)).and_then(|j| crate::filing::of_job(home, &j)), "read": e.refs.first().map_or(vec![], |r| crate::play::read_of(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
+    let mut v = json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "filing": e.refs.first().and_then(|r| crate::play::of_result(home, r)).and_then(|j| crate::filing::of_job(home, &j)), "read": e.refs.first().map_or(vec![], |r| crate::play::read_of(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))});
+    // What it made in a talk and left for later: the files as under an answer. Only one plain text can be changed here.
+    let made: Vec<Value> = e.refs.iter().filter_map(|r| crate::filing::waits(home, r)).collect();
+    if !made.is_empty() {
+        v["lies"] = json!(true); v["read"] = made.into();
+        if e.refs.len() > 1 || !["txt", "md"].iter().any(|x| e.refs[0].to_lowercase().ends_with(&format!(".{x}"))) { v["draft"] = Value::Null; v["fixed"] = json!(true); }
+    }
+    v
 }
 
+const SIZES: [f64; 7] = [0.85, 1.0, 1.15, 1.3, 1.45, 1.6, 1.8];
+/// How large the person wants the window's words.
+pub fn text_size(home: &Path) -> f64 { std::fs::read_to_string(home.join("mind").join("text-size")).ok().and_then(|t| t.trim().parse().ok()).filter(|s| SIZES.contains(s)).unwrap_or(1.0) }
+/// One step larger (1), smaller (-1), or as it comes (0).
+pub fn text_size_by(home: &Path, by: i64) -> f64 {
+    let at = SIZES.iter().position(|s| *s == text_size(home)).unwrap_or(1);
+    let s = match by.signum() { 0 => 1.0, 1 => SIZES[(at + 1).min(SIZES.len() - 1)], _ => SIZES[at.saturating_sub(1)] };
+    let _ = std::fs::create_dir_all(home.join("mind")); let _ = std::fs::write(home.join("mind").join("text-size"), s.to_string());
+    s
+}
 /// Finished work waiting for a yes, newest first (fix-voice's inbox, read from the Record).
 pub fn inbox(home: &Path) -> Vec<Value> {
     let mut w: Vec<Value> = crate::inbox::waiting(home).iter().map(|e| item_json(home, e)).collect();
@@ -234,6 +253,13 @@ pub fn event_in(js: &str) -> Option<Value> { serde_json::from_str(js.strip_prefi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_words_get_larger_step_by_step_and_stay_so() {
+        let h = std::env::temp_dir().join(format!("text-size-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        assert_eq!(text_size(&h), 1.0); assert_eq!((text_size_by(&h, 1), text_size_by(&h, 1), text_size(&h)), (1.15, 1.3, 1.3));
+        assert_eq!(text_size_by(&h, -1), 1.15); for _ in 0..9 { text_size_by(&h, 1); } assert_eq!((text_size(&h), text_size_by(&h, 0), text_size(&h)), (1.8, 1.0, 1.0));
+        std::fs::write(h.join("mind/text-size"), "900").unwrap(); assert_eq!(text_size(&h), 1.0); let _ = std::fs::remove_dir_all(&h);
+    }
     #[test]
     fn desk_text_becomes_sentence_card_receipt_next_without_pack_names() {
         let text = "Here's your week. 4 things are due Tue.\nMon  call landlord\nTue  pay rent\n\nReceipt ab12: daily ops ran on todo.md (sha256 9f2c1e0a); picked by rules. Proof: /h/receipts/ab12.json\n";

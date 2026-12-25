@@ -72,7 +72,10 @@ w.bing = lambda q: noise
 r = json.loads(w.perform(action="search", query="the copper gutter price")); assert r["status"] == "error" and "make nothing up" in r["message"], r
 asked = []
 w.bing = lambda q: asked.append(q) or (good if q.count("+") == 3 else noise)
-assert json.loads(w.perform(action="search", query="copper gutter price installed foot 2026"))["results"] == good and [q.count("+") for q in asked] == [6, 4, 3], asked
+assert json.loads(w.perform(action="search", query="copper gutter price installed foot 2026"))["results"] == good and [q.count("+") for q in asked] == [0, 6, 4, 3], asked
+# A question the free list can't do: the helper is next, and the list is not asked over and over before it.
+asked.clear(); w.bing = lambda q: asked.append(q) or noise; w.helper = lambda q: good
+assert json.loads(w.perform(action="search", query="what does a copper gutter price depend on"))["results"] == good and len(asked) == 1, asked
 def broken(q): raise OSError("down")
 w.bing = w.wikipedia = broken; w.helper = lambda q: good
 assert json.loads(w.perform(action="search", query="copper gutter price"))["results"] == good

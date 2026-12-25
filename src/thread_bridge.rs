@@ -20,6 +20,8 @@ pub enum Effect {
     /// Open GitHub's sign-in page, in the background.
     OpenUrl(String),
     Copy(String),
+    /// Everything in the window larger or smaller, 1.0 as it comes.
+    Size(f64),
     /// Finished items waiting, for the menu-bar badge.
     Badge(usize),
     Background(Job),
@@ -113,7 +115,7 @@ impl std::fmt::Debug for Effect {
             Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"), Effect::Page(s) => write!(f, "Page({s})"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
             Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Mail(d) => write!(f, "Mail({})", d.json()), Effect::Copy(t) => write!(f, "Copy({t})"),
-            Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Background(_) => write!(f, "Background"),
+            Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Size(s) => write!(f, "Size({s})"), Effect::Background(_) => write!(f, "Background"),
         }
     }
 }
@@ -195,13 +197,18 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::press::handle(&root, &m)))))]
         }
+        // The person gives it what it asked to read, or not (let_read.rs).
+        "let-yes" | "let-no" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::let_read::handle(&root, &m)))))]
+        }
         // The way back of one thing it did (did.rs).
         "did-back" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::did::handle(&root, &m)))))]
         }
         // The person's word on a list of files to move (filing.rs). It comes from here and from nowhere else.
-        "file-yes" | "file-no" | "file-always" | "file-back" | "file-pics" | "keep-made" => {
+        "file-yes" | "file-no" | "file-always" | "file-back" | "file-pics" | "keep-made" | "made-text" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::filing::handle(&root, &m)))))]
         }
@@ -250,7 +257,8 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
         // (scripts/proof-chat-window.sh) reads here what its page says.
         "notify" => { if !crate::no_ui::allowed() { eprintln!("page: {}", m["text"].as_str().unwrap_or("")); } vec![] }
         "badge" => vec![Effect::Badge(m["n"].as_u64().unwrap_or(0) as usize)],
-        "copy" => m["text"].as_str().filter(|t| !t.is_empty() && t.len() < 4096).map(|t| vec![Effect::Copy(t.into())]).unwrap_or_default(),
+        "text-size" => { let s = crate::chat::text_size_by(home, m["by"].as_i64().unwrap_or(0)); vec![reply(json!({"ok": true, "size": s})), Effect::Size(s)] }
+        "copy" => m["text"].as_str().filter(|t| !t.is_empty() && t.len() < 200_000).map(|t| vec![Effect::Copy(t.into())]).unwrap_or_default(),
         "open" => {
             if let Some(p) = m["path"].as_str().and_then(openable) { return vec![Effect::OpenPath(p)]; }
             if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/") || crate::chat::was_shown(u)) { return vec![Effect::OpenUrl(u.into())]; }

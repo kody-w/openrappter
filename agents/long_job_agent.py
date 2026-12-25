@@ -64,7 +64,7 @@ class LongJobAgent(BasicAgent):
                     "time": {"type": "string", "description": "For start, when the person names a time: like 08:00. Left out, it begins now. Never put the time into jobs."},
                     "days": {"type": "string", "description": "With time, when it comes again and again: every day, weekdays, like Monday, Thursday, or a day of the month: the 1st of every month, last day of the month. Every year: `every year`, with `date`."},
                     "date": {"type": "string", "description": "With time, when it is for one day, or for that day of every year: like 2026-12-28. Left out with no days, it is the next time it is that late."},
-                    "folder": {"type": "string", "description": "For start, in place of a time: the job is done each time something new lands in this folder. Its name or place, as the person said it. In jobs, say what to do with the new file."},
+                    "folder": {"type": "string", "description": "For start, in place of a time: the job is done each time something new lands in this folder. Its name or place, as the person said it. Or one file of theirs, by its name: then it is done each time that file changes. In jobs, say what to do with the new file."},
                     "id": {"type": "string", "description": "For tell and stop: the job's id from list."},
                     "words": {"type": "string", "description": "For tell: what the person says about it, whole, in their words."},
                 },

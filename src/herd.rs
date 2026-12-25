@@ -146,6 +146,23 @@ fn places(home: &Path, id: &str) -> [PathBuf; 2] { [root(home).join("homes").joi
 pub fn place_of(home: &Path, id: &str, file: &str) -> Option<PathBuf> {
     places(home, id).iter().find_map(|d| crate::shelves::list(d).into_iter().find(|a| a.file == file).map(|a| match a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) }))
 }
+/// What comes with every dino, in the words of somebody who never saw a program from inside, the most wanted first.
+const SAID: [(&str, &str, &str); 26] = [
+    ("read_file", "Read a File", "A PDF, a photo, a Word or Excel file, a mail or a recording."), ("make_file", "Make a File", "Word, Excel, PDF or slides, from what we wrote."),
+    ("change_file", "Change a File", "Corrects or fills in a file of yours. You say whether it takes the place of the old one."), ("draft_mail", "Write a Mail", "You read it here and send it yourself."),
+    ("fill_form", "Fill In a Form", "From what I know about you. You look at it first."), ("calendar", "Your Week", "What is on it, and dates from a letter into your calendar."),
+    ("photo", "Photos", "Brighter, smaller, cut to size, or with words on them."), ("work_it_out", "Exact Figures", "Sums, averages and lists compared, counted and not guessed."),
+    ("web", "Look It Up", "Reads a page, searches the web, tells the weather."), ("show_page", "Draw It", "A chart, a table or a timer, right under my words."),
+    ("file_away", "Sort My Files", "Says where each one would go. Nothing moves before your yes."), ("tidy", "Tidy a Folder", "Puts loose things into dated folders, with a way back."),
+    ("long_job", "Bigger Jobs", "Works on it while you do something else, or every morning."), ("past_talks", "Find in Old Chats", "What we said about it, and when."),
+    ("context_memory", "What You Told Me", "Remembers it in the next talk."), ("manage_memory", "Remember This", "Keeps what you want me to know."),
+    ("take_back", "Take It Back", "Shows what I did, each with a way back."), ("show_where", "Show Me Where", "Puts a mark on the button you look for. You press it."),
+    ("press_button", "Press a Button", "In the window in front of you. Asks first."), ("chance", "Draw Lots", "Teams, an order, dice or a coin, by real chance."),
+    ("herd", "Ask Another Dino", "With what that one knows."), ("purpose", "What I Am For", "You tell me once, and I keep to it."),
+    ("lead", "My Other Computers", "Gives them a job and brings the answers back."), ("shelf", "Learn and Share", "Takes in a skill file of yours, and shares skills with your other AIs."),
+    ("files", "Lists and Notes", "Lists a folder, or writes a small file."), ("controller_shelf", "Other Helpers", "Finds a helper that is already on this computer when none of the others can do the job."),
+];
+fn said(file: &str) -> Option<(usize, &'static str, &'static str)> { let f = file.strip_suffix("_agent.py")?; SAID.iter().position(|s| s.0 == f).map(|i| (i, SAID[i].1, SAID[i].2)) }
 /// The binder of one raptr: each agent.py as a card. `own`: only this one has it. `ready`: it is loaded now. `loose`: it
 /// can be taken away (this raptr's own, or learned by itself; not what the app brings, which would come back).
 pub fn cards(home: &Path, id: &str) -> Vec<Value> {
@@ -155,8 +172,10 @@ pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     let mut all: Vec<Value> = [&own, &dir].into_iter().flat_map(|d| crate::shelves::list(d).into_iter().map(move |a| (d, a)))
         .filter(|(_, a)| a.file != "basic_agent.py" && seen.insert(a.file.clone()))
         .map(|(d, a)| { let f = match &a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) };
-            json!({"file": a.file, "name": if a.file == "controller_shelf_agent.py" { "Other Helpers".into() } else { spaced(&a.name) }, "about": if a.file == "controller_shelf_agent.py" { "Finds a helper that is already on this computer when none of the others can do the job.".into() } else { does(&f) }, "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file), "ours": crate::shelves::CORE.contains(&a.file.as_str())}) }).collect();
-    all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
+            // Its own by name, or by the mark in it: somebody else's file of the same name keeps its own words.
+            let ours = crate::shelves::CORE.contains(&a.file.as_str()) || std::fs::read_to_string(&f).is_ok_and(|t| t.contains(&format!("\"@openrappter/{}\"", a.file.trim_end_matches(".py")))); let plain = said(&a.file).filter(|_| ours && *d != own);
+            json!({"file": a.file, "name": plain.map_or_else(|| spaced(&a.name), |s| s.1.into()), "about": plain.map_or_else(|| does(&f), |s| s.2.into()), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file), "ours": crate::shelves::CORE.contains(&a.file.as_str())}) }).collect();
+    all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["file"].as_str().and_then(said).map_or(SAID.len(), |s| s.0), c["name"].as_str().unwrap_or("").to_lowercase()));
     all
 }
 /// "ShowPage" reads as "Show Page".
@@ -337,6 +356,16 @@ mod tests {
         std::fs::write(h.join("mind/agents/tide_times_agent.py"), "class TideTimesAgent(BasicAgent):\n  x = {\"name\": \"TideTimes\", \"description\": \"When the \\\"tide\\\" is in.\"}\n").unwrap();
         std::fs::write(h.join("mind/agents/Sea/whale_agent.py"), "x = {\"name\": \"Whale\", \"description\": \"Whales.\"}\n").unwrap();
         h
+    }
+    #[test]
+    fn the_cards_that_come_with_it_have_names_people_say() {
+        let h = std::env::temp_dir().join(format!("herd-said-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); let d = crate::shelves::agents_dir(&h); std::fs::create_dir_all(&d).unwrap();
+        let w = |f: &str, n: &str, m: &str| std::fs::write(d.join(f), format!("{m}\nclass {n}Agent(BasicAgent):\n    def __init__(self):\n        self.name = '{n}'\n        self.metadata = {{\"name\": self.name, \"description\": \"Counts the birds. All of them.\"}}\n")).unwrap();
+        w("long_job_agent.py", "LongJob", ""); w("read_file_agent.py", "ReadFile", ""); w("herd_agent.py", "Herd", "M = {\"name\": \"@openrappter/herd_agent\"}"); w("files_agent.py", "BirdFiles", ""); w("bird_count_agent.py", "BirdCount", "");
+        let v = cards(&h, "x"); assert_eq!(v.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Read a File", "Bigger Jobs", "Ask Another Dino", "Bird Files", "Bird Count"], "{v:?}");
+        assert!(v[1]["about"].as_str().unwrap().contains("while you do something else") && v[3]["about"].as_str().unwrap().contains("birds"));
+        // Every one that is always loaded has such a name.
+        assert!(crate::shelves::CORE.iter().filter(|f| **f != "basic_agent.py").all(|f| said(f).is_some())); let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
     fn a_card_says_what_it_does_and_never_the_next_word_in_quotes() {

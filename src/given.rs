@@ -17,7 +17,7 @@ fn list(home: &Path) -> PathBuf { home.join("mind").join("given.json") }
 
 /// The files in a folder that was handed over, and in those right inside it: nothing hidden, by name. None when it holds too
 /// many to have been meant: a whole home, a whole disk.
-fn in_folder(d: &Path) -> Option<Vec<PathBuf>> {
+pub(crate) fn in_folder(d: &Path) -> Option<Vec<PathBuf>> {
     let look = |d: &Path| { let mut v: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| !n.to_string_lossy().starts_with('.'))).take(2000).collect(); v.sort(); v };
     let mut out = vec![];
     for p in look(d) {
@@ -32,7 +32,7 @@ fn in_folder(d: &Path) -> Option<Vec<PathBuf>> {
 /// Note that the person gave these files to the raptr `to`, a folder as the files in it. Those that are there, by their names.
 pub fn hand(home: &Path, to: &str, files: &[String]) -> Vec<String> {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut all = read_list(home);
     let mut names = vec![];
     for f in files {
         let Ok(p) = std::fs::canonicalize(f) else { continue };
@@ -80,7 +80,7 @@ fn note_folder(all: &mut Vec<Value>, to: &str, p: &Path, whole: bool) {
     all.retain(|g| !(g["folder"] == path.as_str() && g["to"] == to));
     all.push(json!({"folder": path, "to": to, "at": crate::jobs::now(), "whole": whole}));
 }
-/// The folders the person's words name: `~/Bills`, or "my Downloads folder". They may be watched (clock.rs); what lies in
+/// The folders the person's words name: `~/Bills`, "my Downloads folder", or "my notes folder" when there is one of that name. They may be watched (clock.rs); what lies in
 /// them already is not handed over by that.
 pub fn name_folders(home: &Path, to: &str, words: &str) { name_folders_of(&crate::needs::home(), home, to, words) }
 fn name_folders_of(mine: &Path, home: &Path, to: &str, words: &str) {
@@ -89,10 +89,22 @@ fn name_folders_of(mine: &Path, home: &Path, to: &str, words: &str) {
         .filter_map(|w| Some(match w.strip_prefix("~/") { Some(r) => mine.join(r), None => PathBuf::from(&w) }).filter(|p| p.is_absolute())).collect();
     let said: Vec<String> = words.split_whitespace().map(|w| bare(w).to_lowercase()).collect();
     for name in ["Downloads", "Desktop", "Documents"] { if said.iter().any(|w| *w == name.to_lowercase()) { found.push(mine.join(name)); } }
-    let some: Vec<PathBuf> = found.iter().filter_map(|p| p.canonicalize().ok()).filter(|p| p.is_dir()).take(5).collect();
+    // "Save it in my notes folder": one of that name in the home, or in one of the places everybody uses.
+    for i in 0..said.len() {
+        if !["folder", "folder's", "ordner"].contains(&said[i].as_str()) { continue; }
+        for w in [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|n| said.get(n)).filter(|w| w.len() > 1 && !w.contains(['/', '\\', '~', '.'])) {
+            for d in ["", "Documents", "Desktop"] {
+                let Some(p) = std::fs::read_dir(mine.join(d)).into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == *w)) else { continue };
+                if p.is_dir() && may_be_given(mine, &p) { found.push(p); break; }
+            }
+        }
+    }
+    // A "/" alone between two words is no folder, and nobody means the whole disk or their whole home by it.
+    let whole = mine.canonicalize().unwrap_or_else(|_| mine.to_path_buf());
+    let some: Vec<PathBuf> = found.iter().filter_map(|p| p.canonicalize().ok()).filter(|p| p.is_dir() && !whole.starts_with(p)).take(5).collect();
     if some.is_empty() { return; }
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut all = read_list(home);
     for p in some { note_folder(&mut all, to, &p, false); }
     keep_list(home, all);
 }
@@ -111,7 +123,7 @@ pub fn pass_on(home: &Path, from: &str, words: &str) -> Vec<String> {
 }
 /// A folder the person handed to this raptr or named to it, by its name or its place. The newest first.
 pub fn folder(home: &Path, to: &str, name: &str) -> Option<PathBuf> {
-    let all: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let all = read_list(home);
     let want = name.trim().trim_end_matches(['/', '\\']);
     let place = match want.strip_prefix("~/") { Some(r) => crate::needs::home().join(r), None => PathBuf::from(want) };
     let place = place.is_absolute().then(|| place.canonicalize().ok()).flatten().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\")));
@@ -120,7 +132,11 @@ pub fn folder(home: &Path, to: &str, name: &str) -> Option<PathBuf> {
         .find(|p| place.as_ref() == Some(p) || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == want)).filter(|p| p.is_dir())
 }
 
-fn read_list(home: &Path) -> Vec<Value> { std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+fn read_list(home: &Path) -> Vec<Value> {
+    let mut v: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    v.retain(|g| g["whole"] == true || g["folder"].as_str().is_none_or(|f| Path::new(f).parent().is_some()));   // "/" named by mistake (before 4.67.0)
+    v
+}
 /// A name as the ear hears it: small letters, one kind of apostrophe, an umlaut written one way (a Mac's disk knows two).
 pub fn plain(name: &str) -> String {
     let mut out = String::new();
@@ -302,6 +318,8 @@ pub fn own_place(home: &Path, to: &str, p: &Path) -> Option<PathBuf> {
     let kept = |p: &Path| p.starts_with(home) || home.canonicalize().is_ok_and(|h| p.starts_with(h));
     folder_of(home, to, p).or_else(|| { let s = p.to_string_lossy(); if kept(p) || !read_list(home).iter().any(|g| g["to"] == to && g["path"] == *s) { return None; } p.parent().map(Path::to_owned) })
 }
+/// Whose it is: the raptr it was handed to, or that made it.
+pub fn whose(home: &Path, p: &Path) -> Option<String> { let p = p.to_string_lossy(); read_list(home).iter().rev().find(|g| g["path"] == *p).and_then(|g| g["to"].as_str().map(String::from)) }
 /// The folders this raptr knows from the person, the newest first: one handed over whole, or where a file they gave lies.
 pub fn places(home: &Path, to: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
@@ -320,6 +338,15 @@ pub fn moved(home: &Path, from: &Path, now: &Path) {
     keep_list(home, all);
 }
 
+/// A file or folder of the person's own that may be given by its name: in their home, nothing hidden, not the Library, not the
+/// whole home nor one of the big folders everything lands in. Where a link leads counts, not where it lies.
+pub fn may_be_given(home: &Path, p: &Path) -> bool {
+    p.canonicalize().ok().zip(home.canonicalize().ok()).is_some_and(|(p, h)| p.strip_prefix(&h).is_ok_and(|r| {
+        let parts: Vec<String> = r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        const BIG: [&str; 9] = ["Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music", "Library", "Applications", "Public"];
+        !parts.is_empty() && !parts.iter().any(|p| p.starts_with('.')) && parts[0] != "Library" && !(parts.len() == 1 && BIG.contains(&parts[0].as_str()))
+    }))
+}
 /// The files that words name by their path: `~/Downloads/quote.pdf`, `/Users/me/a.txt`, or in quotes when it has spaces.
 /// A folder of the person's own too, `~/shop` or `shop/`, as if it had been dropped here. Not the whole home and not the
 /// big ones everything lands in: who says ~/Downloads means something in it.
@@ -327,11 +354,7 @@ pub fn named(words: &str) -> Vec<String> { named_in(&crate::needs::home(), words
 fn named_in(home: &Path, words: &str) -> Vec<String> {
     let whole = |w: &str| -> Option<String> {
         let p = match w.strip_prefix("~/") { Some(r) => home.join(r), None if w.len() > 1 && w.ends_with('/') && !w.starts_with(['/', '.']) => home.join(w), None => PathBuf::from(w) };
-        let own = |p: &Path| p.is_dir() && p.canonicalize().ok().zip(home.canonicalize().ok()).is_some_and(|(p, h)| p.strip_prefix(&h).is_ok_and(|r| {
-            let parts: Vec<String> = r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-            const BIG: [&str; 9] = ["Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music", "Library", "Applications", "Public"];
-            !parts.is_empty() && !parts.iter().any(|p| p.starts_with('.')) && parts[0] != "Library" && !(parts.len() == 1 && BIG.contains(&parts[0].as_str()))
-        }));
+        let own = |p: &Path| p.is_dir() && may_be_given(home, p);
         (p.is_absolute() && (p.is_file() || own(&p))).then(|| p.to_string_lossy().trim_end_matches('/').to_string())
     };
     let quoted = words.split(['"', '\'', '`']).skip(1).step_by(2).map(str::to_string);
@@ -343,10 +366,8 @@ fn named_in(home: &Path, words: &str) -> Vec<String> {
     // "Read inbox/acme.txt": a file by its way from the home folder. Never what hides behind a dot, nor the Library.
     for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| w.contains('/') && !w.starts_with(['/', '~']) && !w.contains(['\\', ':'])) {
         if w.split('/').any(|p| p.is_empty() || p.starts_with('.')) || w.starts_with("Library/") { continue; }
-        let (Ok(p), Ok(h)) = (home.join(w).canonicalize(), home.canonicalize()) else { continue };
         let there = home.join(w).to_string_lossy().into_owned();
-        // A link in the way may lead out of the home, or behind a dot.
-        if p.is_file() && p.strip_prefix(&h).is_ok_and(|r| !r.starts_with("Library") && !r.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))) && !out.contains(&there) && !out.iter().any(|d| Path::new(&there).starts_with(d)) { out.push(there); }
+        if home.join(w).is_file() && may_be_given(home, &home.join(w)) && !out.contains(&there) && !out.iter().any(|d| Path::new(&there).starts_with(d)) { out.push(there); }
     }
     // "Check update.md against research/": a file they name lies beside that folder, or in it.
     let dirs: Vec<PathBuf> = out.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
@@ -477,6 +498,11 @@ mod tests {
         name_folders(&h, "c", &format!("when a letter lands in {}, tell me", n.display()));
         std::fs::create_dir_all(h.join("person/Downloads")).unwrap();
         name_folders_of(&h.join("person"), &h, "c", "Also watch my downloads folder, for invoices.");
+        for w in ["Fix calc.py / test_calc.py, please", "What is in / ?", "Look in ~/ for it"] { name_folders_of(&h.join("person"), &h, "c", w); }
+        assert!(!read_list(&h).iter().any(|g| g["to"] == "c" && (g["folder"] == "/" || g["folder"].as_str().is_some_and(|f| f.ends_with("person")))), "the whole disk was not named");
+        for d in ["Notes", "Documents/Kids", "Library/Mail", ".ssh", "music box"] { std::fs::create_dir_all(h.join("person").join(d)).unwrap(); }
+        name_folders_of(&h.join("person"), &h, "c", "Please save this in my notes folder, and that in the folder Kids. My mail folder, my .ssh folder and the box folder stay out.");
+        assert!(folder(&h, "c", "notes").is_some_and(|p| p.ends_with("person/Notes")) && folder(&h, "c", "kids").is_some() && ["mail", ".ssh", "Library", "music box"].iter().all(|n| folder(&h, "c", n).is_none()));
         assert!(folder(&h, "c", "Downloads").is_some_and(|p| p.ends_with("person/Downloads")) && folder(&h, "a", "Downloads").is_none() && folder(&h, "c", "Desktop").is_none());
         assert!(folder(&h, "c", "letters").is_some() && !std::fs::read_to_string(list(&h)).unwrap().contains("private.txt"));
         let many = h.join("many"); std::fs::create_dir_all(&many).unwrap();

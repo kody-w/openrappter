@@ -340,6 +340,17 @@ def program():
         return None
     return p if os.path.isfile(p) else None
 
+def let_me(p, *names):
+    """The window asks the person with one button whether this may be read (src/let_read.rs). None: nobody can be asked."""
+    if not p or not all(names):
+        return None
+    try:
+        r = subprocess.run([p, "--let-read", json.dumps(names)], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        v = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return json.dumps({"status": "waiting", "asked for": list(names), "note": v["note"]}, ensure_ascii=False) if v.get("asked") else None
+
 
 class WorkItOutAgent(BasicAgent):
     def __init__(self):
@@ -356,7 +367,7 @@ class WorkItOutAgent(BasicAgent):
                 "type": "object",
                 "properties": {
                     "program": {"type": "string", "description": "Python, only what comes with Python itself. It prints what you want to know. The files lie in its working folder; of an Excel file each sheet lies there too, as `Name - Sheet.csv`."},
-                    "files": {"type": "array", "items": {"type": "string"}, "description": "Files the person gave you, by name as ReadFile shows them, or the name of a folder they gave, for all in it."},
+                    "files": {"type": "array", "items": {"type": "string"}, "description": "Files the person gave you, by name as ReadFile shows them, or the name of a folder they gave, for all in it. One you found but were not given: its place from their home folder, like proj; the window then asks them with one button."},
                     "tests": {"type": "boolean", "description": "Run the Python tests in those files (test_*.py) in place of a program."},
                     "changes": {"type": "object", "description": "Files that are different in this run, for a mend: {name: its whole new text}. Theirs stay as they are."},
                     "red": {"type": "boolean", "description": "True only when the person wants a new test that must fail first: then `give` also hands over files whose tests do not pass."},
@@ -385,6 +396,9 @@ class WorkItOutAgent(BasicAgent):
         where = os.path.realpath(tempfile.mkdtemp(prefix="work-"))
         try:
             laid, missing = lay_out(some("files"), where)
+            asks = let_me(program(), *missing) if missing else None
+            if asks:
+                return asks
             if missing:
                 return say(status="error", message="Nothing ran. Not among the files the person gave you: %s. Use the name as ReadFile shows it, or ask them to drop it on the window." % ", ".join(missing))
             if tests and not laid and not changes:

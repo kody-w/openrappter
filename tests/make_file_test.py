@@ -35,6 +35,16 @@ assert "named" not in make(kind="text", name="List", text="Hi") and make(kind="t
 assert "w:color w:val" not in d["word/styles.xml"] + doc and "w:shd" not in doc and '<w:name w:val="Normal"/><w:rPr>' in d["word/styles.xml"]
 c = inside(make(kind="word", name="Chores", color="green", letters=20, text="# Chores\n\n| Who | What |\n|---|---|\n| Ana | Dishes |\n\n1. Go\n- Rest")["made"])
 assert c["word/document.xml"].count('w:fill="E4F3EA"') == 2 and "2E7D5B" in c["word/numbering.xml"] and c["word/styles.xml"].count('<w:sz w:val="40"/>') == 2 and c["word/styles.xml"].count("2E7D5B") == 4
+# To look at later: the program puts it under For you, and it says so. Without the program it is a file as always.
+if os.name != "nt":
+    was, me = os.environ.get("OPENRAPPTER_BIN"), os.path.join(home, "me")
+    with open(me, "w") as f: f.write('#!/bin/sh\nprintf %s "$2" > "' + home + '/later"\necho \'{"waits": 1, "note": "It waits."}\'\n')
+    os.chmod(me, 0o700); os.environ["OPENRAPPTER_BIN"] = me
+    r = make(kind="text", name="For Mom", text="Hi", for_later=True)
+    assert r["note"].endswith("It waits.") and json.load(open(home + "/later")) == ["For Mom.txt"], r
+    os.remove(home + "/later"); assert make(kind="text", name="Now", text="Hi")["made"] == "Now.txt" and not os.path.exists(home + "/later")
+    if was is None: del os.environ["OPENRAPPTER_BIN"]
+    else: os.environ["OPENRAPPTER_BIN"] = was
 # Made again: a new file, the older one stays.
 assert make(kind="word", name="Letter to the landlord", text="New.")["made"] == "Letter to the landlord 2.docx" and "Ortiz" in inside("Letter to the landlord.docx")["word/document.xml"]
 

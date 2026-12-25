@@ -1,4 +1,8 @@
-**OpenRappter 4.65.0.** Drop a SKILL.md of Claude Code or OpenClaw on it, and the dino can do that. "Draft a reply, don't send it yet" gives you a draft again. And a list that changes every day can be changed without a question, with the way back always there.
+**OpenRappter 4.67.0.** "Next time I change sales.csv, have the new total ready for me": it watches that one file and leaves the total under "For you", until you press Good. And "put it next to post.md" puts it there.
+
+**New in 4.66.0.** When it needs a file of yours, it asks with one button and goes on by itself. What it wrote for you can be read right under the answer, copied, and saved with a press. Command and plus makes the words larger.
+
+**New in 4.65.0.** Drop a SKILL.md of Claude Code or OpenClaw on it, and the dino can do that. "Draft a reply, don't send it yet" gives you a draft again. And a list that changes every day can be changed without a question, with the way back always there.
 
 **New in 4.64.0.** Ask "What did you do today?" and see everything it changed, planned, learned and remembered, with a button on each line that takes it back.
 

@@ -334,6 +334,8 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = openrappter::thread_bridge::new_items(&creature_home(), &mut a.chat_seen);
         let _ = CHAT_WIN.set(chat.clone());
         a.chat = Some(chat);
+        let size = openrappter::chat::text_size(&creature_home());
+        if size != 1.0 { sized(a, size); }
         if std::env::var("OPENRAPPTER_CHAT").is_ok() { chat_open(a, false); }
         opening::first(a);
     });
@@ -373,6 +375,18 @@ fn chat_open(a: &mut App, focus: bool) {
     if std::env::var("OPENRAPPTER_WINDOW_IDS").is_ok() { println!("chat window: {}", window.windowNumber()); }
     if focus { chat_js(a, "window.rappter&&rappter.event({\"type\":\"shown\"})"); }
     super::log_line("the chat window opened");
+}
+
+/// Its words as large as the person wants them. The window never gets too narrow for them.
+fn sized(a: &App, s: f64) {
+    let Some(w) = a.chat.as_ref() else { return };
+    let _ = w.set_zoom(s);
+    let (wide, tall) = (380. * s.max(1.), 420. * s.max(1.));
+    let _ = w.set_min_size(Some(tauri::LogicalSize::new(wide, tall)));
+    if let (Ok(now), Ok(f)) = (w.inner_size(), w.scale_factor()) {
+        let now = now.to_logical::<f64>(f);
+        if now.width < wide || now.height < tall { let _ = w.set_size(tauri::LogicalSize::new(now.width.max(wide), now.height.max(tall))); }
+    }
 }
 
 fn chat_window(a: &App) -> Option<&NSWindow> {
@@ -434,6 +448,7 @@ fn chat_msg(a: &mut App, raw: &str) {
                 let _ = open.arg(&u).spawn();
             }
             Effect::Copy(t) => { let pb = objc2_app_kit::NSPasteboard::generalPasteboard(); pb.clearContents(); unsafe { pb.setString_forType(&NSString::from_str(&t), objc2_app_kit::NSPasteboardTypeString); } }
+            Effect::Size(s) => sized(a, s),
             Effect::Badge(n) => { a.chat_badge = n; a.shown_title.clear(); set_icon(a); }
             Effect::Ears(on, id) => {
                 CHAT_HEARS.store(on, std::sync::atomic::Ordering::SeqCst);

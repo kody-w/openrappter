@@ -1298,6 +1298,7 @@ class MakeFileAgent(BasicAgent):
                 "properties": {
                     "kind": {"type": "string", "enum": ["word", "excel", "powerpoint", "pdf", "jpg", "text", "sound", "film"], "description": "film: `text` written as for powerpoint, a photo on most slides, becomes a film of them (photos that move slowly, soft changes), with `music`: for a little film from photos. A short film they gave you goes in the same way, [video: its name], and plays there with its own sound; [video: its name 0:12-0:20] only that part of it (ReadFile tells what is when). To cut a part out of one film, or make it small for a mail, never `text`: its name in `pages` (the part there as 0:12-0:20), with `small`; it keeps its own shape. sound: a voice of this computer reads `text`, or the files in `pages`, into a file to listen to. For a file always `pages`, never its words as text."},
                     "name": {"type": "string", "description": "What it is called, like 'Letter to the landlord'."},
+                    "for_later": {"type": "boolean", "description": "True when they want to look at it later and say yes then: \"so I can approve it when I'm back\", \"leave it for me\". It then waits under For you until they press Good."},
                     "text": {"type": "string", "description": "For word, pdf and text: all of it, as it shall stand there. In Word and PDF # makes a heading, - and 1. a list, **bold**, | a | b | a table, and [new page] alone on a line begins a page (answers to a test: always on a page of their own). For powerpoint: each # begins a slide with its title, under it a few short - lines or a | a | b | table; the first slide only a title and one line. 'Notes: ' and what follows is what the speaker says, not shown. A line [photo: name.jpg] puts a photo they gave you on that slide: beside its lines, or over all of it when there are none (its title then stands on it); under the first title behind that. For photos shown as slides: one on each, few words."},
                     "rows": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "null"]}},
                              "description": "For excel, and for a table in a pdf (under the text, if there is any): the rows, the first with the names of the columns. Amounts as numbers or like $12.50, days like 2027-05-15. A sum as =SUM(B2:B9), so that it goes on counting; =IF, =ROUND, =PMT, =SUMIF, =VLOOKUP and other plain ones too, names in English, commas between. What they may want to change (a rate, an amount, a price) stands once in a cell of its own beside the table, and formulas point at it like $H$1."},
@@ -1618,6 +1619,23 @@ class MakeFileAgent(BasicAgent):
                            "language": told.get("language"), "voice": told.get("voice"), "note": "It stands under your answer, one press plays it. AirDrop or a mail to themselves brings it to the phone. You have not heard it."}, ensure_ascii=False)
 
     def perform(self, **kwargs):
+        out, later = self.make(**{k: v for k, v in kwargs.items() if k != "for_later"}), kwargs.get("for_later")
+        if later is not True and str(later).lower() != "true":
+            return out
+        try:
+            said = json.loads(out)
+            made = said.get("made") if said.get("status") == "success" else None
+            if made and program():
+                r = subprocess.run([program(), "--for-later", json.dumps(made if isinstance(made, list) else [made])], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                told = json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+                if told.get("waits"):
+                    said["note"] = (str(said.get("note") or "") + " " + told["note"]).strip()
+                    return json.dumps(said, ensure_ascii=False)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass
+        return out
+
+    def make(self, **kwargs):
         sorry = lambda words: json.dumps({"status": "error", "message": words})
         if str(kwargs.get("kind")).lower() in ("sound", "audio", "m4a", "mp3"):
             return self.aloud(kwargs, sorry)

@@ -517,10 +517,13 @@ fn keep(home: &Path, to: &str, name: &str, into: &str, pressed: bool) -> Result<
     let from = home.join("given").join("filled").join(plain(name).ok_or("That is no file name.")?);
     if !from.is_file() || !made_here(home, &from) { return Err(format!("{name} was not made here, or is gone.")); }
     if !pressed && !from.extension().is_some_and(|e| PLAIN.contains(&e.to_string_lossy().to_lowercase().as_str())) { return Err(format!("{name} could be a program, so the person puts it there themselves, with the button under it.")); }
-    let dir = if into.trim().is_empty() { beside(home, to) } else { crate::given::folder(home, to, into).ok_or(format!("{into} was not handed to me or named by its place. Leave `into` out to put it beside the file they gave, or ask them to drop that folder on the window."))? };
+    // "Next to post.md" and "in my home folder" are places too: nothing there is replaced, and it has a way back.
+    let at_home = ["home", "~", "home folder", "my home folder", "your home folder", "the home folder"].contains(&into.trim().trim_end_matches('/').to_lowercase().as_str()) || crate::needs::home() == Path::new(into.trim().trim_end_matches('/'));
+    let next_to = || crate::given::file(home, to, into).filter(|p| !made_here(home, p)).and_then(|p| p.parent().map(Path::to_path_buf));
+    let dir = if into.trim().is_empty() { beside(home, to) } else if at_home { crate::needs::home() } else if let Some(d) = next_to() { d } else { crate::given::folder(home, to, into).ok_or(format!("{into} was not handed to me or named by its place. Leave `into` out to put it beside the file they gave, or ask them to drop that folder on the window."))? };
     if !dir.is_dir() { return Err("That folder is not there any more.".into()); }
     let same = |p: &Path| alike_to_the_byte(p, &from);
-    let name = from.file_name().unwrap_or_default();
+    let name = plain_name(&from); let name = name.as_os_str();
     let at = if same(&dir.join(name)) { dir.join(name) } else {
         let at = free(&dir.join(name), &[]);
         let no = || format!("I could not write into {}.", dir.file_name().unwrap_or_default().to_string_lossy());
@@ -533,6 +536,29 @@ fn keep(home: &Path, to: &str, name: &str, into: &str, pressed: bool) -> Result<
     };
     crate::given::hand(home, to, &[at.to_string_lossy().into_owned()]);
     Ok(at)
+}
+/// "Plan changed 2.docx" is what became of a draft that was made here too: in their folder it is "Plan.docx". Of a file of
+/// theirs the word stays, so that nobody takes the one for the other.
+fn plain_name(from: &Path) -> std::ffi::OsString {
+    let own = from.file_name().unwrap_or_default().to_os_string();
+    let (Some(stem), Some(end), Some(dir)) = (from.file_stem().and_then(|s| s.to_str()), from.extension().and_then(|e| e.to_str()), from.parent()) else { return own };
+    let s = stem.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+    match s.strip_suffix(" changed").map(|s| format!("{s}.{end}")) { Some(n) if dir.join(&n).is_file() => n.into(), _ => own }
+}
+/// The words of a paper that was made here, to read under the answer. None: a table, a picture, or nothing that can be read here.
+fn made_text(home: &Path, name: &str) -> Option<String> {
+    let p = home.join("given").join("filled").join(plain(name)?);
+    if !p.is_file() || !made_here(home, &p) || std::fs::metadata(&p).ok()?.len() > 5_000_000 { return None; }
+    let t = match p.extension()?.to_string_lossy().to_lowercase().as_str() {
+        "txt" | "md" => std::fs::read_to_string(&p).ok()?,
+        // What comes with every Mac reads these.
+        "docx" | "doc" | "rtf" | "odt" if cfg!(target_os = "macos") => String::from_utf8(std::process::Command::new("/usr/bin/textutil").args(["-convert", "txt", "-stdout"]).arg(&p).output().ok().filter(|o| o.status.success())?.stdout).ok()?,
+        _ => return None,
+    };
+    let mut out = String::new();
+    for l in t.replace("\t\u{2022}\t", "\u{2022} ").replace(['\r', '\u{2028}'], "\n").lines().map(str::trim_end) { if !(l.is_empty() && out.ends_with("\n\n")) { out += l; out.push('\n'); } }
+    let out: String = out.trim().chars().take(20_000).collect();
+    (!out.is_empty()).then_some(out)
 }
 fn noted(home: &Path, to: &str, m: Move) {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -551,8 +577,8 @@ pub fn did(home: &Path) -> Vec<(String, String, String, f64, String, bool)> {
         let done: Vec<&Move> = f.moves.iter().step_by(step).filter(|m| m.done).collect();
         let first = done.first()?; let (from, to) = (Path::new(&first.from), Path::new(&first.to));
         let names = done.iter().take(3).map(|m| named_dir(Path::new(&m.from))).collect::<Vec<_>>().join(", ") + &if done.len() > 3 { format!(" and {} more", done.len() - 3) } else { String::new() };
-        let there = named_dir(to.parent().unwrap_or(to));
-        let what = if f.by == "swap" { format!("Changed {names}") } else if f.by == "keep" { format!("Put {} in {there}", named_dir(to)) }
+        let there = called(to.parent().unwrap_or(to));
+        let what = if f.by == "swap" { format!("Changed {names}") } else if f.by == "keep" { format!("Saved {} in {there}", named_dir(to)) }
             else if from.parent() == to.parent() && done.len() == 1 { format!("Renamed {} to {}", named_dir(from), named_dir(to)) }
             else if done.iter().all(|m| Path::new(&m.from).parent() == Path::new(&m.to).parent()) { format!("Renamed {names}") }
             else if done.iter().all(|m| Path::new(&m.to).parent() == to.parent()) { format!("Moved {names} to {there}") } else { format!("Moved {names} into folders") };
@@ -569,6 +595,8 @@ pub fn made_since(home: &Path, since: f64) -> Vec<(String, f64)> {
         (t >= since && !n.starts_with('.') && !put.contains(&n)).then_some((n, t))
     }).collect()
 }
+/// A folder in the person's words: the home itself has their own name on the disk, which says little.
+fn called(p: &Path) -> String { if p.canonicalize().is_ok_and(|p| crate::needs::home().canonicalize().is_ok_and(|h| p == h)) { "your home folder".into() } else { named_dir(p) } }
 fn named_dir(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
 
 /// The files that were read for an answer, for under it: name, where it lies, and its path to open it by.
@@ -577,7 +605,7 @@ pub fn read_for(home: &Path, to: &str, logs: &str) -> Vec<Value> {
         let mut v = json!({"name": p.file_name()?.to_string_lossy(), "in": place(home, to, &p), "path": p.to_string_lossy(), "made": made});
         // A mail is read here first, before their mail program opens.
         if let Some(d) = crate::mail::read(home, &p).filter(|_| made) { v["mail"] = d.shown(); }
-        else if made && made_here(home, &p) && !all(home).iter().any(|f| f.by == "swap" && f.state == "asked" && f.moves.iter().any(|m| Path::new(&m.from).file_name() == p.file_name() && made_here(home, Path::new(&m.from)))) { v["goes"] = named_dir(&beside(home, to)).into(); }   // the button that puts it there
+        else if made && made_here(home, &p) && !all(home).iter().any(|f| f.by == "swap" && f.state == "asked" && f.moves.iter().any(|m| Path::new(&m.from).file_name() == p.file_name() && made_here(home, Path::new(&m.from)))) { v["goes"] = called(&beside(home, to)).into(); }   // the button that puts it there
         Some(v) };
     let made = crate::mind::files_made(logs);
     // A letter or a mail an ability wrote itself is noted here as the person's, so that it opens and can be read again.
@@ -633,14 +661,15 @@ fn at_once(home: &Path, f: &Filing) -> bool {
 /// The window's words: `file-yes`, `file-no`, `file-back`. Only the window sends them.
 pub fn handle(home: &Path, m: &Value) -> Value {
     let id = m["key"].as_str().unwrap_or("");
+    if m["t"] == "made-text" { return json!({"ok": true, "text": made_text(home, m["name"].as_str().unwrap_or(""))}); }
     if m["t"] == "keep-made" {
         let to = crate::herd::guid(id).unwrap_or_else(|| crate::herd::me(home));
         let (mut at, mut no) = (vec![], None);
         for n in m["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).take(40) { match keep(home, &to, n, "", true) { Ok(p) => at.push(p), Err(e) => no = Some(e) } }
         let Some(first) = at.first() else { return json!({"ok": false, "sentence": no.unwrap_or_else(|| "There is nothing to put there.".into())}) };
-        let there = named_dir(first.parent().unwrap_or(first));
+        let there = called(first.parent().unwrap_or(first));
         let names = at.iter().map(|p| named_dir(p)).collect::<Vec<_>>().join(", ");
-        crate::transcript::pressed(&if to == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &to) }, crate::chat::WINDOW, &format!("Put in {there}: {names}."));
+        crate::transcript::pressed(&if to == crate::herd::me(home) { home.to_owned() } else { crate::herd::talks(home, &to) }, crate::chat::WINDOW, &format!("Saved in {there}: {names}."));
         return json!({"ok": no.is_none(), "in": there, "path": first.to_string_lossy(), "sentence": no.unwrap_or_else(|| format!("In {there}."))});
     }
     if m["t"] == "file-pics" { return pictures(home, id, m["set"].as_u64().unwrap_or(0) as usize); }
@@ -694,9 +723,28 @@ fn answered(home: &Path, id: &str, m: &Value) -> Value {
     }
 }
 
+/// `openrappter --for-later <names as JSON>`: what was made here waits under "For you" until they say Good. In a long job
+/// everything waits there anyway.
+fn for_later(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--for-later")?;
+    let names: Vec<String> = args.get(i + 1).and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+    let (_, job) = crate::play::who_here(home);
+    let some: Vec<PathBuf> = names.iter().filter_map(|n| Some(home.join("given").join("filled").join(plain(n)?))).filter(|p| p.is_file() && made_here(home, p)).collect();
+    if some.is_empty() || !job.is_empty() { println!("{}", json!({"waits": 0})); return Some(1); }
+    let title = some.iter().map(|p| p.file_stem().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ");
+    let refs: Vec<String> = some.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    if crate::record::log_in(home, &crate::record::Event::new("openrappter", "later", &title).refs(&refs)).is_err() { println!("{}", json!({"waits": 0})); return Some(1); }
+    println!("{}", json!({"waits": some.len(), "note": "It also waits under For you, at the top of the window, until they press Good. Say that."})); Some(0)
+}
+/// A file that waits, as the window shows it: `key` says whose, so that it is saved where the button says.
+pub fn waits(home: &Path, path: &str) -> Option<Value> {
+    let p = PathBuf::from(path); if !p.is_file() || !made_here(home, &p) { return None; }
+    let to = crate::given::whose(home, &p).unwrap_or_else(|| crate::herd::me(home));
+    Some(json!({"name": named_dir(&p), "in": "OpenRappter", "path": path, "made": true, "goes": called(&beside(home, &to)), "key": to}))
+}
 /// `openrappter --file-away <moves as JSON>`: for the FileAway ability, which only proposes.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
-    if let Some(code) = photos_cli(home, args) { return Some(code); }
+    if let Some(code) = photos_cli(home, args).or_else(|| for_later(home, args)) { return Some(code); }
     let i = args.iter().position(|a| a == "--file-away")?;
     // Many names are too long for a command line: `-` reads them from the input.
     let piped = if args.get(i + 1).is_some_and(|a| a == "-") { std::io::read_to_string(std::io::stdin()).ok() } else { None };
@@ -740,18 +788,34 @@ mod tests {
         // Said in words: beside the file they gave. The same one twice is one file; another with that name gets a number.
         assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan.docx")); assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan.docx"));
         std::fs::write(out.join("Plan.docx"), "theirs now").unwrap(); assert_eq!(keep(&h, "a", "Plan.docx", "", false).unwrap(), out.join("Plan (2).docx")); assert_eq!(std::fs::read_to_string(out.join("Plan.docx")).unwrap(), "theirs now");
+        // What became of a draft that was made here has its plain name there; of a file of theirs the word "changed" stays.
+        for n in ["Week.docx", "Week changed 2.docx", "Bill changed.docx"] { std::fs::write(made.join(n), n).unwrap(); }
+        assert_eq!(keep(&h, "a", "Week changed 2.docx", "", true).unwrap(), out.join("Week.docx")); assert_eq!(std::fs::read_to_string(out.join("Week.docx")).unwrap(), "Week changed 2.docx");
+        assert_eq!(keep(&h, "a", "Bill changed.docx", "", true).unwrap(), out.join("Bill changed.docx"));
+        // Its words can be read under the answer: only what was made here.
+        std::fs::write(made.join("Note.txt"), "Dear Lily,\r\n\r\n\r\n\r\nHello.\n").unwrap();
+        assert_eq!(made_text(&h, "Note.txt").as_deref(), Some("Dear Lily,\n\nHello.")); assert!(["../../key", "Go.command", "none.txt", "", "idea.txt"].iter().all(|n| made_text(&h, n).is_none()));
         // Only into a folder they handed over or named, only what was made here, and no program unless they press.
         assert!(keep(&h, "a", "Plan.docx", "Cakes", false).is_err()); crate::given::hand(&h, "a", &[out.join("Cakes").to_string_lossy().into()]); assert!(keep(&h, "a", "Plan.docx", "Cakes", false).is_ok());
+        // "Next to the bill" is a place too; one of its own papers is none.
+        std::fs::create_dir_all(out.join("Post")).unwrap(); std::fs::write(out.join("Post/bill.pdf"), "b").unwrap(); crate::given::hand(&h, "a", &[out.join("Post/bill.pdf").to_string_lossy().into()]);
+        assert_eq!(keep(&h, "a", "Plan.docx", "bill.pdf", false).unwrap(), out.join("Post/Plan.docx")); assert!(keep(&h, "a", "Plan.docx", "nobody.pdf", false).is_err());
         for bad in ["../../key", "key", "gone.txt", "Go.command"] { assert!(keep(&h, "a", bad, "", false).is_err(), "{bad}"); }
         crate::given::hand(&h, &crate::herd::me(&h), &[out.join("idea.txt").to_string_lossy().into()]);
         let v = handle(&h, &json!({"t": "keep-made", "key": "", "names": ["Go.command"]})); assert_eq!((&v["ok"], &v["in"]), (&json!(true), &json!(there)), "{v}"); assert!(out.join("Go.command").is_file());
         // It is on the list of what was done, and goes back: while it is as it was put there, for the one here is kept.
-        let put = || did(&h).into_iter().find(|d| d.2.starts_with("Put Go.command in ")).map(|d| d.0);
+        let put = || did(&h).into_iter().find(|d| d.2.starts_with("Saved Go.command in ")).map(|d| d.0);
         let id = put().unwrap(); std::fs::write(out.join("Go.command"), "theirs now").unwrap();
         assert!(handle(&h, &json!({"t": "file-back", "key": id}))["sentence"].as_str().is_some() && out.join("Go.command").is_file(), "changed by them: it stays");
         std::fs::remove_file(out.join("Go.command")).unwrap(); assert_eq!(handle(&h, &json!({"t": "keep-made", "key": "", "names": ["Go.command"]}))["ok"], true);
         let id = put().unwrap(); assert_eq!(handle(&h, &json!({"t": "file-back", "key": id}))["ok"], true); assert!(!out.join("Go.command").exists() && h.join("given/filled/Go.command").is_file());
         assert_eq!(handle(&h, &json!({"t": "keep-made", "key": "", "names": ["../../key"]}))["ok"], false);
+        // Left for later: it waits until they say so, with its button; what was not made here waits nowhere.
+        let later = |n: &str| for_later(&h, &["--for-later".into(), n.into()]);
+        assert_eq!((later(r#"["../../key"]"#), later(r#"["Plan.docx","Note.txt"]"#), later(r#"["Note.txt"]"#)), (Some(1), Some(0), Some(0)));
+        let v = crate::chat::inbox(&h); let one = |n: usize| v.iter().find(|i| i["files"].as_array().unwrap().len() == n).unwrap();
+        assert_eq!((v.len(), one(2)["title"].as_str(), one(2)["read"].as_array().unwrap().len(), &one(2)["fixed"], &one(1)["fixed"]), (2, Some("Plan, Note"), 2, &json!(true), &Value::Null), "{v:?}");
+        assert!(crate::chat::act(&h, one(1)["id"].as_str().unwrap(), "approve", None)); assert_eq!(crate::chat::inbox(&h).len(), 1);
         let _ = std::fs::remove_dir_all(&h); let _ = std::fs::remove_dir_all(&out);
     }
     #[test]

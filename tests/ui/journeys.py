@@ -40,6 +40,8 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'away') { r = m.here ? {ok: true} : {ok: true, line: f.away, open: true}; if (!m.here) f.away = null; }
   else if (m.t === 'past') r = {turns: f.past};
+  else if (m.t === 'made-text') r = {ok: true, text: m.name === 'Plan.docx' ? 'Oven at six.\\n\\n\u2022 Flour\\n\u2022 Salt' : null}; else if (m.t === 'text-size') r = {ok: true, size: 1.15};
+  else if (m.t === 'let-yes') r = {ok: true, sentence: 'I can read proj.', go: 'You may read proj now. Go on with what I asked.'}; else if (m.t === 'let-no') r = {ok: true, sentence: 'I leave it closed.'};
   else if (m.t === 'press-yes') r = window.PRESSED || {ok: true, sentence: 'Pressed.'}; else if (m.t === 'press-no') r = {ok: true, sentence: 'Nothing was pressed.'};
   else if (m.t === 'keep-made') r = {ok: true, in: 'Bakery', sentence: 'In Bakery.'}; else if (m.t === 'did-back' && m.read) r = {ok: true, text: 'Two claims **do not match**.'}; else if (m.t === 'did-back') r = m.key[0] === 'k' ? {ok: true, sentence: 'Forgotten.', back: {message: 'x'}, line: 'a'} : {ok: true, sentence: 'Put back 1 file.'}; else if (m.t === 'file-yes') r = window.ALWAYS ? {ok: true, n: 2, sentence: 'In place. I keep yours as it was.', always: true} : {ok: true, n: 2, sentence: 'Moved 2 files.'}; else if (m.t === 'file-always') r = {ok: true, sentence: 'From now on I change backlog.txt at once.'}; else if (m.t === 'file-pics') r = {ok: true, pictures: (window.PICS || [])[m.set] || []}; else if (m.t === 'file-back') r = {ok: true, n: 2, sentence: 'Put back 2 files.'}; else if (m.t === 'file-no') r = {ok: true};
   else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
@@ -340,9 +342,17 @@ def what_it_made_yesterday_is_there_today_and_goes_into_my_folder(ctx):
     made = {"name": "Plan.docx", "in": "filled", "path": "/Users/me/given/Plan.docx", "made": True, "goes": "Bakery"}
     pg = page(ctx, past=[{"me": True, "text": "Make a plan"}, {"me": False, "text": "Here it is.", "read": [made]}, {"me": True, "by": "Rappter", "text": "Is the plan done?"}, {"me": False, "text": "Yes."}])
     pg.wait_for_selector(".from.made"); t = pg.inner_text("#thread"); assert "Make a plan" in t and "Rappter asked" in t and t.count("asked") == 1, t
-    pg.click("text=Plan.docx"); assert sent(pg, "open-read")[0]["path"].endswith("Plan.docx"); pg.click("text=Put in Bakery")
-    m = sent(pg, "keep-made")[0]; assert (m["key"], m["names"]) == ("", ["Plan.docx"]); pg.wait_for_selector("text=In Bakery."); assert "Put in Bakery" not in pg.inner_text("#thread")
+    pg.click("text=Plan.docx"); assert sent(pg, "open-read")[0]["path"].endswith("Plan.docx"); pg.wait_for_selector("text=Oven at six."); pg.click("text=Copy"); assert sent(pg, "copy")[0]["text"].startswith("Oven at six."); pg.click("text=Save in Bakery")
+    m = sent(pg, "keep-made")[0]; assert (m["key"], m["names"]) == ("", ["Plan.docx"]); pg.wait_for_selector("text=In Bakery."); assert "Save in Bakery" not in pg.inner_text("#thread")
     shot(pg, "2j-kept"); plain(pg); assert not pg.errors, pg.errors
+
+@journey
+def each_of_several_is_saved_on_its_own(ctx):
+    some = [{"name": n, "in": "filled", "path": "/Users/me/given/" + n, "made": True, "goes": "notes"} for n in ("Tag.pdf", "Card.pdf", "Card one page.pdf")]
+    pg = page(ctx, plan={"ok": True, "sentence": "The last one fits on one page.", "read": some}); ask(pg, "large print, please"); pg.wait_for_selector(".from.each"); assert "Save all 3" in pg.inner_text("#thread")
+    pg.click("[aria-label='Save Card one page.pdf in notes']"); pg.wait_for_selector("text=In Bakery."); assert [m["names"] for m in sent(pg, "keep-made")] == [["Card one page.pdf"]] and pg.locator("text=Save in notes").count() == 2; shot(pg, "2j-each"); plain(pg)
+    # Larger words, by key and in the menu under its name.
+    pg.keyboard.press("Meta+="); pg.keyboard.press("Meta+-"); pg.keyboard.press("Meta+0"); pg.click("#who"); pg.click("text=Larger"); assert [m["by"] for m in sent(pg, "text-size")] == [1, -1, 0, 1] and pg.is_visible("#others"); shot(pg, "7d-size"); assert not pg.errors, pg.errors
 
 @journey
 def a_mail_is_read_here_before_the_mail_program_opens(ctx):
@@ -578,7 +588,7 @@ def the_cards_of_a_brainstem_are_folded_until_they_are_wanted(ctx):
     old = [{"file": f"swarm{n}_agent.py", "name": f"Swarm {n}", "about": "A sub-agent.", "ready": True, "own": False, "loose": False, "ours": False} for n in range(30)]
     pg = page(ctx, cards=CARDS + old); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.locator("text=Swarm").count() == 0 and "From your Brainstem" in pg.inner_text("#cardGrid"); shot(pg, "10b-cards-folded"); plain(pg)
     pg.fill("#find", "swarm 7"); assert pg.locator(".card").count() == 1, "looked for, it is found"; pg.fill("#find", "")
-    pg.click("text=Show 30"); assert pg.locator("text=Swarm").count() == 30 and not pg.errors, pg.errors
+    pg.click("text=Show all 30"); assert pg.locator("text=Swarm").count() == 30 and not pg.errors, pg.errors
 
 @journey
 def a_card_is_given_to_a_raptr_and_taken_away_again(ctx):
@@ -686,6 +696,19 @@ def a_list_of_theirs_can_be_changed_without_asking(ctx):
     assert pg.locator("text=Put in place").count() == 0; pg.click("text=Show what changes"); assert "Park invoice" in pg.inner_text(".differs"); pg.click(".filing >> text=Put back"); until(pg, "document.querySelector('.filing h3').textContent.includes('Put back')"); assert not sent(pg, "file-yes")
     ask(pg, "yes"); assert not sent(pg, "file-yes"), "there is no open question"
 @journey
+def it_asks_to_read_what_it_found(ctx):
+    l = {"key": "let-7", "what": [{"name": "proj", "in": "your home folder", "files": "2 files"}]}
+    for how in ("button", "word", "no"):
+        pg = page(ctx, plan={"ok": True, "sentence": "I need your proj folder to run its tests.", "let": l}); ask(pg, "is anything broken?"); pg.wait_for_selector("text=Let me read it"); t = pg.inner_text(".filing")
+        assert "May I read this?" in t and "proj" in t and "in your home folder, 2 files" in t and not sent(pg, "let-yes"), t
+        if how == "button": shot(pg, "2h-let"); plain(pg)
+        pg.evaluate("window.PLAN = {ok: true, sentence: 'All good.'}") if how == "no" else None
+        if how == "word": pg.fill("#box", "yes"); pg.press("#box", "Enter")
+        else: pg.click(".filing >> text=" + ("Let me read it" if how == "button" else "No"))
+        if how == "no": until(pg, "document.querySelector('.filing h3').textContent === 'I leave it closed.'"); assert sent(pg, "let-no")[0]["key"] == "let-7" and len(sent(pg, "desk")) == 1; continue
+        until(pg, "document.querySelector('.filing h3').textContent === 'I can read proj.'"); assert sent(pg, "let-yes")[0]["key"] == "let-7"
+        until(pg, "document.querySelectorAll('.filing').length === 2"); assert "Go on with what I asked" in sent(pg, "desk")[1]["words"] and "Go on with what I asked" not in pg.inner_text("#thread") and not pg.errors, pg.errors
+@journey
 def a_press_beside_for_you_counts(ctx):
     f = {"key": "filing-7", "swap": True, "moves": [{"from": "a.txt", "to": "a before.txt", "in": "proj", "stays": True}, {"from": "a.txt", "to": "a.txt", "in": "proj", "stays": False}]}
     pg = page(ctx, plan={"ok": True, "sentence": "Ticked off.", "filing": f}, inbox=[ITEM]); ask(pg, "update a.txt"); pg.wait_for_selector("text=Put in place"); pg.click("#forYouBtn"); assert pg.is_visible("#forYou")
@@ -707,6 +730,17 @@ def what_it_did_stands_there_with_a_way_back(ctx):
     pg.click(".did >> text=Put back"); until(pg, "document.querySelector('.did li').textContent.includes('Put back 1 file.')"); assert sent(pg, "did-back")[0]["key"] == "filing-7" and pg.locator(".did li > button").count() == 1
     pg.click(".did >> text=Forget"); until(pg, "document.querySelector('.did').textContent.includes('Forgotten.')"); pg.click(".did >> text=Remember it again")
     until(pg, "document.querySelector('.did').textContent.includes('I remember it again.')"); assert sent(pg, "known-back")[0]["line"] == "a" and pg.locator(".did li > button").count() == 0 and not pg.errors, pg.errors
+@journey
+def the_end_stays_in_view_and_notes_are_plain(ctx):
+    past = [{"me": True, "text": "Make a plan"}, {"me": False, "text": "Done. " * 200}, {"me": False, "text": "Saved in Taxes: Plan.docx.", "note": True}]
+    pg = page(ctx, past=past); assert pg.inner_text(".msg.them .note") == "Saved in Taxes: Plan.docx.", "a small line"
+    ask(pg, "Plan my week"); pg.wait_for_timeout(300)
+    end = "(s => s.scrollHeight - s.scrollTop - s.clientHeight)([...document.querySelectorAll('*')].find(e => e.contains(document.querySelector('.msg.me')) && /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight))"
+    grown = "(() => { const d = document.createElement('div'); d.style.height = '900px'; const m = document.querySelectorAll('.msg'); m[m.length - 1].appendChild(d); })()"
+    pg.evaluate(grown); until(pg, end + " < 90")
+    # Who has scrolled up to read is left there.
+    pg.evaluate(end.replace("s.scrollHeight - s.scrollTop - s.clientHeight", "(s.scrollTop = 0, 0)")); pg.wait_for_timeout(80); pg.evaluate(grown); pg.wait_for_timeout(120)
+    assert pg.evaluate(end) > 500 and not pg.errors, pg.errors
 def main():
     good, only = 0, sys.argv[1:]
     todo = [f for f in J if not only or f.__name__ in only]

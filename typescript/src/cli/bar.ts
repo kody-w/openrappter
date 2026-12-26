@@ -53,6 +53,21 @@ export async function isBarRunning(): Promise<boolean> {
   }
 }
 
+/**
+ * What status and doctor say while the app is installed on this Mac but closed; nothing while it is open or not installed.
+ * It only says so: the owner may have quit it. macOS tells only the app itself whether it opens at login. The app asks for that
+ * when it starts, and that can fail (registerAsLoginItem in AppDelegate.swift), so the line promises nothing about login.
+ */
+export async function closedAppLine(platform: string = process.platform, find = resolveAppPath, running = isBarRunning): Promise<string | undefined> {
+  if (platform !== 'darwin') return undefined;
+  try {
+    if (!find() || await running()) return undefined;
+  } catch {
+    return 'could not check whether it is open';
+  }
+  return `closed. To open it: ${BAR_OPEN_COMMAND} (when opened it asks macOS to start it at login; whether it will is not checked here, see System Settings > General > Login Items)`;
+}
+
 export async function installBarApp(): Promise<void> {
   const dmgUrl = 'https://github.com/kody-w/openrappter/releases/download/v1.8.0-bar/OpenRappter-Bar-1.8.0.dmg';
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'openrappter-'));

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerBuilderCommand } from '../cli/builder.js';
 import { checkBuilder } from '../cli/doctor.js';
 import { closeFinding, note } from '../findings/index.js';
-import { steps } from './growth.js';
-import { buildState, storeState } from './state.js';
+import { steps, upNext } from './growth.js';
+import { buildSettings, buildState, storeState } from './state.js';
 import { ownPath, tendBuilder } from './watch.js';
 
 describe('the builder that starts by itself', () => {
@@ -93,6 +93,22 @@ describe('the builder that starts by itself', () => {
       free = true;
       await pass(); // It was no try, so there is no half hour to wait.
       expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a fault that was noted while it read them', async () => {
+      const looking = upNext(home, buildSettings(home), buildState(home), installed);
+      const fault = note(home, 'note', 'a fault meanwhile', 'It is made up')!;
+      expect((await looking)?.id).toBe(fault.id);
+    });
+
+    it('takes no second step when one was opened while it read them', async () => {
+      const [first] = await steps(installed);
+      if (!('job' in first)) throw new Error(first.wrong);
+      const looking = upNext(home, buildSettings(home), buildState(home), installed);
+      const s = buildState(home);
+      s.attempts[first.job.id] = { subject: first.job.subject, at: Date.now(), tries: 1, outcome: 'opened', pr: 7, approved: true, files: [], based: 0, why: '', step: first.job };
+      storeState(home, s);
+      expect(await looking).toBeUndefined();
     });
 
     it('leaves out only the one that is far too long', async () => {

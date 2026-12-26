@@ -429,6 +429,10 @@ NOT_WORKED_OUT = ("[From this computer, not from the person: you wrote \"%s\", a
                   "Then answer the person again, in full. When a total is wrong, say that first, with both figures. Do not speak of this note.]")
 
 
+_ONLY_SAID = re.compile(r"\b(?:whether|make sure|(?:did|have|could|can)(?:n['\u2019]t| not) (?:check|tell|add)|adds? up (?:over|quickly|fast|to (?:much|a|an|something)\b))", re.I)
+_A_SUM = re.compile(r"\d|\b(?:totals?|sums?|bill|invoice|amounts?|figures|numbers|columns?|receipt)\b|\b(?:it|that|everything|all of it) (?:all )?(?:does(?:n['\u2019]t| not)? )?adds? up\b", re.I)
+
+
 def _adds_up(text):
     """The line that says that a sum is right, or is not, when nothing was worked out."""
     m = None if "WorkItOut" in called else _ADDS_UP.search(text or "")
@@ -436,7 +440,10 @@ def _adds_up(text):
         return None
     start, end = max(text.rfind(c, 0, m.start()) for c in "!?\n") + 1, min((i for i in (text.find(c, m.end()) for c in "!?\n") if i >= 0), default=len(text))
     line = text[start:end].strip(" *-")
-    return None if _NOT_NOW.search(line[max(0, m.start() - start - 40):]) else line[-200:]
+    if _NOT_NOW.search(line[max(0, m.start() - start - 40):]) or _ONLY_SAID.search(line):
+        return None
+    # Small habits add up, and a story does not. A sum is meant when there is a number, or a word for one.
+    return line[-200:] if not re.match(r"(?i)add", m.group(0)) or _A_SUM.search(line) else None
 
 
 def _held_to_what_ran():
@@ -1035,7 +1042,15 @@ def answer_from(minds, told, how="normal", code=None):
                     got = small_one(m, messages, can)
                     counted(m)
                     return in_lines(got)
-                got = _ask_program(m, *rules.for_the_small_one(messages, rules.tools_here(tools, asked)), must=True)
+                files = rules.handed(tools, asked) if not ran else []
+                if files:   # read here, for the AI here: nothing of it goes out, for this question stays
+                    counted(m)
+                    return {"choices": [{"index": 0, "message": {"role": "assistant", "content": None, "tool_calls": [{"id": "call_sure%d" % i, "type": "function", "function": {
+                        "name": "ReadFile", "arguments": json.dumps({"file": f})}} for i, f in enumerate(files)]}, "finish_reason": "tool_calls"}]}, m.get("label") or m["name"]
+                if ran and set(ran) == {"ReadFile"}:
+                    got = _ask_program(m, rules.only_that_file(rules.for_the_small_one(messages, [])[0]), [], must=True)
+                else:
+                    got = _ask_program(m, *rules.for_the_small_one(messages, rules.tools_here(tools, asked)), must=True)
                 counted(m)
                 answer = got[0]["choices"][0]["message"]
                 made_up = rules.did_not_look("", answer.get("content"), why)

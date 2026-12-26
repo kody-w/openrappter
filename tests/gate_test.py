@@ -177,6 +177,8 @@ only = lambda asked: ([t["function"]["name"] for t in G.surely(tools, asked)[0]]
 assert only("Write my landlord a letter that the heating is broken, as a Word file.")[0] == ["MakeFile"] and only("Make me an Excel table of my costs")[0] == ["MakeFile"] and only("what is a pdf file?")[0] == [] and only("write a poem about a word")[0] == []
 note = "What does it say? (Note: the person handed you with this: letter 2.v1.txt. Read it with ReadFile before you say what is in it)"
 assert only(note) == (["ReadFile"], {"file": "letter 2.v1.txt"}) and only(note.replace("letter 2", "a.txt; letter 2"))[0] == [] and only(note.replace("letter 2.v1.txt", "the folder bills with 3 files"))[0] == []
+assert G.handed(tools, note) == ["letter 2.v1.txt"] and G.handed(tools, note.replace("letter 2", "a.txt; letter 2")) == ["a.txt", "letter 2.v1.txt"]
+assert G.handed(tools, note.replace("letter 2.v1.txt", "the folder bills with 3 files")) == G.handed(tools, "What does it say?") == G.handed([], note) == G.handed(tools, note.replace("letter 2", "a; b; c; letter 2")) == []
 got = G.only_that_file([{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old"}, {"role": "user", "content": "q"}, {"role": "tool", "content": json.dumps({"text": "Long. " * 2000})}])
 assert [m["role"] for m in got] == ["system", "user", "tool"] and len(got[-1]["content"]) < 5100 and "more in the file" in got[-1]["content"]
 for said in ("My name is Ada and I have two cats, Mio and Pip.", "hi, my name is Ada", "Call me Ada", "I live in Boston", "My daughter's birthday is May 3", "My dog is called Rex."): assert only(said)[0] == ["ManageMemory"], said

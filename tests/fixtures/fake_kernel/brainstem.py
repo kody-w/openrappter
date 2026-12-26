@@ -101,6 +101,13 @@ def _chat(d):
                 r, m = call_copilot(msgs + [{"role": "tool", "content": "done"}])
         except Exception as e: return R(502, {"error": str(e)})
         return R(200, {"response": r["choices"][0]["message"]["content"], "session_id": d.get("session_id") or "made-up", "agent_logs": "", "model": m, "voice_mode": False})
+    elif word == "given":   # a file came along: what the AI asks to read is brought to it, and then it answers
+        msgs = [{"role": "user", "content": rest}]
+        say = call_copilot(msgs, tools=[{"function": {"name": "ReadFile"}}])[0]["choices"][0]["message"]
+        if say.get("tool_calls"):
+            msgs += [say] + [{"role": "tool", "tool_call_id": c["id"], "content": json.dumps({"status": "success", "text": "inside " + json.loads(c["function"]["arguments"])["file"]})} for c in say["tool_calls"]]
+            say = call_copilot(msgs, tools=[{"function": {"name": "ReadFile"}}])[0]["choices"][0]["message"]
+        out = say["content"]
     elif word == "when":   # with the words that stand before every talk
         out = call_copilot([{"role": "system", "content": "Soul."}, {"role": "user", "content": rest}])[0]["choices"][0]["message"]["content"]
     elif word == "mention":   # the same, with the memory at hand

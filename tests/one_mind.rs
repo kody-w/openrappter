@@ -203,7 +203,7 @@ fn a_plain_soul_of_an_earlier_day_is_brought_up_to_date_and_a_changed_one_is_lef
     let guid = std::fs::read_to_string(r.home.join("mind/me.guid")).unwrap();
     let soul = r.home.join("mind/homes").join(guid.trim()).join("soul.md");
     let now = std::fs::read_to_string(&soul).unwrap();
-    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), (now.split("From this chat you don't see").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
+    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), (now.split("From this chat you don't see").next().unwrap().to_string(), now.clone()), (now.split("When you write something they").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
         std::fs::write(&soul, was).unwrap();
         one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
         assert_eq!(std::fs::read_to_string(&soul).unwrap(), then);
@@ -314,6 +314,14 @@ fn the_same_send_twice_is_answered_once() {
     // A send that failed may be tried again with the same key.
     assert_eq!(post(r.port, json!({"user_input": "break it", "idempotency_key": "k2"})).0, 502);
     assert_eq!(post(r.port, json!({"user_input": "break it", "idempotency_key": "k2"})).0, 502);
+}
+
+#[test]
+fn a_file_named_in_a_private_question_is_read_here() {
+    let (r, out, here) = told("privatefile", r#"print(json.dumps({"content": "I read it" if "inside pills.txt" in p else "I can't read files"}))"#);
+    let (_, a) = post(r.port, json!({"user_input": "given When does my wife take her cancer medication? (Note: the person handed you with this: pills.txt. Read it with ReadFile before you say what is in it)"}));
+    assert_eq!(a["response"], "I read it", "{a}");
+    assert!(!out.exists() && here.exists(), "neither the question nor the file went outside");
 }
 
 /// A stand-in account: a small program that reads the ask and prints an answer.
@@ -480,6 +488,8 @@ fn the_ai_here_answers_when_no_account_can_and_here_means_everything() {
 #[test]
 fn the_gates_own_rules_hold() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/gate_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/held_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reach_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

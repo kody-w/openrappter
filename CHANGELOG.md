@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.70.0
+
+- **A private question about a file is answered from the file** (card "Private Stays Home"). "When does Max get which medicine? It stands in
+  health/max-meds.txt" was answered with "I can't read files". Such a question stays on your computer, with the small AI here, and that one
+  now gets the files you name, three at most. Nothing of them goes out. Try it: name a file with a question about somebody's health.
+- **A toast that says what it filled in** (card "No Promise It Can't Keep"). A birthday toast had told of three dogs by name, and nobody had
+  said their names. Now it leaves a gap in [brackets] and names what is only a stand-in. A small joke can still slip in unmarked, so read it
+  before you read it out. Try it: ask for a toast for somebody and tell only two things about them.
+- **"Small habits add up" is no sum** (card "Plain Words"). An answer went back for a second try when it only used the figure of speech, and
+  you waited longer. Try it: ask what ten minutes of walking a day bring.
+
 ## 4.69.0
 
 - **"Is the amount at the bottom right?"** (card "No Promise It Can't Keep"). A health paper stays on your computer, where a small AI answers.

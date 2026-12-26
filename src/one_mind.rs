@@ -141,9 +141,9 @@ fn own_home(openrappter: &Path, root: &Path) -> std::io::Result<String> {
         // A rappter that came after the mind was made gives its soul once, while the home still has the plain one.
         let kernel = crate::brainstem::own_kernel(root);
         let (has, bare, now) = (std::fs::read(dir.join("soul.md")).ok(), std::fs::read(kernel.join("soul.md")).ok(), plain_soul(&kernel).ok());
-        // A plain one from before WINDOW or KEYS was written is brought up to date.
+        // A plain one from before WINDOW, KEYS or TRUE was written is brought up to date.
         let earlier = |parts: &[&str]| bare.clone().map(|mut b| { for p in parts { b.extend_from_slice(p.as_bytes()); } b });
-        if has.is_some() && [&bare, &earlier(&[WHO]), &earlier(&[WHO, WINDOW]), &now].contains(&&has) {
+        if has.is_some() && [&bare, &earlier(&[WHO]), &earlier(&[WHO, WINDOW]), &earlier(&[WHO, WINDOW, KEYS]), &now].contains(&&has) {
             let theirs = std::fs::read(crate::rappter::soul_file(openrappter)).ok().filter(|s| !s.trim_ascii().is_empty());
             if let Some(s) = theirs.or(now).filter(|s| Some(s) != has.as_ref()) { std::fs::write(dir.join("soul.md"), s)?; }
         }
@@ -179,7 +179,10 @@ const KEYS: &str = "From this chat you don't see what is on their screen. When t
 ask, and let go. Then you get that one window, for that one question, and it is not kept.\n";
 #[cfg(not(target_os = "macos"))]
 const KEYS: &str = "From this chat you don't see what is on their screen. They can drop a picture of it here.\n";
-fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; for more in [WHO, WINDOW, KEYS] { s.extend_from_slice(more.as_bytes()); } Ok(s) }
+/// A birthday toast had told of lost keys and of three dogs by name, and nobody had said a word of them.
+const TRUE: &str = "When you write something they will say, send or hand in, use only what they told you, what a file says or what you looked up. \
+Never make up a memory, a name, a number or a habit of a real person, not even as a joke. Where one more true detail would help, leave a short gap in [brackets] and say so after the text.\n";
+fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; for more in [WHO, WINDOW, KEYS, TRUE] { s.extend_from_slice(more.as_bytes()); } Ok(s) }
 
 fn furnish(openrappter: &Path, root: &Path, guid: &str, more: &str) -> std::io::Result<()> {
     let dir = root.join("homes").join(guid);

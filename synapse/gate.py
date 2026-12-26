@@ -456,6 +456,13 @@ def only_that_file(messages):
     return out
 
 
+def handed(tools, asked):
+    """The files that came with a private question, three at most: the AI here had said that it cannot read files at all."""
+    m = WITH_FILE.search(asked)
+    names = [n.strip() for n in m.group(1).split(";")] if m else []
+    return names if 0 < len(names) < 4 and not any(n.startswith("the folder ") for n in names) and any((t.get("function") or t).get("name") == "ReadFile" for t in tools or []) else []
+
+
 def surely(tools, asked):
     """What this can only mean: the one ability, and what of its arguments is certain. The small AI has nothing to choose
     then, and for how the jobs stand nothing to do at all."""

@@ -198,6 +198,12 @@ brew install --cask openrappter
 
 > **Note:** The app is currently unsigned. macOS will block it on first launch — the right-click → Open step bypasses this once.
 
+### When the dinosaur is gone
+
+The gateway keeps running while the app is closed. On a Mac where the app is installed but closed, `openrappter status` and
+`openrappter doctor` say so and how to open it. They never open it themselves: you may have quit it. When opened, the app asks macOS to start it at
+login, but that can fail and these commands do not check it: look in System Settings > General > Login Items.
+
 ### Release a new version
 
 ```bash

@@ -22,11 +22,17 @@ export function readStep(file: string, text: string): Step {
   return { file, job: { v: 1, id: findingId('growth', subject), kind: 'growth', subject, detail: `Read ${file}`, first: 0, last: 0, count: 1, from: ['here'], step: text, file } };
 }
 
-/** What lies on main as it is installed at `root`, in the order of the names. A copy that is no checkout has none. */
+let kept: { tree: string; steps: Step[] } | undefined;
+/** What lies on main as it is installed at `root`, in the order of the names. A copy that is no checkout has none.
+ * A resting gateway asks every minute and answers nobody while git runs, so the files are read again only when their folder is another. */
 export function steps(root: string): Step[] {
   try {
-    return gitNames(root, 'ls-tree', '-z', '--name-only', 'HEAD', place).filter(file => /^growth\/[a-z0-9-]+\.md$/.test(file)).sort()
-      .map(file => readStep(file, git(root, 'show', `HEAD:${file}`)));
+    const tree = git(root, 'rev-parse', '--verify', `HEAD:${place.slice(0, -1)}`);
+    if (kept?.tree !== tree) {
+      kept = { tree, steps: gitNames(root, 'ls-tree', '-z', '--name-only', tree).filter(name => /^[a-z0-9-]+\.md$/.test(name)).sort()
+        .map(name => readStep(place + name, git(root, 'show', `${tree}:${name}`))) };
+    }
+    return kept.steps;
   } catch { return []; }
 }
 

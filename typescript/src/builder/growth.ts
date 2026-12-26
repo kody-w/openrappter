@@ -1,11 +1,11 @@
 import { findingId } from '../findings/index.js';
 import { workList } from '../findings/pack.js';
 import { git, gitNames } from '../lan/repos.js';
-import { isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
+import { growthsTurn, isFailOnMain, isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
 
 /**
  * A step of growth: something OpenRappter does not do yet and should, chosen by somebody who looks at the goal (docs/growth.md), as
- * a file growth/<name>.md on main. The builder takes one when nothing is broken. It is read from what is installed, which is a commit
+ * a file growth/<name>.md on main. The builder takes one when nothing is broken, and after every third fault. It is read from what is installed, which is a commit
  * of main: more people can write an issue, a comment or a branch.
  */
 const place = 'growth/', most = 8000;
@@ -30,8 +30,10 @@ export function steps(root: string): Step[] {
   } catch { return []; }
 }
 
-/** What it would build now. What is broken comes first; a step of growth waits until nothing is, until the owner allowed them, and
- * until the one before it is merged or closed. */
+/** What it would build now. What is broken comes first; a step of growth waits until nothing is or it has its turn (growthsTurn), until
+ * the owner allowed them, and until the one before it is merged or closed. While a test fails on main itself, growth waits. */
 export function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Job | undefined {
-  return next<Job>(workList(home, set.faults, now), s) ?? (set.grow && !openPulls(s).some(([id, a]) => isStep(id, a)) ? next(steps(root).flatMap(step => 'job' in step ? [step.job] : []), s) : undefined);
+  const faults = workList(home, set.faults, now), fault = next<Job>(faults, s);
+  if (!set.grow || openPulls(s).some(([id, a]) => isStep(id, a)) || fault && (!growthsTurn(s) || next(faults.filter(isFailOnMain), s))) return fault;
+  return next(steps(root).flatMap(step => 'job' in step ? [step.job] : []), s) ?? fault;
 }

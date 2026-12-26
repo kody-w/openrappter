@@ -18,7 +18,7 @@ export const settings = z.object({
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
    * lets another member start work here without a card, so it is the owner's to turn on. */
   faults: z.enum(['here', 'pack']).default('here'),
-  /** When no fault is open: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
+  /** When no fault is open, and after every third fault: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
   grow: z.boolean().default(false),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
@@ -163,6 +163,15 @@ export function next<T extends Pick<Job, 'id' | 'kind' | 'subject' | 'count' | '
     if (a.outcome === 'building' || a.outcome === 'stopped') return Date.now() - a.at > day / 4;
     return f.last > a.at + day; // After a merge this member needs time to take the build.
   }).sort((a, b) => b.count - a.count || a.first - b.first)[0];
+}
+
+/** How many faults it works on before a step of growth has its turn, also while more faults are open. */
+export const mendsPerStep = 3;
+/** Whether growth has its turn. Something is always broken somewhere: with every fault first, no step was ever built. What never began does not count. */
+export function growthsTurn(s: State) {
+  const tried = Object.entries(s.attempts).filter(([, a]) => a.outcome !== 'stopped');
+  const last = Math.max(0, ...tried.filter(([id, a]) => isStep(id, a)).map(([, a]) => a.at));
+  return tried.filter(([id, a]) => !isStep(id, a) && a.at > last).length >= mendsPerStep;
 }
 
 /** Whether an unasked run may start now. A step of growth waits for somebody to merge it, and must not hold up the mending: it is not counted. */

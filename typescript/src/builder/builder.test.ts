@@ -9,7 +9,7 @@ import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followMain, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps, type Ran } from './index.js';
-import { toRepair } from './state.js';
+import { failsOnMain, toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -261,6 +261,47 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(await repair(home, deps())).toMatchObject({ status: 'nothing', message: expect.stringContaining('growth/greet.md is not on main any more') });
     expect(buildState(home).attempts[id].broken).toBeUndefined();
     if (process.env.KEEP_STATE) writeFileSync(process.env.KEEP_STATE, readFileSync(join(home, 'build/state.json')));
+  });
+
+  it('gives growth its turn after three faults, though more are open', () => {
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    mkdirSync(join(installed, 'growth'));
+    for (const name of ['A', 'B']) writeFileSync(join(installed, `growth/${name.toLowerCase()}.md`), `# ${name}\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n`);
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'steps');
+    configure({ mode: 'merge', grow: true });
+    const fault = note(home, 'stall', 'gateway', 'It stalled')!;
+    const s = buildState(home), begun = Date.now() - 100_000;
+    const did = (id: string, at: number, outcome: 'merged' | 'opened' | 'stopped' | 'gave-up', subject = id) => {
+      s.attempts[id] = { at: begun + at, tries: 1, outcome, subject, why: '', approved: false, files: [], based: 0 };
+    };
+    const first = () => upNext(home, buildSettings(home), s, installed);
+    did('one', 1, 'merged'); did('two', 2, 'gave-up'); did('never-began', 3, 'stopped');
+    expect(first()?.id).toBe(fault.id);
+    did('three', 4, 'opened');
+    expect(first()?.file).toBe('growth/a.md');
+    // Off, it stays with the faults.
+    configure({ mode: 'merge' });
+    expect(first()?.id).toBe(fault.id);
+    configure({ mode: 'merge', grow: true });
+    // While main fails, nothing is merged: growth waits, also when that fault was seen less often than another.
+    note(home, 'stall', 'gateway', 'It stalled');
+    const red = note(home, 'test', failsOnMain('a.test.ts'), 'It fails')!;
+    expect(first()?.id).toBe(fault.id);
+    closeFinding(home, red.id, 'gone');
+    // One at a time; after it, three faults have their turn again.
+    const step = first()!;
+    did(step.id, 5, 'opened', step.subject);
+    did('four', 6, 'merged'); did('five', 7, 'merged'); did('six', 8, 'merged');
+    expect(first()?.id).toBe(fault.id);
+    s.attempts[step.id].outcome = 'merged';
+    expect(first()?.file).toBe('growth/b.md');
+    s.attempts[step.id].at = begun + 9;
+    expect(first()?.id).toBe(fault.id);
+    // With no step left it goes on mending.
+    delete s.attempts[step.id];
+    git(installed, 'rm', '-qr', 'growth'); git(installed, 'commit', '-qm', 'none left');
+    expect(first()?.id).toBe(fault.id);
   });
 
   it('leaves a step that was changed or taken back on main since this copy was installed', async () => {

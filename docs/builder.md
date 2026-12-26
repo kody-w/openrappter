@@ -8,7 +8,7 @@ the new build by itself ([updating](update.md)). That closes the loop.
 openrappter builder on            # start builds while idle; a person merges
 openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder on --pack     # also work on faults of paired members (see below)
-openrappter builder on --grow     # when nothing is broken, also take a step of growth (see below)
+openrappter builder on --grow     # also take steps of growth: when nothing is broken, and after every third fault (see below)
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
@@ -39,7 +39,7 @@ work. So what comes of a fault only another member saw is a pull request a perso
 ## Steps of growth
 
 Mending keeps it well; it does not make it more than it is. With `--grow` the builder also takes a step towards
-[the goal](growth.md), when no fault is open. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
+[the goal](growth.md), when no fault is open, and after every third fault also while more are. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
 
 ```markdown
 # The step in one line, 120 signs at most
@@ -58,6 +58,8 @@ What it must not touch.
   people can write those. A step that is not on `main` any more as it was is left, also when its pull request would need a repair.
 - **One at a time**: the next one waits until the last is merged or closed. One that waits is not counted in `maxOpen`: it never holds up the mending, and
   its repair comes after that of a fault. This is per machine: with `--grow` on several, each can have one open.
+- **It has its turn.** Something is always broken somewhere: from 23 to 25 December 2026 the builder opened 15 pull requests, all for faults, while
+  13 steps lay waiting. So after three faults one step goes first, inside the same `perDay`. While a test fails on `main` itself, growth waits.
 - **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
 - **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.

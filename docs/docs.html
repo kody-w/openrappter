@@ -150,12 +150,6 @@ memory:
   chunk_size: 512
   chunk_overlap: 64
 
-gateway:
-  enabled: true
-  port: 8765
-  host: 127.0.0.1
-  rate_limit: 100           # requests per minute per connection
-
 shell:
   allowlist: []             # if non-empty, only these commands are permitted
   blocklist:
@@ -191,7 +185,7 @@ logging:
           <tr><td><code>GEMINI_API_KEY</code></td><td>Google Gemini API key</td><td>—</td></tr>
           <tr><td><code>OPENRAPPTER_CONFIG</code></td><td>Override config file path</td><td><code>~/.openrappter/config.yaml</code></td></tr>
           <tr><td><code>OPENRAPPTER_LOG_LEVEL</code></td><td>Override log level</td><td><code>info</code></td></tr>
-          <tr><td><code>OPENRAPPTER_PORT</code></td><td>Override gateway port</td><td><code>8765</code></td></tr>
+          <tr><td><code>OPENRAPPTER_PORT</code></td><td>Gateway port</td><td><code>18790</code></td></tr>
           <tr><td><code>OPENRAPPTER_PROVIDER</code></td><td>Override default provider</td><td><code>copilot</code></td></tr>
         </tbody>
       </table>
@@ -567,12 +561,13 @@ registerChannel(<span class="str">'my-channel'</span>, MyChannel);</pre>
       <p>The WebSocket gateway provides a real-time bidirectional interface to the agent runtime using the JSON-RPC 2.0 protocol. It enables web frontends, external services, and other processes to invoke agents, subscribe to events, and stream responses without polling.</p>
 
       <h3>Starting the Gateway</h3>
-      <pre>openrappter gateway start --port 8765</pre>
-      <p>Or enable it in <code>config.yaml</code> under <code>gateway.enabled: true</code> to start it automatically with the main process.</p>
+      <pre>openrappter gateway autostart on
+openrappter gateway start</pre>
+      <p>The first line makes the gateway start whenever you sign in; the second starts it now and waits until it answers. It listens on port <code>18790</code>. Set <code>OPENRAPPTER_PORT</code> for another port.</p>
 
       <h3>Connection Lifecycle</h3>
       <ol>
-        <li>Client connects to <code>ws://localhost:8765</code></li>
+        <li>Client connects to <code>ws://127.0.0.1:18790</code></li>
         <li>Server sends a <code>connected</code> event with session ID and server version</li>
         <li>Client sends JSON-RPC requests; server responds with results or streaming chunks</li>
         <li>Client subscribes to event channels using <code>subscribe</code> method</li>
@@ -828,14 +823,12 @@ shell:
       <p>When <code>logging.level: debug</code> or when <code>logging.audit: true</code> is set, all agent invocations, shell commands executed, files written, and channel messages sent are written to the audit log at <code>~/.openrappter/logs/audit.jsonl</code>. Each entry is a newline-delimited JSON object with timestamp, agent name, action, arguments, result status, and duration.</p>
 
       <h3>Gateway Authentication</h3>
-      <p>By default the gateway binds to <code>127.0.0.1</code> and is not accessible from external networks. For remote access, set a shared secret in <code>config.yaml</code>:</p>
-      <pre><span class="cm"># config.yaml</span>
-gateway:
-  host: 0.0.0.0
-  secret: ${GATEWAY_SECRET}    <span class="cm"># required in Authorization: Bearer header</span></pre>
+      <p>By default the gateway binds to <code>127.0.0.1</code> and is not accessible from external networks. To ask every client for a token as well, set <code>OPENRAPPTER_TOKEN</code> in the environment the gateway starts in. HTTP clients then send it as <code>Authorization: Bearer</code>.</p>
+      <p>A gateway run by hand can listen on all network addresses, and refuses to start that way without a token:</p>
+      <pre>openrappter gateway --bind all</pre>
 
       <div class="warning-box">
-        <strong>Warning:</strong> Never expose the gateway on <code>0.0.0.0</code> without setting a <code>gateway.secret</code>. Without a secret, any process on the network can invoke agents and execute shell commands.
+        <strong>Warning:</strong> Whoever has the token can run agents and shell commands on this machine. Without a token, any program on this machine can use the gateway.
       </div>
 
       <h3>Prompt Injection Mitigations</h3>
@@ -892,8 +885,7 @@ provider:
       <pre><span class="kw">import</span> { getConfig } <span class="kw">from</span> <span class="str">'openrappter/config'</span>;
 
 <span class="kw">const</span> config <span class="op">=</span> <span class="fn">getConfig</span>();
-console.<span class="fn">log</span>(config.provider.default);   <span class="cm">// "copilot"</span>
-console.<span class="fn">log</span>(config.gateway.port);        <span class="cm">// 8765</span></pre>
+console.<span class="fn">log</span>(config.provider.default);   <span class="cm">// "copilot"</span></pre>
     </div>
 
     <!-- ── 13. API Reference ── -->
@@ -941,7 +933,7 @@ console.<span class="fn">log</span>(config.gateway.port);        <span class="cm
 console.<span class="fn">log</span>(result.output);
 
 <span class="cm">// Start the gateway programmatically</span>
-<span class="kw">const</span> gw <span class="op">=</span> <span class="kw">await</span> <span class="fn">startGateway</span>({ port<span class="op">:</span> <span class="num">8765</span> });
+<span class="kw">const</span> gw <span class="op">=</span> <span class="kw">await</span> <span class="fn">startGateway</span>({ port<span class="op">:</span> <span class="num">18790</span> });
 gw.<span class="fn">on</span>(<span class="str">'agent.done'</span>, (event) <span class="op">=&gt;</span> console.<span class="fn">log</span>(event));</pre>
 
       <h3>Data Sloshing Signals</h3>
@@ -980,10 +972,10 @@ gw.<span class="fn">on</span>(<span class="str">'agent.done'</span>, (event) <sp
           <tr><td><code>SLACK_BOT_TOKEN</code></td><td>—</td><td>Slack bot token for channel integration</td></tr>
           <tr><td><code>DISCORD_BOT_TOKEN</code></td><td>—</td><td>Discord bot token</td></tr>
           <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>—</td><td>Telegram BotFather token</td></tr>
-          <tr><td><code>GATEWAY_SECRET</code></td><td>—</td><td>Bearer secret for gateway authentication</td></tr>
+          <tr><td><code>OPENRAPPTER_TOKEN</code></td><td>—</td><td>Token every gateway client must send</td></tr>
           <tr><td><code>OPENRAPPTER_CONFIG</code></td><td><code>~/.openrappter/config.yaml</code></td><td>Override config file location</td></tr>
           <tr><td><code>OPENRAPPTER_LOG_LEVEL</code></td><td><code>info</code></td><td>debug / info / warn / error</td></tr>
-          <tr><td><code>OPENRAPPTER_PORT</code></td><td><code>8765</code></td><td>Gateway WebSocket port</td></tr>
+          <tr><td><code>OPENRAPPTER_PORT</code></td><td><code>18790</code></td><td>Gateway WebSocket port</td></tr>
           <tr><td><code>OPENRAPPTER_PROVIDER</code></td><td><code>copilot</code></td><td>Override default LLM provider</td></tr>
           <tr><td><code>OPENRAPPTER_NO_TELEMETRY</code></td><td>—</td><td>Set to any value to disable anonymous usage stats</td></tr>
         </tbody>

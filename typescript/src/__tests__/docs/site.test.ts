@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
 import { JSDOM } from 'jsdom';
+import { Command } from 'commander';
+import { registerGatewayCommand } from '../../cli/gateway.js';
 
 const DOCS_DIR = resolve(__dirname, '../../../../docs');
 
@@ -310,6 +312,37 @@ describe('docs.html content', () => {
   it('has code tabs', () => {
     const tabs = doc.querySelectorAll('.code-tabs');
     expect(tabs.length).toBeGreaterThan(0);
+  });
+
+  it('shows only gateway commands and options that exist', () => {
+    const program = new Command();
+    registerGatewayCommand(program);
+    const gateway = program.commands.find(c => c.name() === 'gateway')!;
+    const lines = Array.from(doc.querySelectorAll('pre, code'))
+      .flatMap(e => e.textContent!.split('\n')).map(l => l.trim()).filter(l => /^openrappter gateway\b/.test(l));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      const words = line.split(/\s+/).slice(2);
+      let command = gateway;
+      if (words[0] && !words[0].startsWith('-')) {
+        command = gateway.commands.find(c => c.name() === words[0])!;
+        expect(command, line).toBeDefined();
+      }
+      for (const word of words.filter(w => w.startsWith('-'))) {
+        expect(command.options.some(o => o.long === word || o.short === word), line).toBe(true);
+      }
+    }
+  });
+
+  it('names the port the gateway listens on and the token it asks for', () => {
+    const port = readFileSync(resolve(DOCS_DIR, '../typescript/src/cli/gateway.ts'), 'utf-8').match(/OPENRAPPTER_PORT \?\? '(\d+)'/)![1];
+    const row = (name: string) => Array.from(doc.querySelectorAll('tr')).filter(r => r.querySelector('td')?.textContent === name);
+    expect(row('OPENRAPPTER_PORT').length).toBeGreaterThan(0);
+    for (const r of row('OPENRAPPTER_PORT')) expect(r.textContent).toContain(port);
+    expect(doc.getElementById('gateway')!.textContent).toContain(`ws://127.0.0.1:${port}`);
+    expect(doc.getElementById('security')!.textContent).toContain('OPENRAPPTER_TOKEN');
+    // Nothing reads this one: whoever set it had a gateway without a token.
+    expect(doc.body.textContent).not.toContain('GATEWAY_SECRET');
   });
 });
 

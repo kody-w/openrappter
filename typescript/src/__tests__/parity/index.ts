@@ -18,10 +18,8 @@
  * - voice.test.ts - TTS providers, transcription, voice wake
  * - browser.test.ts - Navigation, DOM, screenshots, cookies, sandbox
  * - media.test.ts - Image/video/audio/document processing, channel limits
- * - nodes.test.ts - Node protocol, pairing, method invocation, capabilities
  * - sessions.test.ts - Session CRUD, isolation, transcript storage
  * - providers.test.ts - Model providers, failover, embedding, auth
- * - network.test.ts - Tailscale, mDNS, bind modes, TLS
  * - security.test.ts - Approvals, policies, scopes, audit logging
  * - skills.test.ts - Skill registry, execution, categories, creator
  * - advanced.test.ts - Hooks, auto-reply, HTTP API compat, usage tracking

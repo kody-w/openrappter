@@ -742,6 +742,36 @@ def with_figures(answer, asked, results):
     return (NOT_SURE + "\n\n" + without()).strip() if amounts and ABOUT_SUMS.search(asked or "") else answer
 
 
+DOSE = re.compile(r"(?:\d|\b(?:half|one|two|three|a)\b)[\d/.,]*[\s-]*(?:mg|mcg|\u00b5g|ml|iu|units?|tablets?|tabs?|pills?|capsules?|drops?|puffs?|chews?|sprays?|patch(?:es)?|teaspoons?|tsp|injections?)\b", re.I)
+TAKEN = re.compile(r"\b(?:once|twice|\w+ times) (?:a |per )?(?:day|daily|week|weekly)\b|\bdaily\b|\bper day\b|\ba day\b|\bevery (?:\d+|\w+) (?:hours?|days?)\b|\bat bedtime\b|\bempty stomach\b|\bbefore meals?\b|\bwith (?:food|meals?)\b|\bas needed\b", re.I)
+ARRANGE = re.compile(r"\b(?:schedule|plan|table|sort|arrange|organi[sz]e|calendar|timetable|chart|checklist|overview|list|summar\w*|routine)\b", re.I)
+AS_IT_STANDS = "Exactly as it stands in the file:"
+NOT_SORTED = "I don't put medicines into a new order here: only the small AI on this computer may see this, and it could lose a dose. This is what the file says, word for word:"
+
+
+def doses(text):
+    """The lines of a paper that say what medicine is taken, how much and when, word for word."""
+    if not TAKEN.search(text or ""):   # a recipe has teaspoons too
+        return []
+    return [line.strip()[:600] + (" ..." if len(line.strip()) > 600 else "") for line in text.splitlines() if DOSE.search(line)]
+
+
+def from_paper(answer, asked, results):
+    """What the small AI made of a file, held against the file. Once it lost the morning pill out of a plan for the day."""
+    answer = with_figures(answer, asked, results)
+    lines = []
+    for r in results:
+        try:
+            got = json.loads(r)
+            lines += doses(got.get("text") if isinstance(got, dict) else r)
+        except ValueError:
+            lines += doses(r)
+    if not lines:
+        return answer
+    said = "\n".join("- " + re.sub(r"^(?:[-*\u2022]|\d+[.)])\s*", "", x) for x in lines[:12]) + ("\n\nThere is more in the file." if len(lines) > 12 else "")
+    return NOT_SORTED + "\n\n" + said if ARRANGE.search(asked or "") else (answer or "").strip() + "\n\n" + AS_IT_STANDS + "\n\n" + said
+
+
 def for_the_small_one(messages, tools):
     """What the AI on this computer gets to read: it is small and slow at reading. The person's own soul, notes and memory
     stay whole; out go the Brainstem's notes to big models, the rules for drawing pages, and long texts about abilities."""

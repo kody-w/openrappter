@@ -89,8 +89,8 @@ Six more on 4.68.0, first try: 5 of 6. The lost one was a made-up dental bill wi
 On 4.69.0 while it was being built, the same request was asked three times, and the 20 dollars were found each time.
 Three more that had stayed unopened: 3 of 3 on 4.69.0, at the first try.
 A third set of nine: 5 of 9. Two were lost because it made a new file as asked, and the judge wanted to be asked first; that stays, with an undo.
-One was a private question about a named file, which it said it could not read: it reads it now, and still did not order the answer by morning
-and evening (0 of 3 tries). One was a toast with made-up details: on 4.70.0 while it was being built, 3 of 3 by the same judge, though a small
+One was a private question about a named file of medicines, which it said it could not read. It reads it since 4.70.0. A plan by morning and
+evening is still not made (0 of 2 on 4.71.0, on purpose): the small AI lost a dose while trying, so the file's own lines are shown. One was a toast with made-up details: on 4.70.0 while it was being built, 3 of 3 by the same judge, though a small
 joke nobody had told of still stood in two of them.
 
 ## Talking to it on Windows

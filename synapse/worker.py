@@ -1057,7 +1057,7 @@ def answer_from(minds, told, how="normal", code=None):
                 if made_up:
                     answer["content"] = made_up
                 elif answer.get("content") and not answer.get("tool_calls"):
-                    answer["content"] = rules.with_figures(answer["content"], theirs, [str(x.get("content") or "") for x in messages[at + 1:] if x.get("role") == "tool"])
+                    answer["content"] = rules.from_paper(answer["content"], theirs, [str(x.get("content") or "") for x in messages[at + 1:] if x.get("role") == "tool"])
                 return in_lines(got)
             except Exception as e:
                 said = str(e)
@@ -1088,7 +1088,10 @@ def answer_from(minds, told, how="normal", code=None):
             return {"choices": [{"index": 0, "message": {"role": "assistant", "content": None, "tool_calls": [{"id": "call_sure", "type": "function",
                     "function": {"name": (only[0].get("function") or only[0])["name"], "arguments": json.dumps(sure)}}]}, "finish_reason": "tool_calls"}]}, m.get("label") or m["name"]
         if ran == ["ReadFile"]:   # it has read what was handed over: now it answers, from that and nothing else
-            return _ask_program(m, rules.only_that_file(few), [], must=True)
+            got = _ask_program(m, rules.only_that_file(few), [], must=True)
+            say = got[0]["choices"][0]["message"]
+            say["content"] = rules.from_paper(say.get("content"), theirs, [str(x.get("content") or "") for x in messages[at + 1:] if x.get("role") == "tool"])
+            return got
         picked = None
         if not only:
             picked = _ask_program(m, few, short)

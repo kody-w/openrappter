@@ -1,4 +1,6 @@
-**OpenRappter 4.70.0.** Name a file in a question about somebody's health, and the answer comes from that file. Question and file both stay on your computer.
+**OpenRappter 4.71.0.** Ask about medicines in a file, and you get the file's own lines, word for word, so no dose is lost.
+
+**New in 4.70.0.** Name a file in a question about somebody's health, and the answer comes from that file. Question and file both stay on your computer.
 
 **New in 4.69.0.** Hand it a bill and ask whether the amount is right. A health paper stays on your computer, and is added up there by plain code, line by line: "the paper says 142.00, but the lines come to 122.00."
 

@@ -210,6 +210,13 @@ say, odd = G.figures(bill); assert odd and '"Amount You Owe" 142.00' in say and 
 say, odd = G.figures(bill.replace("142.00", "122.00")); assert not odd and "Patient comes to 122.00" in say and "say the same" in say, say
 assert "1,250.00" in G.figures("Item  Cost\nRoof  $1,000.00\nDoor  $250.00\nTotal: $1,250.00")[0]
 for other in ("Rent is $1,450.00, due on the 1st.\nLate fee: $50.00", "Item  Cost\nRoof  100.00\nDoor  50.00\nPaid  20.00\nTotal due: 130.00", "Item  Cost\nRoof  100.00\nDoor  50.00\nSubtotal 150.00\nTotal with tax 162.00", "Qty  Each  Line\nBread  8.00  32.00\nRoll  3.50  42.00\nTotal: 75.00", "v1.10.20 of 2026.12.25\nv1.10.21\ntotal 3", ""): assert G.figures(other) is None, other
+# Medicine: the file's own lines, never a new order by the small AI, which had lost the morning pill.
+pills = "Max, vet\n\n1. Soloxine: 1/2 tablet twice daily (morning and evening), on an empty stomach.\n2. Dasuquin: 1 chew once daily in the morning, with food.\nCall us with questions."
+paper = lambda text: [json.dumps({"status": "success", "text": text})]
+got = G.from_paper("Morning: Dasuquin. Evening: Soloxine.", "Make a morning and evening schedule", paper(pills))
+assert got == G.NOT_SORTED + "\n\n- Soloxine: 1/2 tablet twice daily (morning and evening), on an empty stomach.\n- Dasuquin: 1 chew once daily in the morning, with food.", got
+got = G.from_paper("The chew, in the morning.", "What does Max get with food?", paper(pills)); assert got.startswith("The chew, in the morning.\n\n" + G.AS_IT_STANDS) and "twice daily" in got
+for other in ("Pancakes\n2 teaspoons baking powder\n1 cup milk", "Meeting twice a week\nBring 3 chairs", "Surgery on January 14. Do not eat after midnight."): assert G.from_paper("Fine.", "Make a list", paper(other)) == "Fine.", other
 # No false alarm: something in each of these explains the difference, or it is no bill.
 two = "Visit  $150.00\nLab  $80.00\n"
 for fine in (two + "Plan write-off  $30.00\nTotal due: $200.00", two + "Insurance  $130.00\nAmount due $100.00", two + "Copay  $30.00\nTotal $290.00", two + "Minimum amount due $325.00", two + "Total $248.40\nAll prices plus 8% tax",

@@ -57,7 +57,7 @@ private enum HomeMind {
         var room = max(3000, (SystemLanguageModel.default.contextSize - 1100) * 3)
         for turn in 0..<4 {
             // What the agents say of themselves takes room too: when shorter texts alone do not help, it answers without them.
-            do { return try await once(messages, at, asked, results, turn < 3 ? tools : [], room, v["must"] as? Bool == true) }
+            do { return try await once(messages, at, asked, results, turn < 3 ? tools : [], room, v["must"] as? Bool == true, used == ["ReadFile"]) }
             catch {
                 let why = String(describing: error)
                 if tooLong(why) { room /= 2; continue }
@@ -68,7 +68,7 @@ private enum HomeMind {
         return ["error": "it was too long for this Mac's own AI"]
     }
 
-    static func once(_ messages: [[String: Any]], _ at: Int, _ asked: String, _ results: [String], _ tools: [[String: Any]], _ room: Int, _ must: Bool) async throws -> [String: Any] {
+    static func once(_ messages: [[String: Any]], _ at: Int, _ asked: String, _ results: [String], _ tools: [[String: Any]], _ room: Int, _ must: Bool, _ read: Bool) async throws -> [String: Any] {
         let system = messages.filter { $0["role"] as? String == "system" }.map(text).joined(separator: "\n")
         var earlier: [String] = [], left = room / 4
         for m in messages[..<at].reversed() where ["user", "assistant"].contains(m["role"] as? String ?? "") && !text(m).isEmpty {
@@ -83,6 +83,13 @@ private enum HomeMind {
         var prompt = earlier.isEmpty ? "" : "What was said before:\n" + earlier.joined(separator: "\n") + "\n\n"
         prompt += "The person now says:\n" + String(asked.prefix(room / 3))
         if !results.isEmpty { prompt += "\n\nWhat your agents did for this just now:\n" + String(results.joined(separator: "\n").prefix(room / 4)) + "\n\nNow answer the person." }
+        // A paper was read for this: what they asked about it is answered from it, whole, and not with "I read it".
+        if read, !results.isEmpty {
+            let session = LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations),
+                instructions: "You are the person's assistant. The text of their file is given to you. Do what they ask, from that text only, in plain words. Begin with the answer. Give it in the form and order they ask for. Use headings only for a plan or a schedule; else a sentence or a short list. Keep every number, name and condition exactly as it stands. If the text does not say it, say so.")
+            let said = try await session.respond(to: "The file:\n\(results.joined(separator: "\n").prefix(room * 2 / 3))\n\nWhat the person asks:\n\(asked.prefix(room / 6))", options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 900)).content
+            return ["content": said.trimmingCharacters(in: .whitespacesAndNewlines)]
+        }
         if must, !results.isEmpty {
             let session = LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations),
                 instructions: "You are the person's assistant. You just did what they asked. Say so in one short, plain sentence to them, from the result. If the result says it failed, say that.")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.71.0
+
+- **No dose is lost** (card "No Promise It Can't Keep"). While 4.71.0 was being built, the small AI on the computer was asked to sort a dog's
+  medicines by morning and evening, and once left out the morning pill. Now it doesn't sort medicines: you get the file's own lines, word
+  for word, and it says why. Any other question about such a file is answered with those lines below. Try it: hand over a list of medicines
+  and say "Make me a plan for the day from this".
+- **A private paper is answered from the paper** (card "Private Stays Home"). The small AI saw only the first 2,000 letters of it and was told to
+  answer in one sentence. It now gets about three times as much, and room for a real answer. It is still a small AI, so check what matters.
+
 ## 4.70.0
 
 - **A private question about a file is answered from the file** (card "Private Stays Home"). "When does Max get which medicine? It stands in

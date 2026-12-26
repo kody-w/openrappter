@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.69.0
+
+- **"Is the amount at the bottom right?"** (card "No Promise It Can't Keep"). A health paper stays on your computer, where a small AI answers.
+  It had called a dental bill right that asked for 20 dollars too much. Now OpenRappter itself adds up the columns and holds them against
+  the printed totals, and says first what doesn't fit. When a paper is no plain table, or a payment, a fee or tax could explain it, there is
+  no alarm; asked about the sum, it says that it couldn't add this up for sure. Try it: hand over a bill and ask "Does this add up?"
+- **"It adds up" is only said when it was worked out** (card "It Says What It Did"). Else that answer goes back once, whichever AI wrote it.
+
 ## 4.68.0
 
 - **"Where do you keep my things, and does anything leave this computer?"** gets a straight answer (card "Private Stays Home"): the real

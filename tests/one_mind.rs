@@ -945,6 +945,21 @@ fn it_goes_on_until_it_is_done_and_names_no_button_that_is_not_there() {
     let _ = std::fs::remove_dir_all(&seen);
 }
 
+/// "It adds up correctly" about a bill, when nothing was added up, goes back once. When it was worked out, it stands.
+#[test]
+fn a_sum_is_called_right_only_when_it_was_worked_out() {
+    let seen = std::env::temp_dir().join(format!("adds-up-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},str(n)),'w').write(p)\nsays=[{{'content':'You owe $142.00, which adds up correctly.'}},{{'content':'It asks for $142, but 18 and 104 are 122.'}},{{'tool_calls':[{{'name':'WorkItOut','arguments':{{}}}}]}},{{'content':'It adds up: 122.'}},{{'content':'Shall I check whether it adds up?'}}]\nprint(json.dumps(says[n]))", seen.display().to_string());
+    let r = rig_with("adds", 4, 5000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(ask("think Is my bill right?"), "It asks for $142, but 18 and 104 are 122.");
+    let back = std::fs::read_to_string(seen.join("1")).unwrap(); assert!(back.contains("nothing was worked out") && back.contains("adds up correctly"), "{back}");
+    assert_eq!(ask("think And now?"), "It adds up: 122."); assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 4, "worked out: it stands");
+    assert!(ask("think And that one?").starts_with("Shall I")); assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 5, "a question is no claim");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
 /// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.
 #[test]
 fn an_answer_is_held_to_what_really_ran() {

@@ -95,7 +95,7 @@ def _chat(d):
     elif word == "think":   # through the one model call, twice with an agent in between when asked for `think twice`
         msgs = [{"role": "user", "content": rest}]
         try:
-            r, m = call_copilot(msgs, tools=[{"function": {"name": "Note"}}, {"function": {"name": "ManageMemory"}}])
+            r, m = call_copilot(msgs, tools=[{"function": {"name": "Note"}}, {"function": {"name": "ManageMemory"}}, {"function": {"name": "WorkItOut"}}])
             if r["choices"][0]["message"].get("tool_calls"):
                 run_tool_calls(r["choices"][0]["message"]["tool_calls"], {}); open(notes, "a").write("ran\n")
                 r, m = call_copilot(msgs + [{"role": "tool", "content": "done"}])

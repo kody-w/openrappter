@@ -643,6 +643,98 @@ def told_plainly(name, result):
     return None
 
 
+AMOUNT = re.compile(r"(?<![\w.,/-])[-(]?[$€£]?\s?-?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})\)?(?![\w/-]|\.\d)")
+IS_TOTAL = re.compile(r"\b(?:totals?|sum|subtotal|balance|amount|owed?|due|to pay)\b", re.I)
+# What can explain a difference. Then nothing is said: a false alarm about a bill is as bad as a missed mistake.
+NOT_IN_SUM = re.compile(r"\b(?:tax(?:es)?|vat|tip|gratuity|fees?|interest|shipping|delivery|postage|surcharge|previous|prior|past due|carried|brought forward|outstanding|"
+                        r"arrears|rounding|minimum|deposit|credits?|discounts?|adjust\w*|write.?offs?|refunds?|less|co.?pays?|deductible|payments?|continued|page [2-9]|page \d+ of)\b", re.I)
+A_TOTAL = re.compile(r"^\W*(?:(?:grand |sub.?)?totals?(?: (?:amount|due|billed|charges?|charged|cost|price|paid|owed|insurance|patient|you|owe|to|pay|for|now|this|visit|month))*|sum|"
+                     r"(?:the )?amount (?:you owe|due|owed|to pay)(?: now)?|balance(?: due)?|you owe|to pay|due(?: now)?)\W*$", re.I)
+MONEY = re.compile(r"[$€£]|\b(?:amount|charges?|price|cost|billed|bill|invoice|receipt|owe|due|paid)\b", re.I)
+ROUND = re.compile(r"[$€£]\s?\d[\d,]*(?![\d,]*\.\d)|\s{2,}\d{1,6}\s*$")   # an amount written without its cents would be missing in the sum
+IN_PART = re.compile(r"There is more in the file|It goes on: read it")
+ABOUT_SUMS = re.compile(r"\badd(?:s|ed)?\b[^.?!]{0,30}\bup\b|\b(?:totals?|sums?|owe|maths?|figures)\b[^.?!]{0,60}\b(?:right|correct|wrong|true|match|check)|\b(?:right|correct|wrong|check)\b[^.?!]{0,60}\b(?:totals?|sums?|owe|amount|bill|maths?|figures)\b", re.I)
+
+
+def _cents(m):
+    v = int(m.group(1).replace(",", "") + m.group(2))
+    return -v if re.match(r"\s*(?:[-(]|[$€£]\s?-)", m.group(0)) else v
+
+
+def _money(c):
+    return "%s%s.%02d" % ("-" if c < 0 else "", format(abs(c) // 100, ","), abs(c) % 100)
+
+
+def figures(text):
+    """A paper with columns of amounts, added up here and held against the totals printed on it. No AI: the small one gets it
+    wrong and says that it is right. (what to say, whether something does not fit), or None when there is no such table."""
+    rows, printed, lines = [], [], str(text or "").splitlines()
+    for i, line in enumerate(lines):
+        got = list(AMOUNT.finditer(line))
+        if not got:
+            continue
+        label = re.sub(r"[\s:*|.$€£-]+$", "", line[:got[0].start()]).strip(" *|#-")
+        if IS_TOTAL.search(label):
+            printed.extend((label[-60:], _cents(m)) for m in got) if len(got) == 1 else printed.append((label[-60:], [_cents(m) for m in got]))
+        else:
+            rows.append((i, [_cents(m) for m in got]))
+    wide = max({len(r) for _, r in rows}, key=lambda n: sum(len(r) == n for _, r in rows), default=0)
+    same = [(i, r) for i, r in rows if len(r) == wide]
+    if len(same) < 2 or len(same) != len(rows) or not printed:   # not one plain table: nothing is said rather than a guess
+        return None
+    sums = [sum(r[k] for _, r in same) for k in range(wide)]
+    above = next((lines[i] for i in range(same[0][0] - 1, -1, -1) if re.search(r"[^\W\d_]", lines[i])), "")
+    heads = [h.strip(" *") for h in re.split(r"\s{2,}|\t|\|", above) if h.strip(" *|-")][-wide:]
+    heads = heads if len(heads) == wide else ["Column %d" % (k + 1) for k in range(wide)] if wide > 1 else ["The amounts"]
+    flat = []
+    for label, v in printed:
+        flat.extend((label + ", " + heads[k], x) for k, x in enumerate(v)) if isinstance(v, list) and len(v) == wide else flat.append((label, v)) if isinstance(v, int) else None
+    odd = [(label, v) for label, v in flat if v not in sums]
+    free = [k for k in range(wide) if sums[k] not in [v for _, v in flat]]
+    # A total that fits no column can be many things (tax, what was paid before): said only when one column is left without one.
+    wrong = len(odd) == 1 and len(free) == 1
+    if odd and not wrong:
+        return None
+    if wrong:
+        (label, v), k = odd[0], free[0]
+        table = "\n".join(lines[same[0][0]:same[-1][0] + 1])
+        if (v <= sums[k] or not A_TOTAL.match(label.split(",")[0]) or not MONEY.search(text) or NOT_IN_SUM.search(text) or IN_PART.search(text)
+                or re.search(r"\bbalance\b", heads[k], re.I) or any(ROUND.search(x) for x in table.split("\n") if not AMOUNT.search(x))):
+            return None   # asked for less than the lines, or something may explain it
+    told = [k for k in range(wide) if k not in free or wrong]
+    say = "I added it up on this computer: " + "; ".join("%s to %s" % ("the lines come" if heads[k] == "The amounts" else heads[k] + " comes", _money(sums[k])) for k in told) + "."
+    if not wrong:
+        return say + " The printed totals say the same.", False
+    return "**Something doesn't fit:** the paper says \"%s\" %s, but the lines%s come to %s. That is %s %s. There may be a reason I can't see, so ask them before you pay.\n\n%s" % (
+        label, _money(v), "" if heads[k] == "The amounts" else " under \"%s\"" % heads[k], _money(sums[k]), _money(abs(v - sums[k])), "too much" if v > sums[k] else "too little", say), True
+
+
+def _texts(x):
+    return [x] if isinstance(x, str) else [t for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else []) for t in _texts(v)]
+
+
+NOT_SURE = "I couldn't add this up for sure here, so I don't say whether the total is right. Add up the lines yourself, or ask them how they got to it."
+SUM_TALK = re.compile(r"\badds? up\b|\bcorrect|\bshould be\b|\d\s*[-+=]\s*[$€£]?\d|\btotal|\bowe\b", re.I)
+
+
+def with_figures(answer, asked, results):
+    """The small AI's answer about a paper with sums: what was added up here stands first, and its own sums go."""
+    without = lambda: " ".join(s for s in re.split(r"(?<=[.!?])\s+", answer or "") if not SUM_TALK.search(s))
+    amounts = False
+    for r in results:
+        try:
+            got = json.loads(r)
+            part = isinstance(got, dict) and (got.get("cut") or (got.get("parts") or 1) != 1)
+            texts = [x + "\n(There is more in the file.)" if part else x for x in _texts(got)]
+        except ValueError:
+            texts = [r]
+        amounts = amounts or any(len(AMOUNT.findall(x)) > 2 for x in texts)
+        for f in filter(None, map(figures, texts)):
+            if f[1] or ABOUT_SUMS.search(asked or ""):
+                return (f[0] + "\n\n" + without()).strip()
+    return (NOT_SURE + "\n\n" + without()).strip() if amounts and ABOUT_SUMS.search(asked or "") else answer
+
+
 def for_the_small_one(messages, tools):
     """What the AI on this computer gets to read: it is small and slow at reading. The person's own soul, notes and memory
     stay whole; out go the Brainstem's notes to big models, the rules for drawing pages, and long texts about abilities."""

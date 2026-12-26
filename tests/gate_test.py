@@ -191,4 +191,36 @@ assert G.in_rows({"text": "a"}) == {"text": "a"} and G.in_rows({"rows": "a|b"}) 
 one = [["Item", "Amount"], ["Rent", "1200", "Phone", "40", "=SUM(B2:B9)"]]; two = G.in_rows({"rows": one, "sheets": [{"name": "Costs", "rows": one}]})
 assert two["rows"] == two["sheets"][0]["rows"] == [["Item", "Amount"], ["Rent", "1200"], ["Phone", "40"], ["Total", "=SUM(B2:B3)"]], two
 assert rows(["Rent", "home", "Phone", "40"]) == [["Rent", "home", "Phone", "40"]]
+# A paper with amounts is added up here, not by the small AI: it had called a wrong dental bill right.
+bill = """HARBOR DENTAL - STATEMENT
+Date of Service: Nov 18
+
+Code   Description                Billed   Insurance   Patient
+D0120  Periodic evaluation        $85.00     $85.00     $0.00
+D0274  Four X-rays                $90.00     $72.00    $18.00
+D2392  Filling, two surfaces     $260.00    $156.00   $104.00
+
+Total Billed: $435.00
+Total Insurance Paid: $313.00
+Amount You Owe: $142.00
+"""
+say, odd = G.figures(bill); assert odd and '"Amount You Owe" 142.00' in say and 'under "Patient" come to 122.00. That is 20.00 too much' in say, say
+say, odd = G.figures(bill.replace("142.00", "122.00")); assert not odd and "Patient comes to 122.00" in say and "say the same" in say, say
+assert "1,250.00" in G.figures("Item  Cost\nRoof  $1,000.00\nDoor  $250.00\nTotal: $1,250.00")[0]
+for other in ("Rent is $1,450.00, due on the 1st.\nLate fee: $50.00", "Item  Cost\nRoof  100.00\nDoor  50.00\nPaid  20.00\nTotal due: 130.00", "Item  Cost\nRoof  100.00\nDoor  50.00\nSubtotal 150.00\nTotal with tax 162.00", "Qty  Each  Line\nBread  8.00  32.00\nRoll  3.50  42.00\nTotal: 75.00", "v1.10.20 of 2026.12.25\nv1.10.21\ntotal 3", ""): assert G.figures(other) is None, other
+# No false alarm: something in each of these explains the difference, or it is no bill.
+two = "Visit  $150.00\nLab  $80.00\n"
+for fine in (two + "Plan write-off  $30.00\nTotal due: $200.00", two + "Insurance  $130.00\nAmount due $100.00", two + "Copay  $30.00\nTotal $290.00", two + "Minimum amount due $325.00", two + "Total $248.40\nAll prices plus 8% tax",
+             two + "Previous balance $40.00\nTotal due $270.00", "Visit  $150.00\nFluoride  $20\nLab  $80.00\nTotal $250.00", "Visit  150.00\nFluoride  20\nLab  80.00\nAmount due 250.00", two + "Total $330.00\n(There is more in the file.)",
+             "Date  Balance\n1/2  $150.00\n1/9  $230.00\nBalance due $430.00", "Test  Result\nIron  14.20\nZinc  1.00\nTotal protein 17.10", "Drug  mg\nA  2.50\nB  5.00\nTotal cholesterol 9.20"): assert G.figures(fine) is None, fine
+assert G.figures(two + "Total $250.00")[0].startswith("**Something doesn't fit:** the paper says \"Total\" 250.00, but the lines come to 230.00. That is 20.00 too much.")
+assert G.figures(two + "Adjustment  -$30.00\nTotal due: $200.00")[1] is False and G.figures(two + "Plan  ($30.00)\nTotal due: $200.00")[1] is False
+read = [json.dumps({"status": "success", "file": "dental.txt", "text": bill})]
+part = [json.dumps({"status": "success", "file": "dental.txt", "text": two + "Total $330.00", "cut": "It goes on"})]
+got = G.with_figures("It is for a visit. The total is correct.", "Is the total right?", part)
+assert got.startswith("I couldn't add this up for sure") and got.endswith("It is for a visit."), got
+assert G.with_figures("It is for a visit.", "What is it for?", part) == "It is for a visit."
+got = G.with_figures("X-rays are pictures of your teeth. The amount you owe is $142.00, which adds up correctly.", "Does it add up?", read)
+assert got.startswith("**Something doesn't fit:**") and got.endswith("X-rays are pictures of your teeth."), got
+assert G.with_figures("It is about teeth.", "What is it?", [read[0].replace("142.00", "122.00")]) == "It is about teeth.", "nobody asked, and nothing is wrong"
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))

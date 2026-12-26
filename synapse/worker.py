@@ -423,6 +423,22 @@ def _no_button(text):
     return None if _NOT_NOW.search(line) else line[:200]
 
 
+_ADDS_UP = re.compile(r"\b(?:add(?:s|ed)? up|(?:maths?|arithmetic|sums?|figures|numbers) (?:is|are|checks?|all check) (?:right|correct|out)|(?:total|sum|amount)[^.\n]{0,40}\b(?:is|are) (?:right|correct)|match(?:es)? the (?:total|sum))\b", re.I)
+NOT_WORKED_OUT = ("[From this computer, not from the person: you wrote \"%s\", and nothing was worked out for that answer. A wrong bill called right costs them money. "
+                  "Add it up now with WorkItOut, or, when you can't, line by line in your answer: every column, and each total that is printed against what really comes out. "
+                  "Then answer the person again, in full. When a total is wrong, say that first, with both figures. Do not speak of this note.]")
+
+
+def _adds_up(text):
+    """The line that says that a sum is right, or is not, when nothing was worked out."""
+    m = None if "WorkItOut" in called else _ADDS_UP.search(text or "")
+    if not m:
+        return None
+    start, end = max(text.rfind(c, 0, m.start()) for c in "!?\n") + 1, min((i for i in (text.find(c, m.end()) for c in "!?\n") if i >= 0), default=len(text))
+    line = text[start:end].strip(" *-")
+    return None if _NOT_NOW.search(line[max(0, m.start() - start - 40):]) else line[-200:]
+
+
 def _held_to_what_ran():
     """An answer that says something was done although nothing ran goes back once: do it now, or do not say so. So does one
     that only says what it will remember, when something was asked."""
@@ -434,7 +450,7 @@ def _held_to_what_ran():
             said = got[0]["choices"][0]["message"]
             if asked[0] or said.get("tool_calls"):
                 return got
-            says = NOTHING_RAN % says if tools and not calls and not called and (says := _claims(said.get("content"))) else ONLY_KEPT % said["content"].strip() if _only_kept(said.get("content"), messages) else NO_BUTTON % says if (says := _no_button(said.get("content"))) else None
+            says = NOTHING_RAN % says if tools and not calls and not called and (says := _claims(said.get("content"))) else ONLY_KEPT % said["content"].strip() if _only_kept(said.get("content"), messages) else NO_BUTTON % says if (says := _no_button(said.get("content"))) else NOT_WORKED_OUT % says if (says := _adds_up(said.get("content"))) else None
         except (KeyError, IndexError, TypeError):
             return got
         if not says:
@@ -1025,6 +1041,8 @@ def answer_from(minds, told, how="normal", code=None):
                 made_up = rules.did_not_look("", answer.get("content"), why)
                 if made_up:
                     answer["content"] = made_up
+                elif answer.get("content") and not answer.get("tool_calls"):
+                    answer["content"] = rules.with_figures(answer["content"], theirs, [str(x.get("content") or "") for x in messages[at + 1:] if x.get("role") == "tool"])
                 return in_lines(got)
             except Exception as e:
                 said = str(e)

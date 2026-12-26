@@ -85,6 +85,10 @@ Nine more requests were written by an AI (Gemini 4 Neon) that knew only the prom
 of them stayed unopened until the end. That AI also judged them, from the files that lay there afterwards. First try: 8 of 9. The lost one,
 moving all four txt files of the home folder into a new folder, was mended and then done; the three unopened ones were done at once.
 
+Six more on 4.68.0, first try: 5 of 6. The lost one was a made-up dental bill with a wrong total, which the small AI on the computer called right.
+On 4.69.0 while it was being built, the same request was asked three times, and the 20 dollars were found each time.
+Three more that had stayed unopened: 3 of 3 on 4.69.0, at the first try.
+
 ## Talking to it on Windows
 
 `scripts/try-windows-voice.ps1`, on GitHub's Windows Server 2025, at each change: Ctrl, Alt and Space are really held down, a

@@ -1,0 +1,306 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 3,
+ "utc": "2026-12-26T07:51:46.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "2a4df4b8ce42dc9171389553fccf977ca6c10b4c",
+  "tip": "ef6fced48a4bca84f29643cdf6edcc1400c03041",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "1eee5812de81e6c0411249b86fa11f149a30c729",
+    "when": "2026-12-25T03:40:08-05:00",
+    "what": "The lore, frame 2: what changed until 25 December (#893)",
+    "pull": 893,
+    "files": 1,
+    "added": 111,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "178514e5850cdba98342261e7f09191e21204629",
+    "when": "2026-12-25T03:51:50-05:00",
+    "what": "A program of the builder never runs without its watchdog (#895)",
+    "pull": 895,
+    "files": 3,
+    "added": 27,
+    "removed": 15,
+    "says": [
+     "When the builder was killed at the very moment it started a program, that program could run on with nobody to end it. A program now begins only once its watchdog knows about it."
+    ]
+   },
+   {
+    "commit": "58548fb44a7d4656b2fc9a57abadb8f8bcfb36cd",
+    "when": "2026-12-25T07:50:15-05:00",
+    "what": "Ask again for every Mac job of the night that got no machine (#896)",
+    "pull": 896,
+    "files": 3,
+    "added": 27,
+    "removed": 6,
+    "says": [
+     "When GitHub had no Mac for the nightly install on a fresh Mac, or for the start of the Mac app, that check waited for the next day. It is now asked for again, as the tests are."
+    ]
+   },
+   {
+    "commit": "e597bf9d72e40faf809cda22e1bfa9ba12587f24",
+    "when": "2026-12-25T13:13:38-05:00",
+    "what": "The installer names the command that updates, and loses a step that waited for a file nothing writes (#897)",
+    "pull": 897,
+    "files": 8,
+    "added": 13,
+    "removed": 113,
+    "says": [
+     "When the installer leaves an existing OpenRappter checkout alone, it now says how to update it: `openrappter update`. The step in `install.sh` that should restart a gateway is gone: it waited for a file that nothing writes.",
+     "A new install no longer counts as changed because of the log that the installer itself wrote."
+    ]
+   },
+   {
+    "commit": "f321b6b69cb1fdcea8523178345931897a7b1d6b",
+    "when": "2026-12-25T18:53:53+00:00",
+    "what": "gateway-stop test waits for slow answers instead of taking them for a silent gateway (#891)",
+    "pull": 891,
+    "files": 1,
+    "added": 11,
+    "removed": 4,
+    "says": []
+   },
+   {
+    "commit": "1ce71f2c6933c5cd076be9f1481cce461d8bf358",
+    "when": "2026-12-25T18:54:08+00:00",
+    "what": "Gateways left by a killed run of the live trial's own tests are ended by the next sweep (#892)",
+    "pull": 892,
+    "files": 2,
+    "added": 16,
+    "removed": 0,
+    "says": [
+     "A run of the live trial's own tests that was killed left their throwaway gateways running for good. Each now ends by itself after three minutes."
+    ]
+   },
+   {
+    "commit": "472696120a6d9be90432175a5355c0ed2037335a",
+    "when": "2026-12-25T18:54:21+00:00",
+    "what": "A task that never ends stops neither the machine it runs on nor the pack (#873)",
+    "pull": 873,
+    "files": 6,
+    "added": 59,
+    "removed": 15,
+    "says": [
+     "**A task that never ends no longer stops a machine from looking after itself, nor the others from updating.** One question that hung kept a machine from its checks and updates for hours, and the others waited for it without knowing why. After an hour the machine goes on with its light checks and tells the others since when a task has been running. The task itself is not cut off."
+    ]
+   },
+   {
+    "commit": "cc6968519df9233bf19fe3cfcc81c5f9ecc8774d",
+    "when": "2026-12-25T19:39:12+00:00",
+    "what": "Look back: remove eight old helper files that no program loaded (#894)",
+    "pull": 894,
+    "files": 12,
+    "added": 4,
+    "removed": 744,
+    "says": [
+     "Removed eight old helper files that no program loaded: a second check for updates that always looked at npm, a lock file for the gateway, a second set of diagnostics beside `openrappter doctor`, and helpers for retries, a heartbeat, events, AI usage and system facts. Nothing you can use changes."
+    ]
+   },
+   {
+    "commit": "905df492fce693f40181f31bd0e87ae0a6bbc7b5",
+    "when": "2026-12-25T19:39:26+00:00",
+    "what": "The builder and doctor say when gh has lost its GitHub sign-in (#882)",
+    "pull": 882,
+    "files": 7,
+    "added": 137,
+    "removed": 13,
+    "says": [
+     "**The builder says when `gh` has lost its GitHub sign-in.** That went only to its log, so a builder that could no longer look at its pull requests looked like one that was well. `openrappter builder` and `openrappter doctor` say it now, from the second try in a row on. A rate limit or a network that is down is not called a lost sign-in."
+    ]
+   },
+   {
+    "commit": "e1abe466007cfbb1fee11966f317290a63cf1e5f",
+    "when": "2026-12-25T19:55:19+00:00",
+    "what": "Builder files a test finding for each test file that fails in main's latest CI run on GitHub (#870)",
+    "pull": 870,
+    "files": 7,
+    "added": 145,
+    "removed": 13,
+    "says": []
+   },
+   {
+    "commit": "c634bd26d368b60756fe1309e53970a1319990db",
+    "when": "2026-12-25T20:05:55+00:00",
+    "what": "Two steps of growth: the whole pack learns from a miss, and the builder shows whether it got stronger (#858)",
+    "pull": 858,
+    "files": 2,
+    "added": 45,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "488a749300c2f6830e83467dcb4da211618c3829",
+    "when": "2026-12-25T20:06:09+00:00",
+    "what": "Doctor tells a stuck member from a sleeping one (#898)",
+    "pull": 898,
+    "files": 4,
+    "added": 32,
+    "removed": 3,
+    "says": [
+     "**Doctor tells a stuck machine from a sleeping one.** A paired machine that takes the connection and then says nothing was reported as asleep, off the network or behind a firewall. Doctor now says it is on but stuck, and what to restart."
+    ]
+   },
+   {
+    "commit": "e303fd643c798236fdb0eeda403b8e4aeca24232",
+    "when": "2026-12-25T20:16:12+00:00",
+    "what": "A step of growth: when none is left, the builder proposes the next one (#847)",
+    "pull": 847,
+    "files": 1,
+    "added": 34,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "bdc44e773ff2b965b1bf4108ba49471cb035d7cf",
+    "when": "2026-12-25T20:23:28+00:00",
+    "what": "Growth feeds on what hurt, and a quiet night adds nothing (#857)",
+    "pull": 857,
+    "files": 2,
+    "added": 22,
+    "removed": 0,
+    "says": [
+     "**Growth feeds on what went wrong in real use.** The rules for how OpenRappter grows now say that a step has to answer something that really hurt, and must leave a guard against that kind of fault or take away what broke. When nothing hurt, nothing is added."
+    ]
+   },
+   {
+    "commit": "7fccf0412ca5839929f87b0e9b584046e02a50bd",
+    "when": "2026-12-25T15:28:10-05:00",
+    "what": "Doctor names a slow member too, and says only what it knows of a silent one (#900)",
+    "pull": 900,
+    "files": 4,
+    "added": 20,
+    "removed": 4,
+    "says": [
+     "**Doctor tells a stuck machine from a sleeping one.** A paired machine that takes the connection and then says nothing was reported as asleep, off the network or behind a firewall. Doctor now says it is most likely stuck, and what to restart. One that is only too slow to answer is named as slow."
+    ]
+   },
+   {
+    "commit": "fccb92faecf049db5db3e96ae0e3855ef7b872fd",
+    "when": "2026-12-25T20:47:35+00:00",
+    "what": "After a yes it does what the card names, and says so (waits for the owner) (#790)",
+    "pull": 790,
+    "files": 8,
+    "added": 329,
+    "removed": 13,
+    "says": [
+     "**After you approve what it wants to learn, it does that at once** and says so in the same conversation, on the web page or Telegram. Nobody has to come back and say \"go on\". It does what the card names and no more: the new ability is used when somebody asks. A version that fails its trial is written anew, with a card of its own. A no does nothing, and an answer counts once.",
+     "What was learned is named with the words its code was written for, as on the card. A typographic minus counts as one."
+    ]
+   },
+   {
+    "commit": "0c748649566bf2826c662791699ebe02e01ee873",
+    "when": "2026-12-25T16:02:43-05:00",
+    "what": "What the builder starts goes last on the machine it runs on (#902)",
+    "pull": 902,
+    "files": 4,
+    "added": 15,
+    "removed": 2,
+    "says": [
+     "**The builder no longer competes with the machine it works on.** Its coding assistants, checks and trials now run at a lower priority on macOS and Linux, so the gateway and the owner's own programs go first when a trial keeps every core busy. The throwaway member on which a change is run for real keeps its normal priority."
+    ]
+   },
+   {
+    "commit": "729a856726e3247fdd50d5c3e6e0eb4a67d940a2",
+    "when": "2026-12-25T21:31:28+00:00",
+    "what": "Collapse test repeats an identical collapse 5 times, not 100, so busy machines stay in time (#899)",
+    "pull": 899,
+    "files": 2,
+    "added": 8,
+    "removed": 3,
+    "says": [
+     "The collapse test that repeats an identical collapse does it five times instead of a hundred. Each one judges every version afresh in the sandbox, so beside the other tests on a busy machine it ran past its time limit, and the extra repeats took no path the second one does not."
+    ]
+   },
+   {
+    "commit": "629cf8cc07363929a8a2fbb9f17a9c027d77eef5",
+    "when": "2026-12-25T17:03:11-05:00",
+    "what": "A frozen gateway ends itself, so that it is started again (#903)",
+    "pull": 903,
+    "files": 5,
+    "added": 106,
+    "removed": 1,
+    "says": [
+     "**A frozen gateway starts again by itself.** A gateway that crashed was started again, but one that was alive and answered nobody stayed that way until somebody came to the machine. Now it ends itself after ten minutes without coming round, is started again like after a crash, and writes down which programs it was waiting for."
+    ]
+   },
+   {
+    "commit": "7cc1c88c1a3bff359ec4b44bf02a40bc0a658b5c",
+    "when": "2026-12-25T17:25:08-05:00",
+    "what": "An option a command does not have stops it (#905)",
+    "pull": 905,
+    "files": 4,
+    "added": 37,
+    "removed": 0,
+    "says": [
+     "**A mistyped option no longer runs the command.** `openrappter update --status` updated the machine: the option was taken for one of `openrappter` itself and dropped. An option a command does not have is now refused, and so is a stray word behind `update`."
+    ]
+   },
+   {
+    "commit": "933329dc0d2af71b051472f2c3864b8d4d0d01a3",
+    "when": "2026-12-25T17:53:56-05:00",
+    "what": "The builder's log says why nobody tried to break a change (#906)",
+    "pull": 906,
+    "files": 3,
+    "added": 21,
+    "removed": 1,
+    "says": [
+     "**The builder's log says why nobody tried to break a change.** When that session ended with an error, answered in no usable form or left no test, only \"it ran nothing or gave no usable answer\" was kept. The builder's log on that machine now names which it was, with the session's last words."
+    ]
+   },
+   {
+    "commit": "fe5f398ba04a73a656766f7977bc80603456be04",
+    "when": "2026-12-25T18:50:38-05:00",
+    "what": "Doctor knows a later line of OpenRappter, and when no build can be proven (#907)",
+    "pull": 907,
+    "files": 3,
+    "added": 47,
+    "removed": 6,
+    "says": [
+     "**Doctor no longer calls a machine on OpenRappter 4 an older one.** It names the version. When no paired machine can prove a build to this one, doctor also says that it will take none by itself, where it used to promise an update that could not come."
+    ]
+   },
+   {
+    "commit": "32bc2d043423db9e827e57e5c28c8e0ee896f87f",
+    "when": "2026-12-25T19:50:06-05:00",
+    "what": "No buffer space for a connection is no answer (#908)",
+    "pull": 908,
+    "files": 3,
+    "added": 13,
+    "removed": 1,
+    "says": [
+     "**A paired machine that hangs no longer fills the log of a Windows machine.** Windows can report \"no buffer space\" for the connection. That now counts as no answer, like the other ways a machine can be out of reach: it is said once in ten minutes, not at every check-in, and the other ways to reach that machine are tried."
+    ]
+   },
+   {
+    "commit": "ef6fced48a4bca84f29643cdf6edcc1400c03041",
+    "when": "2026-12-25T20:50:58-05:00",
+    "what": "A program of ours that breaks off is not the other machine's silence (#909)",
+    "pull": 909,
+    "files": 5,
+    "added": 40,
+    "removed": 9,
+    "says": [
+     "**A slow git on this machine is no longer blamed on another one.** When a program that OpenRappter ran during a check-in took too long, the log and `openrappter absorb scan` said that the other machine did not answer. They now name the program that failed here."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 54,
+   "added": 5608,
+   "removed": 4768
+  }
+ },
+ "payload_hash": "fae7b3c0c7c22b4cf2aff25810ef6f94290118525337578a3439a94b25076d20",
+ "prev": "fb2b91b313cc0dd4cd0b70477d7d36da8584828a7aceff6763cc9cb901803f50",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "ec96c10a65fa429fed4880bc2c33964359cff4a3c9606a70601edc2b16db8188"
+}

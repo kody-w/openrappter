@@ -1314,6 +1314,13 @@ describe('LAN peers', () => {
     await expect(waiting).rejects.toThrow('declined');
     // A read on a socket the other side already dropped is a lost connection to retry, not a crash.
     for (const code of ['ENOTCONN', 'EPIPE']) expect(unreachable(Object.assign(new Error('read'), { code }))).toBe(true);
+    // No room for a connection is no answer. The same word about a program that printed too much is a fault of ours.
+    expect(unreachable(Object.assign(new Error('connect'), { code: 'ENOBUFS', syscall: 'connect' }))).toBe(true);
+    let flooded: unknown;
+    try { execFileSync(process.execPath, ['-e', 'console.log("x".repeat(9999))'], { maxBuffer: 10, stdio: 'pipe' }); } catch (error) { flooded = error; }
+    expect(flooded).toMatchObject({ code: 'ENOBUFS' });
+    expect(unreachable(flooded)).toBe(false);
+    expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
 
   it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {

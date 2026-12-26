@@ -20,7 +20,9 @@ const waiting = z.object({ status: z.literal('waiting'), card: z.string().regex(
 const attempt = z.object({ caller: identity.shape.id, notice: z.string().uuid(), token: offer.shape.token, expires: z.number() });
 
 export function unreachable(error: unknown) {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+  // Seen on Windows at each check-in with a machine that hung. Of a program we ran, it means that it printed too much.
+  if (code === 'ENOBUFS') return !syscall?.startsWith('spawnSync');
   return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH',
     'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }

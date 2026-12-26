@@ -1,7 +1,8 @@
+import { basename } from 'node:path';
 import type { Command } from 'commander';
 import { mkdirSync } from 'node:fs';
 import { exchange, fold, locations, policy, undo } from '../lan/absorb.js';
-import { unreachable } from '../lan/client.js';
+import { ownProgram, unreachable } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
 import { log } from '../lan/fold.js';
 import { collapse, versions } from '../lan/collapse.js';
@@ -49,6 +50,11 @@ async function check(name?: string, only?: string[]) {
       // machine, instead of stopping the whole scan on a bare "Peer returned 403".
       if (error instanceof Error && /\b403\b/.test(error.message)) {
         line(`${peer.name}: not allowed (HTTP 403). It may run an older OpenRappter that can't share holdings yet, or no longer pair with this machine. Update it, then scan again.`);
+        continue;
+      }
+      const program = ownProgram(error);
+      if (program) {
+        line(`${peer.name}: ${basename(program)} failed on this machine (${(error as NodeJS.ErrnoException).code}). Try again.`);
         continue;
       }
       if (!unreachable(error)) throw error;

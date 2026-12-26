@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import { createServer as controlServer, type Socket } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
-import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, task as askPeer, unreachable } from './client.js';
+import { call, freshToken, helloDetails, joinSeconds, ownProgram, PeerError, readHello, slow, task as askPeer, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
@@ -312,13 +312,15 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         await pull(address(peer, found), () => { connected = true; });
       } catch (error) {
         if (busy(peer, error)) return;
-        if (!unreachable(error)) {
+        const program = ownProgram(error);
+        if (!program && !unreachable(error)) {
           console.warn(`LAN check-in with ${peer.name} failed: ${checkInReason(error)}`);
           return;
         }
         if (Date.now() >= (nextQuietLog.get(peer.id) ?? 0)) {
           nextQuietLog.set(peer.id, Date.now() + 600_000);
-          console.warn(slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
+          console.warn(program ? `LAN check-in with ${peer.name} did not finish: ${basename(program)} failed on this machine (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`
+            : slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
             : `LAN peer ${peer.name} did not answer (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`);
         }
       }

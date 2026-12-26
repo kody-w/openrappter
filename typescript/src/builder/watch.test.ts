@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -6,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerBuilderCommand } from '../cli/builder.js';
 import { checkBuilder } from '../cli/doctor.js';
 import { closeFinding, note } from '../findings/index.js';
+import { steps } from './growth.js';
 import { buildState, storeState } from './state.js';
 import { ownPath, tendBuilder } from './watch.js';
 
@@ -54,6 +56,52 @@ describe('the builder that starts by itself', () => {
     expect(await command('status')).not.toContain('nobody has used');
   });
 
+  describe('with only steps of growth to take', () => {
+    let installed: string;
+    const names = ['a', 'b', 'c'];
+    const commit = () => { for (const args of [['add', '.'], ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'steps']]) execFileSync('git', ['-C', installed, ...args]); };
+    beforeEach(() => {
+      closeFinding(home, id);
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { name: 'A', enabled: false }, builder: { mode: 'pr', repo: 'nobody/none', grow: true } }));
+      installed = join(home, 'installed');
+      mkdirSync(join(installed, 'growth'), { recursive: true });
+      for (const name of names) writeFileSync(join(installed, 'growth', `${name}.md`), `# Step ${name}\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n`);
+      execFileSync('git', ['-C', installed, 'init', '-q']);
+      commit();
+    });
+
+    it('lets the gateway go on answering while it reads them', async () => {
+      // Counts how often the event loop comes round, not how long it takes: that says the same on a busy machine.
+      let turns = 0, over = false;
+      const turn = () => { turns++; if (!over) setImmediate(turn); };
+      setImmediate(turn);
+      const start = vi.fn();
+      await tendBuilder(home, start, Date.now(), true, () => installed);
+      over = true;
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(turns).toBeGreaterThan(names.length); // At least once for each git.
+    });
+
+    it('does not start beside a task that began while it read them, and does at the next pass', async () => {
+      let free = true;
+      const start = vi.fn(), now = Date.now();
+      const pass = () => tendBuilder(home, start, now, true, () => installed, () => free);
+      const looking = pass();
+      free = false;
+      await looking;
+      expect(start).not.toHaveBeenCalled();
+      free = true;
+      await pass(); // It was no try, so there is no half hour to wait.
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves out only the one that is far too long', async () => {
+      writeFileSync(join(installed, 'growth', 'b.md'), Buffer.alloc(65 * 1024 ** 2, 'x'));
+      commit();
+      expect(await steps(installed)).toMatchObject([{ job: { subject: 'Step a' } }, { file: 'growth/b.md', wrong: expect.stringContaining('it is longer than') }, { job: { subject: 'Step c' } }]);
+    }, 60_000);
+  });
+
   it.skipIf(process.platform === 'win32')('says where the owner looks that it cannot start, how often and why, until it can', async () => {
     vi.stubEnv('PATH', home); // Nothing there, as for a service.
     await command('tick');
@@ -63,10 +111,10 @@ describe('the builder that starts by itself', () => {
     const said = await command('status');
     expect(said).toContain('It could not start by itself 2 time(s)');
     expect(said).toContain('no coding assistant found');
-    expect(tendBuilder(home, () => {}, Date.now(), true)[0]).toContain('cannot start by itself');
+    expect((await tendBuilder(home, () => {}, Date.now(), true))[0]).toContain('cannot start by itself');
     // It says so only while there is something to do.
     closeFinding(home, id);
-    expect(tendBuilder(home, () => {}, Date.now(), true)).toEqual([]);
+    expect(await tendBuilder(home, () => {}, Date.now(), true)).toEqual([]);
     expect(await command('status')).not.toContain('could not start');
     id = note(home, 'note', 'another fault', 'It is made up too')!.id;
     expect(await command('status')).toContain('could not start');
@@ -100,7 +148,7 @@ describe('the builder that starts by itself', () => {
       expect(await checkBuilder(home)).toBeUndefined(); // Once can be a moment.
       await command('tick');
       expect(await command('status')).toMatch(/could not start by itself 2 time\(s\).*gh is not signed in to GitHub/);
-      expect(tendBuilder(home, () => {}, Date.now(), true)[0]).toContain('gh is not signed in to GitHub');
+      expect((await tendBuilder(home, () => {}, Date.now(), true))[0]).toContain('gh is not signed in to GitHub');
       expect(await checkBuilder(home)).toMatchObject({ name: 'Builder', status: 'warn', message: expect.stringContaining('gh is not signed in to GitHub') });
       gh('HTTP 502: Bad gateway');
       await command('tick');

@@ -931,8 +931,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
   // A person who names a fault may name any; by itself it keeps to what the owner allowed.
-  const list: Work[] = !opts.id ? [] : [...workList(home, 'pack'), ...steps(deps.installed()).flatMap(step => 'job' in step ? [step.job] : [])];
-  const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : upNext(home, set, buildState(home), deps.installed());
+  const list: Work[] = !opts.id ? [] : [...workList(home, 'pack'), ...(await steps(deps.installed())).flatMap(step => 'job' in step ? [step.job] : [])];
+  const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : await upNext(home, set, buildState(home), deps.installed());
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };
   if (process.platform === 'win32') return refused('the builder runs on macOS and Linux; a paired one covers this machine');

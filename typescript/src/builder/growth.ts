@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { findingId } from '../findings/index.js';
 import { workList } from '../findings/pack.js';
-import { git, gitNames } from '../lan/repos.js';
+import { cap } from '../lan/repos.js';
 import { isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
 
 /**
@@ -22,16 +24,22 @@ export function readStep(file: string, text: string): Step {
   return { file, job: { v: 1, id: findingId('growth', subject), kind: 'growth', subject, detail: `Read ${file}`, first: 0, last: 0, count: 1, from: ['here'], step: text, file } };
 }
 
-/** What lies on main as it is installed at `root`, in the order of the names. A copy that is no checkout has none. */
-export function steps(root: string): Step[] {
+const git = async (root: string, ...args: string[]) => (await promisify(execFile)('git', ['--no-optional-locks', '--no-replace-objects', '-C', root, ...args],
+  { windowsHide: true, timeout: 30_000, maxBuffer: 32 * cap, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } })).stdout.trim();
+
+/** What lies on main as it is installed at `root`, in the order of the names. A copy that is no checkout has none. The gateway asks
+ * at its resting passes, with a git for every step, and has to go on answering meanwhile. */
+export async function steps(root: string): Promise<Step[]> {
   try {
-    return gitNames(root, 'ls-tree', '-z', '--name-only', 'HEAD', place).filter(file => /^growth\/[a-z0-9-]+\.md$/.test(file)).sort()
-      .map(file => readStep(file, git(root, 'show', `HEAD:${file}`)));
+    const files = (await git(root, 'ls-tree', '-z', '--name-only', 'HEAD', place)).split('\0').filter(file => /^growth\/[a-z0-9-]+\.md$/.test(file)).sort();
+    const found: Step[] = [];
+    for (const file of files) found.push(readStep(file, await git(root, 'show', `HEAD:${file}`)));
+    return found;
   } catch { return []; }
 }
 
 /** What it would build now. What is broken comes first; a step of growth waits until nothing is, until the owner allowed them, and
  * until the one before it is merged or closed. */
-export function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Job | undefined {
-  return next<Job>(workList(home, set.faults, now), s) ?? (set.grow && !openPulls(s).some(([id, a]) => isStep(id, a)) ? next(steps(root).flatMap(step => 'job' in step ? [step.job] : []), s) : undefined);
+export async function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Promise<Job | undefined> {
+  return next<Job>(workList(home, set.faults, now), s) ?? (set.grow && !openPulls(s).some(([id, a]) => isStep(id, a)) ? next((await steps(root)).flatMap(step => 'job' in step ? [step.job] : []), s) : undefined);
 }

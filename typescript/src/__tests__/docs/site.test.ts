@@ -340,7 +340,8 @@ describe('docs.html content', () => {
     expect(row('OPENRAPPTER_PORT').length).toBeGreaterThan(0);
     for (const r of row('OPENRAPPTER_PORT')) expect(r.textContent).toContain(port);
     expect(doc.getElementById('gateway')!.textContent).toContain(`ws://127.0.0.1:${port}`);
-    expect(doc.getElementById('security')!.textContent).toContain('OPENRAPPTER_TOKEN');
+    // The file, as a gateway that starts at sign-in gets nothing that was set in a terminal.
+    expect(doc.getElementById('security')!.textContent).toMatch(/~\/\.openrappter\/\.env[^]*OPENRAPPTER_TOKEN=/);
     // Nothing reads this one: whoever set it had a gateway without a token.
     expect(doc.body.textContent).not.toContain('GATEWAY_SECRET');
   });

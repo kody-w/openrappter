@@ -76,6 +76,11 @@ assert json.loads(w.perform(action="search", query="copper gutter price installe
 # A question the free list can't do: the helper is next, and the list is not asked over and over before it.
 asked.clear(); w.bing = lambda q: asked.append(q) or noise; w.helper = lambda q: good
 assert json.loads(w.perform(action="search", query="what does a copper gutter price depend on"))["results"] == good and len(asked) == 1, asked
+# A published study has its own open catalog; with nothing but the free list it says that it could not search well.
+w.helper = lambda q: []; w.studies = lambda q: asked.append("studies: " + q) or [hit("Copper gutters last"), hit("Copper gutters and rain"), hit("Gutters of copper")]; asked.clear()
+r = json.loads(w.perform(action="search", query="is there a study on copper gutters")); assert len(r["results"]) == 3 and asked[1] == "studies: copper gutters" and "small free list" not in r["note"], (r, asked)
+asked.clear(); r = json.loads(w.perform(action="search", query="copper gutters")); assert not any(a.startswith("studies") for a in asked) and "never say that something does not exist" in r["message"], (r, asked)
+w.helper = lambda q: good
 def broken(q): raise OSError("down")
 w.bing = w.wikipedia = broken; w.helper = lambda q: good
 assert json.loads(w.perform(action="search", query="copper gutter price"))["results"] == good

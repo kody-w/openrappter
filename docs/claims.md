@@ -34,6 +34,7 @@ score is 68 or more, also for four who were kept aside and tried once, after the
 | 4.64.0 | the four kept aside of the second eight, once | 3 of 4 | 70.0 |
 | 4.66.0, before its last mends | four of a third eight, their first time | 4 of 4 | 95.0 |
 | 4.66.0 | the four kept aside of the third eight, once | 2 of 4 | 80.6 |
+| 4.68.0, before its last mends | the last two of the 26, their first time | 2 of 2 | 73.8 |
 
 The second eight were drawn by lot from the 18 left whose task a chat window can do at all. Two of the first four of them did
 not reach their goal: a morning job said "0 open errands" when there were four, and "don't change anything" still brought a
@@ -52,10 +53,37 @@ nothing could be saved beside it; "so I can approve it later" was not heard; and
 first three are mended in 4.67.0 and tried once each with a real AI and the same words, not yet by new people. The search now asks Claude
 Code second, where somebody is signed in to it; these trials have no such sign-in, so their searches are still weak.
 
+The last two nobody had used yet tried 4.68.0 while it was being built: both reached their goal, one gave it 67.5, just under the 68 it aims
+for. Twice she was told something that wasn't so: "press yes" where no button was, and "I can't build this" above the three files it had
+just built. The reason was the same: an AI may use its abilities three times for an answer, and then has to write it without them. It
+may go on three times more now, and is told plainly when nothing more can run. Her two requests, tried once each afterwards with a
+real AI, both ended with the right buttons under the right words. There are no unused people left: the next ones have to be written anew.
+
 **Not reached by the first eight:** seven of eight, not all. The eighth got there in part: files the app had made could not be put into her own
 folder, and their buttons were gone from the talk the next day. One run each, and models are kinder than people: this shows
 where somebody gets stuck, not how many would stay. 3.10.0 had 50.3 with the same people, in a terminal and with another judge,
 so the two do not compare.
+
+## Against doing without it
+
+Most people don't choose between OpenRappter and another app. They choose between asking the dino and what they do today. On 25 December
+2026 thirteen everyday requests, all made up, went to OpenRappter 4.68.0 while it was being built, in its real window, and in the same words
+to a plain chat with the same AI (Claude Opus 5.5, no tools; files were pasted into it when the request named them).
+
+| | Requests |
+| --- | --- |
+| Only the dino did it: 7 | take a line off a list, put that back, find a paper, remind me tomorrow, tell me every morning, a Word file, remember it next time |
+| Both did it: 4 | last month's total, something private, tell it once, a quick question |
+| The plain chat's answer was liked better: 2 | a kind message to a friend, why the dough is sour |
+
+A program looked at what lay there afterwards for eleven of them; the two in the last line were read by a second AI (Gemini 4 Neon) that
+wasn't told which was which, in both orders. Before the last mends the dino lost "Where is that paper", because the letter never says
+"deposit", and reading its answers one by one showed that a changed file was missing from its folder for a moment. Both are mended. One
+day, one try each, no real person: it shows where to look next, not how good it is.
+
+Nine more requests were written by an AI (Gemini 4 Neon) that knew only the promises of the product deck, with its own made-up files; three
+of them stayed unopened until the end. That AI also judged them, from the files that lay there afterwards. First try: 8 of 9. The lost one,
+moving all four txt files of the home folder into a new folder, was mended and then done; the three unopened ones were done at once.
 
 ## Talking to it on Windows
 

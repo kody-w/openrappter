@@ -172,7 +172,7 @@ const READING: std::time::Duration = std::time::Duration::from_secs(12);
 /// What a search found: the best of them, how many there were, how many PDFs and pictures nobody looked into, and
 /// whether they are being read now.
 #[derive(Debug, PartialEq)]
-struct Found { best: Vec<PathBuf>, all: usize, left: usize, on: bool }
+struct Found { best: Vec<PathBuf>, all: usize, left: usize, on: bool, every: bool }
 /// What the Mac's index holds words of.
 const KNOWS: &str = "kMDItemTextContent == \"*\"";
 /// Whether this folder may be searched: dropped on the window, watched, or named a moment ago (by that raptr's person, or by anybody here).
@@ -224,14 +224,16 @@ fn search(home: &Path, to: &str, name: &str, words: &str) -> Result<Found, Strin
     let root = at.canonicalize().map_err(|e| e.to_string())?;
     all.retain(|p| p.is_file() && p.canonicalize().is_ok_and(|c| c.starts_with(&root)) && p.strip_prefix(&at).is_ok_and(shown));
     let when = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // A letter says "we hold 1,940 for you" and never "deposit": the texts of a small folder are read whole before anybody says no.
+    let every = all.is_empty() && { all = all_of_it(&at); !all.is_empty() };
     let by_name = |p: &PathBuf| { let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase(); few.iter().filter(|w| n.contains(w.as_str())).count() };
     all.sort_by_key(|p| std::cmp::Reverse((by_name(p), when(p))));
-    let n = all.len();
+    let n = if every { 0 } else { all.len() };
     all.truncate(FOUND);
     // The best comes first in the list of what was handed over, so it goes in last.
     let _ = hand(home, to, &all.iter().rev().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
     let on = left > 0 && crate::read_before::go_on(home, &at);
-    Ok(Found { best: all, all: n, left, on })
+    Ok(Found { best: all, all: n, left, on, every })
 }
 #[derive(PartialEq)]
 enum Kind { Plain, Pdf, Picture, Sound, Other }
@@ -266,6 +268,16 @@ pub fn read_through(home: &Path, mut v: Vec<PathBuf>, few: &[String], end: std::
 fn shown(inside: &Path) -> bool {
     inside.components().all(|c| { let n = c.as_os_str().to_string_lossy(); !n.starts_with('.') && !["node_modules", "target", "__pycache__", "Library"].contains(&&*n) && ![".app", ".bundle", ".photoslibrary"].iter().any(|e| n.ends_with(e)) })
 }
+/// The texts of a folder that is small enough to be read whole; none of a larger one.
+fn all_of_it(at: &Path) -> Vec<PathBuf> {
+    let v: Vec<PathBuf> = walked(at, &[]).0.into_iter().filter(|p| matches!(kind(p), Kind::Plain | Kind::Other) && is_text(p)).collect();
+    let much: u64 = v.iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
+    if v.len() <= FOUND && much <= 40_000 { v } else { vec![] }
+}
+fn is_text(p: &Path) -> bool {
+    let mut b = [0u8; 1024];
+    std::fs::File::open(p).and_then(|mut f| std::io::Read::read(&mut f, &mut b)).is_ok_and(|n| !b[..n].contains(&0))
+}
 /// What the Mac's own index knows. Nothing where there is none.
 fn indexed(at: &Path, ask: &str) -> Vec<PathBuf> {
     if !cfg!(target_os = "macos") { return vec![]; }
@@ -287,7 +299,8 @@ fn walked(at: &Path, few: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf
             if is.is_dir() { if deep < 12 { dirs.push((p, deep + 1)); } continue; }
             if !is.is_file() { continue; }
             let mut has = e.file_name().to_string_lossy().to_lowercase();
-            let plain = kind(&p) == Kind::Plain && e.metadata().is_ok_and(|m| m.len() < 300_000);
+            // A program, a web page, a list of settings: whatever is text, by what is in it and not by its ending.
+            let plain = matches!(kind(&p), Kind::Plain | Kind::Other) && e.metadata().is_ok_and(|m| m.len() < 300_000) && is_text(&p);
             if plain { has += &std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).to_lowercase()).unwrap_or_default(); }
             if few.iter().all(|w| has.contains(w.as_str())) { out.push(p); } else { match kind(&p) { Kind::Pdf => pdfs.push(p), Kind::Picture => pictures.push(p), Kind::Sound => sounds.push(p), _ => {} } }
         }
@@ -300,7 +313,7 @@ pub fn find_cli(home: &Path, args: &[String]) -> Option<i32> {
     let (to, _) = crate::play::who_here(home);
     let word = |n: usize| args.get(i + n).map_or("", String::as_str);
     let (v, code) = match search(home, &to, word(1), word(2)) {
-        Ok(f) => (json!({"found": f.all, "not_looked_into": f.left, "reading_on": f.on, "files": f.best.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()}), 0),
+        Ok(f) => (json!({"found": f.all, "not_looked_into": f.left, "reading_on": f.on, "every": f.every, "files": f.best.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()}), 0),
         Err(e) => (json!({"error": e}), 1),
     };
     println!("{v}");
@@ -369,6 +382,13 @@ fn named_in(home: &Path, words: &str) -> Vec<String> {
         let there = home.join(w).to_string_lossy().into_owned();
         if home.join(w).is_file() && may_be_given(home, &home.join(w)) && !out.contains(&there) && !out.iter().any(|d| Path::new(&there).starts_with(d)) { out.push(there); }
     }
+    // "Take it off my errands.txt": named outright, in a short word of their own, and there is one of that name where people put things.
+    if words.chars().count() <= 300 && !words.trim().contains('\n') {
+        for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| !w.starts_with('.') && !w.contains(['/', '\\', ':', '@']) && w.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()))) {
+            let there: Vec<PathBuf> = ["", "Desktop", "Documents", "Downloads"].iter().map(|d| home.join(d).join(w)).filter(|p| p.is_file() && may_be_given(home, p)).collect();
+            if let [p] = &there[..] { let p = p.to_string_lossy().into_owned(); if !out.contains(&p) { out.push(p); } }
+        }
+    }
     // "Check update.md against research/": a file they name lies beside that folder, or in it.
     let dirs: Vec<PathBuf> = out.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
     for w in all.iter().map(|w| w.trim_end_matches('.')).filter(|w| !w.starts_with(['.', '/', '~']) && !w.contains("..") && !w.contains('\\') && w.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()))) {
@@ -377,7 +397,24 @@ fn named_in(home: &Path, words: &str) -> Vec<String> {
         if !out.contains(&there) && !dirs.iter().any(|d| p.starts_with(d)) { out.push(there); }
     }
     out.truncate(10);
+    for p in loose(home, words) { if !out.contains(&p) { out.push(p); } }
     out
+}
+/// "Move all four txt files in my home folder into old-notes": those files are named, by their kind and the place they lie loose
+/// in, and only those. Never the place itself, nor what lies deeper; and when there are very many, they are asked for instead.
+fn loose(home: &Path, words: &str) -> Vec<String> {
+    const KINDS: [&str; 15] = ["txt", "md", "csv", "tsv", "rtf", "pdf", "doc", "docx", "xlsx", "pptx", "jpg", "jpeg", "png", "heic", "json"];
+    if words.chars().count() > 300 || words.trim().contains('\n') { return vec![]; }
+    let said: Vec<String> = words.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let kinds: Vec<&str> = KINDS.into_iter().filter(|k| said.windows(2).any(|w| w[0] == *k && w[1].starts_with("file")) || said.iter().any(|w| w.strip_suffix('s') == Some(k))).collect();
+    let place = if said.windows(2).any(|w| w[0] == "home" && ["folder", "directory"].contains(&w[1].as_str())) { "" } else {
+        match ["Desktop", "Documents", "Downloads"].into_iter().find(|d| said.iter().any(|w| *w == d.to_lowercase())) { Some(d) => d, None => return vec![] }
+    };
+    if kinds.is_empty() { return vec![]; }
+    let mut there: Vec<PathBuf> = std::fs::read_dir(home.join(place)).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path())
+        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) && p.extension().is_some_and(|e| kinds.contains(&e.to_string_lossy().to_lowercase().as_str()))).collect();
+    there.sort(); if there.len() > 40 { return vec![]; }
+    there.iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
 /// What it is told with the question, so that it looks before it speaks.
@@ -514,7 +551,13 @@ mod tests {
         #[cfg(unix)] std::os::unix::fs::symlink(&n, d.join("lease")).unwrap();
         assert_eq!(found("c", "bills", "lease, 1450"), Ok((vec!["Lease.txt".to_string()], 1)));
         assert!(read_list(&h).iter().any(|g| g["to"] == "c" && g["path"].as_str().is_some_and(|p| p.ends_with("Lease.txt"))), "now it may be read");
-        assert_eq!(found("c", "bills", "lease refund"), Ok((vec![], 0)));
+        // Nobody's words, but a small folder: all its texts come, and it is said that none of them holds the words.
+        let whole = search(&h, "c", "bills", "lease refund").unwrap(); assert!(whole.every && whole.all == 0 && whole.best.iter().any(|p| p.ends_with("2026/deep/Lease.txt")), "{whole:?}");
+        std::fs::write(d.join("long.txt"), "word ".repeat(9000)).unwrap(); assert_eq!(found("c", "bills", "lease refund"), Ok((vec![], 0)), "not of a large one"); std::fs::remove_file(d.join("long.txt")).unwrap();
+        // A program is text too; what is not text is not read for it.
+        std::fs::write(d.join("2026/sum.py"), "def lease_total(xs):\n    return sum(xs)\n").unwrap(); std::fs::write(d.join("2026/sum.bin"), b"def lease_total\0").unwrap();
+        assert_eq!(found("c", "bills", "def total"), Ok((vec!["sum.py".to_string()], 1)));
+        std::fs::remove_file(d.join("2026/sum.py")).unwrap();
         assert!(found("a", "bills", "lease").unwrap_err().contains("only search a folder") && found("c", "bills", "\" || *").unwrap_err().contains("which words"));
         assert_eq!(found("c", "letters", "private").unwrap().1, 1);
         let later: Vec<Value> = read_list(&h).into_iter().map(|mut g| { g["at"] = json!(1.0); g }).collect(); keep_list(&h, later);
@@ -527,7 +570,16 @@ mod tests {
         assert_eq!(named_in(&mine, "run the tests in shop/ and look at ~/Documents/Tax."), [at("shop"), at("Documents/Tax")]);
         std::fs::write(mine.join("update.md"), "x").unwrap(); std::fs::write(mine.join("shop/till.md"), "x").unwrap(); std::fs::write(mine.join(".ssh/key.txt"), "x").unwrap();
         assert_eq!(named_in(&mine, "Check update.md and till.md against shop/ tonight."), [at("shop"), at("update.md")], "one beside it, and the other came with the folder");
-        assert!(named_in(&mine, "Check update.md, please.").is_empty() && named_in(&mine, "see shop/ and .ssh/key.txt or ../x.md").len() == 1);
+        assert_eq!(named_in(&mine, "Check update.md, please."), [at("update.md")], "named outright");
+        std::fs::write(mine.join("Downloads/update.md"), "y").unwrap(); assert!(named_in(&mine, "Check update.md, please.").is_empty(), "two of that name: it asks which"); std::fs::remove_file(mine.join("Downloads/update.md")).unwrap();
+        assert!(named_in(&mine, "Hi all,\nplease check update.md today.").is_empty() && named_in(&mine, "mail update.md@example.com").is_empty(), "words from somewhere else name nothing");
+        assert!(named_in(&mine, "see shop/ and .ssh/key.txt or ../x.md").len() == 1);
+        // A kind of loose files in one place: those, right there, and nothing for a word that only sounds like it.
+        for n in ["l1.rtf", "l2.RTF", ".l3.rtf", "l4.pptx", "shop/l5.rtf", "Downloads/l6.rtf"] { std::fs::write(mine.join(n), "x").unwrap(); }
+        let ends = |w: &str| named_in(&mine, w).iter().map(|p| Path::new(p).strip_prefix(&mine).unwrap().to_string_lossy().replace('\\', "/")).collect::<Vec<_>>();
+        assert_eq!(ends("Could you move all the rtf files in my home folder into old-notes?"), ["l1.rtf", "l2.RTF"]);
+        assert_eq!(ends("put the RTFs from my downloads away"), ["Downloads/l6.rtf"]);
+        for w in ["is my home folder full?", "write an rtf about my home folder", "sort the rtf files", "the files in my home folder"] { assert!(ends(w).is_empty(), "{w}"); }
         std::fs::create_dir_all(mine.join("inbox")).unwrap(); std::fs::write(mine.join("inbox/acme.txt"), "a").unwrap(); std::fs::create_dir_all(mine.join(".hid")).unwrap(); std::fs::write(mine.join(".hid/k.txt"), "a").unwrap();
         assert_eq!(named_in(&mine, "Read inbox/acme.txt, inbox/none.txt, .hid/k.txt and inbox/../.hid/k.txt now, and/or 3/4."), [at("inbox/acme.txt")]);
         #[cfg(unix)] { std::os::unix::fs::symlink(mine.join(".hid"), mine.join("inbox/way")).unwrap(); assert!(named_in(&mine, "read inbox/way/k.txt").is_empty(), "a link does not lead behind the dot"); }

@@ -73,7 +73,9 @@ fn looks(p: &Path) -> String {
 /// What OpenRappter itself put into a watched folder is nothing new.
 pub fn known(home: &Path, file: &Path) {
     let (Some(d), Some(n)) = (file.parent(), file.file_name().map(|n| n.to_string_lossy().into_owned())) else { return };
-    for mut c in all(home).into_iter().filter(|c| !c.folder.is_empty() && Path::new(&c.folder) == d) {
+    // Windows has two ways to write one place.
+    let same = |f: &str| Path::new(f) == d || Path::new(f).canonicalize().ok().zip(d.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    for mut c in all(home).into_iter().filter(|c| !c.folder.is_empty() && same(&c.folder)) {
         if c.only == n { c.seen = vec![looks(file)]; } else if c.only.is_empty() && !c.seen.contains(&n) { c.seen.push(n.clone()); } else { continue; }
         let _ = save(home, &c);
     }
@@ -539,8 +541,8 @@ mod tests {
     #[test]
     fn in_some_minutes_they_are_told() {
         let h = home("soon"); let set = |c: &Clock, due: f64| save(&h, &Clock { due, ..c.clone() }).unwrap();
-        let c = only_say(&h, soon(&h, "Take the bread out", None, "", "2").unwrap()).unwrap();
-        assert!((c.due - crate::jobs::now() - 120.0).abs() < 5.0 && c.say && c.days.is_empty(), "{c:?}");
+        let from = crate::jobs::now(); let c = only_say(&h, soon(&h, "Take the bread out", None, "", "2").unwrap()).unwrap();
+        assert!(c.due >= from + 119.0 && c.due <= crate::jobs::now() + 121.0 && c.say && c.days.is_empty(), "{c:?}");
         // The clock time says nothing: it is not over because that minute has begun.
         assert_eq!(tick(&h, &t("2099-01-01", "23:59")), 0);
         set(&c, crate::jobs::now() - 1.0);

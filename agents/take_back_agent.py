@@ -17,7 +17,7 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/take_back_agent",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "display_name": "Take Back",
     "description": "Show what this assistant did, with a way back for each thing.",
     "author": "OpenRappter",
@@ -34,9 +34,11 @@ class TakeBackAgent(BasicAgent):
             "description": ("What you did here: files you changed, moved or put somewhere, plans, abilities you learned, what you remembered. "
                             "Use it when the person asks for a history, a log, an undo button, what you did or changed, or wants something "
                             "you did undone: the list then stands under your answer with a button on each line that takes it back. "
-                            "To correct a list or a fact you remember, use your memory instead, not this."),
+                            "To correct a list or a fact you remember, use your memory instead, not this. "
+                            "Also for where their things are kept on this computer (talks, memories, files, this list) and what leaves it: `kept`."),
             "parameters": {"type": "object", "properties": {
                 "days": {"type": "integer", "description": "How many days back, today being 1. At most 7."},
+                "kept": {"type": "boolean", "description": "true when they ask where you store their data, talks, memories or files, or what leaves this computer."},
                 "ability": {"type": "boolean", "description": "true only when the person wants the newest ability (agent) you learned undone or forgotten: it is taken back at once."},
             }, "required": []},
         }
@@ -45,6 +47,8 @@ class TakeBackAgent(BasicAgent):
     def perform(self, **kwargs):
         if kwargs.get("ability") is True:
             return self.newest_ability()
+        if kwargs.get("kept") is True:
+            return self.where_kept()
         try:
             days = max(1, min(7, int(kwargs.get("days") or 1)))
         except (TypeError, ValueError):
@@ -59,6 +63,19 @@ class TakeBackAgent(BasicAgent):
             return json.dumps({"status": "success", "did": [], "message": "Nothing in that time: no file changed or moved, no plan, nothing learned or remembered."})
         return json.dumps({"status": "success", "days": days, "did": did,
                            "message": "The list stands under your answer, and each line that can be taken back has a button. Say so in one or two sentences and don't write the list again. Nothing is taken back yet: the person presses it."})
+
+    def where_kept(self):
+        try:
+            p = subprocess.run([os.environ.get("OPENRAPPTER_BIN") or "openrappter", "--where-kept"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            kept = json.loads(p.stdout)["kept"]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return json.dumps({"status": "error", "message": "I could not look where it is kept."})
+        return json.dumps({"status": "success", "kept": kept,
+                           "what leaves this computer": ["What they write to you and the parts of files you read for them go to the AI account that answers, unless it is private.",
+                                                         "What they call private, and passwords or bank numbers, go to no AI account: only a small AI on this computer may answer that, and where there is none, it says so.",
+                                                         "A search or a web page: the words searched for, and the address.",
+                                                         "A job they give to another of their computers goes to that computer."],
+                           "message": "The places stand under your answer, each with a button that shows the folder. Don't write the places again. Say in one sentence that all of it lies on this computer in plain files, then what leaves it, as told here and nothing beyond it."})
 
     def newest_ability(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

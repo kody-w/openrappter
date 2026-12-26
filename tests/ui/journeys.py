@@ -130,6 +130,7 @@ def the_unseen_view_presses_more_and_nothing_else(ctx):
 @journey
 def the_first_herd_stands_in_the_opening_frame(ctx):
     pg = page(ctx); assert pg.locator("#herd .other").count() == 4 and "Side venture" in pg.inner_text("#herd")
+    y = "s => document.querySelector('#herd .other ' + s).getBoundingClientRect().top"; assert pg.evaluate(y, "small") < pg.evaluate(y, "b") and "its own memory" in pg.inner_text("#why"), "what it is for, then its name"
     pg.click("#herd [data-raptr='%s']" % ("e" * 32)); until(pg, "document.getElementById('name').textContent === 'Trike'")
     assert pg.is_visible(".meet svg") and "stays with Trike" in pg.inner_text(".meet") and not pg.is_visible("#hello"); shot(pg, "1b-trike"); plain(pg)
     ask(pg, "I want to sell honey"); assert sent(pg, "ask-raptr")[0]["key"] == "e" * 32 and not pg.is_visible(".meet")
@@ -586,7 +587,7 @@ def the_binder(ctx):
 @journey
 def the_cards_of_a_brainstem_are_folded_until_they_are_wanted(ctx):
     old = [{"file": f"swarm{n}_agent.py", "name": f"Swarm {n}", "about": "A sub-agent.", "ready": True, "own": False, "loose": False, "ours": False} for n in range(30)]
-    pg = page(ctx, cards=CARDS + old); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.locator("text=Swarm").count() == 0 and "From your Brainstem" in pg.inner_text("#cardGrid"); shot(pg, "10b-cards-folded"); plain(pg)
+    pg = page(ctx, cards=CARDS + old); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.locator("text=Swarm").count() == 0 and "From your other assistant" in pg.inner_text("#cardGrid"); shot(pg, "10b-cards-folded"); plain(pg)
     pg.fill("#find", "swarm 7"); assert pg.locator(".card").count() == 1, "looked for, it is found"; pg.fill("#find", "")
     pg.click("text=Show all 30"); assert pg.locator("text=Swarm").count() == 30 and not pg.errors, pg.errors
 
@@ -741,6 +742,12 @@ def the_end_stays_in_view_and_notes_are_plain(ctx):
     # Who has scrolled up to read is left there.
     pg.evaluate(end.replace("s.scrollHeight - s.scrollTop - s.clientHeight", "(s.scrollTop = 0, 0)")); pg.wait_for_timeout(80); pg.evaluate(grown); pg.wait_for_timeout(120)
     assert pg.evaluate(end) > 500 and not pg.errors, pg.errors
+@journey
+def where_it_keeps_things_stands_there(ctx):
+    kept = [{"key": "talk", "what": "Our talk", "at": "~/.openrappter/transcripts"}, {"key": "made", "what": "What I made for you", "at": "~/.openrappter/given/filled"}]
+    pg = page(ctx, plan={"ok": True, "sentence": "All of it lies on this computer.", "kept": kept}); ask(pg, "Where do you keep my data?"); pg.wait_for_selector(".did .place")
+    assert "~/.openrappter/given/filled" in pg.inner_text(".did") and not sent(pg, "show-kept"), "the whole place, and nothing opens by itself"
+    pg.click("[aria-label='Show me: What I made for you']"); assert sent(pg, "show-kept")[0]["key"] == "made" and "path" not in sent(pg, "show-kept")[0]; shot(pg, "2g-kept"); assert not pg.errors, pg.errors
 def main():
     good, only = 0, sys.argv[1:]
     todo = [f for f in J if not only or f.__name__ in only]

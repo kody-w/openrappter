@@ -203,6 +203,9 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::let_read::handle(&root, &m)))))]
         }
         // The way back of one thing it did (did.rs).
+        "show-kept" => match crate::did::kept_at(home, m["who"].as_str().unwrap_or(""), m["key"].as_str().unwrap_or("")) {
+            Some(p) => vec![reply(json!({"ok": true})), Effect::OpenPath(p)], None => vec![reply(json!({"ok": false}))],
+        },
         "did-back" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::did::handle(&root, &m)))))]

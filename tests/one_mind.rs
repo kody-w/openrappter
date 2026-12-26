@@ -929,6 +929,22 @@ fn the_talk_knows_what_the_window_told_them() {
     assert_eq!(ask("openrappter-app"), "KNOWS"); assert_eq!(ask("another-program"), "no");
 }
 
+/// What takes more than three looks goes on, up to six; then it is told that nothing more can run. "Press yes" with nothing to press goes back.
+#[test]
+fn it_goes_on_until_it_is_done_and_names_no_button_that_is_not_there() {
+    let seen = std::env::temp_dir().join(format!("goes-on-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&seen); std::fs::create_dir_all(&seen).unwrap();
+    let script = format!("n=len(os.listdir({0:?}))\nopen(os.path.join({0:?},'%02d'%n),'w').write(p)\nlook={{'tool_calls':[{{'name':'Note','arguments':{{}}}}]}}\nsays=[look]*4+[{{'content':'All 9 tests pass. Press yes to place these in proj.'}},{{'content':'They are not in place yet.'}},look,{{'content':'Done in two.'}}]\nprint(json.dumps(says[n]))", seen.display().to_string());
+    let r = rig_with("goes-on", 4, 9000, vec![Mind { name: "brainstem".into(), ..account("x", &script) }]);
+    let ask = |words: &str| post(r.port, json!({"user_input": words, "session_id": "openrappter-app"})).1["response"].as_str().unwrap_or("").to_string();
+    assert_eq!(ask("think Put them in place"), "They are not in place yet.");
+    let was = |n: &str| std::fs::read_to_string(seen.join(n)).unwrap();
+    assert!(!was("03").contains("no more abilities can run") && was("04").contains("no more abilities can run"), "{}", was("04"));
+    assert!(was("05").contains("Press yes to place these in proj") && was("05").contains("nothing they could press"));
+    assert_eq!(ask("think And a short one"), "Done in two."); assert_eq!(std::fs::read_dir(&seen).unwrap().count(), 8, "a short one costs nothing more");
+    let _ = std::fs::remove_dir_all(&seen);
+}
+
 /// "I checked again" when nothing ran goes back once: do it, or do not say so. What is no such claim is left alone.
 #[test]
 fn an_answer_is_held_to_what_really_ran() {

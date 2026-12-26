@@ -148,6 +148,7 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             if !f.is_empty() { v["filing"] = f.into(); }
             // What it did, with the way back of each.
             if let Some((first, did)) = crate::did::under(home, to, words, &r.agent_logs) { v["did"] = did.into(); if let Some(f) = first { v["sentence"] = f.into(); } }
+            if let Some(k) = crate::did::kept_under(home, to, &r.agent_logs) { v["kept"] = k.into(); }
             // What it found and would like to read, with the button that gives it.
             if let Some(l) = crate::let_read::fresh(home, &to.map_or_else(|| crate::herd::me(home), String::from)) { v["let"] = l; }
             // The button it would press, and the yes that is needed for it.

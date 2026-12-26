@@ -8,7 +8,7 @@ through the kernel's own /chat route, prints one JSON line, and (unless --loop, 
 pinned lane) EXITS, so nothing it loaded survives into another home's call.
 Works the same on Windows (no fork needed): Synapse starts a fresh spare instead.
 """
-import argparse, datetime, glob, io, json, os, random, re, sys
+import argparse, datetime, glob, io, json, os, random, re, sys, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--kernel", required=True)
@@ -406,6 +406,23 @@ def _only_kept(text, messages):
     return any(n != "ManageMemory" for n in called) or isinstance(asked, str) and "?" in asked
 
 
+_PRESS = re.compile(r"\b(?:(?:press|click|tap|hit)(?:ing)?\b[^.\n]{0,24}(?:\byes\b|put (?:it|them)? ?in place|move (?:it|them)\b)|wait(?:s|ing)? for your (?:yes|ok|approval)\b)", re.I)
+_ASKED = re.compile(r'asked\\*"\s*:\s*[1-9]|window asks|\bbutton', re.I)
+NO_BUTTON = ("[From this computer, not from the person: you wrote \"%s\", and there is nothing they could press: no ability has put anything before them in this answer. "
+             "If it should wait for their yes, use the ability for it now. If you can't, say plainly that it is not done yet. Answer the person; do not speak of this note.]")
+BROUGHT = []   # what the abilities of this chat brought
+
+
+def _no_button(text):
+    """The line that tells them to press something, when no ability has put anything there."""
+    m = _PRESS.search(text or "")
+    if not m or any(_ASKED.search(b) for b in BROUGHT):
+        return None
+    start, end = max(text.rfind(c, 0, m.start()) for c in ".!?\n") + 1, min((i for i in (text.find(c, m.end()) for c in ".!?\n") if i >= 0), default=len(text))
+    line = text[start:end].strip(" *-")
+    return None if _NOT_NOW.search(line) else line[:200]
+
+
 def _held_to_what_ran():
     """An answer that says something was done although nothing ran goes back once: do it now, or do not say so. So does one
     that only says what it will remember, when something was asked."""
@@ -417,7 +434,7 @@ def _held_to_what_ran():
             said = got[0]["choices"][0]["message"]
             if asked[0] or said.get("tool_calls"):
                 return got
-            says = NOTHING_RAN % says if tools and not calls and (says := _claims(said.get("content"))) else ONLY_KEPT % said["content"].strip() if _only_kept(said.get("content"), messages) else None
+            says = NOTHING_RAN % says if tools and not calls and not called and (says := _claims(said.get("content"))) else ONLY_KEPT % said["content"].strip() if _only_kept(said.get("content"), messages) else NO_BUTTON % says if (says := _no_button(said.get("content"))) else None
         except (KeyError, IndexError, TypeError):
             return got
         if not says:
@@ -431,6 +448,42 @@ def _held_to_what_ran():
             del messages[-2:]
             return got
     K.call_copilot = held
+
+
+MORE = []   # what the abilities of the further rounds left for the log
+FURTHER = 3
+NO_MORE = ("[From this computer, not from the person: no more abilities can run for this answer. Write it now: what is done, and plainly what is not done yet. "
+           "Say that something is ready or waits for them only when a result above says so. Do not speak of this note.]")
+
+
+def _as_far_as_it_goes(since):
+    """The kernel lets an AI use its abilities three times and then asks for the last words, without them. What needs a look, a
+    run and a change is not done by then, and it said that it was. So it may go on three times more, as long as there is time."""
+    call, had, gone = K.call_copilot, [None], [0]
+
+    def on(messages, tools=None, *given, **args):
+        if tools:
+            had[0] = tools
+            return call(messages, tools, *given, **args)
+        if not had[0] or not messages or messages[-1].get("role") != "tool":
+            return call(messages, tools, *given, **args)
+        while gone[0] < FURTHER and time.time() - since < 150:
+            gone[0] += 1
+            try:
+                got = call(messages, had[0], *given, **args)
+                said = got[0]["choices"][0]["message"]
+                if not said.get("tool_calls"):
+                    return got
+                messages.append(said)
+                back, logs = K.run_tool_calls(said["tool_calls"], HANDS[0] or {}, session_id=HANDS[1])
+            except Exception:   # what it has so far is still worth an answer
+                if messages[-1].get("tool_calls"):
+                    messages.pop()
+                break
+            messages.extend(back)
+            MORE.extend(logs)
+        return call(messages + [{"role": "user", "content": NO_MORE}], None, *given, **args)
+    K.call_copilot = on
 
 
 def _paced():
@@ -551,6 +604,7 @@ def _cut_in(folder):
 
 
 ROUND = [0]   # which calls were asked for together
+HANDS = [None, None]   # the abilities of this chat, and its name
 
 
 def _rec(tool_calls, agents, session_id=None):
@@ -559,7 +613,10 @@ def _rec(tool_calls, agents, session_id=None):
     ROUND[0] += 1
     for name, one in agents.items():
         _watch(name, one)
-    return _orig(tool_calls, agents, session_id)
+    HANDS[:] = [agents, session_id]
+    back, logs = _orig(tool_calls, agents, session_id)
+    BROUGHT.extend(str(b.get("content")) for b in back if isinstance(b, dict))
+    return back, logs
 
 
 K.run_tool_calls = _rec
@@ -1098,6 +1155,9 @@ def job(j):
     K._tlog_load()
     called.clear()
     calls.clear()
+    BROUGHT.clear()
+    MORE.clear()
+    HANDS[:] = [None, None]
     PICTURES.clear()
     WINDOW[:] = [j["window"]] if j.get("window") else []
     LOOK[:] = [None, None]
@@ -1132,6 +1192,8 @@ def job(j):
         _paced()
     if j.get("budge"):
         _cut_in(j["budge"])
+    if TOLD_ONCE[0]:
+        _as_far_as_it_goes(time.time())
     try:
         with K.app.test_client() as c:
             if j.get("raw"):  # any path Synapse does not own (the web page at /, /agents, ...): the kernel answers
@@ -1144,6 +1206,8 @@ def job(j):
             else:
                 r = c.post("/chat", json=j["body"], environ_base={"REMOTE_ADDR": "127.0.0.1"})
                 res = {"status": r.status_code, "kernel_response": r.get_json()}
+                if MORE and isinstance(res["kernel_response"], dict):
+                    res["kernel_response"]["agent_logs"] = "\n".join([str(res["kernel_response"].get("agent_logs") or "")] + MORE).strip("\n")
                 if told.get("looked") and isinstance(res["kernel_response"], dict) and isinstance(res["kernel_response"].get("agent_logs"), str):
                     # The next question brings this result back, but not the picture: it must not take its own eyes for a guess.
                     res["kernel_response"]["agent_logs"] = res["kernel_response"]["agent_logs"].replace(ONLY_ITS_WORDS, LOOKED)

@@ -92,11 +92,14 @@ main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6p
 body.talking #hello { display: none; } #signline.small { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 14px; }
 #herd { display: flex; justify-content: center; gap: 12px; margin-top: 30px; width: 100%; max-width: 480px; } #herd:empty { display: none; }
 #herd .other { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 7px; padding: 16px 8px 13px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: center; transition: transform .18s, border-color .18s; }
+/* What it is for comes first, its name under it. */
+#herd .other span:last-child { display: flex; flex-direction: column; width: 100%; } #herd .other small { order: -1; color: var(--text); font-size: 14.5px; font-weight: 600; } #herd .other b { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+#herd:empty + #why { display: none; } #why { color: var(--muted); font-size: 12.5px; margin: 14px 0 0; }
 #herd .other:hover { transform: translateY(-3px); border-color: var(--accent); }
 #herd .face { width: 58px; height: 58px; font-size: 35px; margin: 0; }
 .face svg { width: 1em; height: 1em; display: block; }
 .msg { display: flex; flex-direction: column; gap: 9px; min-width: 0; align-items: flex-start; }
-.msg.me { align-items: flex-end; margin-top: 6px; } .msg.them .note { color: var(--muted); font-size: 12.5px; } .msg.me .by { color: var(--muted); font-size: 12.5px; margin: 0 4px 3px; }
+.msg.me { align-items: flex-end; margin-top: 6px; } .did .place { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; } .msg.them .note { color: var(--muted); font-size: 12.5px; } .msg.me .by { color: var(--muted); font-size: 12.5px; margin: 0 4px 3px; }
 .words { min-width: 0; max-width: 100%; white-space: pre-wrap; }
 .me .words { background: var(--mine); border-radius: 18px 18px 5px 18px; padding: 8px 15px; max-width: 86%; }
 .words .item { display: block; padding-left: 1em; text-indent: -1em; } .words .item.num { padding-left: 1.25em; text-indent: -1.25em; } .words .item.gap { margin-top: .45em; }
@@ -246,7 +249,7 @@ body.dragging #drop { display: grid; }
 
 <main id="scroll">
   <div id="thread" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Your talk">
-    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, type, or drop a file here.</p><div id="herd" role="group" aria-label="Your dinos"></div></div>
+    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, type, or drop a file here.</p><div id="herd" role="group" aria-label="Your dinos"></div><p id="why">Each keeps its own memory.</p></div>
   </div>
 </main>
 
@@ -507,6 +510,8 @@ body.dragging #drop { display: grid; }
     [].concat(a.filing || []).forEach(function (f) { var filing = filingOf(f); if (filing) holder.appendChild(filing); });
     var did = didOf(a.did);
     if (did) holder.appendChild(did);
+    var kept = keptOf(a.kept);
+    if (kept) holder.appendChild(kept);
     var press = pressOf(a.press);
     if (press) holder.appendChild(press);
     var let_ = letOf(a["let"]);
@@ -609,6 +614,15 @@ body.dragging #drop { display: grid; }
       });
     });
     return b;
+  }
+  // Where it keeps what is theirs. The place stands there whole: that was the question.
+  function keptOf(some) {
+    if (!some || !some.length) return null;
+    var who = now.key || "";
+    return el("div", { cls: "box filing" }, [el("ul", { cls: "moves did", "aria-label": "Where I keep it" }, some.map(function (k) {
+      var b = btn("Show me", function () { send({ t: "show-kept", key: k.key, who: who }).then(function (r) { if (r.ok !== true) toast(r.offline ? OFFLINE : "It is not there any more."); }); }, "quiet", "Show me: " + k.what);
+      return el("li", {}, [el("div", {}, [el("span", { text: k.what }), el("small", { cls: "place", text: k.at })]), b]);
+    }))]);
   }
   function didOf(did) {
     if (!did || !did.length) return null;
@@ -722,14 +736,14 @@ body.dragging #drop { display: grid; }
     return both.length ? el("div", {}, both) : null;
   }
   // The words alone, for a message on the phone or anywhere else.
-  function copyBtn(words) { return btn("Copy", function () { send({ t: "copy", text: words() }); toast("Copied"); }, "quiet"); }
+  function copyBtn(words, of) { return btn("Copy", function () { send({ t: "copy", text: words() }); toast("Copied"); }, "quiet", "Copy " + of); }
   // A mail it wrote, to read before the mail program opens. Nothing here sends it.
   function mailBox(f) {
     var m = f.mail, all = String(m.text || ""), few = clip(all, 9, 520), words = el("p", { text: few }), row = el("div", { cls: "row" });
     var list = function (word, l) { return Array.isArray(l) && l.length ? el("small", { text: word + " " + l.join(", ") }) : null; };
-    if (few !== all) { var more = btn("Show all of it", function () { var stick = nearBottom(); words.textContent = all; more.remove(); if (stick) toBottom(); }, "quiet"); }
+    if (few !== all) { var more = btn("Show all of it", function () { var stick = nearBottom(); words.textContent = all; more.remove(); if (stick) toBottom(); }, "quiet", "Show all of it: the mail"); }
     row.appendChild(btn("Open in my mail program", function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }));
-    row.appendChild(copyBtn(function () { return all; }));
+    row.appendChild(copyBtn(function () { return all; }, "the mail"));
     if (more) row.appendChild(more);
     return el("div", { cls: "box letter", role: "group", "aria-label": "Mail: " + (m.subject || "no subject") }, [list("To", m.to) || el("small", { text: "To: you fill it in" }), list("Copy to", m.cc), el("h3", { text: m.subject || "No subject" }), words, list("With", m.files), row, el("small", { text: "Not sent. You send it there." })]);
   }
@@ -763,8 +777,8 @@ body.dragging #drop { display: grid; }
     var hold = el("div", {}, [line]);
     send({ t: "made-text", key: key, name: some[0].name }).then(function (r) {
       if (!r.text) return;
-      var stick = nearBottom(), few = clip(r.text, 9, 520), words = el("p", { text: few }), row = el("div", { cls: "row" }, [copyBtn(function () { return r.text; })]);
-      if (few !== r.text) { var more = btn("Show all of it", function () { var s = nearBottom(); words.textContent = r.text; more.remove(); if (s) toBottom(); }, "quiet"); row.insertBefore(more, row.firstChild); }
+      var stick = nearBottom(), few = clip(r.text, 9, 520), words = el("p", { text: few }), row = el("div", { cls: "row" }, [copyBtn(function () { return r.text; }, some[0].name)]);
+      if (few !== r.text) { var more = btn("Show all of it", function () { var s = nearBottom(); words.textContent = r.text; more.remove(); if (s) toBottom(); }, "quiet", "Show all of it: " + some[0].name); row.insertBefore(more, row.firstChild); }
       hold.insertBefore(el("div", { cls: "box letter", role: "group", "aria-label": some[0].name }, [words, row]), line);
       if (stick) toBottom();
     });
@@ -1145,9 +1159,9 @@ body.dragging #drop { display: grid; }
       return b;
     }));
     [[many ? "Only " + name + " has these" : "Mine", function (c) { return c.ready && c.own; }], ["Every dino here has these", function (c) { return c.ready && !c.own && !brought(c); }],
-      ["From your Brainstem", function (c) { return c.ready && !c.own && brought(c); }, "brought"], ["Resting. Use one and it wakes up", function (c) { return !c.ready; }, "resting"]].forEach(function (g) {
+      ["From your other assistant", function (c) { return c.ready && !c.own && brought(c); }, "brought"], ["Resting. Use one and it wakes up", function (c) { return !c.ready; }, "resting"]].forEach(function (g) {
       var those = some.filter(g[1]), shut = g[2] && !want && !unfolded[g[2]] && those.length > 4;
-      if (those.length) kids.push(el("h3", null, [g[0], shut ? btn("Show all " + those.length, function () { unfolded[g[2]] = true; showCards(); }, "quiet") : null]));
+      if (those.length) kids.push(el("h3", null, [g[0] + " ", shut ? btn("Show all " + those.length, function () { unfolded[g[2]] = true; showCards(); }, "quiet", "Show all " + those.length + ": " + g[0]) : null]));
       if (shut) return;
       those.forEach(function (c) { kids.push(card(c, function () { lift(c); })); });
     });
@@ -1318,7 +1332,7 @@ body.dragging #drop { display: grid; }
     else if (whole.trim() && whole.length <= 700) p = el("div", { cls: "whole" }, [shown(whole)]);
     else if (it.preview) {
       var some = el("p", { cls: "preview", text: hidePaths(it.preview) });
-      p = el("div", {}, [some, whole.trim() ? btn("Show all of it", function () { var all = el("div", { cls: "whole", tabindex: "-1" }, [shown(whole)]); p.replaceChildren(all); all.focus(); }, "quiet") : null]);
+      p = el("div", {}, [some, whole.trim() ? btn("Show all of it", function () { var all = el("div", { cls: "whole", tabindex: "-1" }, [shown(whole)]); p.replaceChildren(all); all.focus(); }, "quiet", "Show all of it: " + (it.title || "this")) : null]);
     }
     var yes = btn("Good", function () { act(it, pen ? "edit" : "approve", li, pen && pen.value); }, "primary");
     var edit = btn("Change it", function () {
@@ -1453,7 +1467,7 @@ body.dragging #drop { display: grid; }
     send({ t: "first-herd" }).then(function (r) {
       if (r.offline || !r.herd) return;
       if (!r.ready && tries++ < 100) setTimeout(firstHerd, 3000);
-      var egg = el("button", { type: "button", cls: "other new", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
+      var egg = el("button", { type: "button", cls: "other new", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Another" })])]);
       egg.addEventListener("click", hatchOne);
       if (!r.herd.length && !r.ready) return;
       var all = r.herd.map(function (x) { return row(x, function () { visit(x); }); });

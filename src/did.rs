@@ -5,7 +5,7 @@
 //! "What did you do today?" is answered from it without an AI (one_mind.rs); other words for that go through TakeBack.
 use crate::record::at;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// More than this is no list any more.
 const MOST: usize = 12;
@@ -134,8 +134,35 @@ pub fn handle(home: &Path, m: &Value) -> Value {
     r
 }
 
+/// Where this one keeps what belongs to its person, as (key, what it is, folder). Only what is really there.
+fn kept(home: &Path, who: &str) -> Vec<(&'static str, &'static str, PathBuf)> {
+    let mine = who.is_empty() || who == crate::herd::me(home); let me = crate::herd::me(home); let who = if mine { me.as_str() } else { who };
+    let talk = if mine { home.to_owned() } else { crate::herd::talks(home, who) };
+    [("talk", "Our talk", crate::transcript::folder(&talk)),
+        ("known", "What I remember", crate::notebook::of_home(&home.join("mind").join("homes").join(who)).parent().map(Path::to_path_buf).unwrap_or_default()),
+        ("made", "What I made for you", home.join("given").join("filled")),
+        ("before", "Your files as they were before I changed them", home.join("given").join("before")),
+        ("abilities", "Abilities", home.join("mind").join("agents")),
+        ("record", "The list of what I did", crate::record::dir(home))]
+        .into_iter().filter(|(.., p)| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some())).collect()
+}
+/// The same for the window, when the question was asked: each with its place, and a button that shows it.
+pub fn kept_under(home: &Path, to: Option<&str>, logs: &str) -> Option<Vec<Value>> {
+    crate::mind::agent_calls(logs).into_iter().find(|(n, r)| n == "TakeBack" && serde_json::from_str::<Value>(r).is_ok_and(|r| r["kept"].is_array()))?;
+    let v = rows(home, to.unwrap_or("")); (!v.is_empty()).then_some(v)
+}
+fn rows(home: &Path, who: &str) -> Vec<Value> {
+    let root = crate::needs::home();
+    kept(home, who).into_iter().map(|(k, w, p)| json!({"key": k, "what": w, "at": p.strip_prefix(&root).map_or_else(|_| p.display().to_string(), |r| format!("~/{}", r.display()))})).collect()
+}
+/// The folder behind one button. The window names a key, never a place.
+pub fn kept_at(home: &Path, who: &str, key: &str) -> Option<PathBuf> { kept(home, &crate::herd::guid(who).unwrap_or_default()).into_iter().find(|k| k.0 == key).map(|k| k.2) }
+
 /// `openrappter --did [days]`: the list as JSON, for TakeBack. It only shows; the way back is pressed by the person.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    if args.iter().any(|a| a == "--where-kept") {
+        println!("{}", json!({"kept": rows(home, &crate::play::who_here(home).0)})); return Some(0);
+    }
     let i = args.iter().position(|a| a == "--did")?;
     let days = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(1i64).clamp(1, 7);
     let (who, _) = crate::play::who_here(home);
@@ -151,6 +178,18 @@ mod tests {
     fn only_a_question_for_the_list_is_one() {
         for (q, n) in [("What did you do today?", 1), ("show me what you did today", 1), ("What have you changed this week?", 7), ("Was hast du heute gemacht?", 1), ("what can I undo", 7), ("everything you did since yesterday", 2)] { assert_eq!(span(q), Some(n), "{q}"); }
         for q in ["what did you do?", "what did you do to my file today", "undo", "what did you do today and why did it take so long", "what did I do today?"] { assert_eq!(span(q), None, "{q}"); }
+    }
+    #[test]
+    fn where_it_is_kept_stands_there_and_the_window_names_no_place() {
+        let h = std::env::temp_dir().join(format!("or-kept-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        std::fs::create_dir_all(h.join("mind")).unwrap(); std::fs::write(h.join("mind/me.guid"), "6faba43e-1111-4222-8333-bbbbbbbbbbbb").unwrap(); let other = "6faba43e-1111-4222-8333-cccccccccccc";
+        assert!(rows(&h, "").is_empty(), "nothing there yet, so nothing is shown");
+        for f in ["transcripts/openrappter-app.json", "given/before/1/a before.txt"] { let p = h.join(f); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, "x").unwrap(); }
+        assert_eq!(rows(&h, "").iter().map(|k| k["what"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["Our talk", "Your files as they were before I changed them"]);
+        assert_eq!(kept_at(&h, "", "talk"), Some(h.join("transcripts"))); assert!(kept_at(&h, "", "../mind").is_none() && kept_at(&h, other, "talk").is_none(), "another dino's talk is its own");
+        let log = |r: &str| format!("[TakeBack] {r}");
+        assert!(kept_under(&h, None, &log(r#"{"status":"success","kept":[]}"#)).is_some() && kept_under(&h, None, &log(r#"{"status":"success","did":[]}"#)).is_none());
+        let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
     fn each_thing_stands_there_and_goes_back() {

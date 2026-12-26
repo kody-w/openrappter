@@ -1,4 +1,6 @@
-**OpenRappter 4.67.0.** "Next time I change sales.csv, have the new total ready for me": it watches that one file and leaves the total under "For you", until you press Good. And "put it next to post.md" puts it there.
+**OpenRappter 4.68.0.** "Where do you keep my things, and does anything leave this computer?" gets a straight answer: the real folders, each with a button. Work that takes a few more looks gets finished, and it only says "press this" when the button is there. "How much deposit does my landlord hold?" is found even when the letter never says "deposit".
+
+**New in 4.67.0.** "Next time I change sales.csv, have the new total ready for me": it watches that one file and leaves the total under "For you", until you press Good. And "put it next to post.md" puts it there.
 
 **New in 4.66.0.** When it needs a file of yours, it asks with one button and goes on by itself. What it wrote for you can be read right under the answer, copied, and saved with a press. Command and plus makes the words larger.
 

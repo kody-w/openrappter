@@ -79,7 +79,8 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
         let from = crate::given::file(home, to, said).ok_or(format!("{said} is not among the files the person gave you. Use the name as ReadFile shows it."))?;
         if moves.iter().any(|m| Path::new(&m.from) == from) { return Err(format!("{said} is in it twice.")); }
         let old = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mine = crate::given::folder_of(home, to, &from).ok_or(format!("{old} came without its folder, so I can't move it. Ask the person to drop the folder it lies in on the window."))?;
+        // A file they gave or named by itself may go into a folder right beside it.
+        let mine = crate::given::own_place(home, to, &from).ok_or(format!("{old} came without its folder, so I can't move it. Ask the person to drop the folder it lies in on the window."))?;
         // Under the folder it lies in, or under another one the person gave, when that is named first.
         let mut parts: Vec<&str> = w["folder"].as_str().unwrap_or("").split(['/', '\\']).filter(|p| !p.trim().is_empty() && *p != "~").collect();
         let mine_named = parts.first().is_some_and(|f| mine.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == f.trim().to_lowercase()));
@@ -92,7 +93,7 @@ fn propose(home: &Path, to: &str, job: &str, wanted: &[Value]) -> Result<Filing,
         let name = w["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&old);
         let bare = if !ext.is_empty() && name.to_lowercase().ends_with(&ext.to_lowercase()) { name.get(..name.len() - ext.len()).unwrap_or(name) } else { name };
         let name = plain(bare).map(|b| format!("{b}{ext}")).ok_or(format!("{name} can't be the name of a file."))?;
-        if !within(&into, &base) || !no_link(&base, &into) { return Err("That leads out of the folder the person gave.".into()); }
+        if !within(&into, &base) || !no_link(&base, &into) || crate::needs::home().canonicalize().is_ok_and(|h| into.strip_prefix(&h).is_ok_and(|r| r.components().next().is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("Library")))) { return Err("That leads out of the folder the person gave.".into()); }
         let at = into.join(&name);
         if at == from { continue; }
         moves.push(Move { from: from.to_string_lossy().into(), to: free(&at, &moves).to_string_lossy().into(), size: std::fs::metadata(&from).map(|m| m.len()).unwrap_or(0), done: false });
@@ -412,6 +413,27 @@ fn go(from: &Path, to: &Path) -> Result<(), ()> {
     if std::fs::copy(from, to).is_ok_and(|n| n == size) && std::fs::remove_file(from).is_ok() { return Ok(()); }
     let _ = std::fs::remove_file(to); Err(())
 }
+fn is_file(p: &Path) -> bool { std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) }
+/// Keep the same file under a second name too. It stays where it lies.
+fn also(from: &Path, to: &Path) -> Result<(), ()> {
+    if !is_file(from) || std::fs::symlink_metadata(to).is_ok() { return Err(()); }
+    if std::fs::hard_link(from, to).is_ok() { return Ok(()); }
+    if std::fs::copy(from, to).is_ok() && alike_to_the_byte(from, to) { return Ok(()); }
+    let _ = std::fs::remove_file(to); Err(())
+}
+/// Put `from` in the place of `to` in one step, so that there is never a moment without a file, and only while `kept` still
+/// holds what lies there: else somebody wrote in it since.
+fn over(from: &Path, to: &Path, kept: &Path) -> Result<(), ()> {
+    if std::fs::symlink_metadata(to).is_err() { return go(from, to); }
+    if !is_file(from) || !is_file(to) || !alike_to_the_byte(kept, to) { return Err(()); }
+    // On the disk first: else a power cut right after the step could leave the name with nothing in it.
+    let safe = |p: &Path| { let _ = std::fs::OpenOptions::new().read(true).write(true).open(p).and_then(|f| f.sync_all()); };
+    safe(from); if std::fs::rename(from, to).is_ok() { return Ok(()); }
+    // Another disk: a whole copy beside it first, and then the one step.
+    let near = to.with_file_name(format!(".{}.openrappter-new", to.file_name().unwrap_or_default().to_string_lossy()));
+    if std::fs::copy(from, &near).is_ok() && alike_to_the_byte(from, &near) && { safe(&near); true } && std::fs::rename(&near, to).is_ok() { let _ = std::fs::remove_file(from); return Ok(()); }
+    let _ = std::fs::remove_file(&near); Err(())
+}
 /// Files that may be changed at once: the person said so with a button, for one file of theirs, after they had said yes to it
 /// twice. Only lists, tables and letters, never what a program runs; a job at night still asks. Each change stands on the list
 /// of what was done with its way back, and so does this word itself (did.rs).
@@ -452,20 +474,21 @@ fn yes(home: &Path, id: &str) -> Option<(usize, usize)> {
         // Changed since it was shown, or no longer given: left where it is.
         let Some(into) = to.parent() else { continue };
         let own = (f.by == "swap" && i % 2 == 0).then(|| this_home(home, &to)).flatten();
-        let Some(base) = (if own.is_some() { own } else if f.by == "swap" { crate::given::own_place(home, &f.to, &to) } else { crate::given::folder_of(home, &f.to, &to) }) else { continue };
+        let Some(base) = (if own.is_some() { own } else if f.by == "swap" { crate::given::own_place(home, &f.to, &to) } else { crate::given::folder_of(home, &f.to, &to).or_else(|| crate::given::own_place(home, &f.to, &from).filter(|d| within(&to, d))) }) else { continue };
         if std::fs::metadata(&from).map(|m| m.len()).ok() != Some(f.moves[i].size) || !no_link(&base, into) { continue; }
         let mut new: Vec<String> = into.ancestors().take_while(|a| !a.is_dir()).map(|a| a.to_string_lossy().into_owned()).collect();
         new.reverse(); f.made.extend(new);
         f.moves[i].done = true;
         if save(home, &f).is_err() { return None; }   // without a way back nothing moves
-        if std::fs::create_dir_all(into).is_err() || go(&from, &to).is_err() { f.moves[i].done = false; let _ = save(home, &f); continue; }
+        if std::fs::create_dir_all(into).is_err() || (if f.by != "swap" { go(&from, &to) } else if i % 2 == 0 { also(&from, &to) } else { over(&from, &to, Path::new(&f.moves[i - 1].to)) }).is_err() { f.moves[i].done = false; let _ = save(home, &f); continue; }
         // After a swap the name stands for the mended file, for each raptr that has it: no note follows the old one aside.
         if f.by != "swap" { crate::given::moved(home, &from, &to); }
         crate::clock::known(home, &to);
     }
-    // Half of a swap would leave the person without their file.
+    // Half of a swap: theirs still lies in its place, and the second one of it goes.
     for i in (0..if f.by == "swap" { f.moves.len() } else { 0 }).step_by(2) {
-        if f.moves[i].done && !f.moves.get(i + 1).is_some_and(|m| m.done) && go(Path::new(&f.moves[i].to), Path::new(&f.moves[i].from)).is_ok() { f.moves[i].done = false; }
+        let (at, kept) = (Path::new(&f.moves[i].from), Path::new(&f.moves[i].to));
+        if f.moves[i].done && !f.moves.get(i + 1).is_some_and(|m| m.done) && (go(kept, at).is_ok() || is_file(at) && std::fs::remove_file(kept).is_ok()) { f.moves[i].done = false; }
     }
     let _ = save(home, &f);
     // The old one can still be read, and be asked for tomorrow.
@@ -484,7 +507,10 @@ fn back(home: &Path, id: &str) -> Option<(usize, usize)> {
         crate::clock::known(home, &from);
         // A copy that was put there: it goes when it is still the same, for the one here is kept. Changed by them since: it is theirs.
         if f.by == "keep" { if alike_to_the_byte(&from, &to) && std::fs::remove_file(&to).is_ok() { crate::given::moved(home, &to, &from); f.moves[i].done = false; n += 1; } else { stuck += 1; } continue; }
-        if go(&to, &from).is_err() { stuck += 1; continue; }
+        // The computer went off before the new one was in its place: then theirs still lies there.
+        let not_yet = f.by == "swap" && i % 2 == 1 && from.is_file() && alike_to_the_byte(Path::new(&f.moves[i - 1].to), &to);
+        let went = if not_yet { Ok(()) } else if f.by != "swap" { go(&to, &from) } else if i % 2 == 1 { also(&to, &from) } else if alike_to_the_byte(&to, &from) { std::fs::remove_file(&to).map_err(|_| ()) } else { over(&to, &from, Path::new(&f.moves[i + 1].from)) };
+        if went.is_err() { stuck += 1; continue; }
         if f.by != "swap" { crate::given::moved(home, &to, &from); }
         f.moves[i].done = false; n += 1;
         let _ = save(home, &f);
@@ -764,7 +790,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let what = what.map(|(f, told)| { let done = at_once(home, &f); (f, told, done) });
     let (v, code) = match what {
         Ok((f, told, true)) => (json!({"asked": f.moves.len(), "done": true, "moves": told, "note": "It is in place of theirs already: they said that you may change this file at once. You keep the old one, and Put back brings it back. Say in one line what is different in it."}), 0),
-        Ok((f, told, _)) => (json!({"asked": f.moves.len(), "moves": told, "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't. Say in one line what you propose, not that it is done.{}", if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
+        Ok((f, told, _)) => (json!({"asked": f.moves.len(), "moves": told, "note": format!("Nothing has moved yet. The person sees this list with a button and says yes or no there; you can't.{} Say in one line what you propose, not that it is done.{}", if f.by == "swap" { " The buttons are called \"Put in place\" and \"Leave mine\": call them that." } else { "" }, if job.is_empty() { "" } else { " Your job is over with that, as they answer on their own time: end with JOB: DONE and what you propose, never with JOB: NEEDS." })}), 0),
         Err(e) => (json!({"error": e}), 1),
     };
     println!("{v}");
@@ -888,6 +914,22 @@ mod tests {
             assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "In place. I keep yours as it was."); assert_eq!(read("calc.py"), "mended");
             handle(&h, &json!({"t": "file-back", "key": f.id})); assert_eq!(read("calc.py"), "older and longer"); let _ = std::fs::remove_file(&l);
         }
+        // Theirs never leaves its place, not for a moment: if the computer goes off in between, one of the two lies there.
+        let (at, stop, gone) = (d.join("calc.py"), std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| while !stop.load(std::sync::atomic::Ordering::Relaxed) { if !at.exists() { gone.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } });
+            for _ in 0..20 {
+                let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); handle(&h, &json!({"t": "file-yes", "key": f.id})); assert_eq!(read("calc.py"), "mended");
+                handle(&h, &json!({"t": "file-back", "key": f.id})); assert_eq!(read("calc.py"), "older and longer");
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!(gone.into_inner(), 0, "times that the file was not there");
+        // It did go off in between: both lie there, and it is still theirs. Put back tidies up.
+        let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); let mut half = get(&h, &f.id).unwrap();
+        std::fs::create_dir_all(Path::new(&half.moves[0].to).parent().unwrap()).unwrap(); std::fs::copy(d.join("calc.py"), &half.moves[0].to).unwrap();
+        half.state = "moved".into(); for m in &mut half.moves { m.done = true; } save(&h, &half).unwrap();
+        assert_eq!(back(&h, &f.id), Some((2, 0))); assert_eq!(read("calc.py"), "older and longer"); assert!(made.join("calc.py").is_file() && !Path::new(&half.moves[0].to).exists());
         // Mine is gone at the last moment: theirs goes back to its name.
         let f = swap(&h, "a", "", &[json!({"made": "calc.py", "file": theirs})]).unwrap(); std::fs::remove_file(made.join("calc.py")).unwrap();
         handle(&h, &json!({"t": "file-yes", "key": f.id})); assert_eq!((read("calc.py").as_str(), read("calc before.py").as_str()), ("older and longer", ""));
@@ -935,6 +977,16 @@ mod tests {
         assert_eq!(say("file-back")["sentence"], "Put back 2 files.");
         assert!(d.join("scan1.pdf").exists() && d.join("scan2.pdf").exists() && !d.join("2027").exists() && d.join("keep.txt").exists());
         assert_eq!(handle(&h, &json!({"t": "file-yes", "key": "../../x"}))["ok"], false);
+        // Files named by themselves, without the folder they lie in: into a new one beside them, and never out of there.
+        let lone = h.with_file_name(format!("{}-lone", h.file_name().unwrap().to_string_lossy())); std::fs::create_dir_all(&lone).unwrap(); let lone = lone.canonicalize().unwrap();
+        for n in ["a.txt", "b.txt", "c.txt"] { std::fs::write(lone.join(n), n).unwrap(); }
+        crate::given::hand(&h, "a", &["a.txt", "b.txt"].map(|n| lone.join(n).to_string_lossy().into_owned()));
+        assert!(propose(&h, "a", "", &[json!({"file": "c.txt", "folder": "old-notes"})]).is_err() && propose(&h, "a", "", &[json!({"file": "a.txt", "folder": "../x"})]).is_err());
+        let f = propose(&h, "a", "", &[json!({"file": "a.txt", "folder": "old-notes"}), json!({"file": "b.txt", "folder": "old-notes"})]).unwrap();
+        assert_eq!(handle(&h, &json!({"t": "file-yes", "key": f.id}))["sentence"], "Moved 2 files.");
+        assert!(lone.join("old-notes/a.txt").is_file() && lone.join("old-notes/b.txt").is_file() && lone.join("c.txt").is_file());
+        assert_eq!(handle(&h, &json!({"t": "file-back", "key": f.id}))["sentence"], "Put back 2 files."); assert!(lone.join("a.txt").is_file() && !lone.join("old-notes").exists());
+        let _ = std::fs::remove_dir_all(&lone);
         let _ = std::fs::remove_dir_all(&h);
     }
 

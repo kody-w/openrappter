@@ -12,11 +12,14 @@ BROWSERS = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Ap
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HOST = """window.__out = []; window.webkit = {messageHandlers: {rappter: {postMessage: s => { __out.push(s); }}}};"""
 LATER = " window.Date = class extends Date { constructor(...a) { a.length ? super(...a) : super(Date.now()); } static now() { return performance.timeOrigin + performance.now() + %d; } };"
+# What a page hides from a screen reader (the drawn dino on a button) is no part of a button's name.
+NAME = """e => { const t = [...e.querySelectorAll('[aria-hidden=true]')].reduce((t, h) => h.innerText ? t.replace(h.innerText, '') : t, e.innerText || '');
+    return (t.trim() || e.getAttribute('aria-label') || e.title || e.placeholder || '').trim().replace(/\\s+/g, ' '); }"""
 SEEN = """() => { const on = e => e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && e.getBoundingClientRect().width > 0;
-  const name = e => (e.innerText || e.getAttribute('aria-label') || e.title || e.placeholder || '').trim().replace(/\\s+/g, ' ');
+  const name = NAME;
   const all = [...document.querySelectorAll('button,summary,a[href],select,input:not([type=file]),textarea')].filter(e => on(e) && !e.disabled && !e.closest('[inert]'));
   return {words: document.body.innerText.replace(/\\n{3,}/g, '\\n\\n').trim(), press: all.filter(e => !/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)).map(name).filter(Boolean),
-          fields: all.filter(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)).map(name)}; }"""
+          fields: all.filter(e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName)).map(name)}; }""".replace('NAME;', NAME + ';')
 
 
 def done(p):
@@ -96,7 +99,7 @@ def serve(program, behind, home, port):
                 elif m.get("words"): pg.fill("#box", m["words"]); pg.press("#box", "Enter")
                 settle(240)
             elif what == "press":
-                hits = [b for b in pg.query_selector_all("button,summary,a[href]") if b.is_visible() and b.evaluate("e => (e.innerText || e.getAttribute('aria-label') || e.title || '').trim().replace(/\\s+/g, ' ')").lower() == m["name"].strip().lower()]
+                hits = [b for b in pg.query_selector_all("button,summary,a[href]") if b.is_visible() and b.evaluate(NAME).lower() == m["name"].replace("\U0001F996", "").replace("\U0001F995", "").strip().lower()]
                 if not hits: return "There is nothing here called \"%s\".\n\n%s" % (m["name"], look())
                 hits[min(int(m.get("nth") or len(hits)), len(hits)) - 1].click(); settle(120)
             elif what == "picture": pg.screenshot(path=m["to"])

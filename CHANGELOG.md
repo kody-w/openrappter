@@ -1,5 +1,31 @@
 # Changelog
 
+## 4.68.0
+
+- **"Where do you keep my things, and does anything leave this computer?"** gets a straight answer (card "Private Stays Home"): the real
+  folders of your talk, of what it remembers, of what it made, and of your files as they were, each with a "Show me" button; and in plain
+  words what goes to the AI account and what never does. Before, it said that it couldn't tell. Try it: "Where exactly do you store my data?"
+- **"Is there a study on ...?"** also asks OpenAlex, an open catalog of published studies, and gives the year and the link. Only the words
+  searched for go there. And without Claude Code on the computer it no longer says that something doesn't exist when it could only ask a small
+  free list: it says that it could not search well.
+- **The first page says what each dino is for before it says its name**: Business, Personal, Side venture, and that each keeps its own memory
+  (card "Dinos of Every Kind"). Two of eight people had taken them for decoration.
+- **Work that takes more than three looks gets done** (card "It Says What It Did"). An answer had three tries at its abilities and then had to
+  be written, finished or not; now it may go on three times more. And "press the button" is sent back once when there is no button.
+- **"Which file holds ...?" looks into programs, web pages and every other text**, not only into .txt, .md and .csv.
+- **"What did the landlord say about the deposit?" is found even when the letter calls it something else** (card "Would They Keep It?"). When
+  no paper in a small folder holds the words you used, all of them are read. This and the next two came out of playing OpenRappter against
+  what people do without it.
+- **"Take it off my errands.txt"** needs no "Let me read it" any more, when you name the one file of that name in your home folder, on the
+  Desktop, in Documents or in Downloads.
+- **"Move all four txt files in my home folder into old-notes"** works: those four, and nothing else in there, with one press and a way back.
+  Somebody who had never seen the app wrote that request.
+- **Your file never leaves its place, not for a moment** (card "Undo Everything"). "Put in place" moved yours away first and put the new one
+  there after; had the computer gone off right then, your list would have been missing from its folder. Now it is one step, there and back.
+- On Windows a file you asked it to watch is known by both ways of writing its place.
+- With a screen reader, "Copy" and "Show all of it" say which file they mean.
+- Cards that came along from a Brainstem stand under "From your other assistant" (card "Plain Words").
+
 ## 4.67.0
 
 What the four people kept aside ran into on 4.66.0 (card "Would They Keep It?"): 2 of 4 reached their goal, with a mean score of 80.6.

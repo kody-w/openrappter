@@ -34,20 +34,21 @@ export async function askPack(home: string, local: LocalPeer | undefined, gather
   await gather(home, local, fixedHere(buildState(home)));
 }
 
-/** One pass. -> lines for the waiting list. */
-export function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot): string[] {
+/** One pass. -> lines for the waiting list. `ready` is asked right before it starts: looking takes a moment, in which a task can begin. */
+export async function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot, ready = () => true): Promise<string[]> {
   const set = buildSettings(home);
   if (set.invalid) return ['Check the builder settings in config.json; the builder is off until they are right'];
   if (set.mode === 'off' || !installed) return [];
-  const s = buildState(home);
-  const wants = () => !mayStart(set, s, now) && upNext(home, set, s, root(), now) || openPulls(s).length > 0;
+  let s = buildState(home);
+  const wants = async () => !mayStart(set, s, now) && await upNext(home, set, s, root(), now) || openPulls(s).length > 0;
   // With nothing else to do it still looks at main now and then: what failed there is what it has to do next. Counted from when it is
   // first on, as a builder that starts has other things to do first.
   if (s.mainLooked === undefined) { s.mainLooked = now; storeState(home, s); }
-  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && (wants() || now - s.mainLooked >= 2 * 3_600_000)) {
+  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && (await wants() || now - s.mainLooked >= 2 * 3_600_000) && ready()) {
+    s = buildState(home); // A builder run by hand may have written meanwhile.
     s.started = now;
     storeState(home, s);
     start(home);
   }
-  return [...(isStuck(s) && wants() ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`)];
+  return [...(isStuck(s) && await wants() ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`)];
 }

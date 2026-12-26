@@ -179,7 +179,7 @@ export async function checkBuilder(home = homeDir()): Promise<CheckResult | unde
   const set = buildSettings(home);
   if (set.mode === 'off') return undefined;
   const s = buildState(home);
-  if (!(openPulls(s).length || upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
+  if (!(openPulls(s).length || await upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
   return { name: 'Builder', status: 'warn', message: 'gh is not signed in to GitHub, so the builder cannot work', detail: 'On this machine run: gh auth login' };
 }
 

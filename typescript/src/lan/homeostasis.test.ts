@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import * as visits from '../visits/index.js';
 import * as following from '../update/follow.js';
+import * as building from '../builder/watch.js';
 import { create } from '../needs/index.js';
 import { withGatewayLease } from '../cli/lease.js';
 import { bestMember } from './abilities.js';
@@ -105,6 +106,14 @@ it('takes a build with less free memory than the other steps need, by a limit of
   };
   expect(await spare({ minFreeGB: 0.001 })).toBe(true);
   expect(await spare({ minFreeGB: 1e9 })).toBe(false);
+});
+
+it('lets the builder see a task that began while it looked for something to do', async () => {
+  const tendBuilder = vi.spyOn(building, 'tendBuilder').mockResolvedValue([]);
+  await tend({ gateway: true });
+  const ready = tendBuilder.mock.calls[0][5]!;
+  expect(ready()).toBe(true);
+  await duringTask(async () => expect(ready()).toBe(false));
 });
 
 it('saves nothing an older build cannot read while the builder is off', async () => {

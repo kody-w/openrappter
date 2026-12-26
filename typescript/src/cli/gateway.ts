@@ -377,6 +377,7 @@ export function registerGatewayCommand(program: Command): void {
     .option('-p, --port <port>', 'Port number', process.env.OPENRAPPTER_PORT ?? '18790')
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
+    .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
       recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');

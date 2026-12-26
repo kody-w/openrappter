@@ -263,7 +263,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     relayed.add(peer.id); // File events must also wait for the next tick.
     if (Date.now() >= (nextBusyLog.get(peer.id) ?? 0)) {
       nextBusyLog.set(peer.id, Date.now() + 60_000);
-      console.warn(`LAN peer ${peer.name} busy; retrying next check-in.`);
+      console.log(`LAN peer ${peer.name} busy; retrying next check-in.`);
     }
     return true;
   }

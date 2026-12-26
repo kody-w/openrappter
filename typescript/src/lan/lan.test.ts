@@ -2853,6 +2853,7 @@ process.exit(${code});
     let now = Date.now() + 180_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const news = vi.spyOn(console, 'log').mockImplementation(() => {});
     const ask = () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
     for (let i = 0; i < 640; i++) await ask();
     await expect(ask()).rejects.toMatchObject({ status: 429, retryAfter: '1' });
@@ -2868,8 +2869,8 @@ process.exit(${code});
     expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
-    expect(warnings).toHaveBeenCalledTimes(1);
-    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('busy'));
+    expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
+    expect(warnings).not.toHaveBeenCalled(); // A warning would become a finding here, for what is no fault of this machine.
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);

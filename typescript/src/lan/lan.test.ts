@@ -1320,6 +1320,11 @@ describe('LAN peers', () => {
     try { execFileSync(process.execPath, ['-e', 'console.log("x".repeat(9999))'], { maxBuffer: 10, stdio: 'pipe' }); } catch (error) { flooded = error; }
     expect(flooded).toMatchObject({ code: 'ENOBUFS' });
     expect(unreachable(flooded)).toBe(false);
+    let late: unknown;
+    try { execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { timeout: 300, stdio: 'pipe' }); } catch (error) { late = error; }
+    expect(late).toMatchObject({ code: 'ETIMEDOUT' });
+    expect(unreachable(late)).toBe(false);
+    expect(unreachable(Object.assign(new Error('connect'), { code: 'ETIMEDOUT', syscall: 'connect' }))).toBe(true);
     expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
 
@@ -2962,6 +2967,19 @@ process.exit(${code});
     await sign('auto');
     expect(thisMachine()).toBe('RAPPTER-2');
   });
+
+  it('says of a check-in that one of our own programs broke off that it failed here, once, and goes on', async () => {
+    await pair(a.local, target(), await show());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const requests = vi.spyOn(ClientRequest.prototype, 'end').mockImplementation(function (this: ClientRequest) {
+      return this.destroy(Object.assign(new Error('late'), { code: 'ETIMEDOUT', syscall: 'spawnSync git' }));
+    });
+    await a.checkIn();
+    await a.checkIn();
+    requests.mockRestore();
+    const said = warn.mock.calls.flat().filter(line => String(line).startsWith('LAN check-in') || String(line).includes('did not answer'));
+    expect(said).toEqual(['LAN check-in with B did not finish: git failed on this machine (ETIMEDOUT); retrying each check-in.']);
+  }, 30_000);
 
   it('keeps a manual name on join and learns both names from one authenticated check-in', async () => {
     const home = a.local.home;

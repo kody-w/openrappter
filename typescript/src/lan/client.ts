@@ -19,12 +19,14 @@ export const automatic = identity.shape.name.regex(/^RAPPTER-[1-9]\d*$/);
 const waiting = z.object({ status: z.literal('waiting'), card: z.string().regex(/^join-[\w-]{43}$/), expires: z.number() });
 const attempt = z.object({ caller: identity.shape.id, notice: z.string().uuid(), token: offer.shape.token, expires: z.number() });
 
+/** The program we ran and that failed, such as git: it ran out of time (ETIMEDOUT) or printed too much (ENOBUFS). The same codes come from connections. */
+export const ownProgram = (error: unknown) => /^spawnSync (.+)/.exec((error as NodeJS.ErrnoException | null)?.syscall ?? '')?.[1];
+
 export function unreachable(error: unknown) {
-  const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
-  // Seen on Windows at each check-in with a machine that hung. Of a program we ran, it means that it printed too much.
-  if (code === 'ENOBUFS') return !syscall?.startsWith('spawnSync');
+  if (ownProgram(error)) return false; // A fault here says nothing of the other machine.
+  const code = (error as NodeJS.ErrnoException | null)?.code;
   return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH',
-    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
+    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE', 'ENOBUFS'].includes(code); // The last was seen on Windows of a machine that hung.
 }
 
 /** Something took the connection and then said nothing: most likely a stuck gateway or machine, but it has not proven who it is. */

@@ -168,7 +168,6 @@ export class BrowserAgent extends BasicAgent {
 
         case 'close':
           await browser.close();
-          this.browser = null;
           return JSON.stringify({
             status: 'success',
             action: 'close',

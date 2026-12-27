@@ -94,7 +94,7 @@ it.skipIf(!started)('starts once for two at a time, comes back after a crash, an
 }, 60_000);
 
 it('survives answers that are not proper HTTP, and passes on the proper ones', async () => {
-  const answers = ['HTTP/1.1 000 X\r\n\r\n', 'HTTP/1.1 099 X\r\n\r\n', 'nonsense', 'HTTP/1.1 200 OK\r\nTrailer: X-A\r\nContent-Length: 2\r\n\r\nok', 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n'];
+  const answers = ['HTTP/1.1 000 X\r\n\r\n', 'HTTP/1.1 099 X\r\n\r\n', 'nonsense', 'HTTP/1.1 101 X\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n', 'HTTP/1.1 200 OK\r\nTrailer: X-A\r\nContent-Length: 2\r\n\r\nok', 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n'];
   const site = createSocketServer(socket => { socket.on('error', () => {}).once('data', () => socket.end(answers.shift() ?? '')); });
   await new Promise<void>(done => site.listen(0, '127.0.0.1', done));
   const door = await publicOnly(() => false), { hostname, port } = new URL(door.server);
@@ -108,7 +108,7 @@ it('survives answers that are not proper HTTP, and passes on the proper ones', a
   try {
     const heard: string[] = [];
     while (answers.length) heard.push(await ask());
-    expect(heard).toEqual(['nothing', 'nothing', '502 ', '200 ok', '200 ok']);
+    expect(heard).toEqual(['nothing', 'nothing', '502 ', '502 ', '200 ok', '200 ok']);
   } finally {
     door.close();
     site.close();
@@ -145,9 +145,19 @@ it.skipIf(!started)('sends nothing around the guard, survives a crashed tab, and
     const going = service.newPage().catch((error: Error) => error.message);
     await service.close();
     await going;
-    expect(inside(service).browser).toBeNull();
+    expect(inside(service).browser === null).toBe(true);
   } finally {
     ear.close();
     await service.close();
   }
+}, 60_000);
+
+it.skipIf(!started)('can still close what was opened while it closed', async () => {
+  const agent = new BrowserAgent(undefined, { privateAddresses: true });
+  await agent.execute({ action: 'navigate', url: home });
+  const { browser } = agent as unknown as { browser: { browser: unknown } };
+  await Promise.all([agent.execute({ action: 'close' }), agent.execute({ action: 'navigate', url: home })]);
+  expect(browser.browser !== null).toBe(true);
+  await agent.execute({ action: 'close' });
+  expect(browser.browser === null).toBe(true);
 }, 60_000);

@@ -2981,6 +2981,17 @@ process.exit(${code});
     expect(said).toEqual(['LAN check-in with B did not finish: git failed on this machine (ETIMEDOUT); retrying each check-in.']);
   }, 30_000);
 
+  it('tells of a machine that sleeps without complaining, so that nobody is sent to mend this one', async () => {
+    await pair(a.local, target(), await show());
+    await b.stop();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    expect(log.mock.calls.flat().filter(line => String(line).includes('LAN peer B did not answer'))).toHaveLength(1);
+    expect(warn.mock.calls.flat()).toEqual([]);
+  }, 30_000);
+
   it('keeps a manual name on join and learns both names from one authenticated check-in', async () => {
     const home = a.local.home;
     setCallsign(home, 'B');

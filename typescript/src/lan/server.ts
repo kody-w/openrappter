@@ -319,8 +319,9 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         }
         if (Date.now() >= (nextQuietLog.get(peer.id) ?? 0)) {
           nextQuietLog.set(peer.id, Date.now() + 600_000);
-          console.warn(program ? `LAN check-in with ${peer.name} did not finish: ${basename(program)} failed on this machine (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`
-            : slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
+          // Another machine that sleeps or is busy is no fault of this one: a warning would become a finding, and work for the builder.
+          if (program) console.warn(`LAN check-in with ${peer.name} did not finish: ${basename(program)} failed on this machine (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`);
+          else console.log(slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
             : `LAN peer ${peer.name} did not answer (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`);
         }
       }

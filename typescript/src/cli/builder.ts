@@ -66,7 +66,7 @@ export function registerBuilderCommand(program: Command): void {
     const work = !!item || openPulls(s).length > 0 || turns;
     if (set.mode !== 'off' && work && isStuck(s) && await stillSignedOut(s) !== false) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
     // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
-    if (set.mode === 'off' || !work || wait) return;
+    if (set.mode === 'off' || !work || wait && !turns) return;
     const why = await cannotRest(home).catch(() => undefined); // What cannot be told is left out.
     console.log(`It starts by itself once nobody has used this machine for a minute.${why ? ` Now it would not: ${why}.` : ''}`);
   });

@@ -5,11 +5,12 @@
  * turn; `take` and `back` are the owner's own commands. docs/apps.md says it for the owner.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { toRepair } from './state.js';
+import { mayStart, toRepair } from './state.js';
+import { decides, holds, isTest, steers } from './steers.js';
 import { change, firstCheck, reading, type AppFault } from './method.js';
 import { addedLines, assistants, atWork, buildSettings, buildState, commit, folder, gitIn, installed, joinMain, known, lastJson, line, maxFiles, maxLines, names, notSignedIn, privateWhere, quiet, scratch, slug, spent, stopping,
   storeState, tail, type AppMemory, type Deps, type Result, type Settings, type State } from './index.js';
@@ -69,10 +70,26 @@ const ownGit = (at: string) => async (...args: string[]) => {
 type Git = ReturnType<typeof ownGit>;
 const maybe = (git: Git, ...args: string[]) => git(...args).catch(() => undefined);
 
+/** The links in a version that lead out of the app's folder. A copy has them too, and what is written through one there lands in the owner's own files. */
+async function outward(git: Git, at: string) {
+  const out: string[] = [];
+  for (const row of (await git('ls-tree', '-r', '-z', at)).split('\0')) {
+    const [, id, path] = /^120000 blob (\S+)\t([^]*)$/.exec(row) ?? [];
+    if (!id) continue;
+    const parts = (await git('cat-file', 'blob', id)).split('/'), up = parts.findIndex(part => part !== '..' && part !== '.');
+    // Only up from where it lies, and then down: a ".." after another link could lead anywhere.
+    const inside = parts[0] !== '' && parts.filter(part => part === '..').length < path.split('/').length && !(up >= 0 && parts.slice(up).includes('..'));
+    if (!inside) out.push(path);
+  }
+  return out;
+}
+
 export interface Look {
   slug: string; name: string; folder: string;
   /** Why nothing can be done with it now. */
   problem?: string;
+  /** The problem is only one for a turn, which works on a copy; the owner's own two commands do not mind. */
+  copyOnly?: true;
   head?: string; on?: string; tip?: string;
   /** Changes on the branch that the owner's version does not have. */
   waiting: number;
@@ -114,8 +131,10 @@ async function look(home: string, set: Settings, s: State, app: Settings['apps']
     if (typeof said === 'string') return { ...l, problem: said };
     if (said && adding === undefined && slug(said.name) !== id) return { ...l, problem: `${appFile} calls it ${said.name} now. Remove it and add it again` };
     if (l.on !== branch && (await git('worktree', 'list', '--porcelain')).split('\n').includes(`branch ${ref}`)) return { ...l, problem: `its branch "${branch}" is checked out in another folder, so nothing can be put there` };
+    const links = [...new Set((await Promise.all([l.head, ...l.tip && l.waiting ? [l.tip] : []].map(at => outward(git, at)))).flat())];
+    if (links.length) Object.assign(l, { copyOnly: true, problem: `it has a link that leads out of its folder (${links.slice(0, 3).join(', ')}). Through it a turn on a copy would reach your own files. Put the file itself there, or take the link out` });
   } catch (error) { return { ...l, problem: `git cannot read it: ${tail(String((error as { stderr?: string }).stderr || (error as Error).message), 200)}` }; }
-  if (l.waiting >= maxWaiting || l.on === branch) return l;
+  if (l.problem || l.waiting >= maxWaiting || l.on === branch) return l;
   if (!memory) return { ...l, due: 'new' };
   if (l.faults.some(f => !memory.faults.includes(f.id))) l.due = 'fault';
   else if (l.start !== memory.start) l.due = 'version';
@@ -133,8 +152,8 @@ export async function lookAtApps(home: string, now = Date.now()): Promise<Look[]
 /** The app whose turn it is: one that wrote down a fault, then the one that has waited longest. */
 export const nextApp = (all: Look[]) => all.filter(l => l.due && !l.problem)
   .sort((a, b) => Number(b.due === 'fault') - Number(a.due === 'fault') || (a.memory?.at ?? 0) - (b.memory?.at ?? 0))[0];
-/** Whether a turn may start by itself: the owner said so, a run is left today, and nothing of OpenRappter's own (`own`) waits. */
-export const mayTurn = (set: Settings, s: State, own: boolean, now = Date.now()) => set.mode !== 'off' && set.appTurns && !own && !toRepair(s) && !spent(set, s, now);
+/** Whether a turn may start by itself: the owner said so, a run is left today, and nothing of OpenRappter's own waits that could start now. `own`: there is a next piece of it. */
+export const mayTurn = (set: Settings, s: State, own: boolean, now = Date.now()) => set.mode !== 'off' && set.appTurns && !(own && !mayStart(set, s, now)) && !toRepair(s) && !spent(set, s, now);
 
 const changes = (n: number) => `${n} change${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
 /** What the owner has to know or do, one line for each app that has something. */
@@ -167,9 +186,6 @@ export async function newApp(home: string, given: string): Promise<{ name: strin
 
 // ---- One turn ----
 
-const isTest = (path: string) => /(^|\/)(tests?|__tests__|specs?)\/./i.test(path) || /(\.|_|-)(test|spec)\.\w+$|^test_|^(check|tests?)\.\w+$/i.test(basename(path));
-/** What decides which tests run, or how. A change there could make a red check green. */
-const decides = (path: string) => /^(package\.json|package-lock\.json|conftest\.py|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|makefile|\.mocharc.*|\.?(vitest|vite|jest|mocha|karma|playwright|ava|babel)\.\w*\.?config\.\w+|(vitest|vite|jest|karma|playwright|babel)\.config\.\w+|tsconfig.*\.json|\.npmrc|\.gitattributes|\.gitmodules)$/i.test(basename(path));
 const under = (path: string, place: string) => place === '.' || path === place || path.startsWith(`${place}/`);
 
 const wrote = z.union([
@@ -192,9 +208,10 @@ export function dress(words: string[], model: string, may: string[] = []): strin
   if (who !== 'claude' && who !== 'copilot') return words;
   const out = [...words, ...words.includes('--model') ? [] : ['--model', called]];
   if (!may.length) return out;
-  if (who === 'claude') return out.map((w, i) => out[i - 1] === '--allowedTools' ? [w, ...may.map(p => `Bash(${p}:*)`)].join(',') : w);
+  // What it signs itself in with stays with it: the check it may run is the app's code. The other one's names it does not get at all.
+  if (who === 'claude') return ['/usr/bin/env', '-u', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1', ...out.map((w, i) => out[i - 1] === '--allowedTools' ? [w, ...may.map(p => `Bash(${p}:*)`)].join(',') : w)];
   // The owner's own instructions are for their sessions with them, and can send this one somewhere else.
-  return [...out, ...out.includes('--no-custom-instructions') ? [] : ['--no-custom-instructions'], ...may.flatMap(p => ['--allow-tool', `shell(${p}:*)`])];
+  return ['/usr/bin/env', ...['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'].flatMap(name => ['-u', name]), ...out, '--secret-env-vars=COPILOT_GITHUB_TOKEN', ...out.includes('--no-custom-instructions') ? [] : ['--no-custom-instructions'], ...may.flatMap(p => ['--allow-tool', `shell(${p}:*)`])];
 }
 /** Who writes and who reads, each with who could instead when that one is not signed in or has used up its plan. */
 function crew(set: Settings) {
@@ -219,6 +236,19 @@ function throwAway(dir: string, title: string, why: string, model: string, patch
   writeFileSync(`${at}.json`, `${JSON.stringify({ title, why, model }, null, 2)}\n`, { mode: 0o600 });
   for (const old of readdirSync(dir).filter(f => f.endsWith('-refused.json')).sort().slice(0, -20)) for (const end of ['.json', '.patch']) rmSync(join(dir, old.replace(/\.json$/, end)), { force: true });
   return patch ? `${at}.patch` : undefined;
+}
+
+/** Write a file of the builder's own into a copy others wrote in: whatever lies at that path goes first, so that a link there leads nowhere. */
+function put(copy: string, path: string, text: string) {
+  const parts = path.split('/');
+  let mode = 0o644;
+  for (let i = 1; i <= parts.length; i++) {
+    const at = join(copy, ...parts.slice(0, i)), is = lstatSync(at, { throwIfNoEntry: false });
+    if (i === parts.length && is?.isFile()) mode = is.mode;
+    if (is && (i === parts.length || !is.isDirectory())) rmSync(at, { recursive: true, force: true });
+  }
+  mkdirSync(dirname(join(copy, path)), { recursive: true });
+  writeFileSync(join(copy, path), text, { flag: 'wx', mode });
 }
 
 /** What a turn ends with before it is kept: the change is thrown away, or the turn could not be had at all. */
@@ -283,7 +313,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         await g('read-tree', tree);
         await g('checkout-index', '-a', '-f');
         if (more?.paths.length) await g('--literal-pathspecs', 'checkout', more.from, '--', ...more.paths);
-        mkdirSync(join(attempt, scratch, 'home'), { recursive: true });
+        put(attempt, `${scratch}/home/.keep`, '');
       };
       /** The check, run twice in what lies there. */
       const twice = async (check: string[]) => {
@@ -316,8 +346,8 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
 
       /** Ask one of the team; another one when that one cannot answer at all just now. */
       const ask = async <T>(role: 'writer' | 'reader', file: string, words: string, shape: z.ZodType<T>, where: string, may: string[] = []) => {
-        mkdirSync(join(where, scratch, 'home'), { recursive: true });
-        writeFileSync(join(where, scratch, file), words);
+        put(where, `${scratch}/${file}`, words);
+        put(where, `${scratch}/home/.keep`, '');
         const prompt = `Read ${scratch}/${file} and do exactly what it says. End with the JSON object it asks for.`;
         for (let i = 0; ; i++) {
           const who = team[role][i];
@@ -328,11 +358,12 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
           deps.log(`${program(who)} cannot answer now (${tail(out, 120)}); asking ${program(team[role][i + 1])}`);
         }
       };
+      const judges = about.check ? await steers(about.check, there, path => git('show', `${base}:${path}`)) : new Set<string>();
       const answered = l.memory?.answered ?? [], open = l.faults.filter(f => !answered.includes(f.id));
       deps.log(`${app.name}: ${first ? 'it has no check; writing one' : 'looking for one change worth making'} (${model})`);
       const { answer, out, who } = first
         ? await ask('writer', 'task.md', firstCheck(about), wroteCheck, work, ['node', 'python3'])
-        : await ask('writer', 'task.md', change(about, open, earlier(dir)), wrote, work, [program(about.check!)]);
+        : await ask('writer', 'task.md', change(about, open, earlier(dir), [...judges]), wrote, work, [program(about.check!)]);
       if (!answer) throw new Stopped(`The writer gave no usable answer: ${tail(out, 300) || 'it said nothing'}`);
       // What the app wrote down before it was put right. Still so in the version its owner uses, it is kept until they take the changes.
       const over = 'over' in answer ? open.filter(f => answer.over!.includes(f.id)).map(f => f.id) : [];
@@ -346,7 +377,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       if ('check' in answer) {
         after = { ...about, for: said?.for ?? answer.for ?? about.for, check: answer.check };
         if (await inWork('diff', '--name-only', base, '--', appFile)) throw new Refused(`The writer changed ${appFile}`, title);
-        writeFileSync(join(work, appFile), `${JSON.stringify({ ...after, leaveAlone: after.leaveAlone.length ? after.leaveAlone : undefined }, null, 2)}\n`);
+        put(work, appFile, `${JSON.stringify({ ...after, leaveAlone: after.leaveAlone.length ? after.leaveAlone : undefined }, null, 2)}\n`);
       }
       const tree = await snapshot();
       const diff = await git('diff-tree', '-r', '-p', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', start, tree);
@@ -359,7 +390,9 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       const lines = stat.reduce((n, [plus, minus]) => n + (Number(plus) || 0) + (Number(minus) || 0), 0);
       const tests = changed.filter(c => c.kind === 'A' && isTest(c.path)).map(c => c.path);
       const paths = (list: { path: string }[]) => list.map(c => c.path).slice(0, 5).join(', ');
-      const old = changed.filter(c => c.kind !== 'A' && isTest(c.path)), steering = changed.filter(c => decides(c.path) || c.path === appFile || c.path === '.gitignore' && c.kind !== 'A');
+      // Read again in the new version: a file put where the check looks first would take the place of the one it ran.
+      const now = first ? judges : new Set([...judges, ...await steers(about.check!, await files(tree), path => git('show', `${tree}:${path}`))]);
+      const old = changed.filter(c => c.kind !== 'A' && (isTest(c.path) || holds(c.path))), steering = changed.filter(c => decides(c.path) || !first && now.has(c.path) || c.path === appFile || c.path === '.gitignore' && c.kind !== 'A');
       const alone = changed.filter(c => about.leaveAlone.some(p => under(c.path, p))), beside = changed.filter(c => c.kind !== 'A' || !isTest(c.path));
       const hidden = (await inWork('ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z')).split('\0')
         .filter(x => x && !/(^|\/)(node_modules|dist|build|target|coverage|__pycache__|\.pytest_cache|\.DS_Store|\.openrappter-build)(\/|$)|\.(pyc|log)$/.test(x));
@@ -370,8 +403,8 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         lines > maxLines && `It is ${lines} lines; at most ${maxLines}`,
         stat.some(([plus]) => plus === '-') && 'It has a binary file, which nobody can read',
         changed.some(c => c.kind !== 'D' && !/^100(644|755)$/.test(c.mode)) && 'It has a link or a nested repository',
-        old.length && `It changes or removes a test that was there: ${paths(old)}`,
-        steering.length && `It changes what decides which tests run: ${paths(steering)}`,
+        old.length && `It changes or removes a test that was there, or what one is held against: ${paths(old)}`,
+        steering.length && `It changes what decides which tests run, or what the check itself runs: ${paths(steering)}`,
         alone.length && `It touches what the app says to leave alone: ${paths(alone)}`,
         hidden.length && `Git ignores ${hidden.slice(0, 5).join(', ')}, so it would be missing from the change`,
         first && beside.length && `The first turn only writes a check, and it touched ${paths(beside)}`,
@@ -385,13 +418,16 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       const check = after.check!, ran: string[] = [];
       let red = '';
       if (first) {
-        const mine = there.filter(p => !isTest(p) && !decides(p) && p !== appFile);
+        // Not a link (the file it leads to is emptied itself) nor a repository in it; and not what the tests are held against: without that they fail whatever they check.
+        const plain = new Set((await git('ls-tree', '-r', '-z', base)).split('\0').filter(row => /^100/.test(row)).map(row => row.slice(row.indexOf('\t') + 1)));
+        const judges = await steers(check, await files(tree), path => git('show', `${tree}:${path}`));
+        const mine = there.filter(p => plain.has(p) && !isTest(p) && !decides(p) && !holds(p) && !judges.has(p) && p !== appFile);
         if (!mine.length) throw refuse('It has no files of its own that a check could hold');
         await lay(tree);
         const whole = await twice(check);
         if (!whole.passed) throw refuse(`The new check does not pass twice: ${whole.out}`);
         await lay(tree);
-        for (const path of mine) writeFileSync(join(attempt, path), '');
+        for (const path of mine) put(attempt, path, '');
         if (!(await twice(check)).failed) throw refuse('The new check also passes when every file of the app is empty, so it checks nothing');
         // Later turns stand on this: a test put beside the others has to count.
         const named = (await files(tree)).filter(p => isTest(p) && /\.([cm]?[jt]sx?|py|rb|go|rs|sh|php|lua|swift)$/.test(p));
@@ -399,17 +435,18 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         if (!sample) throw refuse('The new check has no test file that is named like one');
         await lay(tree);
         const probe = basename(sample).replace(/^(test_)?.*?((?:[._-](?:test|spec))?\.\w+)$/i, (_, start = '', end) => `${start}ouroboros_probe${end}`);
-        writeFileSync(join(attempt, dirname(sample), probe), ')]} this is no program\n');
+        put(attempt, join(dirname(sample), probe), ')]} this is no program\n');
         if (!(await twice(check)).failed) throw refuse(`The new check does not run a test file put beside the others (${join(dirname(sample), probe)})`);
         ran.push('the check passes twice on the app as it is', 'it fails when the files of the app are empty', 'it runs a test file put beside the others');
       } else {
-        await lay(base, { from: tree, paths: tests });
+        // With their snapshots and examples, or they fail for want of those and not for what is wrong.
+        await lay(base, { from: tree, paths: changed.filter(c => c.kind === 'A' && (isTest(c.path) || holds(c.path))).map(c => c.path) });
         const before = await twice(check);
         if (!before.failed) throw refuse(before.lost ? `The check could not finish on the old app with the new test: ${before.out}` : 'The new test passes on the old app too, or the check does not run it, so it proves nothing');
         red = before.out;
         await lay(tree);
-        const now = await twice(check);
-        if (!now.passed) throw refuse(`The check does not pass twice with the change: ${now.out}`);
+        const green = await twice(check);
+        if (!green.passed) throw refuse(`The check does not pass twice with the change: ${green.out}`);
         ran.push('the check passed twice before', 'with only the new test files in the old app it failed twice', 'with the change it passed twice', 'every test that was there is unchanged');
       }
 
@@ -463,7 +500,7 @@ async function atHome(home: string, name: string, act: (l: Look, git: Git, app: 
   if (!app) return no(`No app is called ${name}. See: openrappter app list`);
   return atWork(home, set, `app ${slug(app.name)}`, async () => {
     const l = await look(home, set, buildState(home), app), git = ownGit(app.folder);
-    if (l.problem) return no(`${app.name}: ${l.problem}.`);
+    if (l.problem && !l.copyOnly) return no(`${app.name}: ${l.problem}.`);
     if (!l.on) return no(`${app.name}: no branch is checked out there. Check out the one you use first.`);
     if (l.on === branch) return no(`${app.name}: the branch "${branch}" is checked out there. Check out the one you use first.`);
     const loose = await git('status', '--porcelain');
@@ -471,9 +508,30 @@ async function atHome(home: string, name: string, act: (l: Look, git: Git, app: 
     return act(l, git, app);
   });
 }
+/**
+ * What lies in the owner's folder where a version puts a file that `from` does not have. Git takes such a file for its own to
+ * overwrite when it is ignored, and it is in no commit: a list of passwords, a database.
+ */
+async function inTheWay(git: Git, at: string, from: string, to: string) {
+  const news = (await git('diff-tree', '-r', '-z', '--no-renames', '--diff-filter=A', '--name-only', from, to)).split('\0').filter(Boolean);
+  if (!news.length) return [];
+  const known = new Set((await git('ls-files', '-z')).split('\0'));
+  return [...new Set(news.flatMap(path => {
+    const parts = path.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const part = parts.slice(0, i).join('/'), is = lstatSync(join(at, part), { throwIfNoEntry: false });
+      if (!is) return [];
+      if (i === parts.length || !is.isDirectory()) return known.has(part) ? [] : [part];
+    }
+    return [];
+  }))];
+}
+const wayWords = (paths: string[]) => `${paths.slice(0, 3).join(', ')} ${paths.length > 1 ? 'lie' : 'lies'} in your folder and in no commit, and would be overwritten. Move ${paths.length > 1 ? 'them' : 'it'} away first`;
 /** Put the owner's branch back where it was, and only if nobody has moved it since. */
-async function goBack(git: Git, from: string, to: string) {
+async function goBack(git: Git, at: string, from: string, to: string) {
   if (await maybe(git, 'rev-parse', 'HEAD') !== from) return 'its branch moved meanwhile, so it was left as it is';
+  const way = await inTheWay(git, at, from, to);
+  if (way.length) return `your version was not put back: ${wayWords(way)}, then run: git reset --keep ${to}`;
   return git('reset', '--quiet', '--keep', to).then(() => undefined, error => `git could not put the files back: ${tail(String(error.stderr || error.message), 300)}. Before it was ${to}`);
 }
 /** Undo what an install did: with the app's own word for it, or by installing the version that lies there again. */
@@ -498,9 +556,11 @@ const wentBack = 'its owner went back';
 export const take = (home: string, deps: Deps, name: string) => atHome(home, name, async (l, git, app) => {
   if (!l.waiting || !l.tip) return { status: 'nothing', message: `${app.name}: nothing waits.` };
   const from = l.head!, what = await git('log', '--reverse', '--no-merges', '--format=- %s', `${from}..${l.tip}`);
+  const way = await inTheWay(git, app.folder, from, l.join ? (await joinMain(git, l.tip, from)).tree : l.tip);
+  if (way.length) return { status: 'refused', message: `${app.name}: not taken: ${wayWords(way)}.` };
   try {
     if (l.join) await git('merge', '--quiet', '--no-ff', '--no-edit', '-m', `Take ${changes(l.waiting).replace(/ waits?$/, '')} from ${branch}`, l.tip);
-    else await git('merge', '--quiet', '--ff-only', l.tip);
+    else await git('merge', '--quiet', '--ff-only', '--no-overwrite-ignore', l.tip);
   } catch (error) {
     await maybe(git, 'merge', '--abort');
     return { status: 'gave-up', message: `${app.name}: not taken, git could not merge it: ${tail(String((error as { stderr?: string; stdout?: string }).stdout || (error as { stderr?: string }).stderr), 300)}` };
@@ -520,7 +580,7 @@ export const take = (home: string, deps: Deps, name: string) => atHome(home, nam
     if (code !== 0) failed = `its install failed: ${tail(out, 400)}`;
   }
   if (failed) {
-    const stuck = await goBack(git, to, from);
+    const stuck = await goBack(git, app.folder, to, from);
     const undone = installing && !stuck ? ` ${await uninstall(deps, home, app.folder, said, await manifestAt(git, from))}` : '';
     return { status: 'gave-up', message: `${app.name}: not taken, ${failed}\n${stuck ? `And ${stuck}.` : 'Your version is back as it was.'}${undone}` };
   }
@@ -541,8 +601,10 @@ export const back = (home: string, deps: Deps, name: string) => atHome(home, nam
   if (!t) return { status: 'nothing', message: `${app.name}: there is no take to undo.` };
   if (l.on !== t.branch) return { status: 'refused', message: `${app.name}: it was taken on the branch ${t.branch}, and ${l.on} is checked out.` };
   if (l.head !== t.to) return { status: 'refused', message: `${app.name}: there are newer commits on top of what was taken. Undo it among them with git revert, or go back by hand to ${t.from}.` };
+  const way = await inTheWay(git, app.folder, t.to, t.from);
+  if (way.length) return { status: 'refused', message: `${app.name}: ${wayWords(way)}.` };
   const taken = await manifestAt(git, t.to);
-  const stuck = await goBack(git, t.to, t.from);
+  const stuck = await goBack(git, app.folder, t.to, t.from);
   if (stuck) return { status: 'gave-up', message: `${app.name}: ${stuck}.` };
   const s = await noteTake(home, l, app, undefined);
   // Its owner did not want it: the next turn waits for a new version, a new fault or another model.

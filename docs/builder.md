@@ -71,7 +71,8 @@ A newer model finds what an older one missed. With `--apps` the builder also tak
 `openrappter app add <folder>`: one change with a test at a time, kept on a branch `ouroboros` in the app's own repository until
 you take it. [Your own apps](apps.md) says how a turn goes, what is thrown away, and how an app asks OpenRappter something.
 
-- **After everything of its own.** A repair, a fault or a step of growth that could start now goes first. A turn counts toward `perDay`.
+- **After everything of its own.** A repair, a fault or a step of growth that could start now goes first; one that has to wait,
+  because `maxOpen` pull requests are open, does not hold an app up. A turn counts toward `perDay`.
 - **Off until you turn it on**, and `openrappter builder on` sets everything anew, so name `--apps` each time.
   `openrappter app turn <name>` is one turn now, also while the builder is off.
 - What waits for you is in `openrappter builder`, and in the lines a member's check gives while the builder is on.

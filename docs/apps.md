@@ -41,7 +41,8 @@ pass twice, fail when the app's files are empty, and run a test that is added la
 1. The builder copies the app at its current commit into its own folder. The check has to pass twice before anything changes.
 2. The writer gets the app, the faults the app wrote down, why the last tries were thrown away, and a method: the hand of the
    Ouroboros deck in RAR, shortened. It makes one change with a test.
-3. The change is kept only if every file that was a test is as it was, the new test fails on the old app and passes on the new
+3. The change is kept only if every file that was a test is as it was, so is what those
+   stand on (snapshots, examples, set-up, the scripts the check runs), the new test fails on the old app and passes on the new
    one, everything passes twice, the private text check is clean, and a second assistant that may only read has no objection.
    No answer is an objection.
 4. A kept change is a commit on the branch `ouroboros`. Your files, the branch you are on and your remotes are not touched.
@@ -54,9 +55,19 @@ five changes wait for you. After `back` it rests until one of the three, or unti
 A fault it wrote down is off the list once you take the change that mends it, or when the writer finds it was mended
 before. Written down again, it is new.
 
+Two things keep an app from changing:
+
+- **A link in it that leads out of its folder.** Through it a turn on a copy would reach your own files, so none starts and
+  `openrappter app list` names the link.
+- **A check that runs a file of the app itself**, such as `["python3", "app.py", "--selftest"]`: what the check runs is never
+  changed, so that file stays as it is. Put the tests in files of their own. Which files a check runs is read from the
+  command, the npm scripts, the Makefile and the shell scripts it names. What a program puts together while it runs is not
+  seen there; the second assistant is what is left for that.
+
 ### Take and back
 
-`take` needs a working copy with nothing uncommitted. It merges, runs the check, then `install`. If one fails, your version
+`take` needs a working copy with nothing uncommitted, and refuses when a file git ignores lies where the change puts one of
+its own; `back` refuses the same way. It merges, runs the check, then `install`. If one fails, your version
 is put back as it was; when `install` had begun, `undo` runs, or without an `undo` the `install` of the version before.
 `back` does the same to the last take, as long as nothing was committed since. Only you run either.
 
@@ -64,6 +75,11 @@ is put back as it was; when `install` had begun, `undo` runs, or without an `und
 
 - The check, the new tests and `install` run as you, with no sandbox. Tokens in the environment are not passed on, but what
   is on your disk is within reach.
+- The writer may run the check itself. Where you keep an assistant's sign-in in the environment (`ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `COPILOT_GITHUB_TOKEN`), that assistant has to have it, so claude and
+  copilot are told to keep it from what they run, and neither gets the other's. That is their word, not a wall: a program
+  that runs as you can look at other programs of yours. An assistant of your own in `builder.writer` gets these names and
+  may pass them on. Sign in with the assistant's own login instead if the app's code is not to be trusted with them.
 - The app's code and the faults it wrote down go to your coding assistant, and through it to that company's model.
 - A second assistant is not a person. Read the branch before you take it: `git diff HEAD...ouroboros`.
 

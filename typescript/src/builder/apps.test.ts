@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { steers } from './steers.js';
 import { registerAppCommand } from '../cli/app.js';
 import { registerBuilderCommand } from '../cli/builder.js';
 import { closeFinding, note } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { appLines, back, dress, lookAtApps, nextApp, readManifest, take, turn } from './apps.js';
+import { appLines, back, dress, lookAtApps, mayTurn, nextApp, readManifest, take, turn } from './apps.js';
 import { buildSettings, buildState, run, storeState, type Deps, type State } from './index.js';
 import { tendAll } from './watch.js';
 
@@ -66,9 +67,23 @@ describe('what an app says about itself', () => {
   });
 
   it('gives the assistants the model, spelled as each knows it, and the program the check needs', () => {
-    expect(dress(['claude', '-p', '{prompt}', '--allowedTools', 'Read'], 'claude-opus-5.6', ['node'])).toEqual(['claude', '-p', '{prompt}', '--allowedTools', 'Read,Bash(node:*)', '--model', 'claude-opus-5-6']);
-    expect(dress(['copilot', '-p', '{prompt}'], 'claude-opus-5.6', ['node'])).toEqual(['copilot', '-p', '{prompt}', '--model', 'claude-opus-5.6', '--no-custom-instructions', '--allow-tool', 'shell(node:*)']);
+    expect(dress(['claude', '-p', '{prompt}', '--allowedTools', 'Read'], 'claude-opus-5.6', ['node'])).toEqual(['/usr/bin/env', '-u', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1', 'claude', '-p', '{prompt}', '--allowedTools', 'Read,Bash(node:*)', '--model', 'claude-opus-5-6']);
+    expect(dress(['copilot', '-p', '{prompt}'], 'claude-opus-5.6', ['node'])).toEqual(['/usr/bin/env', '-u', 'ANTHROPIC_API_KEY', '-u', 'ANTHROPIC_AUTH_TOKEN', '-u', 'CLAUDE_CODE_OAUTH_TOKEN', 'copilot', '-p', '{prompt}', '--model', 'claude-opus-5.6', '--secret-env-vars=COPILOT_GITHUB_TOKEN', '--no-custom-instructions', '--allow-tool', 'shell(node:*)']);
     expect(dress(['mine', '--as={model}'], 'm')).toEqual(['mine', '--as=m']);
+  });
+
+  it('keeps the sign-ins from the check that the writer may run', async () => {
+    // Stand-ins: each says what it was started with, and what a command of its own would get by the word it was given.
+    const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'COPILOT_GITHUB_TOKEN'];
+    for (const name of names) vi.stubEnv(name, 'x');
+    const seen = `const all=${JSON.stringify(names)},has=all.filter(n=>process.env[n]);`;
+    mkdirSync(join(root, 'bin'));
+    writeFileSync(join(root, 'bin', 'copilot'), `#!${process.execPath}\n${seen}const kept=(process.argv.find(a=>a.startsWith('--secret-env-vars='))??'').split('=')[1]?.split(',')??[];console.log(has+'|'+has.filter(n=>!kept.includes(n)))`, { mode: 0o755 });
+    writeFileSync(join(root, 'bin', 'claude'), `#!${process.execPath}\n${seen}console.log(has+'|'+has.filter(n=>!(process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB&&/^(ANTHROPIC|CLAUDE)/.test(n))))`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${join(root, 'bin')}:${process.env.PATH}`);
+    const start = async (words: string[]) => (await run(dress(words, 'm', ['node']), root, 20_000, true)).out.trim();
+    expect(await start(['copilot'])).toBe('COPILOT_GITHUB_TOKEN|');
+    expect(await start(['claude'])).toBe(`${names.slice(0, 3)}|`);
   });
 
   it('loads settings and a memory from before there were apps', () => {
@@ -109,11 +124,11 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
   });
 
   it.each<[string, () => void, RegExp]>([
-    ['a test that was there changed', () => writer(mends + newTest + `fs.appendFileSync('test/tip.test.cjs','//');` + says()), /changes or removes a test that was there: test\/tip\.test\.cjs/],
+    ['a test that was there changed', () => writer(mends + newTest + `fs.appendFileSync('test/tip.test.cjs','//');` + says()), /changes or removes a test that was there, .*: test\/tip\.test\.cjs/],
     ['no new test', () => writer(mends + says()), /There is no new test/],
     ['a new test that passes on the old app', () => writer(mends + put('test/more.test.cjs', test('more', 'x.tip(10),1')) + says()), /passes on the old app too/],
     ['a check that fails with the change', () => writer(put('tip.cjs', code.replace('n / 10', 'n / 9').replace('n / people', '9')) + newTest + says()), /does not pass twice with the change/],
-    ['what decides which tests run', () => writer(mends + newTest + put('package.json', '{"type":"commonjs"}') + says()), /changes what decides which tests run: package\.json/],
+    ['what decides which tests run', () => writer(mends + newTest + put('package.json', '{"type":"commonjs"}') + says()), /changes what decides which tests run, .*: package\.json/],
     ['what the app says to leave alone', () => writer(mends + newTest + put('data/old.txt', 'x') + says()), /says to leave alone: data\/old\.txt/],
     ['private text', () => writer(mends + newTest + put('note.md', 'Ask Kitchen-Box') + says()), /private text: a name or address of this pack/],
     ['nothing changed', () => writer(says()), /no file changed/],
@@ -135,6 +150,65 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(told('writer')).toContain('What was tried and thrown away');
     expect(await one()).toMatchObject({ due: undefined, memory: { refusals: 2 } });
     expect(appLines([await one()])[0]).toMatch(/two changes in a row were thrown away/);
+  });
+
+  it.each<[string, string[], Record<string, string>, string, string, RegExp]>([
+    ['the script it runs', ['sh', 'run-tests.sh'], { 'run-tests.sh': 'node --test\n' }, 'run-tests.sh', 'node --test test/split.test.cjs\n', /what the check itself runs: run-tests\.sh/],
+    ['a script that script runs', ['sh', '-c', 'cd . && ./ci/all.sh'], { 'ci/all.sh': '#!/bin/sh\nset -e\n. "$(dirname "$0")/lib.sh"\nall\n', 'ci/lib.sh': 'all() { node --test; }\n' }, 'ci/lib.sh', 'all() { node --test test/split.test.cjs; }\n', /what the check itself runs: ci\/lib\.sh/],
+    ['the script of a package script', ['npm', 'test', '--silent'], { 'package.json': '{"scripts":{"test":"npm run -s verify","verify":"node scripts/verify.mjs"}}', 'scripts/verify.mjs': `import './run.mjs';`, 'scripts/run.mjs': `import{execFileSync}from'child_process';execFileSync('node',['--test'],{stdio:'inherit'});` }, 'scripts/run.mjs', `import{execFileSync}from'child_process';execFileSync('node',['--test','test/split.test.cjs'],{stdio:'inherit'});`, /what the check itself runs: scripts\/run\.mjs/],
+    ['a snapshot beside the source', ['node', '--test'], { 'src/__snapshots__/tip.snap': '10' }, 'src/__snapshots__/tip.snap', '11', /what one is held against: src\/__snapshots__\/tip\.snap/],
+    ['set-up of the tests', ['node', '--test'], { 'src/setupTests.js': '1' }, 'src/setupTests.js', '2', /what one is held against: src\/setupTests\.js/],
+    ['set-up only the settings name', ['node', '--test'], { 'jest.config.js': `module.exports = { setupFilesAfterEnv: ['<rootDir>/src/before.js'] };`, 'src/before.js': '1' }, 'src/before.js', '2', /what the check itself runs: src\/before\.js/],
+  ])('throws a change away that also changes %s', async (_, check, more, path, text, why) => {
+    withCheck({ check });
+    commit(more);
+    for (const file of Object.keys(more)) if (file.endsWith('.sh')) git('update-index', '--chmod=+x', file);
+    if (git('diff', '--cached', '--name-only')) { git('commit', '-qm', 'x'); git('checkout', '-q', '--', '.'); }
+    writer(mends + newTest + put(path, text) + says());
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'gave-up', message: expect.stringMatching(why) });
+    expect(branches()).toEqual(['refs/heads/mine']);
+    // Without it the same change is kept.
+    writer(mends + newTest + says());
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+  });
+
+  it('gives the old app the snapshot of a new test, or it fails only for want of that', async () => {
+    withCheck();
+    writer(mends + put('src/__snapshots__/more.snap', '1') + put('test/more.test.cjs', `const t=require('node:test'),a=require('node:assert');t('x',()=>a.equal(require('fs').readFileSync('src/__snapshots__/more.snap','utf8'),String(require('../tip.cjs').tip(10))));`) + says());
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ message: expect.stringContaining('passes on the old app too') });
+  });
+
+  it('tells what a check runs from what it only looks at, and from the app', async () => {
+    const all: Record<string, string> = { 'app.py': '', 'web/app.js': '', 'tools/check.py': 'import lib\nfrom app import x\n', 'tools/lib.py': '', 'web/verify.mjs': `import './app.js'`, 'web/start.sh': '', Makefile: 'run:\n\tsh web/start.sh\ncheck: lint\n\t@python3 tools/check.py\nlint:\n\teslint web/app.js\n',
+      'package.json': '{"scripts":{"start":"sh web/start.sh","pretest":"node --check web/app.js","test":"node web/verify"}}' };
+    const ran = async (...check: string[]) => [...await steers(check, Object.keys(all), async path => all[path])].sort();
+    expect(await ran('make', 'check')).toEqual(['tools/check.py', 'tools/lib.py']);
+    expect(await ran('npm', 't')).toEqual(['web/verify.mjs']);
+    expect(await ran('sh', '-c', 'python3 -m py_compile app.py && cd web && node verify.mjs')).toEqual(['web/verify.mjs']);
+    expect(await ran('python3', '-m', 'unittest', 'discover', '-s', 'test')).toEqual([]);
+    expect(await ran('python3', 'app.py', '--selftest')).toEqual(['app.py']);
+  });
+
+  it('starts no turn on an app with a link that leads out of it, and writes through none', async () => {
+    writeFileSync(join(root, 'mine.txt'), 'years of work'); mkdirSync(join(root, 'photos'));
+    const checks = put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log('{"check":["node","--test"]}')`;
+    for (const [name, to] of [['data', '../mine.txt'], ['pictures', join(root, 'photos')], ['lib/up', '../lib/../../mine.txt']]) {
+      mkdirSync(join(app, 'lib'), { recursive: true });
+      symlinkSync(to, join(app, name));
+      commit({ 'lib/a.txt': name });
+      writer(checks);
+      expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'refused', message: expect.stringContaining(`leads out of its folder (${name})`) });
+      expect((await one()).due).toBeUndefined();
+      expect(appLines([await one()])[0]).toContain(name);
+      rmSync(join(app, name)); commit({});
+    }
+    // Links within the app are no trouble, to a file or to a folder.
+    symlinkSync('tip.cjs', join(app, 'main.cjs')); symlinkSync('../lib', join(app, 'lib', 'same'));
+    commit({});
+    // The writer puts one where the builder writes next.
+    writer(`fs.symlinkSync(${JSON.stringify(join(root, 'mine.txt'))},'openrappter.json');` + checks);
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+    expect(readFileSync(join(root, 'mine.txt'), 'utf8')).toBe('years of work');
   });
 
   it('makes no change to an app whose own check fails, and asks no assistant', async () => {
@@ -233,6 +307,22 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     configure({ mode: 'off', appTurns: true });
     expect(await tend()).toEqual([]);
   });
+
+  it('is not held up by a fault that has to wait for a pull request to close', async () => {
+    withCheck();
+    note(home, 'stall', 'gateway', 'It stalled');
+    const open = { outcome: 'opened', pr: 7, at: Date.now(), subject: 's' };
+    storeState(home, { ...buildState(home), attempts: { aaaaaaaaaaaa: open } as unknown as State['attempts'] });
+    const own = (more: object) => { configure({ mode: 'pr', appTurns: true, ...more }); return mayTurn(buildSettings(home), buildState(home), true); };
+    expect(own({ maxOpen: 2 })).toBe(false); // The fault can start, so it goes first.
+    expect(own({ maxOpen: 1 })).toBe(true);
+    const said: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation(text => { said.push(String(text)); });
+    const program = new Command().exitOverride();
+    registerBuilderCommand(program);
+    await program.parseAsync(['node', 'openrappter', 'builder']);
+    expect(said.join('\n')).toMatch(/Next app: Tip Jar\nWaiting: 1 pull requests of its own still open\.[^]*It starts by itself/);
+  });
 });
 
 describe.skipIf(process.platform === 'win32')('take and back', () => {
@@ -260,6 +350,28 @@ describe.skipIf(process.platform === 'win32')('take and back', () => {
     expect(await back(home, deps, 'tip-jar')).toMatchObject({ status: 'nothing' });
     await take(home, deps, 'tip-jar');
     expect((await one()).due).toBe('again'); // They took it after all.
+  });
+
+  it('overwrites no file that git ignores, in either direction', async () => {
+    commit({ '.gitignore': 'secrets/\n*.db\n', 'old.db': 'tracked' });
+    git('add', '-f', 'old.db'); git('commit', '-qm', 'x');
+    const mine = withCheck();
+    writer(mends + newTest + `fs.rmSync('old.db');` + put('notes.md', 'x') + says());
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+    writeFileSync(join(app, '.git', 'info', 'exclude'), 'notes.md\ntest/split.test.cjs\n');
+    for (const path of ['notes.md', 'test/split.test.cjs']) {
+      writeFileSync(join(app, path), 'years of work');
+      expect(await take(home, deps, 'tip-jar')).toMatchObject({ status: 'refused', message: expect.stringContaining(`${path} lies in your folder and in no commit`) });
+      expect([git('rev-parse', 'HEAD'), readFileSync(join(app, path), 'utf8')]).toEqual([mine, 'years of work']);
+      rmSync(join(app, path));
+    }
+    expect(await take(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+    writeFileSync(join(app, 'old.db'), 'years of work');
+    expect(await back(home, deps, 'tip-jar')).toMatchObject({ status: 'refused', message: expect.stringContaining('old.db lies in your folder') });
+    expect(readFileSync(join(app, 'old.db'), 'utf8')).toBe('years of work');
+    rmSync(join(app, 'old.db'));
+    expect(await back(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+    expect([git('rev-parse', 'HEAD'), readFileSync(join(app, 'old.db'), 'utf8')]).toEqual([mine, 'tracked']);
   });
 
   it('joins it with what the owner did meanwhile, and does not undo that', async () => {

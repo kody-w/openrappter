@@ -30,11 +30,11 @@ Read AGENTS.md, CLAUDE.md or the README, where there is one, for how this app is
 Use made-up names and example.com addresses in everything you write.`;
 
 export interface AppFault { id: string; what: string; detail: string; count: number }
-export const change = (app: About, faults: AppFault[], earlier: { title: string; why: string }[]) => `# Make one change that makes this app better
+export const change = (app: About, faults: AppFault[], earlier: { title: string; why: string }[], judges: string[]) => `# Make one change that makes this app better
 
 ${about(app)}
 Its check, run from the top folder: ${data(app.check)}. It passes now.
-${app.leaveAlone.length ? `Leave these alone; a change that touches them is thrown away: ${app.leaveAlone.join(', ')}.\n` : ''}
+${app.leaveAlone.length ? `Leave these alone; a change that touches them is thrown away: ${app.leaveAlone.join(', ')}.\n` : ''}${judges.length ? `The check runs these or is set up by them, so they stay as they are too: ${judges.join(', ')}.\n` : ''}
 ${place}
 
 ## The method (from the Ouroboros deck in RAR)
@@ -56,7 +56,9 @@ ${earlier.map(e => `- ${data(e.title)}: ${data(e.why)}`).join('\n')}
 
 A program checks these before anybody reads the change. One that breaks any is thrown away, and there is no second round:
 - The new test is in a NEW file, with a name or place that says it is one (test/…, *.test.*, test_*.py). Every file that was a
-  test stays as it is, to the byte. So do openrappter.json and what decides which tests run (package.json, configurations).
+  test stays as it is, to the byte. So do
+  openrappter.json, what decides which tests run (package.json, configurations), what the check itself runs, and the snapshots,
+  examples and set-up of the tests that were there.
 - With only the new test files put into the old app, its check fails. With your change it passes, twice.
 - At most 40 files and 2000 lines, no binary files, no links, nothing git ignores.
 - Another AI that sees only the difference has no objection.

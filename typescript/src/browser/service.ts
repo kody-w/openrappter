@@ -42,6 +42,7 @@ interface Page {
   $$(selector: string): Promise<ElementHandle[]>;
   close(): Promise<void>;
   isClosed(): boolean;
+  on(event: 'crash', listener: () => void): unknown;
 }
 
 interface ElementHandle {
@@ -167,7 +168,7 @@ export class BrowserService extends EventEmitter {
   }
 
   private async start(): Promise<void> {
-    await this.close();
+    await this.end();
     const { chromium } = await import('playwright-core');
     if (!this.config.privateAddresses) this.door = await publicOnly();
     const options = {
@@ -175,7 +176,8 @@ export class BrowserService extends EventEmitter {
       // Stopping is the program's own business: Playwright would end it in the middle, or keep it from ending at all.
       handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
       // Chrome goes around a proxy for its own computer unless told not to, and WebRTC goes around it always.
-      ...(this.door && { proxy: { server: this.door.server, bypass: '<-loopback>' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] }),
+      // Chrome knows the first name of that switch, the bundled Chromium the second.
+      ...(this.door && { proxy: { server: this.door.server, bypass: '<-loopback>' }, args: ['webrtc', 'force-webrtc'].map(name => `--${name}-ip-handling-policy=disable_non_proxied_udp`) }),
     };
     const failed: string[] = [];
     // The Chrome that is already on the computer comes first: nothing to download, and it plays every film.
@@ -193,15 +195,20 @@ export class BrowserService extends EventEmitter {
       }
       this.context = await this.browser.newContext({ viewport: this.config.viewport, userAgent: this.config.userAgent });
     } catch (error) {
-      await this.close();
+      await this.end();
       throw error;
     }
   }
 
   /**
-   * Close the browser
+   * Close the browser, also one that is still starting
    */
   async close(): Promise<void> {
+    await this.starting?.catch(() => { /* whoever started it is told */ });
+    await this.end();
+  }
+
+  private async end(): Promise<void> {
     const { browser, door } = this;
     this.browser = this.context = this.door = null;
     this.pages.clear();
@@ -215,9 +222,12 @@ export class BrowserService extends EventEmitter {
   async newPage(): Promise<string> {
     await this.initialize();
 
-    const page = await this.context!.newPage();
+    if (!this.context) throw new Error('The browser was closed.');
+    const page = await this.context.newPage();
     const pageId = `page_${++this.pageCounter}`;
     this.pages.set(pageId, page);
+    // A crashed page never says that it is closed.
+    page.on('crash', () => { this.pages.delete(pageId); void page.close().catch(() => { /* it was gone already */ }); });
 
     return pageId;
   }

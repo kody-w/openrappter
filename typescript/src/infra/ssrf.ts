@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net';
+import { networkInterfaces } from 'node:os';
 
 export interface SSRFValidationResult {
   safe: boolean;
@@ -14,8 +15,15 @@ for (const [net, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::'
 /** Whether an address belongs to this computer, its network, or nobody in public. */
 export function isPrivateIP(address: string): boolean {
   const kind = isIP(address);
+  if (kind === 0) return false;
+  // At home, IPv6 gives every machine an address that is also good outside. They change, so they are read each time.
+  const near = new BlockList();
+  for (const { address: own, cidr, family } of Object.values(networkInterfaces()).flatMap(each => each ?? [])) {
+    const prefix = Number(cidr?.split('/')[1]), type = family === 'IPv6' ? 'ipv6' : 'ipv4';
+    if (prefix) near.addSubnet(own, prefix, type); else near.addAddress(own, type);
+  }
   // BlockList judges ::ffff:a.b.c.d by its IPv4 rules.
-  return kind !== 0 && closed.check(address, kind === 6 ? 'ipv6' : 'ipv4');
+  return [closed, near].some(list => list.check(address, kind === 6 ? 'ipv6' : 'ipv4'));
 }
 
 export function validateUrlForSSRF(url: string): SSRFValidationResult {

@@ -1,10 +1,13 @@
+import { createSocket } from 'node:dgram';
 import { readFile, rm } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { createServer, request, type Server } from 'node:http';
+import { createServer as createSocketServer, type AddressInfo } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { BrowserAgent } from '../agents/BrowserAgent.js';
+import { isPrivateIP } from '../infra/ssrf.js';
+import { publicOnly } from './public-only.js';
 import { BrowserService } from './service.js';
 
 /** One second of silence. */
@@ -86,6 +89,65 @@ it.skipIf(!started)('starts once for two at a time, comes back after a crash, an
     await inside.browser.close();
     expect(await service.navigate(`${home}/`)).toMatchObject({ title: 'Shop' });
   } finally {
+    await service.close();
+  }
+}, 60_000);
+
+it('survives answers that are not proper HTTP, and passes on the proper ones', async () => {
+  const answers = ['HTTP/1.1 000 X\r\n\r\n', 'HTTP/1.1 099 X\r\n\r\n', 'nonsense', 'HTTP/1.1 200 OK\r\nTrailer: X-A\r\nContent-Length: 2\r\n\r\nok', 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n'];
+  const site = createSocketServer(socket => { socket.on('error', () => {}).once('data', () => socket.end(answers.shift() ?? '')); });
+  await new Promise<void>(done => site.listen(0, '127.0.0.1', done));
+  const door = await publicOnly(() => false), { hostname, port } = new URL(door.server);
+  const ask = () => new Promise<string>(done => {
+    request({ host: hostname, port, path: `http://127.0.0.1:${(site.address() as AddressInfo).port}/`, agent: false }, async answer => {
+      let body = '';
+      for await (const part of answer) body += part;
+      done(`${answer.statusCode} ${body}`);
+    }).on('error', () => done('nothing')).end();
+  });
+  try {
+    const heard: string[] = [];
+    while (answers.length) heard.push(await ask());
+    expect(heard).toEqual(['nothing', 'nothing', '502 ', '200 ok', '200 ok']);
+  } finally {
+    door.close();
+    site.close();
+  }
+});
+
+it('counts every address this computer has as its own', () => {
+  const own = Object.values(networkInterfaces()).flatMap(each => each ?? []).map(each => each.address);
+  expect(own.filter(address => !isPrivateIP(address))).toEqual([]);
+  expect(['1.1.1.1', '2606:4700:4700::1111'].filter(isPrivateIP)).toEqual([]);
+});
+
+it.skipIf(!started)('sends nothing around the guard, survives a crashed tab, and closes while it starts', async () => {
+  const inside = (service: BrowserService) => service as unknown as { browser: unknown; pages: Map<string, { goto(url: string): Promise<unknown>; evaluate(script: string): Promise<unknown> }> };
+  const ear = createSocket('udp4');
+  let heard = 0;
+  ear.on('message', () => heard++);
+  await new Promise<void>(done => ear.bind(0, '127.0.0.1', done));
+  const service = new BrowserService();
+  try {
+    const page = inside(service).pages.get(await service.newPage())!;
+    await page.evaluate(`(async () => {
+      const call = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ear.address().port}' }] });
+      call.createDataChannel('x');
+      await call.setLocalDescription(await call.createOffer());
+      await new Promise(done => setTimeout(done, 1500));
+    })()`);
+    expect(heard).toBe(0);
+    await page.goto('chrome://crash').catch(() => {});
+    await vi.waitFor(() => expect(inside(service).pages.size).toBe(0), 5_000);
+    expect((await service.navigate(`${home}/`)).error).toMatch(/not allowed/);
+    await expect(service.newPage()).resolves.toBeTruthy();
+    await service.close();
+    const going = service.newPage().catch((error: Error) => error.message);
+    await service.close();
+    await going;
+    expect(inside(service).browser).toBeNull();
+  } finally {
+    ear.close();
     await service.close();
   }
 }, 60_000);

@@ -161,3 +161,9 @@ it.skipIf(!started)('can still close what was opened while it closed', async () 
   await agent.execute({ action: 'close' });
   expect(browser.browser === null).toBe(true);
 }, 60_000);
+
+it('makes one service for two first calls at once', async () => {
+  const agent = new BrowserAgent() as unknown as { getBrowser(): Promise<unknown> };
+  const [one, other] = await Promise.all([agent.getBrowser(), agent.getBrowser()]);
+  expect(one === other).toBe(true);
+});

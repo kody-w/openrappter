@@ -83,7 +83,7 @@ export class BrowserAgent extends BasicAgent {
   private async getBrowser() {
     if (!this.browser) {
       const { BrowserService } = await import('../browser/service.js');
-      this.browser = new BrowserService(this.config);
+      this.browser ??= new BrowserService(this.config);
     }
     return this.browser;
   }

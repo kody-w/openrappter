@@ -31,7 +31,7 @@ export function steps(root: string): Step[] {
 }
 
 /** What it would build now. What is broken comes first; a step of growth waits until nothing is or it has its turn (growthsTurn), until
- * the owner allowed them, and until the one before it is merged or closed. While a test fails on main itself, growth waits. */
+ * the owner allowed them, and until the one before it is merged or closed. A test that fails on main itself goes before growth until it was tried. */
 export function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Job | undefined {
   const faults = workList(home, set.faults, now), fault = next<Job>(faults, s);
   if (!set.grow || openPulls(s).some(([id, a]) => isStep(id, a)) || fault && (!growthsTurn(s) || next(faults.filter(isFailOnMain), s))) return fault;

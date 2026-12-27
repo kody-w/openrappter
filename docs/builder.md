@@ -59,7 +59,7 @@ What it must not touch.
 - **One at a time**: the next one waits until the last is merged or closed. One that waits is not counted in `maxOpen`: it never holds up the mending, and
   its repair comes after that of a fault. This is per machine: with `--grow` on several, each can have one open.
 - **It has its turn.** Something is always broken somewhere: from 23 to 25 December 2026 the builder opened 15 pull requests, all for faults, while
-  13 steps lay waiting. So after three faults one step goes first, inside the same `perDay`. While a test fails on `main` itself, growth waits.
+  13 steps lay waiting. So after three faults one step goes first, inside the same `perDay`. A test that fails on `main` itself goes before it, until that fault was tried.
 - **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
 - **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.

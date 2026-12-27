@@ -288,6 +288,10 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     note(home, 'stall', 'gateway', 'It stalled');
     const red = note(home, 'test', failsOnMain('a.test.ts'), 'It fails')!;
     expect(first()?.id).toBe(fault.id);
+    // Tried once, it holds growth up no longer: what comes of it has its own road.
+    did(red.id, 5, 'gave-up', red.subject);
+    expect(first()?.file).toBe('growth/a.md');
+    delete s.attempts[red.id];
     closeFinding(home, red.id, 'gone');
     // One at a time; after it, three faults have their turn again.
     const step = first()!;

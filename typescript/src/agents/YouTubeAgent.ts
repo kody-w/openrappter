@@ -133,7 +133,10 @@ export class YouTubeAgent extends BasicAgent {
         for (const end = Date.now() + seconds * 1000; ;) {
           const found = await page<T>(code);
           if (found) return found;
-          if (Date.now() > end) throw new Error(`YouTube did not show ${what}. The upload was not finished; look at the open tab.`);
+          if (Date.now() > end) {
+            const says = await page<string>(`return [...new Set(findAll('.error-short, .error-area, .error-message').filter(e => e.offsetHeight).map(e => e.innerText.trim()))].join(' ')`);
+            throw new Error(`YouTube did not show ${what}.${says ? ` It says: ${squash(says).slice(0, 300)}.` : ''} The upload was not finished; look at the open tab.`);
+          }
           await sleep(500);
         }
       };
@@ -165,7 +168,12 @@ export class YouTubeAgent extends BasicAgent {
       await until('that the file arrived', `const p = find('ytcp-video-upload-progress'); return !!p && !/upload(ing|ed)? *\\d+ *%|uploading/i.test(p.innerText)`, 3600);
       await sending();
       await press('the button that posts it', '#done-button', 300);
-      await until('that it was posted', `return !find('#done-button')?.offsetParent`, 120);
+      // While its own checks still run YouTube asks once more; the person already said yes, and the checks go on after.
+      // The form stays open behind the box that says it is posted.
+      await until('that it was posted', `const open = tag => findAll(tag).find(d => find('tp-yt-paper-dialog', d)?.offsetHeight);
+        const asks = open('ytcp-prechecks-warning-dialog');
+        if (asks) { find('#secondary-action-button', asks)?.click(); return false; }
+        return !!open('ytcp-video-share-dialog') || !!open('ytcp-uploads-still-processing-dialog') || !find('#done-button')?.offsetParent;`, 120);
       // It is posted: a tab that will not close must not make it look as if it was not.
       await browser.call('close', { tabId }).catch(() => {});
       return url;
@@ -175,7 +183,9 @@ export class YouTubeAgent extends BasicAgent {
 
 /** YouTube builds its page from parts inside parts; an ordinary search does not look into all of them. */
 const FIND = `const find = (selector, root = document) => { const hit = root.querySelector(selector); if (hit) return hit;
-  for (const el of root.querySelectorAll('*')) { const deeper = el.shadowRoot && find(selector, el.shadowRoot); if (deeper) return deeper; } return null; };`;
+  for (const el of root.querySelectorAll('*')) { const deeper = el.shadowRoot && find(selector, el.shadowRoot); if (deeper) return deeper; } return null; };
+  const findAll = (selector, root = document) => [...root.querySelectorAll(selector),
+    ...[...root.querySelectorAll('*')].flatMap(el => el.shadowRoot ? findAll(selector, el.shadowRoot) : [])];`;
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 

@@ -67,6 +67,7 @@ End your answer with one JSON object and nothing after it. When you changed some
 {"changed": true, "title": "what a person notices, one line", "wrong": "what happened, when, and where in the code", "change": "what is different now", "fault": "the id from the list above, only if this puts that one right"}
 Nothing worth changing, or not possible:
 {"changed": false, "reason": "why"}
+To either, add "over": ["id"] for each report in the list that is not so any more in this code: you looked, and it was put right before you came.
 `;
 
 export const firstCheck = (app: About) => `# Write down what this app does today

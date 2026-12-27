@@ -165,6 +165,25 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'refused', message: expect.stringContaining('not from here') });
   });
 
+  it('lets go of a fault that was put right before, at once or with what waits', async () => {
+    const files = () => readdirSync(join(home, 'app-faults', 'tip-jar'));
+    withCheck();
+    fault('dddddddddddd', 'It stopped');
+    writer(`console.log('{"changed":false,"reason":"Nothing left","over":["dddddddddddd","eeeeeeeeeeee"]}')`);
+    expect((await turn(home, deps, 'Tip Jar')).status).toBe('nothing');
+    expect(files()).toEqual([]);
+    fault('dddddddddddd', 'It stopped'); // It happened again, so it is new.
+    expect((await one()).due).toBe('fault');
+    writer(mends + newTest + says({ over: ['dddddddddddd'] }));
+    expect((await turn(home, deps, 'Tip Jar')).status).toBe('kept');
+    expect(files()).toHaveLength(1); // The owner's version still has it.
+    writer(`console.log('{"changed":false,"reason":"Nothing left"}')`);
+    await turn(home, deps, 'Tip Jar');
+    expect(told('writer')).not.toContain('It stopped');
+    expect((await take(home, deps, 'Tip Jar')).status).toBe('kept');
+    expect(files()).toEqual([]);
+  });
+
   it('is due after a new version, model or fault, and rests when nothing is worth changing', async () => {
     withCheck();
     expect((await one()).due).toBe('new');
@@ -239,6 +258,8 @@ describe.skipIf(process.platform === 'win32')('take and back', () => {
     expect([git('rev-parse', 'HEAD'), git('status', '--porcelain'), inUse()]).toEqual([mine, '', code]);
     expect(await one()).toMatchObject({ waiting: 1, due: undefined }); // Its owner did not want it: no more by itself.
     expect(await back(home, deps, 'tip-jar')).toMatchObject({ status: 'nothing' });
+    await take(home, deps, 'tip-jar');
+    expect((await one()).due).toBe('again'); // They took it after all.
   });
 
   it('joins it with what the owner did meanwhile, and does not undo that', async () => {

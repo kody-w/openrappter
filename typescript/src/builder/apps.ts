@@ -173,8 +173,8 @@ const decides = (path: string) => /^(package\.json|package-lock\.json|conftest\.
 const under = (path: string, place: string) => place === '.' || path === place || path.startsWith(`${place}/`);
 
 const wrote = z.union([
-  z.object({ changed: z.literal(true), title: line(100), wrong: line(1500), change: line(1500), fault: z.string().optional() }),
-  z.object({ changed: z.literal(false), reason: line(600) }),
+  z.object({ changed: z.literal(true), title: line(100), wrong: line(1500), change: line(1500), fault: z.string().optional(), over: z.string().array().optional() }),
+  z.object({ changed: z.literal(false), reason: line(600), over: z.string().array().optional() }),
 ]);
 const wroteCheck = z.union([
   z.object({ check: argv('check'), for: line(300).optional() }),
@@ -334,8 +334,11 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         ? await ask('writer', 'task.md', firstCheck(about), wroteCheck, work, ['node', 'python3'])
         : await ask('writer', 'task.md', change(about, open, earlier(dir)), wrote, work, [program(about.check!)]);
       if (!answer) throw new Stopped(`The writer gave no usable answer: ${tail(out, 300) || 'it said nothing'}`);
+      // What the app wrote down before it was put right. Still so in the version its owner uses, it is kept until they take the changes.
+      const over = 'over' in answer ? open.filter(f => answer.over!.includes(f.id)).map(f => f.id) : [];
       if ('reason' in answer) {
-        remember('nothing', answer.reason, l.start!);
+        if (!l.waiting) for (const f of over) rmSync(join(faultsIn(home, id), `${f}.json`), { force: true });
+        remember('nothing', answer.reason, l.start!, l.waiting ? { answered: [...answered, ...over] } : { faults: seen.filter(f => !over.includes(f)) });
         return { status: 'nothing', message: `${app.name}: ${first ? 'no check could be written' : 'nothing worth changing'}. ${answer.reason}` };
       }
       const title = 'title' in answer ? answer.title : 'A first check of what it does today';
@@ -426,7 +429,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       await own('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance', clean, 'refs/heads/result');
       // Only from the very commit this began with: anything else there is somebody's work.
       await own('update-ref', '-m', `openrappter: ${title}`, ref, made, l.tip ?? '0'.repeat(made.length));
-      remember(first ? 'check' : 'kept', title, made, { answered: [...answered, ...fault ? [fault.id] : []] });
+      remember(first ? 'check' : 'kept', title, made, { answered: [...new Set([...answered, ...over, ...fault ? [fault.id] : []])] });
       const waiting = Number(await own('rev-list', '--count', '--no-merges', `HEAD..${made}`));
       return { status: 'kept', message: `${app.name}: kept: ${title}. ${changes(waiting)}: openrappter app take ${id}` };
     } catch (error) {
@@ -489,6 +492,8 @@ async function noteTake(home: string, before: Look, app: Settings['apps'][number
   return s;
 }
 
+const wentBack = 'its owner went back';
+
 /** Put what waits into the owner's version: merge, check, install. If any of it fails, everything is as before. */
 export const take = (home: string, deps: Deps, name: string) => atHome(home, name, async (l, git, app) => {
   if (!l.waiting || !l.tip) return { status: 'nothing', message: `${app.name}: nothing waits.` };
@@ -524,7 +529,8 @@ export const take = (home: string, deps: Deps, name: string) => atHome(home, nam
   const s = await noteTake(home, l, app, { from, to, branch: l.on!, at: Date.now(), installed: installing });
   // What this version puts right is no fault any more. Written down again, it counts as new.
   for (const id of answered) rmSync(join(faultsIn(home, l.slug), `${id}.json`), { force: true });
-  Object.assign(s.apps[l.slug], { answered: [], faults: s.apps[l.slug].faults.filter(f => !answered.includes(f)) });
+  Object.assign(s.apps[l.slug], { answered: [], faults: s.apps[l.slug].faults.filter(f => !answered.includes(f)),
+    ...s.apps[l.slug].why === wentBack ? { outcome: 'kept', why: 'its owner took it after all' } : {} });
   storeState(home, s);
   return { status: 'kept', message: `${app.name}: taken${installing ? ' and installed' : ''}:\n${what}\nNot as you like it? openrappter app back ${l.slug}` };
 });
@@ -540,7 +546,7 @@ export const back = (home: string, deps: Deps, name: string) => atHome(home, nam
   if (stuck) return { status: 'gave-up', message: `${app.name}: ${stuck}.` };
   const s = await noteTake(home, l, app, undefined);
   // Its owner did not want it: the next turn waits for a new version, a new fault or another model.
-  Object.assign(s.apps[l.slug], { outcome: 'nothing', why: 'its owner went back' });
+  Object.assign(s.apps[l.slug], { outcome: 'nothing', why: wentBack });
   storeState(home, s);
   const undone = t.installed ? await uninstall(deps, home, app.folder, taken, await manifestAt(git, t.from)) : '';
   return { status: / failed, so /.test(undone) ? 'gave-up' : 'kept', message: `${app.name}: back as it was before the last take.${undone ? ` ${undone}` : ''}\nThe changes still wait on the branch "${branch}". To drop them for good: git branch -D ${branch}` };

@@ -49,7 +49,10 @@ pass twice, fail when the app's files are empty, and run a test that is added la
 
 By itself it takes a turn when the model is another than last time, the app wrote down a new fault, or its commit
 changed. After a kept change it goes on, until a turn finds nothing worth changing, two in a row are thrown away, or
-five changes wait for you.
+five changes wait for you. After `back` it rests until one of the three, or until you take the changes after all.
+
+A fault it wrote down is off the list once you take the change that mends it, or when the writer finds it was mended
+before. Written down again, it is new.
 
 ### Take and back
 

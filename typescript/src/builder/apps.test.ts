@@ -189,6 +189,48 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(await ran('python3', 'app.py', '--selftest')).toEqual(['app.py']);
   });
 
+  it.each<[string, string[], Record<string, string>, string[]]>([
+    // Only given to a program, or named as what the app is: free to change.
+    ['a package\'s way in', ['node', '--test'], { 'package.json': '{"main":"./index.js","exports":{".":{"import":"./index.js","require":"./index.cjs"}},"imports":{"#x":{"import":"./src/main.ts"}}}' }, []],
+    ['a copy before the tests', ['npm', 'test'], { 'package.json': '{"scripts":{"pretest":"cp index.js dist/ && cp -r src dist","test":"node --test"}}' }, []],
+    ['what coverage is taken of', ['pytest', '--cov=app'], {}, []],
+    ['coverage of a run', ['coverage', 'run', '--source=app', '-m', 'pytest'], {}, []],
+    ['the same through python', ['python3', '-m', 'coverage', 'run', '--source', 'app', '-m', 'pytest', 'app'], {}, []],
+    ['a folder of a runner', ['npx', 'vitest', 'run', 'src'], {}, []],
+    ['the whole folder', ['node', '--test', '.'], {}, []],
+    ['a compiler before the tests', ['sh', '-c', 'tsc -p . && node --test'], {}, []],
+    ['a bundler', ['sh', '-c', 'esbuild src/main.ts --bundle --outfile=dist/main.js && node --test'], {}, []],
+    ['coverage around a run', ['npx', 'c8', '--include', 'src', 'node', '--test'], {}, []],
+    ['words in runner settings that are no path', ['npx', 'jest'], { 'jest.config.js': `module.exports = { testEnvironment: 'node', roots: ['./src'], transform: { x: 'app' } };`, 'node.js': '' }, []],
+    ['a bundler\'s settings', ['node', '--test'], { 'vite.config.ts': `import { version } from './src/main';\nexport default { define: { version } };` }, []],
+    // Run by a shell or an interpreter, or set-up of a runner: not free.
+    ['a shell script', ['sh', '-eu', '-o', 'pipefail', 'run-tests.sh'], { 'run-tests.sh': 'cp index.js dist/\nfor t in scripts/a.mjs scripts/b.mjs; do\n  node "$t" index.js\ndone\n', 'scripts/a.mjs': '', 'scripts/b.mjs': '' }, ['run-tests.sh', 'scripts/a.mjs', 'scripts/b.mjs']],
+    ['a script started as a program', ['timeout', '60', './run-tests.sh'], { 'run-tests.sh': 'set -e\nout="$(node scripts/verify.mjs)"\n', 'scripts/verify.mjs': '' }, ['run-tests.sh', 'scripts/verify.mjs']],
+    ['a script of an interpreter', ['node', '--no-warnings', 'scripts/verify.mjs', 'index.js'], { 'scripts/verify.mjs': '' }, ['scripts/verify.mjs']],
+    ['what is only said to that script', ['node', 'scripts/verify.mjs', '--check', '--config', 'src/main.ts'], { 'scripts/verify.mjs': '' }, ['scripts/verify.mjs']],
+    ['a script in a folder of tools', ['node', 'scripts/verify'], { 'scripts/verify/index.js': '' }, ['scripts/verify/index.js']],
+    ['package scripts', ['npm', 'test'], { 'package.json': '{"scripts":{"test":"concurrently \\"npm run verify\\"","verify":"npx tsx scripts/verify.ts src"}}', 'scripts/verify.ts': '' }, ['scripts/verify.ts']],
+    ['a script under coverage', ['coverage', 'run', '--source', 'app', 'tools/check.py'], { 'tools/check.py': 'from app import core\n' }, ['tools/check.py']],
+    ['a module', ['python3', '-W', 'error', '-m', 'tools.check'], { 'tools/check.py': '' }, ['tools/check.py']],
+    ['set-up named on the line', ['node', '--import', './src/before.mjs', '--test', 'src'], { 'src/before.mjs': '' }, ['src/before.mjs']],
+    ['set-up named in package.json', ['npx', 'jest'], { 'package.json': '{"exports":{"import":"./index.js"},"jest":{"setupFiles":["<rootDir>/src/before"]},"mocha":{"require":["./src/first.js"]}}', 'src/before.ts': '', 'src/first.js': '' }, ['src/before.ts', 'src/first.js']],
+    ['settings named on the line', ['npx', 'vitest', 'run', '--config', 'conf/unit.mjs'], { 'conf/unit.mjs': '' }, ['conf/unit.mjs']],
+  ])('tells the app from its judge: %s', async (_, check, more, judges) => {
+    const all: Record<string, string> = { 'index.js': '', 'index.cjs': '', 'src/index.ts': '', 'src/main.ts': '', 'app.py': '', 'app/__init__.py': '', 'app/__main__.py': '', 'app/core.py': '', ...more };
+    expect([...await steers(check, Object.keys(all), async path => all[path])].sort()).toEqual(judges);
+  });
+
+  it('writes the first check of a package that says where it starts, and then mends that file', async () => {
+    commit({ 'package.json': '{"name":"tip","exports":{".":{"import":"./tip.cjs"}}}' });
+    writer(put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log('{"check":["node","--test"],"for":"Works out a tip"}')`);
+    // The app is one file, and package.json names it.
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept' });
+    writer(mends + newTest + says());
+    expect(await turn(home, deps, 'tip-jar', { asked: true })).toMatchObject({ status: 'kept' });
+    expect(told('writer')).not.toContain('The check runs these');
+    expect(git('show', 'ouroboros:tip.cjs')).toContain('people || 1');
+  });
+
   it('starts no turn on an app with a link that leads out of it, and writes through none', async () => {
     writeFileSync(join(root, 'mine.txt'), 'years of work'); mkdirSync(join(root, 'photos'));
     const checks = put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log('{"check":["node","--test"]}')`;

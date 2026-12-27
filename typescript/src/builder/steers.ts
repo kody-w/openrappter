@@ -1,6 +1,7 @@
 /**
  * Which files of an app decide what its check says. A turn may not touch them: a change that also changes its own judge proves
- * nothing. Names tell most of them; the rest is found by reading the check as a shell, npm or make would.
+ * nothing. Names tell most of them; the rest is found by reading the check as a shell, npm or make would. Only what a shell or an
+ * interpreter runs counts, and the set-up a test runner loads: what a runner, bundler, copier or coverage tool is given is the app.
  */
 import { posix } from 'node:path';
 
@@ -25,11 +26,19 @@ function commands(text: string): string[][] {
   return all.filter(words => words.length);
 }
 
-const wrapper = /^(env|cross-env|exec|time|nice|command|npx|bunx|pipx|sudo|xvfb-run|timeout|then|do|else|if|while|!|@)$/;
-/** These only look at the files they are given, so naming one of the app's there does not make it the judge. Their settings file is. */
-const looks = /^(eslint|prettier|tsc|ruff|flake8|mypy|pyright|black|pylint|biome|shellcheck|htmlhint|stylelint|test|\[|echo|ls|grep|rm|mkdir)$/;
+/** These start the program that comes after them. */
+const wrapper = /^(env|cross-env|exec|time|nice|command|npx|bunx|pipx|uvx?|poetry|pipenv|pdm|rye|bundle|dotenv|c8|nyc|sudo|xvfb-run|timeout|then|do|else|elif|if|while|until|!|@|\{)$/;
+const shell = /^(ba|z|da|k)?sh$/;
+const interpreter = /^(node|deno|bun|tsx|ts-node|ts-node-esm|babel-node|vite-node|jiti|python[\d.]*|pypy3?|ruby|perl|php|lua|rscript|osascript|swift|go)$/i;
 const packages = /^(npm|pnpm|yarn|bun|run-s|run-p|npm-run-all|concurrently)$/;
-const endings = ['', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx', '.py', '.sh', '.json', '/index.js', '/index.mjs', '/index.cjs', '/index.ts', '/__main__.py', '/__init__.py'];
+const runner = /^(vitest|jest|mocha|ava|tap|jasmine|playwright|cypress|wdio|karma|pytest|py\.test|c8|nyc|eslint|prettier|stylelint)$/;
+/** Options that name a file to load before the tests. */
+const loads = /^(-r|--require|--import|--loader|--experimental-loader|--test-reporter|--file|--setup-?files(-?after-?env)?|--global-?setup|--global-?teardown|--reporters?)$/i;
+const settings = /^--(config|rcfile|config-file|settings)$/;
+/** Options of an interpreter whose value is the next word, so that word is not the program. */
+const valued = /^(-[rCWX]|--(require|import|loader|experimental-loader|conditions|test-reporter|test-reporter-destination|test-name-pattern|source|omit|include|rcfile|data-file|tsconfig|project|cwd))$/;
+const endings = ['', '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx', '.py', '.sh', '.json'];
+const starts = ['/index.js', '/index.mjs', '/index.cjs', '/index.ts', '/__main__.py'];
 /** A folder of tools: what a script there takes from beside it is part of the script, not of the app. */
 const tools = /(^|\/)(scripts?|tools?|tooling|ci|\.github|hack|dev|qa|checks?|verify|e2e)(\/|$)/i;
 
@@ -38,9 +47,13 @@ export async function steers(check: string[], files: string[], read: (path: stri
   const there = new Set(files), found = new Set<string>(), done = new Set<string>();
   const text = async (path: string) => (await read(path).catch(() => '')).slice(0, 200_000);
   const at = (word: string, bases: string[]) => {
-    const name = word.replace(/^--?[\w-]+=/, '').replace(/^.*[)}]\/|^\$\w+\/|^<rootDir>\/|^file:/, '').replace(/::?[\w:.[\]-]*$/, '');
+    const name = word.replace(/^.*[)}]\/|^\$\w+\/|^<rootDir>\/|^file:/, '');
     if (!name || name.startsWith('/')) return undefined;
-    for (const base of bases) for (const end of endings) { const path = normalize(join(base, name) + end); if (there.has(path)) return path; }
+    for (const base of bases) {
+      const path = normalize(join(base, name));
+      // A folder is the app, unless it is one of tools.
+      for (const end of [...endings, ...tools.test(path) ? starts : []]) if (there.has(path + end)) return path + end;
+    }
     return undefined;
   };
 
@@ -57,29 +70,80 @@ export async function steers(check: string[], files: string[], read: (path: stri
     }
   }
 
-  async function script(shell: string, bases: string[]) {
+  async function script(text: string, bases: string[]) {
     let here = bases;
-    for (const words of commands(shell)) {
-      if (words[0] === 'cd' && words[1]) here = [...bases.map(base => normalize(join(base, words[1].replace(/^.*[)}]\//, '')))), ...bases];
-      else await command(words, here);
+    const vars = new Map<string, string[]>();
+    for (const words of commands(text)) {
+      const set = words.length === 1 && /^(\w+)=(.+)$/.exec(words[0]);
+      if (set) vars.set(set[1], [set[2]]);
+      if (words[0] === 'for' && words[2] === 'in') vars.set(words[1], words.slice(3));
+      else if (words[0] === 'cd' && words[1]) here = [...bases.map(base => normalize(join(base, words[1].replace(/^.*[)}]\//, '')))), ...bases];
+      else {
+        // `for t in a.sh b.sh; do sh "$t"`: once with each.
+        const name = words.map(w => /^\$\{?(\w+)\}?$/.exec(w)?.[1]).find(n => n && vars.has(n));
+        for (const value of name ? vars.get(name)! : ['']) await command(words.map(w => name && (w === `$${name}` || w === `\${${name}}`) ? value : w), here);
+      }
     }
   }
 
-  async function command(words: string[], bases: string[]) {
-    let i = 0;
-    while (i < words.length - 1 && (/^\w+=/.test(words[i]) || wrapper.test(basename(words[i])) || i > 0 && /^(-|\d+$)/.test(words[i]) && wrapper.test(basename(words[0])))) i++;
-    const run = words.slice(i), who = basename(run[0]).replace(/^@/, ''), rest = run.slice(1);
-    if (looks.test(who)) {
-      for (const [n, word] of rest.entries()) if (/^(-c|-p|--config|--project|--rcfile|--config-file|--settings)$/.test(rest[n - 1] ?? '') || /^--(config|project|rcfile|config-file|settings)=/.test(word)) await take(at(word, bases), bases);
-      return;
+  async function command(words: string[], bases: string[]): Promise<void> {
+    for (const word of words) for (const [, inner] of word.matchAll(/\$\(([^()]+)\)|`[^`]+`/g)) if (inner) await script(inner, bases);
+    const run = words.slice(words.findIndex(w => !/^\w+=/.test(w))), who = basename(run[0]).replace(/^@/, ''), rest = run.slice(1);
+    if (/^\w+=/.test(run[0])) return;
+    const load = async (word: string | undefined) => { if (word) await take(at(word, bases), bases); };
+
+    if (wrapper.test(who)) {
+      const known = rest.findIndex(w => [shell, interpreter, packages, runner].some(kind => kind.test(basename(w))));
+      const next = known >= 0 ? known : rest.findIndex(w => !/^(-|\w+=|[\d.]+[smhd]?$|(run|exec)$)/.test(w));
+      await options(who, next < 0 ? rest : rest.slice(0, next), bases);
+      if (next >= 0) await command(rest.slice(next), bases);
+    } else if (shell.test(who)) {
+      let i = 0, code = false;
+      for (; i < rest.length && /^[-+]/.test(rest[i]); i++) {
+        if (/^-\w*n/.test(rest[i])) return;
+        if (/^-\w*c/.test(rest[i])) code = true;
+        if (/^[-+]\w*o$/.test(rest[i])) i++;
+      }
+      if (code) await script(rest[i] ?? '', bases); else await load(rest[i]);
+    } else if (who === '.' || who === 'source') await load(rest[0]);
+    else if (who === 'eval' || who === 'trap' || who === 'concurrently') for (const word of rest) await script(word, bases);
+    else if (packages.test(who) && /^(exec|x|dlx|node)$/.test(rest[0] ?? '')) await command(rest[0] === 'node' ? rest : ['npx', ...rest.slice(1)], bases);
+    else if (/^g?make$/.test(who)) await made(rest, bases);
+    else if (interpreter.test(who) || who === 'coverage' && rest[0] === 'run') await interpreted(who, rest, bases);
+    else {
+      await options(who, rest, bases);
+      if (run[0].includes('/')) await load(run[0]);
     }
-    if (/^node$/.test(who) && /^(--check|-c)$/.test(rest[0] ?? '') || /^(ba|z|da)?sh$/.test(who) && rest[0] === '-n' || /^python/.test(who) && rest[0] === '-m' && /^(py_compile|compileall)$/.test(rest[1] ?? '')) return;
     if (packages.test(who) || who === 'node' && rest.some(w => /^--run(=|$)/.test(w))) await packaged(rest.map(w => w.replace(/^(npm:|--run=)/, '')));
-    if (/^g?make$/.test(who)) await made(rest, bases);
-    for (const [n, word] of run.entries()) {
-      const path = at(who.startsWith('python') && rest[n - 2] === '-m' ? word.replace(/\./g, '/') : word, bases);
-      if (path) await take(path, bases);
-      else if (/\s/.test(word)) await script(word, bases);
+  }
+
+  /** The files a program's own options have it load first: its settings, and set-up of the tests. */
+  async function options(who: string, words: string[], bases: string[]) {
+    for (const [n, word] of words.entries()) {
+      const [, name, value] = /^(--?[\w-]+)(?:=(.*))?$/.exec(word) ?? [];
+      if (name && (settings.test(name) || (runner.test(who) || interpreter.test(who)) && loads.test(name) || runner.test(who) && name === '-c')) await take(at(value ?? words[n + 1] ?? '', bases), bases);
+    }
+  }
+
+  /** The one file an interpreter is started with. What follows it is only given to it. */
+  async function interpreted(who: string, rest: string[], bases: string[]) {
+    const python = /^(py|coverage)/.test(who), from = /^(deno|bun|go|coverage)$/.test(who) && rest[0] === 'run' ? 1 : 0;
+    for (let i = from; i < rest.length; i++) {
+      const word = rest[i], before = () => options(who, rest.slice(from, i), bases);
+      // Its own test runner, or a look at whether the file can be read: neither is a program of the app's being started.
+      if (!python && /^(--test|--check|-c)$/.test(word)) return options(who, rest, bases);
+      if (/^(-c|-e|-p|-pe|--eval|--print)$/.test(word)) return before();
+      if (python && word === '-m') {
+        const name = rest[i + 1] ?? '', path = name.replace(/\./g, '/');
+        const own = bases.flatMap(base => ['.py', '/__main__.py'].map(end => normalize(join(base, path) + end))).find(p => there.has(p));
+        await before();
+        return own ? take(own, bases) : command([name, ...rest.slice(i + 2)], bases);
+      }
+      if (valued.test(word)) i++;
+      else if (!word.startsWith('-')) {
+        await before();
+        return take(at(word, bases), bases);
+      }
     }
   }
 
@@ -98,7 +162,7 @@ export async function steers(check: string[], files: string[], read: (path: stri
   }
 
   async function made(words: string[], bases: string[]) {
-    const file = words.map((w, n) => /^(-f|--file)$/.test(words[n - 1] ?? '') || /^--(make)?file=/.test(w) ? at(w, bases) : undefined).find(Boolean)
+    const file = words.map((w, n) => /^(-f|--file)$/.test(words[n - 1] ?? '') || /^--(make)?file=/.test(w) ? at(w.replace(/^--\w+=/, ''), bases) : undefined).find(Boolean)
       ?? files.find(f => /^(gnu)?makefile$/i.test(basename(f)) && (bases.includes(dirname(f)) || words.includes('-C')));
     if (!file) return;
     const rules = new Map<string, { needs: string[]; does: string[] }>();
@@ -123,14 +187,21 @@ export async function steers(check: string[], files: string[], read: (path: stri
   }
 
   await command(check, ['.']);
-  // The set-up a runner's settings name, wherever it lies.
-  for (const file of files.filter(f => decides(f) && /\.(json|jsonc|[cm]?[jt]s|ya?ml|ini|toml|cfg)$|rc$/i.test(f) && !/lock|(^|\/)node_modules\//i.test(f))) {
-    const said = await text(file), names: string[] = [];
-    for (const [, value] of said.matchAll(/["']?\b(?:setupFiles\w*|globalSetup|globalTeardown|testEnvironment|snapshotResolver|runner|testRunner|reporters?|require|import|transform|preset|setupFile|supportFile)\b["']?\s*[:=]\s*(\[[^\]]*\]|\{[^}]*\}|[^\n,}]+(?:\n\s+-[^\n]*)*|(?:\n\s+-[^\n]*)+)/g)) {
-      names.push(...[...value.matchAll(/["'`]([^"'`\n]+)["'`]/g)].map(m => m[1]), ...value.split(/[\s,]+/).filter(w => /^[\w.@/-]+$/.test(w)));
+  // The set-up a test runner's settings name, wherever it lies. Other settings name the app: what it exports, what is bundled.
+  for (const file of files.filter(f => decides(f) && !/lock|(^|\/)node_modules\//i.test(f))) {
+    const name = basename(file), code = /\.[cm]?[jt]sx?$/.test(name);
+    let said = await text(file);
+    if (name === 'package.json') {
+      try { const all = JSON.parse(said) as Record<string, unknown>; said = JSON.stringify(['jest', 'mocha', 'ava', 'tap', 'nyc', 'c8', 'vitest', 'playwright'].map(key => ({ [key]: all[key] }))); } catch { continue; }
+    } else if (!/(vitest|jest|karma|playwright|ava|cypress|wdio|mocha|nyc|c8)/i.test(name) && !(/vite\.config/i.test(name) && /\btest\s*:/.test(said)) && !/^(\.?pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|bunfig\.toml)$/i.test(name)) continue;
+    const names: string[] = [];
+    for (const [, key, value] of said.matchAll(/["']?\b(setupFiles\w*|globalSetup|globalTeardown|testEnvironment|snapshotResolver|runner|testRunner|reporters?|require|import|preload|transform|preset|setupFile|supportFile)\b["']?\s*[:=]\s*(\[[^\]]*\]|\{[^}]*\}|[^\n,}]+(?:\n\s+-[^\n]*)*|(?:\n\s+-[^\n]*)+)/g)) {
+      const quoted = [...value.matchAll(/["'`]([^"'`\n]+)["'`]/g)].map(m => m[1]), bare = code || /\.json$/.test(name) ? [] : value.split(/[\s,]+/).filter(w => /^[\w.@/-]+$/.test(w));
+      // The others mostly name a package: `testEnvironment: 'node'` is not the app's node.js.
+      names.push(...[...quoted, ...bare].filter(w => /^(setup|global|require|import|preload|support)/.test(key) || /^\.|\/|\.\w+$/.test(w)));
     }
-    if (/(vitest|vite|jest|karma|playwright|ava|cypress|wdio|mocha)/i.test(basename(file))) names.push(...[...said.matchAll(/(?:from|import|require\()\s*['"](\.{1,2}\/[^'"\n]+)['"]/g)].map(m => m[1]));
-    for (const name of names) await take(at(name, [dirname(file)]), [dirname(file)]);
+    if (code) names.push(...[...said.matchAll(/(?:from|import|require\()\s*['"](\.{1,2}\/[^'"\n]+)['"]/g)].map(m => m[1]));
+    for (const word of names) await take(at(word, [dirname(file)]), [dirname(file)]);
   }
   return found;
 }

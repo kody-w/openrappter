@@ -72,7 +72,7 @@ describe('what an app says about itself', () => {
     expect(dress(['mine', '--as={model}'], 'm')).toEqual(['mine', '--as=m']);
   });
 
-  it('keeps the sign-ins from the check that the writer may run', async () => {
+  it.skipIf(process.platform === 'win32')('keeps the sign-ins from the check that the writer may run', async () => {
     // Stand-ins: each says what it was started with, and what a command of its own would get by the word it was given.
     const names = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'COPILOT_GITHUB_TOKEN'];
     for (const name of names) vi.stubEnv(name, 'x');

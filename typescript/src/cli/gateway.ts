@@ -174,11 +174,11 @@ function lanReady() {
 }
 
 /**
- * Whether this gateway runs without its LAN listener although LAN is on, as when another program (the Mac app) holds the
- * port. A restart cannot mend that, so a restart is not judged by it. One that is only slow to answer has it.
+ * Whether the gateway, known to be up, runs without its LAN listener although LAN is on, as when another program (the Mac
+ * app) holds the port. A restart cannot mend that. One that is only slow to answer has it.
  */
-export async function lanMissing(home = homeDir()) {
-  if (!config(home).lan.enabled || !await gatewayRunning()) return false;
+export function lanMissing(home: string) {
+  if (!config(home).lan.enabled) return false;
   return new Promise<boolean>(resolve => {
     const socket = createConnection(socketPath(home));
     const finish = (missing: boolean) => { socket.destroy(); resolve(missing); };
@@ -328,12 +328,12 @@ function gatewayProcesses(): number[] {
   } catch { return []; }
 }
 
-export async function restartGateway() {
+/** `withoutLan`: its LAN listener was missing before, so it is not waited for. */
+export async function restartGateway(withoutLan = false) {
   const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
   // While a gateway is there, any other process beside it was left behind and is not the next one coming up. With
   // none there, a process that already exists may still be starting, so it counts.
   const before = await gatewayAlive(port) ? gatewayProcesses() : [];
-  const withoutLan = await lanMissing();
   await stopGateway();
   if (!ownsGatewayService(homeDir())) {
     // Give whatever kept the old one alive time to bring the new one up: a large home takes minutes, and a copy

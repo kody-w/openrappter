@@ -18,6 +18,7 @@ vi.mock('node:child_process', async original => ({
   spawn: () => { throw new Error('No gateway may be started directly here'); },
 }));
 const { restartGateway } = await import('../gateway.js');
+const { realDeps } = await import('../../update/index.js');
 
 const id = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
 const line = (pid: number) => `  ${pid} node /opt/openrappter/dist/index.js --daemon\n`;
@@ -103,21 +104,51 @@ describe.skipIf(process.platform === 'win32')('restarting a gateway that somethi
   }, 60_000);
 
   // From 25 December 2026 the Mac app held the LAN port, and thirteen good builds were put back for it.
-  it('is not judged by a LAN listener that was already missing before it', async () => {
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } }));
-    system.ps = () => '';
-    await restartGateway();
-    expect(server.listening).toBe(true);
-  }, 60_000);
+  describe('in an update, where the LAN listener was already missing', () => {
+    const says = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id, port, build }));
+    beforeEach(() => {
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } }));
+      system.ps = () => '';
+    });
 
-  it('still wants the LAN listener back when it was there before', async () => {
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } }));
-    mkdirSync(join(home, 'lan'));
-    const lan = createLan().listen(join(home, 'lan', 'pair.sock'));
-    await once(lan, 'listening');
-    const start = system.start;
-    system.start = () => { lan.close(); start(); };
-    system.ps = () => '';
-    await expect(restartGateway()).rejects.toThrow('Gateway not ready');
-  }, 60_000);
+    it('is judged by the gateway itself, also when that is already down at the restart', async () => {
+      const deps = realDeps(home, () => {});
+      expect(await deps.running()).toBe(true);
+      stopped = Date.now();
+      await close();
+      rmSync(join(home, 'gateway-run.json'));
+      await deps.restart();
+      says('new');
+      expect(await deps.watch('new', 20)).toBeUndefined();
+    }, 60_000);
+
+    it('gives one slow answer the same patience as on the pack port', async () => {
+      const deps = realDeps(home, () => {});
+      await deps.running();
+      says('new');
+      let asked = 0;
+      server.removeAllListeners('request').on('request', (_, res) => {
+        setTimeout(() => res.end('{"checks":{"gateway":true}}'), ++asked === 2 ? 3000 : 0);
+      });
+      expect(await deps.watch('new', 60)).toBeUndefined();
+      expect(asked).toBeGreaterThan(2);
+    }, 60_000);
+
+    it('does not take a gateway that never says its build', async () => {
+      const deps = realDeps(home, () => {});
+      await deps.running();
+      expect(await deps.watch('new', 20)).toMatch(/did not start answering/);
+    }, 60_000);
+
+    it('still wants the listener back when it was there before', async () => {
+      mkdirSync(join(home, 'lan'));
+      const lan = createLan().listen(join(home, 'lan', 'pair.sock'));
+      await once(lan, 'listening');
+      const start = system.start;
+      system.start = () => { lan.close(); start(); };
+      const deps = realDeps(home, () => {});
+      await deps.running();
+      await expect(deps.restart()).rejects.toThrow('Gateway not ready');
+    }, 60_000);
+  });
 });

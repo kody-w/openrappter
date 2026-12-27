@@ -9,6 +9,7 @@ openrappter builder on            # start builds while idle; a person merges
 openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder on --pack     # also work on faults of paired members (see below)
 openrappter builder on --grow     # when nothing is broken, also take a step of growth (see below)
+openrappter builder on --apps     # when none of that waits, also improve your own apps (see below)
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
@@ -63,6 +64,17 @@ What it must not touch.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.
 - `openrappter builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
   `openrappter builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.
+
+## Your other apps
+
+A newer model finds what an older one missed. With `--apps` the builder also takes turns on apps you named with
+`openrappter app add <folder>`: one change with a test at a time, kept on a branch `ouroboros` in the app's own repository until
+you take it. [Your own apps](apps.md) says how a turn goes, what is thrown away, and how an app asks OpenRappter something.
+
+- **After everything of its own.** A repair, a fault or a step of growth that could start now goes first. A turn counts toward `perDay`.
+- **Off until you turn it on**, and `openrappter builder on` sets everything anew, so name `--apps` each time.
+  `openrappter app turn <name>` is one turn now, also while the builder is off.
+- What waits for you is in `openrappter builder`, and in the lines a member's check gives while the builder is on.
 
 ## One build
 
@@ -224,6 +236,9 @@ Runs you start yourself don't count toward `perDay`. Settings that aren't valid 
 
 `writer` and `reader` can name other programs, as a list of arguments with `{prompt}` where the prompt goes. `repo`
 names another repository (`owner/name`); by default it is the one this copy was installed from.
+
+For your own apps `appModel` names the model of writer and reader (`claude-opus-5.6`), and `appAssistant` (`claude` or
+`copilot`) the only assistant asked. `apps` and `appTurns` are what `app add` and `on --apps` set.
 
 ## Know this first
 

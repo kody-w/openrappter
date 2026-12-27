@@ -1,4 +1,3 @@
-// absorbed: shape from cli/builder.ts; the work is in builder/apps.ts
 import type { Command } from 'commander';
 import { appLines, back, findApp, lookAtApps, newApp, take, turn, type Look } from '../builder/apps.js';
 import { buildSettings, buildState, realDeps, slug, storeState, type Result } from '../builder/index.js';

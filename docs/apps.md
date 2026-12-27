@@ -60,11 +60,16 @@ Two things keep an app from changing:
 - **A link in it that leads out of its folder.** Through it a turn on a copy would reach your own files, so none starts and
   `openrappter app list` names the link.
 - **A check that runs a file of the app itself**, such as `["python3", "app.py", "--selftest"]`: what the check runs is never
-  changed, so that file stays as it is. Put the tests in files of their own. A file that is only given to a test runner, a
-  bundler, a copier or a coverage tool is free to change. Which files a check runs is read from the command, the npm
-  scripts, the Makefile and the shell scripts it names, and set-up from the test runner's settings. What a program puts
-  together while it runs is not seen there, nor a test file whose name does not say it is one; the second assistant is
-  what is left for that.
+  changed, so that file stays as it is. Put the tests in files of their own. Every file named in the command, or in the npm
+  scripts, the Makefile and the shell scripts it reaches, counts as run, also when the builder does not know the program,
+  variable or option before it. Free to change is what a known test runner, bundler, compiler, linter, copier or coverage
+  tool is given, and what a script of yours is given. Set-up that a test runner's settings name is protected too.
+  - What such a script imports is protected when its folder or name says it belongs to the check (`scripts/`, `helpers/`,
+    `harness.mjs`, `runner.mjs`) or it uses a test library, and the app does not import it itself. Anything else it imports
+    is taken for the app: give a harness such a name, or put it under `leaveAlone`.
+  - Not seen: a file whose name a program puts together while it runs, a script that is copied and then run from the copy,
+    and a file given to a test runner whose name does not say it is a test. The second assistant is what is left
+    for those.
 
 ### Take and back
 

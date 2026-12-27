@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createLan, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -99,5 +100,24 @@ describe.skipIf(process.platform === 'win32')('restarting a gateway that somethi
     listenLate(() => begun);
     await restartGateway();
     expect(started).toBeUndefined();
+  }, 60_000);
+
+  // From 25 December 2026 the Mac app held the LAN port, and thirteen good builds were put back for it.
+  it('is not judged by a LAN listener that was already missing before it', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } }));
+    system.ps = () => '';
+    await restartGateway();
+    expect(server.listening).toBe(true);
+  }, 60_000);
+
+  it('still wants the LAN listener back when it was there before', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } }));
+    mkdirSync(join(home, 'lan'));
+    const lan = createLan().listen(join(home, 'lan', 'pair.sock'));
+    await once(lan, 'listening');
+    const start = system.start;
+    system.start = () => { lan.close(); start(); };
+    system.ps = () => '';
+    await expect(restartGateway()).rejects.toThrow('Gateway not ready');
   }, 60_000);
 });

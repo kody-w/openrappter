@@ -35,7 +35,9 @@ It does what a careful person does by hand, in this order, and stops at the firs
 7. Restarts the gateway, if it was running, after telling the paired machines that it goes silent for that.
 8. Watches the restarted gateway (90 seconds unless `--soak` says otherwise): it must report the new build, keep
    answering on the pack port, and not freeze for five seconds or more (a minute, where the running build itself froze
-   within the last day: that machine is busy, not broken by the update).
+   within the last day: that machine is busy, not broken by the update). A gateway that already ran without its LAN
+   listener before the update, because another program such as the Mac app holds the port, is watched by itself
+   instead: a new build is not put back for what was missing before it.
 9. Asks every paired machine the same two things again. **Nothing that worked before may have stopped working.**
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).

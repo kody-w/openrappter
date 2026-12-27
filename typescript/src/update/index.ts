@@ -14,7 +14,7 @@ import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { gatewaysNode, restartGateway, stopGateway } from '../cli/gateway.js';
+import { gatewaysNode, lanMissing, restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { call, unreachable } from '../lan/client.js';
@@ -575,6 +575,7 @@ function runningBuild(home: string): string | undefined {
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
   const stallLimit = stallAllowance(home, runningBuild(home)); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
+  let withoutLan: boolean | undefined; // Whether the old build's gateway already ran without its LAN listener.
   const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
   return {
     say,
@@ -602,7 +603,10 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       return true; // Something holds the gateway's port and is slow to answer: that is a gateway, not an absence.
     },
     stop: () => stopGateway(),
-    restart: () => restartGateway(),
+    async restart() {
+      withoutLan ??= await lanMissing(home);
+      await restartGateway();
+    },
     async announce() {
       if (!lan().enabled) return;
       const local = await localPeer(home, lan());
@@ -630,9 +634,12 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     async watch(build, seconds) {
       const started = Date.now();
       const deadline = started + seconds * 1000;
-      if (!lan().enabled) {
+      // What answers on the pack port is then another program, and says nothing about this gateway.
+      if (!lan().enabled || withoutLan) {
         while (Date.now() < deadline) {
           if (!await gatewayRunning()) return 'the gateway stopped';
+          const running = runningBuild(home);
+          if (withoutLan && running && running !== build) return `it runs build ${running}, not ${build}`;
           await sleep(3000);
         }
         return;

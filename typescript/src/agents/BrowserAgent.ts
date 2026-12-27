@@ -10,6 +10,7 @@
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { ApprovalPolicy } from '../security/approvals.js';
+import type { BrowserConfig, BrowserService } from '../browser/service.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 
 interface Seen { url: string; title: string; label: string; element: string; fields: [string, string][] }
@@ -31,12 +32,12 @@ const LOOK = `((selector) => {
 })`;
 
 export class BrowserAgent extends BasicAgent {
-  private browser: any = null;
+  private browser: BrowserService | null = null;
   private readonly approvals = new ApprovalSession();
   /** The tab of the person's browser that was opened here. Their own tabs are used only when named. */
   private tab?: number;
 
-  constructor(private readonly policy?: ApprovalPolicy) {
+  constructor(private readonly policy?: ApprovalPolicy, private readonly config: Partial<BrowserConfig> = {}) {
     const metadata: AgentMetadata = {
       name: 'Browser',
       description: 'Headless browser automation for web scraping, testing, and interaction. Navigate pages, take screenshots, click elements, fill forms, and extract content. Set signed_in to use the person\'s own Chrome, for sites where they are signed in; that asks them first.',
@@ -66,7 +67,7 @@ export class BrowserAgent extends BasicAgent {
           },
           selector: {
             type: 'string',
-            description: "CSS selector for element (for 'click', 'fill', 'extract' actions).",
+            description: "CSS selector for element (for 'click', 'fill', 'extract' actions). Extracting a video or audio element says whether it plays, where it is and whether its sound is on.",
           },
           value: {
             type: 'string',
@@ -82,7 +83,7 @@ export class BrowserAgent extends BasicAgent {
   private async getBrowser() {
     if (!this.browser) {
       const { BrowserService } = await import('../browser/service.js');
-      this.browser = new BrowserService();
+      this.browser = new BrowserService(this.config);
     }
     return this.browser;
   }
@@ -110,12 +111,14 @@ export class BrowserAgent extends BasicAgent {
           if (!url) {
             return JSON.stringify({ status: 'error', message: 'URL required for navigate action' });
           }
-          await browser.navigate(url);
+          const opened = await browser.navigate(url);
+          if (opened.error) throw new Error(opened.error);
           return JSON.stringify({
             status: 'success',
             action: 'navigate',
-            url,
-            message: `Navigated to ${url}`,
+            url: opened.url,
+            title: opened.title,
+            message: `Navigated to ${opened.url}`,
           });
 
         case 'screenshot':
@@ -131,7 +134,8 @@ export class BrowserAgent extends BasicAgent {
           if (!selector) {
             return JSON.stringify({ status: 'error', message: 'Selector required for click action' });
           }
-          await browser.click(selector);
+          const clicked = await browser.click(selector);
+          if (!clicked.success) throw new Error(clicked.error);
           return JSON.stringify({
             status: 'success',
             action: 'click',
@@ -143,7 +147,8 @@ export class BrowserAgent extends BasicAgent {
           if (!selector || !value) {
             return JSON.stringify({ status: 'error', message: 'Selector and value required for fill action' });
           }
-          await browser.fill(selector, value);
+          const filled = await browser.fill(selector, value);
+          if (!filled.success) throw new Error(filled.error);
           return JSON.stringify({
             status: 'success',
             action: 'fill',
@@ -158,7 +163,7 @@ export class BrowserAgent extends BasicAgent {
             action: 'extract',
             selector: selector || 'full page',
             content,
-            length: typeof content === 'string' ? content.length : 0,
+            length: content.length,
           });
 
         case 'close':
@@ -171,7 +176,7 @@ export class BrowserAgent extends BasicAgent {
           });
 
         case 'pages':
-          const pages = await browser.pages();
+          const pages = await browser.list();
           return JSON.stringify({
             status: 'success',
             action: 'pages',

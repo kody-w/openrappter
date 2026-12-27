@@ -313,7 +313,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         await g('read-tree', tree);
         await g('checkout-index', '-a', '-f');
         if (more?.paths.length) await g('--literal-pathspecs', 'checkout', more.from, '--', ...more.paths);
-        put(attempt, `${scratch}/home/.keep`, '');
+        put(attempt, join(scratch, 'home', '.keep'), '');
       };
       /** The check, run twice in what lies there. */
       const twice = async (check: string[]) => {
@@ -347,7 +347,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       /** Ask one of the team; another one when that one cannot answer at all just now. */
       const ask = async <T>(role: 'writer' | 'reader', file: string, words: string, shape: z.ZodType<T>, where: string, may: string[] = []) => {
         put(where, `${scratch}/${file}`, words);
-        put(where, `${scratch}/home/.keep`, '');
+        put(where, join(scratch, 'home', '.keep'), '');
         const prompt = `Read ${scratch}/${file} and do exactly what it says. End with the JSON object it asks for.`;
         for (let i = 0; ; i++) {
           const who = team[role][i];

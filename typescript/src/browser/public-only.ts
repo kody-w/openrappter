@@ -46,6 +46,8 @@ export async function publicOnly(refused = isPrivateIP): Promise<{ server: strin
           response.destroy();
         }
       });
+      // Nobody asked for another protocol.
+      onward.on('upgrade', (_, socket) => { socket.destroy(); response.writeHead(502); response.end(); });
       onward.on('error', () => { if (response.headersSent) response.destroy(); else { response.writeHead(502); response.end(); } });
       response.on('close', () => onward.destroy());
       request.pipe(onward);

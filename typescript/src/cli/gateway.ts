@@ -174,6 +174,19 @@ function lanReady() {
 }
 
 /**
+ * Whether the gateway, known to be up, runs without its LAN listener although LAN is on, as when another program (the Mac
+ * app) holds the port. A restart cannot mend that. One that is only slow to answer has it.
+ */
+export function lanMissing(home: string) {
+  if (!config(home).lan.enabled) return false;
+  return new Promise<boolean>(resolve => {
+    const socket = createConnection(socketPath(home));
+    const finish = (missing: boolean) => { socket.destroy(); resolve(missing); };
+    socket.once('connect', () => finish(false)).once('error', () => finish(true)).setTimeout(1000, () => finish(false));
+  });
+}
+
+/**
  * What this gateway says goes wrong is heard, and a crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
  * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
  * One that freezes instead ends itself.
@@ -315,7 +328,8 @@ function gatewayProcesses(): number[] {
   } catch { return []; }
 }
 
-export async function restartGateway() {
+/** `withoutLan`: its LAN listener was missing before, so it is not waited for. */
+export async function restartGateway(withoutLan = false) {
   const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
   // While a gateway is there, any other process beside it was left behind and is not the next one coming up. With
   // none there, a process that already exists may still be starting, so it counts.
@@ -332,10 +346,10 @@ export async function restartGateway() {
       await sleep(500);
     }
   }
-  await startGateway(true);
+  await startGateway(true, withoutLan);
 }
 
-export async function startGateway(quiet = false) {
+export async function startGateway(quiet = false, withoutLan = false) {
   if (!await gatewayRunning()) {
     const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore',
@@ -361,7 +375,7 @@ export async function startGateway(quiet = false) {
   }
   const deadline = Date.now() + 30_000;
   do {
-    if (await gatewayRunning() && await lanReady()) {
+    if (await gatewayRunning() && (withoutLan || await lanReady())) {
       if (!quiet) console.log('Gateway ready.');
       return;
     }

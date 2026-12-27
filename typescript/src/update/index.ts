@@ -14,7 +14,7 @@ import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { gatewaysNode, restartGateway, stopGateway } from '../cli/gateway.js';
+import { gatewaysNode, lanMissing, restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { call, unreachable } from '../lan/client.js';
@@ -575,6 +575,16 @@ function runningBuild(home: string): string | undefined {
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
   const stallLimit = stallAllowance(home, runningBuild(home)); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
+  // Whether the gateway already ran without its LAN listener. Asked once, while it is known to be up and before anything stops it.
+  let withoutLan: boolean | undefined;
+  const up = async () => { withoutLan ??= await lanMissing(home); return true; };
+  // Without a listener of its own, what answers on the pack port is another program and says nothing about this gateway.
+  const itself = async () => {
+    const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2500) });
+    if (((await response.json()) as { checks?: { gateway?: boolean } }).checks?.gateway !== true) throw new Error('Not up');
+    return runningBuild(home); // Written once it has started completely.
+  };
   const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
   return {
     say,
@@ -595,14 +605,14 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     // live gateway as stopped would move its files and never restart or check it.
     async running() {
       for (let i = 0; i < 4; i++) {
-        if (await gatewayRunning()) return true;
+        if (await gatewayRunning()) return up();
         if (!await listening(Number(process.env.OPENRAPPTER_PORT ?? 18790))) return false;
         await sleep(1500);
       }
-      return true; // Something holds the gateway's port and is slow to answer: that is a gateway, not an absence.
+      return up(); // Something holds the gateway's port and is slow to answer: that is a gateway, not an absence.
     },
     stop: () => stopGateway(),
-    restart: () => restartGateway(),
+    restart: () => restartGateway(withoutLan),
     async announce() {
       if (!lan().enabled) return;
       const local = await localPeer(home, lan());
@@ -638,20 +648,22 @@ export function realDeps(home: string, say: (line: string) => void = console.log
         return;
       }
       const { tls } = await localPeer(home, lan());
+      const probe = () => withoutLan ? itself() : ask(tls, lan().port, 2500);
+      const where = withoutLan ? '' : ' on the pack port';
       // Starting comes first and has its own allowance: a large home takes minutes to come up, and that is not a fault.
       // The watch proper starts when the new build first answers.
       const startBy = started + START_LIMIT;
       let matched = false;
       while (!matched && Date.now() < startBy) {
         try {
-          const running = await ask(tls, lan().port, 2500);
+          const running = await probe();
           if (running === build) matched = true;
           // The old copy can go on answering while it shuts down; that is not the new build failing.
           else if (running && Date.now() - started > 150_000) return `it still runs build ${running}, not ${build}`;
         } catch { /* Not up yet. */ }
         if (!matched) await sleep(3000);
       }
-      if (!matched) return `it did not start answering on the pack port within ${START_LIMIT / 60_000} minutes`;
+      if (!matched) return `it did not start answering${where} within ${START_LIMIT / 60_000} minutes`;
       const until = Date.now() + seconds * 1000;
       let misses = 0;
       let answered = Date.now();
@@ -659,13 +671,13 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       while (Date.now() < until || misses) {
         await sleep(3000);
         try {
-          const running = await ask(tls, lan().port, 2500);
+          const running = await probe();
           misses = 0;
           answered = Date.now();
           if (running !== build) return `it runs build ${running ?? 'unknown'}, not ${build}`;
         } catch {
           // Three misses are enough, except on a machine known to freeze: there the same minute applies as below.
-          if (++misses >= 3 && (stallLimit === 5000 || Date.now() - answered >= stallLimit)) return 'it stopped answering on the pack port';
+          if (++misses >= 3 && (stallLimit === 5000 || Date.now() - answered >= stallLimit)) return `it stopped answering${where}`;
         }
       }
       try {

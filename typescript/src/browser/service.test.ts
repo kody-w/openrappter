@@ -16,11 +16,14 @@ const wav = () => {
 };
 const PAGE = `<title>Shop</title><style>p { color: red }</style><main><p>Two   words</p><svg></svg><input id=name>
   <button id=go onclick="document.querySelector('p').textContent = 'Hello ' + document.querySelector('#name').value">Go</button><audio loop src=/a.wav></audio></main>`;
-let server: Server, home: string;
-const started = await new BrowserService().initialize().then(() => true, () => false);
+let server: Server, home: string, visits = 0;
+const probe = new BrowserService();
+const started = await probe.initialize().then(() => true, () => false);
+await probe.close();
 
 beforeAll(async () => {
   server = createServer((request, response) => {
+    visits++;
     if (request.url === '/gone') { response.writeHead(404); return response.end('no'); }
     response.setHeader('content-type', request.url === '/a.wav' ? 'audio/wav' : 'text/html');
     response.end(request.url === '/a.wav' ? wav() : PAGE);
@@ -55,13 +58,33 @@ it.skipIf(!started)('opens, reads, fills, clicks and pictures a page, and says w
   }
 }, 60_000);
 
-it.skipIf(!started)('opens nothing on this computer or its network, also not by a click', async () => {
-  const service = new BrowserService();
+it.skipIf(!started)('reaches nothing on this computer or its network, whatever it is called and whoever asks', async () => {
+  const service = new BrowserService(), port = new URL(home).port;
+  visits = 0;
   try {
-    for (const url of [`${home}/`, 'http://[::1]/', 'http://192.168.1.1/']) expect((await service.navigate(url)).error).toMatch(/not allowed/);
-    const id = await service.newPage();
-    await (service as unknown as { pages: Map<string, { goto(url: string): Promise<unknown> }> }).pages.get(id)!.goto(`${home}/`);
-    await expect(service.extract()).rejects.toThrow('not opened here');
+    for (const url of [`${home}/`, `http://localhost.:${port}/`, `http://app.localhost:${port}/`, `http://[::ffff:127.0.0.1]:${port}/`, 'http://[fd12::1]/', 'http://192.168.1.1/']) {
+      expect((await service.navigate(url)).error, url).toMatch(/not allowed/);
+    }
+    // Past the first look, as a redirect, a click or a name that leads home would be.
+    const page = (service as unknown as { pages: Map<string, { goto(url: string): Promise<{ status(): number }> }> }).pages.get(await service.newPage())!;
+    for (const host of ['127.0.0.1', 'localhost']) expect((await page.goto(`http://${host}:${port}/`)).status()).toBe(403);
+    await expect(page.goto(`https://127.0.0.1:${port}/`)).rejects.toThrow();
+    expect(visits).toBe(0);
+  } finally {
+    await service.close();
+  }
+}, 60_000);
+
+it.skipIf(!started)('starts once for two at a time, comes back after a crash, and leaves stopping to the program', async () => {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const, before = signals.map(each => process.listenerCount(each));
+  const service = new BrowserService({ privateAddresses: true });
+  const inside = service as unknown as { browser: { close(): Promise<void>; contexts(): { pages(): unknown[] }[] } };
+  try {
+    await Promise.all([service.newPage(), service.newPage()]);
+    expect(inside.browser.contexts()[0].pages()).toHaveLength(2);
+    expect(signals.map(each => process.listenerCount(each))).toEqual(before);
+    await inside.browser.close();
+    expect(await service.navigate(`${home}/`)).toMatchObject({ title: 'Shop' });
   } finally {
     await service.close();
   }

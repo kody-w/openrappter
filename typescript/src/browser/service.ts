@@ -8,6 +8,7 @@ import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateUrlForSSRF } from '../infra/ssrf.js';
+import { publicOnly, REFUSED } from './public-only.js';
 
 // Playwright types (dynamically imported)
 interface Browser {
@@ -59,6 +60,7 @@ interface JSHandle<T> {
 
 interface Response {
   status(): number;
+  text(): Promise<string>;
   url(): string;
 }
 
@@ -147,6 +149,8 @@ export class BrowserService extends EventEmitter {
   private context: BrowserContext | null = null;
   private pages = new Map<string, Page>();
   private pageCounter = 0;
+  private door: Awaited<ReturnType<typeof publicOnly>> | null = null;
+  private starting: Promise<void> | null = null;
 
   constructor(config?: Partial<BrowserConfig>) {
     super();
@@ -154,13 +158,25 @@ export class BrowserService extends EventEmitter {
   }
 
   /**
-   * Initialize the browser
+   * Initialize the browser. Whoever comes while it starts waits for the same one; one that has died is replaced.
    */
   async initialize(): Promise<void> {
-    if (this.browser) return;
+    if (this.context && this.browser?.isConnected()) return;
+    this.starting ??= this.start().finally(() => { this.starting = null; });
+    return this.starting;
+  }
 
+  private async start(): Promise<void> {
+    await this.close();
     const { chromium } = await import('playwright-core');
-    const options = { headless: this.config.headless, slowMo: this.config.slowMo };
+    if (!this.config.privateAddresses) this.door = await publicOnly();
+    const options = {
+      headless: this.config.headless, slowMo: this.config.slowMo,
+      // Stopping is the program's own business: Playwright would end it in the middle, or keep it from ending at all.
+      handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+      // Chrome goes around a proxy for its own computer unless told not to, and WebRTC goes around it always.
+      ...(this.door && { proxy: { server: this.door.server, bypass: '<-loopback>' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] }),
+    };
     const failed: string[] = [];
     // The Chrome that is already on the computer comes first: nothing to download, and it plays every film.
     for (const channel of ['chrome', undefined, 'msedge']) {
@@ -171,36 +187,33 @@ export class BrowserService extends EventEmitter {
         failed.push((error as Error).message.split('\n')[0]);
       }
     }
-    if (!this.browser) {
-      throw new Error(`No browser could be started. Install Google Chrome, or run: npx playwright-core install chromium. (${failed.join('; ')})`);
+    try {
+      if (!this.browser) {
+        throw new Error(`No browser could be started. Install Google Chrome, or run: npx playwright-core install chromium. (${failed.join('; ')})`);
+      }
+      this.context = await this.browser.newContext({ viewport: this.config.viewport, userAgent: this.config.userAgent });
+    } catch (error) {
+      await this.close();
+      throw error;
     }
-    this.context = await this.browser.newContext({ viewport: this.config.viewport, userAgent: this.config.userAgent });
   }
 
   /**
    * Close the browser
    */
   async close(): Promise<void> {
-    if (this.context) {
-      await this.context.close();
-      this.context = null;
-    }
-
-    if (this.browser) {
-      await this.browser.close();
-      this.browser = null;
-    }
-
+    const { browser, door } = this;
+    this.browser = this.context = this.door = null;
     this.pages.clear();
+    await browser?.close().catch(() => { /* it was gone already */ });
+    door?.close();
   }
 
   /**
    * Create a new page
    */
   async newPage(): Promise<string> {
-    if (!this.context) {
-      await this.initialize();
-    }
+    await this.initialize();
 
     const page = await this.context!.newPage();
     const pageId = `page_${++this.pageCounter}`;
@@ -213,18 +226,10 @@ export class BrowserService extends EventEmitter {
    * Get or create default page
    */
   private async getDefaultPage(): Promise<Page> {
-    let pageId = Array.from(this.pages.keys())[0];
-    if (!pageId) {
-      pageId = await this.newPage();
-    }
-    const page = this.pages.get(pageId)!;
-    // A redirect or a click can lead where navigate would not have gone.
-    const reason = /^https?:/.test(page.url()) && this.refused(page.url());
-    if (reason) {
-      await page.goto('about:blank');
-      throw new Error(`The page led to an address that is not opened here: ${reason}`);
-    }
-    return page;
+    await this.initialize();
+    for (const [id, page] of this.pages) if (page.isClosed()) this.pages.delete(id);
+    const pageId = [...this.pages.keys()][0] ?? await this.newPage();
+    return this.pages.get(pageId)!;
   }
 
   private refused(url: string): string | undefined {
@@ -246,11 +251,7 @@ export class BrowserService extends EventEmitter {
     try {
       const answer = await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.waitForLoadState('load', { timeout: 10_000 }).catch(() => { /* some pages never finish loading */ });
-      const moved = this.refused(page.url());
-      if (moved) {
-        await page.goto('about:blank');
-        return { url, title: '', content: '', error: `The page led to an address that is not opened here: ${moved}` };
-      }
+      if (answer?.status() === 403 && this.door && await answer.text().catch(() => '') === REFUSED) return { url, title: '', content: '', error: REFUSED };
       if (answer && answer.status() >= 400) return { url: page.url(), title: '', content: '', error: `The page answered ${answer.status()}` };
 
       const title = await page.title();

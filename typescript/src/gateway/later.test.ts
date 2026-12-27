@@ -152,6 +152,14 @@ describe('going on after a card', () => {
     expect(assistant.getResponse).toHaveBeenCalledTimes(1);
   });
 
+  it('passes on what came of it when that is no new ability', async () => {
+    result = { status: 'success', message: 'Posted "Egg": https://youtu.be/x' };
+    await ask();
+    await yes();
+    await turn();
+    expect(said()).toEqual([['webchat_42', 'Posted "Egg": https://youtu.be/x']]);
+  });
+
   it('lets the assistant know what was said without it, with the next message there and only once', async () => {
     await ask();
     await yes();

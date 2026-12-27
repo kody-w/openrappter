@@ -285,7 +285,8 @@ cd macos
 | `MorningBrief` | Daily briefing pipeline — chains Web (weather), calendar, Memory (priorities), TTS |
 | `DailyTip` | 30-day onboarding drip — sends native notification with one feature tip per day |
 | `Update` | Self-update — checks GitHub for new releases, pulls and rebuilds |
-| `Browser` | Headless browser automation for web scraping, testing, and interaction |
+| `Browser` | Headless browser automation for web scraping, testing, and interaction; with `signed_in`, [your own Chrome](docs/signed-in-browser.md) |
+| `YouTube` | [Uploads a video](docs/signed-in-browser.md#uploading-to-youtube) to your channel, after you approve it |
 | `CodeReview` | Deterministic heuristic code review — checks for bugs, security, and style |
 | `Cron` | Manage scheduled jobs — add, remove, enable/disable recurring agent tasks |
 | `Git` | Git repository operations — status, diff, log, branch management |

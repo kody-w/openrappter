@@ -68,13 +68,15 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const peer = peerSession.getStore();
   const session = peer ?? opts.session;
   if (policy === 'deny') return 'declined';
-  if ((!peer && policy === 'full') || session.allowed.has(kind)) return 'allowed';
+  // What others will see is asked for each time: no setting and no earlier yes covers the next one.
+  const everyTime = kind === 'publish';
+  if (!everyTime && ((!peer && policy === 'full') || session.allowed.has(kind))) return 'allowed';
 
   const key = JSON.stringify([kind, title, detail, opts.request]);
   let pending = session.pending.get(key);
   if (!pending) {
-    pending = create(title, ['Allow', 'Not now', 'Allow for this session'], {
-      class: kind === 'delete' ? 'delete' : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
+    pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', 'Allow for this session'], {
+      class: kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
     try {
@@ -107,7 +109,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   used.add(id);
   // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
   if (!open) return reply ? 'declined' : 'expired';
-  if (!reply || (reply.choice !== 1 && reply.choice !== 3)) return 'declined';
+  if (!reply || (reply.choice !== 1 && (everyTime || reply.choice !== 3))) return 'declined';
   if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
   return 'allowed';
 }

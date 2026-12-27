@@ -100,7 +100,8 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         try { return JSON.parse(await waitsForCard.run(waiting => { next.push(waiting); }, first.again)) as { status?: string; message?: string; agent_name?: string; untried?: string }; }
         catch (error) { return { status: 'error', message: error instanceof Error ? error.message : String(error) }; }
       };
-      const isThere = (it: { agent_name?: string; untried?: string }) => `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
+      // Only a new ability has a name; anything else says itself what came of it.
+      const isThere = (it: { agent_name?: string; untried?: string; message?: string }) => !it.agent_name && it.message ? it.message : `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
       let told = 0;
       const tell = async (said: string) => {

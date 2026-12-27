@@ -60,7 +60,7 @@
     <ul class="sidebar-nav">
       <li><a href="#skills">Skills System</a></li>
       <li><a href="#memory">Memory System</a></li>
-      <li><a href="#plugins">Plugin System</a></li>
+      <li><a href="#plugins">Your Own Apps</a></li>
       <li><a href="#security">Security</a></li>
       <li><a href="#config-system">Config System</a></li>
     </ul>
@@ -742,59 +742,17 @@ results <span class="op">=</span> memory_agent.<span class="fn">perform</span>(a
       </ul>
     </div>
 
-    <!-- ── 10. Plugin System ── -->
+    <!-- ── 10. Your Own Apps ── -->
     <div id="plugins" class="doc-section">
-      <h2>Plugin System</h2>
-      <p>Plugins extend the OpenRappter runtime itself — adding new channels, providers, storage backends, middleware, or gateway event handlers — without forking the codebase. Plugins are loaded at startup from the <code>~/.openrappter/plugins/</code> directory.</p>
-
-      <h3>Plugin Manifest</h3>
-      <p>Every plugin requires a <code>plugin.json</code> manifest at its root:</p>
-      <pre>{
-  <span class="str">"name"</span><span class="op">:</span> <span class="str">"my-plugin"</span>,
-  <span class="str">"version"</span><span class="op">:</span> <span class="str">"1.0.0"</span>,
-  <span class="str">"description"</span><span class="op">:</span> <span class="str">"Adds Notion as a memory backend"</span>,
-  <span class="str">"author"</span><span class="op">:</span> <span class="str">"yourname"</span>,
-  <span class="str">"main"</span><span class="op">:</span> <span class="str">"./index.js"</span>,
-  <span class="str">"hooks"</span><span class="op">:</span> [<span class="str">"onLoad"</span>, <span class="str">"onRequest"</span>, <span class="str">"onResponse"</span>],
-  <span class="str">"permissions"</span><span class="op">:</span> [<span class="str">"memory.write"</span>, <span class="str">"config.read"</span>]
-}</pre>
-
-      <h3>Plugin Lifecycle</h3>
-      <p>Plugins implement hooks that are called at defined points in the runtime lifecycle:</p>
-      <table class="doc-table">
-        <thead>
-          <tr><th>Hook</th><th>Called When</th><th>Can Modify</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><code>onLoad</code></td><td>Plugin is first loaded at startup</td><td>Registration, config</td></tr>
-          <tr><td><code>onUnload</code></td><td>Runtime is shutting down</td><td>Cleanup only</td></tr>
-          <tr><td><code>onRequest</code></td><td>Before any agent execute() call</td><td>kwargs, context</td></tr>
-          <tr><td><code>onResponse</code></td><td>After any agent execute() returns</td><td>Result object</td></tr>
-          <tr><td><code>onMessage</code></td><td>Any channel receives a message</td><td>Message object</td></tr>
-          <tr><td><code>onError</code></td><td>Any unhandled error in the runtime</td><td>Error handling</td></tr>
-        </tbody>
-      </table>
-
-      <h3>Example Plugin Structure</h3>
-      <pre>~/.openrappter/plugins/notion-memory/
-  plugin.json
-  index.js
-  README.md</pre>
-
-      <pre><span class="cm">// index.js — minimal plugin implementing onLoad hook</span>
-<span class="kw">import</span> { registerStorageAdapter } <span class="kw">from</span> <span class="str">'openrappter/plugins'</span>;
-<span class="kw">import</span> { NotionStorageAdapter } <span class="kw">from</span> <span class="str">'./notion-adapter.js'</span>;
-
-<span class="kw">export async function</span> <span class="fn">onLoad</span>(ctx) {
-  <span class="fn">registerStorageAdapter</span>(<span class="str">'notion'</span>, <span class="kw">new</span> <span class="typ">NotionStorageAdapter</span>({
-    token<span class="op">:</span> ctx.config.<span class="fn">get</span>(<span class="str">'notion.token'</span>),
-    databaseId<span class="op">:</span> ctx.config.<span class="fn">get</span>(<span class="str">'notion.database_id'</span>)
-  }));
-  ctx.logger.<span class="fn">info</span>(<span class="str">'Notion memory backend registered'</span>);
-}</pre>
-
-      <h3>SDK Hooks API</h3>
-      <p>The plugin SDK (<code>openrappter/plugins</code>) exports registration functions for each extensible subsystem: <code>registerStorageAdapter</code>, <code>registerChannel</code>, <code>registerProvider</code>, <code>registerMiddleware</code>, and <code>registerEventHandler</code>. The <code>ctx</code> object passed to each hook provides access to config, logger, memory, and the agent registry.</p>
+      <h2>Your Own Apps</h2>
+      <p>An app of yours can use OpenRappter with one file copied beside it: <code>sdk/openrappter.py</code> or <code>sdk/openrappter.mjs</code>. It has three calls, and does nothing where there is no OpenRappter:</p>
+      <ul>
+        <li><strong>ask</strong> — asks OpenRappter something and gives its answer.</li>
+        <li><strong>card</strong> — puts a question with one to nine choices to you, and waits for your pick.</li>
+        <li><strong>fault</strong> — writes down that something in the app went wrong.</li>
+      </ul>
+      <p>The builder can improve such an app, one tested change at a time: <code>openrappter app add &lt;folder&gt;</code>. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/apps.md">Your own apps</a>.</p>
+      <p>The plugin system once described here was never connected to anything and has been taken out. A new agent is a file in <code>~/.openrappter/agents/</code>; a skill is a <code>SKILL.md</code> in <code>~/.openrappter/skills/</code>.</p>
     </div>
 
     <!-- ── 11. Security ── -->

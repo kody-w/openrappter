@@ -51,7 +51,7 @@ export function validateUrlForSSRF(url: string): SSRFValidationResult {
     return { safe: false, reason: 'file:// protocol is not allowed' };
   }
 
-  const hostname = parsedUrl.hostname.toLowerCase();
+  const hostname = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
 
   // Block localhost
   if (hostname === 'localhost') {

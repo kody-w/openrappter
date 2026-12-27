@@ -321,7 +321,7 @@ logging:
       <p>A configurable AI assistant with a custom system prompt. Wraps the active LLM provider, forwards sloshed context as additional system context, and streams responses through the gateway when available. Accepts <code>system_prompt</code>, <code>message</code>, and optional <code>conversation_id</code> parameters.</p>
 
       <h4>BrowserAgent</h4>
-      <p>Headless browser automation powered by Playwright. Supports navigation, clicking, form filling, screenshot capture, and structured data extraction from web pages. Requires <code>playwright</code> to be installed separately (<code>npm install playwright</code> then <code>npx playwright install chromium</code>).</p>
+      <p>Headless browser automation powered by Playwright. Supports navigation, clicking, form filling, screenshot capture, and structured data extraction from web pages. Uses the Google Chrome on the computer; without one, run <code>npx playwright-core install chromium</code>.</p>
 
       <h4>WebAgent</h4>
       <p>HTTP request agent for fetching web content. Supports GET and POST with configurable headers, automatic HTML-to-text extraction, JSON response parsing, and rate-limit-aware retry logic. Does not require a browser runtime — uses native <code>fetch</code> under the hood.</p>

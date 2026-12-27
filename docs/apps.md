@@ -1,6 +1,6 @@
 # Your own apps
 
-OpenRappter's [builder](builder.md) can improve apps of yours, and an app of yours can use OpenRappter. Neither needs the other.
+OpenRappter's [builder](https://github.com/kody-w/openrappter/blob/main/docs/builder.md) can improve apps of yours, and an app of yours can use OpenRappter. Neither needs the other.
 
 ## The builder improves an app
 
@@ -87,36 +87,76 @@ is put back as it was; when `install` had begun, `undo` runs, or without an `und
 
 ## An app uses OpenRappter
 
-Copy one file beside your app: [`sdk/openrappter.py`](../sdk/openrappter.py) (Python 3.9 or newer) or
-[`sdk/openrappter.mjs`](../sdk/openrappter.mjs) (Node 18 or newer; not a page in a browser). There is nothing to install.
+Copy one file beside your app: [`sdk/openrappter.py`](https://github.com/kody-w/openrappter/blob/main/sdk/openrappter.py) (Python 3.9 or newer) or
+[`sdk/openrappter.mjs`](https://github.com/kody-w/openrappter/blob/main/sdk/openrappter.mjs) (Node 18 or newer; not a page in a browser). There is nothing to install.
 
 ```python
+import sys
 from openrappter import ask, card, fault
 
 words = ask("Say this in one line: " + text) or text
-pick = card("Send the invoice?", ["Yes", "No"], wait=300)
-if pick and pick["choice"] == 1 and not pick["standIn"]:
+
+pick = card("Send the invoice?", ["Yes", "No"], wait=60)
+if pick and not pick["standIn"]:
+    yes = pick["choice"] == 1
+else:  # nobody, or only an assistant, answered: ask here; where the app cannot ask, it is a no
+    yes = sys.stdin.isatty() and input("Send the invoice? [y/N] ").lower() == "y"
+if yes:
     send()
-fault("The total is wrong when nobody shares the bill", detail="split(9, 0)")
+
+if total != sum(shares):
+    fault("The shares do not add up to the total", detail=f"{total} {shares}")
 ```
 
 ```js
 import { ask, card, fault } from './openrappter.mjs';
 
 const words = await ask('Say this in one line: ' + text) ?? text;
-const pick = await card('Send the invoice?', ['Yes', 'No'], { wait: 300 });
-if (pick?.choice === 1 && !pick.standIn) send();
-fault('The total is wrong when nobody shares the bill', { detail: 'split(9, 0)' });
+const pick = await card('Send the invoice?', ['Yes', 'No'], { wait: 60 });
+const yes = pick && !pick.standIn ? pick.choice === 1 : await askHere('Send the invoice?'); // yours; no when it cannot ask
+if (yes) send();
+if (total !== sum(shares)) fault('The shares do not add up to the total', { detail: `${total} ${shares}` });
 ```
 
-- **ask** gives OpenRappter's words, or nothing. It asks the address in `OPENRAPPTER_MIND` when that is set, else the port in
-  `<home>/mind/port`, else 127.0.0.1:7071: only on this machine, and only a door whose `/health` answers. `session` continues a talk.
-- **card** puts a [need](needs.md) in front of the owner and waits, 300 seconds unless you say otherwise. Then the card is
-  taken back. It recommends nothing. **`standIn` is true when an assistant answered for the owner**: for what only the owner
-  may decide, treat that as no answer. Both files wait inside the call; in Python that holds up the thread it is called from.
-- **fault** writes a file in `<home>/app-faults/<name>/` and sends it nowhere. The same words are counted, not written twice.
-  The builder gives them to its assistant as data, so leave out what is private. The name is the one in the nearest
-  `openrappter.json` above your program, else its folder's; an installed copy without that file passes `app`.
+| | Gives | Waits | Takes |
+| --- | --- | --- | --- |
+| `ask(text)` | the words, or nothing | `wait`, 120 seconds; 2 for `/health` | `session`: the same one continues a talk |
+| `card(question, choices)` | `choice` (from 1), `label`, `by`, `standIn`, or nothing | `wait`, 300 seconds | 1 to 9 choices, `detail`, `app` |
+| `fault(what)` | true when it is written down | no | `what` of 200 characters, `detail` of 2000, `app` |
+
+`<home>` below is OpenRappter's folder: `OPENRAPPTER_HOME`, or `~/.openrappter` when that is not set. Cards go to
+`OPENRAPPTER_NEEDS_DIR`, or `<home>/needs`.
+
+**ask**
+
+- It asks the address in `OPENRAPPTER_MIND` when that is set, else the port in `<home>/mind/port`, else 127.0.0.1:7071, and
+  only on this machine. The text goes only to a program whose `/health` looks like OpenRappter's or its brainstem's. That
+  keeps it from a stranger on the same port by mistake, not from a program that imitates one.
+- **The text may go on to an online model**: whichever the owner set in OpenRappter. Tell your users so.
+- The words are a model's: any length, perhaps markdown, perhaps a refusal. The desktop app may add a note for people at the
+  end ("GPT-4o wrote this one..."). It is part of the words and comes with no mark of its own, so the SDK leaves it in.
+
+**card**
+
+- It puts a [need](https://github.com/kody-w/openrappter/blob/main/docs/needs.md) in front of the owner, recommends nothing,
+  and takes it back when the wait ends. If your program is killed, the card stays until its time is up.
+- **It cannot tell whether anything is running that shows the card**, so then it waits the whole time. It gives nothing at
+  once only when there is no `<home>`, or no 1 to 9 choices. Keep `wait` short, and then ask in the app itself; where
+  you cannot, take it as a no.
+- **`standIn` is true unless the answer is known to be the owner's**: for what only the owner may decide, treat that as no
+  answer. OpenRappter marks a stand-in, but not the owner. So an answer without the mark counts as the owner's only when
+  `by` is a way the owner answers: `app`, `gateway`, `cli`, `menubar`, `imessage` (also `<name>-imessage`), or `the person`.
+  An assistant that types `openrappter needs answer` itself looks like the owner.
+- Both files wait inside the call; in Python that holds up the thread it is called from.
+
+**fault**
+
+- It writes a file in `<home>/app-faults/<name>/`, also when OpenRappter is not running, and sends it nowhere. The builder
+  gives it to its assistant as data, so leave out what is private. Write down what the app did wrong, not a user's mistake.
+- The same first 200 characters are the same fault: it is counted, and the later `detail` stays. After 100 different ones
+  per app it gives false.
+- The name, for a card too, is `app`, else the `name` in the nearest `openrappter.json` above your program, else its
+  folder's. For faults it is turned into a-z, 0-9 and dashes, 40 characters; a name with none of those gives false.
 
 Without OpenRappter each gives nothing (`None`, `null` or false) and never raises an error, so the app goes on by itself.
 

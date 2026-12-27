@@ -90,10 +90,18 @@ def _call(door, path, body, seconds):
         line.close()
 
 
+def _ours(well):
+    """Whether /health is the gateway's or a brainstem's. Another program can be well on that port too, and must not get the text."""
+    if not well or not all(isinstance(well.get(key), str) for key in ("status", "version")):
+        return False
+    checks = well.get("checks")
+    return isinstance(well.get("soul") or well.get("brainstem_dir"), str) or isinstance(checks, dict) and isinstance(checks.get("gateway"), bool)
+
+
 def ask(text, session=None, wait=120):
     """Ask OpenRappter. Returns its words, or None when nobody answers within `wait` seconds.
 
-    The same `session` (any text) continues a conversation.
+    The same `session` (any text) continues a conversation. The words may end with a note about who wrote them.
     """
     try:
         for door in _doors():
@@ -101,7 +109,7 @@ def ask(text, session=None, wait=120):
                 well = _call(door, "/health", None, min(2, wait))
             except Exception:
                 continue
-            if not well or not isinstance(well.get("status"), str):
+            if not _ours(well):
                 continue
             body = {"user_input": str(text)}
             if session:
@@ -115,6 +123,10 @@ def ask(text, session=None, wait=120):
 
 # ---- card ----
 
+# Neither line writes standIn when the owner answered; `by` then names the way the answer came. Any other name is no owner.
+_OWNER = re.compile(r"(app|gateway|cli|menubar|([\w.-]+-)?imessage)( via .+)?|the person(, on .+)?", re.I)
+
+
 def _answer(folder, name, labels):
     """The answer in the form both lines write. Words without a numbered choice are a note, not an answer."""
     for place in (folder, folder / "archive"):
@@ -124,15 +136,18 @@ def _answer(folder, name, labels):
         choice = said.get("choice")
         if type(choice) is not int or not 1 <= choice <= len(labels):
             continue
-        return {"choice": choice, "label": labels[choice - 1], "by": str(said.get("by") or ""), "standIn": said.get("standIn") is True}
+        by, stand_in = str(said.get("by") or ""), said.get("standIn")
+        return {"choice": choice, "label": labels[choice - 1], "by": by,
+                "standIn": stand_in is not False and (stand_in is not None or not _OWNER.fullmatch(by))}
     return None
 
 
-def card(question, choices, wait=300, detail=None):
+def card(question, choices, wait=300, detail=None, app=None):
     """Ask the owner to pick one of 1 to 9 choices. Waits up to `wait` seconds, then takes the card back.
 
-    Returns {"choice": 1.., "label", "by", "standIn"}, or None when nobody picked. `standIn` is True when an
-    assistant answered for the owner: for what only the owner may decide, treat that as no answer.
+    Returns {"choice": 1.., "label", "by", "standIn"}, or None when nobody picked. `standIn` is True unless
+    the answer says it is the owner's: for what only the owner may decide, treat that as no answer. `app` is who asks.
+    It cannot tell whether anything is running that shows the card, so it waits the whole time when nothing is.
     """
     path = None
     try:
@@ -145,7 +160,7 @@ def card(question, choices, wait=300, detail=None):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         name, now = "app-" + uuid.uuid4().hex, time.time()
         asked = {"v": 1, "id": name, "title": str(question), "opts": [{"label": label} for label in labels],
-                 "source": _app(), "class": "other", "created": now, "expires": now + wait}
+                 "source": str(app or _app()), "class": "other", "created": now, "expires": now + wait}
         if detail:
             asked["ctx"] = str(detail)
         path = folder / f"{name}.json"

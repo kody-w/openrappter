@@ -67,12 +67,19 @@ function call(door, path, body, seconds) {
   });
 }
 
-/** Ask OpenRappter. Its words, or null when nobody answers within `wait` seconds. The same `session` continues a conversation. */
+/** Whether /health is the gateway's or a brainstem's. Another program can be well on that port too, and must not get the text. */
+const ours = well => typeof well?.status === 'string' && typeof well.version === 'string'
+  && (typeof (well.soul || well.brainstem_dir) === 'string' || typeof well.checks?.gateway === 'boolean');
+
+/**
+ * Ask OpenRappter. Its words, or null when nobody answers within `wait` seconds. The same `session` continues a conversation.
+ * The words may end with a note about who wrote them.
+ */
 export async function ask(text, { session, wait = 120 } = {}) {
   try {
     for (const door of doors()) {
       const well = await call(door, '/health', null, Math.min(2, wait)).catch(() => null);
-      if (typeof well?.status !== 'string') continue;
+      if (!ours(well)) continue;
       const said = (await call(door, '/chat', { user_input: String(text), ...(session && { session_id: String(session) }) }, wait))?.response;
       return typeof said === 'string' && said ? said : null;
     }
@@ -82,22 +89,27 @@ export async function ask(text, { session, wait = 120 } = {}) {
 
 // ---- card ----
 
+/** Neither line writes standIn when the owner answered; `by` then names the way the answer came. Any other name is no owner. */
+const owner = /^((app|gateway|cli|menubar|([\w.-]+-)?imessage)( via .+)?|the person(, on .+)?)$/i;
+
 /** The answer in the form both lines write. Words without a numbered choice are a note, not an answer. */
 function answerTo(folder, id, labels) {
   for (const place of [folder, join(folder, 'archive')]) {
     const said = read(join(place, `${id}.answer.json`));
     if (said?.v !== 1 || said.id !== id || !Number.isInteger(said.choice) || said.choice < 1 || said.choice > labels.length) continue;
-    return { choice: said.choice, label: labels[said.choice - 1], by: String(said.by || ''), standIn: said.standIn === true };
+    const by = String(said.by || '');
+    return { choice: said.choice, label: labels[said.choice - 1], by, standIn: said.standIn !== false && (said.standIn != null || !owner.test(by)) };
   }
   return null;
 }
 
 /**
  * Ask the owner to pick one of 1 to 9 choices. Waits up to `wait` seconds, then takes the card back.
- * Gives { choice: 1.., label, by, standIn }, or null when nobody picked. `standIn` is true when an assistant answered for
- * the owner: for what only the owner may decide, treat that as no answer.
+ * Gives { choice: 1.., label, by, standIn }, or null when nobody picked. `standIn` is true unless the answer says it is
+ * the owner's: for what only the owner may decide, treat that as no answer. `app` is who asks.
+ * It cannot tell whether anything is running that shows the card, so it waits the whole time when nothing is.
  */
-export async function card(question, choices, { wait = 300, detail } = {}) {
+export async function card(question, choices, { wait = 300, detail, app } = {}) {
   let path;
   try {
     const labels = [...choices].map(String), named = process.env.OPENRAPPTER_NEEDS_DIR;
@@ -107,7 +119,7 @@ export async function card(question, choices, { wait = 300, detail } = {}) {
     const id = `app-${randomUUID().replaceAll('-', '')}`, now = Date.now() / 1000;
     path = join(folder, `${id}.json`);
     write(path, {
-      v: 1, id, title: String(question), opts: labels.map(label => ({ label })), source: appName(), class: 'other',
+      v: 1, id, title: String(question), opts: labels.map(label => ({ label })), source: String(app || appName()), class: 'other',
       created: now, expires: now + wait, ...(detail && { ctx: String(detail) }),
     }, true);
     const end = performance.now() + wait * 1000;

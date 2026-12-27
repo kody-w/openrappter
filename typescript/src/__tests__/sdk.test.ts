@@ -20,6 +20,9 @@ print(json.dumps(getattr(openrappter, name)(*args, **named)))` },
 const [name, args, named] = JSON.parse(process.argv[2]);
 console.log(JSON.stringify(await openrappter[name](...args, named)));` },
 };
+// What /health says today: typescript/src/gateway/server.ts, and the brainstem that `one` starts and python/ is.
+const gateway = { status: 'ok', version: '3.9.1', uptime: 5, checks: { gateway: true, busy: false }, model: 'gpt-4.1', voice_mode: false };
+const brainstem = { status: 'ok', version: '0.6.16', model: 'gpt-4.1', soul: 'missing', agents: [], copilot: 'pending' };
 type Card = { id: string; title: string; opts: { label: string; rec?: boolean }[]; expires: number; created: number; v: number };
 
 describe.skipIf(process.platform === 'win32').each(Object.entries(programs))('sdk/%s', (_, { command, file, text }) => {
@@ -64,7 +67,7 @@ describe.skipIf(process.platform === 'win32').each(Object.entries(programs))('sd
     await new Promise<void>(open => server.listen(0, '127.0.0.1', open));
     return (server.address() as AddressInfo).port;
   };
-  const well = (path: string): [number, unknown] => path === '/health' ? [200, { status: 'ok' }] : [200, { response: 'Hello', session_id: 's' }];
+  const well = (path: string): [number, unknown] => path === '/health' ? [200, gateway] : [200, { response: 'Hello', session_id: 's' }];
   const portFile = (port: number) => { mkdirSync(join(home, 'mind'), { recursive: true }); writeFileSync(join(home, 'mind', 'port'), `${port}\n`); };
 
   it('asks the door the home names, after its health', async () => {
@@ -86,10 +89,19 @@ describe.skipIf(process.platform === 'win32').each(Object.entries(programs))('sd
     expect(await call('ask', ['Hi'])).toBe('Hello');
   });
 
+  it('gives the text to the gateway or a brainstem, and to no other program that is well', async () => {
+    for (const [health, says] of [[gateway, 'Hello'], [brainstem, 'Hello'], [{ status: 'ok' }, null], [{ status: 'ok', version: '1.0', checks: { db: true } }, null], [{ status: 'ok', version: '1.0', agents: [] }, null]] as const) {
+      const asked: unknown[] = [];
+      vi.stubEnv('OPENRAPPTER_MIND', `http://127.0.0.1:${await door(path => path === '/health' ? [200, health] : well(path), asked)}`);
+      expect(await call('ask', ['Hi']), JSON.stringify(health)).toBe(says);
+      expect(asked).toHaveLength(says ? 2 : 1);
+    }
+  });
+
   it.each<[string, (path: string) => [number, unknown] | 'silence']>([
-    ['refuses', path => path === '/health' ? [200, { status: 'unauthenticated' }] : [401, { error: 'Not signed in' }]],
-    ['sends it elsewhere', path => path === '/health' ? [200, { status: 'ok' }] : [307, {}]],
-    ['says nothing', path => path === '/health' ? [200, { status: 'ok' }] : 'silence'],
+    ['refuses', path => path === '/health' ? [200, { ...brainstem, status: 'unauthenticated' }] : [401, { error: 'Not signed in' }]],
+    ['sends it elsewhere', path => path === '/health' ? [200, gateway] : [307, {}]],
+    ['says nothing', path => path === '/health' ? [200, gateway] : 'silence'],
     ['is not well', () => 'silence'],
   ])('gives nothing, in time, when the door %s', async (_what, reply) => {
     vi.stubEnv('OPENRAPPTER_MIND', `http://127.0.0.1:${await door(reply)}`);
@@ -140,6 +152,18 @@ describe.skipIf(process.platform === 'win32').each(Object.entries(programs))('sd
     mkdirSync(join(needs, 'archive'));
     for (const name of [`${id}.answer.json`, `${id}.json`]) renameSync(join(needs, name), join(needs, 'archive', name));
     expect(await picked).toEqual({ choice: 2, label: 'No', by: 'app', standIn: false });
+  });
+
+  // Neither line writes standIn for the owner, so who it says answered has to tell.
+  it.each<[string | undefined, boolean | undefined, boolean]>([
+    ['cli', undefined, false], ['gateway', undefined, false], ['menubar', undefined, false], ['imessage via Studio', undefined, false],
+    ['kody-imessage', undefined, false], ['the person, on Studio', undefined, false], ['the desk app', false, false],
+    [undefined, undefined, true], ['copilot', undefined, true], ['copilot-cli', undefined, true], ['default', undefined, true], ['app', true, true],
+  ])('takes an answer by %s with standIn %s for a stand-in: %s', async (by, standIn, told) => {
+    const picked = call('card', ['Send it?', ['Yes', 'No']], { wait: 20, app: 'Till' }), { id, source } = await shown() as Card & { source: string };
+    put(id, { v: 1, id, choice: 1, label: 'Yes', by, answered: 1, standIn });
+    expect(await picked).toEqual({ choice: 1, label: 'Yes', by: by ?? '', standIn: told });
+    expect(source).toBe('Till');
   });
 
   it('writes a fault where the builder reads it, and counts it when it comes again', async () => {

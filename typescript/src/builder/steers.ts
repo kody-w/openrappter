@@ -17,13 +17,14 @@ export const holds = (path: string) => /(^|\/)(__snapshots__|[^/]+-snapshots|__f
   || /^(global[-_.]?(setup|teardown)|setup[-_.]?tests?|(vitest|jest|mocha|playwright|tests?|testing)[-_.]?(setup|teardown|utils?|helpers?|support|env|globals?))(\.\w+)+$/i.test(basename(path));
 
 const nested = String.raw`\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|` + '`[^`]*`';
-const piece = new RegExp(String.raw`((?:${nested}|\$\{[^}]*\}|"(?:\\.|${nested}|[^"\\])*"|'[^']*'|\\.|[^\s;&|()<>"'` + '`' + String.raw`\\])+)|([;&|()<>` + '`' + String.raw`\n]+)`, 'g');
+/** A comment starts only where a word would, so not in quotes; and it ends with its line, whatever that ends in. */
+const piece = new RegExp(String.raw`#[^\n]*|\\\r?\n|((?:${nested}|\$\{[^}]*\}|"(?:\\[^]|${nested}|[^"\\])*"|'[^']*'|\\.|[^\s;&|()<>"'` + '`' + String.raw`\\])+)|([;&|()<>` + '`' + String.raw`\n]+)`, 'g');
 /** A shell line, or a script of them, as its commands and their words. Quotes are taken off. */
 function commands(text: string): string[][] {
   const all: string[][] = [[]];
-  for (const [, word, end] of text.replace(/\\\r?\n/g, ' ').replace(/(^|\s)#.*$/gm, '$1').matchAll(piece)) {
+  for (const [, word, end] of text.matchAll(piece)) {
     if (end) all.push([]);
-    else all.at(-1)!.push(word.replace(new RegExp(String.raw`${nested}|"((?:\\.|${nested}|[^"\\])*)"|'([^']*)'|\\(.)`, 'g'), (whole, a, b, c) => a?.replace(/\\(["\\$`])/g, '$1') ?? b ?? c ?? whole));
+    else if (word) all.at(-1)!.push(word.replace(new RegExp(String.raw`${nested}|"((?:\\[^]|${nested}|[^"\\])*)"|'([^']*)'|\\(.)`, 'g'), (whole, a, b, c) => a?.replace(/\\\r?\n/g, '').replace(/\\(["\\$`])/g, '$1') ?? b ?? c ?? whole));
   }
   return all.filter(words => words.length);
 }
@@ -39,6 +40,13 @@ const builds = /^(esbuild|webpack|rollup|rolldown|rspack|parcel|vite|tsup|ncc|br
 /** Copiers and compilers of which no option starts anything of the app's, and what the shell does itself. */
 const inert = /^(cp|mv|rsync|install|cpx|cpy|copyfiles|rimraf|mkdirp?|rm|touch|chmod|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|rustc|javac|kotlinc|swiftc|cd|pushd|popd|\[|\[\[|test|exit|return|shift|unset|true|false|:|pwd|dirname|basename|sleep|wait|which)$/;
 const own = /^(test|build|check|lint|fmt|vet|bundle|compile|cover|coverage|doc)$/;
+/** These only look at a file, unless what they print goes on to a program. */
+const reader = /^(grep|egrep|fgrep|rg|cat|head|tail|wc|ls|stat|file|du)$/;
+function printsOn(text: string): boolean {
+  const parts = [...text.matchAll(piece)].filter(([, word, end]) => word || end);
+  return parts.some(([, , end], n) => end && (/[<>]\(/.test(end) || /(^|[^|])\|(?!\|)/.test(end) && !reader.test(parts[n + 1]?.[1] ?? '') && parts[n + 1]?.[1] !== 'tee'));
+}
+
 /** Options of those tools that name the app, a number or nothing. The word after any other may be a program they load. */
 const plain = /^(-[abdehijklmnoqstuvwxABDLNOSVWX]+|-r[a-zA-Z]+|--(cov|coverage|cov-(report|fail-under|branch|append|context)|coverage\.(enabled|include|exclude|all)|source|include|omit|exclude.*|ignore.*|root|root-?dir|dir|project|out-?(file|dir|put.*)?|bundle|minify.*|sourcemap|splitting|allow-.*|experimental-(?!loader|default-type).*|platform|target|external|run|run-?in-?band|ci|watch.*|silent|verbose|quiet|no-.*|colors?|tb|maxfail|bail|threads?|max-?workers|testpathpattern|test-?name-?pattern|testnamepattern|passwithnotests|updatesnapshot|update|changed.*|related|find-?related-?tests|all|append|branch|data-file|strict.*|no-?emit|pretty|build|fix|check|write|list.*|ext|extension|spec|grep|timeout|retries|shard|workers|headed|recursive|lf|ff|durations|import-mode|test|test-only|test-concurrency|test-timeout))$/i;
 /** Of a coverage tool around a program: these take the next word. */
@@ -152,7 +160,19 @@ export async function steers(check: string[], files: string[], read: (path: stri
     return true;
   }
 
-  async function script(text: string, bases: string[], given = new Map<string, string[]>()) {
+  /** A command that only looks: true when that is all there is to it. */
+  async function looks(words: string[], bases: string[]): Promise<boolean> {
+    const at = words.findIndex(w => !/^(if|elif|else|then|while|until|do|!|\{|time|\w+=.*)$/.test(w)), who = (words[at] ?? '').replace(/^[@+-]+/, '');
+    if (!reader.test(who) || words.some(w => new RegExp(nested).test(w))) return false;
+    // What is looked for decides what is found, and rg can have a program read the files.
+    if (/grep$|^rg$/.test(who)) for (const [n, w] of words.entries()) {
+      if (/^(-\w*f|--file|--pre)$/.test(w)) await protect(words[n + 1] ?? '', bases);
+      else if (/^(-f|--(file|pre)=)./.test(w)) await protect(w.replace(/^-f/, ''), bases);
+    }
+    return true;
+  }
+
+  async function script(text: string, bases: string[], given = new Map<string, string[]>(), used = false) {
     const vars = new Map(given);
     const set = (name: string, values: string[]) => vars.set(name, [...vars.get(name) ?? [], ...values]);
     for (const words of commands(text)) {
@@ -169,10 +189,11 @@ export async function steers(check: string[], files: string[], read: (path: stri
           return values ? values[Math.min(n, values.length - 1)] ?? '' : otherwise ?? whole;
         }).slice(0, 400_000);
       }
+      const goesOn = used || printsOn(plainly);
       for (const words of commands(plainly)) {
         if (words[0] === 'for' && words[2] === 'in') continue;
         if (/^(cd|pushd)$/.test(words[0]) && words[1]) here = [...new Set([...here.map(base => normalize(join(base, words[1].replace(/^.*[)}]\/|^\$\w+\//, '')))), ...here])];
-        else await command(words, here, text);
+        else if (goesOn || !await looks(words, here)) await command(words, here, text);
       }
     }
   }
@@ -180,7 +201,7 @@ export async function steers(check: string[], files: string[], read: (path: stri
   async function command(all: string[], from: string[], around = ''): Promise<void> {
     let bases = from;
     all.forEach((w, n) => { if (places.test(all[n - 1] ?? '')) bases = [normalize(join(from[0], w)), ...bases]; });
-    for (const word of all) for (const [inner] of word.matchAll(new RegExp(nested, 'g'))) await script(inner.replace(/^\$\(|^`|[)`]$/g, ''), bases);
+    for (const word of all) for (const [inner] of word.matchAll(new RegExp(nested, 'g'))) await script(inner.replace(/^\$\(|^`|[)`]$/g, ''), bases, undefined, true);
     const words = all.filter((w, n) => !(n === 0 && /^(export|local|readonly|declare|typeset)$/.test(w))), first = words.findIndex(w => !/^\w+=/.test(w));
     for (const word of first < 0 ? words : words.slice(0, first)) {
       // Used further on by name, its use says what it is.
@@ -345,7 +366,7 @@ export async function steers(check: string[], files: string[], read: (path: stri
       if (done.has(file + words)) return;
       done.add(file + words);
       if (!decides(file)) { found.add(file); seen.add(file); }
-      for (const row of (await text(file)).replace(/\\\r?\n/g, ' ').split('\n')) {
+      for (const row of (await text(file)).replace(/^(\t\s*[@+-]*#.*)\\\r?\n/gm, '$1\n').replace(/\\\r?\n/g, ' ').split('\n')) {
         if (/^\t/.test(row)) { for (const name of last) rules.get(name)!.does.push(names(row.trim())); continue; }
         const more = /^\s*[-s]?include\s+(.*)/.exec(row);
         if (more) for (const word of more[1].split(/\s+/)) for (const path of await named(names(word), [dirname(file), ...bases])) await parse(path);
@@ -383,7 +404,7 @@ export async function steers(check: string[], files: string[], read: (path: stri
     if (!any) for (const goal of rules.keys()) await make(goal);
   }
 
-  await command(check, ['.']);
+  if (!await looks(check, ['.'])) await command(check, ['.']);
   // The set-up a test runner's settings name, wherever it lies. Other settings name the app: what it exports, what is bundled.
   for (const file of files.filter(f => decides(f) && !/lock|(^|\/)node_modules\//i.test(f))) {
     const name = basename(file), code = /\.[cm]?[jt]sx?$/.test(name);

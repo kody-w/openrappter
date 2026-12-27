@@ -63,7 +63,7 @@ Two things keep an app from changing:
   changed, so that file stays as it is. Put the tests in files of their own. Every file named in the command, or in the npm
   scripts, the Makefile and the shell scripts it reaches, counts as run, also when the builder does not know the program,
   variable or option before it. Free to change is what a known test runner, bundler, compiler, linter, copier or coverage
-  tool is given, and what a script of yours is given. Set-up that a test runner's settings name is protected too.
+  tool is given, what `grep` and its like only look at, and what a script of yours is given. Set-up that a test runner's settings name is protected too.
   - What such a script imports is protected when its folder or name says it belongs to the check (`scripts/`, `helpers/`,
     `harness.mjs`, `runner.mjs`) or it uses a test library, and the app does not import it itself. Anything else it imports
     is taken for the app: give a harness such a name, or put it under `leaveAlone`.

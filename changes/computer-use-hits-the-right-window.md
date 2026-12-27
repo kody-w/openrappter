@@ -1,6 +1,6 @@
 ### Added
 
-- **A click can say which app it is for.** Give ComputerUse's click, double click or right click an `app`, and if another window covers that spot nothing is clicked; it says what is in the way. Every click now reports whose window it landed on, instead of only that it was made.
+- **A click can say which app it is for.** Give ComputerUse's click, double click or right click an `app`, and if another window, menu, alert or banner covers that spot nothing is clicked; it says what is in the way. Every click now reports whose window it landed on, instead of only that it was made.
 
 ### Fixed
 

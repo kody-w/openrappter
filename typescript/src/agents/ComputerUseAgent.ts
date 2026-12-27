@@ -758,18 +758,25 @@ print('\\n'.join(texts))
     const said = await this.runCG(`
       const char *want = argc > 1 ? argv[1] : "";
       char on[512] = "";
+      /* Whose thing would take the click: 0 when macOS does not say. */
+      pid_t takes = 0;
+      AXUIElementRef screen = AXUIElementCreateSystemWide(), under = NULL;
+      AXUIElementSetMessagingTimeout(screen, 2);
+      if (AXUIElementCopyElementAtPosition(screen, ${x}, ${y}, &under) == kAXErrorSuccess && under) AXUIElementGetPid(under, &takes);
       CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
       for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
         CFDictionaryRef w = CFArrayGetValueAtIndex(all, i);
         CFDictionaryRef bounds = CFDictionaryGetValue(w, kCGWindowBounds);
         CFNumberRef number = CFDictionaryGetValue(w, kCGWindowLayer);
+        CFNumberRef process = CFDictionaryGetValue(w, kCGWindowOwnerPID);
         CFStringRef name = CFDictionaryGetValue(w, kCGWindowOwnerName);
-        CGRect r; int layer = 0; char owner[512] = "";
+        CGRect r; int layer = 0, pid = 0; char owner[512] = "";
         if (!bounds || !name || !CGRectMakeWithDictionaryRepresentation(bounds, &r) || !CGRectContainsPoint(r, CGPointMake(${x}, ${y}))) continue;
         if (number) CFNumberGetValue(number, kCFNumberIntType, &layer);
+        if (process) CFNumberGetValue(process, kCFNumberIntType, &pid);
         CFStringGetCString(name, owner, sizeof owner, kCFStringEncodingUTF8);
-        /* Above layer 0 are menus and see-through overlays: they count only when they are the app's own. */
-        if (layer != 0 && !(*want && !strcasecmp(owner, want))) continue;
+        /* Above layer 0 are menus, alerts and banners, which take the click, and see-through overlays, which do not. */
+        if (layer != 0 && (takes ? pid != takes : !strcmp(owner, "Dock") || !strcmp(owner, "Window Server"))) continue;
         strcpy(on, owner);
         break;
       }

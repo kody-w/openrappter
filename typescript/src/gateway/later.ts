@@ -31,7 +31,7 @@ const closedReply = (until: number) => {
 
 export function modelUnavailable(error: unknown) {
   return error instanceof ModelClosedError || error instanceof Error &&
-    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|Copilot token|HTTP (?:401|403|429|5\d\d)\b|fetch failed/i.test(error.message);
+    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|The local model did not answer|Copilot token|HTTP (?:401|403|429|5\d\d)\b|fetch failed/i.test(error.message);
 }
 
 export function saveForLater(question: Question, why?: unknown) {
@@ -50,14 +50,14 @@ export function saveForLater(question: Question, why?: unknown) {
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
 
-async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[]) => void) {
+async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   try {
-    const { content, agentLogs } = onDelta && assistant.getResponseStreaming
+    const { content, agentLogs, model } = onDelta && assistant.getResponseStreaming
       ? await assistant.getResponseStreaming(question.text, onDelta, question.sessionId, ...(signal ? [signal] : []))
       : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId, ...(signal ? [signal] : []));
     if (!content?.trim() || putAside(content)) throw new Error('Empty model response');
     markModel(true);
-    ran?.(agentLogs);
+    ran?.(agentLogs, model);
     return content;
   } catch (error) {
     if (modelUnavailable(error)) markModel(false);
@@ -131,7 +131,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
 }
 
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
-export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[]) => void) {
+export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
   const noted: Waiting[] = [], heard = news.get(place(question));

@@ -1,0 +1,89 @@
+/**
+ * A model on the person's own machines: the backup while the cloud takes no questions, or the only one, with no account at all.
+ *
+ * Off unless `openrappter local` or OPENRAPPTER_LOCAL_URL names a server that speaks the OpenAI wire (Splash, Ollama, llama.cpp,
+ * LM Studio), for example http://127.0.0.1:11434/v1, or a member of the pack that shares its own (pack:RAPPTER-2, see
+ * lan/model.ts). As a backup the cloud is asked first; when its credits are used up, it is closed for a while, cannot be
+ * reached or was never signed in to, the same question goes here, tools included. The cloud's sign-in is never sent to it.
+ */
+import { ModelClosedError } from './model-closed.js';
+
+export interface LocalModelOptions {
+  url: string;
+  /** Asked of the server when left out: the first model it offers. */
+  model?: string;
+  /** Never ask the cloud. */
+  only?: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+/** After a refusal without an end the cloud is left alone this long, then asked again. */
+export const ASK_CLOUD_AGAIN_MS = 10 * 60_000;
+export const LONGEST_ANSWER_MS = 10 * 60_000;
+/** What fits when the server does not say: 16,384 tokens, at about three bytes each. A small machine reads slowly, so there is a most. */
+const USUAL_TOKENS = 16_384, BYTES_PER_TOKEN = 3, MOST_BYTES = 200_000;
+
+/** Why the cloud cannot answer now, or null when the fault is in the question. */
+export function cloudIsOut(error: unknown): string | null {
+  if (error instanceof ModelClosedError) return 'it takes no more questions for a while';
+  const text = error instanceof Error ? error.message : String(error);
+  if (/\bHTTP 402\b|quota|out of credits|no credits/i.test(text)) return 'its credits are used up';
+  if (/\bHTTP 429\b/.test(text)) return 'it takes no more questions for a while';
+  if (/No GitHub token found/.test(text)) return 'nobody is signed in to it';
+  if (/\bHTTP 5\d\d\b/.test(text)) return 'it has a fault';
+  if (/\bHTTP 40[13]\b|does not have Copilot/.test(text)) return 'it refuses the sign-in: run openrappter onboard to sign in again';
+  if (error instanceof TypeError && /fetch failed/i.test(text)) return 'it cannot be reached';
+  return null;
+}
+
+export class LocalModel {
+  readonly only: boolean;
+  private readonly url: string;
+  private readonly fetchImpl?: typeof fetch;
+  private chosen?: { model: string; bytes: number };
+  private readonly wanted?: string;
+
+  constructor(options: LocalModelOptions) {
+    this.url = options.url.replace(/\/+$/, '');
+    this.wanted = options.model;
+    this.only = options.only ?? false;
+    this.fetchImpl = options.fetchImpl;
+  }
+
+  /** The model that answers, once it is known. */
+  get name(): string | undefined { return this.chosen?.model; }
+
+  private async send(path: string, init: RequestInit): Promise<Response> {
+    const send = this.fetchImpl ?? (this.url.startsWith('pack:') ? (await import('../lan/model.js')).packFetch() : fetch);
+    return send(`${this.url}/${path}`, init);
+  }
+
+  async models(): Promise<Array<{ id: string; tokens?: number }>> {
+    const res = await this.send('models', { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for its list of models`);
+    const list = ((await res.json()) as { data?: Array<{ id?: string; context_length?: number }> }).data ?? [];
+    return list.flatMap(m => (m.id ? [{ id: m.id, tokens: m.context_length }] : []));
+  }
+
+  private async choose(): Promise<{ model: string; bytes: number }> {
+    if (this.chosen) return this.chosen;
+    const list = await this.models();
+    const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`) : list[0];
+    if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : 'it offers no model');
+    return (this.chosen = { model: model.id, bytes: Math.min(MOST_BYTES, (model.tokens ?? USUAL_TOKENS) * BYTES_PER_TOKEN) });
+  }
+
+  /** `body` writes the request for a model's name, within a number of bytes. */
+  async request(body: (model: string, bytes: number) => string, stream: boolean, stop?: AbortSignal): Promise<Response> {
+    const { model, bytes } = await this.choose();
+    const res = await this.send('chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': stream ? 'text/event-stream' : 'application/json' },
+      body: body(model, bytes),
+      signal: AbortSignal.any([AbortSignal.timeout(LONGEST_ANSWER_MS), ...(stop ? [stop] : [])]),
+    });
+    if (res.ok) return res;
+    this.chosen = undefined; // The server may offer another model by now.
+    throw new Error(`HTTP ${res.status}${await res.text().then(t => t && ` — ${t.slice(0, 300)}`).catch(() => '')}`);
+  }
+}

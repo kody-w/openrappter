@@ -57,6 +57,8 @@ export interface AssistantResponse {
   content: string;
   /** Log of agent invocations during this turn */
   agentLogs: string[];
+  /** The model that answered, when it was not the one that is set */
+  model?: string;
 }
 
 /** Words with which an answer says that it cannot itself. The question that follows decides, and costs one short call. */
@@ -85,6 +87,18 @@ export class Assistant {
   /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
   private readonly ran = new AsyncLocalStorage<string[]>();
   private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
+  /** Who answered it, by the same list. Null is the cloud. */
+  private readonly answeredBy = new WeakMap<string[], { model: string; why?: string } | null>();
+  /** For one call to the model: stopping it, and hearing who answered. */
+  private turn(signal?: AbortSignal) {
+    const mine = this.agentLogs;
+    return { signal, answered: (by: { model: string; why?: string } | null) => { this.answeredBy.set(mine, by); } };
+  }
+  /** What ran, and who answered when it was not the cloud model: whoever reads the answer should know that a smaller one wrote it. */
+  private logs(): string[] {
+    const by = this.answeredBy.get(this.agentLogs);
+    return [...this.agentLogs, ...(by?.why ? [ranLine('LocalModel', `The cloud model did not answer (${by.why}). ${by.model} on your own machines did.`)] : [])];
+  }
   /** Maps conversation keys to message history for multi-turn continuity */
   private conversations: Map<string, Message[]> = new Map();
   private workspaceDir: string;
@@ -249,6 +263,7 @@ const now = learn.getLoadedAgents();
         response = await this.provider.chat(history, {
           model: this.config.model,
           tools: tools.length > 0 ? tools : undefined,
+          ...this.turn(signal),
         });
       } catch (error) {
         // A deferred first turn will be submitted again when the model recovers.
@@ -288,7 +303,7 @@ const now = learn.getLoadedAgents();
 
       return {
         content,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
@@ -296,7 +311,7 @@ const now = learn.getLoadedAgents();
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
 
@@ -368,6 +383,7 @@ const now = learn.getLoadedAgents();
           for await (const delta of this.provider.chatStream(history, {
             model: this.config.model,
             tools: tools.length > 0 ? tools : undefined,
+            ...this.turn(signal),
           })) {
             if (delta.done) {
               break;
@@ -445,14 +461,14 @@ const now = learn.getLoadedAgents();
 
       return {
         content: fullContent,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
 

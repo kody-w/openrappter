@@ -53,6 +53,7 @@ See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for
 [Homeostasis](docs/homeostasis.md) keeps the pack listed while idle. Preview a pass with `openrappter pack tend --dry-run` and see owner steps with `openrappter pack waiting`.
 The [hive operations field notes](docs/hive-operations.md) record what running a pack across real machines has taught so far. The [hive protocol](docs/hive-protocol.md) is the rules drawn from them.
 
+No GitHub account, or out of credits? [A model of your own](docs/local-model.md) answers instead: `openrappter local setup`, or `openrappter local use RAPPTER-2` for one that your pack shares.
 Use [Absorb](docs/absorb.md) to find agents on paired machines or bring verified agents and skills home with approval.
 
 On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.

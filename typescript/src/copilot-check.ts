@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { HOME_DIR, ENV_FILE, loadEnv, saveEnv } from './env.js';
 import { AuthProfileStore } from './auth/profiles.js';
+import { localSettings } from './providers/local-settings.js';
 
 const execAsync = promisify(exec);
 
@@ -211,6 +212,9 @@ export async function autoAuthIfNeeded(options?: {
       }
     }
   }
+
+  // With a model on the person's own machine nobody has to sign in; `openrappter onboard` still offers it.
+  if (localSettings()) return null;
 
   // No TTY = can't do interactive auth
   if (!process.stdin.isTTY) {

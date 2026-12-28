@@ -35,6 +35,7 @@ import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryR
 import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { vouch } from './vouch.js';
+import { lendModel, modelRequestBytes } from './model.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -406,6 +407,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!sender) return deny();
       if (transfer === 'peer.delivery') cap = 7_500_000;
       else if (transfer === 'peer.holdings' || transfer === 'peer.find') cap = 1_000_000;
+      else if (transfer === 'peer.model') cap = modelRequestBytes;
       else if (transfer !== 'peer.fetch') return deny();
     }
     let body = '';
@@ -476,6 +478,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       noteAway(home, peer.id);
       return reply({ ok: true });
     }
+    if (method === 'peer.model') return lendModel(home, peer.id, params, res);
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
       return response ? reply(response) : deny();

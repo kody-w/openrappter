@@ -59,20 +59,51 @@ function write(home: string, list: Entry[]) {
 }
 /** Written down before it is done, so what a power cut leaves half done can be undone as well. */
 function note(home: string, entry: Entry, step: Step) { entry.steps.push(step); write(home, [...entries(home).filter(e => e.at !== entry.at), entry]); }
+/** What earlier builds made, where it is now, and how it looked then. A file that still looks so was not touched by the person. */
+function made(home: string) {
+  const files = new Map<string, string>();
+  for (const e of entries(home)) if (!e.undone) for (const s of e.steps) {
+    if (s.do === 'made') files.set(s.path, s.sha256);
+    else { files.delete(s.from); if (s.to.startsWith(join(home, 'rappters'))) files.set(s.to, s.sha256); }
+  }
+  return files;
+}
+/** The rappter of this theme: its own name, or the next free one where the person has a rappter called so. */
+function idIn(home: string, theme: string) {
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? theme : `${theme}-${n}`, file = join(home, 'souls', `${id}.json`);
+    if (!existsSync(file)) return id;
+    try { if ((JSON.parse(readFileSync(file, 'utf8')) as RappterSoulConfig).agentsDir === join(home, 'rappters', id, 'agents')) return id; } catch { /* Not one of these. */ }
+  }
+}
+const called = (path: string) => basename(path) === 'SKILL.md' ? `${basename(dirname(path))}/SKILL.md` : basename(path);
 const print = (path: string) => { try { return lstatSync(path).isFile() ? hash(readFileSync(path)) : undefined; } catch { return undefined; } };
 
-/** Copies of what was found into rappters. The files themselves stay where they are. */
+/** Copies of what was found into rappters. The files themselves stay where they are. A copy from an earlier build gives way to a newer one, unless the person changed it. */
 export function build(home: string, p: Plan, now = new Date()): { rappters: Rappter[]; changed: string[] } {
-  const entry: Entry = { at: now.toISOString(), what: 'build', steps: [] }, changed: string[] = [];
+  const entry: Entry = { at: now.toISOString(), what: 'build', steps: [] }, changed: string[] = [], ours = made(home), wanted = new Set<string>();
+  const aside = join(home, 'estate', 'aside', entry.at.replace(/[:.]/g, '-'), 'before');
+  const untouched = (path: string) => { const is = print(path); return !!is && is === ours.get(path); };
+  const shift = (from: string, to = join(aside, String(entry.steps.length), basename(from))) => {
+    const sha256 = ours.get(from)!;
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+    note(home, entry, { do: 'moved', from, to, sha256 }); move(from, to);
+    ours.delete(from); if (to.startsWith(join(home, 'rappters'))) ours.set(to, sha256);
+  };
   const make = (path: string, bytes: Buffer | string) => {
-    const had = print(path), sha256 = hash(Buffer.from(bytes));
-    if (had === sha256) return;
-    if (had) { changed.push(path); return; } // The person changed it since, or another build made it: theirs stays.
+    wanted.add(path);
+    const sha256 = hash(Buffer.from(bytes));
+    if (print(path) === sha256) return;
+    if (untouched(path)) shift(path);
+    else if (lstatSync(path, { throwIfNoEntry: false })) { changed.push(path); return; } // The person's own, or changed by them: it stays.
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     note(home, entry, { do: 'made', path, sha256 });
-    writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 });
+    // Whole or not there at all, also when the disk fills up or the power goes.
+    rmSync(`${path}.new`, { force: true }); writeFileSync(`${path}.new`, bytes, { flag: 'wx', mode: 0o600 }); renameSync(`${path}.new`, path);
+    ours.set(path, sha256);
   };
-  for (const r of p.rappters) {
+  const rappters = p.rappters.map(r => { const id = idIn(home, r.id); return { ...r, id, name: r.name + id.slice(r.id.length).replace('-', ' ') }; });
+  for (const r of rappters) {
     const dir = join(home, 'rappters', r.id);
     r.agents.forEach((f, n) => copy(f, join(dir, n < MOST_TOOLS ? 'agents' : 'more', `${f.name}.py`)));
     r.skills.forEach(f => copy(f, join(dir, 'skills', f.name, 'SKILL.md')));
@@ -80,12 +111,24 @@ export function build(home: string, p: Plan, now = new Date()): { rappters: Rapp
       agentsDir: join(dir, 'agents'), skillsDir: join(dir, 'skills') };
     make(join(home, 'souls', `${r.id}.json`), `${JSON.stringify(config, null, 2)}\n`);
   }
+  // What now has its place elsewhere leaves the old one.
+  const names = new Set([...wanted].filter(path => print(path)).map(called));
+  for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && names.has(called(path)) && untouched(path)) shift(path);
+  // And what an earlier build put at hand makes room, the oldest first.
+  for (const { id } of rappters) {
+    const dir = join(home, 'rappters', id, 'agents'), here = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.py')) : [];
+    const old = here.map(n => join(dir, n)).filter(path => !wanted.has(path) && untouched(path)).sort((a, b) => lstatSync(a).mtimeMs - lstatSync(b).mtimeMs);
+    for (const path of old.slice(0, Math.max(0, here.length - MOST_TOOLS))) {
+      const to = join(home, 'rappters', id, 'more', basename(path));
+      if (!lstatSync(to, { throwIfNoEntry: false })) shift(path, to);
+    }
+  }
   function copy(f: Found, to: string) {
     let bytes: Buffer;
     try { bytes = readFileSync(f.path); } catch { changed.push(f.path); return; }
     if (hash(bytes) === f.sha256) make(to, bytes); else changed.push(f.path);
   }
-  return { rappters: p.rappters, changed };
+  return { rappters, changed };
 }
 
 /** Loose copies of what a rappter now has, moved aside and not deleted. */
@@ -93,7 +136,7 @@ export function tidy(home: string, p: Plan, now = new Date()): { moved: string[]
   const entry: Entry = { at: now.toISOString(), what: 'tidy', steps: [] }, moved: string[] = [], left: string[] = [];
   const has = new Set<string | undefined>();
   for (const r of p.rappters) for (const at of ['agents', 'more']) {
-    const dir = join(home, 'rappters', r.id, at);
+    const dir = join(home, 'rappters', idIn(home, r.id), at);
     if (existsSync(dir)) for (const name of readdirSync(dir)) has.add(print(join(dir, name)));
   }
   const aside = join(home, 'estate', 'aside', entry.at.replace(/[:.]/g, '-'));
@@ -125,9 +168,9 @@ export function undo(home: string, now = new Date()): { what?: Entry['what']; ba
   for (const s of [...last.steps].reverse()) {
     if (s.do === 'made') {
       const is = print(s.path);
-      if (is === undefined) continue;
-      if (is !== s.sha256) { kept.push(s.path); continue; }
-      rmSync(s.path); back++;
+      rmSync(`${s.path}.new`, { force: true });
+      if (is !== undefined && is !== s.sha256) { kept.push(s.path); continue; }
+      if (is) { rmSync(s.path); back++; }
       for (let dir = dirname(s.path); dir.startsWith(join(home, 'rappters')); dir = dirname(dir)) try { rmdirSync(dir); } catch { break; } // Only when empty.
     } else {
       if (print(s.to) !== s.sha256) { if (print(s.from) !== s.sha256) kept.push(s.to); continue; }

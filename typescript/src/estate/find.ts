@@ -1,6 +1,8 @@
 // Every agent.py and SKILL.md on this computer: which are the person's own, which are only copies. It reads and changes nothing.
+import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
 
@@ -8,10 +10,10 @@ export type Kind = 'agent' | 'skill';
 export type Found = {
   kind: Kind; name: string; path: string; sha256: string; changed: number;
   description: string; category: string;
-  /** Lying in Downloads, on the Desktop or straight in the home folder, and part of no repo. Only such a copy can be tidied. */
+  /** Lying straight in Downloads, on the Desktop or in the home folder, and part of no repo. Only such a copy can be tidied: one folder further down it may belong to a project. */
   loose: boolean;
 };
-export type Search = { found: Found[]; copies: number; private: string[]; folders: number; seconds: number; whole: boolean };
+export type Search = { found: Found[]; copies: number; private: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
 
 const LARGEST = 1024 ** 2;
 const never = new Set(['.git', 'node_modules', '__pycache__', 'site-packages', 'venv', '.venv', '.cache', '.cargo', '.rustup', '.npm', '.pnpm-store',
@@ -41,41 +43,49 @@ function about(kind: Kind, path: string, text: string) {
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
 
+const AT_ONCE = 16;
+/** A `.git` that is a file: a linked worktree has its real one elsewhere, a submodule is a repo of its own. */
+const linked = (file: string) => { try { return /[\\/]worktrees[\\/]/.test(readFileSync(file, 'utf8')); } catch { return true; } };
+function inRepo(dir: string): boolean {
+  for (let at = dir; ; at = dirname(at)) { if (existsSync(join(at, '.git'))) return true; if (dirname(at) === at) return false; }
+}
+
 /** Search `root`. `stop` ends it early: what was found until then is given back and said to be part of it. */
-export async function search(root: string, { stop, skip = [] }: { stop?: AbortSignal; skip?: string[] } = {}): Promise<Search> {
+export async function search(root: string, { stop, skip = [], home = userInfo().homedir }: { stop?: AbortSignal; skip?: string[]; home?: string } = {}): Promise<Search> {
   const start = Date.now(), skipped = new Set(skip);
   const all: Found[] = [], secrets: string[] = [];
-  let folders = 0, copies = 0;
-  const waiting: { dir: string; repo: boolean }[] = [{ dir: root, repo: false }];
-  const walk = async () => {
-    for (let at = waiting.pop(); at && !stop?.aborted; at = waiting.pop()) {
-      const { dir } = at;
-      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-      folders++;
-      const dot = entries.find(e => e.name === '.git');
-      if (dot?.isFile() && dir !== root) continue; // A linked worktree: the main checkout has the real one.
-      const repo = at.repo || !!dot && dir !== root;
-      const parts = relative(root, dir).split(sep).filter(Boolean);
-      for (const e of entries) {
-        const path = join(dir, e.name);
-        if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push({ dir: path, repo }); continue; }
-        if (!e.isFile()) continue; // Links lead to something that is found by itself.
-        const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && parts.length ? 'skill'
-          : /^(?!test_|basic_agent)[A-Za-z_]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
-        if (!kind) continue;
-        try {
-          const it = read(kind, path);
-          if (!it) continue;
-          if (secret.test(it.text)) { secrets.push(path); continue; }
-          all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text),
-            loose: !repo && !parts.some(p => p.startsWith('.')) && (!parts.length || parts[0] === 'Downloads' || parts[0] === 'Desktop') });
-        } catch { /* Gone or closed to us since the folder was read. */ }
-      }
+  let folders = 0, copies = 0, closed = 0;
+  // Always from the person's home folder, wherever the search began.
+  const loose = new Set([home, join(home, 'Downloads'), join(home, 'Desktop')].filter(dir => !inRepo(dir)));
+  const waiting = [root];
+  const visit = async (dir: string) => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') closed++; return []; });
+    folders++;
+    if (dir !== root && entries.some(e => e.name === '.git' && e.isFile()) && linked(join(dir, '.git'))) return;
+    for (const e of entries) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push(path); continue; }
+      if (!e.isFile()) continue; // Links lead to something that is found by itself.
+      const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && dir !== root ? 'skill'
+        : /^(?!test_|basic_agent)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
+      if (!kind) continue;
+      try {
+        const it = read(kind, path);
+        if (!it) continue;
+        if (secret.test(it.text)) { secrets.push(path); continue; }
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), loose: loose.has(dir) });
+      } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };
-  // One reader that finds nothing waiting may only be early, so they go in rounds.
-  while (waiting.length && !stop?.aborted) await Promise.all(Array.from({ length: 16 }, walk));
+  let active = 0;
+  await new Promise<void>((done, fail) => {
+    const next = () => {
+      while (active < AT_ONCE && waiting.length && !stop?.aborted) { active++; visit(waiting.pop()!).then(() => { active--; next(); }, fail); }
+      if (!active) done();
+    };
+    next();
+  });
   const contents = new Set<string>();
   for (const f of all) { const id = `${f.kind}:${f.sha256}`; if (contents.has(id)) copies++; else contents.add(id); }
-  return { found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), folders, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
+  return { found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
 }

@@ -160,7 +160,8 @@ const now = learn.getLoadedAgents();
   /** Agent files (agent.py) as they are at this message, and what they want known for it. Nothing about them stops an answer. */
   private async takeInFiles(): Promise<string> {
     try {
-      if (this.config.homeAgents !== false) await takeInPython(this.agents);
+      if (this.config.homeAgents === false) return ''; // A rappter's agents run when they are picked, and never before.
+      await takeInPython(this.agents);
       return await pythonContext(this.agents);
     } catch (error) {
       console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
@@ -173,6 +174,8 @@ const now = learn.getLoadedAgents();
     this.config.githubToken = token;
     this.provider.setGithubToken(token);
   }
+
+  getGithubToken(): string | undefined { return this.config.githubToken; }
 
   /** Get the current model ID */
   getModel(): string {

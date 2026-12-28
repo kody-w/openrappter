@@ -128,6 +128,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const { RappterManager } = await import('./gateway/rappter-manager.js');
   const { SoulStore } = await import('./gateway/soul-store.js');
   const rappterManager = new RappterManager(agents, new SoulStore());
+  rappterManager.thinksWith = () => ({ githubToken: assistant.getGithubToken(), model: assistant.getModel() });
   await rappterManager.loadSoul({
     id: 'default',
     name: NAME,

@@ -23,6 +23,7 @@ export function told(p: Plan, all = false): string {
     lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand, ${more} kept beside them)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
     if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${f.path}`);
   }
+  if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);
   if (p.older.length) lines.push('', `${many(p.older.length, 'other version')} of the same names stay where they are; the newest is taken.`);
   if (s.private.length) lines.push('', `${many(s.private.length, 'file')} may hold a password or a key and ${s.private.length === 1 ? 'is' : 'are'} left out.`, ...(all ? s.private.map(f => `      ${f}`) : []));
   if (p.tidy.length) lines.push('', `Loose copies in Downloads, on the Desktop or in the home folder that can be moved aside:`, ...(all ? p.tidy : p.tidy.slice(0, 10)).map(f => `      ${f.path}`), ...(!all && p.tidy.length > 10 ? [`      and ${p.tidy.length - 10} more (--all shows them)`] : []));
@@ -84,7 +85,13 @@ export function registerEstateCommand(program: Command): void {
     const { RappterManager } = await import('../gateway/rappter-manager.js'), { SoulStore } = await import('../gateway/soul-store.js');
     const store = new SoulStore(join(homeDir(), 'souls')), config = await store.load(id);
     if (!config) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(", ") || "none yet, make some with openrappter estate"}.`);
-    const rappter = await new RappterManager(new Map(), store).loadSoul(config), { result, error } = await rappter.invoke(question);
+    const { loadEnv } = await import('../env.js'), { localSettings } = await import('../providers/local-settings.js');
+    for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ??= value;
+    // As in the chat: the sign-in that is saved, and none is looked for when only the local model answers.
+    const token = localSettings()?.only ? null : await (await import('../copilot-check.js')).resolveGithubToken();
+    const manager = new RappterManager(new Map(), store);
+    manager.thinksWith = () => ({ githubToken: token ?? undefined, model: process.env.OPENRAPPTER_MODEL });
+    const rappter = await manager.loadSoul(config), { result, error } = await rappter.invoke(question);
     if (error) throw new Error(error);
     console.log(JSON.parse(result).response ?? result);
     process.exit(0);

@@ -34,7 +34,7 @@ One computer with a model is enough for the pack. On that one run `openrappter l
 - Nothing is shared until its owner says so, and `openrappter local share --stop` ends it.
 - The question goes to that computer over the pack's pinned, encrypted connection, and its model reads it. The tools run on
   the computer that asked. Nothing runs on the one that answers, so it asks for no approval.
-- Only the shared model can be asked, by paired members only, and at most three questions at a time.
+- Only the shared model can be asked, by paired members only, and at most three questions at a time, two of one member.
 - A computer that borrows a model does not lend it on.
 
 ## Qwen4 35B on a Mac

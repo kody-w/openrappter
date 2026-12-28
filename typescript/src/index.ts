@@ -503,20 +503,20 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
-    let agentLogs: string[] = [];
+    let agentLogs: string[] = [], model: string | undefined;
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, logs => { agentLogs = logs; },
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, (logs, by) => { agentLogs = logs; model = by; },
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
       agentLogs,
-      model: assistant.answeredBy(),
+      model: model ?? assistant.getModel(),
       finishReason: 'stop' as const,
     };
   });

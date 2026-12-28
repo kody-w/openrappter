@@ -19,7 +19,7 @@ export interface LocalModelOptions {
 
 /** After a refusal without an end the cloud is left alone this long, then asked again. */
 export const ASK_CLOUD_AGAIN_MS = 10 * 60_000;
-const LONGEST_ANSWER_MS = 10 * 60_000;
+export const LONGEST_ANSWER_MS = 10 * 60_000;
 /** What fits when the server does not say: 16,384 tokens, at about three bytes each. A small machine reads slowly, so there is a most. */
 const USUAL_TOKENS = 16_384, BYTES_PER_TOKEN = 3, MOST_BYTES = 200_000;
 
@@ -74,13 +74,13 @@ export class LocalModel {
   }
 
   /** `body` writes the request for a model's name, within a number of bytes. */
-  async request(body: (model: string, bytes: number) => string, stream: boolean): Promise<Response> {
+  async request(body: (model: string, bytes: number) => string, stream: boolean, stop?: AbortSignal): Promise<Response> {
     const { model, bytes } = await this.choose();
     const res = await this.send('chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': stream ? 'text/event-stream' : 'application/json' },
       body: body(model, bytes),
-      signal: AbortSignal.timeout(LONGEST_ANSWER_MS),
+      signal: AbortSignal.any([AbortSignal.timeout(LONGEST_ANSWER_MS), ...(stop ? [stop] : [])]),
     });
     if (res.ok) return res;
     this.chosen = undefined; // The server may offer another model by now.

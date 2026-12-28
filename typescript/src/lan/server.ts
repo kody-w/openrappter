@@ -478,7 +478,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       noteAway(home, peer.id);
       return reply({ ok: true });
     }
-    if (method === 'peer.model') return lendModel(home, params, res);
+    if (method === 'peer.model') return lendModel(home, peer.id, params, res);
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
       return response ? reply(response) : deny();

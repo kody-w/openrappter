@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotProvider, ModelClosedError } from '../copilot.js';
 import { ASK_CLOUD_AGAIN_MS, cloudIsOut } from '../local-model.js';
 import { localSettings, saveLocal } from '../local-settings.js';
+import { modelUnavailable } from '../../gateway/later.js';
 import { download, pick } from '../../local-setup.js';
 
 vi.mock('../copilot-token.js', () => ({ resolveCopilotApiToken: async () => ({ token: 'cloud-secret', baseUrl: 'https://cloud.test', expiresAt: Date.now() + 9e6 }), clearCachedCopilotToken: () => {} }));
@@ -29,15 +30,15 @@ describe('a local model as the backup', () => {
   it('leaves the cloud its work while that answers', async () => {
     const p = provider();
     expect((await p.chat(hello)).content).toBe('from the cloud');
-    expect(asked).toEqual(['cloud']); expect(p.standingIn).toBeNull(); expect(p.localName).toBeUndefined();
+    expect(asked).toEqual(['cloud']);
   });
 
   it('answers when the credits are used up, with tools, and never sees the cloud\'s sign-in', async () => {
     cloud = () => json({ error: { message: 'You have exceeded your monthly quota' } }, 402);
     local = body => { expect(body.model).toBe('small'); expect(body.tools[0].function.name).toBe('Look'); return says(null, [{ id: '1', type: 'function', function: { name: 'Look', arguments: '{}' } }]); };
-    const p = provider(), reply = await p.chat(hello, { model: 'gpt-4.1', tools: [tool] });
+    let by; const reply = await provider().chat(hello, { model: 'gpt-4.1', tools: [tool], answered: b => { by = b; } });
     expect(reply.tool_calls?.[0].function.name).toBe('Look');
-    expect(p.standingIn).toEqual({ model: 'small', why: 'its credits are used up' });
+    expect(by).toEqual({ model: 'small', why: 'its credits are used up' });
     for (const { url: to, init } of sent.filter(s => s.url.startsWith(url))) expect(`${to}${JSON.stringify(init)}`).not.toMatch(/cloud-secret|Authorization/i);
   });
 
@@ -47,7 +48,7 @@ describe('a local model as the backup', () => {
     const p = provider(); await p.chat(hello); await p.chat(hello);
     expect(asked).toEqual(['cloud', 'local', 'local']);
     cloud = () => says('from the cloud'); vi.setSystemTime(Date.now() + ASK_CLOUD_AGAIN_MS + 1);
-    expect((await p.chat(hello)).content).toBe('from the cloud'); expect(p.standingIn).toBeNull();
+    expect((await p.chat(hello)).content).toBe('from the cloud');
   });
 
   it('streams too', async () => {
@@ -75,12 +76,30 @@ describe('a local model as the backup', () => {
   });
 });
 
+describe('several questions at once', () => {
+  it('each hears who answered it, and a late yes of the cloud does not undo a newer no', async () => {
+    let open!: (r: Response) => void; const by: Record<string, unknown> = {};
+    const replies = [new Promise<Response>(r => { open = r; }), json({}, 402)]; cloud = () => replies.shift() ?? json({}, 402);
+    const p = provider(), slow = p.chat(hello, { answered: b => { by.slow = b; } });
+    await vi.waitFor(() => expect(asked).toEqual(['cloud']));
+    await p.chat(hello, { answered: b => { by.quick = b; } }); open(says('from the cloud')); await slow;
+    expect(by).toEqual({ slow: null, quick: { model: 'small', why: 'its credits are used up' } });
+    await p.chat(hello); expect(asked).toEqual(['cloud', 'cloud', 'local', 'local']);
+  });
+  it('stops the local model when the person stops, and says no more than that', async () => {
+    const stop = new AbortController(); stop.abort(new Error('stopped'));
+    const hang = (async (to: string, init: RequestInit = {}) => { if (init.signal?.aborted) throw init.signal.reason; return fetchImpl(to, init); }) as typeof fetch;
+    await expect(new CopilotProvider({ fetchImpl: hang, local: { url, only: true } }).chat(hello, { signal: stop.signal })).rejects.toThrow(/^stopped$/);
+  });
+});
+
 describe('a local model as the only one', () => {
   it('needs no account and never asks the cloud', async () => {
     const p = new CopilotProvider({ fetchImpl, local: { url, only: true } });
-    expect((await p.chat(hello)).content).toBe('from here'); expect(asked).toEqual(['local']); expect(p.localName).toBe('small'); expect(p.standingIn).toBeNull(); expect(await p.isAvailable()).toBe(true);
+    let by; expect((await p.chat(hello, { answered: b => { by = b; } })).content).toBe('from here'); expect(asked).toEqual(['local']); expect(by).toEqual({ model: 'small', why: undefined }); expect(await p.isAvailable()).toBe(true);
   });
   it('says that it is the local model that failed', async () => { local = () => json({}, 500); await expect(provider(true).chat(hello)).rejects.toThrow('The local model did not answer: HTTP 500'); });
+  it('keeps the question for later when it cannot be reached', () => { expect(modelUnavailable(new Error('The local model did not answer: Peer connection timed out'))).toBe(true); });
 });
 
 describe('setting it up', () => {

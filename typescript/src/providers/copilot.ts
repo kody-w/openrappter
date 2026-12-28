@@ -241,14 +241,6 @@ export class CopilotProvider implements LLMProvider {
   }
   private out: { why: string; until: number; refusal: unknown } | null = null;
 
-  /** The local model when it gave the last answer, for whatever reason. */
-  get localName(): string | undefined { return this.out || this.local?.only ? this.local?.name : undefined; }
-
-  /** The local model that answered last because the cloud did not, and why; null when the cloud did, or is never asked. */
-  get standingIn(): { model: string; why: string } | null {
-    return this.out && this.local?.name ? { model: this.local.name, why: this.out.why } : null;
-  }
-
   /**
    * Update the GitHub token at runtime (e.g. after device-code login).
    * Clears the cached Copilot API token so the next call re-exchanges.
@@ -359,29 +351,35 @@ export class CopilotProvider implements LLMProvider {
   /** The cloud first; while it takes no questions, the model on the person's own machines, when there is one. */
   private async request(messages: Message[], options: ChatOptions = {}, stream = false): Promise<Response> {
     const local = this.local;
-    if (!local) return this.requestCloud(messages, options, stream);
-    const ask = () => local.request((model, bytes) => serializeRequest(messages, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream);
-    if (local.only) return ask().catch(error => { throw new Error(`The local model did not answer: ${error instanceof Error ? error.message : error}`); });
-    if (!this.out || this.out.until <= Date.now()) {
+    const ask = async (why?: string) => {
+      const res = await local!.request((model, bytes) => serializeRequest(messages, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal);
+      options.answered?.({ model: local!.name ?? 'the local model', why });
+      return res;
+    };
+    if (local?.only) {
+      return ask().catch(error => { throw options.signal?.aborted ? error : new Error(`The local model did not answer: ${error instanceof Error ? error.message : error}`); });
+    }
+    let out = local ? this.out : null;
+    if (!out || out.until <= Date.now()) {
       try {
         const res = await this.requestCloud(messages, options, stream);
-        if (this.out) console.log('The cloud model answers again.');
-        this.out = null;
+        if (out && this.out === out) { this.out = null; console.log('The cloud model answers again.'); }
+        options.answered?.(null);
         return res;
       } catch (error) {
-        const why = cloudIsOut(error);
+        const why = local && cloudIsOut(error);
         if (!why) throw error;
-        if (!this.out) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
-        this.out = { why, until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
+        if (!out) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
+        this.out = out = { why, until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
       }
     }
     try {
-      return await ask();
+      return await ask(out.why);
     } catch (error) {
+      if (options.signal?.aborted) throw error;
       console.warn(`The local model did not answer either: ${error instanceof Error ? error.message : error}`);
-      const refusal = this.out?.refusal ?? error;
-      this.out = null; // Nobody answers: the next question asks the cloud first again.
-      throw refusal; // As it was: whoever keeps the question for later reads from it when to ask again.
+      if (this.out === out) this.out = null; // Nobody answers: the next question asks the cloud first again.
+      throw out.refusal; // As it was: whoever keeps the question for later reads from it when to ask again.
     }
   }
 

@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { createServer as secure } from 'node:https';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -77,6 +78,28 @@ describe('a model shared in the pack', () => {
     expect((await askMember(a.local, member, freshToken(), { path: 'models' })).status).toBe(403);
     await expect(askMember(a.local, { ...member, id: 'x'.repeat(43) }, member.token_we_use, { path: 'models' })).rejects.toThrow('identity mismatch');
     await expect(packFetch(home('a'), quiet)('pack:Nobody/models')).rejects.toThrow('not in this pack');
+  });
+
+  it('does not share a server whose model is not named', async () => {
+    saveLocal({ url, share: true }, home('b'));
+    await expect(borrower().chat(hello)).rejects.toThrow('B does not share a model');
+  });
+
+  it('survives a member that answers with a status that has no words', async () => {
+    const odd = secure({ ...b.local.tls, requestCert: true, rejectUnauthorized: false }, (_req, res) => { res.writeHead(204).end(); }).listen(0, '127.0.0.1');
+    await once(odd, 'listening');
+    const [member] = peers(home('a'));
+    await expect(askMember(a.local, { ...member, port: (odd.address() as AddressInfo).port }, member.token_we_use, { path: 'models' })).rejects.toThrow('HTTP 204');
+    odd.close();
+  });
+
+  it('gives one member no more than two places, and gives them back', async () => {
+    saveLocal({ url, model: 'shared', share: true }, home('b'));
+    const ask = () => packFetch(home('a'), quiet)('pack:B/chat/completions', { body: JSON.stringify({ stream: true, messages: hello }) });
+    const three = await Promise.all([ask(), ask(), ask()]);
+    expect(three.map(r => r.status).sort()).toEqual([200, 200, 503]);
+    await Promise.all(three.map(r => r.text()));
+    await vi.waitFor(async () => { const r = await ask(); await r.text(); expect(r.status).toBe(200); });
   });
 
   it('reports a model that does not answer', async () => {

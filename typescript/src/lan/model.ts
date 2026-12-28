@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
+import { LONGEST_ANSWER_MS } from '../providers/local-model.js';
 import { localSettings } from '../providers/local-settings.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { config, homeDir, localPeer, peerId, peers, type Address, type LocalPeer, type Peer } from './peers.js';
@@ -18,46 +19,50 @@ import { config, homeDir, localPeer, peerId, peers, type Address, type LocalPeer
 export const PACK = 'pack:';
 /** Room for the largest question a local model is sent, written as JSON inside JSON. */
 export const modelRequestBytes = 1_000_000;
-/** The model answers one at a time. More that wait would only time out. */
-const MOST_AT_ONCE = 3;
+/** The model answers one at a time. More that wait would only time out, and no member takes every place. */
+const MOST_AT_ONCE = 3, MOST_OF_ONE = 2;
 const asked = z.object({ path: z.enum(['models', 'chat/completions']), body: z.string().optional() });
-let now = 0;
+const now: string[] = [];
 
 /** Answers a member with this machine's own model, when that is shared. */
-export async function lendModel(home: string, params: unknown, res: ServerResponse) {
+export async function lendModel(home: string, member: string, params: unknown, res: ServerResponse) {
   const input = asked.safeParse(params), set = localSettings(home);
-  if (!input.success || !set?.share || set.url.startsWith(PACK)) return void res.writeHead(403).end();
-  if (now >= MOST_AT_ONCE) return void res.writeHead(503, { 'Retry-After': '30' }).end('the model is busy');
+  if (!input.success || !set?.share || !set.model || set.url.startsWith(PACK)) return void res.writeHead(403).end();
+  const question = input.data.path === 'chat/completions';
+  if (question && (now.length >= MOST_AT_ONCE || now.filter(id => id === member).length >= MOST_OF_ONE)) return void res.writeHead(503, { 'Retry-After': '30' }).end('the model is busy');
   const gone = new AbortController();
   res.once('close', () => gone.abort());
-  now++;
+  // A member that stops reading does not keep its place for ever.
+  const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(question ? LONGEST_ANSWER_MS : 10_000)]);
+  if (question) now.push(member);
   try {
     let body: string | undefined;
-    if (input.data.path === 'chat/completions') {
-      const question = JSON.parse(input.data.body ?? '');
-      body = JSON.stringify({ ...question, ...(set.model ? { model: set.model } : {}) }); // The one that is shared, whatever was asked for.
+    if (question) {
+      body = JSON.stringify({ ...JSON.parse(input.data.body ?? ''), model: set.model }); // The one that is shared, whatever was asked for.
     }
     const answer = await fetch(`${set.url.replace(/\/+$/, '')}/${input.data.path}`, {
-      method: body ? 'POST' : 'GET', body, headers: body ? { 'Content-Type': 'application/json' } : {}, redirect: 'error', signal: gone.signal,
+      method: body ? 'POST' : 'GET', body, headers: body ? { 'Content-Type': 'application/json' } : {}, redirect: 'error', signal,
     });
     if (input.data.path === 'models' && answer.ok) {
       const all = await answer.json() as { data?: { id?: string }[] };
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: (all.data ?? []).filter(m => !set.model || m.id === set.model).slice(0, set.model ? 1 : undefined) }));
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: (all.data ?? []).filter(m => m.id === set.model).slice(0, 1) }));
       return;
     }
     res.writeHead(answer.status, { 'Content-Type': answer.headers.get('content-type') ?? 'application/json' });
-    if (answer.body) await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res); else res.end();
+    if (answer.body) await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), res, { signal }); else res.end();
   } catch {
     if (!res.headersSent) res.writeHead(502).end('the model does not answer');
     else res.destroy();
-  } finally { now--; }
+  } finally { if (question) now.splice(now.indexOf(member), 1); }
 }
 
 /** Like fetch, to a member's model. The reply streams, as from a server of one's own. */
 export function askMember(local: LocalPeer, target: Address, bearer: string, params: z.infer<typeof asked>, signal?: AbortSignal | null) {
   return new Promise<Response>((resolve, reject) => {
     const req = request({ host: target.host, port: target.port, method: 'POST', agent: false, family: 4, ...local.tls, rejectUnauthorized: false, signal: signal ?? undefined }, res => {
-      resolve(new Response(Readable.toWeb(res) as unknown as ReadableStream, { status: res.statusCode, headers: { 'Content-Type': res.headers['content-type'] ?? 'text/plain' } }));
+      // Some statuses cannot be a Response with words in it. Thrown here, that would end the whole gateway.
+      try { resolve(new Response(Readable.toWeb(res) as unknown as ReadableStream, { status: res.statusCode, headers: { 'Content-Type': res.headers['content-type'] ?? 'text/plain' } })); }
+      catch { res.destroy(); reject(new Error(`the member answered with HTTP ${res.statusCode}`)); }
     });
     const connect = setTimeout(() => req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' })), 5000);
     req.once('close', () => clearTimeout(connect));

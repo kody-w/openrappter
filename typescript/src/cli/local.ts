@@ -15,7 +15,9 @@ async function keep(options: { url: string; model?: string }, only: boolean) {
   const { model, tools, seconds } = await test(options);
   if (!tools) console.log(`${model} answers, but did not use the tool it was given. It can talk, and will do little on this computer.`);
   const before = localSettings();
-  saveLocal({ ...options, only, share: before?.url === options.url && before.share });
+  const share = before?.url === options.url && before.share;
+  // By its full name, and always when it is shared: without one everything the server offers would be shared.
+  saveLocal({ url: options.url, model: options.model || share ? model : undefined, only, share });
   console.log(`${model} answered in ${seconds.toFixed(1)} s. It is ${only ? 'the only model now: no account is needed, and the cloud is never asked' : 'the backup now: it answers when the cloud does not'}. It counts from the next question.`);
 }
 /** Says what went wrong in one line; a stack helps nobody here. */
@@ -61,9 +63,8 @@ export function registerLocalCommand(program: Command): void {
     if (set.url.startsWith(PACK)) throw new Error('this computer borrows its model itself; share it where it runs');
     if (process.env.OPENRAPPTER_LOCAL_URL) throw new Error('it is set by OPENRAPPTER_LOCAL_URL; use openrappter local use <url> instead');
     if (o.stop) { saveLocal({ ...set, share: false }); return console.log('It is no longer shared.'); }
-    // Without a name whatever the server loads later would be shared too.
     const { model } = await test(set);
-    saveLocal({ ...set, model: set.model ?? model, share: true });
+    saveLocal({ ...set, model, share: true });
     console.log(`Every paired member may use ${model} now: openrappter local use <this computer's call sign>. Their questions are read by the model here; their tools run on their side. Stop with: openrappter local share --stop`);
   }));
   cmd.command('agent').description('Put in the agent that sets up Qwen4 35B on a Mac by itself (M3 or newer, 16 GB of memory, about 37 GB free)').action(told(async () => {

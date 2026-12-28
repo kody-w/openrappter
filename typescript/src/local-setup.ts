@@ -37,12 +37,13 @@ export async function find(places = PLACES, fetchImpl?: typeof fetch) {
 /** One real question that needs a tool: OpenRappter can do little with a model that only talks. */
 export async function test(options: LocalModelOptions): Promise<{ model: string; tools: boolean; seconds: number }> {
   const started = Date.now(), provider = new CopilotProvider({ local: { ...options, only: true } });
+  let model = options.model ?? 'the local model';
   const reply = await provider.chat([
     { role: 'system', content: 'You are an assistant with tools. Use a tool when one fits.' },
     { role: 'user', content: 'Remember that my lantern is green.' },
-  ], { tools: [{ type: 'function', function: { name: 'Remember', description: 'Store one fact the person tells you', parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } } }] });
+  ], { tools: [{ type: 'function', function: { name: 'Remember', description: 'Store one fact the person tells you', parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] } } }], answered: by => { model = by?.model ?? model; } });
   if (!reply.content?.trim() && !reply.tool_calls?.length) throw new Error('it gave an empty answer');
-  return { model: provider.localName ?? options.model ?? 'the local model', tools: !!reply.tool_calls?.some(c => c.function.name === 'Remember' && /green/i.test(c.function.arguments)), seconds: (Date.now() - started) / 1000 };
+  return { model, tools: !!reply.tool_calls?.some(c => c.function.name === 'Remember' && /green/i.test(c.function.arguments)), seconds: (Date.now() - started) / 1000 };
 }
 
 async function ollama(path: string, body: unknown, onLine: (line: { status?: string; total?: number; completed?: number }) => void, fetchImpl: typeof fetch) {

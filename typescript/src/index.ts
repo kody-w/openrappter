@@ -33,6 +33,8 @@ import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
 import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
+import { registerLocalCommand } from './cli/local.js';
+import { localSettings, saveLocal } from './providers/local-settings.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
@@ -104,9 +106,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Auto-authenticate: try cached token first, then inline device code flow
   const githubToken = await autoAuthIfNeeded({ silent: opts?.silent });
-  (await import('./gateway/model-state.js')).markModel(!!githubToken);
+  (await import('./gateway/model-state.js')).markModel(!!githubToken || !!localSettings());
   if (githubToken) {
     log(`${EMOJI} Copilot token validated`);
+  } else if (localSettings()) {
+    log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {
     console.warn(`${EMOJI} No GitHub token found. Run 'openrappter onboard' to set up Copilot.`);
   }
@@ -512,7 +516,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       sessionId: req.sessionId ?? 'default',
       content,
       agentLogs,
-      model: assistant.getModel(),
+      model: assistant.answeredBy(),
       finishReason: 'stop' as const,
     };
   });
@@ -983,6 +987,7 @@ registerRerunCommand(program);
 registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
+registerLocalCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -1065,12 +1070,15 @@ program
         options: [
           { value: 'device', label: 'Log in with GitHub (recommended)', hint: 'opens browser, no gh CLI needed' },
           { value: 'token', label: 'Paste a GitHub token manually' },
+          { value: 'local', label: 'Use a model on this computer or in my pack', hint: 'no account needed' },
           { value: 'skip', label: 'Skip for now' },
         ],
       });
       if (isCancel(action)) { outro('Setup cancelled.'); process.exit(0); }
 
-      if (action === 'device') {
+      if (action === 'local') {
+        await localOnboarding();
+      } else if (action === 'device') {
         try {
           const { deviceCodeLogin } = await import('./providers/copilot-auth.js');
 
@@ -1559,6 +1567,35 @@ program
     console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
   });
 
+/** The onboarding without an account: what runs here already, else the model that fits this computer. */
+async function localOnboarding(): Promise<void> {
+  const { download, find, getOllama, hasOllama, pick, test, thisComputer } = await import('./local-setup.js');
+  const s = spinner();
+  try {
+    const [here] = [...await find(), ...await (await import('./lan/model.js')).sharedModels().catch(() => [])], { memoryGb, freeGb } = thisComputer();
+    let options: { url: string; model?: string };
+    if (here) options = { url: here.url, model: here.models[0] };
+    else {
+      const choice = pick(memoryGb, freeGb);
+      if (!choice) { log.warn(`No model fits: only ${freeGb.toFixed(0)} GB are free.`); return; }
+      if (!await hasOllama()) { log.info(`Install Ollama, then run: openrappter local setup --only\n${getOllama}`); return; }
+      const ok = await confirm({ message: `Download ${choice.model} (${choice.gb} GB)?` });
+      if (isCancel(ok) || !ok) return;
+      s.start(`Downloading ${choice.model}`);
+      options = await download(choice.model, text => s.message(`Downloading ${choice.model}: ${text}`));
+      s.stop(`${choice.model} is here`);
+    }
+    s.start('Asking it a question');
+    const { model, tools, seconds } = await test(options);
+    s.stop(`${model} answered in ${seconds.toFixed(1)} s${tools ? '' : ', but does not use tools, so it can only talk'}`);
+    saveLocal({ ...options, only: true });
+  } catch (error) {
+    s.stop('The local model is not ready');
+    log.warn(`${(error as Error).message}. Try again with: openrappter local setup --only`);
+    return;
+  }
+}
+
 // Status command
 async function statusCommand(): Promise<void> {
   const copilotOk = await hasCopilotAvailable();
@@ -1575,6 +1612,8 @@ async function statusCommand(): Promise<void> {
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
   console.log(`  Copilot:  ${copilotOk ? chalk.green('✅ Available (direct API)') : chalk.yellow('❌ No GitHub token — run: openrappter onboard')}`);
+  const local = localSettings();
+  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
   console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);

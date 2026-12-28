@@ -85,6 +85,11 @@ export class Assistant {
   /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
   private readonly ran = new AsyncLocalStorage<string[]>();
   private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
+  /** What ran, and who answered when it was not the cloud model: whoever reads the answer should know that a smaller one wrote it. */
+  private logs(): string[] {
+    const instead = this.provider.standingIn;
+    return [...this.agentLogs, ...(instead ? [ranLine('LocalModel', `The cloud model did not answer (${instead.why}). ${instead.model} on your own machines did.`)] : [])];
+  }
   /** Maps conversation keys to message history for multi-turn continuity */
   private conversations: Map<string, Message[]> = new Map();
   private workspaceDir: string;
@@ -156,6 +161,9 @@ const now = learn.getLoadedAgents();
     this.config.githubToken = token;
     this.provider.setGithubToken(token);
   }
+
+  /** The model that gave the last answer: the local one while it stands in. */
+  answeredBy(): string { return this.provider.localName ?? this.getModel(); }
 
   /** Get the current model ID */
   getModel(): string {
@@ -288,7 +296,7 @@ const now = learn.getLoadedAgents();
 
       return {
         content,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(),
       };
     }
 
@@ -296,7 +304,7 @@ const now = learn.getLoadedAgents();
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(),
     };
   }
 
@@ -445,14 +453,14 @@ const now = learn.getLoadedAgents();
 
       return {
         content: fullContent,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(),
       };
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(),
     };
   }
 

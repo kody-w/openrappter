@@ -3,6 +3,7 @@ import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
+import { localSettings } from './providers/local-settings.js';
 
 const NAME = 'openrappter';
 const EMOJI = '🦖';
@@ -62,7 +63,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   // If no agent matched, use Copilot API if available
   const hasCopilot = await hasCopilotAvailable();
 
-  if (!hasCopilot) {
+  if (!hasCopilot && !localSettings()) {
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();

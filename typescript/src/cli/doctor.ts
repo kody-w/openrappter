@@ -20,6 +20,7 @@
  * Output: colored table of check results (pass/warn/fail)
  */
 
+import { localSettings } from '../providers/local-settings.js';
 import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
 import { upNext } from '../builder/growth.js';
@@ -158,6 +159,7 @@ export function checkApiKeys(): CheckResult {
   if (loadCachedGitHubToken() || loadAuthProfileToken()) {
     return { name: 'API Keys', status: 'pass', message: 'Not needed: a GitHub sign-in is saved', ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
   }
+  if (configured.length === 0 && localSettings()) return { name: 'API Keys', status: 'pass', message: 'Not needed: a local model is set (openrappter local)' };
   if (configured.length === 0) {
     return {
       name: 'API Keys',

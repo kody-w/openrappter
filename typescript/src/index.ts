@@ -33,6 +33,7 @@ import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
 import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
+import { estateTour, registerEstateCommand } from './cli/estate.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings, saveLocal } from './providers/local-settings.js';
 import { registerPackCommand } from './cli/pack.js';
@@ -988,6 +989,7 @@ registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerLocalCommand(program);
+registerEstateCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -1510,6 +1512,11 @@ program
       `Re-run:     openrappter onboard`,
     ];
     note(finalLines.join('\n'), `${EMOJI} Everything is running`);
+
+    if (process.stdin.isTTY) {
+      const search = await confirm({ message: 'Search this computer for agents and skills you already have, and make rappters from them? It shows what it found and asks before it makes anything.', initialValue: true });
+      if (!isCancel(search) && search) await estateTour().catch(error => log.warn(`The search did not finish: ${error instanceof Error ? error.message : error}. Any time: openrappter estate`));
+    }
 
     outro(`${EMOJI} You're all set! openrappter is running in the background.`);
   });

@@ -8,6 +8,7 @@
  * (parallel, race, or chain).
  */
 
+import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import {
   type SoulTemplate,
@@ -28,8 +29,10 @@ export interface RappterSoulConfig {
   description: string;
   /** Personality emoji */
   emoji?: string;
-  /** Custom agents directory (hot-loaded) */
+  /** Its own agent.py files, read again for every question. Such a rappter thinks with the model and calls the ones it needs; it never runs them all. */
   agentsDir?: string;
+  /** Its own skills: folders with a SKILL.md */
+  skillsDir?: string;
   /** Whitelist of agent names to include from default pool */
   agents?: string[];
   /** Blacklist agents from default set */
@@ -245,6 +248,21 @@ export class RappterSoul {
     };
   }
 
+  /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
+  private async think(message: string, start: number, sessionId?: string): Promise<RappterInvokeResult> {
+    const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
+    const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
+    const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
+    if (skills) own.set(skills.name, skills);
+    this.agents = own;
+    this.thinker ??= new Assistant(own, { name: this.config.name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model, homeAgents: false });
+    this.thinker.setAgents(own);
+    const { content, agentLogs } = await this.thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? 'main'}`);
+    return { soulId: this.id, soulName: this.config.name, durationMs: Date.now() - start,
+      result: JSON.stringify({ status: 'success', soul: this.id, response: content.split('|||VOICE|||')[0].trim(), agentLogs }) };
+  }
+  private thinker?: Assistant;
+
   /**
    * Core async function — this IS the rappter.
    * Invokes agents with the given message and returns the result.
@@ -258,6 +276,8 @@ export class RappterSoul {
     const chain = [...(options?.chain ?? []), this.id];
 
     try {
+      if (this.config.agentsDir || this.config.skillsDir) return await this.think(message, start, options?.sessionId);
+
       // Route to the first available agent and execute
       const agentEntries = Array.from(this.agents.entries());
       if (agentEntries.length === 0) {

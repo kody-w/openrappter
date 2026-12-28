@@ -48,6 +48,8 @@ export interface AssistantConfig {
   maxToolRounds?: number;
   /** Serialized conversation budget before each model round (default 2 MiB). */
   maxRequestBytes?: number;
+  /** False: only the agents that were given, without those in the home's agents folder */
+  homeAgents?: boolean;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -117,6 +119,7 @@ export class Assistant {
       streaming: config?.streaming ?? true,
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
+      homeAgents: config?.homeAgents,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -157,7 +160,7 @@ const now = learn.getLoadedAgents();
   /** Agent files (agent.py) as they are at this message, and what they want known for it. Nothing about them stops an answer. */
   private async takeInFiles(): Promise<string> {
     try {
-      await takeInPython(this.agents);
+      if (this.config.homeAgents !== false) await takeInPython(this.agents);
       return await pythonContext(this.agents);
     } catch (error) {
       console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
@@ -642,7 +645,8 @@ const now = learn.getLoadedAgents();
 
   /** Build the system prompt content */
   private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string): string {
-    const displayName = this.cachedIdentity?.name || this.config.name;
+    // A rappter of its own goes by its own name, not by the one the owner gave the main one.
+    const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
     const agentList = Array.from(this.agents.values())
       .filter(a => !unfit(a) && a.metadata.name !== 'Wish')

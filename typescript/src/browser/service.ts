@@ -3,109 +3,46 @@
  * Uses Playwright CDP for browser control
  */
 
-import { EventEmitter } from 'events';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateUrlForSSRF } from '../infra/ssrf.js';
 import { publicOnly, REFUSED } from './public-only.js';
 
-// Playwright types (dynamically imported)
+// Of Playwright only what is used here: it is loaded when a browser is needed.
 interface Browser {
-  newContext(options?: BrowserContextOptions): Promise<BrowserContext>;
+  newContext(options?: { viewport?: { width: number; height: number }; userAgent?: string }): Promise<BrowserContext>;
   close(): Promise<void>;
   isConnected(): boolean;
 }
 
 interface BrowserContext {
   newPage(): Promise<Page>;
-  close(): Promise<void>;
-  pages(): Page[];
 }
 
 interface Page {
   goto(url: string, options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' }): Promise<Response | null>;
-  content(): Promise<string>;
   title(): Promise<string>;
   url(): string;
-  screenshot(options?: ScreenshotOptions): Promise<Buffer>;
-  pdf(options?: PDFOptions): Promise<Buffer>;
-  click(selector: string, options?: ClickOptions): Promise<void>;
+  screenshot(options?: { type?: 'png' | 'jpeg' }): Promise<Buffer>;
+  click(selector: string, options?: { timeout?: number }): Promise<void>;
   fill(selector: string, value: string, options?: { timeout?: number }): Promise<void>;
-  type(selector: string, text: string, options?: TypeOptions): Promise<void>;
-  waitForSelector(selector: string, options?: WaitForSelectorOptions): Promise<ElementHandle | null>;
-  waitForNavigation(options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' }): Promise<Response | null>;
-  evaluate<T>(fn: string | (() => T)): Promise<T>;
+  evaluate<T>(script: string): Promise<T>;
   waitForLoadState(state: 'load', options?: { timeout?: number }): Promise<void>;
-  evaluateHandle<T>(fn: () => T): Promise<JSHandle<T>>;
-  $(selector: string): Promise<ElementHandle | null>;
-  $$(selector: string): Promise<ElementHandle[]>;
   close(): Promise<void>;
   isClosed(): boolean;
   on(event: 'crash', listener: () => void): unknown;
 }
 
-interface ElementHandle {
-  click(): Promise<void>;
-  fill(value: string): Promise<void>;
-  innerText(): Promise<string>;
-  innerHTML(): Promise<string>;
-  getAttribute(name: string): Promise<string | null>;
-  screenshot(options?: ScreenshotOptions): Promise<Buffer>;
-}
-
-interface JSHandle<T> {
-  jsonValue(): Promise<T>;
-  dispose(): Promise<void>;
-}
-
 interface Response {
   status(): number;
   text(): Promise<string>;
-  url(): string;
-}
-
-interface BrowserContextOptions {
-  viewport?: { width: number; height: number };
-  userAgent?: string;
-  locale?: string;
-  timezoneId?: string;
-}
-
-interface ScreenshotOptions {
-  path?: string;
-  type?: 'png' | 'jpeg';
-  quality?: number;
-  fullPage?: boolean;
-}
-
-interface PDFOptions {
-  path?: string;
-  format?: 'Letter' | 'Legal' | 'Tabloid' | 'A4';
-  printBackground?: boolean;
-}
-
-interface ClickOptions {
-  button?: 'left' | 'right' | 'middle';
-  clickCount?: number;
-  delay?: number;
-  timeout?: number;
-}
-
-interface TypeOptions {
-  delay?: number;
-}
-
-interface WaitForSelectorOptions {
-  state?: 'attached' | 'detached' | 'visible' | 'hidden';
-  timeout?: number;
 }
 
 export interface BrowserConfig {
   headless?: boolean;
   viewport?: { width: number; height: number };
   userAgent?: string;
-  timeout?: number;
   slowMo?: number;
   /** Pages of this computer and its network. Off, so a page or a prompt cannot use the browser to look behind the firewall. */
   privateAddresses?: boolean;
@@ -115,7 +52,6 @@ export interface BrowseResult {
   url: string;
   title: string;
   content: string;
-  screenshot?: string;
   error?: string;
 }
 
@@ -123,7 +59,6 @@ export interface ActionResult {
   success: boolean;
   url?: string;
   error?: string;
-  data?: unknown;
 }
 
 /** Runs in the page and only reads: the page stays as the person would see it. Sound and film say whether they play. */
@@ -141,10 +76,9 @@ const READ = `((selector) => {
 const DEFAULT_CONFIG: BrowserConfig = {
   headless: true,
   viewport: { width: 1280, height: 720 },
-  timeout: 30000,
 };
 
-export class BrowserService extends EventEmitter {
+export class BrowserService {
   private config: BrowserConfig;
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
@@ -154,7 +88,6 @@ export class BrowserService extends EventEmitter {
   private starting: Promise<void> | null = null;
 
   constructor(config?: Partial<BrowserConfig>) {
-    super();
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
@@ -250,13 +183,10 @@ export class BrowserService extends EventEmitter {
   /**
    * Navigate to URL
    */
-  async navigate(url: string, pageId?: string): Promise<BrowseResult> {
+  async navigate(url: string): Promise<BrowseResult> {
     const reason = this.refused(url);
     if (reason) return { url, title: '', content: '', error: reason };
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) {
-      return { url, title: '', content: '', error: 'Page not found' };
-    }
+    const page = await this.getDefaultPage();
 
     try {
       const answer = await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -301,11 +231,8 @@ export class BrowserService extends EventEmitter {
   /**
    * Click an element
    */
-  async click(selector: string, pageId?: string): Promise<ActionResult> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) {
-      return { success: false, error: 'Page not found' };
-    }
+  async click(selector: string): Promise<ActionResult> {
+    const page = await this.getDefaultPage();
 
     try {
       await page.click(selector, { timeout: 10_000 });
@@ -318,11 +245,8 @@ export class BrowserService extends EventEmitter {
   /**
    * Fill an input
    */
-  async fill(selector: string, value: string, pageId?: string): Promise<ActionResult> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) {
-      return { success: false, error: 'Page not found' };
-    }
+  async fill(selector: string, value: string): Promise<ActionResult> {
+    const page = await this.getDefaultPage();
 
     try {
       await page.fill(selector, value, { timeout: 10_000 });
@@ -331,134 +255,4 @@ export class BrowserService extends EventEmitter {
       return { success: false, error: (error as Error).message };
     }
   }
-
-  /**
-   * Type text
-   */
-  async type(selector: string, text: string, pageId?: string): Promise<ActionResult> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) {
-      return { success: false, error: 'Page not found' };
-    }
-
-    try {
-      await page.type(selector, text);
-      return { success: true, url: page.url() };
-    } catch (error) {
-      return { success: false, error: (error as Error).message };
-    }
-  }
-
-  /**
-   * Wait for selector
-   */
-  async waitForSelector(
-    selector: string,
-    options?: { timeout?: number; pageId?: string }
-  ): Promise<ActionResult> {
-    const page = options?.pageId
-      ? this.pages.get(options.pageId)
-      : await this.getDefaultPage();
-
-    if (!page) {
-      return { success: false, error: 'Page not found' };
-    }
-
-    try {
-      await page.waitForSelector(selector, {
-        timeout: options?.timeout ?? this.config.timeout,
-      });
-      return { success: true, url: page.url() };
-    } catch (error) {
-      return { success: false, error: (error as Error).message };
-    }
-  }
-
-  /**
-   * Execute JavaScript in page
-   */
-  async evaluate<T>(fn: () => T, pageId?: string): Promise<T | null> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) return null;
-
-    try {
-      return await page.evaluate(fn);
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Get element text
-   */
-  async getText(selector: string, pageId?: string): Promise<string | null> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) return null;
-
-    try {
-      const element = await page.$(selector);
-      if (!element) return null;
-      return element.innerText();
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Get element attribute
-   */
-  async getAttribute(
-    selector: string,
-    attribute: string,
-    pageId?: string
-  ): Promise<string | null> {
-    const page = pageId ? this.pages.get(pageId) : await this.getDefaultPage();
-    if (!page) return null;
-
-    try {
-      const element = await page.$(selector);
-      if (!element) return null;
-      return element.getAttribute(attribute);
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Close a page
-   */
-  async closePage(pageId: string): Promise<boolean> {
-    const page = this.pages.get(pageId);
-    if (!page) return false;
-
-    await page.close();
-    this.pages.delete(pageId);
-    return true;
-  }
-
-  /**
-   * Get current URL
-   */
-  getUrl(pageId?: string): string | null {
-    const page = pageId ? this.pages.get(pageId) : this.pages.values().next().value;
-    return page?.url() ?? null;
-  }
-
-  /**
-   * Get page IDs
-   */
-  getPageIds(): string[] {
-    return Array.from(this.pages.keys());
-  }
-
-  /**
-   * Check if browser is running
-   */
-  isRunning(): boolean {
-    return !!this.browser?.isConnected();
-  }
-}
-
-export function createBrowserService(config?: Partial<BrowserConfig>): BrowserService {
-  return new BrowserService(config);
 }

@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { choices } from '../lan/choices.js';
@@ -247,6 +247,7 @@ export async function agentsIn(folder: string): Promise<Map<string, BasicAgent>>
   const agents = new Map<string, BasicAgent>();
   const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py').sort() : [];
   const paths = names.map(name => join(folder, name)).filter(file => lstatSync(file).isFile());
+  if (paths.length) mkdirSync(homeDir(), { recursive: true, mode: 0o700 }); // They start there, and on a new computer it is not there yet.
   const waiting = [...paths], found = new Map<string, Looked>();
   // Each is read by a Python of its own; a few at a time leave the computer to its owner.
   await Promise.all(Array.from({ length: 4 }, async () => {

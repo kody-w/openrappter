@@ -1,0 +1,134 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 4,
+ "utc": "2026-12-28T07:46:39.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "ef6fced48a4bca84f29643cdf6edcc1400c03041",
+  "tip": "c4756d69b34aaf482f092e7a2f05c6786da25d52",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "7634435ba1944eb4ff50f598d85b78f7feacdb1b",
+    "when": "2026-12-26T03:41:12-05:00",
+    "what": "The lore, frame 3: what changed until 26 December (#915)",
+    "pull": 915,
+    "files": 1,
+    "added": 306,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "a1f70fad44723f68989e6ec91b5dc028c9bbce22",
+    "when": "2026-12-26T11:39:00-05:00",
+    "what": "A paired machine that sleeps is no fault of this one (#912)",
+    "pull": 912,
+    "files": 4,
+    "added": 18,
+    "removed": 3,
+    "says": [
+     "**A paired machine that sleeps no longer becomes work for the builder.** When another machine did not answer for over an hour, each member noted that as a fault of its own, and its builder could spend a build on it. It is still in the log, but no longer as a warning."
+    ]
+   },
+   {
+    "commit": "dfcef0fd16bef478954b7f263ea71a0fcb40e9b8",
+    "when": "2026-12-27T09:30:36-05:00",
+    "what": "Browser and YouTube agents work in the person's own signed-in Chrome (#918)",
+    "pull": 918,
+    "files": 12,
+    "added": 776,
+    "removed": 11,
+    "says": [
+     "**It can use your own signed-in Chrome, and upload to YouTube.** The browser it had was a separate one, signed in to nothing. Now `Browser` with `signed_in` uses yours, through the RAPP Copilot in Chrome extension, which you load once. `YouTube` uploads a video to your channel. Every click there and every upload has its own card, which no setting and no earlier yes answers for you, and a retry never posts the same video twice."
+    ]
+   },
+   {
+    "commit": "565230d94c1615a7bb5d5fb34cc545fdba8c798a",
+    "when": "2026-12-27T09:53:00-05:00",
+    "what": "An update is not judged by a LAN listener that was already missing (#919)",
+    "pull": 919,
+    "files": 5,
+    "added": 97,
+    "removed": 15,
+    "says": [
+     "**A good build is no longer put back because another program holds the pack port.** Where the Mac app held it, the gateway ran without its LAN listener, and every update was judged by that: from 25 December 2026 one Mac put back thirteen builds in a row. A listener that was already missing before the update is not held against the new build. One that was there must still come back."
+    ]
+   },
+   {
+    "commit": "27144db5b47ae02f00c19197cbbd1246f97f5182",
+    "when": "2026-12-27T16:33:34-05:00",
+    "what": "ComputerUse clicks only the app it means; YouTube uploads get past the second question (#921)",
+    "pull": 921,
+    "files": 7,
+    "added": 206,
+    "removed": 40,
+    "says": [
+     "**A click can say which app it is for.** Give ComputerUse's click, double click or right click an `app`, and if another window covers that spot nothing is clicked; it says what is in the way. Every click now reports whose window it landed on, instead of only that it was made.",
+     "**Switching to an app brings its window up.** `activate_app` could pick a second copy of the app running without a window, and left the real one behind others. It now raises the copy that has a window.",
+     "**YouTube uploads no longer stop at \"We're still checking your content\".** YouTube asks once more when its own checks are not done; the upload you already said yes to now goes on. When YouTube shows an error, the message includes its words."
+    ]
+   },
+   {
+    "commit": "1399dacbf53f49fe9c7cb10313f7e43a609a3c9d",
+    "when": "2026-12-27T16:47:18-05:00",
+    "what": "A click sees another app's alert or menu in its way (#922)",
+    "pull": 922,
+    "files": 3,
+    "added": 21,
+    "removed": 7,
+    "says": [
+     "**A click can say which app it is for.** Give ComputerUse's click, double click or right click an `app`, and if another window, menu, alert or banner covers that spot nothing is clicked; it says what is in the way. Every click now reports whose window it landed on, instead of only that it was made."
+    ]
+   },
+   {
+    "commit": "32c01086cb46cb4aaf9758c1ec2f13f4335658a2",
+    "when": "2026-12-27T18:33:42-05:00",
+    "what": "The separate browser works (#923)",
+    "pull": 923,
+    "files": 9,
+    "added": 401,
+    "removed": 150,
+    "says": [
+     "**The separate browser works.** The Browser agent never started on an installed copy, because its driver was not part of the install. It now comes along and uses the Chrome that is already there. A failed click, form or page is reported as failed instead of done, a screenshot is saved where it says, `extract` and `pages` exist, and pages are only read: styles, drawings and frames used to be deleted from them. Extracting a film or sound says whether it plays, where it is and whether its sound is on. Addresses of this computer and its network are not opened."
+    ]
+   },
+   {
+    "commit": "099792b979d59fff088e0310539b9f84719d8439",
+    "when": "2026-12-27T18:48:06-05:00",
+    "what": "Browser: what opens while the last one closes can be closed again (#924)",
+    "pull": 924,
+    "files": 4,
+    "added": 18,
+    "removed": 4,
+    "says": [
+     "**A separate browser opened while the last one was closing can be closed again.** It used to stay until the gateway ended. A site that answers with a protocol nobody asked for is reported at once instead of never."
+    ]
+   },
+   {
+    "commit": "c4756d69b34aaf482f092e7a2f05c6786da25d52",
+    "when": "2026-12-27T18:56:18-05:00",
+    "what": "Browser: two first calls at once share one service (#925)",
+    "pull": 925,
+    "files": 3,
+    "added": 10,
+    "removed": 1,
+    "says": [
+     "**Two first requests to the separate browser at once share one.** Each used to start its own, and the first stayed until the gateway ended."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 63,
+   "added": 7461,
+   "removed": 4999
+  }
+ },
+ "payload_hash": "ff3beee3b22d4adaf631b6d1f1c84a8e6d1346ecf1be57f3655668e69efc93d4",
+ "prev": "fae7b3c0c7c22b4cf2aff25810ef6f94290118525337578a3439a94b25076d20",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "853c08e511f893aad80cfffcf9d655c271f7eebe4ba0117c7f6cd5bbb76aadee"
+}

@@ -30,6 +30,23 @@ export function refused(home: string, card: string) {
   if (pin) turnAway(home, pin);
 }
 
+const unread = new Set<string>();
+/** The owner's no can also be written by a program that unpairs nobody itself, such as the Python library: heed it here. */
+export async function heedRefusals(home: string) {
+  for (const { joinCard } of peers(home)) {
+    if (!joinCard) continue; // Paired by hand: no card speaks for or against it.
+    try {
+      const reply = await readAnswer(joinCard, home);
+      // refused() looks again: paired by hand in the meantime, it has no card any more and stays.
+      if (reply && !reply.standIn && reply.choice !== 1) refused(home, joinCard);
+      unread.delete(joinCard);
+    } catch (error) { // One answer that cannot be read does not hide the others, and is told once.
+      if (!unread.has(joinCard)) console.warn(`Could not read the answer to ${joinCard}:`, error);
+      unread.add(joinCard);
+    }
+  }
+}
+
 export function joinPin(home: string, card: string) {
   const gate = recent(home).find(g => g.card === card && g.status === 'waiting' && idFor(g) === card);
   if (gate && readFileSync(join(home, 'peer-id'), 'utf8').trim() === gate.member) return gate.caller;

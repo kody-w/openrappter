@@ -117,13 +117,15 @@ const LIMIT = 200_000;
 /** What another program says is shown, and never steers the terminal. */
 const plain = (text: string) => stripVTControlCharacters(text).replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
 
-function start(program: string, args: string[], cwd: string, ms: number): Promise<{ text: string; failed?: string }> {
+/** `input` goes in by the pipe. raptr gets its question so: another AI may have written part of it, and there an @ brings no file along. */
+function start(program: string, args: string[], cwd: string, ms: number, input?: string): Promise<{ text: string; failed?: string }> {
   return new Promise(done => {
     let out = '', err = '', late = false;
-    const child = spawn(program, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PATH: ownPath(), NO_COLOR: '1' } });
+    const child = spawn(program, args, { cwd, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PATH: ownPath(), NO_COLOR: '1' } });
     const timer = setTimeout(() => { late = true; child.kill(); setTimeout(() => child.kill('SIGKILL'), 5000).unref(); }, ms);
-    child.stdout.setEncoding('utf8').on('data', (data: string) => { if (out.length < LIMIT) out += data; });
-    child.stderr.setEncoding('utf8').on('data', (data: string) => { if (err.length < LIMIT) err += data; });
+    child.stdin?.on('error', () => {}).end(input); // It can end without reading it.
+    child.stdout!.setEncoding('utf8').on('data', (data: string) => { if (out.length < LIMIT) out += data; });
+    child.stderr!.setEncoding('utf8').on('data', (data: string) => { if (err.length < LIMIT) err += data; });
     child.on('error', error => { clearTimeout(timer); done({ text: '', failed: error.message }); });
     const end = (code: number | null) => {
       clearTimeout(timer);
@@ -132,7 +134,7 @@ function start(program: string, args: string[], cwd: string, ms: number): Promis
     };
     child.on('close', end);
     // Something it left running can hold its output open for ever. It has said what it had to say.
-    child.on('exit', code => { setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); end(code); }, 2000).unref(); });
+    child.on('exit', code => { setTimeout(() => { child.stdout!.destroy(); child.stderr!.destroy(); end(code); }, 2000).unref(); });
   });
 }
 
@@ -141,7 +143,7 @@ function start(program: string, args: string[], cwd: string, ms: number): Promis
  * a copy of the last commit when `from` is a repository, else an empty one. Each keeps its own rules about what it asks first.
  */
 export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: number } = {}): Promise<Answer> {
-  const words = rar.id === 'raptr' ? ['--task', '{task}'] : rar.how?.ask?.slice(1);
+  const words = rar.id === 'raptr' ? ['-p'] : rar.how?.ask?.slice(1);
   if (!words) throw new Error(`${rar.title} has no command yet, so it cannot be asked from here.`);
   const [program, args] = command({ ...rar, how: rar.how && { ...rar.how, run: [rar.how.run[0]] } }, words.map(word => word === '{task}' ? task : word));
   const place = join(mkdtempSync(join(tmpdir(), 'raptr-rar-')), rar.id), git = (...words: string[]) => start('git', words, place, 60_000);
@@ -152,9 +154,7 @@ export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: nu
     await git('remote', 'remove', 'origin'); // So that nothing it does there reaches the one it was copied from.
   }
   const before = opts.from ? (await git('rev-parse', '--verify', '-q', 'HEAD')).text : '';
-  const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000);
-  // Its own name over its answer would give raptr away where nobody should see who is who.
-  if (rar.id === 'raptr') said.text = said.text.replace(/^[\s\S]*?🦖 raptr: /, '').trim();
+  const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000, rar.id === 'raptr' ? task : undefined);
   // Against where it began: it can have committed its work.
   const changed = opts.from ? [...new Set((await Promise.all([git('diff', '--name-only', before || '4b825dc642cb6eb9a060e54bf8d69288fbee4904'), git('ls-files', '--others', '--exclude-standard')])).flatMap(({ text }) => text.split('\n')))].filter(Boolean).sort() : readdirSync(place).filter(name => !name.startsWith('.')).map(plain);
   return { rar, ms: Date.now() - from, folder: place, changed, ...said };

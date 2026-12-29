@@ -64,6 +64,7 @@ Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:
 - **Goes on without an AI.** Each agent is a program of its own. Jobs run, agents can be used, and plain questions are answered. What needs thinking is kept in the chat and answered later.
 - **Learns.** Ask for something no agent can do, and it writes one, tries it, and asks you before it stays.
 - **Works for other AIs.** [`raptr tools`](docs/tools.md) gives Claude Code, Copilot CLI or a script everything your agents can do, on every computer of your pack.
+- **Works in your terminal.** [`raptr`](docs/terminal.md) reads and changes the files of the folder you are in, shows each step, and stops at Esc. `raptr -p "…"` gives a script only the answer.
 - **Knows the other AIs.** [`raptr rars`](docs/rars.md) shows which there are. `raptr claude`, `raptr pi` or `raptr hermes` starts one, and two of them can take on the same task side by side.
 - **Tidies up what you have.** [`raptr estate`](docs/estate.md) finds the agents and skills all over your computer and makes a set of rappters from them.
 - **Keeps itself up to date.** `raptr update` builds the new version beside the running one and [goes back by itself](docs/update.md) if it is worse.

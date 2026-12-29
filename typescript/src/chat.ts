@@ -5,7 +5,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { changeEnv } from './env.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, readable, recollect, remembered, typed } from './gateway/plain.js';
+import { asked, command, readable, recollect, remembered, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -233,7 +233,12 @@ export async function matchAndExecuteAgent(
         if (bestMatch === 'HackerNews') {
           params.action = 'fetch'; // Default to fetch, not post
         }
-        const result = await agent.execute(params);
+        // "Greeter Alice": what it cannot do without, from the words after its name.
+        const needs = ((agent.metadata?.parameters as { required?: string[] } | undefined)?.required ?? []).filter(name => name !== 'action' && !(name in params));
+        const given = needs.length ? command(message, new Map([[bestMatch, agent]])) : undefined;
+        if (given && !given.missing) Object.assign(params, given.kwargs);
+        // One that explains itself keeps its own words; one that only breaks is told by what it lacked.
+        const result = await agent.execute(params).catch((error: unknown) => { throw given?.missing ? new Error(`it needs ${given.missing}`) : error; });
         let data: unknown;
         try {
           data = JSON.parse(result);

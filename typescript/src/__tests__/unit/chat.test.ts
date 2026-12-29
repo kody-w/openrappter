@@ -46,6 +46,16 @@ describe('matchAndExecuteAgent', () => {
     expect(memoryAgent.execute).toHaveBeenCalledWith({ query: 'remember this for later' });
   });
 
+  it('takes what an agent cannot do without from the words after its name, or says what it needs', async () => {
+    const greeter = createMockAgent('Greeter', 'Greets somebody');
+    (greeter.metadata as { parameters: unknown }).parameters = { type: 'object', properties: { who: { type: 'string' } }, required: ['who'] };
+    agents.set('Greeter', greeter);
+    await matchAndExecuteAgent('Greeter Alice', agents);
+    expect(greeter.execute).toHaveBeenLastCalledWith({ query: 'Greeter Alice', who: 'Alice' });
+    vi.mocked(greeter.execute).mockRejectedValueOnce(new Error("KeyError: 'who'"));
+    expect(JSON.parse((await matchAndExecuteAgent('Greeter', agents))!)).toMatchObject({ status: 'error', message: expect.stringContaining('it needs who="…"') });
+  });
+
   it('should return null for unmatched messages', async () => {
     const result = await matchAndExecuteAgent('hello', agents);
     expect(result).toBeNull();

@@ -39,7 +39,7 @@ const TIPS: Tip[] = [
   { day: 8, title: 'I can read code 🔍', body: 'Point me at a repo and I\'ll review it. The CodeReview agent catches bugs, security issues, and style problems.', command: 'openrappter --exec Git "status"' },
   { day: 9, title: 'Cron jobs = set and forget ⏱️', body: 'I run scheduled tasks automatically. You already have some! Check them:', command: 'openrappter --exec Cron "list"' },
   { day: 10, title: 'I can speak! 🎙️', body: 'The TTS agent converts text to speech. Try hearing something:', command: 'openrappter --exec TTS "speak Hello from openrappter"' },
-  { day: 11, title: 'Dream Mode cleans my brain 🧹', body: 'Every night at 3am, I review my memories, merge duplicates, and prune stale facts. Run it manually:', command: 'openrappter --exec Dream "audit"' },
+  { day: 11, title: 'Dream Mode cleans my brain 🧹', body: 'I can review my memories, and remove what is saved twice or stale. What I remove stays in a file beside them. To see first what I would do:', command: 'openrappter --exec Dream "audit"' },
   { day: 12, title: 'I read Hacker News 📰', body: 'Get top stories from HN without opening a browser.', command: 'openrappter --exec HackerNews "top 5 stories"' },
   { day: 13, title: 'Open the web dashboard 🖥️', body: 'I have a full web UI with agents, memory, sessions, and more.', command: 'openrappter --web' },
   { day: 14, title: 'Two weeks in! 🎉', body: 'You\'re a power user now. Fun fact: I\'ve been evolving myself. The Ouroboros agent rewrites its own code across 5 generations.', command: 'openrappter --exec Ouroboros "evolve"' },

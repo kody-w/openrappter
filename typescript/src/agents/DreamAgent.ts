@@ -1,8 +1,9 @@
 /**
  * DreamAgent - Offline memory consolidation.
  *
- * Reviews all stored memories, finds duplicates, detects contradictions,
- * prunes stale entries, and logs what it did. Like biological sleep for AI.
+ * Reviews all stored memories, removes what is saved twice and what is stale, and logs what it did. Like biological sleep for AI.
+ * Two facts that are only alike are named and stay: "the house key is with Sam" and "the car key is with Sam" are two facts.
+ * What it removes is kept in memory-removed.json beside the memory file.
  *
  * Actions: dream (full cycle), audit (report only), prune (remove stale)
  */
@@ -35,6 +36,9 @@ function normalize(text: string): string {
     .trim();
 }
 
+/** What it says, without what makes no difference: capitals, spaces, articles, and marks around words. The order stays: "Sam owes Kim". */
+const says = (text: string) => normalize(text).split(' ').map(word => word.replace(/^["'“”‘’(]+|["'“”‘’),.;:!]+$/gu, '')).filter(word => word && !/^(?:the|a|an)$/.test(word)).join(' ');
+
 /** Simple similarity score (0–1) via token overlap (Jaccard) */
 function similarity(a: string, b: string): number {
   const tokensA = new Set(normalize(a).split(' '));
@@ -53,7 +57,7 @@ export class DreamAgent extends BasicAgent {
     const metadata: AgentMetadata = {
       name: 'Dream',
       description:
-        'Memory consolidation agent. Reviews all memories, merges duplicates, flags contradictions, prunes stale entries. Run periodically to keep memory clean.',
+        'Memory consolidation agent. Reviews all memories, removes what is saved twice, names those that are alike, prunes stale entries. What it removes stays in memory-removed.json. Run periodically to keep memory clean.',
       parameters: {
         type: 'object',
         properties: {
@@ -64,7 +68,7 @@ export class DreamAgent extends BasicAgent {
           },
           similarity_threshold: {
             type: 'number',
-            description: 'Jaccard similarity threshold for duplicates (0–1, default 0.75).',
+            description: 'From how much on two memories are named as alike (0–1, default 0.75). Those are never removed.',
           },
           stale_days: {
             type: 'number',
@@ -91,6 +95,13 @@ export class DreamAgent extends BasicAgent {
     return writeMemories(this.memoryFile, memory);
   }
 
+  /** Written before anything is removed. When that fails, everything stays. */
+  private async keepRemoved(memory: Record<string, MemoryEntry>, keys: Set<string>): Promise<void> {
+    const file = path.join(path.dirname(this.memoryFile), 'memory-removed.json');
+    const at = new Date().toISOString();
+    await writeMemories(file, { ...await readMemories(file), ...Object.fromEntries([...keys].map(key => [key, { ...memory[key], removed: at }])) });
+  }
+
   perform(kwargs: Record<string, unknown>): Promise<string> {
     return memoryTurn(this.memoryFile, () => this.act(kwargs));
   }
@@ -107,7 +118,9 @@ export class DreamAgent extends BasicAgent {
       const q = query.toLowerCase().trim();
       if (q === 'audit' || q.includes('dry')) { action = 'audit'; dryRun = true; }
       else if (q === 'prune') action = 'prune';
-      else action = 'dream';
+      // "Dream big" is no request to change what is remembered.
+      else if (/^(?:please )?(?:run |start |use )?(?:the |a )?(?:dream(?:ing)?(?: (?:cycle|mode|now))?)?[.!]?$/.test(q)) action = 'dream';
+      else return JSON.stringify({ status: 'error', message: 'Say what to do: dream (clean up the memories), audit (only look), or prune (remove stale ones).' });
     }
 
     switch (action) {
@@ -139,6 +152,7 @@ export class DreamAgent extends BasicAgent {
     }
 
     const duplicates: Array<{ kept: string; removed: string; similarity: number }> = [];
+    const alike: Array<{ one: string; other: string; similarity: number }> = [];
     const staleRemoved: string[] = [];
     const keysToRemove = new Set<string>();
     const now = Date.now();
@@ -155,32 +169,36 @@ export class DreamAgent extends BasicAgent {
         const entryB = memory[keyList[j]];
 
         const sim = similarity(entryA.message, entryB.message);
-        if (sim >= threshold) {
-          // Keep the newer one, or the one with higher importance
-          const aTime = new Date(entryA.timestamp).getTime();
-          const bTime = new Date(entryB.timestamp).getTime();
-          const aScore = (entryA.importance ?? 3) + (entryA.accessed ?? 0) * 0.5;
-          const bScore = (entryB.importance ?? 3) + (entryB.accessed ?? 0) * 0.5;
-
-          let removeKey: string;
-          let keepKey: string;
-          if (aScore !== bScore) {
-            // Keep higher scored
-            removeKey = aScore >= bScore ? keyList[j] : keyList[i];
-            keepKey = aScore >= bScore ? keyList[i] : keyList[j];
-          } else {
-            // Keep newer
-            removeKey = aTime >= bTime ? keyList[j] : keyList[i];
-            keepKey = aTime >= bTime ? keyList[i] : keyList[j];
-          }
-
-          keysToRemove.add(removeKey);
-          duplicates.push({
-            kept: memory[keepKey].message.slice(0, 80),
-            removed: memory[removeKey].message.slice(0, 80),
-            similarity: Math.round(sim * 100) / 100,
-          });
+        const same = says(entryA.message);
+        if (!same || same !== says(entryB.message)) {
+          if (sim >= threshold) alike.push({ one: entryA.message.slice(0, 80), other: entryB.message.slice(0, 80), similarity: Math.round(sim * 100) / 100 });
+          continue;
         }
+        // Keep the newer one, or the one with higher importance
+        const aTime = new Date(entryA.timestamp).getTime();
+        const bTime = new Date(entryB.timestamp).getTime();
+        const aScore = (entryA.importance ?? 3) + (entryA.accessed ?? 0) * 0.5;
+        const bScore = (entryB.importance ?? 3) + (entryB.accessed ?? 0) * 0.5;
+
+        let removeKey: string;
+        let keepKey: string;
+        if (aScore !== bScore) {
+          // Keep higher scored
+          removeKey = aScore >= bScore ? keyList[j] : keyList[i];
+          keepKey = aScore >= bScore ? keyList[i] : keyList[j];
+        } else {
+          // Keep newer
+          removeKey = aTime >= bTime ? keyList[j] : keyList[i];
+          keepKey = aTime >= bTime ? keyList[i] : keyList[j];
+        }
+
+        keysToRemove.add(removeKey);
+        duplicates.push({
+          kept: memory[keepKey].message.slice(0, 80),
+          removed: memory[removeKey].message.slice(0, 80),
+          similarity: Math.round(sim * 100) / 100,
+        });
+        if (removeKey === keyList[i]) break; // The later one stands for it from here on.
       }
     }
 
@@ -200,6 +218,7 @@ export class DreamAgent extends BasicAgent {
 
     // ── Apply changes ──
     if (!dryRun && keysToRemove.size > 0) {
+      await this.keepRemoved(memory, keysToRemove);
       for (const key of keysToRemove) {
         delete memory[key];
       }
@@ -234,6 +253,7 @@ export class DreamAgent extends BasicAgent {
         dry_run: dryRun,
       },
       duplicates: duplicates.slice(0, 20),
+      alike: alike.slice(0, 20),
       stale: staleRemoved.slice(0, 20),
       data_slush: this.slushOut({
         signals: {
@@ -251,16 +271,19 @@ export class DreamAgent extends BasicAgent {
     const now = Date.now();
     const staleMs = staleDays * 86400000;
     const pruned: string[] = [];
+    const gone = new Set<string>();
 
     for (const [key, entry] of entries) {
       const age = now - new Date(entry.timestamp).getTime();
       if (age > staleMs && (entry.accessed ?? 0) === 0 && (entry.importance ?? 3) <= 2) {
         pruned.push(entry.message.slice(0, 80));
-        if (!dryRun) delete memory[key];
+        gone.add(key);
       }
     }
 
     if (!dryRun && pruned.length > 0) {
+      await this.keepRemoved(memory, gone);
+      for (const key of gone) delete memory[key];
       await this.saveMemory(memory);
     }
 

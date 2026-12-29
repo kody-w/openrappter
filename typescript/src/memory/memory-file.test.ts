@@ -74,3 +74,33 @@ it('does not say that nothing is stored when only the words differ', async () =>
   expect((await tell(memory, { action: 'recall', query: "What is the user's wife called?" })).matches).toEqual([]);
   expect((await tell(memory, { action: 'recall', query: 'tea' })).matches.map((m: { message: string }) => m.message)).toEqual(['The user drinks tea at five.', 'The user likes tea.']);
 });
+
+it('removes only what says the same, names what is alike, and keeps what it removed', async () => {
+  const say = (message: string, days = 0, importance = 3) => ({ message, importance, accessed: 0, timestamp: new Date(Date.now() - days * 86_400_000).toISOString() });
+  const facts = ['the spare key of the house is with Sam since May', 'the spare key of the car is with Sam since May', 'Sam owes Kim ten euros', 'Kim owes Sam ten euros',
+    'the code is 3.5', 'the code is 35', 'Kim likes tea', 'Kim does not like tea', '?', '!'];
+  writeFileSync(file, JSON.stringify({ ...Object.fromEntries(facts.map((f, i) => [`f${i}`, say(f)])), old: say('Tea is  out.', 3), fresh: say('the tea is out'), stale: say('it rained', 90, 1) }));
+  const dream = agent(new DreamAgent());
+  const before = readFileSync(file, 'utf8');
+  for (const query of ['Dream big', 'Dream of a house by the sea', 'I had a dream']) expect(await tell(dream, { query })).toMatchObject({ status: 'error' });
+  const look = await tell(dream, { query: 'audit' });
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  expect(look.alike).toEqual(expect.arrayContaining([expect.objectContaining({ one: facts[0], other: facts[1] })]));
+
+  expect(await tell(dream, { query: 'Dream' })).toMatchObject({ dream_log: { duplicates_found: 1, stale_pruned: 1 } });
+  expect(kept()).toEqual([...facts, 'the tea is out', expect.stringContaining('Dream cycle completed')]);
+  const removed = () => JSON.parse(readFileSync(join(dir, 'memory-removed.json'), 'utf8'));
+  expect(removed()).toMatchObject({ old: { message: 'Tea is  out.', removed: expect.any(String) }, stale: { message: 'it rained' } });
+
+  writeFileSync(file, JSON.stringify({ later: say('it snowed', 90, 1) }));
+  await tell(dream, { action: 'prune' });
+  expect(kept()).toEqual([]);
+  expect(Object.keys(removed())).toEqual(['old', 'stale', 'later']);
+});
+
+it('removes nothing when it cannot keep what it removes', async () => {
+  writeFileSync(file, JSON.stringify({ a: { message: 'tea is out', timestamp: '2026-01-01' }, b: { message: 'tea is out', timestamp: '2026-01-02' } }));
+  writeFileSync(join(dir, 'memory-removed.json'), '{"half');
+  expect(await tell(agent(new DreamAgent()), { action: 'dream' })).toMatchObject({ status: 'error' });
+  expect(kept()).toHaveLength(2);
+});

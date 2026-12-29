@@ -43,10 +43,12 @@ async function turn(mode: 'on' | 'off', remote = false, firewall = false) {
   return running;
 }
 
-/** Who types join or pair at a terminal wants the LAN on. A script or an AI does not turn it on in passing. -> whether it just came on. */
+/** Who types join or pair at a terminal wants the LAN on. Where nobody sees what it says, it stays as the owner left it. -> whether it just came on. */
 async function wanted(): Promise<boolean> {
-  if (config().lan.enabled || !process.stdin.isTTY) { enabled(); return false; }
-  const running = await turn('on');
+  if (config().lan.enabled || !process.stdin.isTTY || !process.stdout.isTTY) { enabled(); return false; }
+  const running = await turn('on', true);
+  // Going out needs no opening in the firewall, so a no there is no reason to stop.
+  try { await offerFirewall(config().lan.port, false); } catch (error) { console.log((error as Error).message); }
   console.log('To turn it off again: raptr lan off');
   return running;
 }
@@ -148,6 +150,7 @@ export async function listPeers(discovery: Discovery) {
 }
 
 async function pairCode(name?: string, code?: string, notify = false) {
+  if (name && (!code || !/^\d{6}$/.test(code))) throw new Error('Use pair <name-or-host> <six digits>');
   const fresh = await wanted(), lan = enabled();
   if (!name) {
     const nobody = async () => new Error(await gatewayRunning() ? 'Check that the gateway is running and try again in a few seconds.'
@@ -157,7 +160,13 @@ async function pairCode(name?: string, code?: string, notify = false) {
     for (let left = fresh ? 30 : 0; left && !ready(); left--) await sleep(500);
     let key: string;
     try { key = readPairKey(homeDir()); } catch { throw await nobody(); }
-    const socket = createConnection(socketPath(homeDir()));
+    let socket = createConnection(socketPath(homeDir()));
+    // The key of an earlier time can still lie there while the gateway is not listening yet.
+    for (let left = fresh ? 20 : 0; left; left--) {
+      if (await new Promise<boolean>(done => { socket.once('connect', () => done(true)); socket.once('error', () => done(false)); })) break;
+      await sleep(500); try { key = readPairKey(homeDir()); } catch { /* The one we have. */ }
+      socket = createConnection(socketPath(homeDir()));
+    }
     socket.write(`${key}${notify ? ' notify' : ''}\n`);
     let output = '';
     try {
@@ -169,18 +178,18 @@ async function pairCode(name?: string, code?: string, notify = false) {
     if (!output.includes('\nPaired with ')) process.exitCode = 1;
     return;
   }
-  if (!code || !/^\d{6}$/.test(code)) throw new Error('Use pair <name-or-host> <six digits>');
   const local = await localPeer(homeDir(), lan);
   const [host, port] = name.split(':');
   const discovered = isIPv4(host) ? undefined : named((await bonjour.find(1500)).filter(p => p.id !== local.id), name);
   const target = discovered ?? { host, port: port ? Number(port) : defaultPort };
-  console.log(`Paired with ${await pair(local, target, code)}`);
+  console.log(`Paired with ${await pair(local, target, code!)}`);
 }
 
 /** Longer looks for a pack member after the first 1.5 seconds finds none: about 16 more seconds in all. */
 export const joinLooks = [3000, 5000, 8000];
 
 async function join(host?: string, pin?: string, fallback: string[] = []) {
+  if (host && ![host, ...fallback].every(value => /^[\w.-]+(?::\d{1,5})?$/.test(value))) throw new Error('Use join host[:port]');
   await wanted();
   const local = await localPeer(homeDir(), enabled());
   if (pin !== undefined) {

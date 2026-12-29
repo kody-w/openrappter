@@ -10,7 +10,8 @@ import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
+import { autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
+import { closedUntil, when } from './providers/closed-note.js';
 import { chat, displayResult, isError, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
@@ -1087,7 +1088,7 @@ program
 
 // Status command
 async function statusCommand(): Promise<void> {
-  const copilotOk = await hasCopilotAvailable();
+  const signIn = await resolveGithubToken(), closed = closedUntil(signIn);
   const config = await loadConfig();
   const agents = await registry.listAgents();
   const env = await loadEnv();
@@ -1100,7 +1101,7 @@ async function statusCommand(): Promise<void> {
   console.log(`  Home:     ${HOME_DIR}`);
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  console.log(`  Copilot:  ${copilotOk ? chalk.green('✅ Available (direct API)') : chalk.yellow('❌ No GitHub token — run: openrappter onboard')}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  Signed in, but it takes no more questions until ${when(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
   const local = localSettings();
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);

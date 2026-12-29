@@ -20,6 +20,8 @@
  * Output: colored table of check results (pass/warn/fail)
  */
 
+import { readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
+import { closedUntil, when } from '../providers/closed-note.js';
 import { localSettings } from '../providers/local-settings.js';
 import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
@@ -156,8 +158,12 @@ export function checkApiKeys(): CheckResult {
 
   const configured = providers.filter((p) => process.env[p.key]);
   // The usual way in. Only whether one is saved: whether GitHub still takes it is not asked here.
-  if (loadCachedGitHubToken() || loadAuthProfileToken()) {
-    return { name: 'API Keys', status: 'pass', message: 'Not needed: a GitHub sign-in is saved', ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
+  const saved = loadCachedGitHubToken() ?? loadAuthProfileToken(), signIn = saved ?? readBorrowedBrainstemToken(), closed = closedUntil(signIn);
+  if (closed && !localSettings()) {
+    return { name: 'API Keys', status: 'warn', message: `Signed in, but the AI service takes no more questions until ${when(closed)}`, detail: 'A model on your own computer can answer meanwhile: openrappter local setup' };
+  }
+  if (signIn) {
+    return { name: 'API Keys', status: 'pass', message: saved ? 'Not needed: a GitHub sign-in is saved' : "Not needed: your Brainstem's GitHub sign-in is used", ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
   }
   if (configured.length === 0 && localSettings()) return { name: 'API Keys', status: 'pass', message: 'Not needed: a local model is set (openrappter local)' };
   if (configured.length === 0) {
@@ -245,9 +251,8 @@ function checkMemorySystem(): CheckResult {
   }
   return {
     name: 'Memory System',
-    status: 'warn',
-    message: 'Memory storage not initialized',
-    detail: 'Will be created on first use',
+    status: 'pass',
+    message: 'Nothing remembered yet',
   };
 }
 

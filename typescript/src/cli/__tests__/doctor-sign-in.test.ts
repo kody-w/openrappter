@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ describe('doctor on a machine where all is well', () => {
     vi.resetModules();
     vi.stubEnv('OPENRAPPTER_HOME', home);
     for (const name of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GITHUB_TOKEN']) vi.stubEnv(name, undefined);
+    vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', join(home, 'none')); // Not the one of whoever runs the tests.
   });
   afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
@@ -23,6 +24,18 @@ describe('doctor on a machine where all is well', () => {
     const both = checkApiKeys();
     expect(both).toMatchObject({ status: 'pass', detail: 'Also set: OpenAI' });
     expect(JSON.stringify(both)).not.toContain('made-up');
+  });
+
+  it('sees the sign-in it borrows, and says when the service takes no more questions', async () => {
+    const file = join(home, 'brainstem-token');
+    writeFileSync(file, 'made-up-borrowed'); vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', file); vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '1');
+    const { checkApiKeys } = await import('../doctor.js'), { noteClosed, noteOpen } = await import('../../providers/closed-note.js');
+    expect(checkApiKeys()).toMatchObject({ status: 'pass', message: expect.stringContaining('Brainstem') });
+    noteClosed('somebody-else', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
+    noteClosed('made-up-borrowed', Date.now() - 1); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
+    noteClosed('made-up-borrowed', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'warn', message: expect.stringContaining('no more questions until') });
+    expect(readFileSync(join(home, 'model-closed.json'), 'utf8')).not.toContain('made-up');
+    noteOpen('made-up-borrowed'); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
   });
 
   it('still counts an API key where no sign-in is saved', async () => {

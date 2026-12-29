@@ -4,7 +4,7 @@ import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -264,11 +264,17 @@ export function watchGatewayStop(port: number, jobs = true) {
     const again = setInterval(() => { try { if (note()) clearInterval(again); } catch { /* The next time. */ } }, 5000);
     again.unref();
   }
-  watchFile(request, { interval: 200, persistent: false }, current => {
-    if (!current.isFile()) return;
-    rmSync(request, { force: true }); // Taken: whoever asks sees that this is the right one.
+  const noted = () => { try { return readFileSync(file, 'utf8') === run; } catch { return false; } };
+  // Looked at, not watched: a watch says nothing of a request that lies there already, as one made while this was still starting.
+  const listening = setInterval(() => {
+    if (!existsSync(request)) return;
+    clearInterval(listening);
+    // Without a note, whoever asks sees by this that it is the right one. With one the request stays, as `finish-update.cjs` reads it.
+    // Windows may still hold the file, and the stop counts all the same.
+    if (!noted()) try { rmSync(request, { force: true }); } catch { /* It goes when this ends. */ }
     process.emit('SIGINT');
-  });
+  }, 200);
+  listening.unref();
   process.once('exit', () => {
     rmSync(request, { force: true });
     if (existsSync(file) && readFileSync(file, 'utf8') === run) rmSync(file);
@@ -281,25 +287,20 @@ export async function stopGateway(taken = TAKEN_LIMIT) {
   const noted = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown; port?: unknown; run?: unknown } : undefined;
   if (noted && (!isRun(noted.id) || !Number.isInteger(noted.port))) throw new Error('Invalid gateway run');
   const port = noted ? noted.port as number : Number(process.env.OPENRAPPTER_PORT?.trim() || 18790);
-  if (!await (noted ? gatewayAlive(port) : gatewayRunning())) return;
-  if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
-    // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
-    const unit = unixFile(process.platform);
-    if (readFileSync(unit, 'utf8') === unitContents(process.platform)) {
-      const domain = `gui/${process.getuid?.()}`;
-      let loaded = true;
-      try { run('launchctl', ['print', `${domain}/${label()}`]); } catch { loaded = false; }
-      if (loaded) run('launchctl', ['bootout', domain, unit]);
-    }
-  }
   if (!await gatewayAlive(port)) return;
   // A gateway that started on a full disk could not write down its run. It says which one it is, and takes a stop that lies in its own home.
   // Another home's gateway never looks here, so it is left running.
-  const running = await runAt(port), unnoted = running !== undefined && (!noted || typeof noted.run === 'string' && noted.run !== running);
-  if (!noted && !unnoted) throw new Error('Gateway not managed by this home; left running.');
-  const id = unnoted ? running : noted!.id as string;
+  let running = await runAt(port);
+  for (let i = 0; !noted && !running && i < 3; i++) { await sleep(1000); running = await runAt(port); }
+  const unnoted = running !== undefined && (!noted || typeof noted.run === 'string' && noted.run !== running);
+  const foreign = () => new Error('Gateway not managed by this home; left running.');
+  if (!noted && !unnoted) {
+    if (!await gatewayAlive(port)) return; // It ended meanwhile.
+    throw foreign();
+  }
+  const id = unnoted ? running! : noted!.id as string;
   const request = join(homeDir(), `stop-${id}.json`);
-  writeFileSync(request, '', { mode: 0o600 }); // Empty, so that it can be asked on a full disk too.
+  const ask = () => writeFileSync(request, '', { mode: 0o600 }); // Empty, so that it can be asked on a full disk too.
   // The run is over when its file is gone, or names a new run because a supervisor already started the next one.
   const over = async () => {
     if (unnoted) { const now = await runAt(port); return now ? now !== id : !await portHeld(port); }
@@ -307,19 +308,35 @@ export async function stopGateway(taken = TAKEN_LIMIT) {
     catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   };
   try {
-    const asked = Date.now();
-    while (!await over() && Date.now() < asked + STOP_LIMIT) {
-      if (unnoted && existsSync(request) && Date.now() > asked + taken) throw new Error('Gateway not managed by this home; left running.');
-      await sleep(200);
+    if (unnoted) { // First whether it is this home's at all: until then this home's own service is left alone too.
+      ask();
+      for (const until = Date.now() + taken; existsSync(request) && !await over(); await sleep(200)) if (Date.now() > until) throw foreign();
     }
+    unloadService();
+    if (!unnoted) {
+      if (!await gatewayAlive(port)) return;
+      ask();
+    }
+    const deadline = Date.now() + STOP_LIMIT;
+    while (!await over() && Date.now() < deadline) await sleep(200);
     if (!await over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/** On a Mac a KeepAlive job must be unloaded, not just stopped. Its login file stays installed. */
+function unloadService() {
+  if (process.platform !== 'darwin' || !existsSync(unixFile(process.platform))) return;
+  const unit = unixFile(process.platform);
+  if (readFileSync(unit, 'utf8') !== unitContents(process.platform)) return;
+  const domain = `gui/${process.getuid?.()}`;
+  try { run('launchctl', ['print', `${domain}/${label()}`]); } catch { return; }
+  run('launchctl', ['bootout', domain, unit]);
 }
 
 /** A frozen gateway on a busy machine was seen silent for 165 s; it reads the request when it comes back. */
 const STOP_LIMIT = 180_000;
 /** So long a gateway may take to see that it is asked, before it is taken for another home's. */
-const TAKEN_LIMIT = 30_000;
+const TAKEN_LIMIT = 60_000;
 const isRun = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
 /** The run of the gateway that answers there. Undefined when it says none. */
 const runAt = async (port: number): Promise<string | undefined> => {

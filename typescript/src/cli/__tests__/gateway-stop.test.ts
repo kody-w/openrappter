@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unwatchFile, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -89,6 +89,24 @@ describe('a gateway that started on a full disk', () => {
     await expect(stopGateway(300)).rejects.toThrow('left running'); expect(server.listening).toBe(true); expect(readdirSync(home).filter(name => name.startsWith('stop-'))).toEqual([]);
   });
 
+  it('is waited for when it answers slowly, and not taken for stopped', async () => {
+    server.removeAllListeners('request');
+    server.on('request', (req, res) => setTimeout(() => res.end(JSON.stringify(req.url === '/version' ? { run: id } : { checks: { gateway: true } })), 1500));
+    listens(); await stopGateway(); expect(server.listening).toBe(false);
+  }, 30_000);
+
+  it('takes a stop that was asked while it was still starting, once, and leaves the request to be read when its run is noted', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const before = process.listeners('exit'), told = vi.spyOn(process, 'emit').mockReturnValue(true as never), request = join(home, `stop-${RUN}.json`);
+    try {
+      writeFileSync(request, ''); watchGatewayStop(port);
+      vi.advanceTimersByTime(1000); expect(told.mock.calls.filter(([what]) => (what as string) === 'SIGINT')).toHaveLength(1); expect(existsSync(request)).toBe(true);
+      watchGatewayStop(port); rmSync(file()); vi.advanceTimersByTime(200); expect(existsSync(request)).toBe(false);
+    } finally {
+      vi.useRealTimers(); vi.restoreAllMocks(); for (const one of process.listeners('exit')) if (!before.includes(one)) process.off('exit', one);
+    }
+  });
+
   it('writes down its run as soon as there is room, and leaves no old one meanwhile', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); vi.spyOn(console, 'warn').mockImplementation(() => {});
     const before = process.listeners('exit');
@@ -102,7 +120,7 @@ describe('a gateway that started on a full disk', () => {
       vi.mocked(peers.save).mockImplementationOnce(() => { throw Object.assign(new Error('no'), { code: 'EACCES' }); });
       expect(() => watchGatewayStop(port)).toThrow('no'); // Any other fault is told, as before.
     } finally {
-      unwatchFile(join(home, `stop-${RUN}.json`)); for (const one of process.listeners('exit')) if (!before.includes(one)) process.off('exit', one);
+      for (const one of process.listeners('exit')) if (!before.includes(one)) process.off('exit', one);
       vi.useRealTimers(); vi.restoreAllMocks();
     }
   });

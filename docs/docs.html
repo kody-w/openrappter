@@ -21,7 +21,7 @@
 <!-- ── Navigation ── -->
 <nav>
   <div class="nav-container">
-    <a href="./" class="logo">openrappter <span class="logo-badge">v1.9.1</span></a>
+    <a href="./" class="logo">openrappter</a>
     <button class="mobile-menu-btn">&#9776;</button>
     <div class="nav-links">
       <a href="./docs.html">Docs</a>
@@ -82,21 +82,21 @@
       <pre>irm https://kody-w.github.io/openrappter/install.ps1 | iex</pre>
       <p>It brings Node.js along if you have none. New here? The <a href="./tutorial.html">tutorial</a> takes six short steps.</p>
       <table class="doc-table"><thead><tr><th>Say</th><th>What happens</th></tr></thead><tbody><tr><td><code>openrappter</code></td><td>A conversation</td></tr><tr><td><code>openrappter "how is this computer doing?"</code></td><td>One thing, and done</td></tr><tr><td><code>openrappter status</code></td><td>What it thinks with, and what is set up</td></tr><tr><td><code>openrappter doctor</code></td><td>Looks for what is wrong</td></tr><tr><td><code>openrappter --help</code></td><td>Everything else, by what it is for</td></tr></tbody></table>
-      <p>In the browser its page is at <code>http://localhost:18790</code> while OpenRappter runs.</p>
+      <p>It has a page in the browser too, at <code>http://localhost:18790</code>, while its service runs: <code>openrappter gateway autostart on</code>.</p>
     </div>
 
     <div id="providers" class="doc-section">
       <h2>What it thinks with</h2>
-      <p>You choose. Memory, settings and chats stay on your computer; what you ask goes to the model you chose.</p>
-      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>openrappter login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>openrappter local setup</code> downloads one that fits, with Ollama</td></tr><tr><td>A model that another computer of yours shares</td><td><code>openrappter local use RAPPTER-2</code></td></tr></tbody></table>
+      <p>You choose. Memory, settings and chats are kept on your computer. What you ask goes to the model you chose, with the conversation and what it remembers about it.</p>
+      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>openrappter login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>openrappter local setup</code> downloads one that fits. It needs <a href="https://ollama.com">Ollama</a></td></tr><tr><td>A model that another computer of yours shares</td><td><code>openrappter local use RAPPTER-2</code></td></tr></tbody></table>
       <p>When none of them answers, the agents, jobs and memory go on. What needs thinking is kept and answered later. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/local-model.md">a model of your own</a>.</p>
     </div>
 
     <div id="configuration" class="doc-section">
       <h2>Settings</h2>
       <p>Most things are set where you use them, or by a command. The Settings page in the browser shows in plain words how it is set now, and how to change each thing.</p>
-      <table class="doc-table"><thead><tr><th>What</th><th>How to change it</th></tr></thead><tbody><tr><td>Start with the computer</td><td><code>openrappter gateway autostart on</code></td></tr><tr><td>The name of this computer</td><td><code>openrappter callsign set Studio</code></td></tr><tr><td>Stable or experimental versions</td><td><code>openrappter channel</code></td></tr><tr><td>Start afresh</td><td><code>openrappter reset</code> deletes sign-in, settings, memory and chats</td></tr></tbody></table>
-      <p>Everything lies in <code>~/.openrappter</code>: settings in <code>config.json</code> and <code>config.json5</code>, keys in <code>.env</code>, memory in <code>memory.json</code>, your agents in <code>agents</code>. The variable <code>OPENRAPPTER_HOME</code> names another folder, <code>OPENRAPPTER_PORT</code> another port.</p>
+      <table class="doc-table"><thead><tr><th>What</th><th>How to change it</th></tr></thead><tbody><tr><td>Start with the computer</td><td><code>openrappter gateway autostart on</code></td></tr><tr><td>The name of this computer</td><td><code>openrappter callsign set Studio</code></td></tr><tr><td>Start afresh</td><td><code>openrappter reset</code> deletes sign-in, settings, memory and chats. Your jobs and agents stay</td></tr></tbody></table>
+      <p>Everything lies in <code>~/.openrappter</code>: settings in <code>config.json</code> and <code>config.json5</code>, keys in <code>.env</code>, memory in <code>memory.json</code>, your agents in <code>agents</code>. The variable <code>OPENRAPPTER_HOME</code> names another folder, <code>OPENRAPPTER_PORT</code> another port, and <code>OPENRAPPTER_MODEL</code> the cloud model.</p>
     </div>
 
     <div id="agents" class="doc-section">
@@ -107,7 +107,7 @@ openrappter tools show Cron       # what one takes
 openrappter tools run Health      # run one, and read the answer as JSON</pre>
       <table class="doc-table"><thead><tr><th>For</th><th>Agents</th></tr></thead><tbody><tr><td>This computer</td><td>ThisComputer, Health, CleanUp, ColdStore, Jobs, Estate, Shell, ComputerUse</td></tr><tr><td>Every day</td><td>Weather, Memory, Cron, Message, NotesIntake, DocScanner, ProductivityStack</td></tr><tr><td>The web</td><td>Web, Browser, HackerNews, YouTube</td></tr><tr><td>Making things</td><td>Git, CodeReview, Image, TTS, DemoRecorder, Skills</td></tr><tr><td>Itself</td><td>LearnNew, Wish, Dream, Update, Sessions, Pipeline, Watchmaker, Ouroboros</td></tr></tbody></table>
       <h3>Write your own</h3>
-      <p>One file. Save it, and it is there.</p>
+      <p>One file. Save it, and it is there. An agent in Python needs Python 3 on the computer; one in JavaScript needs nothing more.</p>
       <div class="code-tabs">
 <div class="code-tabs-header">
 <button class="code-tab-btn active" onclick="switchTab(this, 'py-docs')">Python</button>
@@ -157,6 +157,7 @@ export function createAgent(BasicAgent) {
     }
 
     async perform({ who }) {
+      if (!who) throw new Error('nobody to greet');
       const hour = new Date().getHours();
       const greeting = hour &lt; 12 ? 'Good morning' : hour &lt; 18 ? 'Good afternoon' : 'Good evening';
       return JSON.stringify({ status: 'success', message: `${greeting}, ${who}!` });
@@ -171,10 +172,8 @@ export function createAgent(BasicAgent) {
 
     <div id="jobs" class="doc-section">
       <h2>Jobs at set times</h2>
-      <p>Say when and what, in the chat or on the page under Scheduled jobs:</p>
-      <pre>openrappter "tidy your memory every night"
-openrappter "Cron list"</pre>
-      <p>Jobs run while OpenRappter runs. When one needs your OK, it waits for you and goes on after it.</p>
+      <p>Say when and what in a conversation, such as "tidy your memory every night", or fill it in on the page under Scheduled jobs.</p>
+      <p>Jobs run while its service runs. When one needs your OK, it waits for you and goes on after it.</p>
     </div>
 
     <div id="memory" class="doc-section">
@@ -195,7 +194,7 @@ openrappter estate               # the skills and agents all over this computer<
 
     <div id="channels" class="doc-section">
       <h2>From your phone and other chats</h2>
-      <p>OpenRappter can answer in other apps. The Channels page in the browser says which are set up. The keys go into <code>~/.openrappter/.env</code>.</p>
+      <p>You can talk to it on Telegram and in iMessage, and it can send to Discord and Slack. The Channels page in the browser says which are set up, and has a link for Telegram. The keys go into <code>~/.openrappter/.env</code>; after a change there, <code>openrappter gateway restart</code>.</p>
       <table class="doc-table"><thead><tr><th>App</th><th>What it needs</th></tr></thead><tbody><tr><td>Telegram</td><td><code>TELEGRAM_BOT_TOKEN</code>; <code>TELEGRAM_ALLOWED_CHAT_IDS</code> says who may talk to it</td></tr><tr><td>Discord</td><td><code>DISCORD_BOT_TOKEN</code></td></tr><tr><td>Slack</td><td><code>SLACK_BOT_TOKEN</code> and <code>SLACK_APP_TOKEN</code></td></tr><tr><td>iMessage</td><td>A Mac. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/IMESSAGE.md">iMessage</a></td></tr></tbody></table>
       <p>The code holds more adapters, such as Signal, Matrix and Teams, for developers to connect.</p>
     </div>
@@ -222,9 +221,9 @@ openrappter tools run Weather place=Atlanta</pre>
 
     <div id="security" class="doc-section">
       <h2>What it asks you first</h2>
-      <p>What cannot be undone, costs money or goes out to other people waits for your yes, as a card. You answer it on the computer or on your phone:</p>
+      <p>Before it clears files away (<code>CleanUp</code>, <code>ColdStore</code>, <code>Jobs</code>), keeps an agent it wrote, posts a video, or clicks in your own browser or on the screen, it puts a card to you and waits. You answer on the computer or on your phone:</p>
       <pre>openrappter needs</pre>
-      <p>An "OK" typed in the chat is not an answer to a card, since any program could type it. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/needs.md">approval cards</a> and <a href="https://github.com/kody-w/openrappter/blob/main/docs/stand-in.md">who may answer routine ones</a>.</p>
+      <p>An "OK" typed in the chat is not an answer to a card, since any program could type it. It does not ask before a message that you or your job told it to send, nor before <code>Shell</code> writes a file; commands that are known to do harm it refuses. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/needs.md">approval cards</a> and <a href="https://github.com/kody-w/openrappter/blob/main/docs/stand-in.md">who may answer routine ones</a>.</p>
     </div>
 
     <div id="gateway" class="doc-section">
@@ -233,13 +232,13 @@ openrappter tools run Weather place=Atlanta</pre>
       <pre>openrappter gateway autostart status
 openrappter gateway start
 openrappter gateway stop</pre>
-      <p>It listens on this computer only, at port 18790. It refuses to listen to the whole network without a password.</p>
+      <p>The page is for this computer only, at port 18790. Once you turn on <code>openrappter lan on</code>, it also listens at port 18791 for the computers you paired.</p>
     </div>
 
     <div id="update" class="doc-section">
       <h2>Up to date</h2>
       <pre>openrappter update</pre>
-      <p>It builds the new version beside the running one and goes back by itself if that is worse. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/update.md">updating</a>.</p>
+      <p>It builds the new version beside the running one and goes back by itself if that is worse. An npm copy is brought up to date by running the installer again. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/update.md">updating</a>.</p>
     </div>
 
   </main>

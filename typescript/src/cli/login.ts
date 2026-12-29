@@ -99,7 +99,7 @@ const SUPPORTED_PROVIDERS = [
 export function registerLoginCommand(program: Command): void {
   program
     .command('login [provider]')
-    .description('Authenticate with a provider via OAuth')
+    .description('Sign in with GitHub, or with another service that you name')
     .option('--remote', 'Sign in to GitHub using a device code and an approval card')
     .option('--if-needed', 'Reuse an existing OpenRappter or Brainstem sign-in')
     .option('--share-brainstem', 'Share the installer sign-in with the local Brainstem')
@@ -117,7 +117,12 @@ export function registerLoginCommand(program: Command): void {
         if (options.ifNeeded && await reuseLogin(share)) return;
         return remoteLogin(share);
       }
-      if (!provider) throw new Error('Use login <provider> or login --remote');
+      if (!provider) {
+        if (!process.stdin.isTTY) throw new Error('Nobody is at this terminal to sign in. From your phone: openrappter login --remote');
+        if (options.ifNeeded && await reuseLogin(false)) return;
+        if (!await (await import('../chat.js')).inlineAuth()) process.exitCode = 1;
+        return;
+      }
       if (!SUPPORTED_PROVIDERS.includes(provider.toLowerCase())) {
         console.error(
           `Unsupported provider: ${provider}\nSupported: ${SUPPORTED_PROVIDERS.join(', ')}`

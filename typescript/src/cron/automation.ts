@@ -82,15 +82,16 @@ export class Automation {
     this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
-    let came = '';
+    let came = '', asked = false; // Whether it put up a card that the job goes on from. A click in a browser has none.
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
       // What was allowed and then broke off did not work, whatever other cards say later.
-      return came = await first.again().catch((error: Error) => JSON.stringify({ status: 'error', message: error.message }));
+      const hear = waitsForCard.getStore();
+      return came = await waitsForCard.run(one => { asked = true; hear?.(one); }, first.again).catch((error: Error) => JSON.stringify({ status: 'error', message: error.message }));
     }, async done => {
       if (done === came) return await then(done) + cut;
       // It put up a card of its own: no failure, and what came of that is told by `done`.
-      if (waits(came)) return await then(done) + cut;
+      if (asked && waits(came)) return await then(done) + cut;
       if (failed(came)) throw new Error([readable(came), readable(done)].join('\n\n')); // One no among several is told, not covered by the last yes.
       return more.length ? [readable(came), await then(done) + cut].join('\n\n') : await then(done) + cut;
     }, before) });

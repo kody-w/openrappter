@@ -180,12 +180,8 @@ describe('Navigation consistency', () => {
         expect(href === './' || href === '#' || href === '').toBe(true);
       });
 
-      it('version badge shows v1.9.1', () => {
-        // New index has version in a span, old pages use .logo-badge
-        const badge = doc.querySelector('.logo-badge');
-        const navText = doc.querySelector('nav')?.textContent || '';
-        const hasVersion = badge?.textContent?.includes('v1.9.1') || navText.includes('v1.9.1');
-        expect(hasVersion).toBe(true);
+      it('names no version beside its name, which nobody would keep up to date', () => {
+        expect(doc.querySelector('nav')?.textContent).not.toMatch(/v\d+\.\d/);
       });
     });
   }
@@ -214,9 +210,8 @@ describe('index.html content', () => {
     expect(found.length).toBeGreaterThanOrEqual(5);
   });
 
-  it('mentions 15+ channels', () => {
-    const body = doc.body.textContent!;
-    expect(body).toMatch(/15\+?\s*channel/i);
+  it('promises no more privacy than there is', () => {
+    expect(doc.body.textContent!).not.toMatch(/nothing leaves|never leaves|no data is sent|no accounts/i);
   });
 
   it('has comparison table', () => {

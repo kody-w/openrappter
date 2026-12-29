@@ -1043,6 +1043,8 @@ program
     const filesToDelete = [
       { path: ENV_FILE, label: '.env (credentials)' },
       { path: CONFIG_FILE, label: 'config.json' },
+      { path: path.join(HOME_DIR, 'config.json5'), label: 'config.json5' },
+      { path: path.join(HOME_DIR, 'auth-profiles.json'), label: 'accounts you signed in with' },
       { path: path.join(HOME_DIR, 'credentials', 'copilot-token.json'), label: 'cached Copilot token' },
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
@@ -1151,7 +1153,7 @@ program
 
 // Channel command — release channel switching (stable / experimental)
 const channelCmd = program
-  .command('channel')
+  .command('channel', { hidden: true })
   .description('Manage release channels (stable / experimental digital twin)');
 
 channelCmd

@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Quickstart Tutorial — openrappter</title>
-  <meta name="description" content="From zero to a working openrappter agent in minutes. Six short steps, each one tried.">
+  <meta name="description" content="From zero to a working openrappter agent in minutes. Six short steps.">
   <meta property="og:title" content="Quickstart Tutorial — openrappter">
-  <meta property="og:description" content="From zero to a working agent in minutes. Six short steps, each one tried.">
+  <meta property="og:description" content="From zero to a working agent in minutes. Six short steps.">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,7 +18,7 @@
   <!-- Nav -->
   <nav>
     <div class="nav-container">
-      <a href="./" class="logo">openrappter <span class="logo-badge">v1.9.1</span></a>
+      <a href="./" class="logo">openrappter</a>
       <button class="mobile-menu-btn">&#9776;</button>
       <div class="nav-links">
         <a href="./docs.html">Docs</a>
@@ -39,7 +39,7 @@
   <section class="hero">
     <div class="hero-bg"></div>
     <h1><span class="highlight">Quickstart</span> Tutorial</h1>
-    <p class="hero-subtitle">From zero to a working agent in minutes. Six short steps, each one tried.</p>
+    <p class="hero-subtitle">From zero to a working agent in minutes. Six short steps.</p>
   </section>
 
   <!-- Main layout -->
@@ -68,7 +68,7 @@
         <pre><code><span class="cmd">curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash</span></code></pre>
         <p>On Windows, in PowerShell:</p>
         <pre><code><span class="cmd">irm https://kody-w.github.io/openrappter/install.ps1 | iex</span></code></pre>
-        <p>It puts everything it needs in place and asks you to sign in with GitHub. An AI that runs on your own computer works too: <code>openrappter local setup</code>.</p>
+        <p>It brings Node.js along if you have none, and helps you sign in with GitHub (later: <code>openrappter login</code>). An AI that runs on your own computer works too: <code>openrappter local setup</code>, with <a href="https://ollama.com">Ollama</a>.</p>
       </div>
 
       <!-- Step 2: See that it is there -->
@@ -88,7 +88,7 @@
 
 <span class="comment"># One thing, and done</span>
 <span class="cmd">openrappter "what can you do?"</span></code></pre>
-        <p>You can also use the browser: while OpenRappter runs, its page is at <code>http://localhost:18790</code>. When the AI cannot answer, it says until when, and everything in the next steps goes on working.</p>
+        <p>It has a page in the browser too: turn its service on with <code>openrappter gateway autostart on</code> and open <code>http://localhost:18790</code>. The next steps work also when no AI answers.</p>
       </div>
 
       <!-- Step 4: Let it remember -->
@@ -97,15 +97,15 @@
         <h2>Let it remember</h2>
         <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "remember that the spare key is under the blue pot"</span></div><div class="terminal-output">Remembered: "the spare key is under the blue pot"</div></div></div>
         <p>Ask for it later, in another conversation or after a restart:</p>
-        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "where is the spare key?"</span></div><div class="terminal-output">I remember: "the spare key is under the blue pot"</div></div></div>
-        <p>What it remembers lies on your own computer, in <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it. <code>openrappter "forget the spare key"</code> takes it out again.</p>
+        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "where is the spare key?"</span></div><div class="terminal-output">This is what I remember about that: - the spare key is under the blue pot</div></div></div>
+        <p>With an AI it says so in its own words. What it remembers lies on your own computer, in <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it. <code>openrappter "forget the spare key"</code> takes it out again.</p>
       </div>
 
       <!-- Step 5: Make an agent -->
       <div class="step" id="step-5">
         <div class="step-number">5</div>
         <h2>Make an agent</h2>
-        <p>An agent is one file: what it is called, what it needs, and what it does. Save one of these two as shown, and it is there. Nothing to build or register.</p>
+        <p>An agent is one file: what it is called, what it needs, and what it does. Save one of these two as shown, and it is there. Nothing to build or register. The Python one needs Python 3 on your computer, the other one nothing more.</p>
         <div class="code-tabs">
 <div class="code-tabs-header">
 <button class="code-tab-btn active" onclick="switchTab(this, 'py-step5')">Python</button>
@@ -155,6 +155,7 @@ export function createAgent(BasicAgent) {
     }
 
     async perform({ who }) {
+      if (!who) throw new Error('nobody to greet');
       const hour = new Date().getHours();
       const greeting = hour &lt; 12 ? 'Good morning' : hour &lt; 18 ? 'Good afternoon' : 'Good evening';
       return JSON.stringify({ status: 'success', message: `${greeting}, ${who}!` });
@@ -164,7 +165,7 @@ export function createAgent(BasicAgent) {
 </code></pre>
 </div>
 </div>
-        <div class="info-box"><strong>No code?</strong> Say it in the chat: "make an agent that greets somebody by name". It writes the file, tries it, and asks you before it stays.</div>
+        <div class="info-box"><strong>No code?</strong> With an AI, say it in the chat: "make an agent that greets somebody by name". It writes the file, tries it, and asks you before it stays.</div>
       </div>
 
       <!-- Step 6: Use it -->

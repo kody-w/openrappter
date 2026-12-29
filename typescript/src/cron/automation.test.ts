@@ -238,6 +238,18 @@ describe('a scheduled job without a model', () => {
     expect(service.getRunLogs(single.id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/half of it[\s\S]*Three cleared/) });
   });
 
+  it('does not call done what still waits for a click that only the person can allow', async () => {
+    const session = new ApprovalSession();
+    const asks = (name: string, then: () => Promise<string>) => { const ask = async (): Promise<string> => { const said = await askFirst(`delete.${name}`, `Clear ${name}?`, '', { session, request: name, again: ask }); return said === 'allowed' ? then() : blocked(said); }; return ask; };
+    agents.set('One', new Does('One', asks('One', async () => { const said = await askFirst('browser.click', 'Click Buy?', '', { session, request: 'Buy' }); return said === 'allowed' ? 'bought' : blocked(said); })));
+    agents.set('Two', new Does('Two', asks('Two', async () => JSON.stringify({ status: 'success', message: 'Two cleared' }))));
+    auto = new Automation(home, () => agents, { getResponse: async () => { for (const name of ['One', 'Two']) await agents.get(name)!.execute({ action: 'clear' }); return { content: 'I asked you.' }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, id => id === 'Assistant') });
+    const { id } = await job('clear what is old'); await go(id);
+    for (const title of ['One', 'Two']) { await answer((await listOpen()).find(c => c.title.includes(title))!.id, 1, 'test'); await auto.afterCards(service); }
+    expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/Waiting for your OK[\s\S]*Two cleared/) });
+  });
+
   it('lets one that never gets an answer hold up no other, and keeps nothing of a job removed while it ran', async () => {
     const mute = await job('mute'), other = await job('other'); await go(mute.id); await go(other.id);
     think = words => ({ content: words === 'mute' ? '' : 'done' });

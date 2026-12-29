@@ -1,7 +1,7 @@
 // The opening: what a person meets first. It finds something to think with by itself, does one real thing for them, and only then
 // offers the rest. Its order and its rules come from the desktop app's opening: nothing is asked before something needs it.
-import { plan, type Plan } from './estate/build.js';
-import { search } from './estate/find.js';
+import { plan, type Plan } from '../estate/build.js';
+import { search } from '../estate/find.js';
 
 export type Place = { name: string; url: string; models: string[] };
 export type Found = { token: string | null; here: Place[]; pack: Place[] };

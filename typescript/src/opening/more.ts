@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { intro, isCancel, log, outro, select, spinner, text } from '@clack/prompts';
 import { loadEnv, saveEnv } from '../env.js';
 import { homeDir } from '../lan/peers.js';
-import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, resolveAppPath } from './bar.js';
+import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, resolveAppPath } from '../cli/bar.js';
 
 const run = promisify(exec);
 const address = (v: string | undefined) => !v || (!v.includes('@') && !v.startsWith('+')) ? 'An e-mail address, or a phone number starting with +' : undefined;

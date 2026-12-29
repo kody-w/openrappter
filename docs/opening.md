@@ -19,4 +19,4 @@ Then it ends. Ctrl-C ends it anywhere, and `openrappter onboard` goes on.
 - A first install asks for no sign-in before the opening. `--no-onboard` and `--no-prompt` leave the opening out, and an update never goes through it again.
 - The first answer about your computer rests on numbers measured there, not on a guess of the model.
 
-The order and most of the rules come from the opening of the desktop app. The words and the order are in `typescript/src/opening.ts`, which knows no terminal and no network, so that `opening.test.ts` can go through it; `src/cli/onboard.ts` is the real terminal and the real computer.
+The order and most of the rules come from the opening of the desktop app. The words and the order are in `typescript/src/opening/opening.ts`, which knows no terminal and no network, so that `opening.test.ts` can go through it; `here.ts` beside it is the real terminal and the real computer.

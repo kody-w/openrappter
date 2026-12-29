@@ -33,13 +33,14 @@ import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
 import { registerEstateCommand } from './cli/estate.js';
+import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
-import { registerLoginCommand, remoteLogin } from './cli/login.js';
+import { registerLoginCommand } from './cli/login.js';
 import { keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
@@ -993,22 +994,7 @@ program
   .description('The shapes the pack can take for a job: pack, flock, swarm, hive')
   .action(() => listFormations());
 
-// Onboard command
-program
-  .command('onboard')
-  .description('The first minute: something to think with, a first answer, and what you already have')
-  .option('--remote', 'Sign in to GitHub without the interactive wizard')
-  .option('--more', 'What can wait: iMessage, the menu bar app, a tip a day')
-  .action(async (options: { remote?: boolean; more?: boolean }) => {
-    if (options.remote) return remoteLogin();
-    if (!process.stdin.isTTY) {
-      console.log(`${EMOJI} This is a conversation, so it needs a terminal. Run 'openrappter onboard' in one, or sign in from anywhere with 'openrappter onboard --remote'.`);
-      return;
-    }
-    if (options.more) await (await import('./cli/more.js')).more();
-    else await (await import('./cli/onboard.js')).onboard(() => registry.getAllAgents());
-    process.exit(0);
-  });
+registerOnboardCommand(program);
 
 // Reset command
 program

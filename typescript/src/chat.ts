@@ -96,11 +96,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
         return chatWithProvider(message, context);
       }
       // Auth failed — fall back to agents-only response
-      return JSON.stringify({
-        status: 'info',
-        response: 'Authentication was cancelled or failed.',
-        agents: Array.from(agents.keys()),
-      });
+      return failed('You are not signed in, so no AI can answer. To try again: openrappter login. Your agents work without one: openrappter tools', 'response');
     }
     // No TTY — can't do interactive auth
     return failed('No GitHub token. Run: openrappter onboard', 'response');
@@ -121,7 +117,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
       { role: 'system', content: `You are ${NAME}, a helpful local-first AI assistant.${context}` },
       { role: 'user', content: message },
     ]);
-    return response.content ?? `${EMOJI} ${NAME}: I processed your request but got no response.`;
+    return response.content?.trim() ? response.content : failed('The AI sent back an empty answer. Ask again.');
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);

@@ -12,7 +12,7 @@ import { safeCompare } from '../security/safe-compare.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR, loadEnv, saveEnv } from '../env.js';
+import { HOME_DIR, changeEnv } from '../env.js';
 import type {
   GatewayConfig,
   GatewayStatus,
@@ -1056,7 +1056,7 @@ export class GatewayServer {
     });
     this.registerMethod('channels.configure', async (params: { type: string; config: Record<string, unknown> }) => {
       if (!this.channelRegistry) throw new Error('Channel registry not configured');
-      this.channelRegistry.configureChannel(params.type, params.config);
+      await this.channelRegistry.configureChannel(params.type, params.config);
       // Persist channel tokens to ~/.openrappter/.env so they survive restarts
       await this.persistChannelConfig(params.type, params.config);
       return { configured: true };
@@ -1339,7 +1339,7 @@ export class GatewayServer {
     const said = Object.entries(mapping).flatMap(([key, name]) => { const value = config[key]; return typeof value === 'string' && value.trim() && !value.includes('•') ? [[name, value.trim()]] : []; });
     if (!said.length) return;
     Object.assign(process.env, Object.fromEntries(said));
-    await saveEnv({ ...await loadEnv(), ...Object.fromEntries(said) });
+    await changeEnv(Object.fromEntries(said));
   }
 
   private appendMessage(sessionId: string, message: ChatMessage) {

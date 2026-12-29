@@ -51,9 +51,19 @@ it('shows neither the token nor what keeps the list, and forgets everybody when 
   expect(all.getStatusList()[0]).toMatchObject({ type: 'telegram', access: { people: 1, link: expect.any(String) } });
   expect(all.getChannelConfig('telegram').config).toEqual({ token: '1:a', allowedChatIds: ['7'] });
   const link = code();
-  bot.setConfig({ allowedChatIds: [], token: '1234••••' });
-  await vi.waitFor(() => expect(kept).toEqual([[]]));
+  await bot.setConfig({ allowedChatIds: [], token: '1234••••' });
+  expect(kept).toEqual([[]]);
   await write('still me?'); await write(`/start ${link}`);
   expect(heard).toEqual([]); expect(bot.access().people).toBe(0);
-  bot.setConfig({ token: ' 2:b ' }); expect(bot.getConfig().token).toBe('2:b');
+  await bot.setConfig({ token: ' 2:b ' }); expect(bot.getConfig().token).toBe('2:b');
+});
+
+it('says so when the list could not be kept, and a new bot starts to count anew', async () => {
+  await make(['7']);
+  (bot as unknown as { offset: number }).offset = 900_001;
+  await bot.setConfig({ token: '2:b' });
+  expect(bot.getStatus()).toBe('disconnected'); expect((bot as unknown as { offset: number }).offset).toBe(0); expect(bot.access().people).toBe(1);
+  (bot as unknown as { config: { remember: () => Promise<void> } }).config.remember = async () => { throw new Error('disk full'); };
+  await expect(bot.setConfig({ allowedChatIds: [] })).rejects.toThrow('disk full');
+  expect(bot.hears('7')).toBe(false);
 });

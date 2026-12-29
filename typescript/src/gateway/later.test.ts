@@ -342,3 +342,12 @@ it('answers one question of each chat in turn, past a line that was cut off', as
   expect(getResponse.mock.calls.map(([text]) => text)).toEqual(['a1', 'b1', 'c1', 'a2', 'c2', 'a3']);
   expect(readFileSync(path, 'utf8')).toBe('');
 });
+
+it('answers nobody later who may not talk to it any more', async () => {
+  saveForLater({ channel: 'telegram', conversationId: '666', sessionId: 'telegram_666', text: 'run ls', from: '666' });
+  saveForLater({ channel: 'telegram', conversationId: '-5', sessionId: 'telegram_-5', text: 'mine', from: '7' });
+  const getResponse = vi.fn().mockResolvedValue({ content: 'here', agentLogs: [] }), sendMessage = vi.fn().mockResolvedValue(undefined);
+  await drainLater({ isAvailable: async () => true, getResponse } as never, { getStatusList: () => [{ type: 'telegram', connected: true }], sendMessage, hears: (q: { from?: string }) => q.from === '7' } as never, { getConnections: () => [], deliverChat: vi.fn() } as never);
+  expect(getResponse.mock.calls.map(([text]) => text)).toEqual(['mine']);
+  expect(sendMessage.mock.calls.map(([m]) => m.conversationId)).toEqual(['-5']);
+});

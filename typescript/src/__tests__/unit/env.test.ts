@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { loadEnv, saveEnv, loadConfig, saveConfig } from '../../env.js';
+import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig } from '../../env.js';
 
 let tmpDir: string;
 
@@ -146,5 +146,28 @@ describe('saveConfig', () => {
     await saveConfig(original, file);
     const loaded = await loadConfig(file);
     expect(loaded).toEqual(original);
+  });
+});
+
+describe('changeEnv', () => {
+  it('loses nothing when many change it at once, and keeps notes and other lines', async () => {
+    const file = path.join(tmpDir, '.env');
+    await fs.writeFile(file, '# mine\nGITHUB_TOKEN=abc\nOLD="x"\n');
+    await Promise.all(Array.from({ length: 50 }, (_, i) => changeEnv({ [`K${i % 10}`]: String(i) }, file)));
+    await changeEnv({ OLD: undefined, EMPTY: '' }, file);
+    const text = await fs.readFile(file, 'utf-8');
+    expect(text).toContain('# mine\nGITHUB_TOKEN=abc\n'); expect(text).not.toContain('OLD');
+    expect(await loadEnv(file)).toEqual({ GITHUB_TOKEN: 'abc', EMPTY: '', ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`K${i}`, String(40 + i)])) });
+    expect((await fs.stat(file)).mode & 0o777).toBe(process.platform === 'win32' ? 0o666 : 0o600);
+    expect(await fs.readdir(tmpDir)).toEqual(['.env']);
+  });
+
+  it('writes nothing over a file it cannot read, and takes no value of two lines', async () => {
+    const folder = path.join(tmpDir, 'dir'); await fs.mkdir(folder);
+    await expect(changeEnv({ A: '1' }, folder)).rejects.toThrow();
+    const file = path.join(tmpDir, '.env');
+    await expect(changeEnv({ A: '1\nB=2' }, file)).rejects.toThrow('one line');
+    await changeEnv({ A: '1' }, file); // One that failed holds up no other.
+    expect(await loadEnv(file)).toEqual({ A: '1' });
   });
 });

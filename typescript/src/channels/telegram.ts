@@ -44,19 +44,29 @@ export class TelegramChannel extends BaseChannel {
   override getConfigFields() {
     return [
       { key: 'token', label: 'Bot Token', type: 'password' as const, required: true },
-      { key: 'webhookUrl', label: 'Webhook URL', type: 'text' as const, required: false },
-      { key: 'pollingInterval', label: 'Polling Interval (ms)', type: 'text' as const, required: false },
+      { key: 'allowedChatIds', label: 'Who may talk to it: their Telegram numbers, with commas', type: 'text' as const, required: false },
     ];
   }
 
   /** The page's field is a text; a token shown with dots in it is not one. */
-  override setConfig({ token, allowedChatIds }: Record<string, unknown>): void {
-    if (typeof token === 'string' && token.trim() && !token.includes('•')) this.config.token = token.trim();
-    if (allowedChatIds !== undefined) {
-      this.config.allowedChatIds = (Array.isArray(allowedChatIds) ? allowedChatIds.map(String) : String(allowedChatIds).split(',')).map(s => s.trim()).filter(Boolean);
-      this.code = randomBytes(18).toString('base64url');
-      void Promise.resolve(this.config.remember?.([...this.config.allowedChatIds])).catch(error => console.error('Telegram: who may talk to it could not be saved:', (error as Error).message));
+  override async setConfig({ token, allowedChatIds }: Record<string, unknown>): Promise<void> {
+    const next = typeof token === 'string' && !token.includes('•') ? token.trim() : '';
+    if (next && next !== this.config.token) {
+      // Another bot: it counts its messages anew, and has to be connected.
+      await this.disconnect();
+      this.config.token = next; this.offset = 0; this.botInfo = null; this.told.clear();
     }
+    if (allowedChatIds !== undefined) {
+      const list = (Array.isArray(allowedChatIds) ? allowedChatIds.map(String) : String(allowedChatIds).split(',')).map(s => s.trim()).filter(Boolean);
+      this.config.allowedChatIds = list;
+      this.code = randomBytes(18).toString('base64url');
+      await this.config.remember?.([...list]);
+    }
+  }
+
+  hears(chat: string, from?: string): boolean {
+    const allowed = this.config.allowedChatIds ?? [];
+    return allowed.includes(chat) || (from !== undefined && allowed.includes(from));
   }
 
   override getConfig(): Record<string, unknown> {
@@ -81,7 +91,7 @@ export class TelegramChannel extends BaseChannel {
       return false; // The link was the message. There is nothing in it to answer.
     }
     // In a group, one who may talk to it still may, and the others there may not.
-    if (allowed.includes(id) || (from?.id !== undefined && allowed.includes(String(from.id)))) return true;
+    if (this.hears(id, from?.id === undefined ? undefined : String(from.id))) return true;
     if (chat.type === 'private' && !this.told.has(id) && this.told.size < 1000) {
       this.told.add(id);
       await this.callApi('sendMessage', { chat_id: id, text: 'This assistant is private. If it is yours, open its Channels page on your computer and use the link under Telegram.' });
@@ -362,6 +372,7 @@ export class TelegramChannel extends BaseChannel {
   }
 
   private startPolling(): void {
+    this.stopPolling(); // Two that connected at once would leave one behind.
     const interval = this.config.pollingInterval ?? 1000;
     this.pollingTimer = setInterval(() => {
       this.pollUpdates().catch(() => {});
@@ -378,6 +389,7 @@ export class TelegramChannel extends BaseChannel {
   private async pollUpdates(): Promise<void> {
     if (this.isPolling) return; // prevent overlapping polls
     this.isPolling = true;
+    const { token } = this.config;
     try {
       const result = await this.callApi('getUpdates', {
         offset: this.offset,
@@ -385,7 +397,7 @@ export class TelegramChannel extends BaseChannel {
         allowed_updates: ['message', 'callback_query'],
       });
 
-      if (result.ok && Array.isArray(result.result)) {
+      if (token === this.config.token && result.ok && Array.isArray(result.result)) {
         for (const update of result.result) {
           this.offset = (update.update_id as number) + 1;
           await this.handleWebhookUpdate(update);

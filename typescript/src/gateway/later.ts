@@ -15,7 +15,8 @@ export const offlineReply = "I can't think right now: no AI is connected. I save
 /** Whether a reply is one of ours for a question that was put aside, and no answer. */
 export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
-type Question = { channel: string; conversationId: string; sessionId: string; text: string };
+type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
+type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[] };
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
 
@@ -83,7 +84,8 @@ const wait = (one: Asked) => {
  * Once a card is approved, do what it names and say so where it was asked for. Nothing more: what was learned is not used until
  * somebody asks. No turn of the assistant, which could fall between the words of somebody who is writing there.
  */
-export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessage'>, server: Pick<GatewayServer, 'deliverChat'>) {
+export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessage'> & Hears, server: Pick<GatewayServer, 'deliverChat'>) {
+  waitingForCards = waitingForCards.filter(({ question }) => channels.hears?.(question) ?? true); // Whoever may not talk here any more gets nothing done.
   await Promise.all([...new Set(waitingForCards.map(({ card }) => card))].filter(id => !atWork.has(id)).map(async id => {
     atWork.add(id); // One that takes long holds up no other.
     try {
@@ -195,7 +197,7 @@ function update(path: string, id: string, answer?: string, ran?: string[]) {
 let draining = false;
 export async function drainLater(
   assistant: Pick<Assistant, 'isAvailable' | 'getResponse'>,
-  channels: Pick<ChannelRegistry, 'getStatusList' | 'sendMessage'>,
+  channels: Pick<ChannelRegistry, 'getStatusList' | 'sendMessage'> & Hears,
   server: Pick<GatewayServer, 'getConnections' | 'deliverChat'> & Partial<Pick<GatewayServer, 'deliverDeferredChat'>>,
 ) {
   const path = file();
@@ -215,7 +217,9 @@ export async function drainLater(
       const connected = () => channel === 'webchat'
         ? !!server.deliverDeferredChat || server.getConnections().some(conn => conn.authenticated)
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
+      const heard = () => channel === 'webchat' || (channels.hears?.(entry) ?? true);
       try {
+        if (!heard()) { update(path, id); continue; }
         if (!entry.answer) {
           if (closed) continue;
           available ??= await assistant.isAvailable();
@@ -224,6 +228,7 @@ export async function drainLater(
           if (!update(path, id, entry.answer, entry.ran)) continue;
         }
         if (!connected()) continue;
+        if (!heard()) { update(path, id); continue; }
         if (channel === 'webchat') {
           if (!entries(path).some(row => row.id === id)) continue;
           if (server.deliverDeferredChat) server.deliverDeferredChat(sessionId, id, entry.answer, entry.text, entry.at, entry.ran);

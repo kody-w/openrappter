@@ -86,7 +86,7 @@ export class OpenRappterChannels extends LitElement {
   private connect(type: string, e: Event) {
     e.preventDefault();
     const form = e.target as HTMLFormElement, config = Object.fromEntries([...new FormData(form)].filter(([, v]) => String(v).trim()));
-    void this.act(type, ...(Object.keys(config).length ? [['channels.configure', { config }] as [string, object]] : []), ['channels.connect']).then(() => { if (!this.wrong[type]) form.reset(); });
+    void this.act(type, ...(Object.keys(config).length ? [['channels.configure', { config }] as [string, object]] : []), ['channels.connect']).then(() => form.reset());
   }
 
   private form(type: string, fields: [string, string][], configured?: boolean) {

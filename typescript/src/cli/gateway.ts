@@ -67,7 +67,7 @@ function serviceEnv(platform: NodeJS.Platform) {
   const env: Record<string, string> = { OPENRAPPTER_HOME: homeDir(), PATH: platform === 'win32'
     ? nodeDir : `${nodeDir}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` };
   if (pack()) env.OPENRAPPTER_PACK = '1';
-  if (process.env.OPENRAPPTER_PORT) env.OPENRAPPTER_PORT = process.env.OPENRAPPTER_PORT;
+  if (process.env.OPENRAPPTER_PORT && process.env.OPENRAPPTER_PORT !== process.env.OPENRAPPTER_PORT_FROM_FILE) env.OPENRAPPTER_PORT = process.env.OPENRAPPTER_PORT;
   return env;
 }
 

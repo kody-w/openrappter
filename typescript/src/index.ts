@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, usePortFromFile, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
@@ -52,6 +52,7 @@ import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
 
 const execAsync = promisify(exec);
+usePortFromFile(); // Before the commands are set up: some name it as their default.
 
 const EMOJI = '🦖';
 const NAME = 'openrappter';

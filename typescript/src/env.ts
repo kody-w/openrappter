@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { readFileSync } from 'fs';
 import path from 'path';
 import os from 'os';
 import { randomUUID } from 'crypto';
@@ -35,6 +36,18 @@ export function parseEnv(data: string): Record<string, string> {
     }
   }
   return env;
+}
+
+/**
+ * The port from the file, for every command and not for the gateway alone: `gateway start` waited at the old one, and `doctor`
+ * looked there. A port in the real environment goes first. OPENRAPPTER_PORT_FROM_FILE keeps, for programs started from here
+ * too, that nobody set it there, so that it is not written into the service file, where a later change would not reach it.
+ */
+export function usePortFromFile(filePath: string = ENV_FILE, env: NodeJS.ProcessEnv = process.env): void {
+  if (env.OPENRAPPTER_PORT) return;
+  let port: string | undefined;
+  try { port = parseEnv(readFileSync(filePath, 'utf-8')).OPENRAPPTER_PORT?.trim(); } catch { return; }
+  if (port) env.OPENRAPPTER_PORT = env.OPENRAPPTER_PORT_FROM_FILE = port;
 }
 
 /** Whole or not at all: whoever reads it meanwhile finds the old file or the new one, and never half of one. */

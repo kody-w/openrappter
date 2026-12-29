@@ -1367,6 +1367,8 @@ function Main {
         $began = $false
         try { & openrappter onboard; $began = $LASTEXITCODE -eq 0 } catch { }
         if (-not $began) { Write-Info "Begin any time: openrappter onboard" }
+    } else {
+        Write-Info "Begin in a new window: openrappter onboard"
     }
 
     # Footer

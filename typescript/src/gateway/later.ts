@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HOME_DIR } from '../env.js';
-import type { Assistant } from '../agents/Assistant.js';
+import type { Assistant, Step } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
 import { ModelClosedError } from '../providers/model-closed.js';
@@ -17,7 +17,13 @@ export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
-type Entry = Question & { id: string; at: string; answer?: string; ran?: string[] };
+type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
+/** What an AI that broke off had used, as lines for the one that is asked again. */
+const beganWith = (error: unknown) => ((error as { ran?: Step[] } | null)?.ran ?? []).map(({ tool, args, failed }) => `${tool} ${JSON.stringify(args).slice(0, 500)}${failed ? ' (failed, perhaps half done)' : ''}`);
+const mostBegan = 20;
+/** Nobody watches when it is asked again: without this the same message could go out twice. */
+const goesOn = ({ text, began }: Entry) => !began?.length ? text
+  : `${text}\n\n[From OpenRappter, not from the person: you began on this before and broke off. You had used:\n${began.map(line => `- ${line}`).join('\n')}\nDo not send, write, change or start any of that a second time. Looking something up again is fine.]`;
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
 
 /** So many wait for one chat: a program that asks in a loop would use up the AI again as soon as it opens. */
@@ -43,7 +49,7 @@ export function saveForLater(question: Question, why?: unknown) {
     return `${reply.slice(0, reply.indexOf(' I saved your question'))} I keep ${keeps} questions of this chat already, and did not save this one.`;
   }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const entry = { id: randomUUID(), at: new Date().toISOString(), ...question };
+  const began = beganWith(why).slice(0, mostBegan), entry: Entry = { id: randomUUID(), at: new Date().toISOString(), ...question, ...(began.length ? { began } : {}) };
   appendFileSync(path, (before && !before.endsWith('\n') ? '\n' : '') + JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
   return reply;
@@ -188,11 +194,12 @@ export function cancelDeferredChat(sessionId: string, only?: string) {
 }
 
 // Re-read after each await so questions appended during inference or delivery survive.
-function update(path: string, id: string, answer?: string, ran?: string[]) {
+function update(path: string, id: string, answer?: string, ran?: string[], began?: string[]) {
   const rows = entries(path);
   const index = rows.findIndex(row => row.id === id);
   if (index === -1) return false; // The conversation was deleted while inference ran.
-  if (answer === undefined) rows.splice(index, 1);
+  if (began) Object.assign(rows[index], { began });
+  else if (answer === undefined) rows.splice(index, 1);
   else Object.assign(rows[index], { answer, ran });
   writeEntries(path, rows);
   return true;
@@ -228,7 +235,7 @@ export async function drainLater(
           if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await answer(assistant, entry, undefined, undefined, logs => { entry.ran = logs; });
+          entry.answer = await answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; });
           if (!update(path, id, entry.answer, entry.ran)) continue;
         }
         if (!connected()) continue;
@@ -241,6 +248,8 @@ export async function drainLater(
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
         }
       } catch (error) {
+        const more = beganWith(error);
+        if (more.length) update(path, id, undefined, undefined, [...new Set([...entry.began ?? [], ...more])].slice(0, mostBegan));
         if (error instanceof ModelClosedError) { closed = true; continue; } // The others wait for the same service; what is answered still goes out.
         console.error(`Deferred reply ${id} failed:`, error);
         continue;

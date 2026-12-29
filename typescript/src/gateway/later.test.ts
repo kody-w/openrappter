@@ -360,3 +360,21 @@ it('does a plain thing itself only while the AI has used no tool for it', async 
   expect(await chatReply(breaks({ ran: [{ tool: 'Memory', args: {} }] }), question)).toContain('I saved your question');
   expect(plain).toHaveBeenCalledTimes(1);
 });
+
+it('tells the AI that is asked again what was done before it broke off', async () => {
+  const closed = (tool: string, failed?: true) => Object.assign(new ModelClosedError(Date.now() + 3_600_000), { ran: [{ tool, args: { to: 'Alex' }, ...(failed ? { failed } : {}) }] });
+  const getResponse = vi.fn().mockRejectedValueOnce(closed('Message')).mockRejectedValueOnce(closed('Shell', true)).mockResolvedValue({ content: 'All done', agentLogs: [] });
+  const assistant = { getResponse, isAvailable: async () => true };
+  const channels = { getStatusList: () => [{ id: 'telegram', type: 'telegram', connected: true }], sendMessage: vi.fn() } as unknown as Parameters<typeof drainLater>[1];
+  const server = { getConnections: () => [], deliverChat: vi.fn() } as unknown as Parameters<typeof drainLater>[2];
+  const mine = { ...question, conversationId: '77', sessionId: 'telegram_77' };
+  await chatReply(assistant, mine);
+  await drainLater(assistant, channels, server); // It breaks off again, after one more tool.
+  await drainLater(assistant, channels, server);
+  expect(getResponse.mock.calls[0][0]).toBe(question.text);
+  expect(getResponse.mock.calls[1][0]).toMatch(/^Hello\nthere\n\n\[From OpenRappter[^]*- Message \{"to":"Alex"\}\n/);
+  expect(getResponse.mock.calls[2][0]).toMatch(/- Message \{"to":"Alex"\}\n- Shell \{"to":"Alex"\} \(failed, perhaps half done\)\nDo not send/);
+  expect(channels.sendMessage).toHaveBeenCalledTimes(1);
+  expect(channels.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'All done' }));
+  expect(readFileSync(path, 'utf8')).toBe('');
+});

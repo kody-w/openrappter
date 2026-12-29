@@ -472,6 +472,12 @@ export function registerGatewayCommand(program: Command): void {
         process.exitCode = 75;
         return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: openrappter needs list`);
       }
+      // Stopped by hand it stays stopped, also when an update was cut short just now.
+      const finishing = process.env.OPENRAPPTER_FINISHING;
+      delete process.env.OPENRAPPTER_FINISHING; // Not for the gateway this starts.
+      // A service that is not ours brings it back itself, and is waited for.
+      if (finishing && action === 'restart') return restartGateway(await lanMissing(homeDir()));
+      if (!finishing) rmSync(join(homeDir(), 'update', 'guard'), { force: true });
       await stopGateway();
       if (action === 'restart') await startGateway();
       else console.log('Gateway stopped.');

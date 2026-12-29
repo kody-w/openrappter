@@ -115,6 +115,25 @@ the flag, npm's `ignore-scripts` setting makes a rebuild print success and build
 - A gateway run from source (`npm run dev`, a workbench) never updates itself, and tells the pack so in the same way.
   `openrappter pack` on that machine does not know it, and still shows the machine itself as one that follows.
 
+## An update that is cut short
+
+The system can end an updater when memory is short, somebody can close its window, or the power goes.
+
+- While it builds, nothing has changed yet. The next update starts anew.
+- Before the checkout moves, the updater writes down in `update/state.json` from which build to which. The built files hold
+  the commit they were made from (`dist/.build`). When the two do not agree and no updater is at work, the files are
+  still the old ones: `openrappter update --check` says so by naming the build that really runs, and the next update puts the
+  new ones in.
+- Before the gateway stops, the updater starts a small helper (`bin/finish-update.cjs`). It does nothing while the updater
+  lives. When that is gone without a word, it frees the leases the updater held, waits for the old gateway to end and starts
+  the gateway again. One that still runs the build from before is restarted, once no other worker has reserved it and no open
+  card needs it. It starts none beside one that is still coming up. It writes to `logs/finish-update.log`. A gateway you stop
+  yourself stays stopped. `--rollback` has the same helper.
+
+Not covered: a `--rollback` that dies between the checkout and the files, which `openrappter update` puts right only by taking
+the newest build again once there is a newer one; and a power cut in the instant between moving the old files away and the new ones in, when nothing is left to put them
+right. Then `typescript/dist` is missing, and the previous build lies in `typescript/dist.previous`; rename it.
+
 ## Not proven yet
 
 - A trial is measured by the clock. A member that sleeps through most of it still counts as having run the build.

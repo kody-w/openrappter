@@ -31,7 +31,7 @@ export function registerVisitCommand(program: Command): void {
       await deliverVisit(v);
       console.log(`Queued ${v.id} for ${v.machine}`);
     });
-  visit.command('list').description('Open visits here and sent from here')
+  visit.command('list', { isDefault: true }).allowExcessArguments(false).description('Open visits here and sent from here')
     .option('--all', 'Every machine').option('--machine <name>', 'One machine')
     .action(async (o: { all?: boolean; machine?: string }) => {
       const here = thisMachine();

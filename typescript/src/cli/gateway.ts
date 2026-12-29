@@ -315,7 +315,7 @@ export async function gatewayAlive(port: number, wait = 3000): Promise<boolean> 
  * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
  * gateway back by itself; starting a second copy beside it would fight over the port.
  */
-const portHeld = (port: number) => new Promise<boolean>(resolve => {
+export const portHeld = (port: number) => new Promise<boolean>(resolve => {
   const socket = connect({ host: '127.0.0.1', port });
   const done = (held: boolean) => { socket.destroy(); resolve(held); };
   socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));

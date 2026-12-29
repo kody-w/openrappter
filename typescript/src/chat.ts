@@ -279,7 +279,7 @@ export async function matchAndExecuteAgent(
     // Beginning with the agent name is a strong signal (score 3)
     if (called.startsWith(nameLower) && !/^[\p{L}\p{N}_'’-]/u.test(called.slice(nameLower.length))) {
       // "Git is great" and "Web pages are slow" say something about it, and ask it for nothing.
-      if (!/^\s*(?:please\s+)?(?:run|use|call|ask)\s/.test(msgLower) && /^(?:\s+[\p{L}\p{N}'’-]+)?\s+(?:is|are|was|were|isn['’]t|aren['’]t|has|had|will|seems|looks)(?![\p{L}\p{N}_'’-])/u.test(called.slice(nameLower.length))) continue;
+      if (!/^\s*(?:please\s+)?(?:run|use|call|ask)\s/.test(msgLower) && /^(?:\s+(?!(?:what|who|which|how|where|when|why)\s)[\p{L}\p{N}'’-]+)?\s+(?:is|are|was|were|isn['’]t|aren['’]t|has|had|will|seems|looks)(?![\p{L}\p{N}_'’-])/u.test(called.slice(nameLower.length))) continue;
       const nameScore = 3;
       if (nameScore > bestScore && agents.has(agentName)) {
         bestScore = nameScore;

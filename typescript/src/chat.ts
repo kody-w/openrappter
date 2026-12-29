@@ -72,7 +72,7 @@ function reminder(message: string): boolean {
   if (rest === undefined) return false;
   if (!rest || /^(?:not )?to\b/i.test(rest)) return true;
   if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
-  if (/^about\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+|an?|\w+) ?(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
+  if (/^about\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 

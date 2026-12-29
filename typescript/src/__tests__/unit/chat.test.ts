@@ -478,7 +478,7 @@ describe('plain sentences, with no AI asked', () => {
   });
 
   it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe', 'remind me when I have to pay rent', 'remind me when to take my pills', 'remind me when the shop used to open',
-    'remind me about the meeting in 2024', 'remind me my flight number for tomorrow', 'remind me the name of the book I wanted to read later', 'remind me in which drawer the key is'])('still asks the memory: %s', async words => {
+    'remind me about the meeting in 2024', 'remind me about my lesson in English', 'remind me my flight number for tomorrow', 'remind me the name of the book I wanted to read later', 'remind me in which drawer the key is'])('still asks the memory: %s', async words => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });

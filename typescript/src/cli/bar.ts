@@ -11,6 +11,7 @@ import os from 'os';
 import { exec, execFile, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
+import { gatewayRunning } from './lan.js';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -157,8 +158,9 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
     });
     child.unref();
 
-    await new Promise(r => setTimeout(r, 2000));
-    console.log(`${EMOJI} Gateway started.`);
+    let up = false;
+    for (let i = 0; i < 10 && !up; i++) { await new Promise(r => setTimeout(r, 1000)); up = await gatewayRunning(port); }
+    console.log(up ? `${EMOJI} Gateway started.` : `${EMOJI} The gateway has not answered yet. To see why: openrappter doctor`);
   }
 
   console.log(`${EMOJI} Launching OpenRappter…`);

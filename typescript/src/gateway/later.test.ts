@@ -463,7 +463,7 @@ describe('a later answer that cannot be sent', () => {
     expect(to.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Before that I used Message, so look whether it is done') }));
     getResponse.mockResolvedValue({ content: 'Fine', agentLogs: [] });
     await chatReply({ getResponse }, { ...chat, text: 'Try again' });
-    expect(getResponse.mock.calls.at(-1)![0]).toMatch(/You had used: [^]*Message \{"to":"Alex"\}[^]*Do not do that a second time\.\]\n\nTry again$/);
+    expect(getResponse.mock.calls.at(-1)![0]).toMatch(/You had used: [^]*Message \{"to":"Alex"\}[^]*unless the person says that it was not done\.\]\n\nTry again$/);
   });
 
   it('is not held up by a clock that was set back', async () => {

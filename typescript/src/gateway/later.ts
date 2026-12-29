@@ -293,7 +293,7 @@ export async function drainLater(
           const used = [...new Set((row?.began ?? []).filter(line => line !== notAll).map(line => line.split(' ')[0]))].join(', ');
           const said = `I tried ${tries} times to answer this and could not: "${entry.text.slice(0, 200)}". ${used ? `Before that I used ${used}, so look whether it is done before you ask me again.` : 'Ask me again if you still need it.'}`;
           if (update(path, id, { answer: said, tries: undefined, next: undefined }) && used)
-            news.set(place(entry), [...news.get(place(entry)) ?? [], `You broke off while you answered the person, who hears of that. You had used: ${row!.began!.join('; ')}. Do not do that a second time.`].slice(-5));
+            news.set(place(entry), [...news.get(place(entry)) ?? [], `You broke off while you answered the person, who hears of that. You had used: ${row!.began!.join('; ')}. Do not do that a second time, unless the person says that it was not done.`].slice(-5));
           continue;
         }
         news.set(place(entry), [...news.get(place(entry)) ?? [], `Your answer to these words of the person could not be sent, or perhaps it was, and the person was not told of that: ${JSON.stringify(entry.text.slice(0, 200))}.`].slice(-5));

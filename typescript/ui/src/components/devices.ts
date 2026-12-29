@@ -118,6 +118,7 @@ export class OpenRappterDevices extends LitElement {
 
   @state() private devices: ConnectionInfo[] = [];
   @state() private loading = true;
+  @state() private problem = '';
 
   connectedCallback() {
     super.connectedCallback();
@@ -133,11 +134,12 @@ export class OpenRappterDevices extends LitElement {
   }
 
   private async loadDevices() {
-    this.loading = true;
+    // What is there stays while it looks again: each connection that comes or goes leads here.
     try {
       this.devices = await gateway.call<ConnectionInfo[]>('connections.list');
-    } catch {
-      this.devices = [];
+      this.problem = '';
+    } catch (error) {
+      this.problem = `This cannot be read just now: ${(error as Error).message}`;
     }
     this.loading = false;
   }
@@ -153,7 +155,7 @@ export class OpenRappterDevices extends LitElement {
   }
 
   render() {
-    if (this.loading) return html`<div class="empty-state">Loading devices…</div>`;
+    if (this.loading) return html`<div class="empty-state">Looking…</div>`;
 
     return html`
       <div class="page-header">
@@ -161,11 +163,11 @@ export class OpenRappterDevices extends LitElement {
       </div>
 
       <div class="toolbar">
-        <span class="count-badge">${this.devices.length} connected</span>
+        ${this.problem ? '' : html`<span class="count-badge">${this.devices.length} connected</span>`}
         <button class="btn" @click=${() => this.loadDevices()}>Refresh</button>
       </div>
 
-      ${this.devices.length === 0
+      ${this.problem ? html`<div class="empty-state" role="alert"><p>${this.problem}</p></div>` : this.devices.length === 0
         ? html`<div class="empty-state"><p>No devices connected.</p></div>`
         : html`
             <div class="devices-list">

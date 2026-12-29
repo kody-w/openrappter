@@ -52,7 +52,7 @@ message of its transcript, or as a message that is only the guid. That is the wh
 | The call names | Who answers |
 |---|---|
 | the guid of a raptr that is there | that raptr, with its agents and its memory |
-| nobody, in a conversation (`session_id`) that named one before | that one, also after a restart: the page sends only the newest messages |
+| nobody, in a conversation (`session_id`) whose transcript named one before | that one, also after a restart: the page sends only the newest messages |
 | nobody | the only raptr there, or the plain Brainstem when there are several or none |
 | another guid, or the grail's own word for nobody (`c0p110t0-…`) | the plain Brainstem |
 
@@ -94,7 +94,8 @@ back leaves it as it is. A long saved chat that is imported on a computer where 
 sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
 The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
 newer file put in its place brings its newer agents. The Brainstem's storage helper is wrapped in memory, never on disk, until the Brainstem
-starts again; for a call that names no raptr it does what it always did. The
+starts again; for a call that names no raptr it does what it always did. What a lasting
+helper of the Brainstem's own agents still does on a thread of its own after the answer went out counts as the plain Brainstem's. The
 same file on two computers is one guid with two memories that do not know of each other.
 
 **Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home

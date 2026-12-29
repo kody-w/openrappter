@@ -222,8 +222,8 @@ export function recheck(home = homeDir(), history = false): string | undefined {
         const none = history ? remembers(home, soul) : undefined; if (none?.startsWith('Its history was not')) told.push(none);
       });
     }
-    // One that was copied there by hand is held to the same limits.
-    const folder = brainAgents(home), strange = folder ? readdirSync(folder).filter(name => name.startsWith(RAPTR) && name.endsWith('.py') && !Object.keys(loaded(home)?.raptrs ?? {}).some(id => fileOf(id) === name)) : [];
+    // One that was copied there by hand is held to the same limits, whatever its name.
+    const folder = brainAgents(home), strange = folder ? readdirSync(folder).filter(name => name.endsWith('_agent.py') && !Object.keys(loaded(home)?.raptrs ?? {}).some(id => fileOf(id) === name)) : [];
     for (const file of strange) {
       const text = bytesOf(join(folder!, file))?.toString('utf8') ?? '', homes = join(home, 'rappters');
       const id = (existsSync(homes) ? readdirSync(homes) : []).find(one => existsSync(join(homes, one, 'guid')) && text.includes(`GUID = "${readFileSync(join(homes, one, 'guid'), 'utf8').trim()}"`));

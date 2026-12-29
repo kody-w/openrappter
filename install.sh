@@ -1853,10 +1853,13 @@ LAUNCHER
 
 # The same command by its other names: `raptr` is the one people are told. What is there already and not ours stays.
 more_names() {
-    local bin_dir="$1" name
+    local bin_dir="$1" name there
     for name in raptr airaptr; do
+        there="$(type -P "$name" 2>/dev/null || true)"
         if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == openrappter ]]; then continue; fi
-        if [[ -e "$bin_dir/$name" || -L "$bin_dir/$name" ]]; then
+        # One of another copy of OpenRappter, further on in the PATH, is no other program.
+        if [[ "$(readlink "$there" 2>/dev/null || true)" == openrappter ]]; then there=""; fi
+        if [[ -n "$there" || -e "$bin_dir/$name" || -L "$bin_dir/$name" ]]; then
             ui_warn "Another program is called $name already. Use openrappter instead; it is the same command."
         else
             ln -s openrappter "$bin_dir/$name" || return 1

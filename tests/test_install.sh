@@ -260,6 +260,9 @@ assert_eq "$(readlink "$TEMP_BIN/raptr") $(readlink "$TEMP_BIN/airaptr")" "openr
 rm "$TEMP_BIN/raptr"; echo theirs > "$TEMP_BIN/raptr"
 more_names "$TEMP_BIN" >/dev/null 2>&1
 assert_eq "$(cat "$TEMP_BIN/raptr")" theirs "another program called raptr stays as it is"
+mkdir -p "$TEMP_BIN/elsewhere" "$TEMP_BIN/ours"; printf '#!/bin/sh\n' > "$TEMP_BIN/elsewhere/raptr"; chmod +x "$TEMP_BIN/elsewhere/raptr"
+(PATH="$TEMP_BIN/elsewhere:$PATH"; more_names "$TEMP_BIN/ours") >/dev/null 2>&1
+assert_eq "$(ls "$TEMP_BIN/ours")" airaptr "and ours does not stand before one elsewhere in the PATH"
 
 # ── UI Functions ──
 printf "\n\033[1m▸ UI functions\033[0m\n"

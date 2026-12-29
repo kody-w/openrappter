@@ -469,23 +469,25 @@ describe('plain sentences, with no AI asked', () => {
   const agents = () => new Map(['Shell', 'Memory', 'Weather'].map(name => [name, createMockAgent(name, name)]));
   const registry = (all: Map<string, BasicAgent>) => ({ getAllAgents: async () => all }) as unknown as Parameters<typeof chat>[1];
 
-  it.each(['remind me tomorrow at 9 to call the bank', 'Please remind me to run the backup', 'can you remind me to call the bank', 'hey, remind me about the dentist tomorrow at 9', 'remind me when I get home to feed the cat'])('sets no reminder and says so: %s', async words => {
+  it.each(['remind me tomorrow at 9 to call the bank', 'Please remind me to run the backup', 'can you remind me to call the bank', 'hey, remind me about the dentist tomorrow at 9', 'remind me when I get home to feed the cat', 'remind me at 10:30 to call', 'remind me at 9am to call', 'remind me at noon to call',
+    'remind me on January 5 to pay rent', 'remind me in 2h to call', 'remind me, please, to call', 'would you remind me daily to stretch', 'remind me not to call Bob', 'remind me'])('sets no reminder and says so: %s', async words => {
     const all = agents();
     const said = JSON.parse(await chat(words, registry(all)));
     expect(said).toMatchObject({ status: 'error', message: expect.stringContaining('nothing was set') });
     for (const agent of all.values()) expect(agent.execute).not.toHaveBeenCalled();
   });
 
-  it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe'])('still asks the memory: %s', async words => {
+  it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe', 'remind me when I have to pay rent', 'remind me when to take my pills', 'remind me when the shop used to open',
+    'remind me about the meeting in 2024', 'remind me my flight number for tomorrow', 'remind me the name of the book I wanted to read later', 'remind me in which drawer the key is'])('still asks the memory: %s', async words => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
   });
 
-  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris'], ['weather in Oslo tomorrow', 'Oslo'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place) => {
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
     const all = agents();
     await chat(words, registry(all));
-    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place });
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
   });
 
   it('asks which place', async () => {

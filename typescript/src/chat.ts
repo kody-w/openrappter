@@ -67,15 +67,22 @@ const failed = (text: string, as: 'message' | 'response' = 'message') => { witho
 
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
  * wifi code": those ask the memory. */
-const REMINDER = /^\s*(?:(?:hey|please|can you|could you|will you|i need you to|i want you to)[\s,]+)*remind me\b(?!,?\s+(?:again\s+)?(?:what|who|whose|where|which|why|how|whether|if)\b)(?=\s+to\b|.*\s(?:tomorrow|tonight|later|at \d|in \d+|in an? (?:hour|minute|week|month)|every|(?:on |next )(?:mon|tues|wednes|thurs|fri|satur|sun)day|next (?:week|month|year))\b|\s+(?:when|before|after)\s.*\bto\b)/i;
+function reminder(message: string): boolean {
+  const rest = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*remind me\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i.exec(message)?.[1].replace(/\s+/g, ' ').trim();
+  if (rest === undefined) return false;
+  if (!rest || /^(?:not )?to\b/i.test(rest)) return true;
+  if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
+  if (/^about\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+|an?|\w+) ?(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
+  return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
+}
 
 /** Sentences that can mean only one thing, done without an AI. They only look. */
 async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
   const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
   if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
-  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$/iu.exec(text);
-  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1] });
+  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text);
+  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1], ...(place[2] ? { days: 7 } : {}) }); // So that the day asked for is among them.
   if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
     return JSON.stringify({ status: 'error', message: 'Which place? For example: openrappter "weather in Paris, France"' });
   return undefined;
@@ -104,7 +111,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   if (simple) { found = true; without = isError(simple); return simple; }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
-  if (!forMember && REMINDER.test(message)) return failed('I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: write "remember:" and then what it is.');
+  if (!forMember && reminder(message)) return failed('I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: write "remember:" and then what it is.');
   const result = await matchAndExecuteAgent(message, agents);
   if (result) { found = true; without = isError(result); return result; }
 

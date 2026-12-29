@@ -231,6 +231,8 @@ async function fullDisk(work) {
     await work();
   } finally { rmSync(ballast); }
 }
+/** The build the gateway that runs was started from. */
+const running = () => { try { return JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8')).build; } catch { return undefined; } };
 const stamp = () => { try { return readFileSync(join(ts, 'dist/.build'), 'utf8').trim(); } catch { return ''; } };
 const head = () => { try { return readFileSync(join(install, '.git/refs/heads/main'), 'utf8').trim(); } catch { return ''; } };
 /** A newer build is out, and the update to it is killed at that moment. */
@@ -249,8 +251,15 @@ async function brokenOff(now, wait = 0) {
   // Windows has no group to end at once. There the build it had started goes on for a while, as it does when the updater dies on somebody's PC.
   process.kill(windows ? child.pid : -child.pid, 'SIGKILL');
   // What the updater left is finished by bin/finish-update.cjs, which restarts a gateway that still runs the old build. A question
-  // it cuts off by that is asked once more, as the apps do.
-  await whole().catch(error => { if (!/the connection broke/.test(error.message)) throw error; return whole(); });
+  // it cuts off by that is asked once more, as the apps do. Only by that: one that came back on the same build has crashed.
+  const old = running();
+  await whole().catch(async error => {
+    if (!/the connection broke/.test(error.message)) throw error;
+    await up();
+    if (!old || running() === old) throw error;
+    console.log(`      (asked twice: it went from ${old} to ${running()} meanwhile)`);
+    return whole();
+  });
   // The next try goes in, whatever was left lying about.
   const again = spawnSync(update[0], update[1], { ...update[2], encoding: 'utf8', timeout: 600_000 });
   await up();

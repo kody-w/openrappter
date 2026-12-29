@@ -163,6 +163,16 @@ describe('matchAndExecuteAgent', () => {
     expect(await matchAndExecuteAgent('How are things going?', agents)).toBeNull();
     expect(await matchAndExecuteAgent('Tell me something interesting', agents)).toBeNull();
   });
+
+  it('calls an agent by its name only where the message begins with it', async () => {
+    for (const name of ['Web', 'Git', 'Update', 'Message']) agents.set(name, createMockAgent(name, 'does its work', name));
+    for (const words of ['How do I make my website load faster', 'What does legitimate mean', 'Give me an update on the history of Rome', 'Write a message to my landlord about the leak', 'Web-based tools explained', 'Compare education in Finland and Norway'])
+      expect(await matchAndExecuteAgent(words, agents), words).toBeNull();
+    for (const [words, name] of [['git status', 'Git'], ['Please use the Web to look it up', 'Web'], ['ask Git: what changed?', 'Git'], ['Update', 'Update']])
+      expect(await matchAndExecuteAgent(words, agents), words).toBe(name);
+    agents.set('Weather', createMockAgent('Weather', 'does its work', 'Weather'));
+    expect(await matchAndExecuteAgent('What is the weather in Paris?', agents)).toBe('Weather');
+  });
 });
 
 describe('chat auto-auth', () => {

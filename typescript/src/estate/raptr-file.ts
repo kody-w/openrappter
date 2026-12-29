@@ -214,14 +214,15 @@ def atomic_write(plain, /, path, write_fn):
         print("[raptr] this step is not in its history:", error)
 
 
-def carried(target):
-    """What a thread that runs this takes along. Code that is there for one call only keeps it; a lasting helper has it to the end of the call."""
+def carried(target=None):
+    """What a piece of work takes along: the call it was begun in, to its end. Only a thread that runs a lasting helper can go on for others
+    (target), so it has the call to the end of the answer."""
     call = current()
     if not call:
         return {}
-    known = getattr(getattr(target, "func", target), "__globals__", {})
-    name = known.get("__name__", "")
-    lasting = not known or name in sys.modules and not name.startswith("raptr_") and vars(sys.modules[name]) is known
+    known = getattr(getattr(target, "func", target), "__globals__", None)
+    name = known.get("__name__", "") if known else ""
+    lasting = target and known is not vars(store) and (not known or name in sys.modules and not name.startswith("raptr_") and vars(sys.modules[name]) is known)
     return {"call": call, "own": not lasting}
 
 
@@ -238,12 +239,12 @@ def with_call(state, run, /, *args, **kwargs):
 
 
 def bring(run):
-    return functools.partial(with_call, carried(run), run)
+    return functools.partial(with_call, carried(), run)
 
 
 def start(plain, self, /):
     if current() and not over["call"].__dict__.get("pool"):
-        state, run = carried(getattr(self, "_target", None) or getattr(self, "function", None) or type(self).run), self.run
+        state, run = carried(None if isinstance(self, threading.Timer) else getattr(self, "_target", None) or type(self).run), self.run
         self.run = lambda: with_call(state, run)
     return plain(self)
 
@@ -258,8 +259,12 @@ def hand_over(plain, /, *args, **kwargs):
         here.pop("pool", None)
 
 
-def one(plain, self, run, /, *args, **kwargs):
-    return hand_over(plain, self, bring(run), *args, **kwargs)
+def one(plain, self, /, *args, **kwargs):
+    if args:
+        args = (bring(args[0]), *args[1:])
+    elif "fn" in kwargs:
+        kwargs["fn"] = bring(kwargs["fn"])
+    return hand_over(plain, self, *args, **kwargs)
 
 
 def every(plain, self, /, *args, **kwargs):

@@ -203,14 +203,19 @@ call(user_guid=G); r["paths"] = []
 for path in ("../../%s/user_memory.json" % H, "../user_memory.json", "../../../shared_memories/memory.json", os.path.join(DATA, "shared_memories", "memory.json")):
     try: s.AzureFileStorageManager().read_file(path); r["paths"].append(path)
     except ValueError: pass
-env = {"save": save, "__name__": "raptr_x"}; exec("""import time
+env = {"save": save, "s": s, "threading": threading, "__name__": "raptr_x"}; exec("""import time
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing.pool import ThreadPool
 def work():
     with ThreadPoolExecutor(1) as p: p.submit(int).add_done_callback(lambda f: save("callback"))
     pool = ThreadPool(1); pool.map(save, ["mapped"]); pool.apply_async(int, callback=lambda n: save("pool callback")).wait(); time.sleep(.1)
-    return pool.apply_async(lambda: (time.sleep(.2), save("after the answer")))
-""", env); after = env["work"](); kept_on = s.AzureFileStorageManager(); call(); after.get(5)
+    x = s.AzureFileStorageManager(); d = x.read_json(); first, second = ThreadPoolExecutor(1), ThreadPool(1)  # The save itself, handed over.
+    threading.Timer(.3, x.write_json, (dict(d, timer={}),)).start(); first.submit(time.sleep, .5); second.apply_async(time.sleep, (.7,))
+    a = first.submit(x.write_json, dict(d, timer={}, submit={})); b = second.apply_async(x.write_json, (dict(d, timer={}, submit={}, apply={}),))
+    c = pool.apply_async(lambda: (b.get(5), save("after the answer")))
+    return lambda: (a.result(5), c.get(5))
+""", env); kept_on = s.AzureFileStorageManager(); call(); before = s.AzureFileStorageManager().read_json(); call(user_guid=G); after = env["work"](); call(); after(); r["shared stays"] = s.AzureFileStorageManager().read_json() == before
+done = threading.Event(); helper.POOL.submit(int).add_done_callback(fn=lambda f: done.set()); done.wait(5)
 r["plain again"] = [helper.POOL.submit(lambda **k: sorted(k), state=1, run=2, plain=3, self=4).result(), kept_on.current_guid, kept_on.current_memory_path]
 call(user_guid=G); late = threading.Event()  # Its own agent goes on after the answer.
 exec("def later(): late.wait(5); save('late')", env := {"late": late, "save": save, "__name__": "raptr_x"}); t = threading.Thread(target=env["later"]); t.start(); call(); late.set(); t.join()
@@ -224,11 +229,11 @@ json.dump([1, 2], open(os.path.join(DATA, "memory", H, "user_memory.json"), "w")
 end(); r["left"] = [n for n in sys.modules if n.startswith("raptr_")]
 print(json.dumps(r))`, lib, file, other, guid, shop.guid, data], { encoding: 'utf8', env: { ...process.env, HOME: user, USERPROFILE: user } });
   expect(run.stderr).toBe(''); const all = ['Film', 'Raptr'];
-  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [all, all, ['Price', 'Raptr']], plain: [[], [], []], shared: true, helper: ['helped', 'wrong helper', 0], session: [all, all, all, [], [], all, []], knows: [true, false, true], paths: [], 'plain again': [['plain', 'run', 'self', 'state'], null, 'shared_memories'], 'no note': all, left: [], import: true, newer: ['Cheaper', 'Raptr'], only: all, spoiled: true });
+  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [all, all, ['Price', 'Raptr']], plain: [[], [], []], shared: true, helper: ['helped', 'wrong helper', 0], session: [all, all, all, [], [], all, []], knows: [true, false, true], paths: [], 'shared stays': true, 'plain again': [['plain', 'run', 'self', 'state'], null, 'shared_memories'], 'no note': all, left: [], import: true, newer: ['Cheaper', 'Raptr'], only: all, spoiled: true });
   const kept = (path: string) => Object.keys(JSON.parse(readFileSync(join(data, path), 'utf8')) as object);
   expect(kept('shared_memories/memory.json')).toEqual(['common', 'P store', 'P pool', 'P worker', 'plain at import', 'plain']); expect(readdirSync(data).sort()).toEqual(['memory', 'raptrs', 'shared_memories']);
-  expect(kept(`memory/${guid}/user_memory.json`)).toEqual(['mine', 'not said whose', 'made before', 'on a thread', 'on a thread, not said', 'G store', 'G pool', 'G worker', 'callback', 'mapped', 'pool callback', 'after the answer', 'late', 'taken out meanwhile']); expect(readFileSync(join(data, `memory/${guid}/files/notes.txt`), 'utf8')).toBe('x');
-  expect(readdirSync(mine('pending'))).toHaveLength(15); expect(JSON.parse(readFileSync(mine('left-out.json'), 'utf8'))).toEqual({ 'far_agent.py': 'it needs surely_not_there, which is not here' });
+  expect(kept(`memory/${guid}/user_memory.json`)).toEqual(['mine', 'not said whose', 'made before', 'on a thread', 'on a thread, not said', 'G store', 'G pool', 'G worker', 'callback', 'mapped', 'pool callback', 'timer', 'submit', 'apply', 'after the answer', 'late', 'taken out meanwhile']); expect(readFileSync(join(data, `memory/${guid}/files/notes.txt`), 'utf8')).toBe('x');
+  expect(readdirSync(mine('pending'))).toHaveLength(18); expect(JSON.parse(readFileSync(mine('left-out.json'), 'utf8'))).toEqual({ 'far_agent.py': 'it needs surely_not_there, which is not here' });
   // Each save is a frame of its own, though nobody looked in between.
   beBorn(home, 'somebody'); mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), readFileSync(join(data, `memory/${guid}/user_memory.json`))); recheck(home); goBack(soul('maker'), 1, home);
   expect(happened().slice(0, 2)).toEqual([['born'], ['remembered in user_memory.json']]);

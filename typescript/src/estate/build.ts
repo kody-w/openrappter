@@ -21,14 +21,18 @@ export const themeOf = (f: Pick<Found, 'name' | 'description' | 'category'>): Th
   themes.find(t => f.category && t.is.test(f.category)) ?? themes.find(t => t.is.test(f.name.replace(/[_-]/g, ' '))) ?? themes.find(t => t.is.test(f.description)) ?? rest;
 
 export type Rappter = { id: string; name: string; emoji: string; what: string; agents: Found[]; skills: Found[] };
-export type Plan = { rappters: Rappter[]; older: Found[]; tidy: Found[]; search: Search };
+export type Plan = { rappters: Rappter[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
 
-/** One of each name: the newest. Older versions stay where they are and are only counted. */
+/** What is not in Downloads goes first: a download is nearly always the newest, and would take the place of the person's own. Then the newest. */
+const before = (a: Found, b: Found) => a.downloaded !== b.downloaded ? b.downloaded : a.changed > b.changed || a.changed === b.changed && !a.loose && b.loose;
+const same = (f: Found) => `${f.kind}:${f.name.toLowerCase()}`;
+
+/** One of each name. Other versions stay where they are and are only counted. */
 export function plan(s: Search): Plan {
   const best = new Map<string, Found>();
   for (const f of s.found) {
-    const id = `${f.kind}:${f.name.toLowerCase()}`, has = best.get(id);
-    if (!has || f.changed > has.changed || f.changed === has.changed && !f.loose && has.loose) best.set(id, f);
+    const id = same(f), has = best.get(id);
+    if (!has || before(f, has)) best.set(id, f);
   }
   const kept = new Set([...best.values()].map(f => `${f.kind}:${f.sha256}`));
   const rappters = new Map<string, Rappter>();
@@ -42,6 +46,7 @@ export function plan(s: Search): Plan {
   return {
     rappters: [...rappters.values()].sort((a, b) => b.agents.length + b.skills.length - a.agents.length - a.skills.length),
     older: s.found.filter(f => !kept.has(`${f.kind}:${f.sha256}`)),
+    passed: s.found.filter(f => f.downloaded && !kept.has(`${f.kind}:${f.sha256}`) && !best.get(same(f))!.downloaded && f.changed > best.get(same(f))!.changed),
     // Of a loose skill the folder can hold more than its SKILL.md, so only agent files are tidied.
     tidy: s.found.filter(f => f.loose && f.kind === 'agent' && kept.has(`agent:${f.sha256}`)),
     search: s,

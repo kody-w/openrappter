@@ -5,6 +5,10 @@ import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
 import { told } from '../cli/estate.js';
+import { unchosen } from '../agents/python.js';
+import { checkpoint } from '../lan/fold.js';
+import { hash } from '../lan/repos.js';
+import { save } from '../lan/peers.js';
 
 let root: string, home: string;
 const agent = (name: string, description: string, extra = '') => `from agents.basic_agent import BasicAgent\nclass ${name}(BasicAgent):\n    def __init__(self):\n        self.name = '${name}'\n        self.metadata = {"name": "${name}", "description": "${description}"}\n${extra}`;
@@ -21,7 +25,7 @@ it('finds agents and skills, and leaves out copies, builds, tests, links and wha
   put('work/key_agent.py', agent('Key', 'x', 'api_key = "abcdef123456"\n'));
   put('.claude/skills/mail/SKILL.md', '---\nname: mail\ndescription: Sort the e-mail\n---\nDo it.');
   put('linked/.git', 'gitdir: /x/.git/worktrees/linked'); put('linked/w_agent.py', agent('W', 'x'));
-  symlinkSync(join(root, 'work'), join(root, 'again'));
+  symlinkSync(join(root, 'work'), join(root, 'again'), 'junction'); // Windows lets everybody make a junction.
   const p = await look();
   expect(p.search.found.map(f => f.name).sort()).toEqual(['film_agent', 'film_agent', 'mail']);
   expect(p.search).toMatchObject({ copies: 1, whole: true }); expect(p.search.private).toHaveLength(1);
@@ -122,4 +126,31 @@ it('takes back a copy that was cut off in the middle', async () => {
   put('a/film_agent.py', agent('Film', 'video')); build(home, await look());
   const file = join(home, 'rappters/maker/agents/film_agent.py'); rmSync(file); writeFileSync(`${file}.new`, 'from ag');
   expect(undo(home).kept).toEqual([]); expect(existsSync(join(home, 'rappters/maker'))).toBe(false);
+});
+
+it('takes the person\'s own agent before a newer download, and says so', async () => {
+  const own = agent('Film', 'my video'); put('work/film_agent.py', own, 1);
+  const down = put('Downloads/unpacked/film_agent.py', agent('Film', 'a video of somebody'), 9), only = agent('Song', 'music'); put('Downloads/song_agent.py', only, 9);
+  const p = await look(); build(home, p);
+  expect(readFileSync(join(home, 'rappters/maker/agents/film_agent.py'), 'utf8')).toBe(own);
+  expect(readFileSync(join(home, 'rappters/maker/agents/song_agent.py'), 'utf8')).toBe(only); // There is no other.
+  expect(p.passed.map(f => f.path)).toEqual([down]); expect(told(p)).toContain(down);
+});
+
+it('leaves out what another computer put in the Brainstem, until somebody here chooses it', async () => {
+  const agents = '.brainstem/src/rapp_brainstem/agents', text = agent('Film', 'video'), twelve = hash(Buffer.from(text)).slice(0, 12);
+  put(`${agents}/mine_agent.py`, agent('Mine', 'video'));
+  const sent = [put(`${agents}/film_agent.py`, text), put(`${agents}/song_agent.py@${twelve}/song_agent.py`, text)];
+  mkdirSync(home, { recursive: true });
+  const j = checkpoint(home, undefined, []), file = join(home, 'absorb/checkpoints', j.id, 'journal.json');
+  j.files.push({ path: 'brainstem/film_agent.py', hash: hash(Buffer.from(text)) }, { path: `brainstem/song_agent.py@${twelve}/song_agent.py`, hash: hash(Buffer.from(text)) });
+  writeFileSync(file, JSON.stringify(j));
+  const see = async () => plan(await search(root, { skip: [home], home: root, waiting: unchosen(home) })), names = (p: Awaited<ReturnType<typeof see>>) => p.search.found.map(f => f.name);
+  const p = await see();
+  expect(names(p)).toEqual(['mine_agent']); expect(p.search.sent).toEqual(sent.sort()); for (const f of sent) expect(told(p)).toContain(f);
+  put('work/film_agent.py', text); expect(names(await see())).toEqual(['mine_agent', 'film_agent']); // The same bytes in the person's own folder are the person's.
+  rmSync(join(root, 'work'), { recursive: true });
+  save(join(home, 'config.json'), JSON.stringify({ absorb: { active: { 'brainstem-agent:film_agent.py': hash(Buffer.from(text)) } } }));
+  expect(names(await see())).toEqual(['film_agent', 'mine_agent']);
+  save(join(home, 'config.json'), '{}'); writeFileSync(sent[0], agent('Film', 'video, and I changed it')); expect(names(await see())).toEqual(['film_agent', 'mine_agent']);
 });

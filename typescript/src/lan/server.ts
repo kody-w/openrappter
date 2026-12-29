@@ -15,6 +15,7 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
+import { fromPack } from './call.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
 import { call, freshToken, helloDetails, joinSeconds, ownProgram, PeerError, readHello, slow, task as askPeer, unreachable } from './client.js';
@@ -175,6 +176,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   async function execute(peer: Peer, message: string, item?: Ticket | Claim) {
     const known = peers(home);
     const task = redactTokens(message, known);
+    if (fromPack(task) === null) return JSON.stringify({ status: 'error', message: 'This call is not written the way a card could show it. Nothing was asked or done.' });
     const ask = async () => {
       const answer = await runPeerTask(peer.name, task, async () => {
         if (!paired(peer) || (item && 'expires' in item && Date.now() >= item.expires)) {

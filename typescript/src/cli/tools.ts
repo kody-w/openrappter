@@ -4,14 +4,16 @@ import { writeSync } from 'node:fs';
 import type { Command } from 'commander';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { wait as answered } from '../needs/index.js';
+import { canCross, forPack, TAKES_CALLS } from '../lan/call.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
 type Tools = Map<string, BasicAgent>;
 type Parameter = { type?: string; enum?: unknown[] };
 /** `bad_call`: nothing was done, and `use` says how. `not_allowed`: the owner said no, or nobody answered; nothing was done either. */
 export type Why = 'unknown_tool' | 'bad_call' | 'not_allowed' | 'failed';
-export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown };
-export const exitCode = (o: Outcome) => o.ok ? 0 : { failed: 1, unknown_tool: 2, bad_call: 2, not_allowed: 75 }[o.why];
+export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown; parts?: Outcome[] };
+const CODES: Record<Why, number> = { failed: 1, unknown_tool: 2, bad_call: 2, not_allowed: 75 };
+export const exitCode = (o: Outcome) => o.ok ? 0 : CODES[o.why] ?? 1;
 
 export const describe = (name: string, agent: BasicAgent) => {
   const { asks_first, takes_seconds } = agent.metadata;
@@ -19,6 +21,22 @@ export const describe = (name: string, agent: BasicAgent) => {
 };
 const find = (name: string, tools: Tools) => tools.has(name) ? name : [...tools.keys()].find(n => n.toLowerCase() === name.toLowerCase());
 const fits = (value: unknown, type?: string) => !type || (type === 'array' ? Array.isArray(value) : type === 'integer' ? Number.isInteger(value) : type === 'object' ? !!value && typeof value === 'object' && !Array.isArray(value) : typeof value === type);
+
+/** `status`, `times=3 dry_run=true`: an action first, then values. `properties` undefined: nobody here knows this tool. */
+function pairs(given: string[], properties?: Record<string, Parameter>): { kwargs: Record<string, unknown> } | { error: string } {
+  const kwargs: Record<string, unknown> = {};
+  for (const [at, word] of given.entries()) {
+    const pair = /^(\w+)=([\s\S]*)$/.exec(word);
+    if (!pair) {
+      if (at || (properties && !properties.action?.enum?.includes(word))) return { error: `I do not guess what "${word}" means. Give a JSON object, or name="value".` };
+      kwargs.action = word; continue;
+    }
+    const [, name, text] = pair, type = properties && Object.hasOwn(properties, name) ? properties[name].type : undefined;
+    if (type === 'array' || type === 'object') return { error: `"${name}" is a list or an object. Give the input as JSON.` };
+    kwargs[name] = (type === 'number' || type === 'integer') && text.trim() && Number.isFinite(Number(text)) ? Number(text) : type === 'boolean' && /^(?:true|false)$/i.test(text) ? /^true$/i.test(text) : text;
+  }
+  return { kwargs };
+}
 
 /** What goes in, checked before anything runs: a wrong call does nothing and is told what is right. One JSON object, or an action
  * and name=value. Loose words are no input: "commit everything" is a sentence, for somebody who thinks. */
@@ -28,15 +46,10 @@ export function input(tool: string, agent: BasicAgent, given: string[]): { kwarg
   if (/^\s*[{[]/.test(given[0] ?? '')) {
     try { kwargs = JSON.parse(given.join(' ')) as Record<string, unknown>; } catch (error) { return { error: `This is no JSON: ${(error as Error).message}` }; }
     if (Array.isArray(kwargs)) return { error: 'One JSON object goes in, no list.' };
-  } else for (const [at, word] of given.entries()) {
-    const pair = /^(\w+)=([\s\S]*)$/.exec(word);
-    if (!pair) {
-      if (at || !properties.action?.enum?.includes(word)) return { error: `I do not guess what "${word}" means. Give a JSON object, or name="value".` };
-      kwargs.action = word; continue;
-    }
-    const [, name, text] = pair, type = Object.hasOwn(properties, name) ? properties[name].type : undefined;
-    if (type === 'array' || type === 'object') return { error: `"${name}" is a list or an object. Give the input as JSON.` };
-    kwargs[name] = (type === 'number' || type === 'integer') && text.trim() && Number.isFinite(Number(text)) ? Number(text) : type === 'boolean' && /^(?:true|false)$/i.test(text) ? /^true$/i.test(text) : text;
+  } else {
+    const it = pairs(given, properties);
+    if ('error' in it) return it;
+    kwargs = it.kwargs;
   }
   for (const [name, value] of Object.entries(kwargs)) {
     if (name === 'approval_id' && typeof value === 'string') continue; // Of an answered card; the tool itself checks it.
@@ -83,33 +96,35 @@ export async function runTool(name: string, given: string[], tools: Tools, tell:
   }
   if (done.length < 2) return done[0] ?? { ok: false, tool, why: 'failed', error: 'It said nothing.' };
   const wrong = done.find(d => !d.ok);
-  return wrong ? { ...wrong, use: done } as Outcome : { ok: true, tool, result: done.map(d => (d as { result: unknown }).result) };
+  return wrong ? { ...wrong, parts: done } as Outcome : { ok: true, tool, result: done.map(d => (d as { result: unknown }).result) };
 }
-
-/** The same call on another computer of the pack: its owner reads this line on the card there, and the answer is an `Outcome`. */
-export const forPack = (tool: string, kwargs: Record<string, unknown>) => `Use the tool ${tool}, exactly: ${JSON.stringify(kwargs)}`;
-export function fromPack(line: string): { tool: string; given: string[] } | undefined {
-  const it = /^Use the tool ([\w-]+), exactly: (\{[\s\S]*\})$/.exec(line);
-  return it ? { tool: it[1], given: [it[2]] } : undefined;
-}
-/** What a member says that it takes such calls. One that does not say it might take the line for a sentence. */
-export const TAKES_CALLS = 'tool-calls';
 
 /** An answer that is no `Outcome` is a refusal at the door there, or no answer to this at all. */
 export function heard(tool: string, answer: string): Outcome {
-  try { const it = JSON.parse(answer) as Outcome; if (typeof it?.ok === 'boolean' && typeof it.tool === 'string') return it; } catch { /* Below. */ }
+  try {
+    const it = JSON.parse(answer) as Outcome;
+    if (it?.ok === true && typeof it.tool === 'string') return it;
+    if (it?.ok === false && typeof it.tool === 'string') return { ...it, error: String(it.error), why: Object.hasOwn(CODES, it.why) ? it.why : 'failed' };
+  } catch { /* Below. */ }
   const it = outcome(tool, answer);
   return it.ok ? { ok: false, tool, why: 'failed', error: `It answered something else: ${answer.slice(0, 300)}` } : it;
 }
 
-async function onMember(tool: string, given: string[], on: string, seconds: number): Promise<Outcome> {
-  const { paired, remoteTask } = await import('./lan.js'), { lastAdvert } = await import('../lan/carrier-state.js'), { homeDir } = await import('../lan/peers.js');
+async function onMember(name: string, given: string[], on: string, seconds: number, tools: Tools): Promise<Outcome> {
+  const tool = find(name, tools) ?? name, bad = (error: string): Outcome => ({ ok: false, tool, on, why: 'bad_call', error });
+  if (!canCross(tool)) return bad(`"${tool}" is no name of a tool.`);
+  // What goes into a tool of another computer is known and checked there. Here it only has to be readable.
   let kwargs: Record<string, unknown>;
-  // What goes into a tool of another computer is known and checked there. Here it only has to be JSON, or name=value.
-  try { kwargs = /^\s*\{/.test(given[0] ?? '') ? JSON.parse(given.join(' ')) as Record<string, unknown> : Object.fromEntries(given.map((word, at) => { const pair = /^(\w+)=([\s\S]*)$/.exec(word); if (pair) return [pair[1], pair[2]]; if (at) throw new Error(`I do not guess what "${word}" means.`); return ['action', word]; })); }
-  catch (error) { return { ok: false, tool, on, why: 'bad_call', error: `${(error as Error).message} Give a JSON object, or name="value".` }; }
+  if (/^\s*[{[]/.test(given[0] ?? '')) {
+    try { kwargs = JSON.parse(given.join(' ')) as Record<string, unknown>; } catch (error) { return bad(`This is no JSON: ${(error as Error).message}`); }
+    if (Array.isArray(kwargs)) return bad('One JSON object goes in, no list.');
+  } else {
+    const it = pairs(given, tools.get(tool)?.metadata.parameters?.properties as Record<string, Parameter> | undefined);
+    if ('error' in it) return bad(it.error);
+    kwargs = it.kwargs;
+  }
   try {
-    const peer = paired(on);
+    const { paired, remoteTask } = await import('./lan.js'), { lastAdvert } = await import('../lan/carrier-state.js'), { homeDir } = await import('../lan/peers.js'), peer = paired(on);
     if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "openrappter update" there and its next check-in.` };
     return { ...heard(tool, await remoteTask(on, forPack(tool, kwargs), { ttl: seconds })), on: peer.name };
   } catch (error) { return { ok: false, tool, on, why: 'failed', error: (error as Error).message }; }
@@ -155,7 +170,7 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
       if (!name) return print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? openrappter tools list --json has them all.' }, 2);
       if (!(seconds > 0 && seconds <= 86_400)) return print({ ok: false, tool: name, why: 'bad_call', error: '--wait takes seconds, from 1 to 86400.' }, 2);
       const words = given.length === 1 && given[0] === '-' ? [await stdin()] : given;
-      const done = await apart(async () => o.on ? onMember(name, words, o.on, seconds) : runTool(name, words, await agents(), text => console.error(text), seconds));
+      const done = await apart(async () => o.on ? onMember(name, words, o.on, seconds, await agents()) : runTool(name, words, await agents(), text => console.error(text), seconds));
       return print(done, exitCode(done));
     });
 }

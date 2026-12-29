@@ -70,7 +70,7 @@ export class GitAgent extends BasicAgent {
     this.cwd = options?.cwd ?? process.cwd();
     const run = options?.execFn ?? this.defaultExec.bind(this);
     // What git refused did not happen, and is not told as done.
-    this.execFn = (...of) => { const it = run(...of); if (it.failed) throw new Error([it.stdout, it.stderr].filter(Boolean).join('\n') || `${of[0]} did not work`); return it; };
+    this.execFn = (...of) => { const it = run(...of); if (it.failed) throw new Error([it.stdout, it.stderr].filter(Boolean).join('\n').slice(0, 2000) || `${of[0]} did not work`); return it; };
   }
 
   /** The program with its arguments, never a line for a shell: a message with a semicolon or a quote stays a message. */
@@ -80,6 +80,7 @@ export class GitAgent extends BasicAgent {
         cwd: cwd ?? this.cwd,
         encoding: 'utf-8',
         timeout: 30000,
+        maxBuffer: 64 * 1024 * 1024, // A long diff is no failure; what is shown of it is cut later.
         windowsHide: true,
       });
       return { stdout: stdout.trimEnd(), stderr: '' }; // A status line may begin with a space that counts.

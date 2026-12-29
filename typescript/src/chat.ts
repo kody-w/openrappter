@@ -3,7 +3,8 @@ import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
-import { fromPack, runTool } from './cli/tools.js';
+import { runTool } from './cli/tools.js';
+import { fromPack } from './lan/call.js';
 import { readable, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -61,8 +62,8 @@ async function inlineAuth(): Promise<string | null> {
 export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false): Promise<string> {
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
-  const call = forMember ? fromPack(message.trim()) : undefined;
-  if (call) return JSON.stringify(await runTool(call.tool, call.given, agents));
+  const call = forMember ? fromPack(message) : undefined;
+  if (call) return JSON.stringify(await runTool(call.tool, [call.json], agents));
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
   const named = typed(message.trim(), agents);
   if (named) {

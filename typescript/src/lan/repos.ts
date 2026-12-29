@@ -146,6 +146,8 @@ const reposCard = (home: string, found: unknown) => `repos-${hash(JSON.stringify
  */
 export const resumable = (card: { id: string; source?: string; expires?: number | null }) =>
   (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) ||
+  // Somebody knocked (doors.ts): the card and its answer are files, and the next knock after a start finds both.
+  (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) ||
   // A copy of another member's question that never expires: its ticket and its answer are files (cards.ts), and
   // the member that asked is the one that acts. A relayed join has a join- id and a deadline, and still holds.
   (card.source?.startsWith('relay:') === true && card.expires == null && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id));

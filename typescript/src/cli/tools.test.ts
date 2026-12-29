@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { forPack, fromPack } from '../lan/call.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { GitAgent } from '../agents/GitAgent.js';
 import { exactly } from '../gateway/plain.js';
 import { answer, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
-import { describe as told, exitCode, forPack, fromPack, heard, runTool } from './tools.js';
+import { describe as told, exitCode, heard, runTool } from './tools.js';
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'tools-')); vi.stubEnv('OPENRAPPTER_HOME', home); });
@@ -64,17 +65,32 @@ it('says when nobody answered', async () => {
   const done = await runTool('Boat', ['{"action":"sell"}'], tools, () => {}, 1);
   expect(done).toMatchObject({ ok: false, why: 'not_allowed', error: expect.stringContaining('was not done') });
 }, 15_000);
+it('finds a knock at the door again after a restart, with the answer given meanwhile', async () => {
+  const client = { id: 'drill', platform: 'cli', version: '1', mode: 'cli' };
+  expect(await (await import('../gateway/doors.js')).checkDoor(client)).toContain('Waiting');
+  const [card] = await listOpen();
+  vi.resetModules(); // As after a start.
+  await answer(card.id, 1, 'cli');
+  expect(await (await import('../gateway/doors.js')).checkDoor(client)).toBeNull();
+});
 it('tells an AI what there is', () => {
   expect(told('Boat', tools.get('Boat')!)).toMatchObject({ name: 'Boat', parameters: { required: ['action'] } });
 });
 it('goes to another computer and back without losing whether it worked', async () => {
-  const there = async (kwargs: Record<string, unknown>) => { const call = fromPack(forPack('Boat', kwargs))!; return heard('Boat', JSON.stringify(await runTool(call.tool, call.given, tools))); };
+  const there = async (kwargs: Record<string, unknown>) => { const call = fromPack(forPack('Boat', kwargs))!; return heard('Boat', JSON.stringify(await runTool(call.tool, [call.json], tools))); };
   expect(await there({ action: 'row', times: 3 })).toMatchObject({ ok: true, result: { rowed: 3 } });
   expect(await there({ action: 'sink' })).toMatchObject({ ok: false, why: 'failed', error: 'It floats.' });
   expect(await there({ action: 'fly "a\nb"' })).toMatchObject({ ok: false, why: 'bad_call' });
   expect(heard('Boat', blocked('declined'))).toMatchObject({ ok: false, why: 'not_allowed' });
   expect(heard('Boat', 'Sure, I will row!')).toMatchObject({ ok: false, why: 'failed' });
   expect(fromPack('Use the tool Boat, please')).toBeUndefined();
+  expect(exitCode(heard('Boat', '{"ok":false,"tool":"Boat","why":"later","error":"x"}'))).toBe(1);
+});
+it('takes a call only when a card can show all of it', () => {
+  for (const line of ['{"action":"row","\\u0061ction":"sink"}', '{"action":"row","action":"sink"}', '{"action": "row"}', '{"action":"row\u202e"}', '{"action":"row\u200b"}', '{"action":"row"} and then sink']) expect(fromPack(`Use the tool Boat, exactly: ${line}`), line).toBeNull();
+  expect(fromPack('use the tool Boat, exactly: {}')).toBeNull(); expect(fromPack('Use the tool Bo at, exactly: {}')).toBeNull();
+  const hidden = forPack('Boat', { action: 'row\u202e\u200b\n👩‍👧' });
+  expect(hidden).toMatch(/^[^\p{Cf}\p{Cc}]+$/u); expect(JSON.parse(fromPack(hidden)!.json)).toEqual({ action: 'row\u202e\u200b\n👩‍👧' });
 });
 it('waits for each card of a tool that asks twice, and does each once', async () => {
   const did: string[] = [], session = new ApprovalSession();
@@ -94,6 +110,11 @@ it('gives the whole name of the first changed file, from a real repository', asy
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: home });
   git('init', '-q'); writeFileSync(join(home, 'boat.txt'), 'a'); git('add', '.'); git('commit', '-qm', 'x'); writeFileSync(join(home, 'boat.txt'), 'b');
   expect(await runTool('Git', ['{"action":"status"}'], new Map<string, BasicAgent>([['Git', new GitAgent({ cwd: home })]]))).toMatchObject({ ok: true, result: { files: [{ status: 'M', file: 'boat.txt' }] } });
+});
+it('shows a long diff and does not call it a failure', async () => {
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: home });
+  git('init', '-q'); writeFileSync(join(home, 'boat.txt'), 'a'); git('add', '.'); git('commit', '-qm', 'x'); writeFileSync(join(home, 'boat.txt'), 'red boat\n'.repeat(200_000));
+  expect(await runTool('Git', ['diff'], new Map<string, BasicAgent>([['Git', new GitAgent({ cwd: home })]]))).toMatchObject({ ok: true, result: { truncated: true } });
 });
 it('says that git refused, and does not call it done', async () => {
   const at = new Map<string, BasicAgent>([['Git', new GitAgent({ cwd: home })]]);

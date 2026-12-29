@@ -16,3 +16,4 @@
 - A message about something that failed no longer begins with the name twice.
 - The Git agent called a commit done that git had refused, and a folder without a repository clean. It says now what git said.
 - A value that is no value, such as `dry_run=yes` or `count=many`, is no longer taken for "no" or for nothing when a tool is named in the chat.
+- A question whether a program may use OpenRappter no longer holds back an update or a restart. It outlives both.

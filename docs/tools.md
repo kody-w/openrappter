@@ -25,7 +25,7 @@ One line of JSON on stdout and nothing else there. Notes for people go to stderr
 | 0 | | Done. `result` is what the tool answered |
 | 1 | `failed` | It was tried and did not work |
 | 2 | `unknown_tool`, `bad_call` | Nothing was run. `use` says what is right |
-| 75 | `not_allowed` | It needs the owner's yes, and there was none. Nothing was done |
+| 75 | `not_allowed` | It needs the owner's yes, and there was none. What the card asked for was not done. Where a tool asked more than once, `parts` says what became of each |
 
 ## Its rules
 

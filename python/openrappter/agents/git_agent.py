@@ -73,7 +73,7 @@ class GitAgent(BasicAgent):
         """What git refused did not happen, and is not told as done."""
         result = self._exec_fn(*args)
         if result.get('failed'):
-            raise RuntimeError('\n'.join(filter(None, [result.get('stdout'), result.get('stderr')])) or f'{args[0]} did not work')
+            raise RuntimeError('\n'.join(filter(None, [result.get('stdout'), result.get('stderr')]))[:2000] or f'{args[0]} did not work')
         return result
 
     def _default_exec(self, program, args, cwd=None):

@@ -15,7 +15,7 @@ import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater, tryAgain } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
@@ -385,10 +385,10 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
                 assistant.setGithubToken(refreshedToken);
                 log(`${EMOJI} Token auto-refreshed — retrying message…`);
                 // Retry the AI call using default assistant
-                const retryResult = await assistant.getResponse(
-                  incoming.content, undefined, undefined,
+                const retryResult = await tryAgain(incoming.content, err, text => assistant.getResponse(
+                  text, undefined, undefined,
                   `imessage_${incoming.conversationId || 'self'}`
-                );
+                ));
                 let retryReply = retryResult.content;
                 const vi = retryReply.indexOf('|||VOICE|||');
                 if (vi !== -1) retryReply = retryReply.substring(0, vi).trim();
@@ -427,7 +427,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
-            const retry = await assistant.getResponse(incoming.content, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`);
+            const retry = await tryAgain(incoming.content, err, text => assistant.getResponse(text, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`));
             await imessage.send(incoming.conversationId!, {
               channel: 'imessage',
               content: `${EMOJI} ${retry.content.split('|||VOICE|||')[0].trim()}`,

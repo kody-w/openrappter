@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
-import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, putAside, saveForLater } from './later.js';
+import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, putAside, saveForLater, tryAgain } from './later.js';
 import { ModelClosedError } from '../providers/copilot.js';
 import { modelState } from './model-state.js';
 
@@ -377,4 +377,32 @@ it('tells the AI that is asked again what was done before it broke off', async (
   expect(channels.sendMessage).toHaveBeenCalledTimes(1);
   expect(channels.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'All done' }));
   expect(readFileSync(path, 'utf8')).toBe('');
+});
+
+const saved = () => JSON.parse(readFileSync(path, 'utf8').trim().split('\n').at(-1)!) as { began?: string[] };
+const other = { ...question, conversationId: '78', sessionId: 'telegram_78' };
+
+it('keeps what was done also when the AI used a tool and then said nothing', async () => {
+  const plain = vi.fn(async () => 'Remembered.');
+  const assistant = { plain, getResponse: vi.fn().mockResolvedValue({ content: ' ', agentLogs: [], steps: [{ tool: 'Memory', args: { action: 'remember' } }] }) };
+  expect(await chatReply(assistant, other)).toContain('I saved your question');
+  expect(plain).not.toHaveBeenCalled();
+  expect(saved().began).toEqual(['Memory {"action":"remember"}']);
+});
+
+it('writes no secret down, and says when the list is not whole', () => {
+  saveForLater(other, Object.assign(new Error('fetch failed'), { ran: [{ tool: 'Web', args: { action: 'sign_in', password: 'hunter2' } }] }));
+  expect(saved().began).toEqual(['Web sign_in (details left out)']);
+  saveForLater(other, Object.assign(new Error('fetch failed'), { ran: Array.from({ length: 24 }, (_, n) => ({ tool: 'Look', args: { n } })) }));
+  expect(saved().began).toHaveLength(21);
+  expect(saved().began![0]).toContain('not listed');
+  expect(saved().began!.at(-1)).toBe('Look {"n":23}');
+});
+
+it('tells a second try at once, and keeps what that one did', async () => {
+  const error = Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Message', args: { to: 'Alex' } }] }), ask = vi.fn().mockRejectedValue(Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Shell', args: {} }] }));
+  await expect(tryAgain('Tell Alex', error, ask)).rejects.toThrow('401');
+  expect(ask.mock.calls[0][0]).toMatch(/^Tell Alex\n[^]*- Message/);
+  expect(error.ran.map(step => step.tool)).toEqual(['Message', 'Shell']);
+  await tryAgain('Tell Alex', new Error('HTTP 401'), async text => { expect(text).toBe('Tell Alex'); });
 });

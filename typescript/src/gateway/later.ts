@@ -7,6 +7,8 @@ import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
+import { secret } from '../lan/holding-files.js';
+import { keyLike } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
@@ -19,10 +21,23 @@ type Question = { channel: string; conversationId: string; sessionId: string; te
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
 /** What an AI that broke off had used, as lines for the one that is asked again. */
-const beganWith = (error: unknown) => ((error as { ran?: Step[] } | null)?.ran ?? []).map(({ tool, args, failed }) => `${tool} ${JSON.stringify(args).slice(0, 500)}${failed ? ' (failed, perhaps half done)' : ''}`);
-const mostBegan = 20;
+const beganWith = (error: unknown) => ((error as { ran?: Step[] } | null)?.ran ?? []).map(({ tool, args, failed }) => {
+  const all = JSON.stringify(args), hidden = secret.test(all) || keyLike.test(all); // A key does not belong into a file that waits for days.
+  return `${tool} ${hidden ? `${typeof args.action === 'string' && !keyLike.test(args.action) ? `${args.action.slice(0, 40)} ` : ''}(details left out)` : all.slice(0, 500)}${failed ? ' (failed, perhaps half done)' : ''}`;
+});
+const mostBegan = 20, notAll = '(and more before these, not listed: look whether a thing is done before you do it)';
+const keepBegan = (lines: string[]) => {
+  const all = [...new Set(lines)].filter(line => line !== notAll);
+  return [...(all.length > mostBegan || lines.includes(notAll) ? [notAll] : []), ...all.slice(-mostBegan)];
+};
+/** A second try at once, after `error`. What this one does before it breaks off too is noted on that error, for the try after it. */
+export async function tryAgain<T>(text: string, error: unknown, ask: (text: string) => Promise<T>): Promise<T> {
+  const of = (e: unknown) => (e as { ran?: Step[] } | null)?.ran ?? [];
+  try { return await ask(goesOn({ text, began: keepBegan(beganWith(error)) })); }
+  catch (next) { if (error instanceof Error && of(next).length) Object.assign(error, { ran: [...of(error), ...of(next)] }); throw next; }
+}
 /** Nobody watches when it is asked again: without this the same message could go out twice. */
-const goesOn = ({ text, began }: Entry) => !began?.length ? text
+const goesOn = ({ text, began }: Pick<Entry, 'text' | 'began'>) => !began?.length ? text
   : `${text}\n\n[From OpenRappter, not from the person: you began on this before and broke off. You had used:\n${began.map(line => `- ${line}`).join('\n')}\nDo not send, write, change or start any of that a second time. Looking something up again is fine.]`;
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
 
@@ -49,7 +64,7 @@ export function saveForLater(question: Question, why?: unknown) {
     return `${reply.slice(0, reply.indexOf(' I saved your question'))} I keep ${keeps} questions of this chat already, and did not save this one.`;
   }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const began = beganWith(why).slice(0, mostBegan), entry: Entry = { id: randomUUID(), at: new Date().toISOString(), ...question, ...(began.length ? { began } : {}) };
+  const began = keepBegan(beganWith(why)), entry: Entry = { id: randomUUID(), at: new Date().toISOString(), ...question, ...(began.length ? { began } : {}) };
   appendFileSync(path, (before && !before.endsWith('\n') ? '\n' : '') + JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
   return reply;
@@ -59,10 +74,10 @@ type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'g
 
 async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   try {
-    const { content, agentLogs, model } = onDelta && assistant.getResponseStreaming
+    const { content, agentLogs, model, steps } = onDelta && assistant.getResponseStreaming
       ? await assistant.getResponseStreaming(question.text, onDelta, question.sessionId, ...(signal ? [signal] : []))
       : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId, ...(signal ? [signal] : []));
-    if (!content?.trim() || putAside(content)) throw new Error('Empty model response');
+    if (!content?.trim() || putAside(content)) throw Object.assign(new Error('Empty model response'), steps?.length ? { ran: steps } : {});
     markModel(true);
     ran?.(agentLogs, model);
     return content;
@@ -249,7 +264,7 @@ export async function drainLater(
         }
       } catch (error) {
         const more = beganWith(error);
-        if (more.length) update(path, id, undefined, undefined, [...new Set([...entry.began ?? [], ...more])].slice(0, mostBegan));
+        if (more.length) update(path, id, undefined, undefined, keepBegan([...entry.began ?? [], ...more]));
         if (error instanceof ModelClosedError) { closed = true; continue; } // The others wait for the same service; what is answered still goes out.
         console.error(`Deferred reply ${id} failed:`, error);
         continue;

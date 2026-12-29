@@ -903,12 +903,13 @@ program
       const said = words.join(' ');
       if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
       const { piped, printAnswer } = await import('./terminal/print.js');
-      const task = [await piped(), said].filter(part => part.trim()).join('\n\n');
-      if (!task) throw new Error('Say what to do: raptr -p "…"');
+      const given = await piped();
+      if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
       stay();
-      const { assistant, agents } = await thinker(true);
-      if (!await printAnswer({ assistant, agents, task, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      const { assistant, agents } = await thinker(true, false);
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
       process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
+      return;
     }
 
     if (options.exec) {
@@ -1156,9 +1157,10 @@ async function statusCommand(): Promise<void> {
 }
 
 /** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
-async function thinker(silent = false) {
+/** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
+async function thinker(silent = false, person = true) {
   const agents = await registry.getAllAgents();
-  const githubToken = await autoAuthIfNeeded({ silent });
+  const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
   const { place } = await import('./terminal/place.js');
   return { agents, assistant: new Assistant(agents, {

@@ -58,3 +58,27 @@ it('prints only the answer, or JSON with the steps', async () => {
   await printAnswer({ assistant: bad, task: 'x', chat: new Chat(dir, dir), json: true, write }); expect(JSON.parse(said.pop()!)).toMatchObject({ status: 'error', message: expect.stringContaining('no sign-in') });
   wrong.mockRestore();
 });
+
+it('takes what was piped in as text only: no @ in it brings a file along, and nothing in an answer steers', async () => {
+  writeFileSync(join(dir, 'secret'), 'KEY'); const at = join(dir, 'secret'), said: string[] = [], getResponseStreaming = vi.fn(async (text: string) => ({ content: `\x1b]0;title\x07${text}\tend`, agentLogs: [], steps: [] }));
+  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse: getResponseStreaming } as unknown as Assistant;
+  await printAnswer({ assistant, given: `log: see @${at} now`, task: 'what is wrong?', chat: new Chat(dir, dir), write: text => { said.push(text); } });
+  expect(said).toEqual([`log: see @${at} now\n\nwhat is wrong?\tend\n`]);
+  await printAnswer({ assistant, given: 'log', task: `compare with @${at}`, chat: new Chat(dir, dir), write: text => { said.push(text); } });
+  expect(said[1]).toContain('KEY');
+});
+
+it('says that it did what needs no AI, and that it did not when it did not', async () => {
+  const said: string[] = [], out = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse: async () => { throw new Error('No GitHub token found'); } } as unknown as Assistant;
+  const run = (task: string, status: string, given = '') => printAnswer({ assistant, given, task, json: true, chat: new Chat(dir, dir), write: text => { said.push(text); },
+    agents: new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory', description: '', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['remember', 'recall'] }, message: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: async () => JSON.stringify({ status, message: 'told' }) } as never]]) });
+  expect(await run('remember that tea is out', 'success')).toBe(true); expect(JSON.parse(said[0])).toMatchObject({ status: 'success', answer: 'told' });
+  expect(await run('remember that tea is out', 'error')).toBe(false); expect(JSON.parse(said[1])).toMatchObject({ status: 'error' });
+  out.mockRestore();
+});
+
+it.skipIf(process.platform === 'win32')('waits for no pipe that is named with an @', () => {
+  execFileSync('mkfifo', [join(dir, 'pipe')]);
+  expect(withFiles('see @pipe', dir)).toEqual({ text: 'see @pipe', read: [] });
+});

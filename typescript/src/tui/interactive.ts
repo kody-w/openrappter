@@ -153,7 +153,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const welcome = () => {
     const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${who()} · /help · /rars for the other AIs`)];
     const found = notes(cwd);
-    if (found.length) inside.push(chalk.dim(`Has read ${found.map(({ path }) => near(path)).join(', ')}`));
+    if (found.length) inside.push(chalk.dim(`Has read ${found.map(({ path }) => clean(near(path))).join(', ')}`));
     say([`╭${'─'.repeat(wide - 2)}╮`, ...inside.map(one => { const text = cut(one, wide - 4); return `│ ${text}${' '.repeat(wide - 4 - width(text))} │`; }), `╰${'─'.repeat(wide - 2)}╯`].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
@@ -171,8 +171,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const run = (command: string, stop: AbortSignal) => new Promise<string>(done => {
     let out = '', rest = '';
     const child = spawn(command, { shell: true, cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
-    const heard = (data: Buffer) => { const text = String(data); if (out.length < 200_000) out += text; const parts = (rest + text).split('\n'); rest = parts.pop()!; if (parts.length) say(clean(parts.join('\n')).split('\n').map(one => `  ${one}`).join('\n')); };
-    child.stdout.on('data', heard); child.stderr.on('data', heard);
+    const heard = (text: string) => { if (out.length < 200_000) out += text; const parts = (rest + text).split('\n'); rest = parts.pop()!; if (parts.length) say(clean(parts.join('\n')).split('\n').map(one => `  ${one}`).join('\n')); };
+    child.stdout.setEncoding('utf8').on('data', heard); child.stderr.setEncoding('utf8').on('data', heard);
     const end = () => { try { if (process.platform === 'win32') child.kill(); else process.kill(-child.pid!, 'SIGTERM'); } catch { /* It has ended. */ } };
     stop.addEventListener('abort', end, { once: true });
     child.on('error', error => { say(chalk.red(error.message)); done(error.message); });
@@ -211,7 +211,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const ask = async (typed: string) => {
     const mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '' }, { signal } = mine.stop;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
-    for (const path of read) under([chalk.dim(`Goes along: ${near(path)}`)]);
+    for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = beside ? `${beside}\n${text}` : text;
     let whole = '', out = 0, begun = false, spoke = '';
     /** Lines that are whole stay; the one that is still being written is drawn below. */

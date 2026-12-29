@@ -5,6 +5,16 @@ const elsewhere: Record<string, string> = {
   config: 'Settings are the files config.json and config.json5 in ~/.openrappter.',
 };
 
+/** Words people try because other programs have them, and what does it here. Only when such a word stands alone. */
+const instead: Record<string, string> = {
+  agents: 'openrappter tools', agent: 'openrappter tools', skills: 'openrappter "Skills list"', skill: 'openrappter "Skills list"',
+  jobs: 'openrappter "Cron list"', schedule: 'openrappter "Cron list"', models: 'openrappter local status', model: 'openrappter local status',
+  start: 'openrappter gateway start', stop: 'openrappter gateway stop', restart: 'openrappter gateway restart',
+  logs: 'openrappter findings', log: 'openrappter findings', errors: 'openrappter findings', version: 'openrappter --version', upgrade: 'openrappter update',
+  setup: 'openrappter onboard', init: 'openrappter onboard', install: 'openrappter onboard', signin: 'openrappter login',
+  chat: 'openrappter', web: 'openrappter --web', ui: 'openrappter --web', dashboard: 'openrappter --web',
+};
+
 /** Whether one slip of the finger makes `a` into `b`: a letter more, less, other, or two swapped. */
 export function slip(a: string, b: string): boolean {
   if (a === b || Math.abs(a.length - b.length) > 1) return false;
@@ -31,6 +41,8 @@ export function readWords(words: string[], commands: string[], under: (command: 
   if (Object.hasOwn(elsewhere, first)) {
     return { message, problem: `There is no command "${first}" here. ${elsewhere[first]}\n${say}` };
   }
+  const known = words.length === 1 && first.toLowerCase();
+  if (known && Object.hasOwn(instead, known) && !commands.includes(known)) return { message, problem: `There is no command "${first}". What does that here: ${instead[known]}\n${say}` };
   // Short words are one letter from too many others, and a slip seldom hits the first letter ("please" is not "lease").
   // Two words are a command only when the second is one of its own; "need help" and "back up" are said to somebody.
   // Letters that changed places make no word at all ("unpiar Studio"), so there the second may be anything.

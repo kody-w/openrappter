@@ -61,9 +61,8 @@ export class CronAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    const { action, jobId, name, schedule, message } = kwargs as Record<string, string | undefined>;
-    const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, ...(action ? { action } : {}), ...more });
-    if (!action) return say('error', { message: 'No action specified. Use: list, add, remove, run, enable, disable, status, or logs' });
+    const { action = 'list', jobId, name, schedule, message } = kwargs as Record<string, string | undefined>;
+    const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, action, ...more });
     if (!['list', 'add', 'remove', 'run', 'enable', 'disable', 'status', 'logs'].includes(action)) return say('error', { message: `Unknown action: ${action}` });
     try {
       const jobs = scheduler.jobs ?? runningJobs();

@@ -97,7 +97,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     }
     // No TTY — can't do interactive auth
     return JSON.stringify({
-      status: 'info',
+      status: 'error',
       response: 'No GitHub token. Run: openrappter onboard',
     });
   }
@@ -109,6 +109,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
+
+const failed = (message: string) => JSON.stringify({ status: 'error', message });
 
 async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, without?: () => Promise<string | undefined>): Promise<string> {
   try {
@@ -124,7 +126,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     const known = modelUnavailable(error) ? await without?.() : undefined, fromMemory = known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
-      return `${EMOJI} ${NAME}: Request timed out. Try a simpler question.`;
+      return failed('Request timed out. Try a simpler question.');
     }
     if (err.message.includes('404') || err.message.includes('401') || err.message.includes('403')) {
       // Auth error — try inline re-auth if TTY available
@@ -141,9 +143,9 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
       });
     }
     if (fromMemory) return fromMemory;
-    return err instanceof ModelClosedError && !localSettings()
+    return failed(err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup`
-      : `That did not work: ${err.message}`;
+      : `That did not work: ${err.message}`);
   }
 }
 
@@ -274,6 +276,8 @@ export async function matchAndExecuteAgent(
 export function displayResult(result: string): void {
   try {
     const data = JSON.parse(result);
+    // A script, or another AI, sees from the exit code that this was no answer.
+    if (data?.status === 'error') process.exitCode ||= 1;
     if (data.response) {
       console.log(`\n${EMOJI} ${NAME}: ${data.response}\n`);
     } else if (data.message) {

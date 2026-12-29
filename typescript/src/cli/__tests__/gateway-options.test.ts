@@ -34,8 +34,8 @@ describe('the options of the commands under gateway', () => {
     const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
     registerGatewayCommand(program);
     for (const [args, says] of [
-      [['--port', 'nonsense'], 'nonsense is no port'], [['--port', '70000'], '70000 is no port'], [['--port', ''], 'is no port'],
-      [['--port', '18977', '--bind', '0.0.0.0'], 'or all, not 0.0.0.0'],
+      [['--port', 'nonsense'], 'nonsense is no port'], [['--port', '70000'], '70000 is no port'], [['--port', '-1'], '-1 is no port'],
+      [['--port', '18977', '--bind', 'lan'], 'or all, not lan'],
     ] as const) await expect(program.parseAsync(['gateway', ...args], { from: 'user' }), args.join(' ')).rejects.toThrow(says);
   });
 });

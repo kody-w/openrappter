@@ -395,9 +395,10 @@ export function registerGatewayCommand(program: Command): void {
     .option('--token <token>', 'Auth token')
     .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
-      const port = Number(options.port);
-      if (!/^\d+$/.test(options.port) || port > 65535) gateway.error(`${options.port} is no port. Use a number up to 65535, such as 18790.`);
-      if (!['loopback', 'all'].includes(options.bind)) gateway.error(`--bind is loopback (this computer only) or all, not ${options.bind}.`);
+      const asked = options.port.trim() || '18790', port = Number(asked); // `set OPENRAPPTER_PORT=1 && …` leaves a space, an empty one is none.
+      if (!/^\d+$/.test(asked) || port > 65535) gateway.error(`${asked} is no port. Use a number up to 65535, such as 18790.`);
+      const word = options.bind.trim(), bind = ['loopback', '127.0.0.1', 'localhost'].includes(word) ? 'loopback' : ['all', '0.0.0.0'].includes(word) ? 'all' : undefined;
+      if (!bind) gateway.error(`--bind is loopback (this computer only) or all, not ${options.bind}.`);
       recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');
       const { doorsEnabled } = await import('../gateway/doors.js');
@@ -405,7 +406,7 @@ export function registerGatewayCommand(program: Command): void {
       const server = new GatewayServer({
         doors: await doorsEnabled(),
         port,
-        bind: options.bind as 'loopback' | 'all',
+        bind,
         auth: token ? { mode: 'token', tokens: [token] } : { mode: 'none' },
       });
       process.on('SIGINT', async () => {

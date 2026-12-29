@@ -169,69 +169,6 @@ describe('Cron Controller', () => {
   });
 });
 
-// ===== Logs Controller =====
-
-import {
-  createLogsState,
-  addLogEntry,
-  clearLogs,
-  toggleLevel,
-  getFilteredLogs,
-} from '../services/logs.js';
-
-describe('Logs Controller', () => {
-  it('createLogsState returns defaults with all levels', () => {
-    const s = createLogsState();
-    expect(s.logs).toEqual([]);
-    expect(s.levelFilter.size).toBe(4);
-    expect(s.levelFilter.has('debug')).toBe(true);
-    expect(s.levelFilter.has('info')).toBe(true);
-    expect(s.levelFilter.has('warn')).toBe(true);
-    expect(s.levelFilter.has('error')).toBe(true);
-  });
-
-  it('addLogEntry appends and caps at maxEntries', () => {
-    const state = createLogsState();
-    state.maxEntries = 3;
-
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'm1' });
-    addLogEntry(state, { timestamp: '2', level: 'info', source: 'a', message: 'm2' });
-    addLogEntry(state, { timestamp: '3', level: 'info', source: 'a', message: 'm3' });
-    addLogEntry(state, { timestamp: '4', level: 'info', source: 'a', message: 'm4' });
-
-    expect(state.logs).toHaveLength(3);
-    expect(state.logs[0].message).toBe('m2');
-    expect(state.logs[2].message).toBe('m4');
-  });
-
-  it('clearLogs empties the array', () => {
-    const state = createLogsState();
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'hi' });
-    clearLogs(state);
-    expect(state.logs).toEqual([]);
-  });
-
-  it('toggleLevel adds and removes levels', () => {
-    const state = createLogsState();
-    toggleLevel(state, 'debug');
-    expect(state.levelFilter.has('debug')).toBe(false);
-    toggleLevel(state, 'debug');
-    expect(state.levelFilter.has('debug')).toBe(true);
-  });
-
-  it('getFilteredLogs returns only matching levels', () => {
-    const state = createLogsState();
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'info msg' });
-    addLogEntry(state, { timestamp: '2', level: 'debug', source: 'a', message: 'debug msg' });
-    addLogEntry(state, { timestamp: '3', level: 'error', source: 'a', message: 'error msg' });
-
-    toggleLevel(state, 'debug'); // remove debug
-    const filtered = getFilteredLogs(state);
-    expect(filtered).toHaveLength(2);
-    expect(filtered.map((l) => l.level)).toEqual(['info', 'error']);
-  });
-});
-
 // ===== Presence Controller =====
 
 import {

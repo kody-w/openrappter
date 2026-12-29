@@ -43,7 +43,12 @@ async function writeEnv(content: string, filePath: string): Promise<void> {
   const file = await fs.realpath(filePath).catch(() => filePath), next = `${file}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(next, content, { mode: 0o600 });
-    await fs.rename(next, file);
+    await fs.rename(next, file).catch(async (error: NodeJS.ErrnoException) => {
+      // One file given to a container, or held open by another program on Windows: it cannot be replaced, only written.
+      if (!['EBUSY', 'EXDEV', 'EPERM', 'EACCES'].includes(error.code ?? '')) throw error;
+      await fs.writeFile(file, content, { mode: 0o600 });
+      await fs.rm(next, { force: true });
+    });
   } catch (error) { await fs.rm(next, { force: true }); throw error; }
 }
 

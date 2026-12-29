@@ -67,3 +67,26 @@ it('says so when the list could not be kept, and a new bot starts to count anew'
   await expect(bot.setConfig({ allowedChatIds: [] })).rejects.toThrow('disk full');
   expect(bot.hears('7')).toBe(false);
 });
+
+it('stays disconnected when that was asked for while it connected or listened', async () => {
+  await make(['7']);
+  const answer = globalThis.fetch, waiting: (() => void)[] = [];
+  const late = (method: string, result: unknown) => vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body?: string }) => {
+    if (!String(url).endsWith(method)) return answer(url, init);
+    await new Promise<void>(go => { waiting.push(go); });
+    return new Response(JSON.stringify({ ok: true, result }));
+  }));
+  late('getMe', { id: 1, username: 'old_bot' });
+  const connecting = bot.connect();
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  await bot.disconnect(); waiting.pop()!(); await connecting;
+  expect(bot.getStatus()).toBe('disconnected');
+  void bot.connect();
+  await vi.waitFor(() => expect(waiting).toHaveLength(1));
+  late('getUpdates', [{ update_id: 9, message: { message_id: 1, date: 1, text: 'late', chat: { id: 7, type: 'private' }, from: { id: 7 } } }]);
+  waiting.pop()!();
+  await vi.waitFor(() => expect(waiting).toHaveLength(1), 5000);
+  await bot.disconnect(); waiting.pop()!();
+  await new Promise(go => { setTimeout(go, 20); });
+  expect(heard).toEqual([]); expect((bot as unknown as { offset: number }).offset).toBe(0);
+});

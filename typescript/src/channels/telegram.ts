@@ -31,6 +31,7 @@ export class TelegramChannel extends BaseChannel {
   private pollingTimer: ReturnType<typeof setInterval> | null = null;
   private offset = 0;
   private isPolling = false;
+  private run = 0;
   private botInfo: { id: number; username: string } | null = null;
   /** What the owner's link carries. Whoever sends it is let in, once: then there is a new one. */
   private code = randomBytes(18).toString('base64url');
@@ -100,7 +101,7 @@ export class TelegramChannel extends BaseChannel {
   }
 
   async connect(): Promise<void> {
-    this.stopPolling(); // Twice would ask Telegram twice for the same messages.
+    const run = this.newRun(); // Twice would ask Telegram twice for the same messages.
     if (!this.config.token || !this.config.token.match(/^\d+:.+$/)) {
       this.status = 'error';
       throw new Error('Telegram has no token yet. @BotFather in Telegram gives you one; it looks like 123456:ABC…');
@@ -111,6 +112,7 @@ export class TelegramChannel extends BaseChannel {
     try {
       const me = await this.callApi('getMe').catch((error: Error) => { throw /: 40[14] /.test(error.message) ? new Error('Telegram does not know this token. Copy it again from @BotFather') : error; });
       if (!me.ok) throw new Error('Telegram does not know this token');
+      if (run !== this.run) return; // Disconnected meanwhile, or connected anew.
 
       const result = me.result as Record<string, unknown>;
       this.botInfo = {
@@ -132,19 +134,24 @@ export class TelegramChannel extends BaseChannel {
         await this.callApi('setWebhook', { url: this.config.webhookUrl });
       } else {
         await this.callApi('deleteWebhook');
+        if (run !== this.run) return;
         this.startPolling();
       }
 
       this.status = 'connected';
       this.connectedAt = new Date().toISOString();
     } catch (err) {
+      if (run !== this.run) return;
       this.status = 'error';
       throw err;
     }
   }
 
+  /** What still waits for an answer of an earlier run is nobody's any more. */
+  private newRun() { this.stopPolling(); this.isPolling = false; return ++this.run; }
+
   async disconnect(): Promise<void> {
-    this.stopPolling();
+    this.newRun();
     this.status = 'disconnected';
   }
 
@@ -389,7 +396,7 @@ export class TelegramChannel extends BaseChannel {
   private async pollUpdates(): Promise<void> {
     if (this.isPolling) return; // prevent overlapping polls
     this.isPolling = true;
-    const { token } = this.config;
+    const { run } = this;
     try {
       const result = await this.callApi('getUpdates', {
         offset: this.offset,
@@ -397,8 +404,9 @@ export class TelegramChannel extends BaseChannel {
         allowed_updates: ['message', 'callback_query'],
       });
 
-      if (token === this.config.token && result.ok && Array.isArray(result.result)) {
+      if (result.ok && Array.isArray(result.result)) {
         for (const update of result.result) {
+          if (run !== this.run) return;
           this.offset = (update.update_id as number) + 1;
           await this.handleWebhookUpdate(update);
         }
@@ -406,7 +414,7 @@ export class TelegramChannel extends BaseChannel {
     } catch {
       // Polling errors are non-fatal
     } finally {
-      this.isPolling = false;
+      if (run === this.run) this.isPolling = false;
     }
   }
 

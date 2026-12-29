@@ -3,6 +3,8 @@ import { OpenRappterApp } from '../components/app.js';
 import '../components/sidebar.js';
 import '../components/chat.js';
 import '../components/logs.js';
+import '../components/skills.js';
+import '../components/presence.js';
 import { gateway } from '../services/gateway.js';
 
 afterEach(() => { document.body.replaceChildren(); history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
@@ -103,3 +105,41 @@ it('opens the chat that was picked under Past chats', async () => {
   expect(call).toHaveBeenCalledWith('chat.messages', { sessionId: 's1', limit: 100 });
   expect(root.querySelector('openrappter-chat')!.shadowRoot!.textContent).toContain('the red boat');
 });
+
+const show = async (view: string, tag: string, answers: Record<string, unknown>) => {
+  const { call, root } = await open(true);
+  call.mockImplementation(async method => (answers[method as string] ?? []) as never);
+  root.querySelector('.view-container')!.dispatchEvent(new CustomEvent('navigate', { detail: { view } }));
+  (gateway as unknown as { handleEvent(e: unknown): void }).handleEvent({ event: 'connected' });
+  await new Promise(r => setTimeout(r, 30));
+  return { call, root, page: root.querySelector(tag)!.shadowRoot! };
+};
+
+it('says what a skill needs, and puts a ready one into the chat unsent', async () => {
+  const { call, root, page } = await show('skills', 'openrappter-skills', { 'skills.list': [
+    { name: 'mail', description: 'Reads mail', enabled: false, needs: ['The program himalaya: brew install himalaya'] }, { name: 'notes', description: 'Notes', enabled: true, own: true }] });
+  expect([...page.querySelectorAll('h3')].map(h => h.textContent)).toEqual(['Ready on this computer (1)', 'These need something first (1)', 'What it needs']);
+  expect(page.querySelector('code')!.textContent).toBe('brew install himalaya');
+  page.querySelector('button')!.click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(root.querySelector('openrappter-chat')!.shadowRoot!.querySelector('textarea')!.value).toBe('Use the skill notes to ');
+  expect(call.mock.calls.map(([m]) => m)).not.toContain('chat.send');
+});
+
+it('shows what the gateway said, and only the problems when asked', async () => {
+  const { page } = await show('logs', 'openrappter-logs', { 'logs.recent': [{ id: 1, at: '2026-12-29T00:00:00Z', level: 'info', text: 'up' }, { id: 2, at: '2026-12-29T00:00:01Z', level: 'error', text: 'no <b>net</b>' }] });
+  expect([...page.querySelectorAll('.line span')].map(s => s.textContent)).toEqual(['up', 'no <b>net</b>']);
+  page.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(page.querySelectorAll('.line')).toHaveLength(1);
+});
+
+it('says on the Health page what is wrong and what still works', async () => {
+  const health = (checks: object) => ({ health: { status: 'ok', timestamp: '2026-12-29T00:00:00Z', checks: { gateway: true, busy: true, storage: true, channels: true, agents: true, ...checks } }, status: { port: 1, connections: 1, version: '9' } });
+  const { page } = await show('presence', 'openrappter-presence', health({ copilot: false }));
+  expect(page.querySelector('h2')!.textContent).toBe('One thing needs a look'); expect(page.textContent).toContain('go on without it');
+  document.body.replaceChildren(); vi.restoreAllMocks();
+  const good = await show('presence', 'openrappter-presence', health({ copilot: null }));
+  expect(good.page.querySelector('h2')!.textContent).toBe('Everything is working'); expect(good.page.textContent).toContain('Not asked anything yet');
+});
+

@@ -4,6 +4,7 @@
  */
 
 import { readdir } from 'fs/promises';
+import { HOME_DIR } from '../env.js';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -137,9 +138,8 @@ export async function listBundledSkills(
   const results: BundledSkillInfo[] = [];
 
   for (const skill of skills) {
-    const metadata = resolveSkillMetadata({
-      metadata: skill.metadata,
-    });
+    // The whole head of the file: what a skill needs stands in it under `metadata`.
+    const metadata = resolveSkillMetadata(skill.metadata ?? {});
     const eligibility = checkSkillEligibility(metadata, config);
     const installInstructions = getSkillInstallInstructions(metadata);
 
@@ -189,4 +189,24 @@ export function parseBundledFrontmatter(
   }
 
   return { frontmatter, body };
+}
+
+/** Those that came with this copy and the owner's own in ~/.openrappter/skills. Of two with one name the owner's counts. */
+export async function mySkills(): Promise<(BundledSkillInfo & { own: boolean })[]> {
+  const [came, own] = await Promise.all([listBundledSkills(), listBundledSkills(join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'skills'))]);
+  const all = new Map([...came.map(s => ({ ...s, own: false })), ...own.map(s => ({ ...s, own: true }))].map(s => [s.name.toLowerCase(), s]));
+  return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What a skill still needs here, in words. */
+export function needs({ eligibility: { missing }, metadata, installInstructions }: BundledSkillInfo): string[] {
+  return missing.map(one => {
+    const [, kind, what] = /^(\w+):(.*)$/.exec(one) ?? ['', '', one];
+    if (kind === 'os') return `It is only for ${(metadata?.os ?? []).map(o => ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[o] ?? o).join(' and ')}`;
+    if (kind === 'env') return `The setting ${what} in ~/.openrappter/.env`;
+    if (kind === 'config') return `The setting ${what} in ~/.openrappter/config.json`;
+    const install = installInstructions.find(i => i.bins?.some(b => what.split('|').includes(b)));
+    const how = install?.kind === 'brew' && install.formula ? `: brew install ${install.formula}` : install?.kind === 'go' && install.module ? `: go install ${install.module}` : '';
+    return `The program ${what.split('|').join(' or ')}${how}`;
+  });
 }

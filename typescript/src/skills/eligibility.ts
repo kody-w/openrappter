@@ -3,7 +3,8 @@
  * Checks whether a skill's requirements are satisfied (binaries, env vars, config, OS).
  */
 
-import { execSync } from 'child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { platform } from 'os';
 
 export type SkillEligibility = 'eligible' | 'blocked';
@@ -44,13 +45,10 @@ export interface EligibilityResult {
  * Check if a binary exists on $PATH
  */
 export function hasBinary(bin: string): boolean {
-  const cmd = process.platform === 'win32' ? `where ${bin}` : `command -v ${bin}`;
-  try {
-    execSync(cmd, { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
+  const ends = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')] : [''];
+  return (process.env.PATH ?? '').split(delimiter).some(dir => dir && ends.some(end => {
+    try { const file = join(dir, bin + end); accessSync(file, constants.X_OK); return statSync(file).isFile(); } catch { return false; }
+  }));
 }
 
 /**

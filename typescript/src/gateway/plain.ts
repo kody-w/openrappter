@@ -69,7 +69,10 @@ export function readable(result: unknown): string {
   if (!it || typeof it !== 'object') return line(it);
   if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
-  const more = Object.entries(o).filter(([k, v]) => !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  // What Memory found stands in its words already; the rest is for programs.
+  const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
+  const forPrograms = String(o.key).startsWith('mem_') || o.duplicate === true || Object.values(o).some(again);
+  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
   return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
 }
 

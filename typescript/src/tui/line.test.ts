@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Line } from './line.js';
-import { clean, cut, Screen, tame, width, wrap } from './screen.js';
+import { calm, clean, cut, Screen, tame, width, wrap } from './screen.js';
 import { renderMarkdown } from './markdown.js';
 
 const type = (line: Line, text: string) => { for (const letter of text) line.key(letter, { name: letter }); };
@@ -51,6 +51,7 @@ it('breaks and cuts text to the width that is there', () => {
   expect(cut('one two three', 8)).toBe('one two…'); expect(cut('short', 8)).toBe('short');
   expect(clean('a\x1b[31mb\tc\x07\r\nd')).toBe('ab  c\nd'); expect(clean('\x1b[31mred\x07 and more')).toBe('red and more');
   expect(tame('\x1b]0;title\x07a\x1b]52;c;aGk=\x1b\\b\x1b[2J\x1b[Hc\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\x1bc\td\re\x9b31mf')).toBe('abclink\tdef');
+  expect(calm('\x1b[1mbold\x1b[22m\x1b]0;t\x07\x1b[2J \x1b\x1b[0m[2Jx')).toBe('\x1b[1mbold\x1b[22m \x1b[0m[2Jx');
   expect(tame('never closed: \x1b]0;lost\nthe next line stays')).toBe('never closed: \nthe next line stays');
 });
 

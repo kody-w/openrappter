@@ -49,7 +49,7 @@ it('takes what is piped in, and does not wait for ever for nothing', async () =>
 });
 
 it('prints only the answer, or JSON with the steps', async () => {
-  const assistant = (getResponse: unknown) => ({ setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse }) as unknown as Assistant;
+  const assistant = (getResponse: unknown) => ({ setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponseStreaming: getResponse }) as unknown as Assistant;
   const said: string[] = [], write = (text: string) => { said.push(text); }, good = assistant(async () => ({ content: 'Four.|||VOICE|||4', agentLogs: [], steps: [{ tool: 'Shell', args: {} }] }));
   expect(await printAnswer({ assistant: good, task: '2+2', chat: new Chat(dir, dir), write })).toBe(true); expect(said.pop()).toBe('Four.\n');
   await printAnswer({ assistant: good, task: '2+2', chat: new Chat(dir, dir), json: true, write }); expect(JSON.parse(said.pop()!)).toMatchObject({ status: 'success', answer: 'Four.', steps: [{ tool: 'Shell' }], model: 'm' });
@@ -61,7 +61,7 @@ it('prints only the answer, or JSON with the steps', async () => {
 
 it('takes what was piped in as text only: no @ in it brings a file along, and nothing in an answer steers', async () => {
   writeFileSync(join(dir, 'secret'), 'KEY'); const at = join(dir, 'secret'), said: string[] = [], getResponseStreaming = vi.fn(async (text: string) => ({ content: `\x1b]0;title\x07${text}\tend`, agentLogs: [], steps: [] }));
-  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse: getResponseStreaming } as unknown as Assistant;
+  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponseStreaming: getResponseStreaming } as unknown as Assistant;
   await printAnswer({ assistant, given: `log: see @${at} now`, task: 'what is wrong?', chat: new Chat(dir, dir), write: text => { said.push(text); } });
   expect(said).toEqual([`log: see @${at} now\n\nwhat is wrong?\tend\n`]);
   await printAnswer({ assistant, given: 'log', task: `compare with @${at}`, chat: new Chat(dir, dir), write: text => { said.push(text); } });
@@ -71,7 +71,7 @@ it('takes what was piped in as text only: no @ in it brings a file along, and no
 it('says that it did what needs no AI, and that it did not when it did not', async () => {
   let done = 0;
   const said: string[] = [], out = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse: async () => { throw new Error('No GitHub token found'); } } as unknown as Assistant;
+  const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponseStreaming: async () => { throw new Error('No GitHub token found'); } } as unknown as Assistant;
   const run = (task: string, status: string, given = '') => printAnswer({ assistant, given, task, json: true, chat: new Chat(dir, dir), write: text => { said.push(text); },
     agents: new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory', description: '', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['remember', 'recall'] }, message: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: async () => { done++; return JSON.stringify({ status, message: 'told' }); } } as never]]) });
   expect(await run('remember that tea is out', 'success')).toBe(true); expect(JSON.parse(said[0])).toMatchObject({ status: 'success', answer: 'told' });

@@ -204,7 +204,7 @@ export async function runHatch(action: string, args: string[] = []) {
 
 export function registerHatchCommand(program: Command) {
   const hatch = program.command('hatch').description('Pair and exchange text with nearby Brainstems');
-  for (const [action, what] of Object.entries({ install: 'Set it up on this computer', up: 'Start it', down: 'Stop it; messages and pairings stay',
+  for (const [action, what] of Object.entries({ install: 'Set it up on this computer', up: 'Start it, now and at every login', down: 'Stop it; messages and pairings stay',
     status: 'Whether it runs, and with whom it is paired', invite: 'Write an invitation file for another computer' })) {
     hatch.command(action).description(what).action(() => runHatch(action));
   }

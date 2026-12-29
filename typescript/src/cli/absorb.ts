@@ -66,7 +66,7 @@ async function check(name?: string, only?: string[]) {
 export function registerAbsorbCommand(program: Command) {
   const cmd = program.command('absorb').description('Agents, skills and repositories that your other computers have and this one has not');
   const repos = cmd.command('repos').description('Which repositories on this computer the others may see');
-  repos.command('discover').description('Look for repositories on this computer').action(async () => {
+  repos.command('discover').description('Look for repositories on this computer, and ask whether to add them').action(async () => {
     mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
     const found = await discoverRepos(homeDir());
     if (!found.length) line('No new repositories.');
@@ -81,12 +81,12 @@ export function registerAbsorbCommand(program: Command) {
     line(`Active: ${version}`);
   });
   cmd.command('versions <name>').description('The versions there are of one thing').action((name: string) => versions(homeDir(), name).forEach(line));
-  cmd.command('collapse <name>').description('Make one version out of several').option('--judge <cmd>').option('--plan').option('--reconsider')
+  cmd.command('collapse <name>').description('Compare the versions of an agent and choose the best').option('--judge <cmd>').option('--plan').option('--reconsider')
     .action(async (name: string, opts: { judge?: string; plan?: boolean; reconsider?: boolean }) => {
       (await collapse(homeDir(), name, opts)).forEach(line);
     });
-  cmd.command('scan [peer]').description('Look what the others have. Takes nothing').action((name?: string) => check(name));
-  cmd.command('fold [peer]').description('Take it in: all of it, or what --only names').option('--only <kind:name...>').action((name: string | undefined, opts: { only?: string[] }) =>
+  cmd.command('scan [peer]').description('Look what the others have, and ask you about it').action((name?: string) => check(name));
+  cmd.command('fold [peer]').description('Take in what may be copied, or what --only names. Asks you first, unless auto is fold').option('--only <kind:name...>').action((name: string | undefined, opts: { only?: string[] }) =>
     check(name, opts.only ?? []));
   cmd.command('where <name>').description('Which computers have it').action((name: string) => {
     const rows = locations(homeDir(), name);

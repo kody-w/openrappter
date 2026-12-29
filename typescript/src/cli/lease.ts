@@ -75,13 +75,13 @@ export function allowGateway(action: string, force = false) {
 }
 
 export function registerLeaseCommand(program: Command) {
-  const cmd = program.command('lease').description('Keep something on this computer to yourself for a while, such as the gateway');
+  const cmd = program.command('lease').description('Tell the others that you are using something on this computer, such as the gateway');
   cmd.command('take <thing>').description('Reserve it for some minutes').requiredOption('--who <worker>').requiredOption('--for <minutes>').option('--why <reason>')
     .action((thing: string, opts) => {
       const minutes = z.coerce.number().positive().max(1e8).parse(opts.for);
       change(thing, lease.parse({ thing, who: opts.who, why: opts.why, until: Date.now() + Math.ceil(minutes * 60_000) }));
     });
-  cmd.command('release <thing>').description('Give it back').option('--who <worker>', 'Only release this worker’s lease')
+  cmd.command('release <thing>').description('Give it back (with --who: only if it is yours)').option('--who <worker>', 'Only release this worker’s lease')
     .action((thing: string, opts) => { change(thing, undefined, opts.who); });
   cmd.command('list').description('What is reserved, by whom and until when').action(() => {
     if (!existsSync(folder())) return;
@@ -91,7 +91,7 @@ export function registerLeaseCommand(program: Command) {
       if (l) line(reason(l));
     }
   });
-  cmd.command('wait <thing>').description('Wait until it is free').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
+  cmd.command('wait <thing>').description('Wait until it is free, or the time is up').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
     const deadline = Date.now() + z.coerce.number().nonnegative().parse(opts.timeout) * 1000;
     for (;;) {
       const current = held(thing);

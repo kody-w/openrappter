@@ -28,7 +28,7 @@ export function registerBenchCommand(program: Command) {
   });
   bench.command('list').description('What is being worked on now').option('--all', 'Include paired machines').action(({ all }) => {
     const open = packBenches(homeDir(), !!all);
-    if (!open.length) console.error('Nobody has said that they are working on something.'); // Not on stdout, which scripts read.
+    if (!open.length) console.error(`${all ? 'Nobody' : 'Nobody on this computer'} has said that they are working on something.${all ? '' : ' For the others too: --all'}`); // Not on stdout, which scripts read.
     for (const { bench } of open) {
       benchLines(bench).forEach(line);
       line(bench.id);

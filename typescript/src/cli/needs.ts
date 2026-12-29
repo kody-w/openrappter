@@ -40,8 +40,8 @@ export function registerNeedsCommand(program: Command): void {
   standIn.command('log').description('What it answered').option('--since <date>', 'ISO date or timestamp').action(async ({ since }) => {
     for (const row of await history(since)) console.log(JSON.stringify(row));
   });
-  standIn.command('digest').description('Send the summary of its answers to your phone').action(async () => console.log(await digest()));
-  standIn.command('undo <card>').description('Take one of its answers back').action(async (id: string) => console.log(await undo(id)));
+  standIn.command('digest').description('Send today\'s summary through your notifier').action(async () => console.log(await digest()));
+  standIn.command('undo <card>').description('Take one of its answers back, where that can be undone').action(async (id: string) => console.log(await undo(id)));
   const auto = needs.command('auto').description('Auto-approve reversible cards, for a time or until you turn it off');
   auto.command('on').description('Turn it on, for two hours unless you say otherwise').option('--for <time>', 'How long, 1m to 24h (2h when you say nothing)').option('--always', 'Until you turn it off').option('--tasks', 'Also approve tasks from paired machines')
     .action(async (opts: { for?: string; always?: boolean; tasks?: boolean }) => console.log(await switchAuto('on', opts)));

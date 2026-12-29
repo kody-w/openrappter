@@ -215,7 +215,9 @@ export function registerAuthMethods(
   server.registerMethod<{ id: string }, { ok: boolean }>(
     'auth.remove',
     async (params) => {
-      const ok = store.remove('copilot', params.id);
+      const active = store.get('copilot')?.id === params.id, ok = store.remove('copilot', params.id);
+      const next = store.get('copilot');
+      if (ok && active && next?.token) onTokenUpdate?.(next.token); // The one that is active now also answers now.
       return { ok };
     }
   );

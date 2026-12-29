@@ -268,7 +268,7 @@ export class GatewayServer {
   ): void {
     this.methods.set(name, {
       handler: handler as RpcMethodHandler,
-      requiresAuth: options?.requiresAuth ?? false,
+      requiresAuth: options?.requiresAuth ?? true, // Forgotten, it must not be open.
     });
   }
 
@@ -1010,6 +1010,8 @@ export class GatewayServer {
       return Array.from(this.sessionStore.values()).map((s) => ({
         id: s.id, agentId: s.agentId, messageCount: s.messages.length,
         createdAt: s.createdAt, updatedAt: s.updatedAt,
+        // What the person said first says best which one it is.
+        label: s.messages.find(m => m.role === 'user')?.content.replace(/\s+/g, ' ').trim().slice(0, 100) || undefined,
       }));
     });
 

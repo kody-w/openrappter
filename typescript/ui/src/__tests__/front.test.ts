@@ -4,6 +4,8 @@ import '../components/sidebar.js';
 import '../components/chat.js';
 import '../components/logs.js';
 import '../components/skills.js';
+import '../components/sessions.js';
+import '../components/accounts.js';
 import '../components/presence.js';
 import { gateway } from '../services/gateway.js';
 
@@ -143,3 +145,21 @@ it('says on the Health page what is wrong and what still works', async () => {
   expect(good.page.querySelector('h2')!.textContent).toBe('Everything is working'); expect(good.page.textContent).toContain('Not asked anything yet');
 });
 
+it('lists past chats by what was said, newest first, and deletes only on the second click', async () => {
+  const chat = (id: string, label: string, messageCount = 2) => ({ id, label, messageCount, agentId: 'default', createdAt: '2026-12-01T00:00:00Z', updatedAt: `2026-12-0${id}T00:00:00Z` });
+  const { call, page } = await show('sessions', 'openrappter-sessions', { 'chat.list': [chat('1', 'the red boat'), chat('3', 'empty', 0), chat('2', 'the blue car')] });
+  expect([...page.querySelectorAll('strong')].map(s => s.textContent)).toEqual(['the blue car', 'the red boat']);
+  const button = page.querySelector<HTMLElement>('.small')!, deleted = () => call.mock.calls.filter(([m]) => m === 'chat.delete');
+  button.click(); await new Promise(r => setTimeout(r, 10));
+  expect(button.textContent).toBe('Delete for good?'); expect(deleted()).toEqual([]);
+  button.click(); await new Promise(r => setTimeout(r, 10));
+  expect(deleted()).toEqual([['chat.delete', { sessionId: '2' }]]);
+  expect(page.querySelectorAll('li')).toHaveLength(1);
+});
+
+it('removes a GitHub account only on the second click', async () => {
+  const { call, page } = await show('accounts', 'openrappter-accounts', { 'auth.profiles': [{ id: 'kim', provider: 'copilot', type: 'device-code', default: true, createdAt: '2026-12-01T00:00:00Z' }] });
+  const button = page.querySelector<HTMLElement>('.btn-danger')!, removed = () => call.mock.calls.filter(([m]) => m === 'auth.remove').length;
+  button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(0);
+  button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(1);
+});

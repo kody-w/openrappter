@@ -279,6 +279,9 @@ export class OpenRappterAccounts extends LitElement {
   @state() private loginFlow: LoginFlow | null = null;
   @state() private loginStatus: 'idle' | 'pending' | 'success' | 'error' = 'idle';
   @state() private loginMessage = '';
+  @state() private error = '';
+  /** The account that is about to be removed. A second click does it. */
+  @state() private sure = '';
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   connectedCallback() {
@@ -357,16 +360,19 @@ export class OpenRappterAccounts extends LitElement {
       await gateway.call('auth.switch', { id });
       await this.loadProfiles();
     } catch (err) {
-      console.error('Failed to switch account:', err);
+      this.error = `The account was not changed: ${(err as Error).message}`;
     }
   }
 
   private async removeAccount(id: string) {
+    if (this.sure !== id) { this.sure = id; return; }
+    this.sure = '';
     try {
       await gateway.call('auth.remove', { id });
       await this.loadProfiles();
+      this.error = '';
     } catch (err) {
-      console.error('Failed to remove account:', err);
+      this.error = `It was not removed: ${(err as Error).message}`;
     }
   }
 
@@ -385,8 +391,7 @@ export class OpenRappterAccounts extends LitElement {
   render() {
     return html`
       <div class="page-header">
-        <h2>GitHub Accounts</h2>
-        <p>Sign in with multiple GitHub accounts and switch when you hit capacity limits.</p>
+        <p>The AI answers through GitHub Copilot, with the account that is active here. If you have more than one, such as your own and one from work, choose which.</p>
       </div>
 
       <div class="toolbar">
@@ -400,7 +405,7 @@ export class OpenRappterAccounts extends LitElement {
         : this.profiles.length === 0
           ? html`
               <div class="empty-state">
-                <p>No GitHub accounts linked yet.</p>
+                <p>No account was added here. If the AI answers all the same, it uses a GitHub sign-in that it found on this computer.</p>
                 <button class="btn btn-primary" @click=${() => this.startLogin()}>Sign in with GitHub</button>
               </div>
             `
@@ -411,11 +416,7 @@ export class OpenRappterAccounts extends LitElement {
             `
       }
 
-      <div class="tip">
-        <strong>💡 Tip:</strong> Free GitHub Copilot accounts have usage limits that reset periodically.
-        Add multiple accounts and switch between them when you hit a limit — your active account
-        is used for all AI requests.
-      </div>
+      ${this.error ? html`<p role="alert" class="login-status error">${this.error}</p>` : nothing}
 
       ${this.loginFlow ? this.renderLoginModal() : nothing}
     `;
@@ -447,7 +448,7 @@ export class OpenRappterAccounts extends LitElement {
             ? html`<button class="btn btn-sm" @click=${() => this.switchAccount(p.id)}>Switch to</button>`
             : nothing
           }
-          <button class="btn btn-sm btn-danger" @click=${() => this.removeAccount(p.id)}>Remove</button>
+          <button class="btn btn-sm btn-danger" @click=${() => this.removeAccount(p.id)} @blur=${() => { if (this.sure === p.id) this.sure = ''; }}>${this.sure === p.id ? 'Remove it here?' : 'Remove'}</button>
         </div>
       </div>
     `;

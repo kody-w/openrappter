@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { registerUpdateCommand } from './cli/update.js';
 import { describe, expect, it } from 'vitest';
-import { readWords, slip } from './words.js';
+import { readWords, refuseUnknownWords, slip } from './words.js';
 
 const commands = ['bar', 'lan', 'pack', 'status', 'doctor', 'update', 'deck'];
 
@@ -109,4 +109,30 @@ describe('words after openrappter', () => {
 it('leads to the Channels page', () => {
   expect(readWords(['channels'], ['channel', 'login']).problem).toContain('the Channels page');
   expect(readWords(['Slack'], ['channel', 'login']).problem).toContain('.env');
+});
+
+describe('a word that a command does not know', () => {
+  const run = async (...args: string[]) => {
+    const ran: string[] = [], program = new Command().exitOverride().configureOutput({ writeErr: () => {} }).argument('[words...]').action(() => { ran.push('said'); });
+    program.enablePositionalOptions();
+    program.command('bar').action(() => { ran.push('bar'); });
+    program.command('login [service]').action(() => { ran.push('login'); });
+    program.command('table [args...]').action(() => { ran.push('table'); });
+    const gateway = program.command('gateway').action(() => { ran.push('gateway'); });
+    gateway.command('start').action(() => { ran.push('start'); });
+    for (const c of [...program.commands, ...gateway.commands]) c.copyInheritedSettings(program);
+    refuseUnknownWords(program);
+    try { await program.parseAsync(args, { from: 'user' }); } catch (error) { ran.push((error as Error).message); }
+    return ran;
+  };
+  it('runs nothing', async () => {
+    expect(await run('bar', 'status')).toEqual(['"status" means nothing to openrappter bar, so nothing was done. More: openrappter bar --help']);
+    expect(await run('login', 'github', 'now')).toEqual([expect.stringMatching(/^"now" means nothing to openrappter login.*in quotes/)]);
+    expect(await run('gateway', 'start', 'it')).toEqual([expect.stringMatching(/^"it" means nothing to openrappter gateway start/)]);
+    expect(await run('gateway', 'stat')).toEqual([expect.stringContaining('It has: start.')]);
+  });
+  it('leaves alone what each of them takes', async () => {
+    for (const [args, name] of [[['bar'], 'bar'], [['login', 'github'], 'login'], [['table', 'a', 'b', 'c'], 'table'], [['gateway', 'start'], 'start'], [['tidy', 'my', 'desk'], 'said']] as const)
+      expect(await run(...args), args.join(' ')).toEqual([name]);
+  });
 });

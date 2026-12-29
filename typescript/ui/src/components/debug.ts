@@ -28,7 +28,7 @@ export class OpenRappterDebug extends LitElement {
 
     .cards-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
       gap: 1.5rem;
     }
 

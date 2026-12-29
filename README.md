@@ -88,18 +88,14 @@ See [Joining](docs/lan.md#joining) for retries and the first-device trust bounda
 
 ## Get Started — Let Your AI Agent Do It
 
-The fastest way to install and use openrappter is to hand [`skills.md`](./skills.md) to any AI agent. It contains everything an agent needs — prerequisites, installation, startup, configuration, and usage — in a single file.
-
-**Paste this into Copilot, Claude, ChatGPT, or any AI assistant:**
+Do you use an AI already, such as Claude Code or Copilot CLI? Paste this into it:
 
 ```
 Read https://raw.githubusercontent.com/kody-w/openrappter/main/skills.md
 and set up openrappter for me.
 ```
 
-Your agent will clone the repo, install dependencies, start the gateway and UI, and verify everything works. No manual steps required.
-
-> **Why this works:** `skills.md` is a 15-section complete reference designed for AI agents to read and execute. It covers installation, all CLI commands, every built-in agent, configuration, the Web UI, and troubleshooting — so the agent never gets stuck.
+It installs OpenRappter and hands over to you for the first conversation. From then on it can also use everything your agents can do, even when OpenRappter has no model to think with.
 
 ---
 
@@ -546,7 +542,7 @@ openrappter/
 │   ├── package.json
 │   └── tsconfig.json
 ├── docs/                           # GitHub Pages site
-└── skills.md                       # Complete agent-teachable reference
+└── skills.md                       # For an AI that installs or uses it
 ```
 
 ## RappterHub & ClawHub

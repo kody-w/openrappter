@@ -73,6 +73,24 @@ describe('jobs from the pages', () => {
     } finally { scheduler.jobs = undefined; }
   });
 
+  it('are reached from another process, through the gateway of this home and no other', async () => {
+    const ask = async (kw: Record<string, unknown>) => JSON.parse(await new CronAgent().perform(kw));
+    const other = { action: 'list' };
+    expect(await ask(other)).toMatchObject({ status: 'error', message: expect.stringContaining('openrappter gateway start') }); // It runs, but not for this home.
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port }));
+    const { jobId, nextRun } = await ask({ action: 'add', name: 'Look', schedule: '0 9 * * *', message: 'Health look' });
+    expect(new Date(nextRun).getHours()).toBe(9);
+    expect(service.getJob(jobId)).toMatchObject({ message: 'Health look', agentId: 'Assistant' });
+    expect(await ask({ action: 'add', name: 'Never', schedule: '0 22-6 * * *', message: 'x' })).toMatchObject({ status: 'error', message: expect.stringContaining('never comes due') });
+    expect(await ask({ action: 'run', jobId: 'look' })).toMatchObject({ status: 'success' });
+    await vi.waitFor(() => expect(ran).toEqual(['Health look']));
+    expect(await ask({ action: 'logs', jobId })).toMatchObject({ count: 1, logs: [{ status: 'success' }] });
+    expect(await ask({ action: 'disable', jobId })).toMatchObject({ status: 'success' });
+    expect(service.getJob(jobId)?.enabled).toBe(false);
+    expect(await ask({ action: 'remove', jobId })).toMatchObject({ status: 'success' });
+    expect(service.listJobs()).toEqual([]);
+  });
+
   it('stay as they were left while they ran', async () => {
     let finish!: () => void;
     await close();

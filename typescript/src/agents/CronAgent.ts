@@ -10,8 +10,9 @@
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { CronJobs } from '../gateway/cron-jobs.js';
+import { runningJobs } from '../gateway/running-jobs.js';
 
-/** The scheduler of the gateway this runs in. Only that one runs jobs: a list of its own would take them and never do them. */
+/** The scheduler of the gateway this runs in. Only that one runs jobs: a list of its own would take them and never do them. Elsewhere the running gateway is asked. */
 export const scheduler: { jobs?: CronJobs } = {};
 
 export class CronAgent extends BasicAgent {
@@ -64,25 +65,25 @@ export class CronAgent extends BasicAgent {
     if (!action) return say('error', { message: 'No action specified. Use: list, add, remove, run, enable, disable, status, or logs' });
     if (!['list', 'add', 'remove', 'run', 'enable', 'disable', 'status', 'logs'].includes(action)) return say('error', { message: `Unknown action: ${action}` });
     try {
-      const jobs = scheduler.jobs;
-      if (!jobs) return say('error', { message: 'Jobs run in the gateway, and this is not it. Ask there, in the chat, or start it with: openrappter gateway start' });
-      const all = jobs.list() as { id: string; name: string; enabled: boolean; schedule: string }[];
+      const jobs = scheduler.jobs ?? runningJobs();
+      const all = await jobs.list() as { id: string; name: string; enabled: boolean; schedule: string }[];
       if (action === 'list' || action === 'status' && !jobId) return say('success', { jobs: all, count: all.length });
       if (action === 'add') {
         if (!name || !schedule || !message) return say('error', { message: 'A job needs name, schedule and message' });
-        const job = await jobs.add({ name, schedule, message, enabled: kwargs.enabled ?? true, ...(kwargs.agentId ? { agentId: kwargs.agentId } : {}) }) as { id: string };
-        return say('success', { jobId: job.id, name, message: `Job ${name} added successfully` });
+        const job = await jobs.add({ name, schedule, message, enabled: kwargs.enabled ?? true, ...(kwargs.agentId ? { agentId: kwargs.agentId } : {}) }) as { id: string; nextRun?: string };
+        return say('success', { jobId: job.id, name, nextRun: job.nextRun, message: `Job ${name} added successfully` });
       }
       if (!jobId) return say('error', { message: `jobId required for ${action} action` });
       const found = all.find(j => j.id === jobId) ?? all.find(j => j.name.toLowerCase() === jobId.toLowerCase());
       if (!found) return say('error', { message: `Job not found: ${jobId}` });
       const id = found.id;
       if (action === 'status') return say('success', { job: found });
-      if (action === 'logs') { const logs = jobs.runs(id); return say('success', { jobId: id, logs, count: logs.length }); }
+      if (action === 'logs') { const logs = await jobs.runs(id); return say('success', { jobId: id, logs, count: logs.length }); }
       if (action === 'remove') { await jobs.remove(id); return say('success', { jobId: id, message: 'Job removed' }); }
       if (action === 'run') {
-        // Not waited for: a job may ask the assistant, which is answering just now.
-        void jobs.run(id).catch(error => console.error(`Cron job ${id} failed:`, error));
+        // Not waited for here: a job may ask the assistant, which is answering just now. The running gateway says by itself that it started one.
+        if (scheduler.jobs) void scheduler.jobs.run(id).catch(error => console.error(`Cron job ${id} failed:`, error));
+        else await jobs.run(id);
         return say('success', { jobId: id, message: 'Job started. Its logs say how it went.' });
       }
       await jobs.update(id, { enabled: action === 'enable' });

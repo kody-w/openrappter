@@ -127,7 +127,7 @@ export class AuthProfileStore {
     this.load();
     const mine = this.profiles.filter((p) => p.provider === provider && (p.token === token || p.id === name));
     if (!mine.some((p) => p.token === token)) return; // Removed or replaced meanwhile.
-    const newest = mine.reduce((a, b) => (b.createdAt >= a.createdAt ? b : a));
+    const newest = mine[mine.length - 1]; // By place, not by date: a clock can be wrong, and new lines go last.
     newest.default = mine.some((p) => p.default);
     newest.id = name;
     this.profiles = this.profiles.filter((p) => p === newest || !mine.includes(p));

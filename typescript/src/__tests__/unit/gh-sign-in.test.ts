@@ -104,7 +104,6 @@ it('has saved a sign-in before it asks for its name, and a late name changes no 
     expect(lines()).toEqual([['old', 'ghu_old', true], ['person', 'ghu_one', false]]);
 
     const two = saveDeviceLogin('ghu_two'); await vi.waitFor(() => expect(names.ghu_two).toBeDefined());
-    await new Promise(r => setTimeout(r, 5));
     const three = saveDeviceLogin('ghu_three'); await vi.waitFor(() => expect(names.ghu_three).toBeDefined());
     tell('ghu_three', 'person'); await three; tell('ghu_two', 'person'); await two; // The first name comes last.
     expect(lines()).toEqual([['old', 'ghu_old', false], ['person', 'ghu_three', true]]);

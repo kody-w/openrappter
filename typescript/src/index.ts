@@ -420,13 +420,13 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             });
 
             // Save the new token everywhere
+            assistant.setGithubToken(newToken); // First: in use from here, whatever happens to the files.
             const { saveDeviceLogin } = await import('./copilot-check.js');
             await saveDeviceLogin(newToken); // On the Accounts page too, or the old account there comes back at the next start.
             await changeEnv({ GITHUB_TOKEN: newToken, COPILOT_GITHUB_TOKEN: newToken });
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
-            assistant.setGithubToken(newToken);
             const retry = await assistant.getResponse(incoming.content, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`);
             await imessage.send(incoming.conversationId!, {
               channel: 'imessage',

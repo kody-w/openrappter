@@ -19,6 +19,7 @@ export interface LocalModelOptions {
 
 /** After a refusal without an end the cloud is left alone this long, then asked again. */
 export const ASK_CLOUD_AGAIN_MS = 10 * 60_000;
+export const ASK_ONCE_MORE_WITHIN_MS = 60_000;
 export const LONGEST_ANSWER_MS = 10 * 60_000;
 /** What fits when the server does not say: 16,384 tokens, at about three bytes each. A small machine reads slowly, so there is a most. */
 const USUAL_TOKENS = 16_384, BYTES_PER_TOKEN = 3, MOST_BYTES = 200_000;

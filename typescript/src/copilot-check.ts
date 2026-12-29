@@ -164,6 +164,8 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * onboard/installer device code flow produces tokens with Copilot access,
  * while GH_TOKEN/GITHUB_TOKEN from gh CLI typically do not.
  */
+/** Not a token that merely lies around: that one has to show first that Copilot takes it. */
+const OWN_SIGN_IN = /^env(?:-file)?:COPILOT_|^credentials$|^auth-profile$|^brainstem$/;
 let borrowNoticeShown = false;
 /** Where the last token resolveGithubToken() returned came from ('brainstem' means borrowed: never save it). */
 let lastTokenSource: string | null = null;
@@ -231,9 +233,9 @@ export async function resolveGithubToken(): Promise<string | null> {
   });
 
   // Try each candidate — validate with Copilot API, return first that works
+  const { CopilotAccessDenied, resolveCopilotApiToken } = await import('./providers/copilot-token.js');
   for (const candidate of unique) {
     try {
-      const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
       await resolveCopilotApiToken({ githubToken: candidate.token });
       // This token works — sync it to all sources so they stay consistent.
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
@@ -245,8 +247,12 @@ export async function resolveGithubToken(): Promise<string | null> {
         saveGitHubToken(candidate.token, candidate.source === 'gh-cli' ? 'gh_cli' : candidate.source === 'auth-profile' ? 'manual' : 'env');
       }
       return candidate.token;
-    } catch {
-      // Token doesn't work with Copilot — try next
+    } catch (error) {
+      // Refused: the next one. Without a network nobody knows, so their own sign-in stays, and no other token is saved over it.
+      if (!(error instanceof CopilotAccessDenied) && OWN_SIGN_IN.test(candidate.source)) {
+        lastTokenSource = candidate.source;
+        return candidate.token;
+      }
     }
   }
 

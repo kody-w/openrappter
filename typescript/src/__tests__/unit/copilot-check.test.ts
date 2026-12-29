@@ -5,12 +5,17 @@ import { hasCopilotAvailable, resolveGithubToken } from '../../copilot-check.js'
 vi.mock('child_process', () => ({
   exec: vi.fn(),
 }));
-vi.mock('../../providers/copilot-token.js', () => ({
-  resolveCopilotApiToken: vi.fn(async ({ githubToken }: { githubToken: string }) => {
-    if (githubToken.startsWith('bad_')) throw new Error('invalid token');
-    return { token: 'copilot-token', expiresAt: Date.now() + 60_000 };
-  }),
-}));
+vi.mock('../../providers/copilot-token.js', () => {
+  class CopilotAccessDenied extends Error {}
+  return {
+    CopilotAccessDenied,
+    resolveCopilotApiToken: vi.fn(async ({ githubToken }: { githubToken: string }) => {
+      if (githubToken.startsWith('bad_')) throw new CopilotAccessDenied('invalid token');
+      if (githubToken.startsWith('offline_')) throw new TypeError('fetch failed');
+      return { token: 'copilot-token', expiresAt: Date.now() + 60_000 };
+    }),
+  };
+});
 vi.mock('util', async (importOriginal) => {
   const actual = await importOriginal<typeof import('util')>();
   return {
@@ -124,6 +129,15 @@ describe('resolveGithubToken', () => {
   it('should return null when every discovered token fails validation', async () => {
     process.env.COPILOT_GITHUB_TOKEN = 'bad_stale_token';
     process.env.GH_TOKEN = 'bad_other_token';
+    expect(await resolveGithubToken()).toBeNull();
+  });
+
+  it('keeps their own sign-in without a network, and trusts no other token unseen', async () => {
+    process.env.COPILOT_GITHUB_TOKEN = 'offline_mine';
+    process.env.GH_TOKEN = 'gho_found';
+    expect(await resolveGithubToken()).toBe('offline_mine');
+    delete process.env.COPILOT_GITHUB_TOKEN;
+    process.env.GH_TOKEN = 'offline_found';
     expect(await resolveGithubToken()).toBeNull();
   });
 });

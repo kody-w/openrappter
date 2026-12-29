@@ -111,7 +111,7 @@ export function listFormations() {
 export async function listPeers(discovery: Discovery) {
   const { lan } = config();
   if (!lan.enabled) {
-    console.log('LAN off');
+    console.log('LAN off: this computer does not look for others. To connect them: openrappter lan on');
     for (const p of peers(homeDir())) console.log(`${p.name}  paired  offline  ${p.id}`);
     return;
   }

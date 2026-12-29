@@ -46,7 +46,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { plainHelp } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
-import { keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAlive, keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -828,12 +828,11 @@ program
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
-  .option('-e, --evolve <n>', 'Run N evolution ticks', parseInt)
   .option('-d, --daemon', 'Run as background daemon')
   .option('-s, --status', 'Show status')
   .option('-l, --list-agents', 'List available agents')
   .option('--exec <agent>', 'Execute a specific agent')
-  .option('--web', 'Open web UI in browser')
+  .option('--web', 'Open its page in the browser')
   .option('--all', 'With --help: the options too')
   .action(async (words: string[], options) => {
     const { message, problem } = readWords(words, program.commands.map(command => command.name()),
@@ -918,15 +917,14 @@ program
       return;
     }
 
-    if (options.evolve) {
-      console.log(`${EMOJI} Running ${options.evolve} evolution ticks...`);
-      for (let i = 1; i <= options.evolve; i++) {
-        console.log(`  [${i}] Tick completed`);
-      }
-      return;
-    }
-
     if (options.web) {
+      const openCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+      const running = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
+      if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
+        console.log(`${EMOJI} http://127.0.0.1:${running}`);
+        await execAsync(`${openCmd} http://127.0.0.1:${running}`).catch(() => {});
+        return;
+      }
       const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
         console.error('Web UI not built. Run: npm run build:page');
@@ -936,7 +934,6 @@ program
       const url = `http://127.0.0.1:${port}`;
       console.log(`${EMOJI} Web UI: ${url}`);
       console.log('Press Ctrl+C to stop\n');
-      const openCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
       execAsync(`${openCmd} ${url}`).catch(() => {});
       return;
     }

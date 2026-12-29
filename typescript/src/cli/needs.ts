@@ -47,7 +47,7 @@ export function registerNeedsCommand(program: Command): void {
     .action(async (opts: { for?: string; always?: boolean; tasks?: boolean }) => console.log(await switchAuto('on', opts)));
   for (const [action, what] of [['off', 'Turn it off'], ['status', 'Whether it is on, and until when']] as const) auto.command(action).description(what).action(async () => console.log(await switchAuto(action)));
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
-  needs.command('list', { isDefault: true }).allowExcessArguments(false).description('Open approval cards').action(async () => {
+  needs.command('list', { isDefault: true }).description('Open approval cards').action(async () => {
     const open = await listOpen();
     if (!open.length) return console.log('No open cards.');
     for (const c of open) {

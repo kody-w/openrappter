@@ -62,12 +62,24 @@ export function readWords(words: string[], commands: string[], under: (command: 
  * gateway, and `bar status` opened the app.
  */
 export function refuseUnknownWords(program: Command): void {
+  const refuse = (command: Command) => {
+    const known = command.registeredArguments;
+    const words = command.args.slice(known.length).join(' ');
+    // `estate make` lands at `estate look`, the one that runs when nothing is said. Nobody typed that name, so speak of `estate`.
+    const parent = command.parent, unsaid = parent?.parent && (parent as unknown as { _defaultCommandName?: string })._defaultCommandName === command.name() &&
+      !(program as unknown as { rawArgs?: string[] }).rawArgs?.includes(command.name());
+    const said = unsaid ? parent : command, path: string[] = [];
+    for (let c: Command | null = said; c?.parent; c = c.parent) path.unshift(c.name());
+    const name = ['openrappter', ...path].join(' ');
+    const under = said.commands.filter(c => !(c as unknown as { _hidden?: boolean })._hidden).map(c => c.name());
+    const near = under.find(n => slip(command.args[0], n));
+    command.error(`"${words}" means nothing to ${name}, so nothing was done. ${near ? `Did you mean: ${name} ${near}? ` : ''}${under.length ? `It has: ${under.join(', ')}. ` : known.length ? 'Put several words in quotes. ' : ''}More: ${name} --help`);
+  };
   program.hook('preAction', (_, command) => {
     const known = command.registeredArguments;
-    if (known.at(-1)?.variadic || command.args.length <= known.length) return;
-    const path: string[] = [];
-    for (let c: Command | null = command; c?.parent; c = c.parent) path.unshift(c.name());
-    const name = ['openrappter', ...path].join(' '), under = command.commands.map(c => c.name()).filter(n => n !== 'help');
-    command.error(`"${command.args.slice(known.length).join(' ')}" means nothing to ${name}, so nothing was done. ${under.length ? `It has: ${under.join(', ')}. ` : known.length ? 'Put several words in quotes. ' : ''}More: ${name} --help`);
+    if (!known.at(-1)?.variadic && command.args.length > known.length) refuse(command);
   });
+  // One that only holds others, such as `lease`, never gets as far as an action.
+  const holders = (command: Command) => { for (const c of command.commands) { (c as unknown as { unknownCommand: () => void }).unknownCommand = () => refuse(c); holders(c); } };
+  holders(program);
 }

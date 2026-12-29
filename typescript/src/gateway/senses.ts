@@ -44,16 +44,19 @@ export function readSense(source: string, file: string): Sense {
   return { name, delimiter, response_key, system_prompt };
 }
 export const sensesDir = (home: string) => join(home, 'senses');
-/** Those that come with OpenRappter and the owner's own; an own one goes before one that came with it. What is no sense is left out. */
-export function sensesIn(home: string, wrong?: (why: string) => void): Map<string, Sense> {
+/** Those that come with OpenRappter, those a character card brings to who wears it, and the owner's own, each before the ones named earlier. What is no sense is left out. */
+export function sensesIn(home: string, wrong?: (why: string) => void, brings: Record<string, string> = {}): Map<string, Sense> {
   const all = new Map<string, Sense>();
-  for (const dir of [bundled, sensesDir(home)]) if (existsSync(dir)) for (const file of readdirSync(dir).filter(n => n.endsWith('_sense.py')).sort())
-    try { const sense = readSense(readFileSync(join(dir, file), 'utf8'), file); all.set(sense.name, sense); } catch (error) { wrong?.((error as Error).message); }
+  const take = (source: () => string, file: string) => { try { const sense = readSense(source(), file); all.set(sense.name, sense); } catch (error) { wrong?.((error as Error).message); } };
+  const from = (dir: string) => { if (existsSync(dir)) for (const file of readdirSync(dir).filter(n => n.endsWith('_sense.py')).sort()) take(() => readFileSync(join(dir, file), 'utf8'), file); };
+  from(bundled);
+  for (const [name, source] of Object.entries(brings)) take(() => source, `${name}_sense.py`);
+  from(sensesDir(home));
   return all;
 }
-export function chosen(home: string, names: string[] = []): Sense[] {
+export function chosen(home: string, names: string[] = [], brings?: Record<string, string>): Sense[] {
   if (!names.length) return [];
-  const all = sensesIn(home), marks = new Set<string>();
+  const all = sensesIn(home, undefined, brings), marks = new Set<string>();
   // Two with one mark could not be told apart: the first counts.
   return names.map(name => all.get(name)).filter((s): s is Sense => !!s && !marks.has(s.delimiter) && !!marks.add(s.delimiter));
 }

@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { plainChat } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
@@ -195,6 +196,11 @@ const now = learn.getLoadedAgents();
   /** Hot-swap the model without restarting. Takes effect on the next message. */
   setModel(model: string): void {
     this.config.model = model;
+  }
+
+  /** What can be done for this message without a model, if anything (gateway/plain.ts). */
+  plain(message: string): Promise<string | undefined> {
+    return plainChat(message, this.agents);
   }
 
   /** Who it is from now on, in a conversation that goes on. */

@@ -6,3 +6,4 @@
 - Limits for each rappter: tools it does not get (`--without`), tools it asks you about on a card before each use (`--ask-first`), and what it is told never to do (`--never`). They only add up, and when they cannot be read the rappter has no tools until they can.
 - Handoffs: `openrappter estate traits maker --handoff "business: anything about money"` lets one rappter give a question to the one whose work it is, and answer with what comes back.
 - Character cards: `openrappter estate card save`, `wear` and `off` swap a whole character in and out. A card is one `agent.py` that also works in any Brainstem.
+- Basic work goes on while no AI answers at all: a rappter does what you name (`Price red boat`, `business: …`) within its limits, or its one usual thing (`--without-ai`), and says plainly when something needs thinking. The main chat still remembers, recalls and reads this computer, and keeps every other question for later.

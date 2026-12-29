@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,7 +8,9 @@ import { RappterManager } from '../gateway/rappter-manager.js';
 import { SoulStore } from '../gateway/soul-store.js';
 import { addSense, newSense, sensesIn } from '../gateway/senses.js';
 import { cardOf, keepCard, opened } from '../gateway/character.js';
+import { chatReply } from '../gateway/later.js';
 import { within } from '../gateway/limits.js';
+import { plainChat, plainly } from '../gateway/plain.js';
 import { EVERYBODY, readCharacter, setTraits, traitsOf } from '../gateway/traits.js';
 import { spawnSync } from 'node:child_process';
 import { agentPython } from '../agents/python.js';
@@ -147,8 +149,9 @@ it('limits add up, hold whatever the model wants, and close everything when they
   expect(await ask({ to: 'b' })).toContain('"approval":"pending"');
   expect(await ask({ to: 'a' })).toBe('mail'); expect(mail.did.times).toBe(1);
   expect(await ask({ to: 'a' })).toContain('"approval":"pending"');
+  for (const card of await listOpen()) expect(card.opts.map(o => o.label)).toEqual(['Allow', 'Not now']); // No yes for the whole session.
 
-  for (const bad of ['{ broken', '{"x":{"limits":{"without":"Shell"}}}', '{"x":{"limits":{"witout":["Shell"]}}}', '{"x":{"card":"gone"}}']) {
+  for (const bad of ['{ broken', '{"x":{"limits":{"without":"Shell"}}}', '{"x":{"limits":{"witout":["Shell"]}}}', '{"x":{"card":"gone"}}', '{"x":{"limit":{"without":["Mail"]}}}', '{"x":{"card":"Red Bess"}}', '{"x":"str"}', '{"x":["a"]}']) {
     writeFileSync(join(dir, 'traits.json'), bad);
     expect(within(all, traitsOf(dir, 'x').limits, who).size, bad).toBe(0);
   }
@@ -204,6 +207,57 @@ a = runpy.run_path(sys.argv[1])['RedBessAgent'](); print(json.dumps([a.system_co
     expect(asked.at(-1)!.messages[0].content).toContain('You are Red Bess'); expect(asked.at(-1)!.messages[0].content).toContain(persona);
     manager.traits('x', { card: null });
     expect(soul.getStatus().traits).toEqual({ limits: { without: ['Mail'] } });
+    // What a card brings is only for its wearer, and it cannot go before or over what is the owner's.
+    expect(existsSync(join(dir, 'senses'))).toBe(false); expect(sensesIn(dir).has('pirate')).toBe(false);
+    expect(() => readCharacter(source.replace('"pirate": "', '"../pirate": "'))).toThrow('no right name');
+    expect(() => readCharacter(source.replace('"voice": true', '"limit": {}'))).toThrow('no setting called limit');
+    // Nothing in it hides from who reads it.
+    expect(readCharacter(cardOf(other, { name: 'A\nB', description: 'x' }, { persona: 'a\u001b[8mhidden\u202e' }).source).traits).toMatchObject({ name: 'A B', persona: 'a[8mhidden' });
     expect(() => keepCard(dir, source.replace('Keeps the books', 'Burns the books'))).toThrow('another card');
   } finally { rmSync(other, { recursive: true, force: true }); }
+});
+
+describe('without any model', () => {
+  const Price = () => { const asked: unknown[] = []; class P extends BasicAgent {
+    constructor() { super('Price', { name: 'Price', description: 'p', parameters: { type: 'object', properties: { product: { type: 'string', description: 'p' }, count: { type: 'number', description: 'c' } }, required: ['product'] } }); }
+    async perform(k: Record<string, unknown>) { asked.push([k.product, k.count]); return JSON.stringify({ status: 'success', message: `41 for ${k.product as string}`, data_slush: {} }); } } return { agent: new P(), asked }; };
+  const Notes = () => { const did: unknown[] = []; class M extends BasicAgent {
+    constructor() { super('Memory', { name: 'Memory', description: 'm', parameters: { type: 'object', properties: { action: { type: 'string', description: 'a', enum: ['remember', 'recall', 'forget'] }, message: { type: 'string', description: 'm' }, query: { type: 'string', description: 'q' } }, required: [] } }); }
+    async perform(k: Record<string, unknown>) { did.push([k.action, k.message ?? k.query]); return '{"status":"success","message":"ok"}'; } } return { agent: new M(), did }; };
+
+  it('does what is named and guesses nothing', async () => {
+    const { agent, asked } = Price(), tools = new Map([[agent.name, agent as BasicAgent]]);
+    expect(await plainly('Price red boat', tools)).toEqual({ text: '41 for red boat', tool: 'Price' });
+    expect(await plainly('please run price: product="blue boat" count=3', tools)).toMatchObject({ tool: 'Price' });
+    expect(asked).toEqual([['red boat', undefined], ['blue boat', 3]]);
+    expect((await plainly('Price', tools))?.text).toBe('Price needs product="…".');
+    for (const no of ['Prices are high', 'What does the price say?', 'price-list please', '']) expect(await plainly(no, tools), no).toBeUndefined();
+    expect(asked.length).toBe(2);
+  });
+
+  it('a rappter goes on within its limits, hands over by name, and says so when it would have to think', async () => {
+    server.close(); server.closeAllConnections(); // Nobody answers any more.
+    const { agent, asked } = Price(), manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), own = { description: 'A test', agentsDir: join(dir, 'none'), skillsDir: join(dir, 'skills') };
+    mkdirSync(join(dir, 'skills', 'mail'), { recursive: true }); writeFileSync(join(dir, 'skills', 'mail', 'SKILL.md'), 'Sort by sender.');
+    const front = await manager.loadSoul({ id: 'front', name: 'Front', ...own }); await manager.loadSoul({ id: 'post', name: 'Post', ...own });
+    manager.traits('front', { limits: { without: ['Skill'] }, handoffs: [{ to: 'post', when: 'mail' }] });
+    const say = async (q: string) => JSON.parse((await front.invoke(q)).result) as { response: string; without_model?: boolean; handed_to?: string[] };
+    expect(await say('Skill mail')).toMatchObject({ without_model: true, response: expect.stringContaining('I cannot think about that') });
+    expect(await say('post: Skill mail')).toMatchObject({ handed_to: ['post'], response: expect.stringContaining('Sort by sender.') });
+    expect((await say('How are you?')).response).toContain('- post: <your question>');
+    manager.traits('front', { limits: null, basic: 'Skill mail' });
+    expect((await say('What is new?')).response).toMatch(/cannot think[^]*Sort by sender/);
+    const held = within(new Map([[agent.name, agent as BasicAgent]]), { ask: ['Price'] }, { id: 'x', name: 'X', session: new ApprovalSession() });
+    expect((await plainly('Price boat', held))?.text).toContain('Waiting for your OK'); expect(asked).toEqual([]);
+  }, 60_000);
+
+  it('the main chat remembers and recalls, forgets nothing by a plain word, and keeps the rest for later', async () => {
+    const { agent, did } = Notes(), chat = { getResponse: async () => { throw new Error('fetch failed'); }, plain: (text: string) => plainChat(text, new Map([[agent.name, agent as BasicAgent], ['Shell', tool('Shell', () => 'ran').agent]])) };
+    const say = (text: string) => chatReply(chat as never, { channel: 'webchat', conversationId: 'c', sessionId: 's', text });
+    expect(await say('Remember that Leo is allergic to nuts')).toContain('without one');
+    expect(await say('What do you remember about Leo?')).toContain('ok');
+    expect(did).toEqual([['remember', 'Leo is allergic to nuts'], ['recall', 'Leo']]);
+    for (const kept of ['Memory forget Leo', 'Shell ls', 'Write me a poem']) expect(await say(kept), kept).toContain('I saved your question');
+    expect(did.length).toBe(2);
+  });
 });

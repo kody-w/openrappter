@@ -10,7 +10,7 @@ import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
 import { loadConfig, loadEnv, saveConfig } from '../env.js';
 import { build } from '../estate/build.js';
 import { homeDir } from '../lan/peers.js';
-import { sharedModels } from '../lan/model.js';
+import { PACK, sharedModels } from '../lan/model.js';
 import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '../local-setup.js';
 import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
@@ -65,6 +65,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       return { token, here, pack };
     },
     local: () => localSettings(),
+    there: url => within(5000, quietly(async () => url.startsWith(PACK) ? (await sharedModels()).some(m => m.url === url)
+      : (await fetch(`${url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(4000) })).status < 500), false),
     keepLocal: set => saveLocal({ only: false, ...set }),
     tryLocal: at => quietly(() => test(at)),
     fits: async () => {

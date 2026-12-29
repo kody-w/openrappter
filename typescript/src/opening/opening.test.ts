@@ -11,7 +11,7 @@ async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial
   const next = (message: string, otherwise: unknown) => { lines.push(`? ${message}`); const a = left.length ? left.shift() : otherwise; return Promise.resolve(a === '' ? otherwise : a) as Promise<never>; };
   const ui: Ui = { hello: () => {}, say: t => { lines.push(t); }, ask: next, yes: (m, o = true) => next(m, o), pick: m => next(m, null), answer: (t, by) => { lines.push(`= ${t}${by ? ` (${by})` : ''}`); }, bye: t => { lines.push(`bye ${t}`); },
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
-  await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
+  await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
     look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
@@ -75,3 +75,16 @@ it('stays on only when the person says so', async () => {
 });
 
 it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });
+
+it('keeps "only my own model" and the sharing when that model fails and another steps in', async () => {
+  const { local, lines } = await go({ found: { here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.
+  expect(local).toMatchObject({ url: splash.url, only: true, share: true });
+  const other = await go({ found: { pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(other.local).toMatchObject({ url: member.url, only: true, share: false }); // Another one's model is not ours to share.
+});
+
+it('names no backup that does not answer', async () => {
+  const { lines, local } = await go({ found: { token: 't' }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { there: async () => false } });
+  expect(lines[0]).toBe('I think with GitHub Copilot.'); expect(local?.model).toBe('mine');
+});

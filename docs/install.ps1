@@ -1266,7 +1266,7 @@ function Main {
     # The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a
     # model by itself, so nothing about that is asked before it.
     $setUp = Join-Path $HOME_DIR "config.json"
-    $opens = -not $NoOnboard -and -not $NoPrompt -and -not $compact -and -not [Console]::IsInputRedirected -and
+    $opens = -not $isUpgrade -and -not $NoOnboard -and -not $NoPrompt -and -not $compact -and -not [Console]::IsInputRedirected -and
         -not ((Test-Path $setUp) -and (Select-String -Path $setUp -Pattern '"setupComplete": *true' -Quiet))
     if ($opens) {
         Write-Info "Almost there"
@@ -1364,7 +1364,9 @@ function Main {
         }
         Write-Host ""
     } elseif ($openrappterBin) {
-        try { & openrappter onboard } catch { Write-Info "Begin any time: openrappter onboard" }
+        $began = $false
+        try { & openrappter onboard; $began = $LASTEXITCODE -eq 0 } catch { }
+        if (-not $began) { Write-Info "Begin any time: openrappter onboard" }
     }
 
     # Footer

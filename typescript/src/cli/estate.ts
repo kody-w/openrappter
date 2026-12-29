@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
@@ -66,10 +67,12 @@ async function cardAt(name: string) {
   if (!path) throw new Error(`There is no card ${name}.`);
   return path;
 }
-function showCard({ traits: t, description, senses }: ReturnType<typeof import('../gateway/character.js').opened>) {
-  const { limits = {} } = t;
+async function showCard({ traits: t, description, senses }: ReturnType<typeof import('../gateway/character.js').opened>) {
+  const [{ sensesIn }, { visible }] = await Promise.all([import('../gateway/senses.js'), import('../gateway/traits.js')]);
+  const { limits = {} } = t, brought = sensesIn('', undefined, senses);
   console.log([`${t.emoji ?? '🦖'} ${t.name}`, description, t.persona && `\n${t.persona}\n`, t.style && `Answers: ${t.style}`, `Voice mode: ${t.voice ? 'on' : 'off'}${t.speaker ? `, as ${t.speaker}` : ''}`, t.senses?.length && `Senses: ${t.senses.join(', ')}${Object.keys(senses).length ? ` (brings ${Object.keys(senses).join(', ')})` : ''}`,
-    limits.never && `Never: ${limits.never.join('; ')}`, limits.without && `Without: ${limits.without.join(', ')}`, limits.ask && `Asks you first: ${limits.ask.join(', ')}`, ...(t.handoffs ?? []).map(h => `Gives to ${h.to}: ${h.when}`)].filter(Boolean).join('\n'));
+    limits.never && `Never: ${limits.never.join('; ')}`, limits.without && `Without: ${limits.without.join(', ')}`, limits.ask && `Asks you first: ${limits.ask.join(', ')}`, ...(t.handoffs ?? []).map(h => `Gives to ${h.to}: ${h.when}`), t.basic && `Without an AI: ${t.basic}`,
+    ...Object.keys(senses).map(s => `\nWhat it is told for ${s}: ${visible(brought.get(s)?.system_prompt ?? '')}`)].filter(Boolean).join('\n'));
 }
 const safe = <A extends unknown[]>(run: (...args: A) => Promise<unknown> | unknown) => async (...args: A) => {
   try { await run(...args); } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
@@ -121,13 +124,14 @@ export function registerEstateCommand(program: Command): void {
     .option('--voice <on|off>', 'Voice mode: it also says its answer, in short').option('--speaker <name>', 'The voice it speaks with, such as Daniel').option('--senses <names>', 'What else comes with its answer, such as emoji,eli5; none for nothing').option('--style <words>', 'How it answers, in your words').option('--persona <words>', 'Who it is, in your words')
     .option('--never <words...>', 'What it never does, in your words; the model is told').option('--without <tools...>', 'Tools it does not get at all, or all of them; none takes this back')
     .option('--ask-first <tools...>', 'Tools it asks you about on a card before each use, or all of them; none takes this back')
-    .option('--handoff <rappter: what...>', 'Whom it gives which questions, such as "business: anything about money"; none takes this back').option('--reset', 'Back to how it came')
-    .action(safe(async (id: string | undefined, o: { voice?: string; speaker?: string; style?: string; senses?: string; persona?: string; never?: string[]; without?: string[]; askFirst?: string[]; handoff?: string[]; reset?: boolean }) => {
+    .option('--without-ai <command>', 'What it does while no AI answers, such as "Rounds"; none for nothing')
+    .option('--handoff <rappter: what...>', 'Whom it gives which questions, such as "business: anything about money"; none takes this back').option('--reset', 'Back to how it came; its limits and its card stay')
+    .action(safe(async (id: string | undefined, o: { voice?: string; speaker?: string; style?: string; senses?: string; persona?: string; withoutAi?: string; never?: string[]; without?: string[]; askFirst?: string[]; handoff?: string[]; reset?: boolean }) => {
       const [{ EVERYBODY, ownTraits, setTraits, traitsOf }, { sensesIn }, { SoulStore }, { agentsIn }] = await Promise.all([import('../gateway/traits.js'), import('../gateway/senses.js'), import('../gateway/soul-store.js'), import('../agents/python.js')]);
       const mine = await new SoulStore(join(homeDir(), 'souls')).list();
       if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw new Error(`There is no rappter called ${id}. Yours: ${mine.map(c => c.id).join(', ') || 'none yet, make some with openrappter estate'}.`);
       if (o.voice !== undefined && o.voice !== 'on' && o.voice !== 'off') throw new Error('--voice is on or off.');
-      const senses = o.senses === undefined ? undefined : o.senses === 'none' ? [] : o.senses.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), there = sensesIn(homeDir());
+      const senses = o.senses === undefined ? undefined : o.senses === 'none' ? [] : o.senses.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), worn = mine.find(c => c.id === id), there = sensesIn(homeDir(), undefined, worn && traitsOf(homeDir(), worn.id, worn.traits).brings);
       const unknown = senses?.find(s => !there.has(s));
       if (unknown) throw new Error(unknown === 'voice' ? 'Voice mode has its own switch: --voice on.' : `There is no sense called ${unknown}. There are: ${[...there.keys()].join(', ')}. Make one: openrappter estate senses new ${unknown} "what it should say"`);
       const unless = (l: string[]) => l.length === 1 && l[0] === 'none' ? [] : l.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
@@ -137,6 +141,11 @@ export function registerEstateCommand(program: Command): void {
         const has = new Set(['Skill', 'HandOff']);
         for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) for (const [key, a] of await agentsIn(c.agentsDir)) has.add(a.metadata.name ?? key);
         for (const c of mine) if (!id || id === EVERYBODY || c.id === id) c.agents?.forEach(a => has.add(a));
+        // One that names no agents has all of them.
+        if (mine.some(c => (!id || id === EVERYBODY || c.id === id) && !c.agentsDir && !c.skillsDir && !c.agents)) {
+          const { AgentRegistry } = await import('../agents/AgentRegistry.js');
+          for (const [key, a] of await new AgentRegistry(fileURLToPath(new URL('../agents', import.meta.url))).getAllAgents()) { has.add(key); has.add(a.metadata?.name ?? key); }
+        }
         const wrong = tools.find(t => ![...has].some(h => h.toLowerCase() === t.toLowerCase()));
         if (wrong) throw new Error(`There is no tool called ${wrong}. There are: ${[...has].sort().join(', ')}.`);
       }
@@ -146,17 +155,20 @@ export function registerEstateCommand(program: Command): void {
         if (to === id || !mine.some(c => c.id === to)) throw new Error(to === id ? 'A rappter cannot give a question to itself.' : `There is no rappter called ${to}. Yours: ${mine.map(c => c.id).join(', ')}.`);
         return { to, when };
       }));
-      const { limits: old } = id ? ownTraits(homeDir(), id) : {}, limits = o.never || o.without || o.askFirst ? { ...old, ...(o.never ? { never: o.never.length === 1 && o.never[0] === 'none' ? [] : o.never } : {}), ...(o.without ? { without: unless(o.without) } : {}), ...(o.askFirst ? { ask: unless(o.askFirst) } : {}) } : undefined;
-      const set = { ...(o.reset ? { voice: null, speaker: null, style: null, senses: null, persona: null, limits: null, handoffs: null, name: null, emoji: null } : {}), ...(limits ? { limits } : {}), ...(ways ? { handoffs: ways } : {}), ...(o.persona !== undefined ? { persona: o.persona } : {}), ...(senses ? { senses } : {}), ...(o.voice ? { voice: o.voice === 'on' } : {}), ...(o.speaker !== undefined ? { speaker: o.speaker } : {}), ...(o.style !== undefined ? { style: o.style } : {}) };
+      // One more limit takes back none that is there; only "none" does.
+      const { limits: old = {}, handoffs: gave = [] } = id ? ownTraits(homeDir(), id) : {}, more = (had: string[] = [], now: string[]) => now.length ? [...new Set([...had, ...now])] : [];
+      const limits = o.never || o.without || o.askFirst ? { ...old, ...(o.never ? { never: o.never.length === 1 && o.never[0] === 'none' ? [] : more(old.never, o.never) } : {}), ...(o.without ? { without: more(old.without, unless(o.without)) } : {}), ...(o.askFirst ? { ask: more(old.ask, unless(o.askFirst)) } : {}) } : undefined;
+      const set = { ...(o.reset ? { voice: null, speaker: null, style: null, senses: null, persona: null, handoffs: null, basic: null, name: null, emoji: null } : {}), ...(limits ? { limits } : {}), ...(ways ? { handoffs: ways.length && !o.reset ? [...gave.filter(g => !ways.some(w => w.to === g.to && w.when === g.when)), ...ways] : ways } : {}), ...(o.withoutAi !== undefined ? { basic: o.withoutAi === 'none' ? null : o.withoutAi } : {}), ...(o.persona !== undefined ? { persona: o.persona } : {}), ...(senses ? { senses } : {}), ...(o.voice ? { voice: o.voice === 'on' } : {}), ...(o.speaker !== undefined ? { speaker: o.speaker } : {}), ...(o.style !== undefined ? { style: o.style } : {}) };
       if (Object.keys(set).length) {
         if (!id) throw new Error('Say which rappter, or all.');
         setTraits(homeDir(), id, set);
+        if (o.reset && ownTraits(homeDir(), id).limits) console.log('Its limits stay. Take them back by name: --without none, --ask-first none, --never none.');
       }
       for (const c of mine) if (!id || id === EVERYBODY || c.id === id) {
         const it = traitsOf(homeDir(), c.id, c.traits), { limits = {} } = it;
         console.log(`${it.emoji ?? c.emoji ?? '🦖'} ${c.id}: ${[it.card && `wears ${it.card}`, `voice mode ${it.voice ? 'on' : 'off'}`, it.speaker && `speaks as ${it.speaker}`, it.senses?.length && `also says it as ${it.senses.join(', ')}`, it.style && `answers: ${it.style}`].filter(Boolean).join(', ')}`);
         for (const line of [it.persona && `is: ${it.persona.replace(/\s+/g, ' ').slice(0, 160)}`, limits.never && `never: ${limits.never.join('; ')}`, limits.without && `without: ${limits.without.join(', ')}`, limits.ask && `asks you first: ${limits.ask.join(', ')}`,
-          ...(it.handoffs ?? []).map(h => `gives to ${h.to}: ${h.when}${mine.some(m => m.id === h.to) ? '' : ' (not here)'}`), it.shut]) if (line) console.log(`     ${line}`);
+          ...(it.handoffs ?? []).map(h => `gives to ${h.to}: ${h.when}${mine.some(m => m.id === h.to) ? '' : ' (not here)'}`), it.basic && `without an AI: ${it.basic}`, it.shut]) if (line) console.log(`     ${line}`);
       }
       if (!mine.length) console.log('There are no rappters yet. Make some: openrappter estate');
     }));
@@ -183,7 +195,7 @@ export function registerEstateCommand(program: Command): void {
     const [{ keepCard, opened }, { ownTraits, setTraits }, { SoulStore }] = await Promise.all([import('../gateway/character.js'), import('../gateway/traits.js'), import('../gateway/soul-store.js')]);
     if (!await new SoulStore(join(homeDir(), 'souls')).load(id)) throw new Error(`There is no rappter called ${id}.`);
     const card = opened(await cardAt(file)), { name, stayed } = keepCard(homeDir(), card.source), { card: _before, limits: _hold, ...own } = ownTraits(homeDir(), id);
-    showCard(card);
+    await showCard(card);
     setTraits(homeDir(), id, { card: name });
     console.log(`\n${id} wears ${name} from its next question. Take it off: openrappter estate card off ${id}`);
     if (stayed.length) console.log(`You have your own ${stayed.join(', ')}, so that stays.`);

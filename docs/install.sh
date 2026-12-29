@@ -2110,6 +2110,7 @@ save_github_token_to_env() {
 opening_follows() {
     [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
     ! grep -qs '"setupComplete": *true' "$INSTALL_DIR/config.json" || return 1
+    [[ "$(detect_existing_install)" == none ]] || return 1
     somebody_there
 }
 somebody_there() { { : </dev/tty; } 2>/dev/null; }
@@ -2994,7 +2995,7 @@ main() {
     fi
     if [[ "$opens" == true && -n "$OPENRAPPTER_BIN" ]]; then
         # Whatever happens in it, the installation is done.
-        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || true
+        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: openrappter onboard"
     fi
 
     # Repeat the activation reminder AFTER onboard (so user sees it last)

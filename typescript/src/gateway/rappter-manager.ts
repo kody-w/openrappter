@@ -24,7 +24,8 @@ import { dirname } from 'node:path';
 import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
-import { inWords, setTraits, traitsOf, type Traits, type TraitsNow } from './traits.js';
+import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
+import { howTo, plainly } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -275,7 +276,7 @@ export class RappterSoul {
     const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
-    const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses);
+    const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
     this.agents = kept(own, traits.limits);
     // Only to those that are here, and never back to one that is waiting for this answer.
     const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
@@ -291,11 +292,30 @@ export class RappterSoul {
       if (!this.config.model && model) thinker.setModel(model);
       if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
-    const { content, agentLogs } = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`);
+    const { modelUnavailable } = await import('./later.js');
+    let answered: { content: string; agentLogs: string[] };
+    try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`); }
+    catch (error) {
+      if (!modelUnavailable(error)) throw error;
+      const { text, tool, to } = await this.withoutModel(message, tools, ways, traits.basic, chain);
+      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : [] }) };
+    }
+    const { content, agentLogs } = answered;
     const { answer: response, parts } = split(content, ['|||VOICE|||', ...senses.map(s => s.delimiter)]), heard = parts.get('|||VOICE|||');
     const said = Object.fromEntries(senses.filter(s => parts.get(s.delimiter)).map(s => [s.response_key, parts.get(s.delimiter)]));
     return { soulId: this.id, soulName: name, durationMs: Date.now() - start,
       result: JSON.stringify({ ...said, ...(handOff?.to.length ? { handed_to: handOff.to } : {}), status: 'success', soul: this.id, response, senses: senses.filter(s => said[s.response_key]).map(s => ({ name: s.name, key: s.response_key })), voice_mode: voice, ...(voice ? { voice_response: heard || forSpeech(response), speaker } : {}), agentLogs }) };
+  }
+  /** Basic work goes on: what is named is done, by the same tools within the same limits. What needs thinking is not made up. */
+  private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
+    const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
+    if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
+    const did = await plainly(message, tools);
+    if (did) return did;
+    const usual = basic ? await plainly(basic, tools) : undefined;
+    if (usual) return { ...usual, text: `No AI answers right now, so I cannot think about that. This is what I do without one (${basic}):\n\n${usual.text}` };
+    const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
+    return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
   }
   private thinker?: Assistant;
   private readonly asks = new ApprovalSession();
@@ -348,7 +368,7 @@ export class RappterSoul {
       // and a _soul handle for soul-to-soul summons
       const results: Record<string, unknown> = {};
       for (const [name, agent] of agentEntries) {
-        const no = asksFor(limits, name) ? await permit(this.asker, name, { query: message }) : undefined;
+        const no = asksFor(limits, name) || asksFor(limits, agent.metadata?.name ?? name) ? await permit(this.asker, name, { query: message }) : undefined;
         const agentResult = no ?? await withAgentLock(agent, () =>
           agent.execute({
             query: message,

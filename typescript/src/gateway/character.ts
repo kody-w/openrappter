@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { addSense, readSense, sensesDir } from './senses.js';
-import { cardFile, cardsDir, inWords, isCharacter, outOfCard, readCharacter, type Traits } from './traits.js';
+import { sensesDir } from './senses.js';
+import { cardFile, cardsDir, inWords, isCharacter, outOfCard, readCharacter, type TraitsNow } from './traits.js';
 
 /** A name a file can have: "Pirate Bookkeeper" is pirate_bookkeeper. */
 export const slug = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 60) || 'character';
@@ -10,8 +10,8 @@ export const slug = (name: string) => name.toLowerCase().normalize('NFKD').repla
  * A character as a card: one agent.py as RAR has them. OpenRappter reads the character in it and keeps its limits. Put into any Brainstem's
  * agents folder it does what words can do there: it tells that Brainstem who it is.
  */
-export function cardOf(home: string, called: { name: string; emoji?: string; description: string }, { card: _worn, ...traits }: Traits, today = new Date()): { name: string; source: string } {
-  const own = Object.fromEntries((traits.senses ?? []).map(s => [s, join(sensesDir(home), `${s}_sense.py`)] as const).filter(([, path]) => existsSync(path)).map(([s, path]) => [s, readFileSync(path, 'utf8')]));
+export function cardOf(home: string, called: { name: string; emoji?: string; description: string }, { card: _worn, brings = {}, shut: _shut, ...traits }: TraitsNow, today = new Date()): { name: string; source: string } {
+  const own = Object.fromEntries((traits.senses ?? []).flatMap(s => { const path = join(sensesDir(home), `${s}_sense.py`), source = existsSync(path) ? readFileSync(path, 'utf8') : Object.hasOwn(brings, s) ? brings[s] : undefined; return source ? [[s, source]] : []; }));
   const name = traits.name ?? called.name, id = slug(name), kind = id.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join('');
   const character = { schema: 'rapp-character/1.0', description: called.description, ...traits, name, emoji: traits.emoji ?? called.emoji, ...(Object.keys(own).length ? { own_senses: own } : {}) };
   // Python reads a backslash in a text as the start of something, and three quotes as its end.
@@ -73,14 +73,13 @@ export function opened(path: string) {
   return { source, ...readCharacter(source) };
 }
 
-/** Keep a card, so that a rappter can wear it. An own sense of the same name stays as it is. */
+/** Keep a card, so that a rappter can wear it. The senses it brings stay in it, for its wearer; an own one of the same name goes first. */
 export function keepCard(home: string, source: string): { name: string; stayed: string[] } {
   const { traits, senses } = readCharacter(source), name = slug(traits.name ?? 'character'), file = cardFile(home, name), stayed: string[] = [];
   if (existsSync(file) && readFileSync(file, 'utf8') !== source) throw new Error(`There is another card called ${name} already: ${file}. Move it away first.`);
-  for (const [sense, text] of Object.entries(senses)) readSense(text, `${sense}_sense.py`); // All of them, before the first is kept.
   for (const [sense, text] of Object.entries(senses)) {
     const there = join(sensesDir(home), `${sense}_sense.py`);
-    if (!existsSync(there)) addSense(home, text, `${sense}_sense.py`); else if (readFileSync(there, 'utf8') !== text) stayed.push(sense);
+    if (existsSync(there) && readFileSync(there, 'utf8') !== text) stayed.push(sense);
   }
   mkdirSync(cardsDir(home), { recursive: true, mode: 0o700 });
   writeFileSync(file, source, { mode: 0o600 });

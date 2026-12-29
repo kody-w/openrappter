@@ -24,6 +24,8 @@ export interface Ui {
 export interface Hands {
   find(): Promise<Found>;
   local(): Local | undefined;
+  /** Does anything answer at that address just now? A quick look, no question. */
+  there(url: string): Promise<boolean>;
   keepLocal(set: Local): void;
   /** Ask a model one question that needs a tool. */
   tryLocal(at: { url: string; model?: string }): Promise<{ model: string; tools: boolean }>;
@@ -50,35 +52,48 @@ export const talkers = (models: string[]) => models.filter(m => !notForTalk.test
 export const short = (model: string) => model.split('/').at(-1)!.replace(/:latest$/, '').replace(/[-_]?gguf(?::\S+)?$/i, '').replace(/[-_](?:uncensored|instruct|it|chat|q\d\w*)(?=[-_:]|$)/gi, '') || model;
 const from = (p: Place, pack: Place[]) => pack.includes(p) ? `from ${p.name}` : 'on this computer';
 
+const ONE_TRY = 60_000, ALL_TRIES = 150_000;
+/** A model that takes longer than this for its first answer is none to begin with. */
+async function soon<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error('it takes too long')), ms); })]); } finally { clearTimeout(timer); }
+}
+
 /** Someone to think with, from what is here. Nothing is asked: a sign-in of theirs goes first, then a model on this computer, then one of the pack. */
-export async function settle(found: Found, hands: Pick<Hands, 'local' | 'keepLocal' | 'tryLocal'>, tried = new Set<string>()): Promise<Thinker | null> {
+export async function settle(found: Found, hands: Pick<Hands, 'local' | 'keepLocal' | 'tryLocal' | 'there'>, tried = new Set<string>()): Promise<Thinker | null> {
   const set = hands.local(), places = [...found.here, ...found.pack].flatMap(p => talkers(p.models).slice(0, 3).map(model => ({ p, model }))).filter(c => !tried.has(`${c.p.url} ${c.model}`));
+  const works = !!set && !tried.has(`${set.url} ${set.model}`) && await hands.there(set.url);
+  // What they chose stays: only their own model, and shared with the pack.
+  const keep = ({ p, model }: { p: Place; model: string }) => hands.keepLocal({ url: p.url, model, only: set?.only, share: set?.share && found.here.includes(p) });
   const words = ({ p, model }: { p: Place; model: string }) => `${short(model)} ${from(p, found.pack)}`;
   if (found.token && !set?.only) {
-    if (set) return { name: 'GitHub Copilot', backup: set.model ? short(set.model) : 'your own model' };
+    if (set) return !works ? { name: 'GitHub Copilot' } : { name: 'GitHub Copilot', backup: set.model ? short(set.model) : 'your own model' };
     if (!places.length) return { name: 'GitHub Copilot' };
-    hands.keepLocal({ url: places[0].p.url, model: places[0].model }); // It answers when the cloud does not.
+    keep(places[0]); // It answers when the cloud does not.
     return { name: 'GitHub Copilot', backup: words(places[0]) };
   }
-  if (set && !tried.has(`${set.url} ${set.model}`)) return { name: set.model ? short(set.model) : 'your own model' };
+  if (works) return { name: set.model ? short(set.model) : 'your own model' };
   let talks: typeof places[number] | undefined;
+  const until = Date.now() + ALL_TRIES;
   for (const c of places) {
-    const { tools } = await hands.tryLocal({ url: c.p.url, model: c.model }).catch(() => ({ tools: undefined }));
+    const left = until - Date.now();
+    if (left <= 0) break;
+    const { tools } = await soon(Math.min(ONE_TRY, left), hands.tryLocal({ url: c.p.url, model: c.model })).catch(() => ({ tools: undefined }));
     if (tools === undefined) { tried.add(`${c.p.url} ${c.model}`); continue; }
     if (tools) { talks = c; break; }
     talks ??= c; // One that can only talk is better than none.
   }
   if (!talks) return null;
-  hands.keepLocal({ url: talks.p.url, model: talks.model });
+  keep(talks);
   return { name: words(talks) };
 }
 
 /** Nothing here thinks yet: the person chooses once. Null: not now. */
 async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | null> {
   for (;;) {
-    const fits = await hands.fits();
+    const fits = await hands.fits(), set = hands.local();
     const how = await ui.pick('I need something to think with. What suits you?', [
-      { value: 'github', label: 'My GitHub account', hint: 'it needs Copilot; you type a short code on any device' },
+      { value: 'github', label: 'My GitHub account', hint: set?.only ? 'until now only your own model answers; with this your questions go to GitHub as well' : 'it needs Copilot; you type a short code on any device' },
       ...('model' in fits ? [{ value: 'model', label: 'A model on this computer', hint: `${fits.gb} GB to download, no account, nothing leaves this computer` }] : []),
       { value: 'later', label: 'Not now' },
     ]);
@@ -88,12 +103,13 @@ async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | nul
       if (how === 'github') {
         found.token = await hands.signIn((code, url) => { ui.say(`Open ${url} and type\n\n    ${code}\n`); b = ui.busy('Waiting for you there'); });
         b?.stop('You are signed in.');
+        if (set?.only) hands.keepLocal({ ...set, only: false }); // They were told, and chose it.
         return await settle(found, hands);
       }
       if (!('model' in fits)) continue;
       b = ui.busy(`Downloading ${fits.model}`);
       const at = await hands.download(fits.model, text => b!.say(`Downloading ${fits.model}: ${text}`));
-      hands.keepLocal(at); b.stop(`${short(fits.model)} is here.`);
+      hands.keepLocal({ ...at, only: set?.only, share: set?.share }); b.stop(`${short(fits.model)} is here.`);
       return { name: `${short(fits.model)} on this computer` };
     } catch (error) { const why = `That did not work: ${error instanceof Error ? error.message : error}`; if (b) b.stop(why); else ui.say(why); }
   }

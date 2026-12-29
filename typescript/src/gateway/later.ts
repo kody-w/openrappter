@@ -19,7 +19,7 @@ export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
-type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
+type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number };
 /** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
 const bare = (text: string) => text.replace(/\bhttps?:\/\/[^\s"'<>\\]+/gi, url => url.replace(/[?#].*$/, '?…').replace(/\/\/[^/@]*@/, '//').split('/')
   .map((part, at) => at > 2 && part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/\.\w{2,5}$/.test(part) ? '…' : part).join('/'));
@@ -136,7 +136,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         for (const { question } of asked()) try { // As they are now: one can have been deleted.
           if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
           else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
-          news.set(place(question), [...news.get(place(question)) ?? [], said].slice(-5));
+          news.set(place(question), [...news.get(place(question)) ?? [], `OpenRappter told the person here: ${said}`].slice(-5));
         } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
       };
       if (result.status === 'success') await tell(isThere(result));
@@ -165,7 +165,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   news.delete(place(question));
   const turn: { question: Question; deleted?: true } = { question };
   turns.add(turn);
-  const told = heard ? { ...question, text: `[Since your last answer OpenRappter told the person here: ${heard.join(' ')}]\n\n${question.text}` } : question;
+  const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
     const go = () => answer(assistant, told, relay, signal, ran);
     return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
@@ -213,15 +213,26 @@ export function cancelDeferredChat(sessionId: string, only?: string) {
 }
 
 // Re-read after each await so questions appended during inference or delivery survive.
-function update(path: string, id: string, answer?: string, ran?: string[], began?: string[]) {
+function update(path: string, id: string, change?: Partial<Entry>) {
   const rows = entries(path);
   const index = rows.findIndex(row => row.id === id);
   if (index === -1) return false; // The conversation was deleted while inference ran.
-  if (began) Object.assign(rows[index], { began });
-  else if (answer === undefined) rows.splice(index, 1);
-  else Object.assign(rows[index], { answer, ran });
+  if (change) Object.assign(rows[index], change);
+  else rows.splice(index, 1);
   writeEntries(path, rows);
   return true;
+}
+
+/** A sending that failed can have arrived all the same, so it is not repeated for ever: at the next round, then three times more, over some six hours. */
+const waits = [0, 30, 90, 240].map(minutes => minutes * 60_000);
+
+/** There was no way to the other side, so nothing can have arrived. Such a sending waits, and is no try. */
+function neverLeft(error: unknown): boolean {
+  const { code, syscall, cause, errors, message } = (error ?? {}) as { code?: unknown; syscall?: unknown; cause?: unknown; errors?: unknown[]; message?: unknown };
+  if (Array.isArray(errors) && errors.length) return errors.every(neverLeft);
+  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'UND_ERR_CONNECT_TIMEOUT'].includes(String(code)) || (code === 'ETIMEDOUT' && syscall === 'connect') ||
+    // No safe line, so nothing was said on it: a hotel's login page, for one.
+    /^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
 }
 
 let draining = false;
@@ -248,6 +259,7 @@ export async function drainLater(
         ? !!server.deliverDeferredChat || server.getConnections().some(conn => conn.authenticated)
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
       const heard = () => channel === 'webchat' || (channels.hears?.(entry) ?? true);
+      if (entry.next && entry.next > Date.now() && entry.next <= Date.now() + waits.at(-1)!) continue; // Further ahead than any wait: the clock was set back.
       try {
         if (!heard()) { update(path, id); continue; }
         if (!entry.answer) {
@@ -255,7 +267,7 @@ export async function drainLater(
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
           entry.answer = await answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; });
-          if (!update(path, id, entry.answer, entry.ran)) continue;
+          if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined, next: undefined })) continue;
         }
         if (!connected()) continue;
         if (!heard()) { update(path, id); continue; }
@@ -268,10 +280,23 @@ export async function drainLater(
         }
       } catch (error) {
         const more = beganWith(error);
-        if (more.length) update(path, id, undefined, undefined, keepBegan([...entry.began ?? [], ...more]));
+        if (more.length) update(path, id, { began: keepBegan([...entry.began ?? [], ...more]) });
         if (error instanceof ModelClosedError) { closed = true; continue; } // The others wait for the same service; what is answered still goes out.
         console.error(`Deferred reply ${id} failed:`, error);
-        continue;
+        // It waits for the AI, or for the way to that chat, however long that takes. The web chat knows an answer it has already.
+        if (entry.answer ? channel === 'webchat' || neverLeft(error) : modelUnavailable(error)) continue;
+        const row = entries(path).find(one => one.id === id), tries = (row?.tries ?? 0) + 1;
+        if (tries <= waits.length) { update(path, id, { tries, next: Date.now() + waits[tries - 1] }); continue; }
+        console.error(`Deferred reply ${id} is given up after ${tries} tries.`);
+        // Who was promised an answer hears that there is none.
+        if (!entry.answer) {
+          const used = [...new Set((row?.began ?? []).filter(line => line !== notAll).map(line => line.split(' ')[0]))].join(', ');
+          const said = `I tried ${tries} times to answer this and could not: "${entry.text.slice(0, 200)}". ${used ? `Before that I used ${used}, so look whether it is done before you ask me again.` : 'Ask me again if you still need it.'}`;
+          if (update(path, id, { answer: said, tries: undefined, next: undefined }) && used)
+            news.set(place(entry), [...news.get(place(entry)) ?? [], `You broke off while you answered the person, who hears of that. You had used: ${row!.began!.join('; ')}. Do not do that a second time, unless the person says that it was not done.`].slice(-5));
+          continue;
+        }
+        news.set(place(entry), [...news.get(place(entry)) ?? [], `Your answer to these words of the person could not be sent, or perhaps it was, and the person was not told of that: ${JSON.stringify(entry.text.slice(0, 200))}.`].slice(-5));
       }
       update(path, id);
     }

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { blocked, runPeerTask } from './ask-first.js';
 import { cardSeconds, directTimeout } from '../lan/outbox.js';
 import { answer, listOpen } from '../needs/index.js';
+import { GitAgent } from '../agents/GitAgent.js';
+import { MessageAgent } from '../agents/MessageAgent.js';
 
 async function nextCard(title: string) {
   for (let i = 0; i < 200; i++) {
@@ -32,6 +34,29 @@ describe('peer tasks ask the person on this machine', () => {
     await answer((await nextCard('Studio Mac')).id, 2, 'test');
     expect(await other).toContain('declined');
     expect(ran).toBe(2);
+  }, 20_000);
+
+  it('asks again before anything others will see, also when the task itself was let in for the session', async () => {
+    const did: string[] = [];
+    const git = new GitAgent({ execFn: (program, args) => { did.push([program, ...args].join(' ')); return { stdout: '', stderr: '' }; } });
+    const message = new MessageAgent({ get: () => ({}), sendMessage: async (m: { content: string }) => { did.push(m.content); } });
+    const pr = () => git.execute({ action: 'pr', title: 'Red boat', body: 'All of the text' });
+    const send = () => message.execute({ action: 'send', channelId: 'slack', recipient: 'Bo', content: 'Come home' });
+
+    const first = runPeerTask('Office PC', 'x', async () => 'let in');
+    await answer((await nextCard('Office PC')).id, 3, 'test'); await first;
+    for (const [work, title, all] of [[pr, 'Red boat', 'All of the text'], [send, 'Bo', 'Come home']] as const) {
+      for (const choice of [2, 1]) {
+        did.length = 0;
+        const done = runPeerTask('Office PC', 'x', work), card = await nextCard(title);
+        expect(card.class).toBe('publish'); // Never answered for the owner.
+        expect(card.ctx).toContain(all); expect(did).toEqual([]);
+        await answer(card.id, choice, 'test');
+        expect(await done).toContain(choice === 1 ? 'success' : 'declined'); expect(did).toHaveLength(choice === 1 ? 1 : 0);
+      }
+    }
+    // The owner's own words need no second yes.
+    did.length = 0; expect(await pr()).toContain('success'); expect(await send()).toContain('success'); expect(did).toHaveLength(2);
   }, 20_000);
 
   it('keeps the card open as long as the sender asked, not a fixed five minutes', async () => {

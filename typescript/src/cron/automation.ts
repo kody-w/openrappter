@@ -163,7 +163,7 @@ export class Automation {
   /** `ran`: what was done before the model stopped answering. That is not done a second time. */
   private async without(job: CronJob, ran: Step[]): Promise<string> {
     const it = this.read().learned[job.id];
-    const knows = it?.for === words(job) && it.times >= PRACTICED && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
+    const knows = it?.for === words(job) && it.times >= PRACTICED && !it.steps.some(s => WRITES_CODE.includes(s.tool)) && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
     if (knows) {
       this.change(k => { delete k.waiting[job.id]; });
       const text = await this.take(job, it.steps.slice(ran.length));

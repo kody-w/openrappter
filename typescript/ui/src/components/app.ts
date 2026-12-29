@@ -133,10 +133,9 @@ export class OpenRappterApp extends LitElement {
     try {
       // Every new connection, after a drop too, hears nothing until it asks.
       gateway.on('connected', () => { void this.listen().catch(() => { /* It dropped again; the next one asks. */ }); });
+      gateway.on('heartbeat', () => this.requestUpdate()); // The time it has been running moves on.
       await gateway.connect();
       this.connected = true;
-
-      gateway.on('heartbeat', () => this.requestUpdate()); // The time it has been running moves on.
     } catch (error) {
       console.error('Failed to connect to gateway:', error);
       this.connected = false;

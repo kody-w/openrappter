@@ -66,16 +66,16 @@ export class GatewayClient {
   connect(): Promise<void> {
     this.stopped = false;
     return this.opening = new Promise((resolve, reject) => {
-      let settled = false;
-      const late = setTimeout(() => { if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); this.ws?.close(); } }, 10_000);
+      let settled = false, ws: WebSocket;
+      const late = setTimeout(() => { if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); ws?.close(); } }, 10_000);
       try {
-        this.ws = new WebSocket(this.url);
+        ws = this.ws = new WebSocket(this.url);
       } catch (e) {
         reject(e);
         return;
       }
 
-      this.ws.onopen = async () => {
+      ws.onopen = async () => {
         this.reconnectAttempts = 0;
         try {
           await this.sendConnect();
@@ -89,7 +89,8 @@ export class GatewayClient {
         }
       };
 
-      this.ws.onclose = () => {
+      ws.onclose = () => {
+        if (this.ws !== ws && this.ws) { clearTimeout(late); return; } // An older one: the connection that counts goes on.
         this.connected = false;
         clearTimeout(late);
         if (!settled) { settled = true; reject(new Error('Connection closed')); }
@@ -98,11 +99,11 @@ export class GatewayClient {
         if (!this.stopped) this.scheduleReconnect();
       };
 
-      this.ws.onerror = () => {
+      ws.onerror = () => {
         if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); }
       };
 
-      this.ws.onmessage = (ev) => {
+      ws.onmessage = (ev) => {
         this.handleMessage(ev.data as string);
       };
     });

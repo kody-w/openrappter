@@ -11,7 +11,7 @@ import { homeDir } from '../lan/peers.js';
  * When one is due it goes the way of every later answer (later.ts), which knows how to wait for a chat that is not connected.
  */
 export interface Where { channel: string; conversationId: string; sessionId: string; from?: string }
-export interface Reminder extends Where { id: string; due: string; what: string; text: string; set: string }
+export interface Reminder extends Where { id: string; due: string; what: string; text: string; set: string; kind?: 'timer' | 'alarm' }
 
 /** The chat that is being answered just now. Outside of one, such as on the command line, a reminder goes to a chat of its own. */
 export const askedIn = new AsyncLocalStorage<Where>();
@@ -152,6 +152,78 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   return when === 'half' ? when : { what, when };
 }
 
+const PLEASE = String.raw`^(?:(?:ok|okay|hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*`;
+const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, 'twenty-five': 25, 'twenty five': 25, thirty: 30, forty: 40, 'forty-five': 45, 'forty five': 45, fifty: 50, sixty: 60, ninety: 90, 'half an': 0.5, 'half a': 0.5, 'a quarter of an': 0.25 };
+const N = String.raw`\d{1,4}(?:\.5)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|')}`;
+const LONG = String.raw`(?:(?<h>${N})[ -]?(?:hours?|hrs?|h)\b(?<more> and a half)?(?:,? (?:and )?(?<hm>${N})[ -]?(?:minutes?|mins?|m)\b)?|(?<m>${N})[ -]?(?:minutes?|mins?|m)\b(?<more2> and a half)?|(?<s>${N}|a few)[ -]?(?:seconds?|secs?|s)\b)`;
+/** How many minutes that is. */
+const lasts = (g: Record<string, string | undefined>) => { const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word); return g.h ? (n(g.h) + (g.more ? 0.5 : 0)) * 60 + n(g.hm) : n(g.m) + (g.more2 ? 0.5 : 0); };
+const LABEL = String.raw`(?: (?:to|for|called) (?<label>.+))?`;
+/** A timer runs for a while: "set a timer for 5 minutes", "a 10 minute timer for the pasta", "timer 20 min". */
+const TIMERS = [String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?|an? )?timer(?: (?:for|of|to|in))? ${LONG}${LABEL}`, String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the )?|an? )?${LONG} timer${LABEL}`].map(one => new RegExp(`${PLEASE}${one}$`, 'i'));
+/** An alarm goes off at a time of day, and somebody asks for it: "the alarm at 3 am" is a sentence about one. */
+const ALARM = new RegExp(String.raw`${PLEASE}(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?alarm(?: clock)?(?: to go off)?|(?<wake>wake me(?: up)?)) (?<rest>.+)$`, 'i');
+const OFTEN = /\b(?:every|each|daily|weekly|weekdays?|weekends?)\b/i;
+/** What is no name for a timer: a time that is left over, or a number that may be one. */
+const PARTS = 'morning|afternoon|evening|night';
+const AGAINST = new RegExp(String.raw`^(?:the |all |all the )?(?:next \w+ )?(?:(?:${[...DAYS, PARTS].join('|')})s|days|weeks?|months?)$`, 'i');
+const TIMELIKE = new RegExp(String.raw`^\W*\d|^(?:noon|midnight)\b|^(?:the |this )?(?:${PARTS})$|^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: ?(?:[ap]\.?m\.?|o'?clock))?$`, 'i');
+const leftOver = (label = '') => OFTEN.test(label) || AGAINST.test(label) ? 'again' as const : TIMELIKE.test(label) || ANOTHER.test(label) ? 'unclear' as const : undefined;
+/** "Set a timer for 5 minutes in my app" is work for the AI. */
+const CODE = /\b(?:app|code|script|function|component|callback|website|web ?page|server|python|javascript|react)\b/i;
+
+export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
+/** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
+export function timerFrom(message: string, now = new Date()): Timed | 'when' | 'short' | 'again' | 'unclear' | 'half' | undefined {
+  const text = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  if (CODE.test(text)) return;
+  const bare = new RegExp(String.raw`${PLEASE}(?:set|start|give)(?: me| up)? (?:an? |the |my )?(?:timer|alarm)(?: (?:for|to|at) \d{1,4})?$`, 'i').exec(text);
+  if (bare && !(/alarm/i.test(text) && /\d$/.test(text))) return 'when'; // "A timer for 5": minutes, or five o'clock?
+  const timer = TIMERS.map(one => one.exec(text)?.groups).find(it => !!it);
+  if (timer) {
+    if (timer.s) return 'short';
+    const left = leftOver(timer.label);
+    if (left) return left;
+    const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word), minutes = lasts(timer);
+    if (!(minutes >= 1)) return 'short';
+    const said = [timer.h && `${timer.h} ${n(timer.h) > 1 ? 'hours' : 'hour'}${timer.more ?? ''}`, (timer.hm ?? timer.m) && `${timer.hm ?? timer.m} ${n(timer.hm ?? timer.m) > 1 ? 'minutes' : 'minute'}${timer.more2 ?? ''}`].filter(Boolean).join(' ').toLowerCase();
+    return { what: timer.label ?? `time is up (${said})`, when: new Date(now.getTime() + minutes * 60_000), kind: 'timer' };
+  }
+  const it = ALARM.exec(text)?.groups;
+  if (!it) return;
+  // The whole of it is a time, or what stands before "to" or "for" is; "quarter to 9" has a "to" of its own.
+  const rest = it.rest.trim(), cuts = [rest.length, ...[...rest.matchAll(/ (?:to|for|called) /gi)].map(cut => cut.index).reverse()];
+  for (const cut of cuts) {
+    const all = rest.slice(0, cut).replace(/^for /i, ''), said = all.replace(/ (?:every (?:day|morning|evening|night|week|\w+day)|daily|on weekdays|on weekends)$/i, ''), label = rest.slice(cut).replace(/^ (?:to|for|called) /i, '');
+    const when = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
+    if (!when) continue;
+    if (all !== said) return 'again';
+    const before = /\b(\d{1,2}) to (?:\d|noon|midnight)/i.exec(said)?.[1]; // "7 to 8 am" is a stretch of time, "10 to 8" is not.
+    const left = before && !['5', '10', '20', '25'].includes(before) || /^(?:at )?(?:5|10) to (?:5|noon|midnight)$/i.test(said) ? 'unclear' : leftOver(label);
+    if (left) return left;
+    return when === 'half' ? when : { what: label || (it.wake ? 'wake up' : 'your alarm'), when, kind: 'alarm' };
+  }
+  return OFTEN.test(rest) && ANOTHER.test(rest) ? 'again' : undefined;
+}
+
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of|is|it)$/.test(word));
+/** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant. Undefined when it is no such sentence. */
+export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[] } | undefined {
+  // "Cancel the 5 minute timer" is "cancel the timer for 5 minutes".
+  const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, '').replace(new RegExp(`\\b(the|my|that) (${LONG}) timer$`, 'i'), '$1 timer for $2');
+  const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off)(?: (?:all )?(?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
+  if (!it) return;
+  const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
+  if (it.rest && !wanted.length) return; // "The timer from firing twice".
+  const time = about && /[ap]\.?m\b|:\d/i.test(about) ? timeFrom(about, now) ?? timeFrom(`at ${about}`, now) : undefined;
+  const long = about && new RegExp(`^${LONG}$`, 'i').exec(about)?.groups, minutes = long && !long.s ? lasts(long) : undefined;
+  const ofKind = all.filter(one => kind === 'reminder' || one.kind === kind);
+  const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); 
+    if (minutes) return Math.abs((due.getTime() - Date.parse(one.set)) / 60_000 - minutes) < 0.5; // For how long it was set, not a number that stands in it.
+    return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && due.getTime() === time.getTime(); });
+  return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant }; // None of that kind is set, so it is about something else.
+}
+
 /** Of "remind me to call the bank", with no time in it: what to do. */
 export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
 
@@ -172,9 +244,9 @@ export function reminders(where?: Where): Reminder[] {
     } catch { return []; }
   }).filter(it => !where || it.channel === where.channel && it.conversationId === where.conversationId && it.sessionId === where.sessionId).sort((a, b) => a.due < b.due ? -1 : 1);
 }
-export function setReminder(what: string, when: Date, text = what): Reminder {
+export function setReminder(what: string, when: Date, text = what, kind?: Reminder['kind']): Reminder {
   const { channel, conversationId, sessionId, from } = askedIn.getStore() ?? OWN;
-  const it: Reminder = { id: randomBytes(3).toString('hex'), due: when.toISOString(), what: what.slice(0, 1000), text: text.slice(0, 1000), set: new Date().toISOString(), channel, conversationId, sessionId, ...(from ? { from } : {}) };
+  const it: Reminder = { id: randomBytes(3).toString('hex'), due: when.toISOString(), what: what.slice(0, 1000), text: text.slice(0, 1000), set: new Date().toISOString(), channel, conversationId, sessionId, ...(from ? { from } : {}), ...(kind ? { kind } : {}) };
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
   const next = join(folder(), `${it.id}.tmp`);
   writeFileSync(next, JSON.stringify(it), { mode: 0o600 }); renameSync(next, join(folder(), `${it.id}.json`));
@@ -185,7 +257,7 @@ export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`),
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
 export function onScreen(text: string) {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder" sound name "Glass"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', 'Reminder', text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }

@@ -2,6 +2,7 @@
  * Cron service - manages scheduled jobs
  */
 
+import { JobWaits } from './types.js';
 import type {
   CronJob,
   CronJobCreate,
@@ -209,7 +210,7 @@ export class CronService {
     try {
       let result: string;
       if (this.executor) {
-        result = await this.executor.execute(job.agentId, job.message);
+        result = await this.executor.execute(job.agentId, job.message, job);
       } else {
         result = `Executed: ${job.message}`;
       }
@@ -226,6 +227,11 @@ export class CronService {
       this.emit({ type: 'job:executed', jobId: id, timestamp: logEntry.completedAt, data: { result } });
       return result;
     } catch (err) {
+      if (err instanceof JobWaits) {
+        Object.assign(logEntry, { status: 'waiting', result: err.message, completedAt: new Date().toISOString() });
+        this.emit({ type: 'job:waiting', jobId: id, timestamp: logEntry.completedAt!, data: { result: err.message } });
+        return null;
+      }
       logEntry.status = 'error';
       logEntry.error = err instanceof Error ? err.message : String(err);
       logEntry.completedAt = new Date().toISOString();

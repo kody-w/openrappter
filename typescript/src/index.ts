@@ -525,7 +525,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
   const { CronService } = await import('./cron/service.js');
   const cronService = new CronService();
-  server.setCronService(await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json')));
+  const cronJobList = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
+  server.setCronService(cronJobList);
+  (await import('./agents/CronAgent.js')).scheduler.jobs = cronJobList; // The jobs the Cron agent makes are these, and run.
 
   await server.start();
 
@@ -572,34 +574,23 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setInterval(() => void live(), 5 * 60_000).unref();
 
   // ── Cron Service — load jobs and start scheduler ──
+  const { JobWaits } = await import('./cron/types.js');
+  const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
+  let going = false; // One that takes long is not started twice.
+  setInterval(() => { if (!going) { going = true; void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)).finally(() => { going = false; }); } }, 2000).unref();
+  setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({
-      execute: async (agentId: string, message: string) => {
+      execute: async (agentId, message, job) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
-          // Use the main assistant for 'Assistant' agentId
-          if (agentId === 'Assistant' || agentId === NAME) {
-            // Each cron job gets its own conversation key to prevent
-            // poisoned history from one job breaking others
-            const cronKey = `cron_${agentId}_${Date.now()}`;
-            const resp = await assistant.getResponse(message, undefined, undefined, cronKey);
-            // Strip voice delimiter from cron output
-            let content = resp.content;
-            const voiceIdx = content.indexOf('|||VOICE|||');
-            if (voiceIdx !== -1) content = content.substring(0, voiceIdx).trim();
-            console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
-            return content;
-          }
-          const agent = agents.get(agentId);
-          if (!agent) {
-            console.log(`${EMOJI} Cron error: Agent not found: ${agentId}`);
-            return `Agent not found: ${agentId}`;
-          }
-          const result = await agent.execute({ query: message });
-          console.log(`${EMOJI} Cron done: agent=${agentId} result=${result.slice(0, 80)}`);
-          return result;
+          const result = await automation.run(job, id => id === 'Assistant' || id === NAME);
+          const content = agentId === 'Assistant' || agentId === NAME ? result.split('|||VOICE|||')[0].trim() : result;
+          console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
+          return content;
         } catch (err) {
-          console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
+          if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
+          else console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
           throw err;
         }
       },

@@ -63,6 +63,22 @@ openrappter --task "Health look" --on RAPPTER-3     # the same on another comput
 For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
 and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
 
+## Scheduled jobs without an AI
+
+A job must not stop because an account has nothing left. So OpenRappter does each one in the first of these ways that works:
+
+1. **Its steps are named.** Words such as `Health look`, one step on each line, are done by those agents. No AI is asked, ever.
+2. **An AI does it:** the cloud model, or [a model of your own](local-model.md) when the cloud is out.
+3. **It is practiced.** When an AI took the very same steps twice running, with the same values, those steps are done again
+   without one. The answer says that nobody has read it. Jobs that changed an agent, or sent a message after looking at
+   something, are never repeated this way.
+4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
+   five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
+
+A step that needs your yes puts up its card, and the job goes on from there. The steps lie in `~/.openrappter/cron-steps.json`,
+readable only by you. The self-builder follows the same rule: an account with nothing left is no failed try, and it uses the
+other assistant when that one can.
+
 ## Found code is memory
 
 Somebody wrote such a job because they wanted something. Its code, documents, tests and log are the record of that wish, whoever

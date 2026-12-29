@@ -113,7 +113,7 @@ export function registerBuilderCommand(program: Command): void {
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
-    const why = /no coding assistant found|gh is not signed in|gh could not tell/.test(done.message) ? done.message : blind;
+    const why = /no coding assistant found|gh is not signed in|gh could not tell|has nothing left just now/.test(done.message) ? done.message : blind;
     const s = buildState(home);
     s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
     storeState(home, s);

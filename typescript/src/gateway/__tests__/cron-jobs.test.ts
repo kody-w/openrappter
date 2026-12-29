@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronService } from '../../cron/service.js';
 import { cronJobs, scheduleFrom } from '../cron-jobs.js';
 import { GatewayServer } from '../server.js';
+import { CronAgent, scheduler } from '../../agents/CronAgent.js';
 
 let home: string, file: string, service: CronService, server: GatewayServer, ran: string[];
 const rpc = async (method: string, params: object = {}) => {
@@ -51,6 +52,25 @@ describe('jobs from the pages', () => {
     await vi.waitFor(() => expect(ran).toEqual(['brief me', 'fail']));
     expect((await rpc('cron.runs', { jobId: job.id })).result.runs).toMatchObject([{ status: 'success', summary: 'did brief me', ts: expect.any(Number), durationMs: expect.any(Number) }]);
     expect((await rpc('cron.logs', { jobId: bad.id })).result.runs).toMatchObject([{ status: 'error', error: 'no luck' }]);
+  });
+
+  it('are the ones the Cron agent makes and changes, and without a gateway it says so', async () => {
+    const cron = new CronAgent(), ask = async (kw: Record<string, unknown>) => JSON.parse(await cron.perform(kw));
+    expect(await ask({ action: 'add', name: 'Look', schedule: '0 9 * * *', message: 'Health look' })).toMatchObject({ status: 'error', message: expect.stringContaining('gateway') });
+    const jobs = await cronJobs(service, file);
+    scheduler.jobs = jobs;
+    try {
+      const { jobId } = await ask({ action: 'add', name: 'Look', schedule: '0 9 * * *', message: 'Health look' });
+      expect((await rpc('cron.list')).result).toMatchObject([{ id: jobId, command: 'Health look', agentId: 'Assistant', enabled: true }]);
+      expect(await ask({ action: 'run', jobId: 'look' })).toMatchObject({ status: 'success' }); // By its name too.
+      await vi.waitFor(() => expect(ran).toEqual(['Health look']));
+      expect(await ask({ action: 'disable', jobId })).toMatchObject({ status: 'success' });
+      expect(service.getJob(jobId)?.enabled).toBe(false);
+      expect(await ask({ action: 'remove', jobId: 'nothing' })).toMatchObject({ status: 'error' });
+      expect(await ask({ action: 'add', name: 'Bad', schedule: 'soon', message: 'x' })).toMatchObject({ status: 'error' });
+      expect(await ask({ action: 'remove', jobId })).toMatchObject({ status: 'success' });
+      expect(service.listJobs()).toEqual([]);
+    } finally { scheduler.jobs = undefined; }
   });
 
   it('stay as they were left while they ran', async () => {

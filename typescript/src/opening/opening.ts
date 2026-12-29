@@ -150,6 +150,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
     let stoodIn = !!closed; // Said once, and not again after the first line.
     let out = false; // The last one who was asked did not answer, and nobody else is there yet.
     let signedIn = false;
+    const nowBy = (other: Thinker) => signedIn ? `Until GitHub Copilot is back, ${other.name} answers.` : `From now on I think with ${other.name}.`;
     /** Only when their own model was asked too and did not answer. */
     const next = async () => {
       signedIn ||= !!found.token;
@@ -162,7 +163,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
       const w = ui.busy('On it');
       try {
         const { text, by } = await hands.think(question, found.token, text => w.say(text));
-        w.stop('Here it is.'); ui.answer(text, by && !stoodIn ? `${thinker!.name} did not answer, so ${short(by)} did.` : undefined);
+        w.stop('Here it is.'); ui.answer(text, by && !stoodIn && thinker!.name === 'GitHub Copilot' ? `${thinker!.name} did not answer, so ${short(by)} did.` : undefined);
         stoodIn ||= !!by; out = false;
         await hands.done();
       } catch (error) {
@@ -174,10 +175,11 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
         const ran = ((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool);
         if (ran.length) { // Whoever is next would do it a second time.
           ui.say(`It had begun and used ${list([...new Set(ran)])}. Look whether it is done before you ask again.`);
-          if (out) thinker = await next() ?? thinker;
+          const other = out ? await next() : null;
+          if (other) { thinker = other; ui.say(nowBy(other)); }
         } else {
           let did = await hands.alone(question, error, true).catch(() => undefined);
-          if (!did && !out) ui.say('Say it in other words, or ask something else.');
+          if (!did && !out) ui.say(/HTTP 4|no choices/i.test(why) ? 'Say it in other words, or ask something else.' : 'Try it once more, or ask something else.');
           else if (!did) {
             // The same question goes to whoever is next. Nobody types it twice.
             let other = await next();
@@ -194,7 +196,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
     // Who only pressed Enter was not asked yet who else could think.
     if (thinker && out) {
       const w = ui.busy('Looking for another one to think with'), other = await next();
-      w.stop(other ? signedIn ? `Until GitHub Copilot is back, ${other.name} answers.` : `From now on I think with ${other.name}.` : 'Nobody else is here yet.');
+      w.stop(other ? nowBy(other) : 'Nobody else is here yet.');
       thinker = other ?? await choose(ui, hands, found);
     }
     if (!thinker) ui.say(ALONE);

@@ -60,8 +60,8 @@ it('while the service is closed it says so, does what needs no AI, and still ask
 
 it('does nothing a second time where the AI had begun, also not with the next one', async () => {
   let asked = 0; const thought: string[] = [];
-  const { lines } = await go({ found: { token: 't', pack: [member] }, say: ['Tell Alex', 'hi', ''], hands: { alone: async () => { asked++; return 'x'; }, think: async q => { thought.push(q); if (thought.length === 1) throw Object.assign(new Error('HTTP 503'), { ran: [{ tool: 'Message', args: {} }] }); return { text: 'Hi.' }; } } });
-  expect(asked).toBe(0); expect(thought).toEqual(['Tell Alex', 'hi']); expect(lines).toContain('It had begun and used Message. Look whether it is done before you ask again.');
+  const { lines } = await go({ found: { token: 't', here: [splash], pack: [member] }, say: ['Tell Alex', 'hi', ''], hands: { alone: async () => { asked++; return 'x'; }, think: async q => { thought.push(q); if (thought.length === 1) throw Object.assign(new Error('HTTP 503'), { ran: [{ tool: 'Message', args: {} }] }); return { text: 'Hi.' }; } } });
+  expect(asked).toBe(0); expect(thought).toEqual(['Tell Alex', 'hi']); expect(lines).toContain('Until GitHub Copilot is back, qwen4:35b from RAPPTER-2 answers.'); expect(lines).toContain('It had begun and used Message. Look whether it is done before you ask again.');
 });
 
 it('greets and remembers by itself only when no other AI is there', async () => {
@@ -89,6 +89,10 @@ it('leaves their own model alone when the question was at fault', async () => {
 });
 
 it('names who is silent rightly', async () => {
+  const alone = await go({ found: { here: [splash] }, say: ['hi', ''], hands: { think: async () => ({ text: 'Hi.', by: splash.models[0] }) } });
+  expect(alone.lines).toContain('= Hi.'); // It is the one who was asked.
+  let cut = 0; const torn = await go({ found: { token: 't', here: [splash] }, say: ['hi', 'hi', ''], hands: { think: async () => { if (!cut++) throw new Error('socket hang up'); return { text: 'Hi.' }; } } });
+  expect(torn.lines).toContain('Try it once more, or ask something else.'); expect(torn.lines).toContain('= Hi.');
   let n = 0; const think = async () => { if (!n++) throw new Error('HTTP 503'); return { text: 'Monday.', by: 'qwen4:35b' }; };
   const { lines } = await go({ found: { token: 't', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, say: ['Plan my week', ''], hands: { think } });
   expect(lines).toContain('= Monday.');

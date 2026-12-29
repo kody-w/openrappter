@@ -15,7 +15,7 @@ const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', '\n': '' };
 const plain = (text: string) => text.replace(/\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[\s\S])/g,
   (_, c: string) => c.length > 1 ? String.fromCodePoint(Math.min(0x10ffff, parseInt(c.slice(1), 16))) : ESCAPES[c] ?? (`"'\\`.includes(c) ? c : `\\${c}`));
 /** The text a name at the start of a line is given: one string, or several in brackets. Anything else is no text. */
-function textOf(source: string, name: string): string | undefined {
+export function textOf(source: string, name: string): string | undefined {
   const start = new RegExp(`^${name}[ \\t]*=[ \\t]*(\\(?)`, 'm').exec(source);
   if (!start) return;
   let at = start.index + start[0].length, text = '', any = false;

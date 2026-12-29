@@ -1,4 +1,5 @@
 // Every agent.py and SKILL.md on this computer: which are the person's own, which are only copies. It reads and changes nothing.
+import { isCharacter } from '../gateway/traits.js';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
@@ -73,7 +74,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       if (!kind) continue;
       try {
         const it = read(kind, path);
-        if (!it) continue;
+        if (!it || (kind === 'agent' && isCharacter(it.text))) continue; // A character card is worn, not used as a tool.
         if (secret.test(it.text)) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
         all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir) });

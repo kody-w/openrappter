@@ -18,7 +18,7 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
 
 **A rappter thinks before it acts.** It reads your question with the model and calls the agents it needs. None runs because it was found. It uses the sign-in and the model of your main chat. It does start the Python of its own agents to read what they are, so make rappters from files you trust. The gateway knows new rappters after its next start; `estate ask` knows them at once.
 
-**Each one has its own character.** Four things, for one rappter or for `all`:
+**Each one has its own character,** for one rappter or for `all`:
 
     openrappter estate traits maker --voice on --speaker Daniel
     openrappter estate traits maker --senses emoji,eli5
@@ -35,5 +35,29 @@ Voice mode is off unless you turn it on, as in the Brainstem. With it a rappter 
     openrappter estate senses add ~/Downloads/spark_sense.py       from a file, such as one from RAR
 
 A sense is one small `*_sense.py` file (`rapp-sense/1.0`, as in [RAR](https://github.com/kody-w/RAR/tree/main/stacks/senses)): a mark such as `|||EMOJI|||` and the words that ask for it. It is read as data and never run, and one you made can go to RAR as it is. Your own are in `~/.openrappter/senses` and go before one of the same name that came along. Other programs find each in the answer under its own name, such as `emoji_response`, and `senses` lists which came. Every sense makes an answer longer, so choose a few. For a brainstem of the table: `openrappter table senses business emoji,tldr`; the Brainstem's own files stay as they are.
+
+**Limits.** What a rappter may not do, for one or for `all`:
+
+    openrappter estate traits business --without Shell             it does not get this tool at all
+    openrappter estate traits business --ask-first Mail Price      you get a card before each use
+    openrappter estate traits business --never "give a discount"   it is told so
+
+The first two are kept by OpenRappter, whatever the model wants. A yes on a card counts once, for exactly what the card shows. The third is words, and a model mostly keeps to words: what must hold belongs in the first two. `--without all` leaves it no tools, `none` takes a kind back. Limits only add up: one set for all, one from a card and one set for this rappter hold together. If the settings cannot be read, a rappter still answers, without any tools. A limit is about the tool, not about what the tool's own program does once it runs.
+
+**Handoffs.** Rappters give each other what is not their work:
+
+    openrappter estate traits maker --handoff "business: anything about prices or money"
+
+The other one answers with its own tools and within its own limits, not those of the one that asked. It gets the question and not the conversation, and never hands it back in a circle.
+
+**Character cards.** Who a rappter is, as one file to keep, swap or share:
+
+    openrappter estate traits maker --persona "You are Bess, a pirate who keeps the books."
+    openrappter estate card save maker --name "Red Bess"
+    openrappter estate card wear business red_bess
+    openrappter estate card off business
+    openrappter estate card show ~/Downloads/red_bess_agent.py
+
+A card holds the name, the persona, voice, senses (with your own ones inside), style, limits and handoffs; no tools, memory or files. It is an ordinary `agent.py` as RAR has them, and a RAR card page (`.card.html`) that carries one can be worn too. Nothing in it runs in OpenRappter. The same file in the agents folder of any Brainstem tells that Brainstem who it is; there its limits are words only. What you set yourself goes before what the card says, except limits, which hold together. A card is words somebody chose, so look at it before a rappter wears it.
 
 **Tidying is small on purpose.** Only an agent file lying straight in Downloads, on the Desktop or in the home folder is moved, not one in a folder there, only when a rappter has the very same file, and never from a repo or a backup. It goes to `~/.openrappter/estate/aside`; nothing is deleted. `undo` puts it back and leaves alone what you changed since.

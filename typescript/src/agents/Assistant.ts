@@ -52,6 +52,8 @@ export interface AssistantConfig {
   homeAgents?: boolean;
   /** False: it writes no second, short answer to be heard (default: it does) */
   voice?: boolean;
+  /** Who it is, how it answers and what it never does, in words */
+  character?: string;
   /** What else to add after the answer, each with its own mark (gateway/senses.ts) */
   senses?: string[];
   /** Override workspace directory (default: ~/.openrappter/workspace) */
@@ -195,8 +197,9 @@ const now = learn.getLoadedAgents();
     this.config.model = model;
   }
 
-  setSenses(voice: boolean, prompts: string[]): void {
-    Object.assign(this.config, { voice, senses: prompts });
+  /** Who it is from now on, in a conversation that goes on. */
+  setCharacter(is: Pick<AssistantConfig, 'name' | 'character' | 'voice' | 'senses'>): void {
+    Object.assign(this.config, is);
   }
 
   /**
@@ -675,7 +678,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

@@ -853,6 +853,8 @@ export class OpenRappterChat extends LitElement {
   @state() private messages: Message[] = [];
   @state() private inputValue = '';
   @state() private thinks = true;
+  /** What another page wants to have asked. It goes into the box and is sent by the person. */
+  set draft(text: string) { if (text) this.inputValue = `${text} `; }
   @state() private sending = false;
   @state() private sessionKey: string | null = null;
   @state() private activeRunId: string | null = null;

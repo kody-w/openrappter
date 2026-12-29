@@ -482,12 +482,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Expose agents to UI
   server.setAgentList(() => {
-    const list: { id: string; type: string; description?: string }[] = [];
+    const list: { id: string; type: string; description?: string; parameters?: unknown; asks_first?: string[] }[] = [];
     for (const [id, agent] of agents) {
       list.push({
         id,
         type: agent.constructor?.name?.replace(/Agent$/, '').toLowerCase() ?? 'basic',
         description: agent.metadata?.description,
+        parameters: agent.metadata?.parameters,
+        asks_first: agent.metadata?.asks_first,
       });
     }
     return list;

@@ -76,3 +76,21 @@ it('removes a job only on the second click, and says on the page when something 
   await press('Really remove?');
   expect(call).toHaveBeenCalledWith('cron.remove', { jobId: 'a' });
 });
+
+it('shows what an agent says of itself and hands its action to the chat box, unsent', async () => {
+  await import('../components/agents.js');
+  history.replaceState(null, '', '/#agents');
+  const { call, root } = await open(true);
+  call.mockImplementation(async method => (method === 'agents.list' ? [{ id: 'CleanUp', description: 'Frees room. It asks first.', asks_first: ['clear'],
+    parameters: { properties: { action: { enum: ['look', 'clear'] }, folder: { type: 'string', description: 'Which folder' } }, required: ['folder'] } }, { id: 'Weather', description: 'The weather.' }] : []) as never);
+  (gateway as unknown as { handleEvent(e: unknown): void }).handleEvent({ event: 'connected' });
+  await new Promise(r => setTimeout(r, 20));
+  const page = root.querySelector('openrappter-agents')!.shadowRoot!;
+  expect([...page.querySelectorAll('summary')].map(s => s.textContent)).toEqual(['CleanUp Frees room.', 'Weather The weather.']);
+  expect(page.textContent).toContain('clear · asks you first'); expect(page.textContent).toContain('folder (needed)');
+  page.querySelector('button')!.click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(location.hash).toBe('');
+  expect(root.querySelector('openrappter-chat')!.shadowRoot!.querySelector('textarea')!.value).toBe('CleanUp look ');
+  expect(call.mock.calls.map(([m]) => m)).not.toContain('chat.send');
+});

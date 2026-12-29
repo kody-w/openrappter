@@ -300,14 +300,25 @@ export class CronService {
     this.timers.set(job.id, timer);
   }
 
+  /** When it is next due by this computer's clock. Undefined for one that never comes, such as 31 February. */
+  nextRun(schedule: string, from = new Date()): Date | undefined {
+    const [, , date, month, day] = resolveSchedule(schedule).split(' ').filter(p => p), at = new Date(from);
+    at.setMinutes(at.getMinutes() + 1, 0, 0);
+    for (let days = 0; days < 1500; days++) {
+      if (this.cronMatches(`* * ${date} ${month} ${day}`, at)) {
+        for (const today = at.getDate(); at.getDate() === today; at.setMinutes(at.getMinutes() + 1)) if (this.cronMatches(schedule, at)) return at;
+      } else at.setHours(24, 0, 0, 0);
+    }
+    return undefined;
+  }
+
   /** Check if a cron expression matches the current time (minute-level precision) */
-  private cronMatches(schedule: string): boolean {
+  private cronMatches(schedule: string, now = new Date()): boolean {
     if (typeof schedule !== 'string') return false;
     const resolved = resolveSchedule(schedule);
     const parts = resolved.split(' ').filter(p => p);
     if (parts.length !== 5) return false;
 
-    const now = new Date();
     const fields = [
       now.getMinutes(),   // 0-59
       now.getHours(),     // 0-23

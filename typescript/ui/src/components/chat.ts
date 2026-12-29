@@ -1425,16 +1425,11 @@ export class OpenRappterChat extends LitElement {
   private renderMessageContent(msg: Message) {
     const isAssistant = msg.role === 'assistant';
     return html`
-      <div class="message ${msg.role}">
-        <div class="message-content">
-          ${isAssistant && msg.content
+      <div class="message ${msg.role}"><div class="message-content">${isAssistant && msg.content
             ? unsafeHTML(renderMarkdown(msg.content))
-            : msg.content}
-          ${msg.streaming
+            : msg.content}${msg.streaming
             ? html`<span class="streaming-indicator"><span></span><span></span><span></span></span>`
-            : nothing}
-        </div>
-      </div>
+            : nothing}</div></div>
     `;
   }
 
@@ -1453,7 +1448,7 @@ export class OpenRappterChat extends LitElement {
       <div class="message-group ${group.role}">
         <div class="group-header">
           <span class="group-avatar ${group.role}">${avatar}</span>
-          <span class="group-name">${group.role}</span>
+          <span class="group-name">${group.role === 'user' ? 'You' : 'OpenRappter'}</span>
           <span class="group-time">${this.formatTime(group.timestamp)}</span>
         </div>
         ${group.messages.map((msg) => this.renderMessageContent(msg))}

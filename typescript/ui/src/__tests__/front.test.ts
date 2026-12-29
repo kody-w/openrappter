@@ -46,3 +46,30 @@ it('says so when no model answers, and offers what works without one', async () 
   expect(chat.textContent).toContain('No AI model answers right now');
   expect(chat.querySelector('.tries')!.textContent).toContain('What do you remember about my car?');
 });
+
+it('writes a schedule the scheduler can keep and reads it back in words', async () => {
+  const { inWords, scheduleOf } = await import('../components/cron.js');
+  const it = { time: '07:05', weekday: '3', amount: '2', expr: ' 0 9 1 * * ' };
+  expect((['daily', 'weekdays', 'weekly', 'hours', 'minutes', 'cron'] as const).map(how => inWords(scheduleOf(how, how === 'minutes' ? { ...it, amount: '15' } : it))))
+    .toEqual(['Every day at 07:05', 'Monday to Friday at 07:05', 'Every Wednesday at 07:05', 'Every 2 hours', 'Every 15 minutes', 'Cron 0 9 1 * *']);
+  expect(['0 * * * *', '0 0 * * 0', '5,10 * * * *', '0 9'].map(inWords)).toEqual(['Every hour', 'Every Sunday at 00:00', 'Cron 5,10 * * * *', 'Cron 0 9']);
+});
+
+it('removes a job only on the second click, and says on the page when something did not work', async () => {
+  await import('../components/cron.js');
+  const call = vi.spyOn(gateway, 'call').mockImplementation(async method => {
+    if (method === 'cron.list') return [{ id: 'a', name: 'Tidy', schedule: '0 9 * * *', message: 'Tidy up', enabled: true }] as never;
+    if (method === 'cron.run') throw new Error('still starting');
+    return [] as never;
+  });
+  const page = document.body.appendChild(document.createElement('openrappter-cron')), root = page.shadowRoot!;
+  const settle = () => new Promise(r => setTimeout(r, 20)), press = async (text: string) => { [...root.querySelectorAll('button')].find(b => b.textContent === text)!.click(); await settle(); };
+  await settle();
+  expect(root.textContent).toContain('Every day at 09:00');
+  await press('Run now');
+  expect(root.querySelector('[role=alert]')!.textContent).toBe('"Tidy" could not start: still starting');
+  await press('Remove');
+  expect(call).not.toHaveBeenCalledWith('cron.remove', expect.anything());
+  await press('Really remove?');
+  expect(call).toHaveBeenCalledWith('cron.remove', { jobId: 'a' });
+});

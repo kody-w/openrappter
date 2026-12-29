@@ -63,7 +63,6 @@ export function jobFrom(params: Record<string, unknown>): CronJobPatch {
   return job;
 }
 
-const shown = (job: CronJob) => ({ ...job, command: job.message, lastRun: job.lastRun ?? null, nextRun: job.nextRun ?? null });
 
 /** Jobs from the file into the scheduler, and every change back. One it cannot use stays in the file as it is. */
 export async function cronJobs(service: CronService, file: string): Promise<CronJobs> {
@@ -95,6 +94,7 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       console.error(`Cron: ${file} cannot be read (${unreadable}); no job runs, and it is not written over.`);
     }
   }
+  const shown = (job: CronJob) => ({ ...job, command: job.message, lastRun: job.lastRun ?? null, nextRun: job.enabled ? service.nextRun(job.schedule)?.toISOString() ?? null : null });
   const may = () => { if (unreadable) throw new Error(`The jobs file cannot be read (${unreadable}), so nothing was changed: ${file}`); };
   const save = () => {
     const next = `${file}.${randomUUID()}.tmp`;

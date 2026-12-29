@@ -128,3 +128,10 @@ it('takes no value it does not understand', () => {
   expect(exactly('Boat row dry_run=True', dry)?.kwargs).toEqual({ action: 'row', dry_run: true });
   for (const words of ['dry_run=yes', 'times=many']) expect(exactly(`Boat row ${words}`, dry)).toBeUndefined();
 });
+it('takes the exact name of a tool without actions for that tool, and no word that only sounds like it', () => {
+  const bare = new Map<string, BasicAgent>([['Dream', Object.assign(new Boat(), { metadata: { name: 'Dream', description: '', parameters: { type: 'object', properties: { nights: { type: 'number' } }, required: [] } } })]]);
+  expect(exactly('Dream', bare)).toMatchObject({ tool: 'Dream', kwargs: {} });
+  expect(exactly('Dream nights=2', bare)?.kwargs).toEqual({ nights: 2 });
+  for (const words of ['dream', 'Dream of boats', 'Dream night=2']) expect(exactly(words, bare), words).toBeUndefined();
+  expect(exactly('Boat', new Map<string, BasicAgent>([['Boat', new Boat()]]))).toBeUndefined();
+});

@@ -60,9 +60,12 @@ export class GatewayClient {
     this._onStatusChange = fn;
   }
 
-  async connect(): Promise<void> {
+  /** The connection being made, so that what a page asks while it opens waits for it. */
+  private opening?: Promise<void>;
+
+  connect(): Promise<void> {
     this.stopped = false;
-    return new Promise((resolve, reject) => {
+    return this.opening = new Promise((resolve, reject) => {
       let settled = false;
       try {
         this.ws = new WebSocket(this.url);
@@ -217,9 +220,9 @@ export class GatewayClient {
     });
   }
 
-  // Alias for backward compat
+  /** What the pages use: a page that opens before the connection does waits for it. */
   call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
-    return this.request<T>(method, params);
+    return this.connected || !this.opening ? this.request<T>(method, params) : this.opening.then(() => this.request<T>(method, params));
   }
 
   // Subscribe to gateway events

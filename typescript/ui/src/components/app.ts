@@ -33,8 +33,8 @@ export class OpenRappterApp extends LitElement {
     }
 
     @media (max-width: 720px) {
-      :host { flex-direction: column; }
-      .main-content { margin-left: 0; }
+      :host { flex-direction: column; height: 100dvh; }
+      .main-content { margin-left: 0; min-height: 0; }
       .header { flex-wrap: wrap; }
     }
 

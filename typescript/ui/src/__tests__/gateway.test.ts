@@ -109,6 +109,16 @@ describe('GatewayClient', () => {
     await expect(promise).rejects.toThrow('Method not found');
   });
 
+  it('keeps what a page asks while the connection opens, and asks it after the greeting', async () => {
+    const client = new GatewayClient({ url: 'ws://test:1234' });
+    const opening = client.connect(), asked = client.call<string>('cron.list');
+    await opening; await Promise.resolve();
+    const ws = getMockWs();
+    expect(ws.sent.map(s => JSON.parse(s).method)).toEqual(['cron.list']);
+    ws.reply(JSON.parse(ws.sent[0]).id, 'jobs');
+    expect(await asked).toBe('jobs');
+  });
+
   it('rejects call when not connected', async () => {
     const client = new GatewayClient({ url: 'ws://test:1234' });
     await expect(client.call('test')).rejects.toThrow('Not connected');

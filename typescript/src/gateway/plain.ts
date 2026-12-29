@@ -44,9 +44,10 @@ export function command(text: string, tools: Tools): Command | undefined {
  * is a sentence, for somebody who thinks. */
 export function exactly(line: string, tools: Tools): Command | undefined {
   const it = command(line, tools);
-  if (!it || it.missing || it.kwargs.action === undefined) return;
+  // A tool without actions is named exactly by its own name, as it is written: "ThisComputer". "dream" may be a word.
+  if (!it || it.missing || it.kwargs.action === undefined && (Object.hasOwn(shape(tools.get(it.tool)!).properties, 'action') || !line.includes(it.tool))) return;
   if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
-  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
+  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action ?? '')}`.trim();
   return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
 }
 

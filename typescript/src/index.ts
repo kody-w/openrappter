@@ -1,7 +1,7 @@
 import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -46,7 +46,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { plainHelp } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
-import { gatewayAlive, keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAlive, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -918,13 +918,20 @@ program
     }
 
     if (options.web) {
-      const openCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+      const openPage = (url: string) => { // On its own: some openers stay until the browser is closed.
+        const [cmd, ...args] = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
+        spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+      };
       const running = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
       if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
-        console.log(`${EMOJI} http://127.0.0.1:${running}`);
-        await execAsync(`${openCmd} http://127.0.0.1:${running}`).catch(() => {});
+        const url = `http://127.0.0.1:${running}`;
+        const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but was started without its page. Stop it there, then: openrappter gateway start`);
+        console.log(`${EMOJI} ${url}`);
+        openPage(url);
         return;
       }
+      if (await portHeld(running)) throw new Error(`Another program uses port ${running}. OPENRAPPTER_PORT in ~/.openrappter/.env gives OpenRappter another one.`);
       const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
         console.error('Web UI not built. Run: npm run build:page');
@@ -934,7 +941,7 @@ program
       const url = `http://127.0.0.1:${port}`;
       console.log(`${EMOJI} Web UI: ${url}`);
       console.log('Press Ctrl+C to stop\n');
-      execAsync(`${openCmd} ${url}`).catch(() => {});
+      openPage(url);
       return;
     }
 

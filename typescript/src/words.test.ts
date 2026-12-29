@@ -123,6 +123,7 @@ describe('a word that a command does not know', () => {
     const estate = program.command('estate');
     estate.command('look', { isDefault: true }).action(() => { ran.push('look'); });
     estate.command('make-rappters').action(() => { ran.push('make'); });
+    program.command('lease').command('take').action(() => { ran.push('take'); });
     for (const c of [...program.commands, ...gateway.commands, ...estate.commands]) c.copyInheritedSettings(program);
     refuseUnknownWords(program);
     try { await program.parseAsync(args, { from: 'user' }); } catch (error) { ran.push((error as Error).message); }
@@ -140,6 +141,7 @@ describe('a word that a command does not know', () => {
     expect(await run('estate', 'look', 'here')).toEqual([expect.stringMatching(/^"here" means nothing to openrappter estate look/)]);
     expect(await run('gateway', 'strat')).toEqual([expect.stringContaining('Did you mean: openrappter gateway start?')]);
     expect(await run('estate')).toEqual(['look']);
+    expect(await run('lease', 'tke')).toEqual(['"tke" means nothing to openrappter lease, so nothing was done. Did you mean: openrappter lease take? It has: take. More: openrappter lease --help']);
   });
   it('leaves alone what each of them takes', async () => {
     for (const [args, name] of [[['bar'], 'bar'], [['login', 'github'], 'login'], [['table', 'a', 'b', 'c'], 'table'], [['gateway', 'start'], 'start'], [['tidy', 'my', 'desk'], 'said']] as const)

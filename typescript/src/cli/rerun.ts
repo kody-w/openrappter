@@ -70,6 +70,7 @@ export function registerRerunCommand(program: Command): void {
         const code = (error as NodeJS.ErrnoException).code;
         throw new Error(code === 'ENOENT' ? `There is no file ${path}.` : code ? `${path} cannot be read (${code}).` : `${path} is no saved chat. A Brainstem saves one as brainstem.json.`);
       }
+      if (!asked(file).length) throw new Error(`There is no question in ${path}.`);
       const on = options.with ?? [own()];
       // Beside each other, not one after the other: each is a program of its own.
       const runs = await Promise.all(on.map(at => rerun(file, at)));

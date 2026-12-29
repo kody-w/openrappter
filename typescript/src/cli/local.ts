@@ -12,10 +12,15 @@ const agentFile = existsSync(packaged) ? packaged : fileURLToPath(new URL('../..
 
 async function keep(options: { url: string; model?: string }, only: boolean) {
   console.log(`Asking ${options.url} a question that needs a tool…`);
-  const { model, tools, seconds } = await test(options).catch((error: Error) => {
-    if (/fetch failed|ECONNREFUSED/.test(error.message)) throw new Error(`nothing answers at ${options.url}. What runs on this computer: openrappter local`);
-    if (/is not in this pack/.test(error.message)) throw new Error(`${options.url.replace('pack:', '')} is none of your computers. Which there are: openrappter pack`);
-    throw error;
+  const { model, tools, seconds } = await test(options).catch(async (error: Error) => {
+    const member = options.url.startsWith(PACK) && options.url.slice(PACK.length);
+    if (/is not in this pack/.test(error.message)) throw new Error(`${member} is none of your computers. Which there are: openrappter pack`);
+    if (!/fetch failed|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH/.test(error.message)) throw error;
+    if (member) throw new Error(`${member} does not answer. Is it on, and does OpenRappter run there?`);
+    // A model that is too big for the memory takes its server's answer with it: the address is right then.
+    const there = await fetch(`${options.url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
+    throw new Error(there ? `the server at ${options.url} is there, but broke off while its model was answering. A smaller model may do: openrappter local`
+      : `nothing answers at ${options.url}. What runs on this computer: openrappter local`);
   });
   if (!tools) console.log(`${model} answers, but did not use the tool it was given. It can talk, and will do little on this computer.`);
   const before = localSettings();

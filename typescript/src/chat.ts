@@ -57,8 +57,15 @@ async function inlineAuth(): Promise<string | null> {
   }
 }
 
+/** Whether the last chat() ended without what was asked for. Noted where it happens: an AI may answer with a text that only looks like an error. */
+let without = false;
+export const unanswered = () => without;
+export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
+const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
+
 /** `forMember`: another member of the pack sent this. That no AI answers is told as such, so that the job can go to the next one. */
 export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false): Promise<string> {
+  without = false;
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
   const call = forMember ? fromPack(message) : undefined;
@@ -66,13 +73,13 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
   const named = typed(message.trim(), agents);
   if (named) {
-    try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
-    catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }
+    try { const result = await agents.get(named.tool)!.execute(named.kwargs); without = isError(result); return readable(result); }
+    catch (error) { return failed(`${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}`); }
   }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
   const result = await matchAndExecuteAgent(message, agents);
-  if (result) return result;
+  if (result) { without = isError(result); return result; }
 
   // If no agent matched, use Copilot API if available
   const hasCopilot = await hasCopilotAvailable();
@@ -96,10 +103,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
       });
     }
     // No TTY — can't do interactive auth
-    return JSON.stringify({
-      status: 'error',
-      response: 'No GitHub token. Run: openrappter onboard',
-    });
+    return failed('No GitHub token. Run: openrappter onboard', 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);
@@ -110,9 +114,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
 
-const failed = (message: string) => JSON.stringify({ status: 'error', message });
-
-async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, without?: () => Promise<string | undefined>): Promise<string> {
+async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, fallback?: () => Promise<string | undefined>): Promise<string> {
   try {
     const provider = await getChatProvider();
     const response = await provider.chat([
@@ -123,7 +125,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);
-    const known = modelUnavailable(error) ? await without?.() : undefined, fromMemory = known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
+    const known = modelUnavailable(error) ? await fallback?.() : undefined, fromMemory = known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
       return failed('Request timed out. Try a simpler question.');
@@ -137,10 +139,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
         }
       }
       if (fromMemory) return fromMemory;
-      return JSON.stringify({
-        status: 'error',
-        response: 'GitHub token expired or invalid. Run: openrappter onboard',
-      });
+      return failed('GitHub token expired or invalid. Run: openrappter onboard', 'response');
     }
     if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
@@ -276,8 +275,6 @@ export async function matchAndExecuteAgent(
 export function displayResult(result: string): void {
   try {
     const data = JSON.parse(result);
-    // A script, or another AI, sees from the exit code that this was no answer.
-    if (data?.status === 'error') process.exitCode ||= 1;
     if (data.response) {
       console.log(`\n${EMOJI} ${NAME}: ${data.response}\n`);
     } else if (data.message) {

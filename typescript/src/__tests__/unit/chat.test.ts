@@ -255,6 +255,23 @@ describe('chat auto-auth', () => {
     }
   });
 
+  it('notes that nothing answered where it happens, not by how an answer looks', async () => {
+    const env = { changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}), HOME_DIR: '/tmp/.openrappter-none', CONFIG_FILE: '/tmp/.openrappter-none/config.json', ENV_FILE: '/tmp/.openrappter-none/.env', ensureHomeDir: vi.fn() };
+    vi.doMock('../../env.js', () => env);
+    vi.doMock('../../copilot-check.js', () => ({ hasCopilotAvailable: vi.fn().mockResolvedValue(true), resolveGithubToken: vi.fn().mockResolvedValue('t') }));
+    const answers: (string | Error)[] = ['{"status":"error","message":"an example"}', new Error('no room'), 'Fine.'];
+    vi.doMock('../../providers/copilot.js', () => ({ CopilotProvider: class { async chat() { const next = answers.shift()!; if (next instanceof Error) throw next; return { content: next }; } } }));
+    const { chat, unanswered } = await import('../../chat.js');
+    expect([await chat('show me an error in JSON', mockRegistry), unanswered()]).toEqual(['{"status":"error","message":"an example"}', false]);
+    expect([JSON.parse(await chat('hello', mockRegistry)).message, unanswered()]).toEqual(['That did not work: no room', true]);
+    expect([await chat('hello', mockRegistry), unanswered()]).toEqual(['Fine.', false]);
+    // A tool that was named, and did not do it.
+    const tool = createMockAgent('Cron', 'jobs', JSON.stringify({ status: 'error', message: 'not running' }));
+    (tool.metadata as { parameters: unknown }).parameters = { type: 'object', properties: { action: { type: 'string', enum: ['list'] } }, required: [] };
+    mockAgents.set('Cron', tool);
+    expect([await chat('Cron list', mockRegistry), unanswered()]).toEqual([expect.stringContaining('not running'), true]);
+  });
+
   it('should re-auth on 404 auth error when TTY available', async () => {
     const mockDeviceCodeLogin = vi.fn().mockResolvedValue('ghu_new_token');
     const mockChangeEnv = vi.fn().mockResolvedValue(undefined);

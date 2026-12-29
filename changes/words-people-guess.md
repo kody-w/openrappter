@@ -6,4 +6,4 @@
 - `openrappter "Cron"` lists the scheduled jobs instead of asking for an action.
 
 ### Fixed
-- A question on the command line that got no answer now ends with exit code 1, so a script or another AI notices.
+- A question on the command line that got no answer, or an agent that did not do what it was told, now ends with exit code 1, so a script or another AI notices.

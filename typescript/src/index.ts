@@ -11,7 +11,7 @@ import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
-import { chat, displayResult } from './chat.js';
+import { chat, displayResult, isError, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
@@ -841,7 +841,9 @@ program
     }
     if (options.on !== undefined) {
       if (!options.task || !options.on) throw new Error('Use --task <task> --on <peer-name>');
-      displayResult(await remoteTask(options.on, options.task, options));
+      const answer = await remoteTask(options.on, options.task, options);
+      displayResult(answer);
+      if (isError(answer)) process.exitCode = 1;
       return;
     }
     await ensureHomeDir();
@@ -898,6 +900,7 @@ program
       stay();
       const result = await agent.execute({ query });
       displayResult(result);
+      if (isError(result)) process.exitCode = 1;
       return;
     }
 
@@ -907,6 +910,7 @@ program
       const response = await chat(options.task, registry);
       s.stop('Done');
       displayResult(response);
+      if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
     }
 
@@ -976,6 +980,7 @@ program
     if (message) {
       const response = await chat(message, registry);
       displayResult(response);
+      if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
     }
 

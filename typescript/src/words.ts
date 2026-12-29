@@ -5,14 +5,15 @@ const elsewhere: Record<string, string> = {
   config: 'Settings are the files config.json and config.json5 in ~/.openrappter.',
 };
 
+const page = 'http://localhost:18790 in the browser, while OpenRappter runs', log = 'the file gateway.log in ~/.openrappter (everything)';
 /** Words people try because other programs have them, and what does it here. Only when such a word stands alone. */
 const instead: Record<string, string> = {
   agents: 'openrappter tools', agent: 'openrappter tools', skills: 'openrappter "Skills list"', skill: 'openrappter "Skills list"',
-  jobs: 'openrappter "Cron list"', schedule: 'openrappter "Cron list"', models: 'openrappter local status', model: 'openrappter local status',
+  jobs: 'openrappter "Cron list"', schedule: 'openrappter "Cron list"', models: 'openrappter status', model: 'openrappter status',
   start: 'openrappter gateway start', stop: 'openrappter gateway stop', restart: 'openrappter gateway restart',
-  logs: 'openrappter findings', log: 'openrappter findings', errors: 'openrappter findings', version: 'openrappter --version', upgrade: 'openrappter update',
+  logs: `openrappter findings (what went wrong), or ${log}`, log: `openrappter findings (what went wrong), or ${log}`, errors: 'openrappter findings', version: 'openrappter --version', upgrade: 'openrappter update',
   setup: 'openrappter onboard', init: 'openrappter onboard', install: 'openrappter onboard', signin: 'openrappter login',
-  chat: 'openrappter', web: 'openrappter --web', ui: 'openrappter --web', dashboard: 'openrappter --web',
+  chat: 'openrappter', web: page, ui: page, dashboard: page,
 };
 
 /** Whether one slip of the finger makes `a` into `b`: a letter more, less, other, or two swapped. */

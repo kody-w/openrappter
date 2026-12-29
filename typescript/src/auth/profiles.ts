@@ -31,6 +31,7 @@ export class AuthProfileStore {
   }
 
   add(profile: Omit<AuthProfile, 'createdAt'>): AuthProfile {
+    this.load();
     const newProfile: AuthProfile = {
       ...profile,
       createdAt: new Date().toISOString(),
@@ -59,6 +60,7 @@ export class AuthProfileStore {
   }
 
   get(provider: string, id?: string): AuthProfile | undefined {
+    this.load();
     if (id) {
       return this.profiles.find((p) => p.provider === provider && p.id === id);
     }
@@ -67,6 +69,7 @@ export class AuthProfileStore {
   }
 
   list(provider?: string): AuthProfile[] {
+    this.load();
     if (provider) {
       return this.profiles.filter((p) => p.provider === provider);
     }
@@ -74,6 +77,7 @@ export class AuthProfileStore {
   }
 
   setDefault(provider: string, id: string): boolean {
+    this.load();
     const profile = this.profiles.find(
       (p) => p.provider === provider && p.id === id
     );
@@ -95,6 +99,7 @@ export class AuthProfileStore {
   }
 
   remove(provider: string, id: string): boolean {
+    this.load();
     const index = this.profiles.findIndex(
       (p) => p.provider === provider && p.id === id
     );
@@ -117,6 +122,7 @@ export class AuthProfileStore {
     return true;
   }
 
+  /** Before each use: `openrappter login` writes here too while a gateway runs. */
   load(): void {
     try {
       if (fs.existsSync(this.profilesPath)) {
@@ -126,8 +132,7 @@ export class AuthProfileStore {
         this.profiles = [];
       }
     } catch (error) {
-      console.error('Failed to load auth profiles:', error);
-      this.profiles = [];
+      console.error('Failed to load auth profiles:', error); // What was read before stays: a file half written is no empty one.
     }
   }
 

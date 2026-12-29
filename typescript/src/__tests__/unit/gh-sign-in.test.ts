@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../../providers/copilot-token.js', () => ({ resolveCopilotApiToken: vi.fn(async () => ({ token: 't', expiresAt: Date.now() + 60_000 })) }));
+vi.mock('../../providers/copilot-token.js', () => ({ CopilotAccessDenied: class extends Error {}, resolveCopilotApiToken: vi.fn(async () => ({ token: 't', expiresAt: Date.now() + 60_000 })) }));
 vi.mock('../../providers/borrowed-token.js', () => ({ readBorrowedBrainstemToken: () => null }));
 
 let home: string;
@@ -41,3 +41,40 @@ it('goes on without it when gh hangs', async () => {
   const start = Date.now(); expect(await resolveGithubToken()).toBeNull();
   expect(Date.now() - start).toBeLessThan(20_000);
 }, 40_000);
+
+it('lets a program that runs use a sign-in made meanwhile, once Copilot takes it, and nothing else', async () => {
+  const { resolveCopilotApiToken } = await import('../../providers/copilot-token.js'), ask = vi.mocked(resolveCopilotApiToken);
+  const { resolveGithubToken, saveGitHubToken, watchSignIn } = await import('../../copilot-check.js');
+  let now: string | undefined = 'in_use'; const used: string[] = [];
+  const quiet = () => new Promise(done => setTimeout(done, 250));
+  saveGitHubToken('ghu_old', 'device_code'); // There before it started: not news.
+  const stop = watchSignIn(() => now, token => { now = token; used.push(token); }, 20, 40);
+  try {
+    await quiet(); expect(used).toEqual([]);
+    saveGitHubToken('ghu_first', 'device_code');
+    await vi.waitFor(() => expect(used).toEqual(['ghu_first']), 5000);
+    vi.stubEnv('GH_TOKEN', 'ghp_found'); rmSync(join(home, 'copy', 'credentials'), { recursive: true });
+    expect(await resolveGithubToken()).toBe('ghp_found'); // Kept in the same file by any command.
+    await quiet(); expect(used).toEqual(['ghu_first']);
+    ask.mockRejectedValueOnce(new Error('no network')); saveGitHubToken('ghu_second', 'device_code');
+    await vi.waitFor(() => expect(used).toEqual(['ghu_first', 'ghu_second']), 5000);
+    const { CopilotAccessDenied } = await import('../../providers/copilot-token.js');
+    ask.mockRejectedValueOnce(new CopilotAccessDenied('no Copilot')); saveGitHubToken('ghu_without', 'device_code');
+    await quiet(); expect(now).toBe('ghu_second');
+    vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_my_own'); saveGitHubToken('ghu_third', 'device_code');
+    await quiet(); expect(now).toBe('ghu_second');
+    writeFileSync(join(home, 'copy', '.env'), 'COPILOT_GITHUB_TOKEN=ghu_fourth\n'); saveGitHubToken('ghu_fourth', 'device_code'); // As the sign-in itself leaves it.
+    vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghu_fourth'); expect(await resolveGithubToken()).toBe('ghu_fourth'); // The next command finds it there first, and it is still a sign-in.
+    await vi.waitFor(() => expect(now).toBe('ghu_fourth'), 5000);
+  } finally { stop(); }
+});
+
+it('shows an account that another program signed in, and does not lose it', async () => {
+  const { AuthProfileStore } = await import('../../auth/profiles.js');
+  const page = new AuthProfileStore(), terminal = new AuthProfileStore();
+  const add = (store: InstanceType<typeof AuthProfileStore>, id: string) => store.add({ id, provider: 'copilot', type: 'device-code', token: `made-up-${id}`, default: true });
+  add(page, 'a'); add(terminal, 'b');
+  expect(page.get('copilot')?.id).toBe('b');
+  page.setDefault('copilot', 'a');
+  expect(terminal.list('copilot').map(p => [p.id, p.default])).toEqual([['a', true], ['b', false]]);
+});

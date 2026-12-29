@@ -84,7 +84,7 @@ describe('resolveGithubToken borrowing', () => {
       exec: (_cmd: string, cb: (e: Error | null, out?: { stdout: string }) => void) => cb(new Error('no gh')),
     }));
     const resolveCopilotApiToken = vi.fn(async ({ githubToken }: { githubToken: string }) => {
-      if (githubToken !== 'ghu_brainstem') throw new Error('401');
+      if (githubToken !== 'ghu_brainstem') throw new (await vi.importActual<typeof import('../copilot-token.js')>('../copilot-token.js')).CopilotAccessDenied('401');
       return { token: 't', expiresAt: Date.now() + 3600_000, source: 'test', baseUrl: 'x' };
     });
     vi.doMock('../copilot-token.js', async (orig) => ({

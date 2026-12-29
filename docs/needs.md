@@ -54,6 +54,9 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
   kept as `<id>.note-….txt`. A file that is not whole counts as being written.
   One with a numbered choice closes the card for every reader, even when it lacks the time or `v` and so approves
   nothing for some of them: another program may already have acted on it.
+- **A no to a join:** when the owner changes the pack's yes into a no, the machine is unpaired, whichever program wrote the
+  answer: OpenRappter itself does it at once, and a running gateway within seconds when another one did, such as the Python
+  library. Without a gateway it happens when the next one starts. Pairing that machine by hand later lasts.
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.

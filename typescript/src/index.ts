@@ -10,7 +10,7 @@ import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { autoAuthIfNeeded, resolveGithubToken, watchSignIn } from './copilot-check.js';
+import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
@@ -104,7 +104,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Without a sign-in nothing can answer. With one, only an answer shows that it does: there may be no credits.
   if (!githubToken && !localSettings()) (await import('./gateway/model-state.js')).markModel(false);
   if (githubToken) {
-    log(`${EMOJI} Copilot token validated`);
+    log(lastTokenWasChecked() ? `${EMOJI} Copilot token validated` : `${EMOJI} Signed in to GitHub Copilot, but it cannot be reached just now`);
   } else if (localSettings()) {
     log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {

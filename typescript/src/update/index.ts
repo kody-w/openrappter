@@ -64,9 +64,13 @@ function cutShort(home: string, root: string, head: string): string | undefined 
   const s = updateState(home), { moving } = s;
   const updating = /^update-(\d+)$/.exec(held('install')?.who ?? '')?.[1];
   if (!moving || updating && Number(updating) !== process.pid && alive(Number(updating))) return undefined; // That one is at it.
-  if (head === moving.to && stampOf(join(root, 'typescript', 'dist')) !== moving.to) return moving.from;
+  const dist = join(root, 'typescript', 'dist'), stamp = stampOf(dist);
+  // The updater names the old files before it writes down that it moves. Files without a name were built since, by hand or by
+  // the installer, from what the checkout holds. What lies in dist.previous is then of some earlier build: no way back to it.
+  const byHand = !stamp && existsSync(join(dist, 'index.js'));
+  if (head === moving.to && stamp !== moving.to && !byHand) return moving.from;
   // Every file had come over, only that was not written down. Or the checkout is elsewhere, so this says nothing any more.
-  if (head === moving.to) s.applied = { ...moving, at: Date.now() };
+  if (head === moving.to && !byHand) s.applied = { ...moving, at: Date.now() };
   delete s.moving;
   storeState(home, s);
   return undefined;

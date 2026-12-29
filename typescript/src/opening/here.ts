@@ -81,10 +81,11 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       return download(model, say);
     },
     signIn: async show => {
-      const { deviceCodeLogin } = await import('../providers/copilot-auth.js'), { resolveCopilotApiToken } = await import('../providers/copilot-token.js');
+      const { deviceCodeLogin } = await import('../providers/copilot-auth.js'), { CopilotAccessDenied, resolveCopilotApiToken } = await import('../providers/copilot-token.js');
       let refresh: string | undefined;
       const token = await deviceCodeLogin((code, url) => show(code, url), { onRefreshToken: value => { refresh = value; } });
-      await resolveCopilotApiToken({ githubToken: token, skipCache: true });
+      // Only a refusal counts. On a bad line the code they just typed is not lost.
+      await resolveCopilotApiToken({ githubToken: token, skipCache: true }).catch(error => { if (error instanceof CopilotAccessDenied) throw error; });
       await saveDeviceLogin(token);
       if (process.env.OPENRAPPTER_ONBOARD_BRAINSTEM === 'true' && brainstemSharingEnabled()) shareWithBrainstem(token, refresh);
       return token;

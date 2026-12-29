@@ -48,6 +48,13 @@ export function exactly(line: string, tools: Tools): Command | undefined {
   return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
 }
 
+/** What is typed to be done: exactly that, or with loose words after it ("ColdStore store old-films") where the agent shows a card first.
+ * There the person sees what it was taken for before anything is done. */
+export function typed(line: string, tools: Tools): Command | undefined {
+  const it = exactly(line, tools) ?? command(line, tools), first = it && (tools.get(it.tool)!.metadata as { asks_first?: unknown }).asks_first;
+  return it && (exactly(line, tools) || !it.missing && Array.isArray(first) && first.includes(it.kwargs.action)) ? it : undefined;
+}
+
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {

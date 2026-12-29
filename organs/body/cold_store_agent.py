@@ -560,7 +560,7 @@ class ColdStoreAgent(BasicAgent):
         files, repo = look_through(folder), the_repo()
         size = sum(s for _, s, _ in files)
         code, question = asks(f"Move {folder.name} ({size / GB:.2f} GB) to your private GitHub?", f"{folder}\n{count(files)} files go to {repo} (made if it is not there, always private). Each is fetched back and compared. Then the folder goes to the Trash.{MAC}", "store", str(folder), repo, files)
-        if approved != code:
+        if not code or approved != code:
             return question
         note = store(folder, files, repo)
         try:
@@ -582,7 +582,7 @@ class ColdStoreAgent(BasicAgent):
             raise Held("I have stored nothing of that name. ColdStore list says what there is.")
         if member():
             code, question = asks(f"Bring {Path(note['folder']).name} back ({note['bytes'] / GB:.2f} GB)?", f"{note['folder']}\nIt is fetched from {note['repo']}.", "restore", note["tag"])
-            if approved != code:
+            if not code or approved != code:
                 return question
         the_repo()  # Which sign-in to go by.
         target = Path(note["folder"])

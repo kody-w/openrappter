@@ -1,5 +1,5 @@
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { cancels, isReminder, reminders, timerFrom } from './reminders.js';
+import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
 type Tools = Map<string, BasicAgent>;
@@ -112,7 +112,9 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
 
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
-  const cancelled = cancels(text), kwargs = isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancelled && (reminders().length || !cancelled.about.length) ? { action: 'remove', query: text } : /^\s*(?:(?:what are|list|show(?: me)?) )?my reminders[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+  const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
+  const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
+    : /^\s*(?:(?:what are|list|show(?: me)?) )?my (?:reminders|timers|alarms)[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 

@@ -13,6 +13,7 @@
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { execFileSync } from 'child_process';
+import { othersWillSee } from '../security/ask-first.js';
 
 export type ExecFn = (program: string, args: string[], cwd?: string) => { stdout: string; stderr: string };
 
@@ -113,7 +114,7 @@ export class GitAgent extends BasicAgent {
         case 'commit':
           return this.gitCommit(kwargs);
         case 'pr':
-          return this.gitPr(kwargs);
+          return await this.gitPr(kwargs);
         default:
           return JSON.stringify({
             status: 'error',
@@ -271,7 +272,7 @@ export class GitAgent extends BasicAgent {
     });
   }
 
-  private gitPr(kwargs: Record<string, unknown>): string {
+  private async gitPr(kwargs: Record<string, unknown>): Promise<string> {
     const title = kwargs.title as string | undefined;
     const body = kwargs.body as string | undefined;
     const base = (kwargs.base as string) ?? 'main';
@@ -282,6 +283,9 @@ export class GitAgent extends BasicAgent {
         message: 'title is required for pr',
       });
     }
+
+    const no = await othersWillSee(`Open a pull request "${title}"?`, `Folder: ${this.cwd}\nInto: ${base}\nText: ${body || 'none'}`);
+    if (no) return no;
 
     const { stdout, stderr } = this.execFn('gh', ['pr', 'create', `--title=${title}`, ...(body ? [`--body=${body}`] : []), `--base=${base}`], this.cwd);
 

@@ -9,6 +9,7 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { othersWillSee } from '../security/ask-first.js';
 
 
 export class MessageAgent extends BasicAgent {
@@ -102,6 +103,9 @@ export class MessageAgent extends BasicAgent {
   }
 
   private async sendMessage(channelId: string, conversationId: string, content: string): Promise<string> {
+    const no = await othersWillSee(`Send a message to ${conversationId}?`, `With: ${channelId}\nMessage: ${content}`);
+    if (no) return no;
+
     // Try channel registry first (daemon mode)
     if (this.channelRegistry) {
       if (this.channelRegistry.get(channelId)) {

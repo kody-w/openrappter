@@ -19,8 +19,10 @@ export function command(text: string, tools: Tools): Command | undefined {
   const { properties, required, actions } = shape(tools.get(tool)!), kwargs: Record<string, unknown> = {};
   let rest = words.slice(tool.length).replace(/^\s*:?\s*/, '').replace(/(^|\s)(\w+)=(?:"([^"]*)"|(\S+))/g, (all, before: string, key: string, quoted?: string, bare?: string) => {
     if (!Object.hasOwn(properties, key)) return all;
-    const value = quoted ?? bare ?? '', type = properties[key].type;
-    kwargs[key] = type === 'number' || type === 'integer' ? Number(value) : type === 'boolean' ? value === 'true' : value;
+    const value = quoted ?? bare ?? '', type = properties[key].type, number = type === 'number' || type === 'integer';
+    // dry_run=yes is no "false": what it does not understand is no value.
+    if (number ? !value.trim() || !Number.isFinite(Number(value)) : type === 'boolean' && !/^(?:true|false)$/i.test(value)) return all;
+    kwargs[key] = number ? Number(value) : type === 'boolean' ? /^true$/i.test(value) : value;
     return before;
   }).trim();
   if (actions.length && kwargs.action === undefined) {

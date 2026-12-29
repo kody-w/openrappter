@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { ensureHomeDir, loadEnv, saveEnv, loadConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
 import { BUILD, VERSION } from './version.js';
@@ -863,7 +863,8 @@ program
       return;
     }
 
-    if (options.exec || options.task) stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
+    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
+    if (options.task) stay();
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
@@ -875,11 +876,12 @@ program
       const query = message || execWords;
       const tools = new Map([[agent.name, agent]]), named = exactly(`${agent.name} ${query}`, tools);
       if (named || /^\s*\{/.test(query)) { // Exactly this, as an AI or a script gives it.
-        const done = await runTool(options.exec, query, tools, text => console.error(text));
+        const done = await runTool(options.exec, [named ? JSON.stringify(named.kwargs) : query], tools, text => console.error(text));
         displayResult(done.ok ? typeof done.result === 'string' ? done.result : JSON.stringify(done.result) : JSON.stringify({ message: done.error }));
         process.exitCode = exitCode(done);
         return;
       }
+      stay();
       const result = await agent.execute({ query });
       displayResult(result);
       return;
@@ -964,8 +966,9 @@ program
     }
 
     // Somebody who is new gets the opening, not an empty prompt.
-    if (process.stdin.isTTY && process.stdout.isTTY && !(await loadConfig()).setupComplete) {
+    if (process.stdin.isTTY && process.stdout.isTTY && !fs.existsSync(CONFIG_FILE)) {
       await (await import('./opening/here.js')).onboard(() => registry.getAllAgents());
+      if (!fs.existsSync(CONFIG_FILE)) await saveConfig({}); // Once. Who left it gets the conversation next time.
       process.exit(0);
     }
     // Interactive mode — drop straight into streaming chat
@@ -1006,7 +1009,10 @@ program
   .action(() => listFormations());
 
 registerOnboardCommand(program);
-registerToolsCommand(program, () => registry.getAllAgents());
+registerToolsCommand(program, async () => {
+  for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ||= value;
+  return registry.getAllAgents();
+});
 
 // Reset command
 program
@@ -1196,7 +1202,7 @@ const args = process.argv.slice(2);
 if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
 
 // `--exec Git status` names what Git does, and is no `status` of the whole program.
-const execWords = args[0] === '--exec' && args.length > 2 ? args.splice(2).join(' ') : '';
+const execWords = args[0] === '--exec' && args.length > 2 && !args[2].startsWith('-') ? args.splice(2).join(' ') : '';
 
 // What stands behind a command is that command's alone. Otherwise the program took its own options from there, such as --status,
 // and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.

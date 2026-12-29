@@ -1,10 +1,10 @@
 // OpenRappter as a tool in the hands of another AI, a script or a person: name it, say what goes in, read JSON. No model takes part,
 // so it works the same when none answers. One line of JSON on stdout, everything else on stderr, and an exit code that can be trusted.
+import { writeSync } from 'node:fs';
 import type { Command } from 'commander';
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { command } from '../gateway/plain.js';
 import { wait as answered } from '../needs/index.js';
-import { waitsForCard, type Waiting } from '../security/ask-first.js';
+import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
 type Tools = Map<string, BasicAgent>;
 type Parameter = { type?: string; enum?: unknown[] };
@@ -20,20 +20,26 @@ export const describe = (name: string, agent: BasicAgent) => {
 const find = (name: string, tools: Tools) => tools.has(name) ? name : [...tools.keys()].find(n => n.toLowerCase() === name.toLowerCase());
 const fits = (value: unknown, type?: string) => !type || (type === 'array' ? Array.isArray(value) : type === 'integer' ? Number.isInteger(value) : type === 'object' ? !!value && typeof value === 'object' && !Array.isArray(value) : typeof value === type);
 
-/** What goes in, checked before anything runs: a wrong call does nothing and is told what is right. */
-export function input(tool: string, agent: BasicAgent, words: string): { kwargs: Record<string, unknown> } | { error: string } {
+/** What goes in, checked before anything runs: a wrong call does nothing and is told what is right. One JSON object, or an action
+ * and name=value. Loose words are no input: "commit everything" is a sentence, for somebody who thinks. */
+export function input(tool: string, agent: BasicAgent, given: string[]): { kwargs: Record<string, unknown> } | { error: string } {
   const { properties = {}, required = [] } = (agent.metadata.parameters ?? {}) as { properties?: Record<string, Parameter>; required?: string[] };
-  let kwargs: Record<string, unknown>;
-  if (/^\s*[{[]/.test(words)) {
-    try { kwargs = JSON.parse(words) as Record<string, unknown>; } catch (error) { return { error: `This is no JSON: ${(error as Error).message}` }; }
+  let kwargs: Record<string, unknown> = {};
+  if (/^\s*[{[]/.test(given[0] ?? '')) {
+    try { kwargs = JSON.parse(given.join(' ')) as Record<string, unknown>; } catch (error) { return { error: `This is no JSON: ${(error as Error).message}` }; }
     if (Array.isArray(kwargs)) return { error: 'One JSON object goes in, no list.' };
-  } else {
-    const it = command(`${tool} ${words}`, new Map([[tool, agent]]))!;
-    if (it.missing && (words.trim() || required.length)) return { error: `${tool} needs ${it.missing}.` };
-    kwargs = it.kwargs;
+  } else for (const [at, word] of given.entries()) {
+    const pair = /^(\w+)=([\s\S]*)$/.exec(word);
+    if (!pair) {
+      if (at || !properties.action?.enum?.includes(word)) return { error: `I do not guess what "${word}" means. Give a JSON object, or name="value".` };
+      kwargs.action = word; continue;
+    }
+    const [, name, text] = pair, type = Object.hasOwn(properties, name) ? properties[name].type : undefined;
+    if (type === 'array' || type === 'object') return { error: `"${name}" is a list or an object. Give the input as JSON.` };
+    kwargs[name] = (type === 'number' || type === 'integer') && text.trim() && Number.isFinite(Number(text)) ? Number(text) : type === 'boolean' && /^(?:true|false)$/i.test(text) ? /^true$/i.test(text) : text;
   }
   for (const [name, value] of Object.entries(kwargs)) {
-    if (name === 'approval_id') continue; // Of an answered card; the tool itself checks it.
+    if (name === 'approval_id' && typeof value === 'string') continue; // Of an answered card; the tool itself checks it.
     if (!Object.hasOwn(properties, name)) return { error: `${tool} knows no "${name}". It takes: ${Object.keys(properties).join(', ') || 'nothing'}.` };
     if (!fits(value, properties[name].type)) return { error: `"${name}" has to be of type ${properties[name].type}.` };
     if (properties[name].enum && !properties[name].enum.includes(value)) return { error: `"${name}" is one of: ${properties[name].enum.join(', ')}.` };
@@ -53,36 +59,60 @@ export function outcome(tool: string, text: string): Outcome {
 }
 
 /** Run one tool. Where the owner is asked first, it waits for their answer: nobody would do it after this command ended. */
-export async function runTool(name: string, words: string, tools: Tools, tell: (text: string) => void = () => {}, seconds = 300): Promise<Outcome> {
+export async function runTool(name: string, given: string[], tools: Tools, tell: (text: string) => void = () => {}, seconds = 300): Promise<Outcome> {
   const tool = find(name, tools);
   if (!tool) return { ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() };
-  const agent = tools.get(tool)!, it = input(tool, agent, words);
+  const agent = tools.get(tool)!, it = input(tool, agent, given);
   if ('error' in it) return { ok: false, tool, why: 'bad_call', error: it.error, use: agent.metadata.parameters };
-  try {
-    let waiting: Waiting | undefined;
-    const noted = (work: () => Promise<string>) => waitsForCard.run(one => { waiting = one; }, work);
-    let text = await noted(() => agent.execute(it.kwargs));
-    const until = Date.now() + seconds * 1000;
-    while (waiting && Date.now() < until) {
-      const { card, again }: Waiting = waiting;
-      tell('This needs the owner\'s yes. A card is out (openrappter needs list), and I wait for the answer.');
-      if (!await answered(card, Math.ceil((until - Date.now()) / 1000))) break;
-      waiting = undefined;
-      text = await noted(again);
-    }
-    if (waiting) return { ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so nothing was done.' };
-    return outcome(tool, text);
-  } catch (error) { return { ok: false, tool, why: 'failed', error: error instanceof Error ? error.message : String(error) }; }
+  const waiting: Waiting[] = [], done: Outcome[] = [], until = Date.now() + seconds * 1000;
+  const noted = (work: () => Promise<string>) => waitsForCard.run(one => { if (!waiting.some(w => w.card === one.card)) waiting.push(one); }, work);
+  const go = async (work: () => Promise<string>) => {
+    const before = waiting.length;
+    let text: string;
+    try { text = await noted(work); } catch (error) { done.push({ ok: false, tool, why: 'failed', error: error instanceof Error ? error.message : String(error) }); return; }
+    if (waiting.length === before) done.push(outcome(tool, text)); // Else it only says that it waits.
+  };
+  await go(() => agent.execute(it.kwargs));
+  // A tool can ask for more than one thing, also after a yes. Each is waited for, and each yes does what its card said.
+  for (let at = 0; at < waiting.length; at++) {
+    const { card, again } = waiting[at];
+    if (answerUsed(card)) continue;
+    tell('This needs the owner\'s yes. A card is out (openrappter needs list), and I wait for the answer.');
+    if (await answered(card, Math.max(0, (until - Date.now()) / 1000))) await go(again);
+    else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.' });
+  }
+  if (done.length < 2) return done[0] ?? { ok: false, tool, why: 'failed', error: 'It said nothing.' };
+  const wrong = done.find(d => !d.ok);
+  return wrong ? { ...wrong, use: done } as Outcome : { ok: true, tool, result: done.map(d => (d as { result: unknown }).result) };
 }
 
-/** The line that another computer of the pack understands, also one with an older version. */
-export function line(name: string, words: string): string {
-  if (!/^\s*\{/.test(words)) return `${name} ${words}`.trim();
-  const kwargs = JSON.parse(words) as Record<string, unknown>;
-  return [name, ...Object.entries(kwargs).map(([key, value]) => {
-    if (!['string', 'number', 'boolean'].includes(typeof value) || /["\n]/.test(String(value))) throw new Error(`"${key}" cannot go to another computer yet: only one line of text without ", a number, or true and false.`);
-    return `${key}="${value}"`;
-  })].join(' ');
+/** The same call on another computer of the pack: its owner reads this line on the card there, and the answer is an `Outcome`. */
+export const forPack = (tool: string, kwargs: Record<string, unknown>) => `Use the tool ${tool}, exactly: ${JSON.stringify(kwargs)}`;
+export function fromPack(line: string): { tool: string; given: string[] } | undefined {
+  const it = /^Use the tool ([\w-]+), exactly: (\{[\s\S]*\})$/.exec(line);
+  return it ? { tool: it[1], given: [it[2]] } : undefined;
+}
+/** What a member says that it takes such calls. One that does not say it might take the line for a sentence. */
+export const TAKES_CALLS = 'tool-calls';
+
+/** An answer that is no `Outcome` is a refusal at the door there, or no answer to this at all. */
+export function heard(tool: string, answer: string): Outcome {
+  try { const it = JSON.parse(answer) as Outcome; if (typeof it?.ok === 'boolean' && typeof it.tool === 'string') return it; } catch { /* Below. */ }
+  const it = outcome(tool, answer);
+  return it.ok ? { ok: false, tool, why: 'failed', error: `It answered something else: ${answer.slice(0, 300)}` } : it;
+}
+
+async function onMember(tool: string, given: string[], on: string, seconds: number): Promise<Outcome> {
+  const { paired, remoteTask } = await import('./lan.js'), { lastAdvert } = await import('../lan/carrier-state.js'), { homeDir } = await import('../lan/peers.js');
+  let kwargs: Record<string, unknown>;
+  // What goes into a tool of another computer is known and checked there. Here it only has to be JSON, or name=value.
+  try { kwargs = /^\s*\{/.test(given[0] ?? '') ? JSON.parse(given.join(' ')) as Record<string, unknown> : Object.fromEntries(given.map((word, at) => { const pair = /^(\w+)=([\s\S]*)$/.exec(word); if (pair) return [pair[1], pair[2]]; if (at) throw new Error(`I do not guess what "${word}" means.`); return ['action', word]; })); }
+  catch (error) { return { ok: false, tool, on, why: 'bad_call', error: `${(error as Error).message} Give a JSON object, or name="value".` }; }
+  try {
+    const peer = paired(on);
+    if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "openrappter update" there and its next check-in.` };
+    return { ...heard(tool, await remoteTask(on, forPack(tool, kwargs), { ttl: seconds })), on: peer.name };
+  } catch (error) { return { ok: false, tool, on, why: 'failed', error: (error as Error).message }; }
 }
 
 const stdin = async () => { let all = ''; for await (const part of process.stdin) all += part; return all; };
@@ -113,18 +143,19 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
     if (tool) return print(describe(tool, tools.get(tool)!));
     return print({ ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() }, 2);
   });
-  cmd.command('run <tool> [input...]').description('Run one: input as JSON, as name="value", or - to read JSON from stdin')
+  cmd.command('run [tool] [input...]').description('Run one: input as JSON, as name="value", or - to read JSON from stdin')
     .option('--on <member>', 'On another computer of the pack; its owner is asked there')
-    .option('--wait <seconds>', 'How long to wait for the owner where a tool asks first', Number, 300)
-    .action(async (name: string, given: string[], o: { on?: string; wait: number }) => {
-      const words = given.length === 1 && given[0] === '-' ? await stdin() : given.join(' ');
-      const done = await apart(async (): Promise<Outcome> => {
-        if (!o.on) return runTool(name, words, await agents(), text => console.error(text), o.wait);
-        let asked: string;
-        try { asked = line(name, words); } catch (error) { return { ok: false, tool: name, on: o.on, why: 'bad_call', error: (error as Error).message }; }
-        try { return { ...outcome(name, await (await import('./lan.js')).remoteTask(o.on, asked, { ttl: o.wait })), on: o.on }; }
-        catch (error) { return { ok: false, tool: name, on: o.on, why: 'failed', error: (error as Error).message }; }
-      });
+    .option('--wait <seconds>', 'How long to wait for the owner where a tool asks first', '300')
+    .exitOverride(error => { // An AI that mistypes an option reads JSON too.
+      if (!error.exitCode) process.exit(0);
+      writeSync(1, `${JSON.stringify({ ok: false, tool: '', why: 'bad_call', error: error.message })}\n`); process.exit(2);
+    })
+    .action(async (name: string | undefined, given: string[], o: { on?: string; wait: string }) => {
+      const seconds = Number(o.wait);
+      if (!name) return print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? openrappter tools list --json has them all.' }, 2);
+      if (!(seconds > 0 && seconds <= 86_400)) return print({ ok: false, tool: name, why: 'bad_call', error: '--wait takes seconds, from 1 to 86400.' }, 2);
+      const words = given.length === 1 && given[0] === '-' ? [await stdin()] : given;
+      const done = await apart(async () => o.on ? onMember(name, words, o.on, seconds) : runTool(name, words, await agents(), text => console.error(text), seconds));
       return print(done, exitCode(done));
     });
 }

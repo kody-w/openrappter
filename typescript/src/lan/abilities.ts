@@ -32,7 +32,7 @@ export function abilities(home: string, interfaces = networkInterfaces()) {
     process.env.PATH?.split(delimiter).some(dir =>
       statSync(join(dir, process.platform === 'win32' ? `${tool}.exe` : tool), { throwIfNoEntry: false })?.isFile()));
   if (tools.includes('nvidia-smi') || process.platform === 'darwin' && process.arch === 'arm64') tools.push('gpu');
-  const values = new Set([process.platform, `os:${process.platform}`, process.arch, 'node', 'runtime:node', ...tools]);
+  const values = new Set([process.platform, `os:${process.platform}`, process.arch, 'node', 'runtime:node', 'tool-calls', ...tools]);
   if (notifyCommand(home)) values.add('notify');
   if (brainAgents(home)) values.add('runtime:python');
   for (const c of lan.carriers ?? []) values.add(`carrier:${c.name}`);

@@ -6,7 +6,7 @@ Any AI, script or person can use what OpenRappter can do without a model taking 
 openrappter tools list --json                          # what there is, and what goes into each
 openrappter tools show Git                             # one of them
 openrappter tools run Git '{"action":"status"}'        # run it
-openrappter tools run Memory recall text="red boat"    # the same without JSON
+openrappter tools run Memory recall query="red boat"   # the same without JSON
 echo '{"action":"list"}' | openrappter tools run Memory -
 openrappter tools run Health --on RAPPTER-2            # on another computer of the pack
 ```
@@ -29,7 +29,7 @@ One line of JSON on stdout and nothing else there. Notes for people go to stderr
 
 ## Its rules
 
-- What goes in is checked before anything runs. A mistyped name or value runs nothing, and nothing is guessed.
+- What goes in is checked before anything runs. A mistyped name or value runs nothing. Loose words are refused too: nothing is guessed.
 - Tools that ask the owner first still do. The question goes out as a [card](needs.md), also to the phone, and the command waits for the answer: five minutes, or what `--wait <seconds>` says. An AI cannot answer it with the call.
-- With `--on`, the owner of the other computer is asked there. Older versions understand the call too, so text with a `"` or several lines cannot go across.
+- With `--on`, the owner of the other computer is asked there, and reads the call on the card. The answer and the exit code are the same as here. A computer with an older version is sent nothing: update it first.
 - A few tools do use a model for what they do, such as writing a new agent. They say so when none answers.

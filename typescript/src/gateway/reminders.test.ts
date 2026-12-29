@@ -282,7 +282,9 @@ describe('a reminder', () => {
       expect(await say(`cancel the timer for ${right}`)).toContain('will not remind you'); expect(reminders()).toEqual([]);
     }
     await say('remind me tomorrow at 9 to not call the bank'); expect(await say('cancel the reminder to call the bank')).toContain('There is no such reminder');
-    expect(await say('remove the timer of the app')).toBeUndefined();
+    await say('remind me tomorrow at 9 to call the server'); await say('set a timer for 5 minutes'); await say('set a timer for 20 minutes');
+    expect(await say('remove the timer of the app')).toBeUndefined(); expect(await say('forget my reminder about the server')).toContain('call the server');
+    expect(await say('cancel the 5 minute timer')).toContain('(5 minutes)'); expect(await say('cancel the 5 minute timer')).toContain('There is no such timer');
   });
 
   it('says when nothing runs that could remind', async () => {

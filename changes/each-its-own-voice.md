@@ -7,3 +7,4 @@
 - Handoffs: `openrappter estate traits maker --handoff "business: anything about money"` lets one rappter give a question to the one whose work it is, and answer with what comes back.
 - Character cards: `openrappter estate card save`, `wear` and `off` swap a whole character in and out. A card is one `agent.py` that also works in any Brainstem.
 - Basic work goes on while no AI answers at all: a rappter does what you name (`Price red boat`, `business: …`) within its limits, or its one usual thing (`--without-ai`), and says plainly when something needs thinking. The main chat still remembers, recalls and reads this computer, and keeps every other question for later.
+- The pack can be led without any model: a member does a job that names a tool (`openrappter --task "Git status" --on RAPPTER-3`), and one that would have to think says it cannot, so that the job goes to the next member instead of coming back as an answer.

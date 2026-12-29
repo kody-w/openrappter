@@ -56,7 +56,14 @@ The other one answers with its own tools and within its own limits, not those of
     openrappter estate ask maker "business: Price red boat"
     openrappter estate traits watch --without-ai "Rounds"
 
-It runs that tool, within the same limits and with the same cards, and shows what came back as it is. Asked anything else it says that it cannot think right now and names what it can still do; it never makes an answer up. With `--without-ai` a rappter has one thing it does then for every question, so what is asked on a schedule goes on too. The main chat still does a few harmless things (`remember that …`, `what do you remember about …`, `how is this computer`, `Cron list`, `Weather Paris`) and keeps every other question for later. Cards, visits, scheduled jobs, moving files and the pack's own status never needed an AI.
+It runs that tool, within the same limits and with the same cards, and shows what came back as it is. Asked anything else it says that it cannot think right now and names what it can still do; it never makes an answer up. With `--without-ai` a rappter has one thing it does then for every question, so what is asked on a schedule goes on too. The main chat still does a few harmless things (`remember that …`, `what do you remember about …`, `how is this computer`, `Cron list`, `Weather Paris`) and keeps every other question for later.
+
+The pack goes on as well. Whoever leads it needs no AI to see the members, answer cards, find and move files, queue visits, or send a job that names a tool, to one member or to all:
+
+    openrappter --task "Git status" --on RAPPTER-3
+    openrappter --task "ThisComputer" --formation flock
+
+A member that would have to think says that it cannot, and in a `pack`, `swarm` or `hive` the job goes to one that can. Each member still asks its own owner on a card first. Cards, visits, scheduled jobs and the pack's own status never needed an AI.
 
 **Character cards.** Who a rappter is, as one file to keep, swap or share:
 

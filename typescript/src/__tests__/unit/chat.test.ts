@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { matchAndExecuteAgent } from '../../chat.js';
+import { chat, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { taskAnswer } from '../../cli/lan.js';
+import { form } from '../../lan/formation.js';
 import { BasicAgent } from '../../agents/index.js';
 import { DocScannerAgent } from '../../agents/DocScannerAgent.js';
 
@@ -375,5 +377,21 @@ describe('chat auto-auth', () => {
     resetChatProvider();
     const p3 = await getChatProvider();
     expect(p3).not.toBe(p1); // New instance after reset
+  });
+});
+
+describe('a job from the pack while no AI answers', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  it('does what is named, and says it cannot think, so that the next member gets the job', async () => {
+    vi.doUnmock('../../providers/copilot.js'); vi.resetModules(); resetChatProvider(); // No stand-in of the tests above.
+    vi.stubEnv('OPENRAPPTER_LOCAL_URL', 'http://127.0.0.1:9/v1'); vi.stubEnv('OPENRAPPTER_LOCAL', 'only');
+    vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed'); });
+    const cron = createMockAgent('Cron', 'Planned jobs', JSON.stringify({ status: 'success', message: 'Two jobs.' }));
+    cron.metadata.parameters = { type: 'object', properties: { action: { type: 'string', description: 'a', enum: ['list', 'remove'] } }, required: [] };
+    const registry = { getAllAgents: async () => new Map([['Cron', cron]]) } as never;
+    expect(await chat('Cron list', registry, '', true)).toBe('Two jobs.');
+    expect(cron.execute).toHaveBeenCalledWith({ action: 'list' });
+    const outcomes = await form('pack', ['A', 'B'], ['Write me a poem'], async member => member === 'A' ? taskAnswer(await chat('Write me a poem', registry, '', true)) : 'Roses.');
+    expect(outcomes.map(o => o.status)).toEqual(['failed', 'answered']); expect(outcomes[0].error).toContain('No AI answers there');
   });
 });

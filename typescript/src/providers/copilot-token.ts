@@ -170,7 +170,7 @@ function authHeaderForGithubToken(token: string): string {
  * - Extracts the API base URL from the token's `proxy-ep` field
  */
 /** On a network that takes the question and never answers, whoever is next would wait for minutes. */
-const LONGEST_WAIT_MS = 15_000;
+const LONGEST_WAIT_MS = 10_000;
 
 export async function resolveCopilotApiToken(params: {
   githubToken: string;

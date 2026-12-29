@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { hasCopilotAvailable, resolveGithubToken } from '../../copilot-check.js';
+import { autoAuthIfNeeded, hasCopilotAvailable, lastTokenWasChecked, resolveGithubToken } from '../../copilot-check.js';
 
 // Mock child_process exec
 vi.mock('child_process', () => ({
@@ -135,7 +135,8 @@ describe('resolveGithubToken', () => {
   it('keeps their own sign-in without a network, and trusts no other token unseen', async () => {
     process.env.COPILOT_GITHUB_TOKEN = 'offline_mine';
     process.env.GH_TOKEN = 'gho_found';
-    expect(await resolveGithubToken()).toBe('offline_mine');
+    expect(await resolveGithubToken()).toBe('offline_mine'); expect(lastTokenWasChecked()).toBe(false);
+    expect(await autoAuthIfNeeded()).toBe('offline_mine'); // No new sign-in, and nobody says it was rejected.
     delete process.env.COPILOT_GITHUB_TOKEN;
     process.env.GH_TOKEN = 'offline_found';
     expect(await resolveGithubToken()).toBeNull();

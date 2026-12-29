@@ -181,7 +181,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     const fromMemory = modelUnavailable(error) ? await fallback?.(error) : undefined;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
-      return failed('Request timed out. Try a simpler question.');
+      return failed('The AI did not answer in time. Look whether this computer is online, or ask again.');
     }
     if (err.message.includes('404') || err.message.includes('401') || err.message.includes('403')) {
       // Auth error — try inline re-auth if TTY available

@@ -3,6 +3,7 @@
  */
 
 import type { BaseChannel } from './base.js';
+import { TelegramChannel } from './telegram.js';
 
 export interface ChannelStatusInfo {
   id: string;
@@ -14,6 +15,8 @@ export interface ChannelStatusInfo {
   lastConnectedAt?: string;
   lastError?: string;
   messageCount: number;
+  /** Who may talk to it, where that is kept. */
+  access?: { link?: string; people: number };
 }
 
 /** Is all there that it needs? One that names no fields says so itself, or needs nothing. */
@@ -110,6 +113,7 @@ export class ChannelRegistry {
         lastActivity: info.connectedAt,
         lastConnectedAt: info.connectedAt,
         messageCount: info.messageCount,
+        ...(ch instanceof TelegramChannel ? { access: ch.access() } : {}),
       };
     });
   }

@@ -244,13 +244,14 @@ export function crashNote(error: unknown, own = here) {
 }
 
 // Address this run, never a possibly recycled PID from another worker.
-export function watchGatewayStop(port: number) {
+/** `jobs`: this gateway runs scheduled jobs, so other processes may bring it some. */
+export function watchGatewayStop(port: number, jobs = true) {
   const home = homeDir();
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, run: RUN, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
+  const run = JSON.stringify({ id, ...(jobs ? { run: RUN } : {}), port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');
@@ -409,7 +410,7 @@ export function registerGatewayCommand(program: Command): void {
         process.exit(0);
       });
       await server.start();
-      watchGatewayStop(server.getStatus().port);
+      watchGatewayStop(server.getStatus().port, false);
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
   gateway.command('autostart <mode>')

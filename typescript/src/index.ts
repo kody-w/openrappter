@@ -143,7 +143,12 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const channelRegistry = new ChannelRegistry();
 
   // Register all supported channels (they show as Offline until configured/connected)
-  const telegram = new TelegramChannel({ token: process.env.TELEGRAM_BOT_TOKEN || '' });
+  const telegram = new TelegramChannel({
+    token: process.env.TELEGRAM_BOT_TOKEN || '',
+    // The chat that job results go to was named by the owner too.
+    allowedChatIds: `${process.env.TELEGRAM_ALLOWED_CHAT_IDS ?? ''},${process.env.CRON_TELEGRAM_CHAT_ID ?? ''}`.split(',').map(s => s.trim()).filter((s, i, all) => s && all.indexOf(s) === i),
+    remember: async allowed => saveEnv({ ...await loadEnv(), TELEGRAM_ALLOWED_CHAT_IDS: allowed.join(',') }),
+  });
   channelRegistry.register(telegram);
   channelRegistry.register(new DiscordChannel({ botToken: process.env.DISCORD_BOT_TOKEN || '' }));
   channelRegistry.register(new SlackChannel('slack', 'slack', { botToken: process.env.SLACK_BOT_TOKEN || '', appToken: process.env.SLACK_APP_TOKEN || '' }));
@@ -542,7 +547,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   if (telegramToken) {
     try {
       await telegram.connect();
-      log(`${EMOJI} Telegram connected & polling (t.me/rappterbot)`);
+      log(`${EMOJI} Telegram connected${telegram.access().people ? '' : ', and nobody may talk to it yet: the Channels page has the link that lets you in'}`);
     } catch (err) {
       console.error(`${EMOJI} Telegram connect failed:`, err);
     }

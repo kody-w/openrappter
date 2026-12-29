@@ -1,0 +1,285 @@
+{
+ "deck": "rar-deck/1",
+ "id": "rardex",
+ "title": "The Rardex",
+ "by": "OpenRappter",
+ "place": "The frontier",
+ "claim": "https://kody-w.github.io/RAR/cards/decks/?c=",
+ "series": {
+  "grail": "Grail strain: raised on a Brainstem",
+  "terminal": "Terminal strain: works where you type",
+  "companion": "Companion strain: answers in your messages",
+  "cloud": "Cloud strain: lives on somebody else's computers",
+  "wild": "New ones: met by you first"
+ },
+ "tiers": [
+  "wild",
+  "rare",
+  "kin"
+ ],
+ "ranks": [
+  [
+   "0",
+   "Newcomer"
+  ],
+  [
+   "30",
+   "Scout"
+  ],
+  [
+   "70",
+   "Ranger"
+  ],
+  [
+   "120",
+   "Rar keeper"
+  ]
+ ],
+ "back": [
+  "date",
+  "place",
+  "story"
+ ],
+ "cards": [
+  {
+   "id": "raptr",
+   "title": "raptr",
+   "line": "Lives in your terminal. The one that came with OpenRappter.",
+   "tier": "kin",
+   "points": "10",
+   "series": "grail",
+   "mark": "🦖",
+   "story": "Raised on a grail Brainstem, like all of its strain. It looks after your computers and remembers what you tell it."
+  },
+  {
+   "id": "raptrbot",
+   "title": "raptrbot",
+   "line": "Kin of raptr, with a character of its own.",
+   "tier": "kin",
+   "points": "20",
+   "series": "grail",
+   "mark": "🤖",
+   "story": "The same ancestor, a grail Brainstem, and another nature. It has no command here yet."
+  },
+  {
+   "id": "claude",
+   "title": "Claude Code",
+   "line": "Reads a whole project and changes it with you.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "✳️",
+   "story": "Made by Anthropic. Met in terminals, editors and in the cloud."
+  },
+  {
+   "id": "copilot",
+   "title": "Copilot CLI",
+   "line": "GitHub's own, at home among pull requests.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "🛩️",
+   "story": "Made by GitHub."
+  },
+  {
+   "id": "codex",
+   "title": "Codex",
+   "line": "Works through a task in a closed-off space.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "📦",
+   "story": "Made by OpenAI."
+  },
+  {
+   "id": "gemini",
+   "title": "Gemini CLI",
+   "line": "Reads very much at once.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "♊",
+   "story": "Made by Google."
+  },
+  {
+   "id": "grok",
+   "title": "Grok",
+   "line": "Quick, and talks back. Its bots go on working in the cloud.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "⚡",
+   "story": "Made by xAI. This is the one in the terminal; Grok Bot, its kin, lives in the cloud."
+  },
+  {
+   "id": "pi",
+   "title": "Pi",
+   "line": "Small, and builds the tools it lacks itself.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "🥧",
+   "story": "Made by Earendil. Four tools, and everything else can be added."
+  },
+  {
+   "id": "opencode",
+   "title": "OpenCode",
+   "line": "Open, and works with nearly any model.",
+   "tier": "wild",
+   "points": "10",
+   "series": "terminal",
+   "mark": "🟧",
+   "story": "Made in the open."
+  },
+  {
+   "id": "hermes",
+   "title": "Hermes",
+   "line": "Learns while it works, and answers in your messages.",
+   "tier": "wild",
+   "points": "10",
+   "series": "companion",
+   "mark": "🪽",
+   "story": "Made by Nous Research. It keeps a memory, runs jobs on a schedule and grows its own skills."
+  },
+  {
+   "id": "openclaw",
+   "title": "OpenClaw",
+   "line": "One assistant in every chat you use.",
+   "tier": "wild",
+   "points": "10",
+   "series": "companion",
+   "mark": "🦞",
+   "story": "Made in the open."
+  },
+  {
+   "id": "grokbot",
+   "title": "Grok Bot",
+   "line": "A team that goes on working while everything you own is off.",
+   "tier": "rare",
+   "points": "30",
+   "series": "cloud",
+   "mark": "☁️",
+   "story": "Made by xAI. It lives in the cloud and has no command here yet."
+  },
+  {
+   "id": "muse",
+   "title": "Muse",
+   "line": "Meta's own, with a computer of its own in the cloud.",
+   "tier": "rare",
+   "points": "30",
+   "series": "cloud",
+   "mark": "🎨",
+   "story": "Made by Meta. It has no command here yet."
+  }
+ ],
+ "x": {
+  "how": {
+   "claude": {
+    "run": [
+     "claude"
+    ],
+    "ask": [
+     "claude",
+     "-p",
+     "{task}"
+    ],
+    "get": "npm install -g @anthropic-ai/claude-code"
+   },
+   "copilot": {
+    "run": [
+     "copilot"
+    ],
+    "ask": [
+     "copilot",
+     "-p",
+     "{task}"
+    ],
+    "get": "npm install -g @github/copilot"
+   },
+   "codex": {
+    "run": [
+     "codex"
+    ],
+    "ask": [
+     "codex",
+     "exec",
+     "--skip-git-repo-check",
+     "{task}"
+    ],
+    "get": "npm install -g @openai/codex"
+   },
+   "gemini": {
+    "run": [
+     "gemini"
+    ],
+    "ask": [
+     "gemini",
+     "-p",
+     "{task}"
+    ],
+    "get": "npm install -g @google/gemini-cli"
+   },
+   "grok": {
+    "run": [
+     "grok"
+    ],
+    "ask": [
+     "grok",
+     "-p",
+     "{task}"
+    ],
+    "get": "npm install -g @xai-official/grok"
+   },
+   "pi": {
+    "run": [
+     "pi"
+    ],
+    "ask": [
+     "pi",
+     "-p",
+     "{task}"
+    ],
+    "get": "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+   },
+   "opencode": {
+    "run": [
+     "opencode"
+    ],
+    "ask": [
+     "opencode",
+     "run",
+     "{task}"
+    ],
+    "get": "npm install -g @opencode/cli"
+   },
+   "hermes": {
+    "run": [
+     "hermes"
+    ],
+    "ask": [
+     "hermes",
+     "chat",
+     "--oneshot",
+     "-q",
+     "{task}"
+    ],
+    "get": "curl -fsSL https://hermesagent.com/install.sh | bash"
+   },
+   "openclaw": {
+    "run": [
+     "openclaw"
+    ],
+    "ask": [
+     "openclaw",
+     "agent",
+     "--local",
+     "--agent",
+     "main",
+     "--message",
+     "{task}"
+    ],
+    "get": "npm install -g openclaw"
+   }
+  }
+ }
+}

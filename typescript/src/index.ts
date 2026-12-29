@@ -38,6 +38,7 @@ import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
+import { registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
@@ -1023,6 +1024,7 @@ registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerLocalCommand(program);
 registerEstateCommand(program);
+registerRarsCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -1249,7 +1251,11 @@ plainHelp(program);
 sayWhatIsMissing(program);
 refuseUnknownWords(program);
 placeNames();
-program.parseAsync(helpWords(args, program), { from: 'user' }).catch(error => {
+const wrong = (error: unknown) => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
-});
+};
+// `raptr pi …` is another program: nothing of this one reads its words.
+let gone = false;
+try { gone = runRar(args); } catch (error) { gone = true; wrong(error); }
+if (!gone) program.parseAsync(helpWords(args, program), { from: 'user' }).catch(wrong);

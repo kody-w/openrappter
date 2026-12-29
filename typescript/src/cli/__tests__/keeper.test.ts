@@ -51,7 +51,7 @@ process.exitCode = 4;
   function runWithTemporaryRoot() {
     return run('--input-type=module', '-e', `
       import { runKeeper } from './src/cli/keeper.ts';
-      process.exitCode = runKeeper([], process.env.HOME);
+      process.exitCode = await runKeeper([], process.env.HOME);
     `);
   }
 
@@ -62,6 +62,18 @@ process.exitCode = 4;
     const result = runWithTemporaryRoot();
     expect(result.status).toBe(4);
     expect(result.stdout).toBe('[]\n');
+  });
+
+  script('goes on with what was asked once it was got after a yes', () => {
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    const from = binary; binary = '';
+    const result = run('--input-type=module', '-e', `
+      import { renameSync } from 'node:fs';
+      import { runKeeper } from './src/cli/keeper.ts';
+      process.exitCode = await runKeeper(['deck', 'use'], process.env.HOME, async () => { renameSync(${JSON.stringify(from)}, process.env.HOME + '/.local/bin/rar-keeper'); return true; });
+    `);
+    expect(result.stdout).toBe('["deck","use"]\n');
+    expect(result.status).toBe(4);
   });
 
   it('says how to get it and exits 127 without an installed binary', () => {

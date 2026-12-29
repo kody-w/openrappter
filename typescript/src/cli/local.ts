@@ -12,7 +12,11 @@ const agentFile = existsSync(packaged) ? packaged : fileURLToPath(new URL('../..
 
 async function keep(options: { url: string; model?: string }, only: boolean) {
   console.log(`Asking ${options.url} a question that needs a tool…`);
-  const { model, tools, seconds } = await test(options);
+  const { model, tools, seconds } = await test(options).catch((error: Error) => {
+    if (/fetch failed|ECONNREFUSED/.test(error.message)) throw new Error(`nothing answers at ${options.url}. What runs on this computer: openrappter local`);
+    if (/is not in this pack/.test(error.message)) throw new Error(`${options.url.replace('pack:', '')} is none of your computers. Which there are: openrappter pack`);
+    throw error;
+  });
   if (!tools) console.log(`${model} answers, but did not use the tool it was given. It can talk, and will do little on this computer.`);
   const before = localSettings();
   const share = before?.url === options.url && before.share;

@@ -120,7 +120,10 @@ describe('a word that a command does not know', () => {
     program.command('table [args...]').action(() => { ran.push('table'); });
     const gateway = program.command('gateway').action(() => { ran.push('gateway'); });
     gateway.command('start').action(() => { ran.push('start'); });
-    for (const c of [...program.commands, ...gateway.commands]) c.copyInheritedSettings(program);
+    const estate = program.command('estate');
+    estate.command('look', { isDefault: true }).action(() => { ran.push('look'); });
+    estate.command('make-rappters').action(() => { ran.push('make'); });
+    for (const c of [...program.commands, ...gateway.commands, ...estate.commands]) c.copyInheritedSettings(program);
     refuseUnknownWords(program);
     try { await program.parseAsync(args, { from: 'user' }); } catch (error) { ran.push((error as Error).message); }
     return ran;
@@ -130,6 +133,13 @@ describe('a word that a command does not know', () => {
     expect(await run('login', 'github', 'now')).toEqual([expect.stringMatching(/^"now" means nothing to openrappter login.*in quotes/)]);
     expect(await run('gateway', 'start', 'it')).toEqual([expect.stringMatching(/^"it" means nothing to openrappter gateway start/)]);
     expect(await run('gateway', 'stat')).toEqual([expect.stringContaining('It has: start.')]);
+  });
+  it('names the command that was typed, not the one that runs when nothing is said', async () => {
+    expect(await run('estate', 'make')).toEqual(['"make" means nothing to openrappter estate, so nothing was done. It has: look, make-rappters. More: openrappter estate --help']);
+    expect(await run('estate', 'lok')).toEqual([expect.stringContaining('Did you mean: openrappter estate look?')]);
+    expect(await run('estate', 'look', 'here')).toEqual([expect.stringMatching(/^"here" means nothing to openrappter estate look/)]);
+    expect(await run('gateway', 'strat')).toEqual([expect.stringContaining('Did you mean: openrappter gateway start?')]);
+    expect(await run('estate')).toEqual(['look']);
   });
   it('leaves alone what each of them takes', async () => {
     for (const [args, name] of [[['bar'], 'bar'], [['login', 'github'], 'login'], [['table', 'a', 'b', 'c'], 'table'], [['gateway', 'start'], 'start'], [['tidy', 'my', 'desk'], 'said']] as const)

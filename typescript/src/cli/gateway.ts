@@ -477,7 +477,7 @@ export function registerGatewayCommand(program: Command): void {
       else console.log('Gateway stopped.');
     });
   }
-  gateway.command('status').allowExcessArguments(false).description('Whether it runs, and whether it starts with the computer').action(async () => {
+  gateway.command('status').description('Whether it runs, and whether it starts with the computer').action(async () => {
     const { running, lines } = await gatewayStatus();
     console.log(lines.join('\n'));
     if (!running) process.exitCode = 1;

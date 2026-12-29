@@ -1,0 +1,112 @@
+import { graphemes, width, wrap } from './screen.js';
+
+export interface Key { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string }
+export type Did = 'send' | 'stop' | 'leave' | 'redraw' | undefined;
+
+/** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
+export class Line {
+  /** One entry for each character as a person sees it. */
+  private text: string[] = [];
+  private at = 0;
+  private back: number | undefined;
+  private draft = '';
+  private pasting: string | undefined;
+  private killed: string[] = [];
+  constructor(private readonly earlier: string[] = []) {}
+
+  get value() { return this.text.join(''); }
+  set value(text: string) { this.text = graphemes(text); this.at = this.text.length; }
+  /** What stands before the cursor. */
+  get before() { return this.text.slice(0, this.at).join(''); }
+  insert(text: string) { const letters = graphemes(text); this.text.splice(this.at, 0, ...letters); this.at += letters.length; }
+  /** Puts `text` in the place of the last `count` characters before the cursor. */
+  complete(count: number, text: string) { this.text.splice(this.at - count, count); this.at -= count; this.insert(text); }
+  take(): string { const said = this.value; if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
+
+  private word(step: -1 | 1) {
+    const space = (at: number) => /^\s*$/.test(this.text[step < 0 ? at - 1 : at] ?? 'x');
+    let at = this.at;
+    const inside = () => step < 0 ? at > 0 : at < this.text.length;
+    while (inside() && space(at)) at += step;
+    while (inside() && !space(at)) at += step;
+    return at;
+  }
+  private start() { const at = this.text.lastIndexOf('\n', this.at - 1); return this.at ? at + 1 : 0; }
+  private end() { const at = this.text.indexOf('\n', this.at); return at < 0 ? this.text.length : at; }
+  private kill(from: number, to: number) { this.killed = this.text.splice(from, to - from); this.at = from; }
+  private older(step: -1 | 1): boolean {
+    if (this.back === undefined) { if (step > 0 || !this.earlier.length) return false; this.draft = this.value; this.back = this.earlier.length; }
+    const next = this.back + step;
+    if (next < 0) return false;
+    if (next >= this.earlier.length) { this.back = undefined; this.value = this.draft; return true; }
+    this.back = next; this.value = this.earlier[next]; return true;
+  }
+  /** A line up or down in what is written; at its edge, what was sent before. */
+  private vertical(step: -1 | 1) {
+    const from = this.start(), column = this.at - from;
+    if (step < 0) {
+      if (!from) { this.older(-1); return; }
+      const above = this.text.lastIndexOf('\n', from - 2) + 1;
+      this.at = Math.min(from >= 2 ? above + column : 0, from - 1);
+    } else {
+      const to = this.end();
+      if (to === this.text.length) { this.older(1); return; }
+      const next = this.text.indexOf('\n', to + 1);
+      this.at = Math.min(to + 1 + column, next < 0 ? this.text.length : next);
+    }
+  }
+
+  key(typed: string | undefined, key: Key): Did {
+    if (key.name === 'paste-start') { this.pasting = ''; return undefined; }
+    if (key.name === 'paste-end') { this.insert((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')); this.pasting = undefined; return 'redraw'; }
+    if (this.pasting !== undefined) { this.pasting += key.sequence ?? typed ?? ''; return undefined; } // Enter in a paste sends nothing.
+    const { name, ctrl, meta } = key;
+    if (name === 'return' && !meta && !key.shift) {
+      if (this.text[this.at - 1] === '\\') { this.text[this.at - 1] = '\n'; return 'redraw'; } // The way that works in every terminal.
+      return 'send';
+    }
+    if (name === 'return' || name === 'enter') { this.insert('\n'); return 'redraw'; } // Alt+Enter, and Ctrl+J.
+    if (name === 'escape') return 'stop';
+    if (ctrl) switch (name) {
+      case 'c': if (this.text.length) { this.value = ''; this.back = undefined; return 'redraw'; } return 'leave';
+      case 'd': if (!this.text.length) return 'leave'; this.text.splice(this.at, 1); return 'redraw';
+      case 'a': this.at = this.start(); return 'redraw';
+      case 'e': this.at = this.end(); return 'redraw';
+      case 'u': this.kill(this.start(), this.at); return 'redraw';
+      case 'k': { const from = this.at; this.kill(from, this.end()); return 'redraw'; }
+      case 'w': this.kill(this.word(-1), this.at); return 'redraw';
+      case 'y': this.insert(this.killed.join('')); return 'redraw';
+      case 'b': this.at = Math.max(0, this.at - 1); return 'redraw';
+      case 'f': this.at = Math.min(this.text.length, this.at + 1); return 'redraw';
+      case 'p': this.vertical(-1); return 'redraw';
+      case 'n': this.vertical(1); return 'redraw';
+      case 'left': this.at = this.word(-1); return 'redraw';
+      case 'right': this.at = this.word(1); return 'redraw';
+      default: return undefined;
+    }
+    switch (name) {
+      case 'left': this.at = meta ? this.word(-1) : Math.max(0, this.at - 1); return 'redraw';
+      case 'right': this.at = meta ? this.word(1) : Math.min(this.text.length, this.at + 1); return 'redraw';
+      case 'up': this.vertical(-1); return 'redraw';
+      case 'down': this.vertical(1); return 'redraw';
+      case 'home': this.at = this.start(); return 'redraw';
+      case 'end': this.at = this.end(); return 'redraw';
+      case 'backspace': if (meta) this.kill(this.word(-1), this.at); else if (this.at) this.text.splice(--this.at, 1); return 'redraw';
+      case 'delete': this.text.splice(this.at, 1); return 'redraw';
+    }
+    if (meta) { if (name === 'b') this.at = this.word(-1); else if (name === 'f') this.at = this.word(1); else return undefined; return 'redraw'; }
+    if (!typed || /[\x00-\x1f\x7f]/.test(typed)) return undefined;
+    this.insert(typed);
+    return 'redraw';
+  }
+
+  /** As lines of at most `wide` columns, and where the cursor is among them. At most `high` of them, with the cursor in sight. */
+  view(wide: number, high: number): { lines: string[]; at: [number, number] } {
+    const hard = (text: string) => text.split('\n').flatMap(line => wrap(line.replace(/ /g, '\u00a0'), wide)); // Never broken at a space: then the cursor is where one types.
+    const lines = hard(this.value), upTo = hard(this.before);
+    let row = upTo.length - 1, column = width(upTo[row]);
+    if (column >= wide) { row++; column = 0; if (lines.length <= row) lines.push(''); }
+    const from = Math.max(0, Math.min(row - high + 1, lines.length - high));
+    return { lines: lines.slice(from, from + high).map(line => line.replace(/\u00a0/g, ' ')), at: [row - from, column] };
+  }
+}

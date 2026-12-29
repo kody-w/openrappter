@@ -31,6 +31,8 @@ export function runRar(args: string[]): boolean {
   return true;
 }
 
+export const rarNames = () => { try { return rardex().filter(rar => rar.id !== 'raptr').map(rar => rar.id); } catch { return []; } };
+
 /** One card, for a terminal. */
 export function card(rar: Rar, mine = met()[rar.id]): string {
   const wide = 46, line = (text = '') => `│ ${text.padEnd(wide)} │`, wrap = (text: string) => text.match(new RegExp(`.{1,${wide}}(?:\\s|$)`, 'g'))?.map(part => line(part.trim())) ?? [];

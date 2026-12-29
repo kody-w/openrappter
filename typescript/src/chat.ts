@@ -63,6 +63,9 @@ let without = false;
 /** Whether an agent said it. What an AI wrote is shown as it wrote it: JSON can be just what was asked for. */
 let found = false;
 export const unanswered = () => without;
+/** Whether the last withoutAi() did what was asked, and did not only say something. */
+let acted = false;
+export const didIt = () => acted;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
@@ -110,10 +113,11 @@ function inWindow(result: string): string {
  * `done`: only what is then done and over, no greeting and nothing that stands in the memory. Another AI may still answer those. */
 export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown, done = false): Promise<string | undefined> {
   if (!modelUnavailable(error)) return undefined;
-  const named = typed(message.trim(), agents);
-  if (named) return agents.get(named.tool)!.execute(named.kwargs).then(inWindow, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
+  acted = false;
+  const named = typed(message.trim(), agents), told = (result: string) => { acted = !isError(result); return inWindow(result); };
+  if (named) return agents.get(named.tool)!.execute(named.kwargs).then(told, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
   const simple = await meant(message, agents) ?? await asked(message, agents);
-  if (simple) return inWindow(simple);
+  if (simple) return told(simple);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, true);
   return from(await recollect(message, agents));

@@ -1,56 +1,112 @@
-import { describe, it, expect, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
-import { handleCommand, whenNoAnswer } from './interactive.js';
+import { Chat } from '../terminal/chats.js';
+import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
-// Minimal mock of Assistant with clearConversation
-function makeMockAssistant() {
-  return {
-    clearConversation: vi.fn(),
-    getResponseStreaming: vi.fn(),
-  } as any;
+/** A terminal that is none: what is written to it, without the steering. */
+async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}) {
+  let out = '', raw = false;
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: (on: boolean) => { raw = on; } });
+  const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 80, rows: 30, write: (text: string) => { out += text; return true; } });
+  const it = { getModel: () => 'gpt-4.1', setModel: vi.fn(), setCharacter: vi.fn(), recall: vi.fn(), clearConversation: vi.fn(), condense: vi.fn(async () => 7), getResponseStreaming: vi.fn(), ...assistant };
+  const over = startInteractiveChat({ assistant: it as never, home, input: input as never, output: output as never, ...more });
+  const wait = (ms = 60) => new Promise<void>(done => { setTimeout(done, ms); });
+  await vi.waitFor(() => { expect(raw).toBe(true); });
+  await wait();
+  await keys(async text => { input.write(text); await wait(90); }, () => stripVTControlCharacters(out));
+  input.write('\x03\x03\x03\x03'); await over;
+  expect(raw).toBe(false); // The terminal is given back as it was.
+  return { it, out: stripVTControlCharacters(out) };
 }
+type Streams = Parameters<Assistant['getResponseStreaming']>;
+const answer = (content: string) => ({ content, agentLogs: [], steps: [] });
 
-describe('handleCommand', () => {
-  it('/help returns help text', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/help', assistant, 'test-key');
-    expect(result).toContain('/help');
-    expect(result).toContain('/new');
-    expect(result).toContain('/quit');
+let home: string;
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'talk-')); vi.stubEnv('TERM', 'xterm'); vi.stubEnv('OPENRAPPTER_HOME', home); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
+
+describe('the conversation in the terminal', () => {
+  it('shows the answer as it comes, what is done meanwhile, and keeps it to go on with', async () => {
+    const getResponseStreaming = vi.fn(async (...[, onDelta, , , hear]: Streams) => {
+      onDelta('I look.\n'); hear!({ tool: 'Shell', args: { action: 'edit', path: 'a.txt', old_text: 'hi', new_text: 'good day' } });
+      hear!({ tool: 'Shell', args: { action: 'edit', path: 'a.txt', old_text: 'hi', new_text: 'good day' }, result: '{"status":"success"}' });
+      onDelta('**Do'); onDelta('ne** now'); return answer('**Done** now');
+    });
+    const { out, it: assistant } = await talk(async type => { await type('make it polite'); await type('\r'); }, { getResponseStreaming });
+    for (const part of ['● I look.', '● Edit(a.txt)', '- hi', '+ good day', '● Done now', 'raptr -c']) expect(out).toContain(part);
+    expect(assistant.setCharacter).toHaveBeenCalledWith({ voice: false });
+    const kept = Chat.open(home, process.cwd())!;
+    expect(kept.messages.map(({ content }) => content)).toEqual(['make it polite', '**Done** now']);
+    const again = await talk(async () => {}, {}, { chat: kept });
+    expect(again.it.recall).toHaveBeenCalledWith(kept.id, [{ role: 'user', content: 'make it polite' }, { role: 'assistant', content: '**Done** now' }]);
+    expect(again.out).toContain('make it polite');
   });
 
-  it('/quit returns "quit"', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/quit', assistant, 'test-key');
-    expect(result).toBe('quit');
+  it('stops at Esc, forgets what waited, and gives the question back', async () => {
+    let signal: AbortSignal | undefined;
+    const getResponseStreaming = vi.fn((...[, , , stop]: Streams) => new Promise((_, no) => { signal = stop; stop!.addEventListener('abort', () => no(new Error('aborted'))); }));
+    const { out } = await talk(async (type, seen) => {
+      await type('first\r'); await type('second\r'); expect(seen()).toContain('waits: second');
+      await type('\x1b'); await type('');
+    }, { getResponseStreaming });
+    expect(signal!.aborted).toBe(true);
+    expect(out).toContain('Stopped.');
+    expect(getResponseStreaming).toHaveBeenCalledTimes(1);
+    expect(Chat.open(home, process.cwd())).toBeUndefined();
   });
 
-  it('/exit returns "quit"', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/exit', assistant, 'test-key');
-    expect(result).toBe('quit');
+  it('takes what is typed meanwhile one after the other', async () => {
+    const order: string[] = [];
+    await talk(async type => { await type('one\r'); await type('two\r'); await type('three\r'); await type(''); await type(''); await type(''); await type(''); },
+      { getResponseStreaming: async (asked: string) => { order.push(asked); await new Promise(done => { setTimeout(done, 120); }); return answer('ok'); } });
+    expect(order).toEqual(['one', 'two', 'three']);
   });
 
-  it('/new calls clearConversation and returns message', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/new', assistant, 'conv-123');
-    expect(assistant.clearConversation).toHaveBeenCalledWith('conv-123');
-    expect(result).toContain('New conversation');
+  it('runs what the person types after !, and lets the AI see it, but not after !!', async () => {
+    const getResponseStreaming = vi.fn(async (..._: Streams) => answer('ok'));
+    const { out } = await talk(async (type, seen) => {
+      await type('!!node -p "`secret-${1+1}`"\r'.replace(/`/g, process.platform === 'win32' ? '`' : '\\`').replace('$', process.platform === 'win32' ? '$' : '\\$')); await vi.waitFor(() => { expect(seen()).toContain('  secret-2'); }, 5000); await type('');
+      await type('!node -p 40+2\r'); await vi.waitFor(() => { expect(seen()).toContain('  42'); }, 5000); await type(''); await type('what was that?\r'); await type('again\r');
+    }, { getResponseStreaming });
+    expect(out).toContain('You run this, not the AI');
+    const [first, second] = getResponseStreaming.mock.calls.map(call => call[0]);
+    expect(first).toContain('node -p 40+2'); expect(first).toContain('42'); expect(first).toContain('what was that?'); expect(first).not.toContain('secret');
+    expect(second).toBe('again');
+  }, 20_000);
+
+  it('has its commands, and completes them', async () => {
+    const { it: assistant, out } = await talk(async type => { await type('/mod\t'); await type('gpt-4o\r'); await type('/compact\r'); await type('/new\r'); await type('/nonsense\r'); await type('/usr/bin is a path?\r'); },
+      { getResponseStreaming: async () => answer('yes') });
+    expect(assistant.setModel).toHaveBeenCalledWith('gpt-4o');
+    expect(assistant.condense).toHaveBeenCalled(); expect(assistant.clearConversation).toHaveBeenCalled();
+    expect(out).toContain('7 messages are now one summary'); expect(out).toContain('There is no /nonsense'); expect(out).toContain('● yes');
   });
 
-  it('/unknown returns unknown command message', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/foobar', assistant, 'test-key');
-    expect(result).toContain('Unknown command');
-    expect(result).toContain('/foobar');
+  it('never lets an answer or a tool steer the terminal', async () => {
+    const { out } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
+      hear!({ tool: 'Shell', args: { action: 'bash', command: 'ls\x1b]0;owned\x07' } }); hear!({ tool: 'Shell', args: { action: 'bash' }, result: '{"status":"success","output":"\x1b[2Jgone\x07"}' });
+      onDelta('a\x1b[2J\x1b]52;c;aGk=\x07b\n'); return answer('ab');
+    } });
+    expect(out).not.toContain('owned'); expect(out).not.toContain('\x07'); expect(out).toContain('ab');
   });
 
-  it('/reset clears conversation same as /new', () => {
-    const assistant = makeMockAssistant();
-    const result = handleCommand('/reset', assistant, 'conv-456');
-    expect(assistant.clearConversation).toHaveBeenCalledWith('conv-456');
-    expect(result).toContain('New conversation');
+  it('says which command waits for a person, and does not run it', () => {
+    expect(stripVTControlCharacters(outcome('Shell', { action: 'bash', command: 'npm test' }, '{"status":"error","blocked":true,"approval_required":true,"approval_id":"x"}', true).join())).toMatch(/^Not run: this one needs a person/);
+    expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)');
+  });
+
+  it('keeps what is only to be heard off the screen', () => {
+    expect(shown('Long.\n|||VOICE|||\nShort.')).toEqual({ text: 'Long.', spoken: 'Short.' });
+    expect(shown('Long.\n|||VOI').text).toBe('Long.\n');
+    expect(words('battle a b "two words" \'and three\'')).toEqual(['battle', 'a', 'b', 'two words', 'and three']);
   });
 });
 

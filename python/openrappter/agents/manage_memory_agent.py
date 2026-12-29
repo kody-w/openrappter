@@ -498,6 +498,27 @@ class ManageMemoryAgent(BasicAgent):
             "revoked": revoked,
         })
 
+    def _forget_removed(self, memory: Mapping[str, Any]) -> None:
+        """The clean-up (typescript/src/agents/DreamAgent.ts) keeps what it took out in this file. Forgotten is forgotten there too."""
+        file = self.memory_file.with_name("memory-removed.json")
+        if not file.exists():
+            return
+        def says(entry: Any) -> tuple:
+            if not isinstance(entry, Mapping):
+                return ()
+            return (" ".join(str(entry.get("message", "")).split()).removesuffix("."), sorted(self._memory_trust(entry)["custodians"]))
+        removed = json.loads(file.read_text(encoding="utf-8"))
+        kept = {key: entry for key, entry in removed.items() if says(entry) != says(memory)}
+        if len(kept) == len(removed):
+            return
+        temporary = file.with_name(f".{file.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(json.dumps(kept, indent=2), encoding="utf-8")
+            temporary.chmod(0o600)
+            os.replace(temporary, file)
+        finally:
+            temporary.unlink(missing_ok=True)
+
     def _forget_owned_memory(
         self,
         selector: str,
@@ -519,6 +540,7 @@ class ManageMemoryAgent(BasicAgent):
                 "status": "error",
                 "message": "No unused exact forget consent matches that fact."
             })
+        self._forget_removed(memory)
         del memories[memory_id]
         self._save_memories(memories)
         return json.dumps({

@@ -17,6 +17,7 @@ import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
 import { gitEnv, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
+import { page, replaced, search } from './files.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 
 const execAsync = promisify(exec);
@@ -29,14 +30,14 @@ export class ShellAgent extends BasicAgent {
   constructor(execSafety?: ExecSafety) {
     const metadata: AgentMetadata = {
       name: 'Shell',
-      description: 'Executes shell commands and file operations. Use this to run commands, read files, write files, or list directories.',
+      description: 'Executes shell commands and file operations. Use this to run commands, read, search, edit or write files, or list directories. To change a file that is there, use edit rather than write.',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
             description: 'The action to perform.',
-            enum: ['bash', 'read', 'write', 'list'],
+            enum: ['bash', 'read', 'write', 'list', 'edit', 'search'],
           },
           command: {
             type: 'string',
@@ -44,12 +45,19 @@ export class ShellAgent extends BasicAgent {
           },
           path: {
             type: 'string',
-            description: 'File or directory path (for read/write/list actions).',
+            description: 'File or directory path (for read/write/list/edit/search actions).',
           },
           content: {
             type: 'string',
             description: "Content to write (for 'write' action).",
           },
+          offset: { type: 'number', description: "First line to read, counted from 1 (for 'read' action). A long file names the next one." },
+          limit: { type: 'number', description: "How many lines to read (for 'read' action)." },
+          old_text: { type: 'string', description: "The exact text to replace, with its spaces (for 'edit' action). It must stand there once." },
+          new_text: { type: 'string', description: "What comes in its place (for 'edit' action)." },
+          replace_all: { type: 'boolean', description: "Replace every place where old_text stands (for 'edit' action)." },
+          pattern: { type: 'string', description: "Words to look for in the files under path (for 'search' action)." },
+          names: { type: 'boolean', description: "Look in the names of files instead of what is in them (for 'search' action)." },
           query: {
             type: 'string',
             description: 'Natural language query that may contain the command or path.',
@@ -90,7 +98,11 @@ export class ShellAgent extends BasicAgent {
     if (action === 'bash' || (command && !action)) {
       return this.executeBash(command || query || '', approvalId);
     } else if (action === 'read') {
-      return this.readFile(filePath || query || '');
+      return this.readFile(filePath || query || '', kwargs.offset as number | undefined, kwargs.limit as number | undefined);
+    } else if (action === 'edit') {
+      return this.editFile(filePath || '', String(kwargs.old_text ?? ''), String(kwargs.new_text ?? ''), kwargs.replace_all === true);
+    } else if (action === 'search') {
+      return this.searchFiles(filePath || '.', String(kwargs.pattern || query || ''), kwargs.names === true);
     } else if (action === 'write') {
       return this.writeFile(filePath || '', content || '');
     } else if (action === 'list') {
@@ -102,7 +114,7 @@ export class ShellAgent extends BasicAgent {
       }
       return JSON.stringify({
         status: 'error',
-        message: 'No action specified. Use: bash, read, write, or list',
+        message: 'No action specified. Use: bash, read, write, edit, search, or list',
       });
     }
   }
@@ -205,7 +217,7 @@ export class ShellAgent extends BasicAgent {
     }
   }
 
-  private async readFile(filePath: string): Promise<string> {
+  private async readFile(filePath: string, offset?: number, limit?: number): Promise<string> {
     if (!filePath) {
       return JSON.stringify({ status: 'error', message: 'No file path provided' });
     }
@@ -219,6 +231,7 @@ export class ShellAgent extends BasicAgent {
       }
 
       const content = await fs.readFile(resolvedPath, 'utf-8');
+      if (Number(offset) > 0 || Number(limit) > 0) return JSON.stringify({ status: 'success', path: resolvedPath, ...page(content, Number(offset) || 1, Number(limit) || undefined), size: content.length });
       const truncated = content.length > 5000;
 
       return JSON.stringify({
@@ -226,6 +239,7 @@ export class ShellAgent extends BasicAgent {
         path: resolvedPath,
         content: truncated ? content.slice(0, 5000) : content,
         truncated,
+        ...(truncated ? { message: `Only the beginning. Go on with offset ${content.slice(0, 5000).split('\n').length}.` } : {}),
         size: content.length,
       });
     } catch (error) {
@@ -234,6 +248,46 @@ export class ShellAgent extends BasicAgent {
         return JSON.stringify({ status: 'error', message: `File not found: ${filePath}` });
       }
       return JSON.stringify({ status: 'error', message: err.message });
+    }
+  }
+
+  /** What must not be written, whichever way. */
+  private async closed(resolvedPath: string): Promise<string | undefined> {
+    if (!await isProtectedFile(resolvedPath)) return undefined;
+    return JSON.stringify({ status: 'error', blocked: true,
+      message: inGitFolder(resolvedPath) ? `Not written: ${resolvedPath} is in a repository's own .git folder, where git keeps what it starts. Use git commands.`
+        : `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
+  }
+
+  private async editFile(filePath: string, old: string, neu: string, all: boolean): Promise<string> {
+    if (!filePath) return JSON.stringify({ status: 'error', message: 'No file path provided' });
+    try {
+      const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      const closed = await this.closed(resolvedPath);
+      if (closed) return closed;
+      const bytes = await fs.readFile(resolvedPath), text = bytes.toString('utf8');
+      // Written back as text, every byte that is none would be lost.
+      if (!Buffer.from(text, 'utf8').equals(bytes)) return JSON.stringify({ status: 'error', message: `${resolvedPath} is not UTF-8 text, so an edit would damage the rest of it. Nothing was changed.` });
+      const done = replaced(text, old, neu, all);
+      if ('problem' in done) return JSON.stringify({ status: 'error', message: done.problem });
+      await fs.writeFile(resolvedPath, done.text);
+      return JSON.stringify({ status: 'success', path: resolvedPath, message: `Changed ${done.count === 1 ? 'one place' : `${done.count} places`} in ${resolvedPath}` });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return JSON.stringify({ status: 'error', message: err.code === 'ENOENT' ? `File not found: ${filePath}` : err.message });
+    }
+  }
+
+  private async searchFiles(dirPath: string, words: string, names: boolean): Promise<string> {
+    if (!words) return JSON.stringify({ status: 'error', message: 'Say what to look for (pattern).' });
+    try {
+      const resolvedPath = path.resolve(dirPath.replace(/^~/, os.homedir()));
+      const { all, found, ...rest } = await search(resolvedPath, words, { names });
+      return JSON.stringify({ status: 'success', path: resolvedPath, output: found.join('\n') || 'Nothing found.', count: found.length, ...rest,
+        ...(all ? {} : { message: 'There can be more: look in a smaller folder or for more exact words.' }) });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return JSON.stringify({ status: 'error', message: err.code === 'ENOENT' ? `Not found: ${dirPath}` : err.message });
     }
   }
 
@@ -247,11 +301,8 @@ export class ShellAgent extends BasicAgent {
 
     try {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
-      if (await isProtectedFile(resolvedPath)) {
-        return JSON.stringify({ status: 'error', blocked: true,
-          message: inGitFolder(resolvedPath) ? `Not written: ${resolvedPath} is in a repository's own .git folder, where git keeps what it starts. Use git commands.`
-            : `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
-      }
+      const closed = await this.closed(resolvedPath);
+      if (closed) return closed;
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
       await fs.writeFile(resolvedPath, content);
 

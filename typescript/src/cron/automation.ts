@@ -35,6 +35,7 @@ export function named(message: string, agents: Agents): Step[] | undefined {
   const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
     const it = command(line, agents);
     if (!it || it.missing || it.kwargs.action === undefined) return;
+    if ([...line.matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs)) && !/"[^"]*\s\w+=[^"]*"/.test(line)) return; // A mistyped name is no value.
     const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
     return bare.join(' ').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? { tool: it.tool, args: it.kwargs } : undefined;
   });
@@ -48,6 +49,8 @@ export class Automation {
   private readonly cards = new Map<string, { card: string; for: string; goOn: () => Promise<string> }>();
   /** Jobs under way. The clock, a person and what waited can all start one: it runs once. */
   private readonly running = new Set<string>();
+  /** Removed while they ran: what they did is not kept either. */
+  private readonly removed = new Set<string>();
   constructor(home: string, private readonly agents: () => Agents, private readonly assistant: Thinks) { this.file = join(home, 'cron-steps.json'); }
 
   private read(): Kept {
@@ -67,14 +70,20 @@ export class Automation {
   /** Do one thing; when it puts up a card, the job waits for that and goes on with `then`. */
   private async withCards(job: CronJob, act: () => Promise<string>, then: (result: string) => string | Promise<string>, before: string[] = []): Promise<string> {
     const waiting: Waiting[] = [];
-    const result = await waitsForCard.run(one => { waiting.push(one); }, act);
+    let cut = '';
+    const result = await waitsForCard.run(one => { waiting.push(one); }, act).catch((error: Error) => {
+      if (!waiting.length) throw error;
+      cut = `\n\n(It was cut off after it had asked you, so only this was done: ${error.message})`; // The card is there, and a yes to it has to count.
+      return '';
+    });
     if (!waiting.length) return then(result);
+    this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
       return first.again();
-    }, then, before) });
+    }, async done => await then(done) + cut, before) });
     throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
   }
 
@@ -92,7 +101,7 @@ export class Automation {
 
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
-    this.running.add(job.id);
+    this.running.add(job.id); this.removed.delete(job.id);
     try { return await this.once(job, main); } finally { this.running.delete(job.id); }
   }
   private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
@@ -105,6 +114,7 @@ export class Automation {
     }
     this.cards.delete(job.id); // It was about what the job said before.
     if (!main(job.agentId)) {
+      over();
       const agent = this.agents().get(job.agentId);
       if (!agent) throw new Error(`There is no agent ${job.agentId} here.`);
       const it = command(`${job.agentId} ${job.message}`, new Map([[job.agentId, agent]]));
@@ -113,13 +123,19 @@ export class Automation {
     }
     const steps = named(job.message, this.agents());
     if (steps) { over(); return this.take(job, steps); }
+    let thought = '';
     try {
       return await this.withCards(job, async () => {
         const { content, steps: took = [] } = await this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`);
         if (!content.trim() && !took.length) throw new Error('Empty model response');
         this.learn(job, took); over();
-        return content;
-      }, content => content);
+        return thought = content;
+      }, result => {
+        if (result === thought) return thought;
+        const all = [thought, readable(result)].filter(Boolean).join('\n\n'); // What came of the card.
+        if (failed(result)) throw new Error(all);
+        return all;
+      });
     } catch (error) {
       if (error instanceof JobWaits) throw error;
       if (!modelUnavailable(error)) { over(); throw error; }
@@ -128,6 +144,7 @@ export class Automation {
   }
 
   private learn(job: CronJob, took: Step[]) {
+    if (this.removed.has(job.id)) return;
     this.change(k => {
       const before = k.learned[job.id], id = words(job);
       // One that failed, or that made or changed an agent, is nothing to do again unseen. Nor is a message sent after a look:
@@ -150,7 +167,7 @@ export class Automation {
     }
     if (ran.length) this.change(k => { delete k.waiting[job.id]; });
     if (ran.length) throw new Error(`The AI stopped answering after ${ran.map(s => s.tool).join(', ')} ran. I do not do that twice by myself. The job runs again at its next time.`);
-    this.change(k => { k.waiting[job.id] ??= new Date().toISOString(); });
+    this.change(k => { const since = k.waiting[job.id] ?? new Date().toISOString(); delete k.waiting[job.id]; k.waiting[job.id] = since; }); // To the end: one that never gets an answer holds up no other.
     throw new JobWaits('No AI answers right now, and this job needs one. It waits and is done as soon as one answers. A job that names its steps, such as "Health look", needs none.');
   }
 
@@ -161,13 +178,14 @@ export class Automation {
   }
   /** Each by itself: one that takes long must not let the card of another run out. */
   async afterCards(service: Pick<CronService, 'getJob' | 'executeJob'>) {
-    await Promise.all([...this.cards].map(async ([id, { card }]) => {
-      if (!service.getJob(id)?.enabled) this.cards.delete(id);
+    await Promise.all([...this.cards].map(async ([id, { card, for: about }]) => {
+      const job = service.getJob(id);
+      if (!job?.enabled || words(job) !== about) this.cards.delete(id); // An answer to the old words starts nothing new.
       else if (!this.running.has(id) && await this.answered(card) && !this.running.has(id)) await service.executeJob(id, 'force');
     }));
   }
   /** What a removed job was given goes with it. */
-  forget(id: string) { this.cards.delete(id); this.change(k => { delete k.waiting[id]; delete k.learned[id]; }); }
+  forget(id: string) { this.removed.add(id); this.cards.delete(id); this.change(k => { delete k.waiting[id]; delete k.learned[id]; }); }
 
   /** What waited, one after the other, for as long as a model answers. */
   async catchUp(service: Pick<CronService, 'getJob' | 'executeJob'>) {
@@ -176,7 +194,7 @@ export class Automation {
     try {
       for (const id of this.waiting()) {
         if (!service.getJob(id)?.enabled) { this.change(k => { delete k.waiting[id]; }); continue; }
-        if (this.running.has(id)) continue;
+        if (this.running.has(id) || !this.waiting().includes(id)) continue; // The clock may have done it meanwhile.
         await service.executeJob(id, 'force');
         if (this.waiting().includes(id)) return; // Still nobody to think: the others wait for the same.
       }

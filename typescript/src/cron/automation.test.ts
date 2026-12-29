@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -120,6 +120,7 @@ describe('a scheduled job without a model', () => {
     expect(did).toEqual([]);
     expect(await go((await job('run Message send message="good morning"')).id)).toMatchObject({ status: 'success' });
     expect(did).toEqual(['Message send']);
+    await go((await job('Message send mesage="x"')).id); expect(did).toHaveLength(1); // A name it does not have.
   });
 
   it('runs once, whoever starts it', async () => {
@@ -150,7 +151,44 @@ describe('a scheduled job without a model', () => {
     await auto.afterCards(service); free(); await going;
     expect(done.sort()).toEqual(['One', 'Two']);
     for (const { id } of [byAi, single]) expect(service.getRunLogs(id).filter(l => l.status === 'success')).toHaveLength(1);
-    expect(service.getRunLogs(changed.id).at(-1)).toMatchObject({ status: 'success', result: 'Health is well' });
+    expect(did.filter(d => d === 'Health look')).toEqual([]); // An answer to the old words starts nothing.
+    expect(await go(changed.id)).toMatchObject({ status: 'success', result: 'Health is well' });
+  });
+
+  it('does not do again what the clock did while another was caught up, nor what now names an agent', async () => {
+    const one = await job('first'), two = await job('second'), three = await job('third');
+    for (const { id } of [one, two, three]) await go(id);
+    await service.updateJob(three.id, { agentId: 'Message', message: 'send hello' });
+    const turns: string[] = []; let end!: () => void; const long = new Promise<void>(r => { end = r; });
+    service.stop(); auto = new Automation(home, () => agents, { getResponse: async words => { turns.push(words); if (words === 'first') await long; return { content: 'done' }; } });
+    await service.start({ execute: (_a, _m, j) => auto.run(j, a => a === 'Assistant') });
+    const round = auto.catchUp(service); await new Promise(r => setTimeout(r, 20));
+    await go(two.id); end(); await round; await auto.catchUp(service); await auto.catchUp(service);
+    expect(turns).toEqual(['first', 'second']); expect(did).toEqual(['Message send']); expect(auto.waiting()).toEqual([]);
+  });
+
+  it('keeps a yes when the AI goes away after it asked, and says it when the answer is no', async () => {
+    const session = new ApprovalSession(); let cut = true;
+    const ask = async (): Promise<string> => { const said = await askFirst('delete.Clean', 'Clear it?', '', { session, request: 'x', again: ask }); return said === 'allowed' ? JSON.stringify({ status: 'success', message: 'cleared' }) : blocked(said); };
+    agents.set('Clean', new Does('Clean', ask));
+    const { id } = await job('clear what is old');
+    auto = new Automation(home, () => agents, { getResponse: async () => { await agents.get('Clean')!.execute({ action: 'clear' }); if (cut) throw gone([{ tool: 'Clean', args: {} }]); return { content: 'I asked you.', steps: [{ tool: 'Clean', args: {} }] }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, () => true) });
+    const say = async (n: number) => { const [card] = await listOpen(); await answer(card.id, n, 'test'); await auto.afterCards(service); return service.getRunLogs(id).at(-1); };
+    expect(await go(id)).toMatchObject({ status: 'waiting', result: expect.stringContaining('card') });
+    expect(await say(1)).toMatchObject({ status: 'success', result: expect.stringMatching(/cleared[\s\S]*cut off/) });
+    cut = false; await go(id);
+    const no = (await listOpen())[0].opts.findIndex(o => /^(no|not)/i.test(o.label)) + 1; expect(no).toBeGreaterThan(0);
+    expect(await say(no)).toMatchObject({ status: 'error', error: expect.stringContaining('I asked you.') });
+  });
+
+  it('lets one that never gets an answer hold up no other, and keeps nothing of a job removed while it ran', async () => {
+    const mute = await job('mute'), other = await job('other'); await go(mute.id); await go(other.id);
+    think = words => ({ content: words === 'mute' ? '' : 'done' });
+    await auto.catchUp(service); await auto.catchUp(service);
+    expect(auto.waiting()).toEqual([mute.id]);
+    const { id } = await job('goes'); think = () => { auto.forget(id); return { content: 'x', steps: [{ tool: 'Health', args: { action: 'look' } }] }; };
+    await go(id); expect(readFileSync(join(home, 'cron-steps.json'), 'utf8')).not.toContain(id);
   });
 
   it('waits on when the line breaks, says when a single agent fails, and forgets a removed job', async () => {

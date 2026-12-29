@@ -3,7 +3,7 @@ import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
-import { exactly, readable } from './gateway/plain.js';
+import { readable, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 
 const NAME = 'openrappter';
@@ -60,7 +60,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
-  const named = exactly(message.trim(), agents);
+  const named = typed(message.trim(), agents);
   if (named) {
     try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
     catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }

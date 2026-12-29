@@ -77,7 +77,7 @@ class JobsAgent(BasicAgent):
         if not chosen:
             return answer("No failing job has that name." if query else "None fails, so there is nothing to start again.", "error" if query else "success")
         code, question = asks(f"Start {len(chosen)} background job{'s' if len(chosen) > 1 else ''} again?", "\n".join(chosen), "restart", chosen)
-        if approved != code:
+        if not code or approved != code:
             return question
         done = [n for n in chosen if (r := run("/bin/launchctl", "kickstart", f"gui/{os.getuid()}/{n}") if sys.platform == "darwin" else run("systemctl", "--user", "restart", n)) and r.returncode == 0]
         return answer(f"Started {len(done)} of {len(chosen)} again. Jobs look says later whether they stay well.", "success" if done else "error")

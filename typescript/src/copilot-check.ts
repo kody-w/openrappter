@@ -100,7 +100,8 @@ export async function saveDeviceLogin(token: string): Promise<void> {
       id: `copilot-${Date.now()}`, provider: 'copilot', type: 'device-code', token, default: true,
     });
   } catch { /* non-fatal */ }
-  try { await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  // Somebody's own token there, for git, stays. The token file is asked before it anyway.
+  try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
 }
 
 /** Check if Copilot is available via direct token exchange (no CLI needed) */

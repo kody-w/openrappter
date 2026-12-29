@@ -49,6 +49,15 @@ describe('words after openrappter', () => {
     expect(readWords(['config of my router'], commands).problem).toBeUndefined();
   });
 
+  it('knows what people try because other programs have it', () => {
+    for (const [said, meant] of [['agents', 'openrappter tools'], ['jobs', 'openrappter "Cron list"'], ['Stop', 'openrappter gateway stop'], ['upgrade', 'openrappter update']]) {
+      expect(readWords([said], commands).problem).toContain(`What does that here: ${meant}\n`);
+    }
+    // More words, or a command of that name: not taken for it.
+    expect(readWords(['stop', 'the', 'music'], commands).problem).toBeUndefined();
+    expect(readWords(['agents'], [...commands, 'agents']).problem).toBeUndefined();
+  });
+
   it('knows one slip from two', () => {
     for (const [a, b] of [['statu', 'status'], ['statuss', 'status'], ['stotus', 'status'], ['sttaus', 'status']]) expect(slip(a, b)).toBe(true);
     for (const [a, b] of [['status', 'status'], ['stat', 'status'], ['tsatsu', 'status'], ['', 'ab']]) expect(slip(a, b)).toBe(false);

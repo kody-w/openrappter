@@ -146,18 +146,20 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
     await new Promise<void>(r => { process.stdout.write(`${JSON.stringify(value)}\n`, () => r()); });
     process.exit();
   };
-  cmd.command('list', { isDefault: true }).description('What there is, for a person; --json for an AI, with what goes into each').option('--json', 'All of it, as JSON').action(async (o: { json?: boolean }) => {
+  const show = async (name: string) => {
+    const tools = await apart(agents), tool = find(name, tools);
+    if (tool) return print(describe(tool, tools.get(tool)!));
+    return print({ ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() }, 2);
+  };
+  cmd.command('list [tool]', { isDefault: true }).description('What there is, for a person; --json for an AI, with what goes into each. With a name: that one').option('--json', 'All of it, as JSON').action(async (one: string | undefined, o: { json?: boolean }) => {
+    if (one) return show(one);
     const all = [...await apart(agents)].sort(([a], [b]) => a.localeCompare(b));
     if (o.json) return print(all.map(([name, agent]) => describe(name, agent)));
     for (const [name, agent] of all) { const d = agent.metadata.description.split(/(?<=[.!?])\s/)[0]; console.log(`  ${name.padEnd(18)}${d.length > 90 ? `${d.slice(0, 89)}…` : d}`); }
     console.log('\nOne of them:  openrappter tools show Git\nRun it:       openrappter tools run Git \'{"action":"status"}\'');
     process.exit(0);
   });
-  cmd.command('show <tool>').description('What goes into one, as JSON').action(async (name: string) => {
-    const tools = await apart(agents), tool = find(name, tools);
-    if (tool) return print(describe(tool, tools.get(tool)!));
-    return print({ ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() }, 2);
-  });
+  cmd.command('show <tool>').description('What goes into one, as JSON').action(show);
   cmd.command('run [tool] [input...]').description('Run one: input as JSON, as name="value", or - to read JSON from stdin')
     .option('--on <member>', 'On another computer of the pack; its owner is asked there')
     .option('--wait <seconds>', 'How long to wait for the owner where a tool asks first', '300')

@@ -61,7 +61,9 @@ export class CronAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    const { action, jobId, name, schedule, message } = kwargs as Record<string, string | undefined>;
+    const { jobId, name, schedule, message, query } = kwargs as Record<string, string | undefined>;
+    // Only its name was said: what there is. With anything more, something else was meant, and a list would look as if that was done.
+    const action = kwargs.action as string | undefined ?? (jobId || name || schedule || message || query && !/^\s*cron\s*$/i.test(query) ? undefined : 'list');
     const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, ...(action ? { action } : {}), ...more });
     if (!action) return say('error', { message: 'No action specified. Use: list, add, remove, run, enable, disable, status, or logs' });
     if (!['list', 'add', 'remove', 'run', 'enable', 'disable', 'status', 'logs'].includes(action)) return say('error', { message: `Unknown action: ${action}` });

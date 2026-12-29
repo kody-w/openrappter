@@ -297,8 +297,8 @@ export class CopilotProvider implements LLMProvider {
       );
     }
 
-    const before = this.githubToken, resolved = await resolveCopilotApiToken({ githubToken });
-    if (this.githubToken === before) this.resolvedToken = resolved; // Another account was picked meanwhile: not kept for that one.
+    const resolved = await resolveCopilotApiToken({ githubToken });
+    if (this.getGithubToken() === githubToken) this.resolvedToken = resolved; // Another account was picked, or this one removed, meanwhile: not kept.
     return resolved;
   }
 

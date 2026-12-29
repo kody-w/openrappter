@@ -25,7 +25,7 @@ it('reads the notes of this project, from its top down, and none from outside', 
 
 it('takes along the files that are named, and only those that are there', () => {
   writeFileSync(join(dir, 'a.txt'), 'inside a'); writeFileSync(join(dir, 'with space.txt'), 'spaced'); writeFileSync(join(dir, 'pic'), 'x\0y'); mkdirSync(join(dir, 'src'));
-  const { text, read } = withFiles(`look at @a.txt, @"with space.txt" and @none, x${'}a.txt, @pic`, dir);
+  const address = ['x', 'a.txt'].join('@'), { text, read } = withFiles(`look at @a.txt, @"with space.txt" and @none, ${address}, @pic`, dir);
   expect(read).toEqual([join(dir, 'a.txt'), join(dir, 'with space.txt')]);
   expect(text).toContain('inside a'); expect(text).toContain('spaced');
   expect(filesLike('', dir)).toEqual(['a.txt', 'pic', 'src/']); expect(filesLike('S', dir)).toEqual(['src/']); expect(filesLike('no/such', dir)).toEqual([]);

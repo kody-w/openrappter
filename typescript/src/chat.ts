@@ -61,7 +61,10 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const agents = await registry.getAllAgents();
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
   const named = command(message, agents);
-  if (named && !named.missing && named.kwargs.action !== undefined) return readable(await agents.get(named.tool)!.execute(named.kwargs));
+  if (named && !named.missing && named.kwargs.action !== undefined) {
+    try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
+    catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }
+  }
   const result = await matchAndExecuteAgent(message, agents);
   if (result) return result;
 

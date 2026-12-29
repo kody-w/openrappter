@@ -62,9 +62,9 @@ async function soon<T>(ms: number, work: Promise<T>): Promise<T> {
 
 /** Someone to think with, from what is here. Nothing is asked: a sign-in of theirs goes first, then a model on this computer, then one of the pack. */
 export async function settle(found: Found, hands: Pick<Hands, 'local' | 'keepLocal' | 'tryLocal' | 'there'>, tried = new Set<string>()): Promise<Thinker | null> {
-  const set = hands.local(), places = [...found.here, ...found.pack].flatMap(p => talkers(p.models).slice(0, 3).map(model => ({ p, model }))).filter(c => !tried.has(`${c.p.url} ${c.model}`));
+  const set = hands.local(), places = [...found.here, ...(set?.only && !set.url.startsWith('pack:') ? [] : found.pack)].flatMap(p => talkers(p.models).slice(0, 3).map(model => ({ p, model }))).filter(c => !tried.has(`${c.p.url} ${c.model}`));
   const works = !!set && !tried.has(`${set.url} ${set.model}`) && await hands.there(set.url);
-  // What they chose stays: only their own model, and shared with the pack.
+  // What they chose stays: only their own model, and shared with the pack. "Only my own" is never moved to another computer unasked.
   const keep = ({ p, model }: { p: Place; model: string }) => hands.keepLocal({ url: p.url, model, only: set?.only, share: set?.share && found.here.includes(p) });
   const words = ({ p, model }: { p: Place; model: string }) => `${short(model)} ${from(p, found.pack)}`;
   if (found.token && !set?.only) {

@@ -13,6 +13,7 @@ import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '../local-setup.js';
 import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
+import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
@@ -62,7 +63,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     find: async () => {
       const set = localSettings();
       const [token, here, pack] = await quietly(() => Promise.all([set?.only ? null : within(12_000, resolveGithubToken(), null), within(5000, find(), []), within(5000, sharedModels(), [])]));
-      return { token, here, pack };
+      const closed = closedNow(token);
+      return { token, here, pack, ...(closed ? { closed: untilWhen(closed.until) } : {}) };
     },
     local: () => localSettings(),
     there: url => within(5000, quietly(async () => url.startsWith(PACK) ? (await sharedModels()).some(m => m.url === url)
@@ -102,6 +104,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       if (token) assistant.setGithubToken(token);
       return said(await assistant.getResponse(question, undefined, FIRST_MEETING, 'opening'));
     }),
+    alone: (question, error) => quietly(async () => (await import('../chat.js')).withoutAi(question, await agents(), error)),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     running: () => gatewayRunning(),

@@ -5,7 +5,7 @@ import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
 
 export type Place = { name: string; url: string; models: string[] };
-export type Found = { token: string | null; here: Place[]; pack: Place[] };
+export type Found = { token: string | null; here: Place[]; pack: Place[]; /** Until when the account's service said it takes no questions. */ closed?: string };
 export type Local = { url: string; model?: string; only?: boolean; share?: boolean };
 /** Who answers: the words for it, and the one that steps in. */
 export type Thinker = { name: string; backup?: string };
@@ -36,6 +36,8 @@ export interface Hands {
   signIn(show: (code: string, url: string) => void): Promise<string>;
   /** `by`: the model that stepped in, when it was not the one that was asked. `doing`: what it is at. */
   think(question: string, token: string | null, doing: (text: string) => void): Promise<{ text: string; by?: string }>;
+  /** What agents can do of it by themselves when no AI answered. Undefined: nothing that is certain. */
+  alone(question: string, error: unknown): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
   /** Is it running now, and does it come back after a restart? */
@@ -103,6 +105,7 @@ async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | nul
     try {
       if (how === 'github') {
         found.token = await hands.signIn((code, url) => { ui.say(`Open ${url} and type\n\n    ${code}\n`); b = ui.busy('Waiting for you there'); });
+        found.closed = undefined; // It can be another account. If it is not, the first question tells.
         b?.stop('You are signed in.');
         if (set?.only) hands.keepLocal({ ...set, only: false }); // They were told, and chose it.
         return await settle(found, hands);
@@ -116,6 +119,9 @@ async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | nul
   }
 }
 
+/** Works on every computer, with no AI and no account. */
+const ALONE = 'Some things need no AI. Say them any time:\n  openrappter "how is this computer?"\n  openrappter "remind me tomorrow at 9 to call the bank"\n  openrappter "weather in Paris, France"';
+
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const list = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
@@ -126,14 +132,16 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   const b = ui.busy('Looking for something to think with');
   const found = await hands.find();
   let thinker = await settle(found, hands);
-  b.stop(thinker ? `I think with ${thinker.name}.${thinker.backup ? ` If that is ever out, ${thinker.backup} steps in.` : ''}` : 'Nothing here thinks yet.');
+  const closed = thinker?.name === 'GitHub Copilot' && found.closed;
+  b.stop(closed ? `GitHub Copilot takes no more questions until ${closed}. ${thinker!.backup ? `Until then ${thinker!.backup} answers.` : 'Until then I do what needs no AI.'}` : thinker ? `I think with ${thinker.name}.${thinker.backup ? ` If that is ever out, ${thinker.backup} steps in.` : ''}` : 'Nothing here thinks yet.');
   thinker ??= await choose(ui, hands, found);
+  if (!thinker) ui.say(ALONE);
 
   if (thinker) {
     let question = await ui.ask('What can I do for you? Say it in your own words.', FIRST);
     if (question === null) return ui.bye(later);
     const tried = new Set<string>();
-    let stoodIn = false; // Said once.
+    let stoodIn = !!closed; // Said once, and not again after the first line.
     while (question) {
       const w = ui.busy('On it');
       try {
@@ -143,11 +151,20 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
         await hands.done();
       } catch (error) {
         w.stop(`${thinker!.name} did not answer: ${error instanceof Error ? error.message : error}`);
+        // An agent may know it without any AI. Not where the AI had begun on it: that could do a thing twice.
+        const did = (error as { ran?: unknown[] } | null)?.ran?.length ? undefined : await hands.alone(question, error).catch(() => undefined);
+        if (did) {
+          ui.answer(did, 'I did this without an AI.');
+          await hands.done();
+          question = await ui.ask('Anything else? Enter goes on.', '');
+          if (question === null) return ui.bye(later);
+          continue;
+        }
         // The same question goes to whoever is next. Nobody types it twice.
         const set = hands.local(); if (set) tried.add(`${set.url} ${set.model}`);
         found.token = null;
         thinker = await settle(found, hands, tried) ?? await choose(ui, hands, found);
-        if (!thinker) break;
+        if (!thinker) { ui.say(ALONE); break; }
         ui.say(`I try it with ${thinker.name}.`);
         continue;
       }

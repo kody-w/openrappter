@@ -13,7 +13,7 @@ async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
   await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
-    look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
 }
 
@@ -47,6 +47,21 @@ it('when the cloud refuses, the same question goes to the next one', async () =>
   let n = 0; const asked: string[] = [];
   const { lines, local } = await go({ found: { token: 't' }, say: ['Plan my week', 'model', ''], hands: { think: async q => { asked.push(q); if (!n++) throw new Error('the credits are used up'); return { text: 'Monday.' }; } } });
   expect(asked).toEqual(['Plan my week', 'Plan my week']); expect(lines).toContain('GitHub Copilot did not answer: the credits are used up'); expect(lines).toContain('= Monday.'); expect(local?.model).toBe('qwen3:8b');
+});
+
+it('while the service is closed it says so, does what needs no AI, and still asks who else could think', async () => {
+  const shut = new Error('The AI service takes no more questions from this account until Dec 31'), alone = async (q: string) => q === FIRST ? '31 GB are free.' : undefined;
+  const { lines, asked, thought, did } = await go({ found: { token: 't', closed: 'Dec 31, 6:59 PM' }, say: ['', 'Plan my week', 'later', false], hands: { alone, think: async () => { throw shut; } } });
+  expect(lines[0]).toBe('GitHub Copilot takes no more questions until Dec 31, 6:59 PM. Until then I do what needs no AI.');
+  expect(lines).toContain('= 31 GB are free. (I did this without an AI.)'); expect(asked[1]).toContain('Anything else?'); expect(asked[2]).toContain('think with'); expect(did).toContain('done'); expect(thought).toEqual([]);
+  expect(lines.join('\n')).toContain('openrappter "how is this computer?"'); // Not now: this still works.
+  expect((await go({ found: { token: 't', closed: 'Dec 31', pack: [member] } })).lines[0]).toBe('GitHub Copilot takes no more questions until Dec 31. Until then qwen4:35b from RAPPTER-2 answers.');
+});
+
+it('does nothing by itself where the AI had begun', async () => {
+  let asked = 0;
+  await go({ found: { token: 't' }, say: ['', 'later', false], hands: { alone: async () => { asked++; return 'x'; }, think: async () => { throw Object.assign(new Error('gone'), { ran: [{ tool: 'Message', args: {} }] }); } } });
+  expect(asked).toBe(0);
 });
 
 it('a local model that fails is not chosen again', async () => {

@@ -1,6 +1,6 @@
 /**
- * One member's local model, asked by another. The owner shares it (`openrappter local share`); the other one chooses it
- * (`openrappter local use RAPPTER-2`), and it is then named by the address pack:RAPPTER-2.
+ * One member's local model, asked by another. The owner shares it (`raptr local share`); the other one chooses it
+ * (`raptr local use RAPPTER-2`), and it is then named by the address pack:RAPPTER-2.
  *
  * It runs over the pack's own pinned connection. Only the words go there and only the model's words come back: tools run on
  * the machine that asked, and nothing runs on the one that answers. A member that itself borrows a model does not pass it on.
@@ -94,7 +94,7 @@ export function packFetch(home = homeDir(), discovery: Discovery = bonjour): typ
       if (at.host === member.host && at.port === member.port) throw error;
       return ask(at);
     });
-    if (reply.status === 403) throw new Error(`${member.name} does not share a model: run openrappter local share there`);
+    if (reply.status === 403) throw new Error(`${member.name} does not share a model: run raptr local share there`);
     return reply;
   }) as typeof fetch;
 }

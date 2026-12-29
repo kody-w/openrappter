@@ -126,7 +126,7 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   if (to !== undefined) {
     const named = /^[a-f0-9]{7,40}$/.test(to) ? await git(root, 'rev-parse', '--verify', '--quiet', `${to}^{commit}`).catch(() => '') : '';
     if (!named || (releases && !releases.has(named)) || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
-    if (past.length && !await succeeds(root, 'merge-base', '--is-ancestor', head, named)) throw new Error(`An update to build ${short(head)} was cut short here. Finish that first: openrappter update`);
+    if (past.length && !await succeeds(root, 'merge-base', '--is-ancestor', head, named)) throw new Error(`An update to build ${short(head)} was cut short here. Finish that first: raptr update`);
     ({ target, behind, ahead } = await against(named));
     // This copy has that build already, or is past it. Only commits the channel does not have are its own.
     if (!behind) ahead = 0;
@@ -341,7 +341,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   // missing module. Only a gateway that may still run on the other one is a reason to leave it.
   if (database === 'other-node') {
     if (deps.ourNode()) database = 'missing';
-    else deps.say(`better-sqlite3 here is made for another version of Node than this one (${process.version}), and it is not known which the gateway uses. ${lock ? 'The new build gets one for this version.' : 'It is left as it is.'} openrappter doctor says how it stands.`);
+    else deps.say(`better-sqlite3 here is made for another version of Node than this one (${process.version}), and it is not known which the gateway uses. ${lock ? 'The new build gets one for this version.' : 'It is left as it is.'} raptr doctor says how it stands.`);
   }
   try {
     await git(root, 'worktree', 'add', '--detach', stage, to).catch(ownTrouble);
@@ -353,7 +353,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       repaired = await deps.build(stageTs, true).then(() => true, () => false) && await deps.database(stageTs) === 'opens';
       if (repaired) lock = true;
       else {
-        deps.say('That did not repair it. The update goes on with the dependencies this copy has; openrappter doctor names the repair.');
+        deps.say('That did not repair it. The update goes on with the dependencies this copy has; raptr doctor names the repair.');
       }
     }
     if (!repaired) {
@@ -503,7 +503,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         `Updated ${short(from)} to ${short(to)}. The gateway answers` +
         (before.length ? `; ${before.filter(p => p.out).length} of ${before.length} paired machine(s) answer as before` +
           (asked ? ` and ${asked} confirmed they still reach this one` : '') : '') +
-        '. The previous build is kept: openrappter update --rollback' };
+        '. The previous build is kept: raptr update --rollback' };
     }
     deps.say(`Putting ${short(from)} back: ${why}.`);
     try {
@@ -529,7 +529,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       storeState(home, s);
       journal(home, { event: 'rollback-failed', from, to, reason: why, stuck });
       const message = `Build ${short(to)} is running here but ${why}, and it could not be put back by itself (${stuck}). ` +
-        'Settle the files it names, then run: openrappter update --rollback';
+        'Settle the files it names, then run: raptr update --rollback';
       await deps.notify(`Update to build ${short(to)} needs you on ${config(home).lan.name}`, message).catch(() => {});
       return { status: 'rolled-back', from, to, message };
     }
@@ -598,7 +598,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
       healthy = !why;
       after = why ? `The previous build is back but ${why}.` : 'The previous build is back and answering.';
     } catch {
-      after = 'The previous build is back on disk but the gateway did not start: run openrappter gateway start.';
+      after = 'The previous build is back on disk but the gateway did not start: run raptr gateway start.';
     }
   }
   rmSync(join(ts, 'dist.failed'), { recursive: true, force: true });

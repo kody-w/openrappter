@@ -105,7 +105,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       if (token) assistant.setGithubToken(token);
       return said(await assistant.getResponse(question, undefined, FIRST_MEETING, 'opening'));
     }),
-    alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then openrappter tools', 'openrappter tools')),
+    alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     running: () => gatewayRunning(),

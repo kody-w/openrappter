@@ -36,6 +36,8 @@ dev = [
 ]
 
 [project.scripts]
+raptr = "openrappter.cli:main"
+airaptr = "openrappter.cli:main"
 openrappter = "openrappter.cli:main"
 
 [project.urls]

@@ -1157,7 +1157,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
         // Not about a change that itself came from such a miss: one would call for the next for ever.
-        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. raptr builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
@@ -1601,7 +1601,7 @@ ${plain(said.change)}
     `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${f.step ? ' A person merges this, or a session that did not write it: it is a step of growth, and the builder never merges one.' : ''}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}${notes}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : mend.own ? 'It was a draft first, because its own reader or trial still held something against it. That is put right' : mend.conflict ? 'Settled with main, which had changed the same places' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
-Built by \`openrappter builder\` (docs/builder.md).
+Built by \`raptr builder\` (docs/builder.md).
 `;
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };

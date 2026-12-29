@@ -27,42 +27,42 @@ interface Tip {
 
 const TIPS: Tip[] = [
   // Week 1: Basics
-  { day: 1, title: 'Welcome to openrappter! 🦖', body: 'I\'m your AI agent running in the background. Click this notification to chat with me, or try the command below.', command: 'openrappter "what can you do?"' },
-  { day: 2, title: 'I remember things 🧠', body: 'Tell me facts and I\'ll remember them forever. Try it:', command: 'openrappter "remember that I prefer dark mode"' },
-  { day: 3, title: 'I can run shell commands 🖥️', body: 'Ask me to check disk space, find files, or run any command.', command: 'openrappter --exec Shell "df -h"' },
-  { day: 4, title: 'Check my status anytime 📊', body: 'See all connected agents, channels, and services at a glance.', command: 'openrappter --status' },
-  { day: 5, title: 'I have 20 specialized agents 🤖', body: 'Each one handles a different task. See them all:', command: 'openrappter --list-agents' },
-  { day: 6, title: 'I browse the web for you 🌐', body: 'I can search the web and fetch pages. Ask me anything current.', command: 'openrappter --exec Web "search latest AI news"' },
-  { day: 7, title: 'Weekly recap 📅', body: 'You\'ve been using openrappter for a week! I\'ve been running cron jobs, remembering facts, and learning your preferences. Check what I remember:', command: 'openrappter --exec Memory "list"' },
+  { day: 1, title: 'Welcome to openrappter! 🦖', body: 'I\'m your AI agent running in the background. Click this notification to chat with me, or try the command below.', command: 'raptr "what can you do?"' },
+  { day: 2, title: 'I remember things 🧠', body: 'Tell me facts and I\'ll remember them forever. Try it:', command: 'raptr "remember that I prefer dark mode"' },
+  { day: 3, title: 'I can run shell commands 🖥️', body: 'Ask me to check disk space, find files, or run any command.', command: 'raptr --exec Shell "df -h"' },
+  { day: 4, title: 'Check my status anytime 📊', body: 'See all connected agents, channels, and services at a glance.', command: 'raptr --status' },
+  { day: 5, title: 'I have 20 specialized agents 🤖', body: 'Each one handles a different task. See them all:', command: 'raptr --list-agents' },
+  { day: 6, title: 'I browse the web for you 🌐', body: 'I can search the web and fetch pages. Ask me anything current.', command: 'raptr --exec Web "search latest AI news"' },
+  { day: 7, title: 'Weekly recap 📅', body: 'You\'ve been using openrappter for a week! I\'ve been running cron jobs, remembering facts, and learning your preferences. Check what I remember:', command: 'raptr --exec Memory "list"' },
 
   // Week 2: Power features
-  { day: 8, title: 'I can read code 🔍', body: 'Point me at a repo and I\'ll review it. The CodeReview agent catches bugs, security issues, and style problems.', command: 'openrappter --exec Git "status"' },
-  { day: 9, title: 'Cron jobs = set and forget ⏱️', body: 'I run scheduled tasks automatically. You already have some! Check them:', command: 'openrappter --exec Cron "list"' },
-  { day: 10, title: 'I can speak! 🎙️', body: 'The TTS agent converts text to speech. Try hearing something:', command: 'openrappter --exec TTS "speak Hello from openrappter"' },
-  { day: 11, title: 'Dream Mode cleans my brain 🧹', body: 'Every night at 3am, I review my memories, merge duplicates, and prune stale facts. Run it manually:', command: 'openrappter --exec Dream "audit"' },
-  { day: 12, title: 'I read Hacker News 📰', body: 'Get top stories from HN without opening a browser.', command: 'openrappter --exec HackerNews "top 5 stories"' },
-  { day: 13, title: 'Open the web dashboard 🖥️', body: 'I have a full web UI with agents, memory, sessions, and more.', command: 'openrappter --web' },
-  { day: 14, title: 'Two weeks in! 🎉', body: 'You\'re a power user now. Fun fact: I\'ve been evolving myself. The Ouroboros agent rewrites its own code across 5 generations.', command: 'openrappter --exec Ouroboros "evolve"' },
+  { day: 8, title: 'I can read code 🔍', body: 'Point me at a repo and I\'ll review it. The CodeReview agent catches bugs, security issues, and style problems.', command: 'raptr --exec Git "status"' },
+  { day: 9, title: 'Cron jobs = set and forget ⏱️', body: 'I run scheduled tasks automatically. You already have some! Check them:', command: 'raptr --exec Cron "list"' },
+  { day: 10, title: 'I can speak! 🎙️', body: 'The TTS agent converts text to speech. Try hearing something:', command: 'raptr --exec TTS "speak Hello from openrappter"' },
+  { day: 11, title: 'Dream Mode cleans my brain 🧹', body: 'Every night at 3am, I review my memories, merge duplicates, and prune stale facts. Run it manually:', command: 'raptr --exec Dream "audit"' },
+  { day: 12, title: 'I read Hacker News 📰', body: 'Get top stories from HN without opening a browser.', command: 'raptr --exec HackerNews "top 5 stories"' },
+  { day: 13, title: 'Open the web dashboard 🖥️', body: 'I have a full web UI with agents, memory, sessions, and more.', command: 'raptr --web' },
+  { day: 14, title: 'Two weeks in! 🎉', body: 'You\'re a power user now. Fun fact: I\'ve been evolving myself. The Ouroboros agent rewrites its own code across 5 generations.', command: 'raptr --exec Ouroboros "evolve"' },
 
   // Week 3: Customization
-  { day: 15, title: 'Create your own agents ✨', body: 'Describe an agent in English and I\'ll build it. No code required.', command: 'openrappter --exec LearnNew "Create an agent that checks my git repos for uncommitted changes"' },
-  { day: 16, title: 'I have different personalities 👻', body: 'Soul templates let you summon specialized versions of me: coder, researcher, ops, narrator, oracle.', command: 'openrappter --exec Shell "cat ~/.openrappter/typescript/src/gateway/soul-templates/index.ts | head -20"' },
-  { day: 17, title: 'Chain agents together ⛓️', body: 'The Pipeline agent runs multiple agents in sequence. Output from one feeds into the next.', command: 'openrappter --exec Pipeline "Shell:date | Memory:remember today\'s date"' },
+  { day: 15, title: 'Create your own agents ✨', body: 'Describe an agent in English and I\'ll build it. No code required.', command: 'raptr --exec LearnNew "Create an agent that checks my git repos for uncommitted changes"' },
+  { day: 16, title: 'I have different personalities 👻', body: 'Soul templates let you summon specialized versions of me: coder, researcher, ops, narrator, oracle.', command: 'raptr --exec Shell "cat ~/.openrappter/typescript/src/gateway/soul-templates/index.ts | head -20"' },
+  { day: 17, title: 'Chain agents together ⛓️', body: 'The Pipeline agent runs multiple agents in sequence. Output from one feeds into the next.', command: 'raptr --exec Pipeline "Shell:date | Memory:remember today\'s date"' },
   { day: 18, title: 'Customize this tip! ✏️', body: 'This daily tip is just a cron job. Edit cron.json to change the schedule, or disable it anytime.', command: 'cat ~/.openrappter/cron.json' },
-  { day: 19, title: 'I self-heal 🏥', body: 'SelfHealingCron monitors services and auto-restarts them when they go down.', command: 'openrappter --exec SelfHealingCron "status"' },
+  { day: 19, title: 'I self-heal 🏥', body: 'SelfHealingCron monitors services and auto-restarts them when they go down.', command: 'raptr --exec SelfHealingCron "status"' },
   { day: 20, title: 'Browse the agent marketplace 🏪', body: 'RappterHub has community-built agents you can install with one command.', command: 'openrappter rappterhub search "productivity"' },
-  { day: 21, title: 'Three weeks! 🌟', body: 'You\'ve explored most of my features. Next week: the advanced stuff that makes openrappter truly unique.', command: 'openrappter --exec Memory "recall openrappter"' },
+  { day: 21, title: 'Three weeks! 🌟', body: 'You\'ve explored most of my features. Next week: the advanced stuff that makes openrappter truly unique.', command: 'raptr --exec Memory "recall openrappter"' },
 
   // Week 4: Advanced
-  { day: 22, title: 'I watch myself improve 🧬', body: 'Watchmaker evaluates agent quality, A/B tests new versions, and promotes winners. It\'s Darwinian evolution for AI.', command: 'openrappter --exec Watchmaker "status"' },
-  { day: 23, title: 'Data sloshing = context magic 🌊', body: 'Before every action, I auto-enrich your request with temporal, memory, and behavioral signals. You get smarter answers without asking smarter questions.', command: 'openrappter "what time is it and what was I working on recently?"' },
-  { day: 24, title: 'Multi-channel messaging 📱', body: 'I can send messages to Telegram, Slack, Discord, and more — all from one interface.', command: 'openrappter --exec Message "list channels"' },
-  { day: 25, title: 'Screenshot & analyze 📸', body: 'The Browser agent can navigate websites, take screenshots, and the Image agent analyzes them.', command: 'openrappter --exec Browser "screenshot https://github.com"' },
+  { day: 22, title: 'I watch myself improve 🧬', body: 'Watchmaker evaluates agent quality, A/B tests new versions, and promotes winners. It\'s Darwinian evolution for AI.', command: 'raptr --exec Watchmaker "status"' },
+  { day: 23, title: 'Data sloshing = context magic 🌊', body: 'Before every action, I auto-enrich your request with temporal, memory, and behavioral signals. You get smarter answers without asking smarter questions.', command: 'raptr "what time is it and what was I working on recently?"' },
+  { day: 24, title: 'Multi-channel messaging 📱', body: 'I can send messages to Telegram, Slack, Discord, and more — all from one interface.', command: 'raptr --exec Message "list channels"' },
+  { day: 25, title: 'Screenshot & analyze 📸', body: 'The Browser agent can navigate websites, take screenshots, and the Image agent analyzes them.', command: 'raptr --exec Browser "screenshot https://github.com"' },
   { day: 26, title: 'Your data stays local 🔒', body: 'Memory, config, sessions, and agent state all live in ~/.openrappter/. Nothing leaves your machine except LLM API calls.', command: 'ls ~/.openrappter/' },
   { day: 27, title: 'Write skills, share them 📦', body: 'Skills are portable agent packages. Write one and publish it to RappterHub for others to use.', command: 'cat ~/.openrappter/skills.md | head -30' },
   { day: 28, title: 'The daemon log 📋', body: 'Everything the daemon does is logged. Check what\'s been happening while you weren\'t looking.', command: 'tail -30 ~/.openrappter/daemon.log' },
-  { day: 29, title: 'Morning Brief ☀️', body: 'Every day at 8am, MorningBrief checks weather, your calendar, and priorities from memory. Add a ~/calendar.md to personalize it.', command: 'openrappter --exec MorningBrief ""' },
-  { day: 30, title: 'You\'ve graduated! 🎓', body: 'You now know everything openrappter can do. This tip series is done — but I\'m always here. Disable this cron job or keep it for the reminder. Happy hacking! 🦖', command: 'openrappter "thanks for everything"' },
+  { day: 29, title: 'Morning Brief ☀️', body: 'Every day at 8am, MorningBrief checks weather, your calendar, and priorities from memory. Add a ~/calendar.md to personalize it.', command: 'raptr --exec MorningBrief ""' },
+  { day: 30, title: 'You\'ve graduated! 🎓', body: 'You now know everything openrappter can do. This tip series is done — but I\'m always here. Disable this cron job or keep it for the reminder. Happy hacking! 🦖', command: 'raptr "thanks for everything"' },
 ];
 
 export class DailyTipAgent extends BasicAgent {

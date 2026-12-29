@@ -87,7 +87,7 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
       return deps().run!(tool, ...args);
     } });
     expect(await look(mute('launchctl'))).toEqual({ jobs: [], unseen: ['launchd said nothing about 1 job(s)'] });
-    expect(await deviceNeeds(mute('launchctl'))).toEqual(['This device could not be looked at completely: openrappter device']);
+    expect(await deviceNeeds(mute('launchctl'))).toEqual(['This device could not be looked at completely: raptr device']);
     expect((await look(mute('crontab'))).unseen).toEqual(['cron did not answer']);
     expect((await look(mute('crontab', 1))).unseen).toEqual([]); // No crontab at all.
   });
@@ -95,7 +95,7 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
   it('says how many need a hand, and never which', async () => {
     expect(await deviceNeeds(deps())).toEqual([]);
     agent('private.project-name', { StartInterval: 60 }, ended(1));
-    expect(await deviceNeeds(deps())).toEqual(['1 background job on this device fails or hangs: openrappter device']);
+    expect(await deviceNeeds(deps())).toEqual(['1 background job on this device fails or hangs: raptr device']);
     agent('private.other', { StartInterval: 60 }, ended(1));
     expect((await deviceNeeds(deps()))[0]).toMatch(/^2 background jobs .* fail or hang/);
   });

@@ -160,18 +160,18 @@ export function checkApiKeys(): CheckResult {
   // The usual way in. Only whether one is saved: whether GitHub still takes it is not asked here.
   const saved = loadCachedGitHubToken() ?? loadAuthProfileToken(), signIn = saved ?? readBorrowedBrainstemToken(), closed = closedNow(signIn);
   if (closed && !localSettings()) {
-    return { name: 'API Keys', status: 'warn', message: saysClosed(closed), detail: 'A model on your own computer can answer meanwhile: openrappter local setup' };
+    return { name: 'API Keys', status: 'warn', message: saysClosed(closed), detail: 'A model on your own computer can answer meanwhile: raptr local setup' };
   }
   if (signIn) {
     return { name: 'API Keys', status: 'pass', message: saved ? 'Not needed: a GitHub sign-in is saved' : "Not needed: your Brainstem's GitHub sign-in is used", ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
   }
-  if (configured.length === 0 && localSettings()) return { name: 'API Keys', status: 'pass', message: 'Not needed: a local model is set (openrappter local)' };
+  if (configured.length === 0 && localSettings()) return { name: 'API Keys', status: 'pass', message: 'Not needed: a local model is set (raptr local)' };
   if (configured.length === 0) {
     return {
       name: 'API Keys',
       status: 'warn',
       message: 'No sign-in is saved and no API key is set',
-      detail: 'Run openrappter onboard to sign in with GitHub, or set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
+      detail: 'Run raptr onboard to sign in with GitHub, or set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
     };
   }
   return {
@@ -200,7 +200,7 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       message: 'The native module better-sqlite3 is missing or cannot open a database',
       // A rebuild only builds what is there. With nothing there it says that it worked.
       detail: existsSync(join(install, 'node_modules', 'better-sqlite3')) ? `In ${install} run: ${REBUILD}`
-        : 'The package is not there at all. Running the installer again puts it back now; else the next new build does, when openrappter update takes it.',
+        : 'The package is not there at all. Running the installer again puts it back now; else the next new build does, when raptr update takes it.',
     };
   }
   if (state === 'other-node') {
@@ -217,7 +217,7 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       name: 'SQLite Database',
       status: 'warn',
       message: 'The check of the native module better-sqlite3 did not finish',
-      detail: 'The machine may be busy. Run openrappter doctor again later.',
+      detail: 'The machine may be busy. Run raptr doctor again later.',
     };
   }
   const dbPath = join(HOME_DIR, 'openrappter.db');

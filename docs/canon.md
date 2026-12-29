@@ -17,7 +17,7 @@ check a row against its source before you build on it.
 | Need | Already there | In OpenRappter |
 |---|---|---|
 | An identity | rappid, minted once (RAPP/1 §6) | yes, `typescript/src/story/` |
-| A life story | frames in a body stream, `body.pulse` (RAPP/1 §7) | yes, unsigned and only at home: `openrappter story` |
+| A life story | frames in a body stream, `body.pulse` (RAPP/1 §7) | yes, unsigned and only at home: `raptr story` |
 | Public and private | DOGG and GODD (Constitution, Articles XLVIII and LVI); an on-device splitter in [rapp-dog-hub](https://github.com/kody-w/rapp-dog-hub) | no |
 | A new instance | eggs, and `grown_from` as its birth record (RAPP/1 §9) | no |
 | Moving, conversation included | [rapp-brainfreeze](https://github.com/kody-w/rapp-brainfreeze) | no |
@@ -42,6 +42,6 @@ check a row against its source before you build on it.
 
 ## Words already taken
 
-Agent, not skill. Pulse, not health report. Cross, for a joined organism. `openrappter hatch` is peer messaging and has
+Agent, not skill. Pulse, not health report. Cross, for a joined organism. `raptr hatch` is peer messaging and has
 nothing to do with eggs. In the Lexicon, "bones" are an organism's public skeleton and "the membrane" divides public from
 private; [Growth](growth.md) uses both words more loosely and says so.

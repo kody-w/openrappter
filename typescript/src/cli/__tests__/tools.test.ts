@@ -145,7 +145,7 @@ it('answers every mistake in JSON, and takes --json where the answer is JSON any
   try {
     expect(run('show')).toMatchObject({ status: 2, said: { ok: false, why: 'bad_call' } });
     expect(run('list', 'a', 'b')).toMatchObject({ status: 2, said: { ok: false, why: 'bad_call' } });
-    expect(run('runn', 'Memory', 'list')).toMatchObject({ status: 2, said: { error: expect.stringMatching(/^"runn Memory list" .*Did you mean: openrappter tools run\?/) } });
+    expect(run('runn', 'Memory', 'list')).toMatchObject({ status: 2, said: { error: expect.stringMatching(/^"runn Memory list" .*Did you mean: raptr tools run\?/) } });
     expect(run('--json', 'run', 'Memory', 'list')).toMatchObject({ status: 0, said: { ok: true } });
     expect(run('show', 'memroy')).toMatchObject({ status: 2, said: { why: 'unknown_tool', error: expect.stringContaining('Did you mean Memory?') } });
     expect(run('show', 'Memory', '--json')).toMatchObject({ status: 0, said: { name: 'Memory' } });

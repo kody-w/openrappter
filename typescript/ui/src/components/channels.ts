@@ -129,7 +129,7 @@ export class OpenRappterChannels extends LitElement {
       ${this.telegram()}
       <section>
         <h3>iMessage ${imessage?.connected ? html`<span class="on">connected</span>` : nothing}</h3>
-        <p style="margin:0">${imessage?.connected ? 'It answers your messages.' : imessage?.configured ? 'It is set up, and not running now. openrappter doctor says why.' : html`On a Mac: <code>openrappter onboard --more</code> sets it up in a terminal.`}</p>
+        <p style="margin:0">${imessage?.connected ? 'It answers your messages.' : imessage?.configured ? 'It is set up, and not running now. raptr doctor says why.' : html`On a Mac: <code>raptr onboard --more</code> sets it up in a terminal.`}</p>
       </section>
       <details>
         <summary>Discord and Slack: for sending only</summary>

@@ -16,5 +16,5 @@ it('shows who is there and what waits, in words that need no glossary', () => {
 });
 it('tells somebody with one computer how to add another', () => {
   const text = brief(one, now).join('\n');
-  expect(text).toContain('curl …'); expect(text).toContain('irm …'); expect(text).toContain('openrappter lan on');
+  expect(text).toContain('curl …'); expect(text).toContain('irm …'); expect(text).toContain('raptr lan on');
 });

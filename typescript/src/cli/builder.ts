@@ -78,7 +78,7 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
     .option('--read <file>', 'Repair what somebody found who read and tried it: their words, as a text file (needs the finding or the pull request\'s number)')
     .action(async (id: string | undefined, opts: { read?: string }) => {
-      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: openrappter builder repair <finding or pull request number> --read <file>'); }
+      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: raptr builder repair <finding or pull request number> --read <file>'); }
       const read = opts.read && readFileSync(opts.read, 'utf8').trim();
       if (opts.read && !read) { process.exitCode = 64; return console.error(`${opts.read} is empty.`); }
       const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });

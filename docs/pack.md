@@ -1,7 +1,7 @@
 # Pack
 
-Open **Pack** in the web dashboard (`/pack`). `openrappter pack` shows your computers and what waits for you, and `openrappter pack --all` everything below.
-Use `openrappter pack --json` for the same snapshot as the authenticated
+Open **Pack** in the web dashboard (`/pack`). `raptr pack` shows your computers and what waits for you, and `raptr pack --all` everything below.
+Use `raptr pack --json` for the same snapshot as the authenticated
 gateway method `pack.status` (no arguments). The CLI reads local state
 directly; it doesn't need a running local gateway.
 
@@ -11,8 +11,8 @@ not a map of every possible connection.
 
 - **Waiting for you**: how many [approval cards](needs.md) are open here, relayed ones included, and the
   steps that need hands at a computer. The page counts cards; it doesn't show or answer them. "It does not
-  know yet" means that delivery isn't confirmed. Use `openrappter visit list --all` for IDs and
-  `openrappter visit done <id>` to close a step. Keep secrets out of visits.
+  know yet" means that delivery isn't confirmed. Use `raptr visit list --all` for IDs and
+  `raptr visit done <id>` to close a step. Keep secrets out of visits.
 - **Computers**: this one first, then every paired one.
   - Online means that it answered directly (`inbound`). "Checks in by itself" means that it didn't answer but
     asked here within 90 seconds (`pull-only`). Offline means so from here, also when the network part is off here.
@@ -35,8 +35,8 @@ visit lists couldn't be read), `openCards` and `hatchery` (commands by OS).
 Use **Find** on `/pack` or run:
 
 ```sh
-openrappter pack find weather --kind repo --wait 35 --notify
-openrappter pack find --answers <id>
+raptr pack find weather --kind repo --wait 35 --notify
+raptr pack find --answers <id>
 ```
 
 Each member searches its own [holdings](absorb.md) once. All words must

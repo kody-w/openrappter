@@ -41,7 +41,7 @@ async function attempt(send: Send, member: string, task: string): Promise<Outcom
 }
 
 export async function form(kind: Formation, members: string[], tasks: string[], send: Send): Promise<Outcome[]> {
-  if (!members.length) throw new Error('No paired members to lead. Run: openrappter join');
+  if (!members.length) throw new Error('No paired members to lead. Run: raptr join');
   if (!tasks.length) throw new Error('No job given.');
   if (kind !== 'hive' && tasks.length > 1) throw new Error(`A ${kind} takes one job. Use hive to share out several.`);
   const [task] = tasks;

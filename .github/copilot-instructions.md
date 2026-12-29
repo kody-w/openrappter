@@ -16,8 +16,8 @@ npm run lint         # ESLint
 ```bash
 cd python
 pip install -e .                    # Install in editable mode
-openrappter --status                # Verify CLI works
-openrappter --list-agents           # List discovered agents
+raptr --status                # Verify CLI works
+raptr --list-agents           # List discovered agents
 
 # Or run without installing:
 python -m openrappter.cli --status

@@ -463,7 +463,7 @@ export async function startTuiBar(options: TuiBarOptions = {}): Promise<void> {
       }
     });
   } catch {
-    state.chatHistory.push({ role: 'system', content: 'OpenRappter does not run. To start it: openrappter gateway start' });
+    state.chatHistory.push({ role: 'system', content: 'OpenRappter does not run. To start it: raptr gateway start' });
   }
 
   // Set up raw mode for keyboard input

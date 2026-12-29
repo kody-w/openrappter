@@ -299,7 +299,7 @@ describe('a reminder', () => {
 
   it('says when nothing runs that could remind', async () => {
     scheduler.jobs = undefined;
-    expect((await say({ action: 'set', what: 'x', when: 'tomorrow' })).message).toContain('openrappter gateway start');
+    expect((await say({ action: 'set', what: 'x', when: 'tomorrow' })).message).toContain('raptr gateway start');
     expect(reminders()).toHaveLength(1);
   });
 

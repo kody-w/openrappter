@@ -12,13 +12,13 @@ const page = `http://localhost:${port} in the browser, while OpenRappter runs`, 
 const channels = `the Channels page, at ${page}. The keys go into the file .env in ~/.openrappter`;
 /** Words people try because other programs have them, and what does it here. Only when such a word stands alone. */
 const instead: Record<string, string> = {
-  agents: 'openrappter tools', agent: 'openrappter tools', skills: 'openrappter "Skills list"', skill: 'openrappter "Skills list"',
-  jobs: 'openrappter "Cron list"', schedule: 'openrappter "Cron list"', models: 'openrappter status', model: 'openrappter status',
-  start: 'openrappter gateway start', stop: 'openrappter gateway stop', restart: 'openrappter gateway restart',
-  logs: `openrappter findings (what went wrong), or ${log}`, log: `openrappter findings (what went wrong), or ${log}`, errors: 'openrappter findings', version: 'openrappter --version', upgrade: 'openrappter update',
-  setup: 'openrappter onboard', init: 'openrappter onboard', install: 'openrappter onboard', signin: 'openrappter login',
+  agents: 'raptr tools', agent: 'raptr tools', skills: 'raptr "Skills list"', skill: 'raptr "Skills list"',
+  jobs: 'raptr "Cron list"', schedule: 'raptr "Cron list"', models: 'raptr status', model: 'raptr status',
+  start: 'raptr gateway start', stop: 'raptr gateway stop', restart: 'raptr gateway restart',
+  logs: `raptr findings (what went wrong), or ${log}`, log: `raptr findings (what went wrong), or ${log}`, errors: 'raptr findings', version: 'raptr --version', upgrade: 'raptr update',
+  setup: 'raptr onboard', init: 'raptr onboard', install: 'raptr onboard', signin: 'raptr login',
   channels, telegram: channels, discord: channels, slack: channels,
-  chat: 'openrappter', web: page, ui: page, dashboard: page,
+  chat: 'raptr', web: page, ui: page, dashboard: page,
 };
 
 /** Whether one slip of the finger makes `a` into `b`: a letter more, less, other, or two swapped. */
@@ -34,7 +34,7 @@ export function slip(a: string, b: string): boolean {
 const swapped = (a: string, b: string) => a.length === b.length && [...a].sort().join('') === [...b].sort().join('');
 
 /**
- * What the words after `openrappter` mean when they are no command: something to say to it, or a command that is not
+ * What the words after `raptr` mean when they are no command: something to say to it, or a command that is not
  * there (`problem`). Without this a mistyped command went to the AI, which made up an answer to it.
  */
 export function readWords(words: string[], commands: string[], under: (command: string) => string[] = () => []): { message?: string; problem?: string } {
@@ -43,7 +43,7 @@ export function readWords(words: string[], commands: string[], under: (command: 
   // Quoted, so meant to be said.
   if (words.length === 1 && /\s/.test(message)) return { message };
   const [first] = words;
-  const say = `To say it to OpenRappter instead: openrappter --task "${/["$`\\!]/.test(message) ? '...' : message}"`;
+  const say = `To say it to OpenRappter instead: raptr --task "${/["$`\\!]/.test(message) ? '...' : message}"`;
   if (Object.hasOwn(elsewhere, first)) {
     return { message, problem: `There is no command "${first}" here. ${elsewhere[first]}\n${say}` };
   }
@@ -54,7 +54,7 @@ export function readWords(words: string[], commands: string[], under: (command: 
   // Letters that changed places make no word at all ("unpiar Studio"), so there the second may be anything.
   const near = words.length <= 2 && first.length >= 4 ? commands.filter(name => name.length >= 4 && name[0] === first[0] &&
     slip(first, name) && (words.length === 1 || under(name).includes(words[1]) || swapped(first, name))) : [];
-  if (near.length) return { message, problem: `There is no command "${first}". Did you mean: openrappter ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
+  if (near.length) return { message, problem: `There is no command "${first}". Did you mean: raptr ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
   return { message };
 }
 
@@ -87,7 +87,7 @@ export function refuseUnknownWords(program: Command): void {
     const words = (unsaid ? command.args : command.args.slice(known.length)).join(' ');
     const said = unsaid ? parent : command, path: string[] = [];
     for (let c: Command | null = said; c?.parent; c = c.parent) path.unshift(c.name());
-    const name = ['openrappter', ...path].join(' ');
+    const name = ['raptr', ...path].join(' ');
     const under = said.commands.filter(c => !(c as unknown as { _hidden?: boolean })._hidden).map(c => c.name());
     const near = under.find(n => slip(command.args[0], n));
     command.error(`"${words}" means nothing to ${name}, so nothing was done. ${near ? `Did you mean: ${name} ${near}? ` : ''}${under.length ? `It has: ${under.join(', ')}. ` : known.length ? 'Put several words in quotes. ' : ''}More: ${name} --help`);

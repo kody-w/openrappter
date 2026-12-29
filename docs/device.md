@@ -9,9 +9,9 @@ runs on. Schedulers, watchers, backup scripts and helpers pile up there over the
 notices when one stops.
 
 ```sh
-openrappter device          # which of them fail or hang
-openrappter device --all    # everything that runs here by itself
-openrappter device --json
+raptr device          # which of them fail or hang
+raptr device --all    # everything that runs here by itself
+raptr device --json
 ```
 
 | System | Where it looks | What it can tell |
@@ -39,12 +39,12 @@ The computer is the body a rappter lives on. Four small `agent.py` files look af
 looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
 
 ```sh
-openrappter --task "Health look"                    # disk, load, memory, jobs that fail
-openrappter --task "Jobs restart"                   # start what failed again
-openrappter --task "CleanUp clear"                  # old download caches, from its own short list
-openrappter --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
-openrappter --task "ColdStore restore old-films"
-openrappter --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
+raptr --task "Health look"                    # disk, load, memory, jobs that fail
+raptr --task "Jobs restart"                   # start what failed again
+raptr --task "CleanUp clear"                  # old download caches, from its own short list
+raptr --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
+raptr --task "ColdStore restore old-films"
+raptr --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
 ```
 
 - **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly

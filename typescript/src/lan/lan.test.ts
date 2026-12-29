@@ -713,7 +713,7 @@ describe('LAN peers', () => {
     // B is on the network but not paired: named, with the command to join it.
     const before = await packChecks(home, fake, 0);
     expect(before[0]).toMatchObject({ name: 'Pack listener', status: 'pass' });
-    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: openrappter join ${host}:${b.local.port}` });
+    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: raptr join ${host}:${b.local.port}` });
     await pair(a.local, target(), await show());
     // Paired, answering, advertising, same build: healthy.
     const healthy = await packChecks(home, fake, 0);

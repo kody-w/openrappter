@@ -61,7 +61,7 @@ async function writeEnv(content: string, filePath: string): Promise<void> {
 
 /** The whole file anew. To set one thing in it, use `changeEnv`. */
 export async function saveEnv(env: Record<string, string>, filePath: string = ENV_FILE): Promise<void> {
-  await writeEnv(['# openrappter environment — managed by `openrappter onboard`', '', ...Object.entries(env).map(([key, val]) => `${key}="${val}"`), ''].join('\n'), filePath);
+  await writeEnv(['# openrappter environment — managed by `raptr onboard`', '', ...Object.entries(env).map(([key, val]) => `${key}="${val}"`), ''].join('\n'), filePath);
 }
 
 let last: Promise<unknown> = Promise.resolve();

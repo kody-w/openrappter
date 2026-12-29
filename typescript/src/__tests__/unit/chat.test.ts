@@ -396,7 +396,7 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('openrappter onboard');
+      expect(parsed.response).toContain('raptr onboard');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
@@ -418,7 +418,7 @@ describe('chat auto-auth', () => {
     Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
     try {
       const { chat } = await import('../../chat.js');
-      expect(await chat('Hello!', mockRegistry)).toMatch(/^The AI service takes no more questions from this account until .*, so I cannot think things over[\s\S]*openrappter tools$/);
+      expect(await chat('Hello!', mockRegistry)).toMatch(/^The AI service takes no more questions from this account until .*, so I cannot think things over[\s\S]*raptr tools$/);
       expect(JSON.parse(await chat('hello, tell me a story', mockRegistry)).message).toContain('takes no more questions');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
@@ -514,6 +514,8 @@ describe('plain sentences, with no AI asked', () => {
 
   it('asks which place', async () => {
     expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
+    const { withoutAi } = await import('../../chat.js'); // In the chat window it is no command.
+    expect(await withoutAi('weather', agents(), new Error('No GitHub token found'))).toBe('Which place? For example: weather in Paris, France');
   });
 
   it.each(['list the files in my downloads', 'show me my Downloads', "what's in my downloads folder?"])('lists the folder: %s', async words => {

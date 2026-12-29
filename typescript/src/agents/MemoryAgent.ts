@@ -338,7 +338,7 @@ export class MemoryAgent extends BasicAgent {
     const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
     const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
     // "I like coffee" is not "I don't like coffee".
-    const says = (text: string) => /\b(?:not|no|never)\b|n['’]t\b/i.test(text), other = !exact.length && found.length === 1 && says(found[0][1].message) !== says(searchQuery);
+    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text), other = !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery);
     if (found.length > 1 && !all || other) {
       return JSON.stringify({
         status: 'info',

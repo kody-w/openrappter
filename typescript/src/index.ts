@@ -763,7 +763,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     // Try to discover models from the API if we have a valid token
     try {
       const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
-      const resolved = await resolveCopilotApiToken({ githubToken: githubToken ?? '' });
+      const resolved = await resolveCopilotApiToken({ githubToken: assistant.getGithubToken() || githubToken || '' });
       const res = await fetch(`${resolved.baseUrl}/v1/models`, {
         headers: { Authorization: `Bearer ${resolved.token}` },
       });

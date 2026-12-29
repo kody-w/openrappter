@@ -72,11 +72,13 @@ const signIns = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
 export async function useSignIn(token: string): Promise<void> {
   const ours = new Set([loadCachedGitHubToken(), ...new AuthProfileStore().list('copilot').map(p => p.token)]);
   saveGitHubToken(token, 'device_code');
-  const kept = await loadEnv(), change = signIns.filter(key => kept[key] && kept[key] !== token && ours.has(kept[key]));
+  // The installer writes COPILOT_GITHUB_TOKEN with what a sign-in gives (ghu_, gho_). One that somebody made themselves looks other.
+  const isOurs = (key: string, value: string) => ours.has(value) || key === 'COPILOT_GITHUB_TOKEN' && /^gh[uo]_/.test(value);
+  const kept = await loadEnv(), change = signIns.filter(key => kept[key] && kept[key] !== token && isOurs(key, kept[key]));
   if (change.length) await changeEnv(Object.fromEntries(change.map(key => [key, token])));
-  for (const key of signIns) if (process.env[key] && ours.has(process.env[key]!)) process.env[key] = token;
-  const first = process.env.COPILOT_GITHUB_TOKEN ?? kept.COPILOT_GITHUB_TOKEN;
-  if (first && first !== token && !ours.has(first)) {
+  for (const key of signIns) if (process.env[key] && (ours.has(process.env[key]!) || change.includes(key) && process.env[key] === kept[key])) process.env[key] = token;
+  const first = process.env.COPILOT_GITHUB_TOKEN ?? (change.includes('COPILOT_GITHUB_TOKEN') ? token : kept.COPILOT_GITHUB_TOKEN);
+  if (first && first !== token) {
     console.warn('COPILOT_GITHUB_TOKEN is set to another sign-in. After a restart that one answers, not the account you picked. Take it out to change that.');
   }
 }
@@ -90,7 +92,8 @@ export async function forgetSignIn(token: string): Promise<void> {
 }
 
 export async function saveDeviceLogin(token: string): Promise<void> {
-  if (!saveGitHubToken(token, 'device_code')) throw new Error('Failed to save GitHub credentials');
+  try { await useSignIn(token); } catch { /* the .env copies stay best-effort, as below */ }
+  if (loadCachedGitHubToken() !== token) throw new Error('Failed to save GitHub credentials');
   // The token file is what sign-in needs; the profile (web UI) and .env copies stay best-effort, as before.
   try {
     new AuthProfileStore().add({

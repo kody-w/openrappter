@@ -33,6 +33,11 @@ it('keeps the picked account after a restart, and signs out of the one that is r
   expect(readFileSync(env, 'utf8')).toBe('GITHUB_TOKEN="mine-for-git"\n');
   writeFileSync(env, `MINE=1\nGITHUB_TOKEN="${token('b')}"\n`);
 
+  // What the installer wrote is the account picked before, also when nobody knows it any more. It would win after a restart.
+  writeFileSync(env, `MINE=1\nCOPILOT_GITHUB_TOKEN=ghu_from_the_installer\nGITHUB_TOKEN="${token('b')}"\n`);
+  await methods.get('auth.switch')!({ id: 'b' }, {});
+  expect(readFileSync(env, 'utf8')).toContain(`COPILOT_GITHUB_TOKEN="${token('b')}"`);
+
   await methods.get('auth.remove')!({ id: 'b' }, {});
   expect(used.at(-1)).toBe(token('a')); expect(loadCachedGitHubToken()).toBe(token('a'));
   await methods.get('auth.remove')!({ id: 'a' }, {});

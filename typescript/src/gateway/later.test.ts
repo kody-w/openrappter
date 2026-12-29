@@ -289,6 +289,8 @@ it('says when the AI takes questions again, keeps the question, and answers it t
   const reply = await chatReply({ getResponse: vi.fn().mockRejectedValue(closed) }, question);
   expect(reply).toMatch(/takes new ones from about .*\d.* I saved your question and I'll answer it then\.$/);
   expect(putAside(reply)).toBe(true);
+  expect(putAside(`This is what I remember about that:\n- the key is with Sam\n\n${reply}`)).toBe(true);
+  expect(putAside('This is what I remember about that:\n- the key is with Sam')).toBe(false);
   expect(putAside("I can't think right now, sorry.")).toBe(false);
   expect(modelState()).toBe(false);
   saveForLater({ ...question, text: 'second' });

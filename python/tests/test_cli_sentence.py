@@ -65,7 +65,8 @@ def test_what_a_sentence_says_at_its_beginning_is_done(said):
     assert said("note: tea is out")[2] == said("Note that tea is out")[2] == [("ManageMemory", "tea is out", None)]
     assert said("learn to dance")[0] == 1
     assert said("what do you remember about the key?")[:2] == (0, "This is what I remember about that:\n- the spare key is with Sam\n- the car key is red")
-    assert said("recall quantum physics")[:2] == (0, "I remember nothing about that.")
+    assert "spare key" in said("what do you know about me?")[1] and "spare key" in said("recall everything")[1]
+    assert said("recall quantum physics")[:2] == (0, "I found nothing with these words in my memory.")
 
 
 def test_a_question_is_answered_from_the_memory_only_when_all_of_it_is_there(said):

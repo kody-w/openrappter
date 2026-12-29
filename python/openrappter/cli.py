@@ -602,9 +602,10 @@ Be helpful, concise, and use the appropriate tool when needed.
 
         about = after(r"recall|what do you (?:know|remember) about")
         if about and 'ContextMemory' in self.agents:
-            known = self._remembered(about, 1)
+            everything = about.lower().strip(' ?.!') in ('me', 'myself', 'everything', 'anything', 'all')
+            known = self._remembered('' if everything else about, 0 if everything else 1)
             if not known:
-                return json.dumps({"status": "success", "response": "I remember nothing about that."})
+                return json.dumps({"status": "success", "response": "I found nothing with these words in my memory."})
         else:
             known = self._remembered(text) if question else []
         if known:
@@ -623,10 +624,12 @@ Be helpful, concise, and use the appropriate tool when needed.
         if len(words) < least or 'ContextMemory' not in self.agents:
             return []
         try:
-            found = json.loads(self.agents['ContextMemory'].execute(keywords=words, max_messages=50)).get('memories') or []
+            found = json.loads(self.agents['ContextMemory'].execute(**({'keywords': words, 'max_messages': 50} if words else {'full_recall': True}))).get('memories') or []
         except (TypeError, ValueError):
             return []
         facts = [str(one.get('message', '')) for one in found]
+        if not words:
+            return facts
         return [fact for fact in facts if set(words) <= set(re.findall(r"\w+", fact.lower()))][:10]
 
 

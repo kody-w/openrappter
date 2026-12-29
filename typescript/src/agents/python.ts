@@ -8,11 +8,12 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
+import { installedPath } from '../lan/holding-files.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
@@ -187,6 +188,17 @@ function chosenHere(home: string, id: string) {
   // The last thing a person said about it counts, not an old yes: they may have gone back, or said no since.
   const last = [...choices(home, id).entries].reverse().find(e => e.action === 'owner-pick' || e.person && (e.status === 'selected' || e.winner === active));
   return last?.action === 'collapse' && last.status === 'selected' && last.winner === active ? active : undefined;
+}
+
+/** Agent files that another computer put beside a Brainstem's own, by place and hash, as long as nobody here chose them. */
+export function unchosen(home: string): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const j of log(home)) if (!j.restored) for (const { path, hash } of j.files) {
+    const name = /^brainstem\/([^/@]+\.py)(?:@[a-f0-9]{12}\/[^/]+)?$/.exec(path)?.[1];
+    if (!name || chosenHere(home, `brainstem-agent:${name}`) === hash) continue;
+    try { files.set(realpathSync(installedPath(home, path)), hash); } catch { /* The Brainstem or the file is gone. */ }
+  }
+  return files;
 }
 
 /** The agent files that the owner put here, or chose. One that came from another computer waits for that choice. */

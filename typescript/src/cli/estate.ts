@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
+import { unchosen } from '../agents/python.js';
 import { homeDir } from '../lan/peers.js';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -12,10 +13,12 @@ const LONGEST_MS = 120_000;
 async function look(root?: string): Promise<Plan> {
   const at = root ? resolve(root) : userInfo().homedir;
   console.log(`Searching ${at} for agent.py and SKILL.md files. Nothing is changed.`);
-  return plan(await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [homeDir()] }));
+  return plan(await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [homeDir()], waiting: unchosen(homeDir()) }));
 }
 export function told(p: Plan, all = false): string {
   const s = p.search, lines = [`Looked in ${many(s.folders, 'folder')} in ${s.seconds.toFixed(0)} s${s.whole ? '' : ' and stopped there, so this is not everything'}: ${many(s.found.length, 'file')}, of which ${many(s.copies, 'copy').replace('copys', 'copies')}.`];
+  const some = (files: string[]) => [...(all ? files : files.slice(0, 10)).map(f => `      ${f}`), ...(!all && files.length > 10 ? [`      and ${files.length - 10} more (--all shows them)`] : [])];
+  if (s.sent.length) lines.push('', `${many(s.sent.length, 'file')} came from another computer and ${s.sent.length === 1 ? 'is' : 'are'} left out until you choose ${s.sent.length === 1 ? 'it' : 'them'}:`, ...some(s.sent));
   if (!p.rappters.length) return [...lines, 'There is nothing here to make a rappter from.'].join('\n');
   lines.push('', 'They would become these rappters:');
   for (const r of p.rappters) {
@@ -24,9 +27,10 @@ export function told(p: Plan, all = false): string {
     if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${f.path}`);
   }
   if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);
-  if (p.older.length) lines.push('', `${many(p.older.length, 'other version')} of the same names stay where they are; the newest is taken.`);
+  if (p.older.length) lines.push('', `${many(p.older.length, 'other version')} of the same names stay where they are.`);
+  if (p.passed.length) lines.push('', 'Newer, but in Downloads, so your own version is taken. If you want one of these, put it where yours is:', ...some(p.passed.map(f => f.path)));
   if (s.private.length) lines.push('', `${many(s.private.length, 'file')} may hold a password or a key and ${s.private.length === 1 ? 'is' : 'are'} left out.`, ...(all ? s.private.map(f => `      ${f}`) : []));
-  if (p.tidy.length) lines.push('', `Loose copies in Downloads, on the Desktop or in the home folder that can be moved aside:`, ...(all ? p.tidy : p.tidy.slice(0, 10)).map(f => `      ${f.path}`), ...(!all && p.tidy.length > 10 ? [`      and ${p.tidy.length - 10} more (--all shows them)`] : []));
+  if (p.tidy.length) lines.push('', `Loose copies in Downloads, on the Desktop or in the home folder that can be moved aside:`, ...some(p.tidy.map(f => f.path)));
   return lines.join('\n');
 }
 async function yes(message: string, said?: boolean) {

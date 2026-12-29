@@ -13,10 +13,10 @@ const address = (v: string | undefined) => !v || (!v.includes('@') && !v.startsW
 
 async function iMessage() {
   const env = await loadEnv();
-  const self = await text({ message: 'Your own iMessage address (Apple ID e-mail or phone number)', initialValue: env.IMESSAGE_SELF_ID ?? '', placeholder: 'you@icloud.com', validate: address });
+  const self = await text({ message: 'Your own iMessage address (Apple ID e-mail or phone number)', initialValue: env.IMESSAGE_SELF_ID ?? '', placeholder: 'you@example.com', validate: address });
   if (isCancel(self)) return;
   // Nobody is proposed: an answer sent to somebody by mistake cannot be taken back.
-  const others = await text({ message: 'Who else may it answer? Commas between them, or Enter for nobody', initialValue: env.IMESSAGE_ALLOWED_CONTACTS ?? '', placeholder: '+15551234567, friend@icloud.com' });
+  const others = await text({ message: 'Who else may it answer? Commas between them, or Enter for nobody', initialValue: env.IMESSAGE_ALLOWED_CONTACTS ?? '', placeholder: '+15551234567, friend@example.com' });
   if (isCancel(others)) return;
   delete env.IMESSAGE_ALLOWED_CONTACTS;
   await saveEnv({ ...env, IMESSAGE_SELF_ID: self, ...(others?.trim() ? { IMESSAGE_ALLOWED_CONTACTS: others.trim() } : {}) });

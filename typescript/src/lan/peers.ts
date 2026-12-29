@@ -1,5 +1,5 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -78,8 +78,10 @@ export function setCallsign(home: string, requested?: string, minimum?: string) 
 
 export function save(path: string, value: string) {
   const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, path);
+  } catch (error) { rmSync(tmp, { force: true }); throw error; } // On a full disk an empty one would stay behind each time.
 }
 
 // The random certificate doubles as a stable identity. Pin it before sending paired requests.

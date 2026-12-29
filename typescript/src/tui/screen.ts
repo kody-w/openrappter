@@ -11,6 +11,8 @@ export const width = (text: string) => graphemes(stripVTControlCharacters(text))
  * moves; what is left of either. Tabs stay: this can go into a file. */
 export const tame = (text: string) => text.replace(/(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)?/g, '').replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?/g, '').replace(/\x1b[ -/]*[0-~]?/g, '')
   .replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+/** The same, but colours stay: for lines that are partly our own. */
+export const calm = (text: string) => text.split(/(\x1b\[[0-9;]*m)/).map((part, at) => at % 2 ? part : tame(part)).join('');
 /** The same, for the screen. */
 export const clean = (text: string) => tame(text).replace(/\t/g, '  ');
 

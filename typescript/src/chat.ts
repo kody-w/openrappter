@@ -10,6 +10,7 @@ import { asked, command, readable, recollect, reminded, remembered, typed } from
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
+import { calm } from './tui/screen.js';
 
 const NAME = 'raptr';
 const EMOJI = '🦖';
@@ -351,43 +352,44 @@ export async function matchAndExecuteAgent(
  * Display result, parsing JSON if needed
  */
 export function displayResult(result: string): void {
+  const show = (text = '') => console.log(calm(text));
   try {
     const data = JSON.parse(result);
     // A person reads words, a program JSON. What is too long for that is shown whole.
     const words = found && process.stdout.isTTY && result.length < 6000 && !['response', 'message', 'output', 'content', 'items', 'matches'].some(k => data[k]);
     if (data.response) {
-      console.log(`\n${EMOJI} ${NAME}: ${data.response}\n`);
+      show(`\n${EMOJI} ${NAME}: ${data.response}\n`);
     } else if (data.message) {
-      console.log(`\n${EMOJI} ${NAME}: ${data.message}\n`);
+      show(`\n${EMOJI} ${NAME}: ${data.message}\n`);
     } else if (data.output) {
-      console.log(`\n${data.output}\n`);
+      show(`\n${data.output}\n`);
     } else if (data.content) {
-      console.log(`\n${data.content.slice(0, 1000)}${data.truncated ? '...' : ''}\n`);
+      show(`\n${data.content.slice(0, 1000)}${data.truncated ? '...' : ''}\n`);
     } else if (data.items) {
       // Directory listing
-      console.log(`\n${data.path}:`);
+      show(`\n${data.path}:`);
       for (const item of data.items) {
         const icon = item.type === 'directory' ? '📁' : '📄';
-        console.log(`  ${icon} ${item.name}`);
+        show(`  ${icon} ${item.name}`);
       }
-      if (!data.items.length) console.log('  Nothing is in there.');
-      if (data.total > data.items.length) console.log(`  … and ${data.total - data.items.length} more`);
-      console.log();
+      if (!data.items.length) show('  Nothing is in there.');
+      if (data.total > data.items.length) show(`  … and ${data.total - data.items.length} more`);
+      show();
     } else if (data.matches) {
       // Memory recall
-      console.log(`\n${EMOJI} ${data.message || 'Memories'}:`);
+      show(`\n${EMOJI} ${data.message || 'Memories'}:`);
       for (const match of data.matches) {
-        console.log(`  • ${match.message}`);
+        show(`  • ${match.message}`);
       }
-      console.log();
+      show();
     } else {
-      console.log(`\n${words ? readable(result) : JSON.stringify(data, null, 2)}\n`);
+      show(`\n${words ? readable(result) : JSON.stringify(data, null, 2)}\n`);
     }
     // Show hint in dim text if present
     if (data.hint && !words) {
-      console.log(chalk.dim(`  hint: ${data.hint}\n`));
+      show(chalk.dim(`  hint: ${data.hint}\n`));
     }
   } catch {
-    console.log(`\n${EMOJI} ${NAME}: ${result}\n`);
+    show(`\n${EMOJI} ${NAME}: ${result}\n`);
   }
 }

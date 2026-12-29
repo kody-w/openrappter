@@ -14,7 +14,7 @@
  * folder is touched. Anywhere else a loop with the service's own rule stands in for it, and nothing outside that folder is touched either.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as listen } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -233,6 +233,12 @@ async function fullDisk(work) {
 }
 /** The build the gateway that runs was started from. */
 const running = () => { try { return JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8')).build; } catch { return undefined; } };
+/** How often a gateway here noted its own crash (src/findings). */
+const crashes = () => {
+  const folder = join(home, 'findings');
+  if (!existsSync(folder)) return 0;
+  return readdirSync(folder).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(folder, name), 'utf8'))).filter(f => f.kind === 'crash').reduce((sum, f) => sum + f.count, 0);
+};
 const stamp = () => { try { return readFileSync(join(ts, 'dist/.build'), 'utf8').trim(); } catch { return ''; } };
 const head = () => { try { return readFileSync(join(install, '.git/refs/heads/main'), 'utf8').trim(); } catch { return ''; } };
 /** A newer build is out, and the update to it is killed at that moment. */
@@ -251,12 +257,12 @@ async function brokenOff(now, wait = 0) {
   // Windows has no group to end at once. There the build it had started goes on for a while, as it does when the updater dies on somebody's PC.
   process.kill(windows ? child.pid : -child.pid, 'SIGKILL');
   // What the updater left is finished by bin/finish-update.cjs, which restarts a gateway that still runs the old build. A question
-  // it cuts off by that is asked once more, as the apps do. Only by that: one that came back on the same build has crashed.
-  const old = running();
+  // it cuts off by that is asked once more, as the apps do. Only by that: one that came back on the same build, or that noted a crash, has crashed.
+  const old = running(), before = crashes();
   await whole().catch(async error => {
     if (!/the connection broke/.test(error.message)) throw error;
     await up();
-    if (!old || running() === old) throw error;
+    if (!old || running() === old || crashes() !== before) throw error;
     console.log(`      (asked twice: it went from ${old} to ${running()} meanwhile)`);
     return whole();
   });

@@ -17,11 +17,11 @@ export function places(p: Plan): Place[] {
 const plain = (text: string) => text.replace(/[\\`*_[\]<>|]/g, c => `\\${c}`);
 export function writeMap(home: string, p: Plan, now = new Date()): { file: string; count: number } {
   const all = places(p), dir = join(home, 'estate'), file = join(dir, 'MAP.md');
-  const page = [`# Your agents and skills`, '', `Made on ${now.toISOString().slice(0, 10)} from a search of ${plain(p.search.home)}. Nothing was moved. This page names places on this computer: keep it here.`,
+  const page = [`# Your agents and skills`, '', `Made on ${now.toISOString().slice(0, 10)} from a search of ${plain(p.search.home)}. Nothing was moved.${p.search.whole ? '' : ' **The search ran out of time, so this is not everything.**'} This page names places on this computer: keep it here.`,
     ...p.rappters.flatMap(r => ['', `## ${r.emoji} ${plain(r.name)}`, '', `For ${plain(r.what)}.`, '', ...all.filter(x => x.rappter === r.id).flatMap(x => [
       `- **${plain(x.name)}**${x.kind === 'skill' ? ' (skill)' : ''}${x.description ? `: ${plain(x.description)}` : ''}`, `  - counts: ${plain(x.path)}`,
       ...x.copies.map(c => `  - same: ${plain(c)}`), ...x.versions.map(c => `  - other version: ${plain(c)}`)])])].join('\n');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const [to, text] of [[file, `${page}\n`], [join(dir, 'map.json'), JSON.stringify({ at: now.toISOString(), places: all }, null, 1)]]) { writeFileSync(`${to}.new`, text, { mode: 0o600 }); renameSync(`${to}.new`, to); }
+  for (const [to, text] of [[file, `${page}\n`], [join(dir, 'map.json'), JSON.stringify({ at: now.toISOString(), whole: p.search.whole, places: all }, null, 1)]]) { writeFileSync(`${to}.new`, text, { mode: 0o600 }); renameSync(`${to}.new`, to); }
   return { file, count: all.length };
 }

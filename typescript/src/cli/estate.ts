@@ -94,9 +94,9 @@ export function registerEstateCommand(program: Command): void {
     console.log(p.tidy.map(f => `  ${f.path}`).join('\n'));
     if (await yes(`Move these ${p.tidy.length} aside?`, o.yes)) doTidy(p); else console.log('Nothing was changed. Without a question: --yes');
   }));
-  cmd.command('map').description('Write one page that says where each agent and skill is, with its copies and other versions').option('--in <folder>', 'Search only there').action(safe(async (o: { in?: string }) => {
-    const { file, count } = writeMap(homeDir(), await look(o.in));
-    console.log(`${count} agents and skills, and where each one is: ${file}`);
+  cmd.command('map').description('Write one page that says where each agent and skill is, with its copies and other versions').action(safe(async () => {
+    const p = await look(), { file, count } = writeMap(homeDir(), p); // Always of everything: a map of one folder would take its place.
+    console.log(`${count} agents and skills, and where each one is: ${file}${p.search.whole ? '' : '\nThe search ran out of time, so this is not everything.'}`);
   }));
   cmd.command('undo').description('Take back the last build or tidy').action(safe(() => {
     const { what, back, kept } = undo(homeDir());

@@ -62,6 +62,6 @@ export class EstateAgent extends BasicAgent {
   private async asked(what: string, title: string, detail: string, go: () => Promise<string>): Promise<string> {
     const ask = (): ReturnType<typeof askFirst> => askFirst(`estate.${what}`, title, detail, { session: this.session, again: async () => { const said = await ask(); return said === 'allowed' ? go() : blocked(said, undefined, true); } });
     const said = await ask();
-    return said === 'allowed' ? go() : blocked(said);
+    return said === 'allowed' ? go() : blocked(said, undefined, true); // The yes does it. Asked for again, an undo would take back one more.
   }
 }

@@ -78,6 +78,6 @@ A card holds the name, the persona, voice, senses (with your own ones inside), s
 
 **A map of the mess.** `openrappter estate map` writes `~/.openrappter/estate/MAP.md`: every agent and skill once, by rappter, with the file that counts, the very same copies and the other versions. `map.json` beside it is for programs. It names private places, so it stays on your computer. Copies inside projects and other AIs are not moved: those programs would miss them.
 
-**No AI is needed for any of this,** and the main chat, a [scheduled job](device.md) or whoever leads the pack can ask for it: `Estate look`, `Estate map`, `Estate build`, `Estate tidy`, `Estate undo`. The last three put up a card first. Another computer of the pack hears how many there are, never names or places.
+**No AI is needed for any of this,** and the main chat, a [scheduled job](device.md) or whoever leads the pack can ask for it: `Estate look`, `Estate map`, `Estate build`, `Estate tidy`, `Estate undo`. The last three put up a card first. Another computer of the pack hears how many there are, never names or places. The card itself does name them, so if you let another computer show your cards, it shows them there too.
 
 **Tidying is small on purpose.** Only an agent file lying straight in Downloads, on the Desktop or in the home folder is moved, not one in a folder there, only when a rappter has the very same file, and never from a repo or a backup. It goes to `~/.openrappter/estate/aside`; nothing is deleted. `undo` puts it back and leaves alone what you changed since.

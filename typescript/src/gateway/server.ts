@@ -284,7 +284,7 @@ export class GatewayServer {
       throw new Error('Non-loopback gateway binding requires token or password authentication');
     }
 
-    const host = this.config.bind === 'loopback' ? '127.0.0.1' : '0.0.0.0';
+    const host = this.config.bind === 'all' ? '0.0.0.0' : '127.0.0.1'; // Only the clear word opens it to the network.
 
     this.httpServer = createServer((req, res) => {
       // One odd request must not end the gateway for everybody: an error nobody catches here does.
@@ -428,7 +428,7 @@ export class GatewayServer {
 
   private isRequestAllowed(req: IncomingMessage): boolean {
     const { host, origin } = req.headers;
-    if (this.config.bind === 'loopback' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '')) {
+    if (this.config.bind !== 'all' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '')) {
       return false;
     }
     if (origin === undefined) return true;

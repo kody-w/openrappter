@@ -77,6 +77,15 @@ describe('Gateway Integration', () => {
       expect(body.uptime).toBeGreaterThanOrEqual(0);
     });
 
+    it('listens on this computer alone when it is told a word it does not know', async () => {
+      const port = await freePort();
+      server = new GatewayServer({ port, bind: '127.0.0.1' as 'loopback', auth: { mode: 'token', tokens: ['made-up'] } });
+      await server.start();
+      expect((server as unknown as { httpServer: import('node:http').Server }).httpServer.address()).toMatchObject({ address: '127.0.0.1' });
+      const status = await new Promise(done => request({ port, host: '127.0.0.1', path: '/health', headers: { host: 'elsewhere.example' } }, r => done(r.statusCode)).end());
+      expect(status).not.toBe(200); // The check of the name it is asked under holds here too.
+    });
+
     it('should respond to GET /status', async () => {
       const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });

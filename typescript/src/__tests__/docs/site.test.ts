@@ -180,6 +180,12 @@ describe('Navigation consistency', () => {
         expect(href === './' || href === '#' || href === '').toBe(true);
       });
 
+      it('says which OpenRappter it is about, and where the app is', () => {
+        expect(doc.body.textContent).toMatch(/version 3/);
+        expect(Array.from(doc.querySelectorAll('a')).some(a => a.getAttribute('href') === 'https://kody-w.github.io/openrappter/')).toBe(true);
+        expect(readDoc(file)).not.toContain('OpenRappter-Bar-1.8.0.dmg');
+      });
+
       it('names no version beside its name, which nobody would keep up to date', () => {
         expect(doc.querySelector('nav')?.textContent).not.toMatch(/v\d+\.\d/);
       });

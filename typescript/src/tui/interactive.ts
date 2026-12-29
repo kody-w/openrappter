@@ -14,11 +14,11 @@ import { modelUnavailable } from '../gateway/later.js';
 import { homeDir } from '../lan/peers.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
-import { Chat, kept, setVoice } from './chats.js';
+import { Chat, kept, setVoice } from '../terminal/chats.js';
 import { Line, type Key } from './line.js';
 import { markdownLine } from './markdown.js';
-import { branch, filesLike, folderName, notes, short, withFiles } from './place.js';
-import { clean, cut, Screen, width } from './screen.js';
+import { branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
+import { clean, cut, Screen, width, wrap } from './screen.js';
 
 export interface InteractiveChatOptions {
   assistant: Assistant;
@@ -148,7 +148,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     screen.show({ lines: lines.slice(-(screen.high - 1)), at: [Math.max(0, top + at[0] - Math.max(0, lines.length - (screen.high - 1))), at[1] + 2] });
   };
   const say = (text: string) => screen.print(text);
-  const under = (lines: string[]) => say(lines.map((one, row) => `  ${row ? ' ' : chalk.dim('⎿')}  ${one}`).join('\n'));
+  const under = (lines: string[]) => say(lines.flatMap(one => wrap(one, screen.wide - 7)).map((one, row) => `  ${row ? ' ' : chalk.dim('⎿')}  ${one}`).join('\n'));
 
   const welcome = () => {
     const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${who()} · /help · /rars for the other AIs`)];
@@ -156,7 +156,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (found.length) inside.push(chalk.dim(`Has read ${found.map(({ path }) => near(path)).join(', ')}`));
     say([`╭${'─'.repeat(wide - 2)}╮`, ...inside.map(one => { const text = cut(one, wide - 4); return `│ ${text}${' '.repeat(wide - 4 - width(text))} │`; }), `╰${'─'.repeat(wide - 2)}╯`].join('\n'));
   };
-  const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text))}`); };
+  const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
   const begin = (next: Chat) => { chat = next; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
@@ -219,7 +219,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const now = shown(whole).text, part = now.slice(out), at = end ? part.length : part.lastIndexOf('\n');
       if (at >= 0 && (end ? part : true)) {
         const ready = part.slice(0, at);
-        if (ready.trim() || begun) { const lines = clean(ready).split('\n').map(one => markdownLine(one, code)); say((begun ? lines : ['', `${chalk.green('●')} ${lines[0].trimStart()}`, ...lines.slice(1)]).join('\n')); begun = true; }
+        if (ready.trim() || begun) { const lines = clean(ready).split('\n').map(one => markdownLine(one, code)); const rows = lines.flatMap(one => wrap(one, screen.wide - 3)); say([...begun ? [] : [''], ...rows.map((one, row) => `${row || begun ? ' ' : chalk.green('●')} ${one}`)].join('\n')); begun = true; }
         out += at + (end ? 0 : 1);
       }
       mine.partial = end ? '' : now.slice(out);
@@ -301,7 +301,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   } finally {
     clearInterval(clock); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
     screen.clear(); output.write('\x1b[?2004l'); input.setRawMode(false); input.pause();
-    log(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c` : `${emoji} See you.`);
+    output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }
 }
 

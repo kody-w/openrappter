@@ -1,9 +1,9 @@
 import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Chat } from './chats.js';
-import { shown, whenNoAnswer } from './interactive.js';
+import { shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
-import { clean } from './screen.js';
+import { clean } from '../tui/screen.js';
 
 /** What another program pipes in. One that keeps the pipe open and says nothing is not waited for. */
 export async function piped(input: NodeJS.ReadStream = process.stdin, patience = 3000): Promise<string> {

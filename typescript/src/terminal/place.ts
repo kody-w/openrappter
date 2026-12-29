@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { clean } from './screen.js';
+import { clean } from '../tui/screen.js';
 
 const room = 30_000;
 /** The notes a project keeps for any AI: AGENTS.md, or CLAUDE.md where there is none, from its top folder down to this one. */

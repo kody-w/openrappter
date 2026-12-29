@@ -897,12 +897,12 @@ program
 
     if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
     if (options.print || options.continue || options.resume) {
-      const { Chat } = await import('./tui/chats.js');
+      const { Chat } = await import('./terminal/chats.js');
       const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
       if (options.resume && !before) throw new Error(`There is no conversation ${options.resume}. Those there are: raptr, then /resume`);
       const said = words.join(' ');
       if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
-      const { piped, printAnswer } = await import('./tui/print.js');
+      const { piped, printAnswer } = await import('./terminal/print.js');
       const task = [await piped(), said].filter(part => part.trim()).join('\n\n');
       if (!task) throw new Error('Say what to do: raptr -p "…"');
       stay();
@@ -1160,7 +1160,7 @@ async function thinker(silent = false) {
   const agents = await registry.getAllAgents();
   const githubToken = await autoAuthIfNeeded({ silent });
   const { Assistant } = await import('./agents/Assistant.js');
-  const { place } = await import('./tui/place.js');
+  const { place } = await import('./terminal/place.js');
   return { agents, assistant: new Assistant(agents, {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
@@ -1173,7 +1173,7 @@ async function thinker(silent = false) {
 }
 
 // Interactive mode — direct-API chat with streaming (no gateway needed)
-async function interactiveMode(with_: { chat?: import('./tui/chats.js').Chat; first?: string } = {}): Promise<void> {
+async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
   await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
     commands: [...program.commands.map(command => command.name()), ...rarNames()] });

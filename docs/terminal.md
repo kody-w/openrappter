@@ -1,0 +1,30 @@
+# raptr in the terminal
+
+    raptr                       a conversation, in the folder you are in
+    raptr -c                    go on with the last one of this folder
+    raptr -p "sum up this log"  one task, and only the answer: cat build.log | raptr -p "what went wrong?"
+
+It looks at your files, changes them and says what it does while it does it. Before it answers it reads the notes a project keeps for any AI: `AGENTS.md`, or `CLAUDE.md` where there is none, from the top of the repository down to your folder.
+
+## What you can type
+
+| | |
+| --- | --- |
+| `@name` | A file or folder goes along with your question. Tab completes. |
+| `!command` | You run it, not the AI. The AI sees what came out; `!!` keeps it from the AI. |
+| `/new` `/resume` `/compact` | Begin anew, go back to an earlier conversation, sum up a long one. |
+| `/model` `/tools` `/notes` `/voice` | Who answers, what it can use, which notes it read, answers said aloud on a Mac. |
+| `/rars` `/claude` `/pi` | [The other AIs](rars.md). One of them has the terminal until you leave it. |
+| `/status` `/doctor` … | Every other command of raptr. |
+
+**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent. Ctrl+C empties the line, and twice leaves.
+
+## For scripts and other AIs
+
+`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers.
+
+## What it does not do by itself
+
+Commands that can change something outside a file, such as `npm` or `node`, are not run for the AI here. It says so, and you can run them yourself with `!`. It can write files wherever you can, except where OpenRappter keeps its own settings, approvals and code, and in a repository's `.git` folder.
+
+Conversations stay on this computer, in `~/.openrappter/transcripts`.

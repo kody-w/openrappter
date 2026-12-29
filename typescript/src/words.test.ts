@@ -105,3 +105,8 @@ describe('words after openrappter', () => {
     }
   }, 60_000);
 });
+
+it('leads to the Channels page', () => {
+  expect(readWords(['channels'], ['channel', 'login']).problem).toContain('the Channels page');
+  expect(readWords(['Slack'], ['channel', 'login']).problem).toContain('.env');
+});

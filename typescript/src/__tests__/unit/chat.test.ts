@@ -575,7 +575,7 @@ describe('one sentence, with an AI that has its tools', () => {
     return import('../../chat.js');
   };
   afterEach(() => { vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
-  const guessed = ['delete the old files on my desktop', 'how do I store potatoes?', 'what does the cat eat?', 'send my boss a message that I am ill', 'can you read file a.txt and fix the typo', 'explain the memory of this computer'];
+  const guessed = ['delete the old files on my desktop', 'how do I store potatoes?', 'what does the cat eat?', 'send my boss a message that I am ill', 'can you read file a.txt and fix the typo', 'explain the memory of this computer', 'save my marriage', 'store potatoes in the dark', 'cat food is cheap', 'run a marathon with me'];
 
   it.each(guessed)('goes to the AI and calls no agent for a word in it: %s', async sentence => {
     const { chat, unanswered } = await load(true), tools = agents(), think = vi.fn(async () => 'thought');

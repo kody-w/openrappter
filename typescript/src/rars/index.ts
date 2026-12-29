@@ -27,12 +27,14 @@ const folder = (home: string) => join(home, 'rardex');
 const own = (home: string) => join(folder(home), 'deck.json');
 const read = (file: string): Deck => { try { return deckSchema.parse(JSON.parse(readFileSync(file, 'utf8'))); } catch (error) { throw new Error(`The deck ${file} cannot be read: ${(error as Error).message.slice(0, 200)}`); } };
 
-/** The known ones, then those this person met first. Theirs never take the place of one that came along. */
-export function rardex(home = homeDir()): Rar[] {
+/** The known ones, then those this person met first. Theirs never take the place of one that came along.
+ * `forgiving`: a deck of theirs that cannot be read is left out, for who only looks whether a word is the name of a rar. */
+export function rardex(home = homeDir(), forgiving = false): Rar[] {
   const all = new Map<string, Rar>();
   for (const file of [shipped, own(home)]) {
     if (!existsSync(file)) continue;
-    const deck = read(file);
+    let deck: Deck;
+    try { deck = read(file); } catch (error) { if (forgiving && file !== shipped) continue; throw error; }
     for (const card of deck.cards) if (!all.has(card.id)) all.set(card.id, { ...card, strain: deck.series[card.series] ?? card.series, how: deck.x.how[card.id] });
   }
   return [...all.values()];
@@ -69,7 +71,11 @@ export function command(rar: Rar, args: string[]): [string, string[]] {
 const metSchema = z.record(slug, z.object({ date: z.string(), place: z.string(), battles: z.number().default(0), won: z.number().default(0) }));
 export type Met = z.infer<typeof metSchema>;
 const metFile = (home: string) => join(folder(home), 'met.json');
-export const met = (home = homeDir()): Met => existsSync(metFile(home)) ? metSchema.parse(JSON.parse(readFileSync(metFile(home), 'utf8'))) : {};
+export const met = (home = homeDir()): Met => {
+  if (!existsSync(metFile(home))) return {};
+  try { return metSchema.parse(JSON.parse(readFileSync(metFile(home), 'utf8'))); }
+  catch { throw new Error(`Your cards cannot be read, so nothing is written over them: ${metFile(home)}`); }
+};
 function keep(home: string, change: (all: Met) => void) {
   const all = met(home); change(all);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
@@ -108,18 +114,27 @@ export function meet(home: string, id: string, about: { ask: string; title?: str
 export interface Answer { rar: Rar; text: string; ms: number; failed?: string; folder: string; changed: string[] }
 const LIMIT = 200_000;
 
-function start(program: string, args: string[], cwd: string, ms: number): Promise<{ text: string; failed?: string }> {
+/** What another program says is shown, and never steers the terminal. */
+const plain = (text: string) => stripVTControlCharacters(text).replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+
+/** `input` goes in by the pipe. raptr gets its question so: another AI may have written part of it, and there an @ brings no file along. */
+function start(program: string, args: string[], cwd: string, ms: number, input?: string): Promise<{ text: string; failed?: string }> {
   return new Promise(done => {
     let out = '', err = '', late = false;
-    const child = spawn(program, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PATH: ownPath(), NO_COLOR: '1' } });
+    const child = spawn(program, args, { cwd, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, PATH: ownPath(), NO_COLOR: '1' } });
     const timer = setTimeout(() => { late = true; child.kill(); setTimeout(() => child.kill('SIGKILL'), 5000).unref(); }, ms);
-    child.stdout.on('data', data => { if (out.length < LIMIT) out += data; });
-    child.stderr.on('data', data => { if (err.length < LIMIT) err += data; });
+    child.stdin?.on('error', () => {}).end(input); // It can end without reading it.
+    child.stdout!.setEncoding('utf8').on('data', (data: string) => { if (out.length < LIMIT) out += data; });
+    child.stderr!.setEncoding('utf8').on('data', (data: string) => { if (err.length < LIMIT) err += data; });
     child.on('error', error => { clearTimeout(timer); done({ text: '', failed: error.message }); });
-    child.on('close', code => {
+    const end = (code: number | null) => {
       clearTimeout(timer);
-      done({ text: stripVTControlCharacters(out).trim(), ...late ? { failed: `no answer within ${Math.round(ms / 60_000)} minutes` } : code !== 0 ? { failed: stripVTControlCharacters(err.trim() || out).trim().split('\n').slice(-3).join(' ').slice(0, 300) || `it ended with code ${code}` } : !out.trim() ? { failed: 'it said nothing' } : {} });
-    });
+      const text = plain(out);
+      done({ text, ...late ? { failed: `no answer within ${Math.round(ms / 60_000)} minutes` } : code !== 0 ? { failed: (plain(err) || text).split('\n').slice(-3).join(' ').slice(0, 300) || `it ended with code ${code}` } : !text ? { failed: 'it said nothing' } : {} });
+    };
+    child.on('close', end);
+    // Something it left running can hold its output open for ever. It has said what it had to say.
+    child.on('exit', code => { setTimeout(() => { child.stdout!.destroy(); child.stderr!.destroy(); end(code); }, 2000).unref(); });
   });
 }
 
@@ -128,7 +143,7 @@ function start(program: string, args: string[], cwd: string, ms: number): Promis
  * a copy of the last commit when `from` is a repository, else an empty one. Each keeps its own rules about what it asks first.
  */
 export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: number } = {}): Promise<Answer> {
-  const words = rar.id === 'raptr' ? ['-p', '{task}'] : rar.how?.ask?.slice(1);
+  const words = rar.id === 'raptr' ? ['-p'] : rar.how?.ask?.slice(1);
   if (!words) throw new Error(`${rar.title} has no command yet, so it cannot be asked from here.`);
   const [program, args] = command({ ...rar, how: rar.how && { ...rar.how, run: [rar.how.run[0]] } }, words.map(word => word === '{task}' ? task : word));
   const place = join(mkdtempSync(join(tmpdir(), 'raptr-rar-')), rar.id), git = (...words: string[]) => start('git', words, place, 60_000);
@@ -136,9 +151,12 @@ export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: nu
   if (opts.from) {
     const copied = await start('git', ['clone', '-q', '--no-hardlinks', resolve(opts.from), place], tmpdir(), 120_000);
     if (!existsSync(join(place, '.git'))) throw new Error(`The repository could not be copied: ${copied.failed}`);
+    await git('remote', 'remove', 'origin'); // So that nothing it does there reaches the one it was copied from.
   }
-  const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000);
-  const changed = opts.from ? (await git('status', '--porcelain')).text.split('\n').map(line => line.trim().replace(/^\S+\s+/, '')).filter(Boolean) : readdirSync(place).filter(name => !name.startsWith('.'));
+  const before = opts.from ? (await git('rev-parse', '--verify', '-q', 'HEAD')).text : '';
+  const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000, rar.id === 'raptr' ? task : undefined);
+  // Against where it began: it can have committed its work.
+  const changed = opts.from ? [...new Set((await Promise.all([git('diff', '--name-only', before || '4b825dc642cb6eb9a060e54bf8d69288fbee4904'), git('ls-files', '--others', '--exclude-standard')])).flatMap(({ text }) => text.split('\n')))].filter(Boolean).sort() : readdirSync(place).filter(name => !name.startsWith('.'));
   return { rar, ms: Date.now() - from, folder: place, changed, ...said };
 }
 

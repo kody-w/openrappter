@@ -265,7 +265,10 @@ export class ShellAgent extends BasicAgent {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
       const closed = await this.closed(resolvedPath);
       if (closed) return closed;
-      const done = replaced(await fs.readFile(resolvedPath, 'utf-8'), old, neu, all);
+      const bytes = await fs.readFile(resolvedPath), text = bytes.toString('utf8');
+      // Written back as text, every byte that is none would be lost.
+      if (!Buffer.from(text, 'utf8').equals(bytes)) return JSON.stringify({ status: 'error', message: `${resolvedPath} is not UTF-8 text, so an edit would damage the rest of it. Nothing was changed.` });
+      const done = replaced(text, old, neu, all);
       if ('problem' in done) return JSON.stringify({ status: 'error', message: done.problem });
       await fs.writeFile(resolvedPath, done.text);
       return JSON.stringify({ status: 'success', path: resolvedPath, message: `Changed ${done.count === 1 ? 'one place' : `${done.count} places`} in ${resolvedPath}` });

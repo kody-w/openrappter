@@ -34,6 +34,13 @@ it('changes exactly the text that is named, and guesses nothing', async () => {
   expect((await shell({ action: 'edit', path: join(dir, 'none'), old_text: 'a', new_text: 'b' })).message).toContain('not found');
 });
 
+it('leaves a file alone whose bytes are no UTF-8, and keeps a mark at its beginning', async () => {
+  const file = join(dir, 'old.txt'), latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x6f, 0x6e, 0x65]); writeFileSync(file, latin);
+  expect((await shell({ action: 'edit', path: file, old_text: 'one', new_text: 'two' })).message).toContain('not UTF-8');
+  expect(readFileSync(file).equals(latin)).toBe(true);
+  writeFileSync(file, '\ufeffone é'); await shell({ action: 'edit', path: file, old_text: 'one', new_text: 'two' }); expect(readFileSync(file, 'utf8')).toBe('\ufefftwo é');
+});
+
 it('does not edit what may not be written', async () => {
   mkdirSync(join(dir, '.git')); const file = join(dir, '.git', 'config'); writeFileSync(file, 'safe');
   expect(await shell({ action: 'edit', path: file, old_text: 'safe', new_text: 'x' })).toMatchObject({ status: 'error', blocked: true });

@@ -18,10 +18,12 @@ const seconds = (ms: number) => ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${
 export function runRar(args: string[]): boolean {
   const [name, ...rest] = args;
   if (!name || name === 'raptr' || !/^[a-z0-9-]+$/.test(name)) return false;
-  const rar = rardex().find(one => one.id === name);
+  const rar = rardex(homeDir(), true).find(one => one.id === name);
   if (!rar || (!placeOf(rar) && rest.length && !rest[0].startsWith('-'))) return false; // "pi is a number" is still something to say.
   if (!placeOf(rar)) { console.error(`${rar.title} is in the Rardex, but not on this computer. ${rar.how?.get ? `To get it: raptr rars get ${rar.id}` : 'It has no command yet.'}`); process.exitCode = 1; return true; }
-  for (const fresh of lookAround()) if (fresh.id === rar.id) console.error(chalk.dim(`You met ${rar.title}. Its card is in your Rardex: raptr rars`));
+  let fresh: Rar[] = [];
+  try { fresh = lookAround(); } catch (error) { console.error(chalk.dim((error as Error).message)); } // No reason not to start it.
+  if (fresh.some(one => one.id === rar.id)) console.error(chalk.dim(`You met ${rar.title}. Its card is in your Rardex: raptr rars`));
   const [program, all] = command(rar, rest);
   const done = spawnSync(program, all, { stdio: 'inherit', env: { ...process.env, PATH: ownPath() } });
   if (done.error) throw done.error;

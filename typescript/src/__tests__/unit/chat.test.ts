@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { chat, displayResult, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { chat, displayResult, matchAndExecuteAgent, resetChatProvider, meant } from '../../chat.js';
 import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
@@ -498,6 +498,19 @@ describe('plain sentences, with no AI asked', () => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Shell')!.execute).toHaveBeenCalledWith({ action: 'list', path: expect.stringMatching(/[\\/]Downloads$/) });
+  });
+
+  it.each([['what time is it?', 'It is Tuesday, December 29, 2026 at 5:00 AM (Europe/Paris).'], ["What's the date today?", 'It is Tuesday, December 29, 2026.'], ['what day is it', 'It is Tuesday, December 29, 2026.'],
+    ['How much space is left?', '31.5 GB of 245.1 GB are free on this computer.'], ['how much free space do I have on this Mac', '31.5 GB of 245.1 GB are free on this computer.']])('lets the computer answer: %s', async (words, answer) => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    vi.mocked(computer.execute).mockResolvedValue(JSON.stringify({ status: 'success', now: 'Tuesday, December 29, 2026 at 5:00 AM', time_zone: 'Europe/Paris', disk: { free_gb: 31.5, total_gb: 245.1 } }));
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBe(answer);
+  });
+
+  it.each(['what time is it in Tokyo?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
+    expect(computer.execute).not.toHaveBeenCalled();
   });
 
   it('shows JSON that an AI wrote as it is, also at a terminal', async () => {

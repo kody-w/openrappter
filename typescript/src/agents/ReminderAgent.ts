@@ -64,6 +64,6 @@ export class ReminderAgent extends BasicAgent {
     const kind = timer && typeof timer === 'object' ? timer.kind : undefined, kept = setReminder(it.what.trim(), it.when, query ?? it.what, kind);
     // The running gateway says it. From another process: is there one?
     const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);
-    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${kind === 'alarm' ? '\nIt is one message and no alarm clock. Do not count on it to wake you.' : ''}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: openrappter gateway start' : ''}`, id: kept.id });
+    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${kind === 'alarm' ? '\nIt is one message and no alarm clock. Do not count on it to wake you.' : ''}${process.platform === 'win32' && kept.channel === 'webchat' ? `\nWindows shows no notice of it. You find it on OpenRappter's web page, in the chat${kept.sessionId === OWN.sessionId ? ' "reminders"' : ' where you asked'}.` : ''}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: openrappter gateway start' : ''}`, id: kept.id });
   }
 }

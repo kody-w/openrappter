@@ -29,4 +29,5 @@ export function noteOpen(token: string | null, model: string, borrowed?: boolean
   try { if (closedNow(token, borrowed)?.model === model) rmSync(file(), { force: true }); } catch { /* see above */ }
 }
 
-export const saysClosed = ({ until, model }: Closed) => `Signed in, but ${model || 'the AI service'} takes no more questions until ${new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+export const untilWhen = (until: number) => new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+export const saysClosed = ({ until, model }: Closed) => `Signed in, but ${model || 'the AI service'} takes no more questions until ${untilWhen(until)}`;

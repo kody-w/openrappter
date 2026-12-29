@@ -60,26 +60,49 @@ it('while the service is closed it says so, does what needs no AI, and still ask
 
 it('does nothing a second time where the AI had begun, also not with the next one', async () => {
   let asked = 0; const thought: string[] = [];
-  const { lines } = await go({ found: { token: 't', pack: [member] }, say: ['Tell Alex', 'hi', ''], hands: { alone: async () => { asked++; return 'x'; }, think: async q => { thought.push(q); if (thought.length === 1) throw Object.assign(new Error('gone'), { ran: [{ tool: 'Message', args: {} }] }); return { text: 'Hi.' }; } } });
+  const { lines } = await go({ found: { token: 't', pack: [member] }, say: ['Tell Alex', 'hi', ''], hands: { alone: async () => { asked++; return 'x'; }, think: async q => { thought.push(q); if (thought.length === 1) throw Object.assign(new Error('HTTP 503'), { ran: [{ tool: 'Message', args: {} }] }); return { text: 'Hi.' }; } } });
   expect(asked).toBe(0); expect(thought).toEqual(['Tell Alex', 'hi']); expect(lines).toContain('It had begun and used Message. Look whether it is done before you ask again.');
 });
 
 it('greets and remembers by itself only when no other AI is there', async () => {
   const mine = { url: 'http://127.0.0.1:1/v1', model: 'mine' }, alone = async (_: string, __: unknown, done: boolean) => done ? undefined : 'No AI answers right now.';
-  let n = 0; const think = async () => { if (!n++) throw new Error('gone'); return { text: 'Hello!' }; };
+  let n = 0; const think = async () => { if (!n++) throw new Error('HTTP 503'); return { text: 'Hello!' }; };
   const other = await go({ found: { token: 't', pack: [member] }, local: mine, say: ['hi', ''], hands: { alone, think } });
   expect(other.lines).toContain('= Hello!'); expect(other.lines).not.toContain('= No AI answers right now.'); expect(other.local?.url).toBe(member.url);
   n = 0;
   expect((await go({ found: { token: 't' }, say: ['hi', ''], hands: { alone, think } })).lines).toContain('= No AI answers right now.');
 });
 
+it('asks nobody twice, and ends by itself, when nobody answers', async () => {
+  let n = 0; const think = async () => { if (++n > 9) throw new Error('without end'); throw new Error('HTTP 503'); };
+  const { asked } = await go({ found: { token: 't', here: [splash], pack: [member] }, say: ['Plan my week', 'later', false], hands: { think } });
+  expect(n).toBe(2); expect(asked[1]).toContain('think with');
+  n = 0;
+  const fixed = await go({ found: { token: 't', here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', fixed: true }, say: ['Plan my week', 'later', false], hands: { think, there: async () => false } });
+  expect(n).toBe(1); expect(fixed.local?.model).toBe('mine'); expect(fixed.lines.join('\n')).toContain('OPENRAPPTER_LOCAL_URL sets your own model');
+});
+
+it('leaves their own model alone when the question was at fault', async () => {
+  const mine = { url: 'http://127.0.0.1:1/v1', model: 'mine' };
+  const { lines, local, asked } = await go({ found: { token: 't', here: [splash] }, local: mine, say: ['Plan my week', ''], hands: { think: async () => { throw new Error('Copilot API error: HTTP 400'); } } });
+  expect(local).toBe(mine); expect(lines).toContain('Say it in other words, or ask something else.'); expect(asked.some(a => a.includes('think with'))).toBe(false);
+});
+
+it('names who is silent rightly', async () => {
+  let n = 0; const think = async () => { if (!n++) throw new Error('HTTP 503'); return { text: 'Monday.', by: 'qwen4:35b' }; };
+  const { lines } = await go({ found: { token: 't', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, say: ['Plan my week', ''], hands: { think } });
+  expect(lines).toContain('= Monday.');
+  const own = await go({ found: { here: [splash] }, say: ['Plan my week', 'later', false], hands: { think: async () => { throw new Error('No GitHub token found. Run: openrappter onboard'); } } });
+  expect(own.lines).toContain('Qwen4-35B-A3B on this computer did not answer.');
+});
+
 it('does not end with a model that just failed', async () => {
-  const { lines, local } = await go({ found: { here: [splash], pack: [member] }, say: ['', ''], hands: { alone: async () => 'Fine.', think: async () => { throw new Error('gone'); } } });
+  const { lines, local } = await go({ found: { here: [splash], pack: [member] }, say: ['', ''], hands: { alone: async () => 'Fine.', think: async () => { throw new Error('HTTP 503'); } } });
   expect(lines).toContain('From now on I think with qwen4:35b from RAPPTER-2.'); expect(local?.url).toBe(member.url);
 });
 
 it('asks once who else could think when somebody only presses Enter', async () => {
-  const hands = { alone: async () => 'Fine.', think: async () => { throw new Error('closed'); } };
+  const hands = { alone: async () => 'Fine.', think: async () => { throw new Error('HTTP 503'); } };
   const { asked, lines, local } = await go({ found: { token: 't' }, say: ['', '', 'model', false], hands });
   expect(asked.map(a => a.slice(0, 24))).toEqual(['? What can I do for you? ', '? Anything else? Enter go', '? I need something to thi', '? May I look for agents a'].map(a => a.slice(0, 24))); expect(local?.model).toBe('qwen3:8b'); expect(lines.at(-1)).toContain('Talk to me');
   expect((await go({ found: { token: 't', closed: 'Dec 31', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { ...hands, there: async () => false } })).lines[0]).toContain('Until then I look for another one');
@@ -87,7 +110,7 @@ it('asks once who else could think when somebody only presses Enter', async () =
 
 it('a local model that fails is not chosen again', async () => {
   const seen: (string | undefined)[] = [];
-  const { lines } = await go({ found: { here: [splash], pack: [member] }, say: ['hi', ''], hands: { think: async () => { seen.push('x'); if (seen.length === 1) throw new Error('gone'); return { text: 'Hi.' }; } } });
+  const { lines } = await go({ found: { here: [splash], pack: [member] }, say: ['hi', ''], hands: { think: async () => { seen.push('x'); if (seen.length === 1) throw new Error('HTTP 503'); return { text: 'Hi.' }; } } });
   expect(lines).toContain('I try it with qwen4:35b from RAPPTER-2.'); expect(lines).toContain('= Hi.');
 });
 

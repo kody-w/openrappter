@@ -66,7 +66,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       const closed = closedNow(token);
       return { token, here, pack, ...(closed ? { closed: untilWhen(closed.until) } : {}) };
     },
-    local: () => localSettings(),
+    local: () => { const set = localSettings(); return set && { ...set, fixed: !!process.env.OPENRAPPTER_LOCAL_URL?.trim() }; },
     there: url => within(5000, quietly(async () => url.startsWith(PACK) ? (await sharedModels()).some(m => m.url === url)
       : (await fetch(`${url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(4000) })).status < 500), false),
     keepLocal: set => saveLocal({ only: false, ...set }),

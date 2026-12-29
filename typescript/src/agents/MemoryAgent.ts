@@ -102,9 +102,11 @@ export class MemoryAgent extends BasicAgent {
     // Infer action from query if not specified
     if (!action && query) {
       const qLower = query.toLowerCase();
-      if (qLower.startsWith('remember ') || qLower.includes('store ') || qLower.includes('save ')) {
+      if (qLower.startsWith('forget ')) {
+        action = 'forget';
+      } else if (qLower.startsWith('remember ') || qLower.includes('store ') || qLower.includes('save ')) {
         action = 'remember';
-      } else if (qLower.startsWith('forget ') || qLower.includes('delete ')) {
+      } else if (qLower.includes('delete ')) {
         action = 'forget';
       } else {
         action = 'recall';
@@ -332,13 +334,15 @@ export class MemoryAgent extends BasicAgent {
 
     // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
     // in nearly every one.
-    const asked = searchQuery.toLowerCase().trim(), words = [...wordsOf(searchQuery)], entries = Object.entries(memory);
-    const exact = entries.filter(([key, entry]) => key === searchQuery || entry.message.toLowerCase().trim() === asked);
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)], entries = Object.entries(memory);
+    const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
     const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
-    if (found.length > 1 && !all) {
+    // "I like coffee" is not "I don't like coffee".
+    const says = (text: string) => /\b(?:not|no|never)\b|n['’]t\b/i.test(text), other = !exact.length && found.length === 1 && says(found[0][1].message) !== says(searchQuery);
+    if (found.length > 1 && !all || other) {
       return JSON.stringify({
         status: 'info',
-        message: `${found.length} memories are about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
+        message: `${other ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
         matches: found.slice(0, 10).map(([key, entry]) => ({ key, message: entry.message })),
       });
     }

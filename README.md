@@ -61,7 +61,7 @@ Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:
 - **Does jobs on a schedule.** Say when and what, in the chat or under Scheduled jobs.
 - **Remembers.** What you tell it stays until you say "forget".
 - **Asks first.** What cannot be undone, costs money or goes out to other people waits for your yes, on the computer or [on your phone](docs/needs.md).
-- **Goes on without an AI.** Each agent is a program of its own. Jobs run, agents can be used, and plain questions are answered. What needs thinking is kept and answered later.
+- **Goes on without an AI.** Each agent is a program of its own. Jobs run, agents can be used, and plain questions are answered. What needs thinking is kept in the chat and answered later.
 - **Learns.** Ask for something no agent can do, and it writes one, tries it, and asks you before it stays.
 - **Works for other AIs.** [`openrappter tools`](docs/tools.md) gives Claude Code, Copilot CLI or a script everything your agents can do, on every computer of your pack.
 - **Tidies up what you have.** [`openrappter estate`](docs/estate.md) finds the agents and skills all over your computer and makes a set of rappters from them.
@@ -133,12 +133,12 @@ An agent is one file. [Write your own](docs/developers.md#creating-custom-agents
 
 ```bash
 openrappter gateway autostart on       # start with the computer; off and status work too
-openrappter onboard --remote           # sign in from your phone
+openrappter onboard --remote           # sign in from your phone (later: openrappter login --remote)
 openrappter onboard --more             # more to set up, such as one tip a day
 openrappter --exec DailyTip "preview"  # those tips, all at once
 ```
 
-Two jobs come with it: every night `Dream` tidies its memory, and, once you turn it on, `DailyTip` shows one thing a day that it can do.
+One job comes with it, and it runs only once you turn it on: `DailyTip` shows one thing a day that it can do. Others you make yourself, for example "tidy your memory every night".
 
 ## Keeper
 

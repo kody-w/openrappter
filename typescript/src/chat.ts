@@ -5,7 +5,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { changeEnv } from './env.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, plainChat, readable, remembered, typed } from './gateway/plain.js';
+import { asked, readable, recollect, remembered, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -79,8 +79,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (!hasCopilot && !localSettings()) {
     if (forMember) return noModel(agents);
-    const known = await plainChat(message, agents);
-    if (known) return known;
+    const known = await recollect(message, agents);
+    if (known) return `${known}\n\n(No AI answers right now. This is from my memory.)`;
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();
@@ -104,7 +104,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, () => plainChat(message, agents));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, () => recollect(message, agents));
 }
 
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
@@ -121,8 +121,8 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);
-    const known = modelUnavailable(error) ? await without?.() : undefined;
-    if (known) return known;
+    const known = modelUnavailable(error) ? await without?.() : undefined, fromMemory = known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
+    if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
       return `${EMOJI} ${NAME}: Request timed out. Try a simpler question.`;
     }
@@ -134,11 +134,13 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
           return chatWithProvider(message, context);
         }
       }
+      if (fromMemory) return fromMemory;
       return JSON.stringify({
         status: 'error',
         response: 'GitHub token expired or invalid. Run: openrappter onboard',
       });
     }
+    if (fromMemory) return fromMemory;
     return err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup`
       : `That did not work: ${err.message}`;

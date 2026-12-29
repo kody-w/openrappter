@@ -57,7 +57,7 @@ Brainstem without its separate device prompt, then run `login --remote --if-need
 An existing Brainstem sign-in is borrowed in place. Otherwise the CLI shares the OpenRappter sign-in with
 the local Brainstem. If GitHub expires a pending grant, the installer closes the old card before retrying once.
 
-The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
+The [join installers](../README.md#your-computers-as-a-pack) enable `openrappter gateway autostart on`
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
 A gateway that crashes is started again: by launchd, by systemd, and on Windows by a small process of its own
 (`typescript/bin/keep-gateway.mjs`), after 5 seconds, then less and less often. One that was stopped stays stopped.

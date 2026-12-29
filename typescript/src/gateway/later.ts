@@ -5,7 +5,7 @@ import { HOME_DIR } from '../env.js';
 import type { Assistant } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
-import { ModelClosedError } from '../providers/copilot.js';
+import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
@@ -49,7 +49,7 @@ export function saveForLater(question: Question, why?: unknown) {
   return reply;
 }
 
-type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain'>>;
+type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain' | 'recollect'>>;
 
 async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   try {
@@ -147,7 +147,10 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
-    return await assistant.plain?.(question.text).catch(() => undefined) ?? saveForLater(question, error);
+    const did = await assistant.plain?.(question.text).catch(() => undefined);
+    if (did) return did;
+    const known = await assistant.recollect?.(question.text).catch(() => undefined);
+    return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
     if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.

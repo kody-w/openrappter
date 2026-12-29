@@ -65,12 +65,20 @@ export function saveGitHubToken(token: string, source: CachedGitHubToken['source
 
 const signIns = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
 
-/** The account that was picked also answers after a restart: every saved copy of the sign-in is this one now. */
+/**
+ * The account that was picked also answers after a restart. A copy in .env that was one of these accounts becomes this one.
+ * Another token there is somebody's own, for example for git, and stays.
+ */
 export async function useSignIn(token: string): Promise<void> {
+  const ours = new Set([loadCachedGitHubToken(), ...new AuthProfileStore().list('copilot').map(p => p.token)]);
   saveGitHubToken(token, 'device_code');
-  const kept = await loadEnv(), set = signIns.filter(key => kept[key]);
-  if (set.length) await changeEnv(Object.fromEntries(set.map(key => [key, token])));
-  for (const key of set) process.env[key] = token;
+  const kept = await loadEnv(), change = signIns.filter(key => kept[key] && kept[key] !== token && ours.has(kept[key]));
+  if (change.length) await changeEnv(Object.fromEntries(change.map(key => [key, token])));
+  for (const key of signIns) if (process.env[key] && ours.has(process.env[key]!)) process.env[key] = token;
+  const first = process.env.COPILOT_GITHUB_TOKEN ?? kept.COPILOT_GITHUB_TOKEN;
+  if (first && first !== token && !ours.has(first)) {
+    console.warn('COPILOT_GITHUB_TOKEN is set to another sign-in. After a restart that one answers, not the account you picked. Take it out to change that.');
+  }
 }
 
 /** Take the saved copies of this one sign-in away. A sign-in of another account, or of another program, stays. */

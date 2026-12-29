@@ -290,7 +290,7 @@ export class RappterSoul {
     if (sessionId) {
       thinker.setAgents(tools);
       if (!this.config.model && model) thinker.setModel(model);
-      if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
+      if (githubToken !== undefined && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
     const { modelUnavailable } = await import('./later.js');
     // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.

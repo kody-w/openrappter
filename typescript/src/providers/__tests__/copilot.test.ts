@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -77,6 +78,7 @@ describe('copilot-token', () => {
         token: 'cached-token;proxy-ep=proxy.test.com',
         expiresAt: Date.now() + 3600 * 1000,
         updatedAt: Date.now(),
+        madeFor: createHash('sha256').update('gh-token').digest('hex').slice(0, 32),
       };
       fs.writeFileSync(cachePath, JSON.stringify(cached));
 
@@ -89,6 +91,10 @@ describe('copilot-token', () => {
       expect(result.token).toBe(cached.token);
       expect(result.source).toContain('cache');
       expect(result.baseUrl).toBe('https://api.test.com');
+
+      // Another account never answers with it, and neither does one that no longer works.
+      const refused = vi.fn().mockResolvedValue({ ok: false, status: 401, text: async () => '' });
+      await expect(resolveCopilotApiToken({ githubToken: 'ghu_other', cachePath, fetchImpl: refused as unknown as typeof fetch })).rejects.toThrow('401');
     });
 
     it('should fetch new token when cache is expired', async () => {

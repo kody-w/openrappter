@@ -147,8 +147,8 @@ export function registerAuthMethods(
             });
 
             // Notify the running provider so it picks up the new token
-            await useSignIn(token);
             if (onTokenUpdate) onTokenUpdate(token);
+            await useSignIn(token);
           }
         })
         .catch((err) => {
@@ -207,7 +207,7 @@ export function registerAuthMethods(
       const ok = store.setDefault('copilot', params.id);
       if (ok && onTokenUpdate) {
         const profile = store.get('copilot', params.id);
-        if (profile?.token) { await useSignIn(profile.token); onTokenUpdate(profile.token); }
+        if (profile?.token) { onTokenUpdate(profile.token); await useSignIn(profile.token); }
       }
       return { ok };
     }
@@ -218,13 +218,12 @@ export function registerAuthMethods(
     'auth.remove',
     async (params) => {
       const active = store.get('copilot'), gone = store.get('copilot', params.id), ok = store.remove('copilot', params.id);
+      const next = store.get('copilot')?.token, was = ok && active?.id === params.id;
+      // The next one answers now. Without a next one, what else is signed in on this computer, or nobody.
+      if (was) onTokenUpdate?.(next ?? '');
       if (ok && gone?.token) await forgetSignIn(gone.token);
-      if (ok && active?.id === params.id) {
-        // The next one answers now. Without a next one, what else is signed in on this computer, or nobody.
-        const next = store.get('copilot')?.token;
-        if (next) await useSignIn(next);
-        onTokenUpdate?.(next ?? await resolveGithubToken() ?? '');
-      }
+      if (was && next) await useSignIn(next);
+      if (was && !next) { const other = await resolveGithubToken(); if (other) onTokenUpdate?.(other); }
       return { ok };
     }
   );

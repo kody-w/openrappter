@@ -27,6 +27,12 @@ it('keeps the picked account after a restart, and signs out of the one that is r
   expect(used).toEqual([token('b')]); expect(loadCachedGitHubToken()).toBe(token('b'));
   expect(readFileSync(env, 'utf8')).toBe(`MINE=1\nGITHUB_TOKEN="${token('b')}"\n`);
 
+  // A token of somebody's own, for git, is not ours to change.
+  writeFileSync(env, 'GITHUB_TOKEN="mine-for-git"\n');
+  await methods.get('auth.switch')!({ id: 'a' }, {}); await methods.get('auth.switch')!({ id: 'b' }, {});
+  expect(readFileSync(env, 'utf8')).toBe('GITHUB_TOKEN="mine-for-git"\n');
+  writeFileSync(env, `MINE=1\nGITHUB_TOKEN="${token('b')}"\n`);
+
   await methods.get('auth.remove')!({ id: 'b' }, {});
   expect(used.at(-1)).toBe(token('a')); expect(loadCachedGitHubToken()).toBe(token('a'));
   await methods.get('auth.remove')!({ id: 'a' }, {});

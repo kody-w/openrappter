@@ -10,6 +10,7 @@
  * - Clean shutdown
  */
 
+import { request } from 'node:http';
 import { describe, it, expect, afterEach } from 'vitest';
 import { GatewayServer } from '../../gateway/server.js';
 import WebSocket from 'ws';

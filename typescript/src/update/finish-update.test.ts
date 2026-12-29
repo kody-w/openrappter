@@ -75,8 +75,8 @@ it('leaves a gateway alone that just runs on', async () => {
 });
 
 it('starts no second gateway beside one that is still coming up', async () => {
-  const coming = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(ts, 'dist/index.js'), '--daemon'], { stdio: 'ignore' });
   const over = await guard(kill);
+  const coming = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(ts, 'dist/index.js'), '--daemon'], { stdio: 'ignore' });
   await sleep(18_000);
   expect(called()).toBe('');
   coming.kill('SIGKILL');
@@ -91,6 +91,7 @@ it('restarts a gateway that runs the build from before, once nobody else has res
   const lease = join(home, 'leases/gateway.json'), runs = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: 'a', port, build }));
   writeFileSync(join(ts, 'dist/.build'), 'b'.repeat(40));
   writeFileSync(lease, JSON.stringify({ who: 'somebody', until: Date.now() + 1e6 }));
+  writeFileSync(join(home, 'update/state.json'), JSON.stringify({ applied: { from: 'a'.repeat(40), to: 'b'.repeat(40) } }));
   runs('aaaaaaaa');
   const gateway = await answers();
   const over = await guard(kill);
@@ -102,6 +103,15 @@ it('restarts a gateway that runs the build from before, once nobody else has res
   await over();
   gateway.close();
   expect(called()).toBe('gateway restart\n');
+});
+
+it('leaves the gateway of another copy alone', async () => {
+  writeFileSync(join(ts, 'dist/.build'), 'b'.repeat(40));
+  writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: 'a', port, build: 'cccccccc' }));
+  const gateway = await answers();
+  await (await guard(updater => { updater.kill('SIGKILL'); setTimeout(() => rmSync(join(home, 'gateway-run.json')), 3000); }))();
+  gateway.close();
+  expect(called()).toBe('');
 });
 
 it('puts the dependencies back that belong to the old files', async () => {

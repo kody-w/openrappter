@@ -577,6 +577,20 @@ describe('self-update', () => {
     expect(updateState(home).moving).toEqual(moving);
   });
 
+  it('restarts a gateway that still runs the build from before, and not that of another copy', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    commit(origin, 'typescript/src.txt', 'two');
+    await update(home, deps(), { root: install });
+    const runs = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ build }));
+    runs(short(from));
+    const d = deps();
+    expect((await update(home, d, { root: install })).message).toContain(`still ran ${short(from)} and was restarted`);
+    expect(d.restarts).toBe(1);
+    runs('cccccccc');
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'current' });
+    expect(d.restarts).toBe(1);
+  });
+
   it('has the gateway guarded only while it can be down', async () => {
     const seen: string[] = [];
     const guard = () => { seen.push('on'); return () => { seen.push('off'); }; };

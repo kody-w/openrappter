@@ -71,6 +71,11 @@ function cutShort(home: string, root: string, head: string): string | undefined 
   storeState(home, s);
   return undefined;
 }
+/** The build the gateway still runs although the files of another one are in place. A build this copy never had is another copy's gateway. */
+function leftBehind(home: string, root: string): string | undefined {
+  const ran = runningBuild(home), now = stampOf(join(root, 'typescript', 'dist')), s = updateState(home);
+  return ran && now && !now.startsWith(ran) && [s.moving?.from, s.applied?.from, ...Object.keys(s.bad)].some(sha => sha?.startsWith(ran)) ? ran : undefined;
+}
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
 
 /**
@@ -270,12 +275,28 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   }
   const { current: from, target: to } = found;
   if (found.status === 'current') {
+    const left = leftBehind(home, root);
+    if (left && await deps.running()) return await catchUp(left);
     return { status: 'current', from, to, message: opts.to ? `This copy has build ${short(to)} already; it runs ${short(from)}.`
       : `Already on the newest build (${short(from)}, ${found.label}).` };
   }
   if (found.status === 'diverged') {
     return { status: 'kept-local', from, to, message:
       `This copy has ${found.ahead} commit(s) of its own, so it stays as it is. The new build is fetched as ${short(to)}.` };
+  }
+  /** An update was cut short after the files were in place: only the restart is missing. */
+  async function catchUp(ran: string): Promise<Outcome> {
+    const who = `update-${process.pid}`;
+    try { await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(opts.force ? ['--force'] : [])], { env: { ...process.env, OPENRAPPTER_HOME: home }, windowsHide: true }); }
+    catch (error) { return { status: 'refused', from, to, message: ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused' }; }
+    if (!takeLease('gateway', who, 20, `restarting on build ${short(from)}`, opts.force)) return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
+    const guarded = deps.guard?.();
+    try {
+      deps.say(`The files are those of ${short(from)}, and the gateway still runs ${ran}. Restarting it.`);
+      await deps.announce().catch(() => {});
+      await deps.restart();
+      return { status: 'current', from, to, message: `Already on the newest build (${short(from)}). The gateway still ran ${ran} and was restarted.` };
+    } finally { guarded?.(); releaseLease('gateway', who); }
   }
   const prior = tried(updateState(home), to);
   if (prior && !prior.own && !opts.force) {
@@ -390,8 +411,12 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         if (placed.some(([live]) => live === join(ts, name))) continue;
         // An update that was cut short had moved these already. Those it put aside are the ones that belong to `from`.
         if (name === 'node_modules' && modules && existsSync(join(ts, 'node_modules.previous'))) {
-          rmSync(join(ts, name), { recursive: true, force: true });
-          renameSync(join(stage, 'typescript', name), join(ts, name));
+          const aside = join(ts, `${name}.failed`); // Moved, not deleted: Windows would stop halfway in a folder that is in use.
+          rmSync(aside, { recursive: true, force: true });
+          if (existsSync(join(ts, name))) renameSync(join(ts, name), aside);
+          try { renameSync(join(stage, 'typescript', name), join(ts, name)); }
+          catch (error) { if (existsSync(aside)) renameSync(aside, join(ts, name)); throw error; }
+          try { rmSync(aside, { recursive: true, force: true }); } catch { /* The next one takes it away. */ }
         } else swap(join(ts, name), join(stage, 'typescript', name), join(ts, `${name}.previous`));
         if (name === 'node_modules') { const s = updateState(home); if (s.moving) storeState(home, { ...s, moving: { ...s.moving, modules: true } }); }
         placed.push([join(ts, name), join(ts, `${name}.previous`)]);

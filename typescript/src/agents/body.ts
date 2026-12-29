@@ -1,0 +1,32 @@
+// absorbed: agents/python.ts loads agent files already; new is only laying the ones that come with OpenRappter into a folder of the person's
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const packaged = fileURLToPath(new URL('../organs/body/', import.meta.url));
+const bundled = existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../organs/body/', import.meta.url));
+const sum = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+export const bodyDir = (home: string) => join(home, 'body');
+
+/**
+ * The agent files that keep this computer well lie in a folder of the person's, as files like any other: change one, put another in its
+ * place or take it out, and the next question knows. So one that was changed here stays as it is, and one that was taken out stays out.
+ * One that is as it was laid down is brought up to date.
+ */
+export function layBody(home: string, from = bundled): void {
+  if (!existsSync(from)) return;
+  const dir = bodyDir(home), note = join(dir, 'laid.json');
+  let laid: Record<string, string> = {};
+  try { laid = JSON.parse(readFileSync(note, 'utf8')) as Record<string, string>; } catch { /* The first time, or nobody can say: then what is there stays. */ }
+  let changed = false;
+  for (const name of readdirSync(from).filter(n => n.endsWith('_agent.py'))) {
+    const data = readFileSync(join(from, name)), now = sum(data), file = join(dir, name), there = existsSync(file) ? sum(readFileSync(file)) : undefined;
+    if (laid[name] === now || (laid[name] && there !== laid[name])) continue;
+    if (there && there !== now && !laid[name]) continue;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(`${file}.new`, data, { mode: 0o600 }); renameSync(`${file}.new`, file);
+    laid[name] = now; changed = true;
+  }
+  if (changed) { writeFileSync(`${note}.new`, `${JSON.stringify(laid, null, 2)}\n`, { mode: 0o600 }); renameSync(`${note}.new`, note); }
+}

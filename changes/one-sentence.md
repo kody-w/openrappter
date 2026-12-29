@@ -4,3 +4,4 @@
 
 ### Fixed
 - An answer from memory no longer has technical details under it.
+- "Git is great" and "Web pages are slow" no longer start the agent of that name.

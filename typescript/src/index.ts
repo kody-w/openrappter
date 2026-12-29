@@ -43,7 +43,7 @@ import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
-import { plainHelp } from './cli/help.js';
+import { plainHelp } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';

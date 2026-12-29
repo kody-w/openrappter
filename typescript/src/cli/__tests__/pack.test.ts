@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import type { PackStatus } from '../lan/pack-types.js';
-import { brief } from './pack.js';
+import type { PackStatus } from '../../lan/pack-types.js';
+import { brief } from '../pack.js';
 
 const now = Date.UTC(2026, 0, 2), one: PackStatus = { local: { name: 'RAPPTER-1', os: 'darwin', version: '1', lan: false, autostart: true, holds: {} as never }, peers: [], visits: [], unavailable: [], openCards: 0,
   hatchery: { macOS: 'curl …', 'Windows (PowerShell)': 'irm …', Linux: 'curl …' } };

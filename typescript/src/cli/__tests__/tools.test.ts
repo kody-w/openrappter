@@ -3,13 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { forPack, fromPack } from '../lan/call.js';
-import { BasicAgent } from '../agents/BasicAgent.js';
-import { GitAgent } from '../agents/GitAgent.js';
-import { exactly } from '../gateway/plain.js';
-import { answer, listOpen } from '../needs/index.js';
-import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
-import { describe as told, exitCode, heard, runTool } from './tools.js';
+import { forPack, fromPack } from '../../lan/call.js';
+import { BasicAgent } from '../../agents/BasicAgent.js';
+import { GitAgent } from '../../agents/GitAgent.js';
+import { exactly } from '../../gateway/plain.js';
+import { answer, listOpen } from '../../needs/index.js';
+import { ApprovalSession, askFirst, blocked } from '../../security/ask-first.js';
+import { describe as told, exitCode, heard, runTool } from '../tools.js';
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'tools-')); vi.stubEnv('OPENRAPPTER_HOME', home); });
@@ -67,11 +67,11 @@ it('says when nobody answered', async () => {
 }, 15_000);
 it('finds a knock at the door again after a restart, with the answer given meanwhile', async () => {
   const client = { id: 'drill', platform: 'cli', version: '1', mode: 'cli' };
-  expect(await (await import('../gateway/doors.js')).checkDoor(client)).toContain('Waiting');
+  expect(await (await import('../../gateway/doors.js')).checkDoor(client)).toContain('Waiting');
   const [card] = await listOpen();
   vi.resetModules(); // As after a start.
   await answer(card.id, 1, 'cli');
-  expect(await (await import('../gateway/doors.js')).checkDoor(client)).toBeNull();
+  expect(await (await import('../../gateway/doors.js')).checkDoor(client)).toBeNull();
 });
 it('tells an AI what there is', () => {
   expect(told('Boat', tools.get('Boat')!)).toMatchObject({ name: 'Boat', parameters: { required: ['action'] } });
@@ -88,7 +88,10 @@ it('goes to another computer and back without losing whether it worked', async (
 });
 it('takes a call only when a card can show all of it', () => {
   for (const line of ['{"action":"row","\\u0061ction":"sink"}', '{"action":"row","action":"sink"}', '{"action": "row"}', '{"action":"row\u202e"}', '{"action":"row\u200b"}', '{"action":"row"} and then sink']) expect(fromPack(`Use the tool Boat, exactly: ${line}`), line).toBeNull();
-  expect(fromPack('use the tool Boat, exactly: {}')).toBeNull(); expect(fromPack('Use the tool Bo at, exactly: {}')).toBeNull();
+  expect(fromPack('use the tool Boat, exactly: {}')).toBeNull();
+  for (const c of ['\u034f', '\u17b4', '\u180b', '\u{e0100}', '\u2800', '\u00a0', '\u3000']) { const line = forPack('Boat', { a: `x${c}y z` }); expect(line).toMatch(/^[ -~]+$/); expect(fromPack(line)).toEqual({ tool: 'Boat', json: expect.any(String) }); }
+  expect(fromPack('Use the tool Git to look at the repo, exactly: only the last commit')).toBeUndefined(); expect(fromPack('Use the tool Boat, exactly:\u200b {"action":"row"}')).toBeNull();
+  expect(fromPack('Use the tool Bo at, exactly: {}')).toBeNull();
   const hidden = forPack('Boat', { action: 'row\u202e\u200b\n👩‍👧' });
   expect(hidden).toMatch(/^[^\p{Cf}\p{Cc}]+$/u); expect(JSON.parse(fromPack(hidden)!.json)).toEqual({ action: 'row\u202e\u200b\n👩‍👧' });
 });

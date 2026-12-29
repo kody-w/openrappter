@@ -44,7 +44,7 @@ export function input(tool: string, agent: BasicAgent, given: string[]): { kwarg
   const { properties = {}, required = [] } = (agent.metadata.parameters ?? {}) as { properties?: Record<string, Parameter>; required?: string[] };
   let kwargs: Record<string, unknown> = {};
   if (/^\s*[{[]/.test(given[0] ?? '')) {
-    try { kwargs = JSON.parse(given.join(' ')) as Record<string, unknown>; } catch (error) { return { error: `This is no JSON: ${(error as Error).message}` }; }
+    try { kwargs = JSON.parse(given.join(' '), (_, v: unknown) => { if (v === Infinity || v === -Infinity) throw new Error('a number is too large'); return v; }) as Record<string, unknown>; } catch (error) { return { error: `This is no JSON: ${(error as Error).message}` }; }
     if (Array.isArray(kwargs)) return { error: 'One JSON object goes in, no list.' };
   } else {
     const it = pairs(given, properties);
@@ -116,7 +116,7 @@ async function onMember(name: string, given: string[], on: string, seconds: numb
   // What goes into a tool of another computer is known and checked there. Here it only has to be readable.
   let kwargs: Record<string, unknown>;
   if (/^\s*[{[]/.test(given[0] ?? '')) {
-    try { kwargs = JSON.parse(given.join(' ')) as Record<string, unknown>; } catch (error) { return bad(`This is no JSON: ${(error as Error).message}`); }
+    try { kwargs = JSON.parse(given.join(' '), (_, v: unknown) => { if (v === Infinity || v === -Infinity) throw new Error('a number is too large'); return v; }) as Record<string, unknown>; } catch (error) { return bad(`This is no JSON: ${(error as Error).message}`); }
     if (Array.isArray(kwargs)) return bad('One JSON object goes in, no list.');
   } else {
     const it = pairs(given, tools.get(tool)?.metadata.parameters?.properties as Record<string, Parameter> | undefined);

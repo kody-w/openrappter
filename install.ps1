@@ -415,9 +415,10 @@ for (const needs of cardFolders) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
-    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+    // `openrappter update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
       if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
     }

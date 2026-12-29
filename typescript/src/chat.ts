@@ -106,13 +106,23 @@ const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) =
   ...([['ThisComputer', 'how is this computer?'], ['ThisComputer', 'how much space is left?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
     .filter(([tool]) => agents.has(tool)).map(([, words]) => inChat ? `  ${words}` : `  openrappter "${words}"`), inChat ? 'Everything else I have: /quit, then openrappter tools' : 'Everything else I have: openrappter tools'].join('\n');
 
+/** The answer of a tool, for somebody in the chat window: what to type there is no command. */
+function inWindow(result: string): string {
+  try {
+    const it = JSON.parse(result) as { approval?: unknown; status?: unknown; message?: unknown } | null;
+    if (it?.approval === 'pending') return 'This needs your yes first. In another window: openrappter needs list. After your yes, type the same line here again.';
+    if (it?.status === 'error' && typeof it.message === 'string') return it.message.replace(/openrappter "([^"]+)"/g, '$1');
+  } catch { /* Plain words. */ }
+  return readable(result);
+}
+
 /** For the chat window, when the AI did not answer: what can be done all the same, or undefined. Only what is certain; nothing is guessed here. */
 export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown): Promise<string | undefined> {
   if (!modelUnavailable(error)) return undefined;
   const named = typed(message.trim(), agents);
-  if (named) return agents.get(named.tool)!.execute(named.kwargs).then(readable, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
+  if (named) return agents.get(named.tool)!.execute(named.kwargs).then(inWindow, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
   const simple = await meant(message, agents) ?? await asked(message, agents);
-  if (simple) return readable(simple);
+  if (simple) return inWindow(simple);
   if (reminder(message)) return 'I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: write "remember:" and then what it is.';
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, true);
   return from(await recollect(message, agents));

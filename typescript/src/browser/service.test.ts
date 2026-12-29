@@ -43,7 +43,8 @@ it.skipIf(!started)('opens, reads, fills, clicks and pictures a page, and says w
   try {
     expect(await ask({ action: 'navigate', url: `${home}/` })).toMatchObject({ status: 'success', title: 'Shop' });
     expect((await ask({ action: 'extract', selector: 'p' })).content).toBe('Two words');
-    expect((await ask({ action: 'extract', selector: 'audio' })).content).toBe('[audio, paused, at 0:00 of 0:01, sound on]');
+    // A slow computer has not loaded the sound yet when the page stands.
+    await vi.waitFor(async () => expect((await ask({ action: 'extract', selector: 'audio' })).content).toBe('[audio, paused, at 0:00 of 0:01, sound on]'), { timeout: 10_000, interval: 200 });
     await ask({ action: 'fill', selector: '#name', value: 'Kody' });
     expect(await ask({ action: 'click', selector: '#go' })).toMatchObject({ status: 'success' });
     expect((await ask({ action: 'extract' })).content).toContain('Hello Kody');

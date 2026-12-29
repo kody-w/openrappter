@@ -44,9 +44,12 @@ export function handleCommand(
 
 /** What stands in the window when the AI did not answer. */
 export async function whenNoAnswer(message: string, error: unknown, agents: Map<string, BasicAgent> = new Map()): Promise<string> {
+  const why = error instanceof Error ? error.message : String(error);
+  // It may have done what was asked, or half of it, before it broke off. Then nothing is done here: it could be done twice.
+  const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
+  if (used.length) return `${chalk.red(`Error: ${why}`)}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`;
   const said = await withoutAi(message, agents, error).catch(() => undefined);
   if (said) return said;
-  const why = error instanceof Error ? error.message : String(error);
   return chalk.red(`Error: ${why}`) + (modelUnavailable(error) && agents.size ? '\nWhat works without an AI: ask me "what can you do?"' : '');
 }
 
@@ -113,7 +116,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
           }
         }
       } catch (err) {
-        // Where the AI broke off in the middle, what it said stands, and it may have done something already: nothing is done twice.
+        // Where the AI broke off in the middle, what it said stands.
         console.log(fullResponse ? chalk.red(`\nError: ${(err as Error).message}`) : await whenNoAnswer(trimmed, err, opts.agents));
         console.log('');
       }

@@ -353,3 +353,10 @@ it('answers nobody later who may not talk to it any more', async () => {
   expect(getResponse.mock.calls.map(([text]) => text)).toEqual(['mine']);
   expect(sendMessage.mock.calls.map(([m]) => m.conversationId)).toEqual(['-5']);
 });
+
+it('does a plain thing itself only while the AI has used no tool for it', async () => {
+  const plain = vi.fn(async () => 'Remembered.'), breaks = (more: object) => ({ plain, getResponse: vi.fn().mockRejectedValue(Object.assign(new ModelClosedError(Date.now() + 3_600_000), more)) });
+  expect(await chatReply(breaks({}), question)).toBe('Remembered.');
+  expect(await chatReply(breaks({ ran: [{ tool: 'Memory', args: {} }] }), question)).toContain('I saved your question');
+  expect(plain).toHaveBeenCalledTimes(1);
+});

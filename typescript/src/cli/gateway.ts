@@ -464,7 +464,7 @@ export function registerGatewayCommand(program: Command): void {
       console.log(gatewayAutostart(mode));
     });
   for (const action of ['stop', 'restart']) {
-    gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
+    gateway.command(action).description(action === 'stop' ? 'Stop it' : 'Stop it and start it again').option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
       // A card that is resumed from files alone does not need this process (repos.ts).
       const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));

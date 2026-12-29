@@ -41,8 +41,8 @@ export function registerBuilderCommand(program: Command): void {
       await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow, mergeProven: !!opts.proven });
       console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}`);
     });
-  cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(async () => {
+  cmd.command('off').description('Turn it off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
+  cmd.command('status', { isDefault: true }).description('Whether it is on, and what it builds').action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);

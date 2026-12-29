@@ -51,8 +51,10 @@ openrappter --task "Health look" --on RAPPTER-3     # the same on another comput
   what the card names: when that changes, nothing is done. A model cannot give it.
 - **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
   everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
-  It holds folders in which something changed in the last 14 days, a file that looks like a key or password, and Git work that is
-  only here.
+  It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a
+  password. No list of those is complete, so look at what the card names. Contents, links, dates and permissions come back;
+  Finder tags do not. A store has two hours: give it very big folders in parts. Not on Windows yet.
+- **Another computer of the pack** can ask for all of this. It hears how much and how many, never names or places.
 - **They are swappable.** They lie in `~/.openrappter/body/`. Change one, replace it or take it out, and the next question knows:
   no restart. An update leaves a file you changed or removed alone.
 - **So is what came built in.** An `agent.py` in `~/.openrappter/agents/` whose metadata says `"replaces": "Shell"` and whose name is

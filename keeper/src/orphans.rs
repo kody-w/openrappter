@@ -270,7 +270,8 @@ fn walk(dir: &Path, root: &Path, f: &mut Found) {
             continue;
         }
         let is_card = crate::cards::card_name(n).map(|(stem, _)| stem.ends_with("_agent")).unwrap_or(false);
-        if (!n.ends_with("_agent.py") && !is_card) || n == "basic_agent.py" || *link {
+        // `zz_rappter_`: a copy that `raptr load` put over the Brainstem for a while. The agent itself is filed from its own place.
+        if (!n.ends_with("_agent.py") && !is_card) || n == "basic_agent.py" || n.starts_with("zz_rappter_") || *link {
             continue;
         }
         let mut r = rel.clone();

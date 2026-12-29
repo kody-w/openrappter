@@ -3,14 +3,33 @@
 ```
   You, an app, another AI
         |  POST /chat                     the one door, the same at every level
-  OpenRappter     the companion: conversations, approval cards, channels, voice, the pack
-        |  POST /chat (an equal, never a part)
-  Brainstem       the grail: one mind, one home. Never edited, never needed by OpenRappter
+  A rappter       one soul with its agents, loaded and unloaded while everything runs
+        |
+  OpenRappter     what loads them, so that nobody has to do it by hand, and keeps it all alive:
+        |         conversations, approval cards, channels, voice, the pack
+  Brainstem       the grail: the base. Never edited; what is put over it can always be taken off again
         |
   RAPP            the standard: what an agent file, a card, an identity and a message are
         |
   agent.py        one file, one ability. The same file runs in OpenRappter and in a Brainstem
 ```
+
+**OpenRappter is built on the Brainstem.** It is what is loaded and unloaded over it, by the rule of
+[grail-layers](https://github.com/kody-w/grail-layers): the Brainstem stays the base, everything else goes over it, and if that
+breaks, the plain Brainstem is still there. The owner, 29 December 2026: "hotloaded and unloaded over a core brainstem".
+
+```sh
+raptr load              # which rappters there are, and which one is loaded
+raptr load maker        # over your Brainstem from the next message, without a restart; the one before goes out
+raptr unload            # the plain Brainstem again
+```
+
+- **It only adds.** A rappter's agents and its soul become files of their own in the Brainstem's `agents/`, which it reads anew for
+  every message. `brainstem.py`, `soul.md` and every file that was there stay byte for byte. Of two agents with one name, the Brainstem's own wins.
+- **It is checked at once.** The Brainstem is asked what it took. If it did not take who the rappter is, or an agent of its own stopped
+  working, everything is put back.
+- **It comes out whole**, also while the Brainstem is down. A file that somebody changed meanwhile is moved aside, not lost.
+- **Limits are not dropped.** A rappter with limits that only OpenRappter keeps (`--without`, `--ask-first`) is not loaded there.
 
 **Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home
 with a `user_guid`. Use it when two callers must not see each other's memory.
@@ -19,15 +38,17 @@ with a `user_guid`. Use it when two callers must not see each other's memory.
 
 | Level | Owns | Never does |
 |---|---|---|
-| OpenRappter | conversations, approvals, channels, other computers, its own memory | edit, start for its own thinking, or ask a Brainstem behind your back |
+| OpenRappter | what is loaded over the Brainstem, conversations, approvals, channels, other computers | edit the Brainstem |
 | Brainstem | its soul, its `agents/`, its memory | know that OpenRappter exists |
 | Synapse | which home a caller may reach, and nothing left behind after a call | share memory between homes |
 | RAPP | the formats | run anything |
 | agent.py | one ability: `name`, `metadata`, `perform()`, maybe `system_context()` | need to know who runs it |
 
-The only tie that is not `/chat`: OpenRappter starts an installed Brainstem again when it stops (`infra/brainstem-keepalive.ts`).
+OpenRappter also starts an installed Brainstem again when it stops (`infra/brainstem-keepalive.ts`).
 
 ## One message, from top to bottom
+
+This is how the gateway answers today: with an engine of its own that mirrors the Brainstem's. See [Not there yet](#not-there-yet).
 
 1. A message comes in at `/chat`. Who sent it makes no difference to its form.
 2. OpenRappter looks at `~/.openrappter/agents`. New or changed files are loaded once; the rest is known by its sha256.
@@ -57,5 +78,9 @@ The code is `typescript/src/agents/python.ts` and `python-host.ts`.
 
 ## Not there yet
 
+- **The gateway still thinks with its own engine** and not through the Brainstem below it, so a rappter that you load is met at the
+  Brainstem's own page and `/chat`, not yet in `raptr`. The aim is one: a conversation in OpenRappter goes down to the Brainstem with the
+  rappter over it, and the engine here answers only when no Brainstem does.
+- The gateway does not load anything over the Brainstem by itself yet. `raptr load` does.
 - Synapse homes have their own runner. The aim is this one, pointed at a home's `agents/` and `memory/`.
 - OpenRappter cannot yet take an agent out of a card by itself: the file has to be put in the folder.

@@ -86,7 +86,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push(path); continue; }
       if (!e.isFile()) continue; // Links lead to something that is found by itself.
       const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && dir !== root ? 'skill'
-        : /^(?!test_|basic_agent)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
+        : /^(?!test_|basic_agent|zz_rappter_)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
       if (!kind) continue;
       try {
         const it = read(kind, path);

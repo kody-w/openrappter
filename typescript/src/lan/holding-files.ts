@@ -131,7 +131,7 @@ export function inspectFile(kind: Kind, name: string, path: string, listStub = f
     description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined } };
 }
 
-const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$)/i;
+const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$|zz_rappter_)/i;
 function* brainFiles(dir: string, live: string | undefined, inside = false): Generator<string> {
   for (const name of list(dir)) {
     const path = join(dir, name);

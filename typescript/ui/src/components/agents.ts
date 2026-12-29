@@ -97,7 +97,7 @@ export class OpenRappterAgents extends LitElement {
           <div class="row">${(actions.length ? actions : ['']).map(a => html`<button @click=${() => this.use(`${id} ${a}`.trim())}>${a.replace(/_/g, ' ') || id}${asks.includes(a) ? ' · asks you first' : ''}</button>`)}</div>
           ${takes.length ? html`<h3>What you can tell it</h3><dl>${takes.map(([name, p]) => html`<dt>${name.replace(/_/g, ' ')}${required.includes(name) ? ' (needed)' : ''}</dt><dd>${p.description ?? ''}</dd>`)}</dl>` : nothing}
           <h3>From a terminal, a script or another AI</h3>
-          <code>openrappter tools show ${id}</code>
+          <code>raptr tools show ${id}</code>
         </div>
       </details>
     `;

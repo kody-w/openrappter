@@ -126,7 +126,7 @@ export function switchChannel(target: 'stable' | 'experimental', experimentalBra
   }
 
   if (target === 'experimental' && !config.experimentalBranch) {
-    throw new Error('No experimental branch set. Use: openrappter channel switch experimental <branch>');
+    throw new Error('No experimental branch set. Use: raptr channel switch experimental <branch>');
   }
 
   const targetBranch = target === 'stable' ? config.stableBranch : config.experimentalBranch;
@@ -154,7 +154,7 @@ export function promoteToStable(commits?: number): string {
 
   if (!config.promoteEnabled) {
     throw new Error(
-      'Promote is disabled. Enable it with: openrappter channel promote --enable\n' +
+      'Promote is disabled. Enable it with: raptr channel promote --enable\n' +
       'This cherry-picks experimental commits onto stable. Use with caution.'
     );
   }

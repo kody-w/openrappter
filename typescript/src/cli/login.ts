@@ -88,12 +88,12 @@ export async function remoteLogin(share = false): Promise<void> {
 /** There is one account to sign in with. What somebody who names another one is after, and where that is. */
 function noSuchLogin(name: string): string {
   const word = name.toLowerCase(), key = (keys: string, then: string) =>
-    `${name} needs no sign-in here, but a key: put ${keys} into the file .env in ~/.openrappter, then run openrappter gateway restart. ${then}`;
+    `${name} needs no sign-in here, but a key: put ${keys} into the file .env in ~/.openrappter, then run raptr gateway restart. ${then}`;
   if (word === 'telegram') return key('TELEGRAM_BOT_TOKEN', 'After that, open the link on the Channels page, and you can talk to it there.');
   if (word === 'discord') return key('DISCORD_BOT_TOKEN', 'Then it can send messages there.');
   if (word === 'slack') return key('SLACK_BOT_TOKEN and SLACK_APP_TOKEN', 'Then it can send messages there.');
   const thinks = ['openai', 'chatgpt', 'anthropic', 'claude', 'gemini', 'ollama', 'qwen'].includes(word);
-  return `OpenRappter signs in with GitHub only: openrappter login${thinks ? '. To think with a model on this computer instead: openrappter local setup' : ''}`;
+  return `OpenRappter signs in with GitHub only: raptr login${thinks ? '. To think with a model on this computer instead: raptr local setup' : ''}`;
 }
 
 export function registerLoginCommand(program: Command): void {
@@ -118,7 +118,7 @@ export function registerLoginCommand(program: Command): void {
       }
       if (options.shareBrainstem || options.brainstemCode) throw new Error('--share-brainstem and --brainstem-code go with --remote');
       if (options.ifNeeded && await reuseLogin(false)) return;
-      if (!process.stdin.isTTY) throw new Error('Nobody is at this terminal to sign in. From your phone: openrappter login --remote');
+      if (!process.stdin.isTTY) throw new Error('Nobody is at this terminal to sign in. From your phone: raptr login --remote');
       if (!await (await import('../chat.js')).inlineAuth()) process.exitCode = 1;
     });
 }

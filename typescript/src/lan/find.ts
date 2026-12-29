@@ -219,7 +219,7 @@ async function accept(local: LocalPeer, peer: Peer, key: string, a: Answer, rela
   if (relay && parent) await deliver(local, parent, { op: 'answer', id: key, answer: a });
   if (s.notify && existsSync(join(dir, 'shown')) && claim(join(dir, 'notified'))) {
     await create(`Pack find: ${member(a).name} answered`, ['Got it'],
-      { id: `find-${key}`, class: 'other', source: 'pack', ctx: `openrappter pack find --answers ${key}` }, local.home);
+      { id: `find-${key}`, class: 'other', source: 'pack', ctx: `raptr pack find --answers ${key}` }, local.home);
   }
 }
 
@@ -286,7 +286,7 @@ function results(home: string, key: string): FindResults {
       if (k.visit && a !== s.self) steps.set(k.name.toLowerCase(), `visit ${k.visit} on ${member(a).name}`);
     }
   }
-  function blocked(name: string, reason: string, command = `run openrappter join on ${name}`) {
+  function blocked(name: string, reason: string, command = `run raptr join on ${name}`) {
     const v = visits.find(v => !v.done && v.machine.toLowerCase() === name.toLowerCase());
     const fix = v ? `visit ${v.id}: ${redactTokens(v.what, paired)}` : steps.get(name.toLowerCase()) ?? command;
     const direct = helpers.filter(a => a.abilities.some(x => x.toLowerCase() === `net:${name.toLowerCase()}`));
@@ -315,7 +315,7 @@ function results(home: string, key: string): FindResults {
       names.add(p.name.toLowerCase());
       const why = !lan.enabled ? 'local LAN is off' : p.recent ? 'pull-only' : 'offline or not checked in';
       waiting.set(p.id, `Waiting for ${p.name}${via(route)}, usually checks in every ${interval / 1000} s. ` +
-        blocked(p.name, why, !lan.enabled ? 'run openrappter lan on --remote here' : `run openrappter gateway start on ${p.name}`));
+        blocked(p.name, why, !lan.enabled ? 'run raptr lan on --remote here' : `run raptr gateway start on ${p.name}`));
     }
     for (const k of a.known) {
       const name = k.name.toLowerCase();

@@ -69,15 +69,15 @@
         <pre><code><span class="cmd">curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash</span></code></pre>
         <p>On Windows, in PowerShell:</p>
         <pre><code><span class="cmd">irm https://kody-w.github.io/openrappter/install.ps1 | iex</span></code></pre>
-        <p>It brings Node.js along if you have none, and helps you sign in with GitHub (later: <code>openrappter login</code>). An AI that runs on your own computer works too: <code>openrappter local setup</code>, with <a href="https://ollama.com">Ollama</a>.</p>
+        <p>It brings Node.js along if you have none, and helps you sign in with GitHub (later: <code>raptr login</code>). An AI that runs on your own computer works too: <code>raptr local setup</code>, with <a href="https://ollama.com">Ollama</a>.</p>
       </div>
 
       <!-- Step 2: See that it is there -->
       <div class="step" id="step-2">
         <div class="step-number">2</div>
         <h2>See that it is there</h2>
-        <pre><code><span class="cmd">openrappter status</span></code></pre>
-        <p>It says which version you have, what it thinks with, and which agents it has. If something looks wrong, <code>openrappter doctor</code> looks for the cause and says what to do.</p>
+        <pre><code><span class="cmd">raptr status</span></code></pre>
+        <p>It says which version you have, what it thinks with, and which agents it has. If something looks wrong, <code>raptr doctor</code> looks for the cause and says what to do.</p>
       </div>
 
       <!-- Step 3: Talk to it -->
@@ -88,18 +88,18 @@
 <span class="cmd">openrappter</span>
 
 <span class="comment"># One thing, and done</span>
-<span class="cmd">openrappter "what can you do?"</span></code></pre>
-        <p>It has a page in the browser too: turn its service on with <code>openrappter gateway autostart on</code> and open <code>http://localhost:18790</code>. The next steps work also when no AI answers.</p>
+<span class="cmd">raptr "what can you do?"</span></code></pre>
+        <p>It has a page in the browser too: turn its service on with <code>raptr gateway autostart on</code> and open <code>http://localhost:18790</code>. The next steps work also when no AI answers.</p>
       </div>
 
       <!-- Step 4: Let it remember -->
       <div class="step" id="step-4">
         <div class="step-number">4</div>
         <h2>Let it remember</h2>
-        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "remember that the spare key is under the blue pot"</span></div><div class="terminal-output">Remembered: "the spare key is under the blue pot"</div></div></div>
+        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">raptr "remember that the spare key is under the blue pot"</span></div><div class="terminal-output">Remembered: "the spare key is under the blue pot"</div></div></div>
         <p>Ask for it later, in another conversation or after a restart:</p>
-        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "where is the spare key?"</span></div><div class="terminal-output">This is what I remember about that: - the spare key is under the blue pot</div></div></div>
-        <p>With an AI it says so in its own words. What it remembers lies on your own computer, in <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it. <code>openrappter "forget the spare key"</code> takes it out again.</p>
+        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">raptr "where is the spare key?"</span></div><div class="terminal-output">This is what I remember about that: - the spare key is under the blue pot</div></div></div>
+        <p>With an AI it says so in its own words. What it remembers lies on your own computer, in <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it. <code>raptr "forget the spare key"</code> takes it out again.</p>
       </div>
 
       <!-- Step 5: Make an agent -->
@@ -174,10 +174,10 @@ export function createAgent(BasicAgent) {
         <div class="step-number">6</div>
         <h2>Use it</h2>
         <p>By its name, with what it needs:</p>
-        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter "Greeter Alice"</span></div><div class="terminal-output">Good morning, Alice!</div></div></div>
+        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">raptr "Greeter Alice"</span></div><div class="terminal-output">Good morning, Alice!</div></div></div>
         <p>In a conversation the AI picks it by itself when it fits. A script, or another AI, calls it like this and reads the answer as JSON:</p>
-        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">openrappter tools run Greeter who=Alice</span></div><div class="terminal-output">{"ok":true,"tool":"Greeter","result":{"status":"success","message":"Good morning, Alice!"}}</div></div></div>
-        <p><code>openrappter tools</code> lists every agent you have. No AI takes part here, so it works the same when none answers.</p>
+        <div class="terminal"><div class="terminal-header"><span class="terminal-dot red"></span><span class="terminal-dot yellow"></span><span class="terminal-dot green"></span><span class="terminal-title">you type, it answers</span></div><div class="terminal-body"><div class="terminal-line"><span class="terminal-prompt">$</span> <span class="terminal-command">raptr tools run Greeter who=Alice</span></div><div class="terminal-output">{"ok":true,"tool":"Greeter","result":{"status":"success","message":"Good morning, Alice!"}}</div></div></div>
+        <p><code>raptr tools</code> lists every agent you have. No AI takes part here, so it works the same when none answers.</p>
         <div class="info-box"><strong>Next steps</strong><ul style="margin-top:0.5rem;padding-left:1.25rem;"><li><a href="https://github.com/kody-w/openrappter#readme">What else it does</a>: jobs at set times, several computers as a pack, the menu bar</li><li><a href="https://github.com/kody-w/openrappter/blob/main/docs/tools.md">Its agents as tools</a> for Claude Code, Copilot CLI or a script</li><li><a href="https://github.com/kody-w/openrappter/blob/main/docs/developers.md">For developers</a>: agents that hand on to each other, context, architecture</li><li><a href="./docs.html">All documentation</a></li></ul></div>
       </div>
 

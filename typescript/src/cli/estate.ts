@@ -45,19 +45,19 @@ function doBuild(p: Plan) {
   const { rappters, changed } = build(homeDir(), p);
   console.log(`${many(rappters.length, 'rappter')} ready. The files they were made from did not move.`);
   if (changed.length) console.log(`${many(changed.length, 'file')} changed meanwhile and stayed as they were:\n${changed.map(f => `  ${f}`).join('\n')}`);
-  console.log(`Ask one: openrappter estate ask ${rappters[0].id} "What can you do?"\nTake it back: openrappter estate undo`);
+  console.log(`Ask one: raptr estate ask ${rappters[0].id} "What can you do?"\nTake it back: raptr estate undo`);
 }
 function doTidy(p: Plan) {
   const { moved, left } = tidy(homeDir(), p);
-  console.log(`${many(moved.length, 'file')} moved to ${join(homeDir(), 'estate', 'aside')}; nothing was deleted.${left.length ? ` ${many(left.length, 'file')} stayed: changed since, or in no rappter.` : ''} Take it back: openrappter estate undo`);
+  console.log(`${many(moved.length, 'file')} moved to ${join(homeDir(), 'estate', 'aside')}; nothing was deleted.${left.length ? ` ${many(left.length, 'file')} stayed: changed since, or in no rappter.` : ''} Take it back: raptr estate undo`);
 }
 /** Search, show, and ask before each of the two steps. Also the last step of setting OpenRappter up. */
 export async function estateTour(root?: string, all?: boolean): Promise<void> {
   const p = await look(root);
   console.log(told(p, all));
   if (!p.rappters.length) return;
-  if (!process.stdin.isTTY) return console.log('\nMake them: openrappter estate build --yes');
-  if (!await yes('Make these rappters? The files stay where they are.')) return console.log('Nothing was changed. Any time: openrappter estate');
+  if (!process.stdin.isTTY) return console.log('\nMake them: raptr estate build --yes');
+  if (!await yes('Make these rappters? The files stay where they are.')) return console.log('Nothing was changed. Any time: raptr estate');
   doBuild(p);
   if (p.tidy.length && await yes(`Move ${many(p.tidy.length, 'loose copy').replace('copys', 'copies')} aside? Nothing is deleted.`)) doTidy(p);
 }
@@ -108,13 +108,13 @@ export function registerEstateCommand(program: Command): void {
   cmd.command('ask <rappter> <question>').description('Ask one of your rappters').action(safe(async (id: string, question: string) => {
     const { RappterManager } = await import('../gateway/rappter-manager.js'), { SoulStore } = await import('../gateway/soul-store.js');
     const store = new SoulStore(join(homeDir(), 'souls')), config = await store.load(id);
-    if (!config) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(", ") || "none yet, make some with openrappter estate"}.`);
+    if (!config) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(", ") || "none yet, make some with raptr estate"}.`);
     const { loadEnv } = await import('../env.js'), { localSettings } = await import('../providers/local-settings.js');
     for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ??= value;
     // As in the chat: the sign-in that is saved, and none is looked for when only the local model answers.
     const token = localSettings()?.only ? null : await (await import('../copilot-check.js')).resolveGithubToken();
     const manager = new RappterManager(new Map(), store);
-    manager.thinksWith = () => ({ githubToken: token ?? undefined, model: process.env.OPENRAPPTER_MODEL, waits: () => console.log('It waits for your OK on a card: in the app, on your phone, or with openrappter needs in another window.') });
+    manager.thinksWith = () => ({ githubToken: token ?? undefined, model: process.env.OPENRAPPTER_MODEL, waits: () => console.log('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') });
     await manager.restoreSouls(); // Also those it can give a question to.
     const rappter = manager.getSoul(id) ?? await manager.loadSoul(config), { result, error } = await rappter.invoke(question);
     if (error) throw new Error(error);
@@ -134,11 +134,11 @@ export function registerEstateCommand(program: Command): void {
     .action(safe(async (id: string | undefined, o: { voice?: string; speaker?: string; style?: string; senses?: string; persona?: string; withoutAi?: string; never?: string[]; without?: string[]; askFirst?: string[]; handoff?: string[]; reset?: boolean }) => {
       const [{ EVERYBODY, ownTraits, setTraits, traitsOf }, { sensesIn }, { SoulStore }, { agentsIn }] = await Promise.all([import('../gateway/traits.js'), import('../gateway/senses.js'), import('../gateway/soul-store.js'), import('../agents/python.js')]);
       const mine = await new SoulStore(join(homeDir(), 'souls')).list();
-      if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw new Error(`There is no rappter called ${id}. Yours: ${mine.map(c => c.id).join(', ') || 'none yet, make some with openrappter estate'}.`);
+      if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw new Error(`There is no rappter called ${id}. Yours: ${mine.map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
       if (o.voice !== undefined && o.voice !== 'on' && o.voice !== 'off') throw new Error('--voice is on or off.');
       const senses = o.senses === undefined ? undefined : o.senses === 'none' ? [] : o.senses.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), worn = mine.find(c => c.id === id), there = sensesIn(homeDir(), undefined, worn && traitsOf(homeDir(), worn.id, worn.traits).brings);
       const unknown = senses?.find(s => !there.has(s));
-      if (unknown) throw new Error(unknown === 'voice' ? 'Voice mode has its own switch: --voice on.' : `There is no sense called ${unknown}. There are: ${[...there.keys()].join(', ')}. Make one: openrappter estate senses new ${unknown} "what it should say"`);
+      if (unknown) throw new Error(unknown === 'voice' ? 'Voice mode has its own switch: --voice on.' : `There is no sense called ${unknown}. There are: ${[...there.keys()].join(', ')}. Make one: raptr estate senses new ${unknown} "what it should say"`);
       const unless = (l: string[]) => l.length === 1 && l[0] === 'none' ? [] : l.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
       // A limit on a tool that is spelled wrong would hold nothing back, and nobody would know.
       const tools = [...(o.without ? unless(o.without) : []), ...(o.askFirst ? unless(o.askFirst) : [])].filter(t => t !== EVERYBODY);
@@ -175,7 +175,7 @@ export function registerEstateCommand(program: Command): void {
         for (const line of [it.persona && `is: ${it.persona.replace(/\s+/g, ' ').slice(0, 160)}`, limits.never && `never: ${limits.never.join('; ')}`, limits.without && `without: ${limits.without.join(', ')}`, limits.ask && `asks you first: ${limits.ask.join(', ')}`,
           ...(it.handoffs ?? []).map(h => `gives to ${h.to}: ${h.when}${mine.some(m => m.id === h.to) ? '' : ' (not here)'}`), it.basic && `without an AI: ${it.basic}`, it.shut]) if (line) console.log(`     ${line}`);
       }
-      if (!mine.length) console.log('There are no rappters yet. Make some: openrappter estate');
+      if (!mine.length) console.log('There are no rappters yet. Make some: raptr estate');
     }));
   const cards = cmd.command('card').description('A character as one file: save it, look at it, and let a rappter wear it');
   cards.command('save <rappter> [file]').description('Make a card of how a rappter is now, to keep or to share').option('--name <name>', 'What the character is called').action(safe(async (id: string, to: string | undefined, o: { name?: string }) => {
@@ -193,7 +193,7 @@ export function registerEstateCommand(program: Command): void {
     const [{ cardsDir, readCharacter }, { existsSync, readdirSync, readFileSync }] = await Promise.all([import('../gateway/traits.js'), import('node:fs')]), dir = cardsDir(homeDir());
     const files = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('_agent.py')).sort() : [];
     for (const f of files) try { const { traits, description } = readCharacter(readFileSync(join(dir, f), 'utf8')); console.log(`${traits.emoji ?? '🦖'} ${f.slice(0, -9)}: ${traits.name}. ${description}`); } catch (error) { console.log(`   ${f}: ${(error as Error).message}`); }
-    if (!files.length) console.log('No cards yet. Make one of a rappter: openrappter estate card save <rappter>');
+    if (!files.length) console.log('No cards yet. Make one of a rappter: raptr estate card save <rappter>');
   }));
   cards.command('show <file>').description('What is in a card; nothing in it runs').action(safe(async (file: string) => showCard((await import('../gateway/character.js')).opened(await cardAt(file)))));
   cards.command('wear <rappter> <card>').description('Let a rappter be this character. Its tools and memory stay its own').action(safe(async (id: string, file: string) => {
@@ -202,10 +202,10 @@ export function registerEstateCommand(program: Command): void {
     const card = opened(await cardAt(file)), { name, stayed } = keepCard(homeDir(), card.source), { card: _before, limits: _hold, ...own } = ownTraits(homeDir(), id);
     await showCard(card);
     setTraits(homeDir(), id, { card: name });
-    console.log(`\n${id} wears ${name} from its next question. Take it off: openrappter estate card off ${id}`);
+    console.log(`\n${id} wears ${name} from its next question. Take it off: raptr estate card off ${id}`);
     if (stayed.length) console.log(`You have your own ${stayed.join(', ')}, so that stays.`);
     const over = Object.keys(own).filter(key => key in card.traits);
-    if (over.length) console.log(`What you set yourself still goes first: ${over.join(', ')}. Without it: openrappter estate traits ${id} --reset`);
+    if (over.length) console.log(`What you set yourself still goes first: ${over.join(', ')}. Without it: raptr estate traits ${id} --reset`);
   }));
   cards.command('off <rappter>').description('Take its card off; the card is kept').action(safe(async (id: string) => {
     const { ownTraits, setTraits } = await import('../gateway/traits.js'), { card } = ownTraits(homeDir(), id);
@@ -216,11 +216,11 @@ export function registerEstateCommand(program: Command): void {
   senses.command('list', { isDefault: true }).description('Those there are').action(safe(async () => {
     const { sensesDir, sensesIn } = await import('../gateway/senses.js');
     for (const s of sensesIn(homeDir(), why => console.log(`Left out: ${why}`)).values()) console.log(`${s.name}  ${s.delimiter}  ${s.system_prompt.replace(/\s+/g, ' ').replace(/^.*?followed by /, '').slice(0, 90)}`);
-    console.log(`\nYour own are in ${sensesDir(homeDir())}\nGive a rappter some: openrappter estate traits <rappter> --senses emoji,eli5`);
+    console.log(`\nYour own are in ${sensesDir(homeDir())}\nGive a rappter some: raptr estate traits <rappter> --senses emoji,eli5`);
   }));
   senses.command('new <name> <words>').description('Make one of your own, in your words').action(safe(async (name: string, words: string) => {
     const made = (await import('../gateway/senses.js')).newSense(homeDir(), name.toLowerCase(), words);
-    console.log(`${made.name} is there. Give it to a rappter: openrappter estate traits <rappter> --senses ${made.name}`);
+    console.log(`${made.name} is there. Give it to a rappter: raptr estate traits <rappter> --senses ${made.name}`);
   }));
   senses.command('add <file>').description('Take one from a *_sense.py file, such as one from RAR; it is read and never run').action(safe(async (file: string) => {
     const [{ addSense }, { readFileSync }] = await Promise.all([import('../gateway/senses.js'), import('node:fs')]);

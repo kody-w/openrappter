@@ -472,7 +472,7 @@ describe('docs and tutorial are true', () => {
   const cli = readFileSync(resolve(DOCS_DIR, '../typescript/src/index.ts'), 'utf-8') + readdirSync(resolve(DOCS_DIR, '../typescript/src/cli')).filter(f => f.endsWith('.ts')).map(f => readFileSync(resolve(DOCS_DIR, '../typescript/src/cli', f), 'utf-8')).join('');
   for (const page of pages) {
     it(`${page} names only commands that exist`, () => {
-      const said = Array.from(parseHTML(page).querySelectorAll('pre, code, .terminal-command')).flatMap(e => [...e.textContent!.matchAll(/(?:^|\n)\s*openrappter ([a-z][a-z-]*)/g)].map(m => m[1]));
+      const said = Array.from(parseHTML(page).querySelectorAll('pre, code, .terminal-command')).flatMap(e => [...e.textContent!.matchAll(/(?:^|\n)\s*(?:openrappter|raptr) ([a-z][a-z-]*)/g)].map(m => m[1]));
       expect(said.length).toBeGreaterThan(3);
       for (const name of new Set(said)) expect(cli, name).toMatch(new RegExp(`command\\(['"\`]${name}\\b`));
     });

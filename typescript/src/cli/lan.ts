@@ -30,7 +30,7 @@ export function paired(name: string) {
 
 function enabled() {
   const { lan } = config();
-  if (!lan.enabled) throw new Error('Run openrappter lan on first.');
+  if (!lan.enabled) throw new Error('Run raptr lan on first.');
   return lan;
 }
 
@@ -65,7 +65,7 @@ export async function remoteTask(name: string, message: string, { wait = true, t
     `phone, if that machine texts its cards).`);
   const direct = newClaim(ttl);
   noteDirect(local.home, peer, direct, message);
-  console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
+  console.error(`If this command stops first, read the answer with: raptr lan outbox read ${direct.id}`);
   let answer: string | undefined;
   let reached: true | undefined;
   try {
@@ -104,14 +104,14 @@ export function listFormations() {
   const members = peers(homeDir()).map(p => p.name);
   for (const [name, what] of Object.entries(formations)) console.log(`${name.padEnd(6)} ${what}`);
   console.log(lan.enabled && members.length
-    ? `\nThis machine can lead: ${members.join(', ')}. Run: openrappter --task "<job>" --formation <name>`
-    : '\nNo paired members yet. Run: openrappter join');
+    ? `\nThis machine can lead: ${members.join(', ')}. Run: raptr --task "<job>" --formation <name>`
+    : '\nNo paired members yet. Run: raptr join');
 }
 
 export async function listPeers(discovery: Discovery) {
   const { lan } = config();
   if (!lan.enabled) {
-    console.log('LAN off: this computer does not look for others. To connect them: openrappter lan on');
+    console.log('LAN off: this computer does not look for others. To connect them: raptr lan on');
     for (const p of peers(homeDir())) console.log(`${p.name}  paired  offline  ${p.id}`);
     return;
   }
@@ -184,7 +184,7 @@ async function join(host?: string, pin?: string, fallback: string[] = []) {
     if (found.length) break;
     found = (await bonjour.find(ms)).filter(p => p.id !== local.id);
   }
-  if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use openrappter join host[:port].`);
+  if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use raptr join host[:port].`);
   console.log(await joinPack(local, found[0]));
 }
 
@@ -338,7 +338,7 @@ export function registerLanCommand(program: Command) {
       const { path, data, lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
-        if (!lan.enabled) console.log('To connect your computers: openrappter lan on');
+        if (!lan.enabled) console.log('To connect your computers: raptr lan on');
         return;
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox|carriers|route|channels|accept-channel|watch-channels');

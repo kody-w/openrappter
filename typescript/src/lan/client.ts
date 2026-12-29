@@ -204,7 +204,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
         declined: 'Join declined (Not now).',
         expired: 'Join expired without an answer.',
         busy: 'Member busy or join rate limit reached. Try again later.',
-        conflict: 'Call sign already taken. Choose another with openrappter callsign set.',
+        conflict: 'Call sign already taken. Choose another with raptr callsign set.',
       }[status.data.status]), { code: status.data.status });
     }
     const result = offer.extend({ assigned: automatic.optional() }).safeParse(reply.result);

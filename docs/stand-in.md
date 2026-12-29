@@ -58,7 +58,7 @@ with neither a notifier nor a relay cannot report; its answers stay in
 first and the last hold [auto-approve](#auto-approve) too:
 
 ```sh
-openrappter needs stand-in off        # writes needs/stand-in.off
+raptr needs stand-in off        # writes needs/stand-in.off
 ```
 
 or `"needs": {"standIn": false}` in `config.json`, or
@@ -197,12 +197,12 @@ For when you want the pack to move without waiting on your phone. It is a switch
 until you turn it off, on each machine that should answer for itself; no command or assistant is involved.
 
 ```sh
-openrappter needs auto on              # two hours
-openrappter needs auto on --for 30m    # 1m to 24h
-openrappter needs auto on --always     # until you turn it off
-openrappter needs auto on --tasks      # also approve tasks from paired machines
-openrappter needs auto status
-openrappter needs auto off
+raptr needs auto on              # two hours
+raptr needs auto on --for 30m    # 1m to 24h
+raptr needs auto on --always     # until you turn it off
+raptr needs auto on --tasks      # also approve tasks from paired machines
+raptr needs auto status
+raptr needs auto off
 ```
 
 While it is on, the approving option (the recommended one, else the first) is chosen for:
@@ -223,9 +223,9 @@ While it is on, the approving option (the recommended one, else the first) is ch
   answered on the machine that issued it, by that machine's own switch; a relay's switch
   approves nothing for another machine, and the card reaches you there as usual. While it is on at a relay, that
   includes cards of other machines that a stand-in named at the relay would have answered.
-- `openrappter needs stand-in off` holds it, like any stand-in, and so does `OPENRAPPTER_STAND_IN=off`. `needs answer` still replaces an automatic answer.
+- `raptr needs stand-in off` holds it, like any stand-in, and so does `OPENRAPPTER_STAND_IN=off`. `needs answer` still replaces an automatic answer.
 - Every answer is in the same log and digest, as `Auto-approve for owner`. `undo` reverses a join, a fold or a
-  collapse (not the first version of something: there is none to go back to); for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.
+  collapse (not the first version of something: there is none to go back to); for an update use `raptr update --rollback`. A restart or a finished task cannot be undone.
 - While it is on it answers in place of a configured stand-in command.
 - `--tasks` lets any paired machine start work here without asking. Once started, a task can write
   files and run commands on the shell's safe list with no further card; computer use, creating an agent and bringing
@@ -236,19 +236,19 @@ While it is on, the approving option (the recommended one, else the first) is ch
 ## Control, review and undo
 
 ```sh
-openrappter needs stand-in status
-openrappter needs stand-in off
-openrappter needs stand-in on
-openrappter needs stand-in log --since 2026-12-21
-openrappter needs stand-in digest
-openrappter needs stand-in undo <card>
+raptr needs stand-in status
+raptr needs stand-in off
+raptr needs stand-in on
+raptr needs stand-in log --since 2026-12-21
+raptr needs stand-in digest
+raptr needs stand-in undo <card>
 ```
 
 `off` writes `needs/stand-in.off` immediately and survives restarts.
 `on` removes it; it does not create or widen policy. `status` says
 `built in` for the pack's rules, and names a machine with no pack yet. An accepted answer
 says `by: "<name> for owner"`. While the card still exists and hasn't
-expired, `openrappter needs answer <id> <number>` can replace it. The
+expired, `raptr needs answer <id> <number>` can replace it. The
 owner wins even during a decision. Changing an answer is not time travel:
 check for work already performed on the originating machine.
 

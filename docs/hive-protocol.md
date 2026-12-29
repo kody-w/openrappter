@@ -190,8 +190,8 @@ is paired with, and each member still asks its owner on a card before it runs an
 | `swarm` | Every member tries the same job; the first answer wins. | The fastest answer matters. |
 | `hive` | Many jobs shared out; a failed job goes to another member. | A list of jobs, one per line. |
 
-`openrappter formations` lists them and who this machine can lead.
-`openrappter --task "<job>" --formation flock` runs one; add `--on A,B` to narrow the members.
+`raptr formations` lists them and who this machine can lead.
+`raptr --task "<job>" --formation flock` runs one; add `--on A,B` to narrow the members.
 
 ## 9. Approvals
 
@@ -211,8 +211,8 @@ Status: proven.
    pack answered.
 8. Before restarting or updating any member's gateway, list its open cards and take the gateway lease
    ([side by side](side-by-side.md)). A machine can arrive at any moment, and its card is waiting on the owner.
-   `openrappter update` and `openrappter gateway restart` do both for you; doing it by hand is the exception.
-9. A member changes its build with [`openrappter update`](update.md), never by pulling and restarting by hand. It
+   `raptr update` and `raptr gateway restart` do both for you; doing it by hand is the exception.
+9. A member changes its build with [`raptr update`](update.md), never by pulling and restarting by hand. It
    builds beside the running copy, asks the pack before and after whether both directions still connect, and puts the
    previous build back by itself if anything is worse. The pack takes a build one member at a time.
 
@@ -389,7 +389,7 @@ Rules for sessions talking to sessions:
 | Counted missing backups against a list a month old | Section 12 step 3: refresh the list before counting |
 | Published installers while a check that is not required was failing | Section 10 step 8 |
 | A sandbox profile shipped that nothing had ever run under | Section 16: a builder that cannot run a guard has not proven it; the reviewer runs it |
-| Members were moved to new builds by hand: clone, build, switch, restart, then look. One restart skipped the lease, and a build that made the leader vanish stayed up for two hours | Section 9 step 9: `openrappter update` does the whole sequence, checks the pack both ways and undoes itself. A new build reaches the pack one member at a time, and stops at the first member that puts it back |
+| Members were moved to new builds by hand: clone, build, switch, restart, then look. One restart skipped the lease, and a build that made the leader vanish stayed up for two hours | Section 9 step 9: `raptr update` does the whole sequence, checks the pack both ways and undoes itself. A new build reaches the pack one member at a time, and stops at the first member that puts it back |
 | An inventory scan on the request path made the busiest machine vanish from the pack: each hello and pull ran git across every checkout (3 to 4 s), past the 5 s client timeout, and the timeouts were logged nowhere | Nothing on a request path or a check-in tick may scan. The gateway answers from a background scan, logs any stall over 1 s, and a member that connects but doesn't answer shows as "slow to answer", never silently offline. After moving a member to a new build, check from another member that it still answers |
 
 ## 16. Proven and not proven
@@ -419,7 +419,7 @@ What changed is written in a file of its own in [changes/](../changes/README.md)
 merge put all other open pull requests in conflict.
 
 1. **It answers a finding or a stated ask.** Name it in the pull request
-   (`openrappter findings show <id>`, or the owner's words). No drive-by rewrites.
+   (`raptr findings show <id>`, or the owner's words). No drive-by rewrites.
 2. **The checks are green** on every system CI runs. A check that failed for a
    reason outside the change is run again, never skipped or overridden with
    admin rights. No change waits for a Mac: those tests run once a night on `main` (the owner, 23 December 2026), and
@@ -433,7 +433,7 @@ merge put all other open pull requests in conflict.
    updater is run on one member (or a throwaway home) before it is called done;
    the pull request says what was run and what was not.
 5. **One member first.** After the merge the lowest member takes the build with
-   `openrappter update`; the rest follow after it has run 30 minutes. A build
+   `raptr update`; the rest follow after it has run 30 minutes. A build
    any member put back is not taken by the others (each member tells the pack
    which builds it put back), and becomes a finding on the member that put it back.
 6. **main is well.** `python3 scripts/main_is_well.py` says so just before the merge. When it says broken, only the mend or

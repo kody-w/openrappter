@@ -118,7 +118,7 @@ export async function saveDeviceLogin(token: string): Promise<void> {
 }
 
 /**
- * A gateway that runs uses a sign-in made meanwhile, by `openrappter login`, `onboard` or a phone, without a restart. Only a real
+ * A gateway that runs uses a sign-in made meanwhile, by `raptr login`, `onboard` or a phone, without a restart. Only a real
  * sign-in, not a token that some command found and kept, and only once Copilot takes it: the one in use may work, and this one not.
  */
 export function watchSignIn(now: () => string | undefined, use: (token: string) => void, every = 2000, again = 60_000): () => void {
@@ -280,7 +280,7 @@ export async function autoAuthIfNeeded(options?: {
   const existing = await resolveGithubToken();
   if (existing) return existing; // Copilot took it, or nobody could ask just now. Neither needs a new sign-in.
 
-  // With a model on the person's own machine nobody has to sign in; `openrappter onboard` still offers it.
+  // With a model on the person's own machine nobody has to sign in; `raptr onboard` still offers it.
   if (localSettings()) return null;
 
   // No TTY = can't do interactive auth
@@ -315,7 +315,7 @@ export async function autoAuthIfNeeded(options?: {
   } catch (err) {
     if (!options?.silent) {
       console.warn(`🦖 Auth failed: ${(err as Error).message}`);
-      console.warn("🦖 Run 'openrappter onboard' for full setup.\n");
+      console.warn("🦖 Run 'raptr onboard' for full setup.\n");
     }
     return null;
   }

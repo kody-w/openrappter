@@ -127,13 +127,13 @@ async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | nul
 }
 
 /** Works on every computer, with no AI and no account. */
-const ALONE = 'Some things need no AI. Say them any time:\n  openrappter "how is this computer?"\n  openrappter "remind me tomorrow at 9 to call the bank"\n  openrappter "weather in Paris, France"';
+const ALONE = 'Some things need no AI. Say them any time:\n  raptr "how is this computer?"\n  raptr "remind me tomorrow at 9 to call the bank"\n  raptr "weather in Paris, France"';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const list = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 export async function opening(ui: Ui, hands: Hands): Promise<void> {
-  const later = 'Go on any time: openrappter onboard';
+  const later = 'Go on any time: raptr onboard';
   ui.hello();
   // What is here is looked up while they read.
   const b = ui.busy('Looking for something to think with');
@@ -207,23 +207,23 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   if (look) {
     const l = ui.busy('Looking'), p = await hands.look().catch(() => null);
     const agents = p?.rappters.reduce((n, r) => n + r.agents.length, 0) ?? 0, skills = p?.rappters.reduce((n, r) => n + r.skills.length, 0) ?? 0;
-    if (!p) l.stop('I could not finish looking. Any time: openrappter estate');
+    if (!p) l.stop('I could not finish looking. Any time: raptr estate');
     else if (!agents && !skills) l.stop('None yet. Say "make an agent that…" and I write you one.');
     else {
       l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
       const make = await ui.yes(`Shall I make ${p.rappters.length === 1 ? 'a rappter' : `${p.rappters.length} rappters`} of them: ${list(p.rappters.map(r => r.name))}? Your files stay where they are.`);
       if (make === null) return ui.bye(later);
-      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: openrappter estate ask ${first} "What can you do?"\nTake it back: openrappter estate undo`); }
+      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); }
     }
   }
 
   // Last, so that it starts with everything that is there by now.
   if (!await hands.running()) {
     const stay = await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
-    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: openrappter gateway start` : 'I stay on.'); }
+    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: raptr gateway start` : 'I stay on.'); }
   }
   await hands.done();
-  ui.bye(thinker ? 'Talk to me: openrappter        More, when you want it: openrappter onboard --more' : later);
+  ui.bye(thinker ? 'Talk to me: raptr        More, when you want it: raptr onboard --more' : later);
 }
 
 export const lookAtHome = async (root: string, home: string) => plan(await search(root, { stop: AbortSignal.timeout(20_000), skip: [home], waiting: unchosen(home) }));

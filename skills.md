@@ -7,11 +7,11 @@ Source: https://github.com/kody-w/openrappter (MIT)
 ## Is it here already?
 
 ```bash
-openrappter --version
-openrappter status
+raptr --version
+raptr status
 ```
 
-If that answers, do not install again. Go to [Use it](#use-it). To get the newest version: `openrappter update`. It tries the new one first and goes back by itself if that is worse.
+If that answers, do not install again. Go to [Use it](#use-it). To get the newest version: `raptr update`. It tries the new one first and goes back by itself if that is worse.
 
 ## Install it
 
@@ -27,21 +27,21 @@ Windows (PowerShell):
 & ([scriptblock]::Create((irm https://kody-w.github.io/openrappter/install.ps1))) -NoPrompt -NoOnboard
 ```
 
-It brings Node.js if that is missing, and makes the `openrappter` command. If the command is not found afterwards, open a new terminal.
+It brings Node.js if that is missing, and makes the `raptr` command (`openrappter` and `airaptr` are the same one). If the command is not found afterwards, open a new terminal.
 
-Then hand over to the person. Say: **"Run `openrappter onboard`."** It finds something to think with, asks what it can do for them, and offers to stay on. It signs in to GitHub only if they choose that. You cannot do the sign-in for them, and you do not need it to use the tools below.
+Then hand over to the person. Say: **"Run `raptr onboard`."** It finds something to think with, asks what it can do for them, and offers to stay on. It signs in to GitHub only if they choose that. You cannot do the sign-in for them, and you do not need it to use the tools below.
 
 ## Use it
 
 JSON in, one line of JSON out, no model needed:
 
 ```bash
-openrappter tools list --json                        # every tool, with what goes into it
-openrappter tools show Memory                        # one of them
-openrappter tools run ThisComputer                   # {"ok":true,"tool":"ThisComputer","result":{…}}
-openrappter tools run Git '{"action":"status"}'
-openrappter tools run Memory remember message="The red boat is Ana's"
-openrappter tools run Memory recall query="red boat"
+raptr tools list --json                        # every tool, with what goes into it
+raptr tools show Memory                        # one of them
+raptr tools run ThisComputer                   # {"ok":true,"tool":"ThisComputer","result":{…}}
+raptr tools run Git '{"action":"status"}'
+raptr tools run Memory remember message="The red boat is Ana's"
+raptr tools run Memory recall query="red boat"
 ```
 
 | Exit code | Meaning |
@@ -51,18 +51,18 @@ openrappter tools run Memory recall query="red boat"
 | 2 | Wrong call, nothing was run; `use` in the answer says what is right |
 | 75 | It needs the owner's yes and there was none |
 
-In Windows PowerShell 5.1 quotes inside JSON get lost on the way. Write `action=status` instead of JSON there, or send the JSON through stdin: `'{"action":"status"}' | openrappter tools run Git -`.
+In Windows PowerShell 5.1 quotes inside JSON get lost on the way. Write `action=status` instead of JSON there, or send the JSON through stdin: `'{"action":"status"}' | raptr tools run Git -`.
 
 Some actions ask the owner first (`asks_owner_first` in the list). The command then waits for their answer, up to five minutes or what `--wait <seconds>` says. **Never answer such a question for them, and do not look for a way around it.** More: [docs/tools.md](https://github.com/kody-w/openrappter/blob/main/docs/tools.md).
 
-To ask OpenRappter's own model instead: `openrappter "tidy my downloads"`.
+To ask OpenRappter's own model instead: `raptr "tidy my downloads"`.
 
 ## Several computers
 
 ```bash
-openrappter pack --json                      # the computers there are, and which are online
-openrappter tools run Health --on RAPPTER-2  # run a tool on another one
-openrappter lan on                           # let computers at home find this one
+raptr pack --json                      # the computers there are, and which are online
+raptr tools run Health --on RAPPTER-2  # run a tool on another one
+raptr lan on                           # let computers at home find this one
 ```
 
 To add a computer, run this on the new one. The person compares two fingerprints and says yes:
@@ -74,11 +74,11 @@ curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join
 ## Jobs that run by themselves
 
 ```bash
-openrappter tools run Cron '{"action":"add","name":"Morning look","schedule":"0 8 * * *","message":"Health look"}'
-openrappter tools run Cron list
+raptr tools run Cron '{"action":"add","name":"Morning look","schedule":"0 8 * * *","message":"Health look"}'
+raptr tools run Cron list
 ```
 
-Jobs belong to the background service, so turn that on first: `openrappter gateway autostart on`, then `openrappter gateway start`. The first makes it come back after every restart.
+Jobs belong to the background service, so turn that on first: `raptr gateway autostart on`, then `raptr gateway start`. The first makes it come back after every restart.
 
 `message` is what the job does. One that names an agent and its action, such as `Health look`, runs without a model. One in free words waits until a model answers.
 
@@ -109,17 +109,17 @@ class CountWords(BasicAgent):
 ```
 
 ```bash
-openrappter tools run CountWords text="one two three"
+raptr tools run CountWords text="one two three"
 ```
 
 Do the work in code and leave the thinking to whoever calls it: then it also works when no model does. It needs Python 3 on the computer.
 
 ## Something is wrong
 
-- `openrappter doctor` looks for what is missing and says what to do.
-- `openrappter gateway restart` starts the background part again. The page in the browser is http://127.0.0.1:18790.
-- No model, or out of credits: `openrappter local setup` puts one on this computer, and `openrappter local use RAPPTER-2` borrows one from the pack.
-- **Do not delete `~/.openrappter`.** It holds the person's memory, their agents, their jobs and the identity the other computers know. `openrappter reset` deletes sign-in, settings, memory and saved chats for good. Run it only when the person asks for exactly that, and never with `--yes` on your own.
+- `raptr doctor` looks for what is missing and says what to do.
+- `raptr gateway restart` starts the background part again. The page in the browser is http://127.0.0.1:18790.
+- No model, or out of credits: `raptr local setup` puts one on this computer, and `raptr local use RAPPTER-2` borrows one from the pack.
+- **Do not delete `~/.openrappter`.** It holds the person's memory, their agents, their jobs and the identity the other computers know. `raptr reset` deletes sign-in, settings, memory and saved chats for good. Run it only when the person asks for exactly that, and never with `--yes` on your own.
 
 ## More
 

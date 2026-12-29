@@ -95,7 +95,7 @@ export async function runTool(name: string, given: string[], tools: Tools, tell:
   for (let at = 0; at < waiting.length; at++) {
     const { card, again } = waiting[at];
     if (answerUsed(card)) continue;
-    tell('This needs the owner\'s yes. A card is out (openrappter needs list), and I wait for the answer.');
+    tell('This needs the owner\'s yes. A card is out (raptr needs list), and I wait for the answer.');
     if (await answered(card, Math.max(0, (until - Date.now()) / 1000))) await go(again);
     else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.' });
   }
@@ -130,7 +130,7 @@ async function onMember(name: string, given: string[], on: string, seconds: numb
   }
   try {
     const { paired, remoteTask } = await import('./lan.js'), { lastAdvert } = await import('../lan/carrier-state.js'), { homeDir } = await import('../lan/peers.js'), peer = paired(on);
-    if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "openrappter update" there and its next check-in.` };
+    if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "raptr update" there and its next check-in.` };
     return { ...heard(tool, await remoteTask(on, forPack(tool, kwargs), { ttl: seconds })), on: peer.name };
   } catch (error) { return { ok: false, tool, on, why: 'failed', error: (error as Error).message }; }
 }
@@ -151,7 +151,7 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
     await new Promise<void>(r => { process.stdout.write(`${JSON.stringify(value)}\n`, () => r()); });
     process.exit();
   };
-  const which = () => print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? openrappter tools list --json has them all.' }, 2);
+  const which = () => print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? raptr tools list --json has them all.' }, 2);
   /** An AI that mistypes something reads JSON too. */
   const inJson = (error: { exitCode: number; message: string }): never => {
     if (!error.exitCode) process.exit(0);
@@ -168,7 +168,7 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
     const all = [...await apart(agents)].sort(([a], [b]) => a.localeCompare(b));
     if (o.json) return print(all.map(([name, agent]) => describe(name, agent)));
     for (const [name, agent] of all) { const d = agent.metadata.description.split(/(?<=[.!?])\s/)[0]; console.log(`  ${name.padEnd(18)}${d.length > 90 ? `${d.slice(0, 89)}…` : d}`); }
-    console.log('\nOne of them:  openrappter tools show Git\nRun it:       openrappter tools run Git \'{"action":"status"}\'');
+    console.log('\nOne of them:  raptr tools show Git\nRun it:       raptr tools run Git \'{"action":"status"}\'');
     process.exit(0);
   });
   cmd.command('show [tool]').description('What goes into one, as JSON').option('--json', 'Nothing more: the answer always is JSON').exitOverride(inJson).action(name => show(name));

@@ -10,10 +10,10 @@ Paired machines can lend a carrier without reading the messages.
 ## Joining
 
 Use the [one-line installer](../README.md#your-computers-as-a-pack) or, with LAN
-already on, run `openrappter join` on the new machine. Keep the member's gateway
+already on, run `raptr join` on the new machine. Keep the member's gateway
 running and reachable. Discovery selects a single other advertisement. To skip
-Bonjour, use `openrappter join studio.local`, `openrappter join 192.168.1.20`
-or `openrappter join 192.168.1.20:18791`. Rerunning against a paired member
+Bonjour, use `raptr join studio.local`, `raptr join 192.168.1.20`
+or `raptr join 192.168.1.20:18791`. Rerunning against a paired member
 checks the saved pin and token instead of asking again.
 
 1. Read the joiner's **Joining** card or terminal. It shows both certificate
@@ -27,7 +27,7 @@ checks the saved pin and token instead of asking again.
 
 Leave `join` running. It polls the pinned member and reconnects after a gateway
 restart. If interrupted, rerun it: the same machine gets the same decision,
-not another request, for that day. `openrappter pack` on the member shows the
+not another request, for that day. `raptr pack` on the member shows the
 offered call sign, short fingerprint and time at the gate. The private
 `lan/gate.json` binds the card to both full certificate IDs and the offer.
 An answer after expiry or a pin change cannot admit a machine; a lapse notice
@@ -52,13 +52,13 @@ works without this change. At least the member must accept the initial connectio
 
 ## Recruiting a Hatch-linked device
 
-On a member with LAN enabled and its gateway running, check `openrappter pack`.
+On a member with LAN enabled and its gateway running, check `raptr pack`.
 Hatch peers not yet in the pack appear **at the fence** with their invitation
-state (or a note that it cannot be read, when `better-sqlite3` is broken; `openrappter doctor`
+state (or a note that it cannot be read, when `better-sqlite3` is broken; `raptr doctor`
 names the repair). With [updated Hatch sync](organs.md#hatch-pull) running on both ends:
 
 ```sh
-openrappter hatch invite-to-pack laptop.local
+raptr hatch invite-to-pack laptop.local
 ```
 
 The invitation carries the member's call sign, private IPv4 addresses, port
@@ -83,33 +83,33 @@ The member needs a working notification path for the owner to answer remotely.
 
 ## Pair once
 
-1. On both machines, run `openrappter lan on`. A running gateway picks it up
+1. On both machines, run `raptr lan on`. A running gateway picks it up
    within a few seconds. If it isn't running, start it with
-   `openrappter gateway start`. `openrappter lan status` shows the saved setting,
+   `raptr gateway start`. `raptr lan status` shows the saved setting,
    name and port, not whether the gateway is running.
-2. On the first machine, run `openrappter pair`. Leave the terminal open.
+2. On the first machine, run `raptr pair`. Leave the terminal open.
    It shows the machine's name and a six-digit code. If you're away, run
-   `openrappter lan pair-code --notify` there instead. The gateway puts the code
+   `raptr lan pair-code --notify` there instead. The gateway puts the code
    in a private [needs card](needs.md) for the configured phone relay rather
    than printing it. Leave this command running too. The gateway never
    advertises the code or serves it to LAN callers.
-3. On the other machine, run `openrappter peers`, then enter the name and code,
-   for example `openrappter pair Studio 123456`. If discovery is blocked, use
-   `openrappter pair 192.168.1.20 123456` or `host:port` instead.
+3. On the other machine, run `raptr peers`, then enter the name and code,
+   for example `raptr pair Studio 123456`. If discovery is blocked, use
+   `raptr pair 192.168.1.20 123456` or `host:port` instead.
    Check that both terminals report the expected partner.
 
 The code works once. Closing the waiting command, five wrong guesses, or five
 minutes ends the invitation. The gateway withdraws the card when the code
 is used or the invitation ends. Run the command again for a new one.
-`openrappter peers` shows nearby machines and checks whether paired ones
+`raptr peers` shows nearby machines and checks whether paired ones
 answer. If names collide, use the peer ID shown there.
 
 ## Call signs
 
 ```sh
-openrappter callsign             # show the name and whether it's automatic
-openrappter callsign set Studio  # choose a name
-openrappter callsign auto        # go back to numbering
+raptr callsign             # show the name and whether it's automatic
+raptr callsign set Studio  # choose a name
+raptr callsign auto        # go back to numbering
 ```
 
 When the gateway starts LAN without a call sign, it picks `RAPPTER-1`, or
@@ -129,11 +129,11 @@ Names are display labels, not proof of identity; pins and tokens stay the same.
 ## Let the other computer connect
 
 **Windows:** Use a trusted home network marked **Private** in Windows Settings.
-If a firewall rule is missing, `openrappter lan on` shows the command before
+If a firewall rule is missing, `raptr lan on` shows the command before
 asking permission. Say yes and approve the Windows administrator prompt, or run
-`openrappter lan on --firewall` to request the same change later. It allows
+`raptr lan on --firewall` to request the same change later. It allows
 incoming TCP connections only to this copy of `node.exe` on the LAN port, only
-on Private networks. If you change ports, run `openrappter lan on` again.
+on Private networks. If you change ports, run `raptr lan on` again.
 
 **Mac:** Click **Allow** when macOS asks whether node can accept incoming
 connections. Allow local network access too.
@@ -141,7 +141,7 @@ connections. Allow local network access too.
 ## Send a task
 
 ```sh
-openrappter --task "What time is it?" --on Studio
+raptr --task "What time is it?" --on Studio
 ```
 
 The person at Studio gets an [approval card](needs.md) with the request.
@@ -180,7 +180,7 @@ and how to use an agent remotely without copying it.
 
 ## Approval relay
 
-On a machine without a notifier, `openrappter needs relay Studio` opts in to
+On a machine without a notifier, `raptr needs relay Studio` opts in to
 [sending new cards to Studio](needs.md#relay-to-a-phone-through-a-paired-machine).
 Studio needs a local `needs.notify`. Only a labeled mirror can be created there;
 the receiving gateway chooses its ID and uses the authenticated sender's name.
@@ -202,10 +202,10 @@ a choice for a sent, still-open card. The origin looks up the action locally.
 ## Visits
 
 ```sh
-openrappter visit add "Plug in the drive" --machine Studio
-openrappter visit list
-openrappter visit list --all
-openrappter visit done <id>
+raptr visit add "Plug in the drive" --machine Studio
+raptr visit list
+raptr visit list --all
+raptr visit done <id>
 ```
 
 Use a paired call sign. Unknown names stay local. To send an old local
@@ -232,7 +232,7 @@ cannot close unrelated visits or answer the presence card.
 
 Leave LAN enabled and both gateways running. If Studio can't accept incoming
 connections, it can still call the sender. No firewall change, relay or new port
-is needed. `openrappter peers` shows `online (inbound)` for a direct connection,
+is needed. `raptr peers` shows `online (inbound)` for a direct connection,
 `busy` for a pinned rate-limit response (kept for up to 90 seconds if the next
 probe gets no answer), `pull-only` for a peer that checked in within 90 seconds but didn't answer,
 and `offline` otherwise.
@@ -243,10 +243,10 @@ for the result by default (`--wait`). Use `--no-wait` to get the queued ID
 instead. Tasks expire after one hour by default (`--ttl` takes 1–86400 seconds).
 
 ```sh
-openrappter --task "What time is it?" --on Studio --no-wait --ttl 600
-openrappter lan outbox
-openrappter lan outbox read <id>
-openrappter lan outbox drop <id>
+raptr --task "What time is it?" --on Studio --no-wait --ttl 600
+raptr lan outbox
+raptr lan outbox read <id>
+raptr lan outbox drop <id>
 ```
 
 Every task prints its ID when it is sent. If the waiting command is stopped,
@@ -275,8 +275,8 @@ expires rather than risking a second run.
 
 ## Disconnect
 
-`openrappter unpair Studio` immediately removes Studio's access here. Run
-unpair on the other machine too to clear its saved entry. `openrappter lan off`
+`raptr unpair Studio` immediately removes Studio's access here. Run
+unpair on the other machine too to clear its saved entry. `raptr lan off`
 stops listening, advertising and checking in within a few seconds. It keeps pairings and
 doesn't remove Windows firewall rules.
 

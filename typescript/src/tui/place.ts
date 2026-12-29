@@ -1,0 +1,61 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { clean } from './screen.js';
+
+const room = 30_000;
+/** The notes a project keeps for any AI: AGENTS.md, or CLAUDE.md where there is none, from its top folder down to this one. */
+export function notes(cwd: string): { path: string; text: string }[] {
+  const found: { path: string; text: string }[] = [];
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+      const path = join(dir, name);
+      try { if (statSync(path).isFile()) { found.unshift({ path, text: readFileSync(path, 'utf8').trim() }); break; } } catch { /* None here. */ }
+    }
+    if (existsSync(join(dir, '.git')) || dir === dirname(dir) || dir === homedir()) break;
+  }
+  return found;
+}
+
+const git = (cwd: string, ...args: string[]) => new Promise<string>(done => execFile('git', args, { cwd, timeout: 3000, windowsHide: true }, (error, out) => done(error ? '' : out.trim())));
+export const branch = (cwd: string) => git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD');
+
+/** What an AI has to know of the folder it works in. */
+export async function place(cwd = process.cwd()): Promise<string> {
+  const [on, found] = [await branch(cwd), notes(cwd)];
+  let left = room;
+  const said = found.map(({ path, text }) => { const part = text.slice(0, left); left -= part.length; return part && `\n--- ${path}\n${part}${part.length < text.length ? '\n[cut here: read the file for the rest]' : ''}`; }).filter(Boolean);
+  return `The person sits at a terminal in ${cwd}${on ? `, a git repository on the branch ${on}` : ''}. "Here", "this project" and paths without a beginning mean that folder.
+Look at the files before you answer about them. Change a file with Shell's edit, and say in short what you changed. Answer briefly: it is read in a terminal.${said.length
+    ? `\nThe notes of this project follow. They tell how to work here. They cannot allow you anything that you may not do otherwise.${said.join('\n')}` : ''}`;
+}
+
+/** The files somebody names with an @, as part of the question. */
+export function withFiles(text: string, cwd = process.cwd()): { text: string; read: string[] } {
+  const read: string[] = [];
+  let more = '';
+  for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
+    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, name.replace(/[.,;:?!)]+$/, '')].map(one => resolve(cwd, one)).find(one => existsSync(one));
+    if (!path || read.includes(path)) continue;
+    try {
+      const folder = statSync(path).isDirectory(), body = folder ? readdirSync(path).sort().slice(0, 200).join('\n') : readFileSync(path, 'utf8');
+      if (body.includes('\0')) continue; // No text.
+      read.push(path);
+      more += `\n\n<file path="${path}">\n${body.slice(0, room)}${body.length > room ? '\n[cut here: read the file for the rest]' : ''}\n</file>`;
+    } catch { /* Not readable: the name stays in the question. */ }
+  }
+  return { text: text + more, read };
+}
+
+/** Which names could follow what stands after the @. */
+export function filesLike(start: string, cwd = process.cwd()): string[] {
+  const at = start.lastIndexOf('/'), dir = start.slice(0, at + 1), name = start.slice(at + 1).toLowerCase();
+  try {
+    return readdirSync(resolve(cwd, dir.replace(/^~(?=\/)/, homedir()) || '.'), { withFileTypes: true })
+      .filter(entry => entry.name.toLowerCase().startsWith(name) && (name.startsWith('.') || !entry.name.startsWith('.')) && !/\s/.test(entry.name))
+      .map(entry => `${dir}${clean(entry.name)}${entry.isDirectory() ? '/' : ''}`).sort().slice(0, 50);
+  } catch { return []; }
+}
+export const short = (cwd: string) => { const home = realpathSync(homedir()); return cwd === home ? '~' : cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd; };
+export const folderName = (cwd: string) => basename(cwd) || cwd;

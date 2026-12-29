@@ -128,7 +128,7 @@ function start(program: string, args: string[], cwd: string, ms: number): Promis
  * a copy of the last commit when `from` is a repository, else an empty one. Each keeps its own rules about what it asks first.
  */
 export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: number } = {}): Promise<Answer> {
-  const words = rar.id === 'raptr' ? ['--task', '{task}'] : rar.how?.ask?.slice(1);
+  const words = rar.id === 'raptr' ? ['-p', '{task}'] : rar.how?.ask?.slice(1);
   if (!words) throw new Error(`${rar.title} has no command yet, so it cannot be asked from here.`);
   const [program, args] = command({ ...rar, how: rar.how && { ...rar.how, run: [rar.how.run[0]] } }, words.map(word => word === '{task}' ? task : word));
   const place = join(mkdtempSync(join(tmpdir(), 'raptr-rar-')), rar.id), git = (...words: string[]) => start('git', words, place, 60_000);
@@ -138,8 +138,6 @@ export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: nu
     if (!existsSync(join(place, '.git'))) throw new Error(`The repository could not be copied: ${copied.failed}`);
   }
   const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000);
-  // Its own name over its answer would give raptr away where nobody should see who is who.
-  if (rar.id === 'raptr') said.text = said.text.replace(/^[\s\S]*?🦖 raptr: /, '').trim();
   const changed = opts.from ? (await git('status', '--porcelain')).text.split('\n').map(line => line.trim().replace(/^\S+\s+/, '')).filter(Boolean) : readdirSync(place).filter(name => !name.startsWith('.'));
   return { rar, ms: Date.now() - from, folder: place, changed, ...said };
 }

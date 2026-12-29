@@ -38,7 +38,7 @@ import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
-import { registerRarsCommand, runRar } from './cli/rars.js';
+import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
@@ -828,6 +828,11 @@ program
 program
   .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
+  .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
+  .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('-m, --model <model>', 'Which model answers')
+  .option('-c, --continue', 'Go on with the last conversation of this folder')
+  .option('-r, --resume <id>', 'Go on with this conversation')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
   .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: raptr formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
@@ -889,6 +894,22 @@ program
 
     const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
+
+    if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
+    if (options.print || options.continue || options.resume) {
+      const { Chat } = await import('./tui/chats.js');
+      const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
+      if (options.resume && !before) throw new Error(`There is no conversation ${options.resume}. Those there are: raptr, then /resume`);
+      const said = words.join(' ');
+      if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
+      const { piped, printAnswer } = await import('./tui/print.js');
+      const task = [await piped(), said].filter(part => part.trim()).join('\n\n');
+      if (!task) throw new Error('Say what to do: raptr -p "…"');
+      stay();
+      const { assistant, agents } = await thinker(true);
+      if (!await printAnswer({ assistant, agents, task, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
+    }
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
@@ -1134,22 +1155,29 @@ async function statusCommand(): Promise<void> {
   console.log('');
 }
 
-// Interactive mode — direct-API chat with streaming (no gateway needed)
-async function interactiveMode(): Promise<void> {
+/** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
+async function thinker(silent = false) {
   const agents = await registry.getAllAgents();
-  const githubToken = await autoAuthIfNeeded();
-
+  const githubToken = await autoAuthIfNeeded({ silent });
   const { Assistant } = await import('./agents/Assistant.js');
-  const assistant = new Assistant(agents, {
+  const { place } = await import('./tui/place.js');
+  return { agents, assistant: new Assistant(agents, {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-  });
+    maxToolRounds: 50,
+    place: () => place(),
+  }) };
+}
 
+// Interactive mode — direct-API chat with streaming (no gateway needed)
+async function interactiveMode(with_: { chat?: import('./tui/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ assistant, agents, emoji: EMOJI, name: NAME, version: VERSION });
+  await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+    commands: [...program.commands.map(command => command.name()), ...rarNames()] });
+  process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }
 
 // Bar command — launch macOS bar app or TUI bar

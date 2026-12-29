@@ -57,7 +57,8 @@ const row = (name: string, words: string) => `  ${name.padEnd(12)}${words}`;
 export function helpText(program: Command, all = false): string {
   const there = new Map(program.commands.filter(c => !(c as unknown as { _hidden?: boolean })._hidden).map(c => [c.name(), c.description()]));
   const out = ['🦖 OpenRappter: an assistant that lives on your computers.', '',
-    'Talk to it', row('', 'raptr                        a conversation'), row('', 'raptr "tidy my downloads"    one thing, and done')];
+    'Talk to it', row('', 'raptr                        a conversation'), row('', 'raptr "tidy my downloads"    one thing, and done'),
+    row('', 'raptr -c                     go on with the last conversation here'), row('', 'raptr -p "…"                 only the answer, for scripts and other AIs')];
   for (const [title, commands] of GROUPS) {
     const rows = Object.entries(commands).filter(([name]) => there.delete(name)).map(([name, words]) => row(name, words));
     if (rows.length) out.push('', title, ...rows);

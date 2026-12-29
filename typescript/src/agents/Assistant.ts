@@ -57,9 +57,14 @@ export interface AssistantConfig {
   character?: string;
   /** What else to add after the answer, each with its own mark (gateway/senses.ts) */
   senses?: string[];
+  /** Where the person is working, in words: the folder, and what its notes say. Read anew for every message */
+  place?: () => Promise<string>;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
+
+/** Told while it happens: which agent begins, and how it went. */
+export type Hear = (event: { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }) => void;
 
 /** What an agent was asked to do for an answer. */
 export interface Step { tool: string; args: Record<string, unknown>; failed?: true }
@@ -102,6 +107,7 @@ export class Assistant {
   private readonly ran = new AsyncLocalStorage<string[]>();
   private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
   private readonly stepsOf = new WeakMap<string[], Step[]>();
+  private readonly hears = new WeakMap<string[], Hear>();
   /** Who answered it, by the same list. Null is the cloud. */
   private readonly answeredBy = new WeakMap<string[], { model: string; why?: string } | null>();
   /** For one call to the model: stopping it, and hearing who answered. */
@@ -133,6 +139,7 @@ export class Assistant {
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
       homeAgents: config?.homeAgents,
+      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -240,8 +247,9 @@ const now = learn.getLoadedAgents();
   }
 
   /** One turn, with what its tools did: in the answer, or on the error when there is none. */
-  private async noting(turn: () => Promise<AssistantResponse>): Promise<AssistantResponse> {
+  private async noting(turn: () => Promise<AssistantResponse>, hear?: Hear): Promise<AssistantResponse> {
     const mine: string[] = [], steps: Step[] = [];
+    if (hear) this.hears.set(mine, hear);
     this.stepsOf.set(mine, steps);
     try { return { steps, ...await this.ran.run(mine, () => duringTask(turn)) }; }
     catch (error) {
@@ -274,7 +282,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Build system prompt
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
@@ -370,8 +378,9 @@ const now = learn.getLoadedAgents();
     onDelta: (text: string) => void,
     conversationKey?: string,
     signal?: AbortSignal,
+    hear?: Hear,
   ): Promise<AssistantResponse> {
-    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal));
+    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal), hear);
   }
 
   private async streamResponse(
@@ -394,7 +403,7 @@ const now = learn.getLoadedAgents();
     const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     const key = conversationKey ?? 'default';
     const add = this.adder(key, signal);
@@ -584,6 +593,18 @@ const now = learn.getLoadedAgents();
     return next;
   }
 
+  /** Say in short what a conversation was about, and go on from that. -> how many messages it stands for, or 0 when there was little. */
+  async condense(key: string, signal?: AbortSignal): Promise<number> {
+    const history = this.conversations.get(key);
+    if (!history || history.length < 5) return 0;
+    const answer = await this.provider.chat([...compactMessagesToBudget(history, this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES).messages,
+      { role: 'user', content: 'Sum up this conversation for yourself, so that you can go on from the summary alone: what was asked, what was decided, what is done, which files and commands matter and exactly how they are named, and what is still open. Write only the summary.' }],
+    { model: this.config.model, signal });
+    if (!answer.content?.trim()) throw new Error('The AI sent back no summary, so the conversation stays as it is.');
+    this.keep(key, history, [history[0], { role: 'user', content: 'What we did so far, in short?' }, { role: 'assistant', content: answer.content }]);
+    return history.length - 1;
+  }
+
   /** Clear a single conversation's history */
   clearConversation(key: string): void {
     this.conversations.delete(key);
@@ -660,6 +681,7 @@ const now = learn.getLoadedAgents();
       }
 
       const asked = { ...params };
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
       const result = await agent.execute(params);
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
@@ -671,11 +693,13 @@ const now = learn.getLoadedAgents();
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(ranLine(agentName, resultStr));
       this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: resultStr, failed: !!wrong || failed(result) });
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
       this.agentLogs.push(ranLine(agentName, errMsg));
       this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: {}, failed: true });
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: {}, result: errMsg, failed: true });
       return toolResult(errMsg, 'error');
     }
   }
@@ -692,7 +716,7 @@ const now = learn.getLoadedAgents();
   }
 
   /** Build the system prompt content */
-  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string): string {
+  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string, place?: string): string {
     // A rappter of its own goes by its own name, not by the one the owner gave the main one.
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
@@ -712,7 +736,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

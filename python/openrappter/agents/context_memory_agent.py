@@ -67,7 +67,7 @@ class ContextMemoryAgent(BasicAgent):
         
         # If query provided, extract keywords from it
         if query and not keywords:
-            keywords = [w for w in query.lower().split() if len(w) > 3]
+            keywords = [w for w in (said.strip('.,;:!?"\'') for said in query.lower().split()) if len(w) > 3]
         
         # Default to full recall if no specific parameters
         if not keywords and 'max_messages' not in kwargs:

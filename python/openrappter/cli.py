@@ -58,7 +58,8 @@ except ImportError:
     RAPPTERHUB_AVAILABLE = False
 
 # Configure logging
-logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+# What goes well is no news for whoever types a command.
+logging.basicConfig(level=logging.WARNING, format='%(levelname)s: %(message)s')
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -566,66 +567,58 @@ Be helpful, concise, and use the appropriate tool when needed.
             })
     
     def _fallback_response(self, message: str) -> str:
-        """Fallback when Copilot is unavailable - use smart agent matching."""
-        msg_lower = message.lower()
-        
-        # Keyword patterns for core agents
-        patterns = {
-            'LearnNew': ['learn', 'create agent', 'new agent', 'make agent', 'teach', 'generate agent'],
-            'ManageMemory': ['remember', 'store', 'save', 'memorize', 'keep in mind', 'note that'],
-            'ContextMemory': ['recall', 'what do you know', 'remember about', 'memory of', 'remind me'],
-            'Shell': ['run', 'execute', 'bash', 'ls', 'cat', 'read file', 'write file', 'list dir', 'command']
-        }
-        
-        # Find best matching agent from patterns
-        best_match = None
-        best_score = 0
-        
-        for agent_name, keywords in patterns.items():
-            score = sum(1 for kw in keywords if kw in msg_lower)
-            if score > best_score:
-                best_score = score
-                best_match = agent_name
-        
-        # Also check dynamically loaded agents by their descriptions
-        for agent_name, agent in self.agents.items():
-            if agent_name in patterns:
-                continue  # Already checked
-            
-            metadata = getattr(agent, 'metadata', {})
-            desc = metadata.get('description', '').lower()
-            name_lower = agent_name.lower()
-            
-            # Check if agent name or description keywords match
-            words = [w for w in msg_lower.split() if len(w) > 2]
-            score = sum(1 for w in words if w in desc or w in name_lower)
-            
-            if score > best_score:
-                best_score = score
-                best_match = agent_name
-        
-        # Execute matched agent
-        if best_match and best_score > 0:
-            agent = self.agents.get(best_match)
-            if agent:
-                # Prepare arguments based on agent type
-                if best_match == 'LearnNew':
-                    # Extract description from message
-                    desc = message
-                    for prefix in ['learn how to', 'learn to', 'create an agent that', 'make an agent that', 'teach yourself to']:
-                        if prefix in msg_lower:
-                            desc = message[msg_lower.find(prefix) + len(prefix):].strip()
-                            break
-                    return agent.execute(description=desc, query=message)
-                else:
-                    return agent.execute(query=message)
-        
-        # Default response
+        """Without an AI: only what a sentence says at its beginning, so that no word in passing starts an agent."""
+        text = message.strip()
+
+        def after(pattern: str) -> Optional[str]:
+            found = re.match(rf"(?:please\s+)?(?:{pattern})\s*:?\s+(?=\S)", text, re.IGNORECASE)
+            return text[found.end():] if found else None
+
+        question = text.endswith('?') or re.match(r"(?:who|what|where|when|which|how)\b", text, re.IGNORECASE)
+        wanted = [
+            ('LearnNew', after(r"learn (?:how )?to|(?:create|make|generate) an? (?:new )?agent(?: that| to)?|teach yourself to"), 'description'),
+            ('ManageMemory', None if question else after(r"(?:remember|memorize|keep in mind|note)(?: that)?"), 'query'),
+            ('Shell', after(r"bash|execute|\$"), 'command'),
+            ('ContextMemory', after(r"recall|what do you (?:know|remember) about"), 'query'),
+        ]
+        for action, said in (('list', 'list dir'), ('read', 'read file')):
+            if after(said):
+                wanted.append(('Shell', {'action': action, 'path': after(said)}, 'query'))
+        # An agent by its name, written as it is, comes first: "Git status", "use Web: …". "git is a tool" is a sentence.
+        named = re.match(r"(?:(?:run|use|call)\s+)?(\w+)\s*:?\s+(?=\S)", text)
+        if named and named[1] in self.agents:
+            rest = text[named.end():]
+            actions = ((self.agents[named[1]].metadata.get('parameters') or {}).get('properties') or {}).get('action', {}).get('enum') or []
+            first, _, more = rest.partition(' ')
+            wanted.insert(0, (named[1], {'action': first, 'query': more} if first in actions else rest, 'query'))
+        for name, asked, key in wanted:
+            if asked is not None and name in self.agents:
+                if isinstance(asked, dict):
+                    return self.agents[name].execute(**asked)
+                return self.agents[name].execute(**{'query': asked, key: asked, **({'action': 'bash'} if key == 'command' else {})})
+
+        known = self._remembered(text) if question else []
+        if known:
+            return json.dumps({"status": "success", "response": "This is what I remember about that:\n" + "\n".join(f"- {fact}" for fact in known)})
         return json.dumps({
-            "status": "info",
-            "response": f"I heard: '{message}'. Use /help to see available commands.",
-            "agents": list(self.agents.keys())
+            "status": "error",
+            "response": "No AI answers right now, so I cannot think that over. That needs GitHub Copilot here: its command, copilot, signed in, and its Python package, github-copilot-sdk.\n"
+                        "These work without an AI:\n  remember that the spare key is with Alex\n  what do you remember about the spare key?\n  bash ls\n"
+                        "An agent by its name works too: openrappter --list-agents",
         })
+
+    def _remembered(self, text: str) -> list:
+        """Facts in which every word of a question stands that says something, when there are two or more."""
+        small = {'who', 'what', 'where', 'when', 'which', 'how', 'the', 'and', 'are', 'was', 'were', 'does', 'did', 'has', 'have', 'had', 'you', 'your', 'our', 'with', 'for', 'from', 'can', 'will', 'please'}
+        words = [w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in small]
+        if len(words) < 2 or 'ContextMemory' not in self.agents:
+            return []
+        try:
+            found = json.loads(self.agents['ContextMemory'].execute(keywords=words, max_messages=50)).get('memories') or []
+        except (TypeError, ValueError):
+            return []
+        facts = [str(one.get('message', '')) for one in found]
+        return [fact for fact in facts if set(words) <= set(re.findall(r"\w+", fact.lower()))][:10]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -679,21 +672,43 @@ class Orchestrator:
 # CLI ENTRY POINT
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+
+
+def _words(data: dict) -> Optional[str]:
+    """What an answer says to a person."""
+    said = data.get('response') or data.get('message')
+    if not said and isinstance(data.get('items'), list) and data.get('path'):
+        return "\n".join([f"{data['path']}:", *(f"  {one.get('name')}{'/' if one.get('type') == 'directory' else ''}" for one in data['items'])])
+    # The memory says how many it found, and beside that which.
+    return f"{said}\n{data['formatted']}" if said and data.get('formatted') else said
+
+
+def _failed(result: str) -> int:
+    """The exit code for the answer of an agent: a script reads that."""
+    try:
+        data = json.loads(result)
+    except (TypeError, ValueError):
+        return 0
+    return 1 if isinstance(data, dict) and data.get('status') == 'error' else 0
+
+
 def main():
     import argparse
     
     orchestrator = Orchestrator()
     
     parser = argparse.ArgumentParser(
+        prog=orchestrator.name,
         description=f"{orchestrator.emoji} {orchestrator.name} — rapp Agent Orchestrator with Tool Calling",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python openrappter.py                     Interactive chat mode
-  python openrappter.py --task "hello"      Run a single task
-  python openrappter.py --list-agents       List available agents
-  python openrappter.py --exec Agent query  Execute specific agent
-  python openrappter.py --status            Show status
+  openrappter                                A conversation
+  openrappter "how do I store potatoes?"     One question or task
+  openrappter --list-agents                  What it can do
+  openrappter --exec Shell "ls"              One agent, directly
 """,
     )
     parser.add_argument("--version", "-v", action="version", version=f"{orchestrator.name} {orchestrator.version}")
@@ -737,7 +752,11 @@ Examples:
     rh_uninstall_parser = rappterhub_sub.add_parser('uninstall', help='Uninstall an agent')
     rh_uninstall_parser.add_argument('agent', help='Agent name to uninstall')
     
-    args = parser.parse_args()
+    # Words that are no command are a question or a task.
+    given = sys.argv[1:]
+    if given and not given[0].startswith('-') and given[0] not in subparsers.choices:
+        given = [f"--task={' '.join(given)}"]
+    args = parser.parse_args(given)
 
     if args.command == 'needs':
         return needs.run(args)
@@ -804,14 +823,14 @@ Examples:
             print("  Native Agents:")
             for agent in native:
                 print(f"    • {agent['name']}")
-                print(f"      {agent['description'][:60]}...")
+                print(f"      {_short(agent['description'], 60)}")
             print()
 
         if clawhub:
             print("  ClawHub Skills:")
             for agent in clawhub:
                 print(f"    • {agent['name']}")
-                print(f"      {agent['description'][:60]}...")
+                print(f"      {_short(agent['description'], 60)}")
             print()
         return
     
@@ -835,7 +854,7 @@ Examples:
         agent_name, query = args.exec
         result = orchestrator.execute_agent(agent_name, query=query)
         print(result)
-        return
+        return _failed(result)
     
     # Single task via chat
     if args.task:
@@ -843,15 +862,15 @@ Examples:
         # Pretty print if JSON
         try:
             data = json.loads(result)
-            if 'response' in data:
-                print(data['response'])
-            elif 'message' in data:
-                print(data['message'])
+            if _words(data):
+                print(_words(data))
+            elif isinstance(data.get('output'), str):
+                print(data['output'].rstrip())
             else:
                 print(json.dumps(data, indent=2))
         except json.JSONDecodeError:
             print(result)
-        return
+        return _failed(result)
     
     # Interactive chat mode
     print(f"\n{orchestrator.emoji} {orchestrator.name} v{orchestrator.version}")
@@ -887,7 +906,7 @@ Examples:
                 
                 if cmd == "agents":
                     for agent in orchestrator.list_agents():
-                        print(f"  • {agent['name']}: {agent['description'][:50]}...")
+                        print(f"  • {agent['name']}: {_short(agent['description'], 50)}")
                     continue
                 
                 if cmd == "status":
@@ -907,10 +926,8 @@ Examples:
                 if data.get("status") == "exit":
                     print(f"\nGoodbye! {orchestrator.emoji}")
                     break
-                elif "response" in data:
-                    print(f"\n{orchestrator.emoji}: {data['response']}\n")
-                elif "message" in data:
-                    print(f"\n{orchestrator.emoji}: {data['message']}\n")
+                elif _words(data):
+                    print(f"\n{orchestrator.emoji}: {_words(data)}\n")
                 elif "output" in data:
                     print(f"\n{data['output']}\n")
                 else:
@@ -926,4 +943,4 @@ Examples:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

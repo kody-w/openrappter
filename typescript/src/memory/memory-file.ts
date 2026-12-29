@@ -57,6 +57,9 @@ export async function writeMemories(link: string, memories: object) {
 /** Where a clean-up keeps what it took out of the memory (src/agents/DreamAgent.ts). What is forgotten or reset goes from there too. */
 export const removedFile = (file: string) => join(dirname(file), 'memory-removed.json');
 
+/** What a memory says, when spaces and a last full stop make no difference. */
+export const wordForWord = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+
 const turns = new Map<string, Promise<unknown>>();
 /** Read, change and save as one step: the next change to this file in this program waits. */
 export async function memoryTurn(file: string, work: () => Promise<string>): Promise<string> {

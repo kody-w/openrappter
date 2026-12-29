@@ -13,7 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
-import { memoryTurn, readMemories, removedFile, writeMemories } from '../memory/memory-file.js';
+import { memoryTurn, readMemories, removedFile, wordForWord, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -40,19 +40,14 @@ function normalize(text: string): string {
 
 /** Two memories are one only when they are word for word the same, from the same person and about the same: spaces and a last full stop
  * make no difference. Capitals do, as in a password. */
-const same = (a: MemoryEntry, b: MemoryEntry) => {
-  const says = ({ message, theme, tags, trust }: MemoryEntry) => JSON.stringify([message.replace(/\s+/g, ' ').trim().replace(/\.$/, ''), theme ?? '', [...tags ?? []].sort(), trust ?? null]);
-  return says(a) === says(b);
-};
+const says = ({ message, theme, tags, trust }: MemoryEntry) => JSON.stringify([wordForWord(message), theme ?? '', [...tags ?? []].sort(), trust ?? null]);
 
 /** Simple similarity score (0–1) via token overlap (Jaccard) */
-function similarity(a: string, b: string): number {
-  const tokensA = new Set(normalize(a).split(' '));
-  const tokensB = new Set(normalize(b).split(' '));
-  if (tokensA.size === 0 && tokensB.size === 0) return 1;
-  const intersection = new Set([...tokensA].filter(t => tokensB.has(t)));
-  const union = new Set([...tokensA, ...tokensB]);
-  return intersection.size / union.size;
+const tokens = (text: string) => new Set(normalize(text).split(' '));
+function similarity(a: Set<string>, b: Set<string>): number {
+  let both = 0;
+  for (const token of a) if (b.has(token)) both++;
+  return both / (a.size + b.size - both);
 }
 
 export class DreamAgent extends BasicAgent {
@@ -121,11 +116,11 @@ export class DreamAgent extends BasicAgent {
     // Parse action from query string (for --exec usage)
     const query = kwargs.query as string | undefined;
     if (query && !kwargs.action) {
-      const q = query.toLowerCase().trim(), rest = /^(?:please )?dream(?:ing)?(?![\w'’-])[\s:]*(.*?)[\s.!]*$/.exec(q)?.[1];
-      if (/\b(?:audit|dry)\b/.test(q)) { action = 'audit'; dryRun = true; }
-      else if (/^prune$/.test(rest ?? q)) action = 'prune';
-      // "Dream big" is no request to change what is remembered. Any other words come from a job or a person that chose this agent.
-      else if (!rest || /^(?:cycle|mode|now|please|again|agent|tonight|nightly)\b/.test(rest) || /\b(?:memor(?:y|ies)|clean|consolidat|duplicates?|stale)/.test(rest)) action = 'dream';
+      const q = query.toLowerCase().replace(/[.!\s]+$/, '').trim(), bare = q.replace(/^(?:(?:please|run|start|use|the|a)\s+)+/, '').replace(/^dream(?:\s*:)?\s+(?=audit|prune)/, '');
+      if (/(?:^|[^a-z])(?:audit|dry|look|report|would|not|only|never)(?![a-z])|n['’]t\b|dryrun/.test(q)) { action = 'audit'; dryRun = true; }
+      else if (/^prune\b/.test(bare)) action = 'prune';
+      // Only what names the clean-up starts it: "Dream big" is no request to change what is remembered.
+      else if (/^(?:dream(?:ing)?|clean[ -]?up|nightly|tonight)?$|\b(?:consolidat\w*|duplicates?|stale|dream(?:ing)? (?:cycle|mode|agent|now|please|again|nightly|tonight))\b|\b(?:clean|tidy|prune)\w*\b.*\bmemor(?:y|ies)\b/.test(bare)) action = 'dream';
       else return JSON.stringify({ status: 'error', message: 'Say what to do: dream (clean up the memories), audit (only look), or prune (remove stale ones).' });
     }
 
@@ -165,7 +160,7 @@ export class DreamAgent extends BasicAgent {
     const staleMs = staleDays * 86400000;
 
     // ── Pass 1: Find duplicates ──
-    const keyList = entries.map(([k]) => k);
+    const keyList = entries.map(([k]) => k), texts = entries.map(([, entry]) => says(entry)), sets = entries.map(([, entry]) => tokens(entry.message));
     for (let i = 0; i < keyList.length; i++) {
       if (keysToRemove.has(keyList[i])) continue;
       const entryA = memory[keyList[i]];
@@ -174,8 +169,8 @@ export class DreamAgent extends BasicAgent {
         if (keysToRemove.has(keyList[j])) continue;
         const entryB = memory[keyList[j]];
 
-        const sim = similarity(entryA.message, entryB.message);
-        if (!same(entryA, entryB)) {
+        const sim = similarity(sets[i], sets[j]);
+        if (texts[i] !== texts[j]) {
           if (sim >= threshold) alike.push({ one: entryA.message.slice(0, 80), other: entryB.message.slice(0, 80), similarity: Math.round(sim * 100) / 100 });
           continue;
         }

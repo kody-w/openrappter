@@ -504,7 +504,9 @@ class ManageMemoryAgent(BasicAgent):
         if not file.exists():
             return
         def says(entry: Any) -> tuple:
-            return (" ".join(str(entry.get("message", "")).split()).rstrip("."), entry.get("trust")) if isinstance(entry, Mapping) else ()
+            if not isinstance(entry, Mapping):
+                return ()
+            return (" ".join(str(entry.get("message", "")).split()).removesuffix("."), sorted(self._memory_trust(entry)["custodians"]))
         removed = json.loads(file.read_text(encoding="utf-8"))
         kept = {key: entry for key, entry in removed.items() if says(entry) != says(memory)}
         if len(kept) == len(removed):

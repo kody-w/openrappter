@@ -208,11 +208,11 @@ class TestContextMemoryFormat:
 def test_forgetting_reaches_what_a_clean_up_took_out(tmp_path):
     agent = ManageMemoryAgent()
     agent.memory_file = tmp_path / "memory.json"
-    mine, hers = {"principal": "me"}, {"principal": "her"}
+    mine, hers = ({"custodians": [who], "disclosure": {}} for who in ("me", "her"))
     removed = tmp_path / "memory-removed.json"
     agent._forget_removed({"message": "tea is out", "trust": mine})
     assert not removed.exists()
     removed.write_text(json.dumps({"a": {"message": "tea  is out.", "trust": mine}, "b": {"message": "tea is out", "trust": hers}}))
-    agent._forget_removed({"message": "tea is out", "trust": mine})
+    agent._forget_removed({"message": "tea is out", "trust": {**mine, "shared": True}})
     assert list(json.loads(removed.read_text())) == ["b"]
     assert [p.name for p in tmp_path.iterdir()] == ["memory-removed.json"]

@@ -83,7 +83,7 @@ it('removes only what says the same, names what is alike, and keeps what it remo
     alice: { ...say('I like tea'), trust: { principal: 'alice' } }, bob: { ...say('I like tea'), trust: { principal: 'bob' } }, stale: say('it rained', 90, 1) }));
   const dream = agent(new DreamAgent());
   const before = readFileSync(file, 'utf8');
-  for (const query of ['Dream big', 'Dream of a house by the sea']) expect(await tell(dream, { query })).toMatchObject({ status: 'error' });
+  for (const query of ['Dream big', 'Dream of a house by the sea', 'keep the kitchen clean', 'those memories were saved', 'Dream about laundry']) expect(await tell(dream, { query })).toMatchObject({ status: 'error' });
   const look = await tell(dream, { query: 'audit' });
   expect(readFileSync(file, 'utf8')).toBe(before);
   expect(look.alike).toEqual(expect.arrayContaining([expect.objectContaining({ one: facts[0], other: facts[1] })]));
@@ -108,7 +108,7 @@ it('removes nothing when it cannot keep what it removes', async () => {
 
 it('starts for the words a job or a person may use', async () => {
   for (const [query, action] of [['Dream please', 'dream'], ['run the dream agent', 'dream'], ['clean up my memory', 'dream'], ['Run Dream mode — consolidate and clean up my memory', 'dream'],
-    ['nightly', 'dream'], ['Dream prune', 'prune'], ['Dream audit', 'audit'], ['Dream about laundry and clean memories', 'dream']]) {
+    ['nightly', 'dream'], ['Dream prune', 'prune'], ['Dream audit', 'audit'], ['dry_run=true', 'audit'], ['dryrun', 'audit'], ['do not dream', 'audit'], ['what would you remove?', 'audit'], ['prune stale memories', 'prune']]) {
     writeFileSync(file, JSON.stringify({ a: { message: 'tea is out', timestamp: '2026-01-01' } }));
     expect(await tell(agent(new DreamAgent()), { query }), query).toMatchObject({ status: 'success', action });
   }
@@ -124,4 +124,22 @@ it('forgets what a clean-up took out too', async () => {
   expect(removed()).toEqual(['c']);
   expect(await tell(memory, { action: 'forget', query: 'cellar code' })).toMatchObject({ status: 'success', message: 'Forgotten: "the cellar code is 12"' });
   expect(removed()).toEqual([]);
+});
+
+it('is as careful with what a clean-up took out as with the memory itself', async () => {
+  const say = (message: string, custodian?: string) => ({ message, timestamp: '2026-01-01', ...(custodian ? { trust: { custodians: [custodian] } } : {}) });
+  const put = (now: object, removed: object) => { writeFileSync(file, JSON.stringify(now)); writeFileSync(join(dir, 'memory-removed.json'), JSON.stringify(removed)); };
+  const removed = () => Object.keys(JSON.parse(readFileSync(join(dir, 'memory-removed.json'), 'utf8')));
+  const forget = (query: string, all = false) => tell(agent(new MemoryAgent()), { action: 'forget', query, all });
+  put({}, { a: say('the house key is with Sam'), b: say('the car key is with Kim'), c: say("I don't like coffee"), broken: {} });
+  expect(await forget('key')).toMatchObject({ status: 'info', matches: [{ key: 'a' }, { key: 'b' }] });
+  expect(await forget('I like coffee')).toMatchObject({ status: 'info' });
+  expect(await forget('elephants')).toMatchObject({ status: 'info', message: expect.stringContaining('No memories found') });
+  expect(removed()).toHaveLength(4);
+  expect(await forget('key', true)).toMatchObject({ status: 'success', message: 'Forgotten: 2 memories' });
+  expect(removed()).toEqual(['c', 'broken']);
+
+  put({ bob: say('I like tea', 'bob') }, { bob2: say('I like tea.', 'bob'), alice: say('I like tea', 'alice'), other: say('I like Tea', 'bob') });
+  expect(await forget('I like tea')).toMatchObject({ status: 'success', message: 'Forgotten: "I like tea"' });
+  expect([kept(), removed()]).toEqual([[], ['alice', 'other']]);
 });

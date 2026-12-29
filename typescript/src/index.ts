@@ -420,8 +420,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             });
 
             // Save the new token everywhere
-            const { saveGitHubToken } = await import('./copilot-check.js');
-            saveGitHubToken(newToken, 'device_code');
+            const { saveDeviceLogin } = await import('./copilot-check.js');
+            await saveDeviceLogin(newToken); // On the Accounts page too, or the old account there comes back at the next start.
             await changeEnv({ GITHUB_TOKEN: newToken, COPILOT_GITHUB_TOKEN: newToken });
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;

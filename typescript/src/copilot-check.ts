@@ -104,12 +104,17 @@ export async function saveDeviceLogin(token: string): Promise<void> {
   if (loadCachedGitHubToken() !== token) throw new Error('Failed to save GitHub credentials');
   // The token file is what sign-in needs; the profile (web UI) and .env copies stay best-effort, as before.
   try {
-    const store = new AuthProfileStore(), id = await fetchGitHubUsername(token) ?? `copilot-${Date.now()}`;
-    store.remove('copilot', id); // Signed in again: one line for each account.
-    store.add({ id, provider: 'copilot', type: 'device-code', token, default: true });
+    new AuthProfileStore().add({
+      id: `copilot-${Date.now()}`, provider: 'copilot', type: 'device-code', token, default: true,
+    });
   } catch { /* non-fatal */ }
   // Somebody's own token there, for git, stays. The token file is asked before it anyway.
   try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  // Last, because it can take a while: everything is saved by now, whatever happens meanwhile.
+  try {
+    const name = await fetchGitHubUsername(token);
+    if (name) new AuthProfileStore().nameByToken('copilot', token, name);
+  } catch { /* the number stays */ }
 }
 
 /**

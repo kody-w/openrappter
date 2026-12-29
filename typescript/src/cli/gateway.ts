@@ -408,9 +408,10 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
   let port = set, who = await whoAnswers(set, noted?.run);
   if (noted && noted.port !== set) {
     const there = await whoAnswers(noted.port, noted.run);
-    if (there === 'ours') { port = noted.port; who = there; }
+    if (there === 'ours' || there === 'silent' && who === 'nobody') { port = noted.port; who = there; }
   }
-  const lease = held('gateway');
+  let lease: ReturnType<typeof held>;
+  try { lease = held('gateway'); } catch { /* unreadable: then nobody can say */ }
   const says = {
     ours: `OpenRappter runs: http://127.0.0.1:${port}`,
     'other home': `An OpenRappter runs on port ${port}, but from another folder than ${homeDir()}.`,

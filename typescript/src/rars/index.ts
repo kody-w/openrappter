@@ -156,7 +156,7 @@ export async function ask(rar: Rar, task: string, opts: { from?: string; ms?: nu
   const before = opts.from ? (await git('rev-parse', '--verify', '-q', 'HEAD')).text : '';
   const from = Date.now(), said = await start(program, args, place, opts.ms ?? 10 * 60_000, rar.id === 'raptr' ? task : undefined);
   // Against where it began: it can have committed its work.
-  const changed = opts.from ? [...new Set((await Promise.all([git('diff', '--name-only', before || '4b825dc642cb6eb9a060e54bf8d69288fbee4904'), git('ls-files', '--others', '--exclude-standard')])).flatMap(({ text }) => text.split('\n')))].filter(Boolean).sort() : readdirSync(place).filter(name => !name.startsWith('.'));
+  const changed = opts.from ? [...new Set((await Promise.all([git('diff', '--name-only', before || '4b825dc642cb6eb9a060e54bf8d69288fbee4904'), git('ls-files', '--others', '--exclude-standard')])).flatMap(({ text }) => text.split('\n')))].filter(Boolean).sort() : readdirSync(place).filter(name => !name.startsWith('.')).map(plain);
   return { rar, ms: Date.now() - from, folder: place, changed, ...said };
 }
 

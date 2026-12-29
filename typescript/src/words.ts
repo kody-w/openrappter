@@ -58,6 +58,18 @@ export function readWords(words: string[], commands: string[], under: (command: 
 }
 
 /**
+ * `help`, and `help lease take`, as `--help` says them. Without this they went to the AI, and to nobody when that has no credits.
+ * `help me move house` is still something to say.
+ */
+export function helpWords(args: string[], program: Command): string[] {
+  if (args[0]?.toLowerCase() !== 'help') return args;
+  if (args.length === 2 && args[1] === '--all') return ['--help', '--all'];
+  let at: Command | undefined = program;
+  for (const word of args.slice(1)) at = at?.commands.find(c => c.name() === word);
+  return at ? [...args.slice(1), '--help'] : args;
+}
+
+/**
  * A command runs only when it knows every word that was given. Without this it ignored the others: `gateway status` started a
  * gateway, and `bar status` opened the app.
  */

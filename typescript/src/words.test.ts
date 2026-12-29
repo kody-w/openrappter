@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { registerUpdateCommand } from './cli/update.js';
 import { describe, expect, it } from 'vitest';
-import { readWords, refuseUnknownWords, slip } from './words.js';
+import { helpWords, readWords, refuseUnknownWords, slip } from './words.js';
 
 const commands = ['bar', 'lan', 'pack', 'status', 'doctor', 'update', 'deck'];
 
@@ -147,4 +147,15 @@ describe('a word that a command does not know', () => {
     for (const [args, name] of [[['bar'], 'bar'], [['login', 'github'], 'login'], [['table', 'a', 'b', 'c'], 'table'], [['gateway', 'start'], 'start'], [['tidy', 'my', 'desk'], 'said']] as const)
       expect(await run(...args), args.join(' ')).toEqual([name]);
   });
+});
+
+it('shows help for help, and says the rest', () => {
+  const program = new Command();
+  program.command('lease').command('take');
+  expect(helpWords(['help'], program)).toEqual(['--help']);
+  expect(helpWords(['Help'], program)).toEqual(['--help']);
+  expect(helpWords(['help', '--all'], program)).toEqual(['--help', '--all']);
+  expect(helpWords(['help', 'lease'], program)).toEqual(['lease', '--help']);
+  expect(helpWords(['help', 'lease', 'take'], program)).toEqual(['lease', 'take', '--help']);
+  for (const words of [['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
 });

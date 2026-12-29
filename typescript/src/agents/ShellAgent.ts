@@ -275,7 +275,7 @@ export class ShellAgent extends BasicAgent {
         return this.readFile(dirPath);
       }
 
-      const entries = await fs.readdir(resolvedPath, { withFileTypes: true });
+      const entries = (await fs.readdir(resolvedPath, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
       const items = await Promise.all(
         entries.slice(0, 50).map(async (entry) => {
           const entryPath = path.join(resolvedPath, entry.name);
@@ -299,8 +299,9 @@ export class ShellAgent extends BasicAgent {
       return JSON.stringify({
         status: 'success',
         path: resolvedPath,
-        items: items.sort((a, b) => a.name.localeCompare(b.name)),
+        items,
         count: items.length,
+        ...(entries.length > items.length ? { total: entries.length } : {}), // Only the first ones are listed.
       });
     } catch (error) {
       const err = error as NodeJS.ErrnoException;

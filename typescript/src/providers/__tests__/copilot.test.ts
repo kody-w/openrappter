@@ -563,6 +563,18 @@ describe('CopilotProvider.chat (mocked)', () => {
     expect(clear).toHaveBeenCalledOnce();
   });
 
+  it('asks again with another account, whose limits are its own', async () => {
+    vi.spyOn(await import('../copilot-token.js'), 'resolveCopilotApiToken').mockResolvedValue({ token: 'fake', source: 'test', expiresAt: Date.now() + 3600_000, baseUrl: 'https://api.test.com' });
+    const { CopilotProvider } = await import('../copilot.js'), { closedNow } = await import('../closed-note.js');
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('too many', { status: 429, headers: { 'Retry-After': '9483' } }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'done' } }] }));
+    const provider = new CopilotProvider({ githubToken: 'first', fetchImpl }), ask = () => provider.chat([{ role: 'user', content: 'x' }], { model: 'small' });
+    await expect(ask()).rejects.toThrow('takes no more questions'); expect(closedNow('first')).toMatchObject({ model: 'small' });
+    provider.setGithubToken('first'); await expect(ask()).rejects.toThrow('takes no more questions'); expect(fetchImpl).toHaveBeenCalledTimes(1);
+    provider.setGithubToken('second'); expect((await ask()).content).toBe('done'); expect(closedNow('second')).toBeUndefined();
+  });
+
   it('says until when the service is closed instead of waiting for hours, and does not ask it again before', async () => {
     const tokens = await import('../copilot-token.js');
     const { CopilotProvider, ModelClosedError } = await import('../copilot.js');

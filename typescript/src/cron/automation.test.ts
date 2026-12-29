@@ -199,6 +199,28 @@ describe('a scheduled job without a model', () => {
     expect(done).toEqual(['One', 'Two']);
   });
 
+  it('does not call it done when what was allowed breaks off, though another card was fine', async () => {
+    const session = new ApprovalSession();
+    for (const name of ['One', 'Two']) { const ask = async (): Promise<string> => { const said = await askFirst(`delete.${name}`, `Clear ${name}?`, '', { session, request: name, again: ask }); if (said !== 'allowed') return blocked(said); if (name === 'One') throw new Error('the disk is gone'); return JSON.stringify({ status: 'success', message: `${name} cleared` }); }; agents.set(name, new Does(name, ask)); }
+    auto = new Automation(home, () => agents, { getResponse: async () => { for (const name of ['One', 'Two']) await agents.get(name)!.execute({ action: 'clear' }); return { content: 'I asked you.' }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, () => true) });
+    const { id } = await job('clear what is old');
+    const yes = async (title: string) => { await answer((await listOpen()).find(c => c.title.includes(title))!.id, 1, 'test'); await auto.afterCards(service); };
+    await go(id); await yes('One'); await yes('Two');
+    expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/the disk is gone[\s\S]*Two cleared/) });
+  });
+
+  it('tells what broke off also when it had put up another card before', async () => {
+    const session = new ApprovalSession();
+    const second = async (): Promise<string> => { const said = await askFirst('delete.Two', 'Clear Two?', '', { session, request: 'Two', again: second }); return said === 'allowed' ? JSON.stringify({ status: 'success', message: 'Two cleared' }) : blocked(said); };
+    const first = async (): Promise<string> => { const said = await askFirst('delete.One', 'Clear One?', '', { session, request: 'One', again: first }); if (said !== 'allowed') return blocked(said); await second(); throw new Error('the disk is gone'); };
+    agents.set('One', new Does('One', first));
+    const { id } = await job('One clear');
+    const yes = async (title: string) => { await answer((await listOpen()).find(c => c.title.includes(title))!.id, 1, 'test'); await auto.afterCards(service); };
+    await go(id); await yes('One'); await yes('Two');
+    expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/the disk is gone[\s\S]*Two cleared/) });
+  });
+
   it('lets one that never gets an answer hold up no other, and keeps nothing of a job removed while it ran', async () => {
     const mute = await job('mute'), other = await job('other'); await go(mute.id); await go(other.id);
     think = words => ({ content: words === 'mute' ? '' : 'done' });

@@ -199,7 +199,7 @@ export async function resolveGithubToken(): Promise<string | null> {
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
       lastTokenSource = candidate.source;
       if (candidate.source === 'brainstem') {
-        if (!borrowNoticeShown) console.log('🦖 Using the global brainstem\'s Copilot sign-in');
+        if (!borrowNoticeShown) console.error('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
       } else if (candidate.source !== 'credentials') {
         saveGitHubToken(candidate.token, 'device_code');

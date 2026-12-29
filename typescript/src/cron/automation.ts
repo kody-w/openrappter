@@ -41,6 +41,9 @@ export function named(message: string, agents: Agents): Step[] | undefined {
   return steps.length && steps.every(s => !!s) ? steps : undefined;
 }
 
+/** "I put up a card" is told like an error, and is none. */
+const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
+
 export class Automation {
   private readonly file: string;
   private catching = false;
@@ -79,16 +82,18 @@ export class Automation {
     this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
-    let came = '', broke = '';
+    let came = '', asked = false; // Whether it put up a card that the job goes on from. A click in a browser has none.
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
       // What was allowed and then broke off did not work, whatever other cards say later.
-      return came = await first.again().catch((error: Error) => { broke = JSON.stringify({ status: 'error', message: error.message }); return broke; });
+      const hear = waitsForCard.getStore();
+      return came = await waitsForCard.run(one => { asked = true; hear?.(one); }, first.again).catch((error: Error) => JSON.stringify({ status: 'error', message: error.message }));
     }, async done => {
-      if (!more.length && broke && done !== broke) throw new Error([readable(broke), readable(done)].join('\n\n')); // It had asked for something else before it broke off.
-      if (!more.length) return await then(done) + cut;
+      if (done === came) return await then(done) + cut;
+      // It put up a card of its own: no failure, and what came of that is told by `done`.
+      if (asked && waits(came)) return await then(done) + cut;
       if (failed(came)) throw new Error([readable(came), readable(done)].join('\n\n')); // One no among several is told, not covered by the last yes.
-      return [readable(came), await then(done) + cut].join('\n\n');
+      return more.length ? [readable(came), await then(done) + cut].join('\n\n') : await then(done) + cut;
     }, before) });
     throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
   }

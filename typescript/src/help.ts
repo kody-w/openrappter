@@ -40,7 +40,6 @@ export const GROUPS: [string, Record<string, string>][] = [
   }],
   ['How it runs', {
     gateway: 'Its background service: start, stop, start after a restart',
-    channel: 'Stable or experimental versions',
     story: 'Who this copy is, and what has happened to it',
     findings: 'What it noticed going wrong with itself',
     builder: 'Let it repair what it noticed',

@@ -7,7 +7,7 @@ const named = GROUPS.flatMap(([, commands]) => Object.keys(commands));
 
 it('has a place for every command there is, and names none that is gone', () => {
   const files = ['../../index.ts', ...readdirSync(new URL('..', import.meta.url)).filter(f => f.endsWith('.ts')).map(f => `../${f}`)];
-  const real = new Set(files.flatMap(f => [...readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/program\s*\.command\('([a-z]+)|^ {4}\['([a-z]+)', '/gm)].map(m => m[1] ?? m[2])));
+  const real = new Set(files.flatMap(f => [...readFileSync(new URL(f, import.meta.url), 'utf8').matchAll(/program\s*\.command\('([a-z]+)(?![^)\n]*hidden: true)|^ {4}\['([a-z]+)', '/gm)].map(m => m[1] ?? m[2])));
   expect([...real].filter(name => !named.includes(name))).toEqual([]);
   expect(named.filter(name => !real.has(name))).toEqual([]);
 });

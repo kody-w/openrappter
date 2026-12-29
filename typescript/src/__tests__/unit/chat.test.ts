@@ -46,6 +46,32 @@ describe('matchAndExecuteAgent', () => {
     expect(memoryAgent.execute).toHaveBeenCalledWith({ query: 'remember this for later' });
   });
 
+  it('takes what an agent cannot do without from the words after its name, or says what it needs', async () => {
+    const greeter = createMockAgent('Greeter', 'Greets somebody');
+    (greeter.metadata as { parameters: unknown }).parameters = { type: 'object', properties: { who: { type: 'string' } }, required: ['who'] };
+    agents.set('Greeter', greeter);
+    await matchAndExecuteAgent('Greeter Alice', agents);
+    expect(greeter.execute).toHaveBeenLastCalledWith({ query: 'Greeter Alice', who: 'Alice' });
+    vi.mocked(greeter.execute).mockRejectedValueOnce(new Error("KeyError: 'who'"));
+    expect(JSON.parse((await matchAndExecuteAgent('Greeter', agents))!)).toMatchObject({ status: 'error', message: expect.stringContaining(`it needs who="…" (KeyError: 'who')`) });
+    await matchAndExecuteAgent('Greeter who="Alice" please', agents);
+    expect(greeter.execute).toHaveBeenLastCalledWith(expect.objectContaining({ who: 'Alice' }));
+  });
+
+  it.each([
+    ['an action', { action: { type: 'string', enum: ['list', 'delete'] }, id: { type: 'string' } }, ['id'], 'delete everything we do not need'],
+    ['a path', { path: { type: 'string' } }, ['path'], 'look through my documents'],
+    ['one that reads the message itself', { query: { type: 'string' }, city: { type: 'string' } }, ['city'], 'plan a trip to Rome'],
+    ['a number', { times: { type: 'integer' } }, ['times'], 'five times'],
+    ['a list that is none', { who: { type: 'string' } }, 'who', 'Alice'],
+  ])('does not guess: %s', async (_what, properties, required, words) => {
+    const files = createMockAgent('Files', 'Does things');
+    (files.metadata as { parameters: unknown }).parameters = { type: 'object', properties, required };
+    agents.set('Files', files);
+    await matchAndExecuteAgent(`Files ${words}`, agents);
+    expect(files.execute).toHaveBeenLastCalledWith({ query: `Files ${words}` });
+  });
+
   it('should return null for unmatched messages', async () => {
     const result = await matchAndExecuteAgent('hello', agents);
     expect(result).toBeNull();
@@ -203,7 +229,7 @@ describe('chat auto-auth', () => {
       ENV_FILE: '/tmp/.openrappter/.env',
       ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(false),
       resolveGithubToken: vi.fn().mockResolvedValue('ghu_test_token_123'),
     }));
@@ -236,7 +262,7 @@ describe('chat auto-auth', () => {
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(false),
       resolveGithubToken: vi.fn().mockResolvedValue(null),
     }));
@@ -258,7 +284,7 @@ describe('chat auto-auth', () => {
   it('notes that nothing answered where it happens, not by how an answer looks', async () => {
     const env = { changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}), HOME_DIR: '/tmp/.openrappter-none', CONFIG_FILE: '/tmp/.openrappter-none/config.json', ENV_FILE: '/tmp/.openrappter-none/.env', ensureHomeDir: vi.fn() };
     vi.doMock('../../env.js', () => env);
-    vi.doMock('../../copilot-check.js', () => ({ hasCopilotAvailable: vi.fn().mockResolvedValue(true), resolveGithubToken: vi.fn().mockResolvedValue('t') }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(true), resolveGithubToken: vi.fn().mockResolvedValue('t') }));
     const answers: (string | Error)[] = ['{"status":"error","message":"an example"}', new Error('no room'), 'Fine.', ' '];
     vi.doMock('../../providers/copilot.js', () => ({ CopilotProvider: class { async chat() { const next = answers.shift()!; if (next instanceof Error) throw next; return { content: next }; } } }));
     const { chat, unanswered } = await import('../../chat.js');
@@ -285,7 +311,7 @@ describe('chat auto-auth', () => {
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(true),
       resolveGithubToken: vi.fn().mockResolvedValue('ghu_old_token'),
     }));
@@ -321,7 +347,7 @@ describe('chat auto-auth', () => {
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(true),
       resolveGithubToken: vi.fn().mockResolvedValue('ghu_expired'),
     }));
@@ -352,7 +378,7 @@ describe('chat auto-auth', () => {
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(true),
       resolveGithubToken: vi.fn().mockResolvedValue('ghu_old'),
     }));
@@ -383,7 +409,7 @@ describe('chat auto-auth', () => {
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
-    vi.doMock('../../copilot-check.js', () => ({
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
       hasCopilotAvailable: vi.fn().mockResolvedValue(true),
       resolveGithubToken: vi.fn().mockResolvedValue('ghu_token'),
     }));

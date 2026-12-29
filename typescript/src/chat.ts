@@ -1,11 +1,10 @@
 import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
-import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
+import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
-import { changeEnv } from './env.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, readable, recollect, remembered, typed } from './gateway/plain.js';
+import { asked, command, readable, recollect, remembered, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -33,9 +32,9 @@ export async function getChatProvider(): Promise<import('./providers/copilot.js'
 /**
  * Run inline device code auth flow. Returns the new token on success, null on failure.
  */
-async function inlineAuth(): Promise<string | null> {
+export async function inlineAuth(): Promise<string | null> {
   try {
-    console.log(chalk.yellow('\nNo GitHub token found. Let\'s fix that now...\n'));
+    console.log(chalk.yellow('\nSign in with GitHub, so that it can think:\n'));
     const token = await deviceCodeLogin((code, url) => {
       console.log(chalk.bold(`  Open: ${url}`));
       console.log(chalk.bold(`  Code: ${code}\n`));
@@ -46,8 +45,7 @@ async function inlineAuth(): Promise<string | null> {
       }).catch(() => {});
     });
     // Persist the token
-    await changeEnv({ GITHUB_TOKEN: token });
-    process.env.GITHUB_TOKEN = token;
+    await saveDeviceLogin(token);
     resetChatProvider();
     console.log(chalk.green('  Authenticated successfully!\n'));
     return token;
@@ -233,7 +231,14 @@ export async function matchAndExecuteAgent(
         if (bestMatch === 'HackerNews') {
           params.action = 'fetch'; // Default to fetch, not post
         }
-        const result = await agent.execute(params);
+        // "Greeter Alice": the one thing it cannot do without, from the words after its name as it is written. Not where the words may be
+        // meant otherwise: an action is never guessed, a sentence is no path, and who reads the whole message knows better.
+        const { properties = {}, required } = (agent.metadata?.parameters ?? {}) as { properties?: Record<string, { type?: string }>; required?: unknown };
+        const [need, ...others] = Array.isArray(required) ? required as string[] : [];
+        const plain = need && !others.length && properties[need]?.type === 'string' && !/path|file|folder|dir/i.test(need) && !('action' in properties) && !('query' in properties) && message.startsWith(bestMatch);
+        const value = plain ? command(message, new Map([[bestMatch, agent]]))?.kwargs[need] : undefined;
+        if (value !== undefined) params[need] = value;
+        const result = await agent.execute(params).catch((error: Error) => { throw plain && value === undefined ? new Error(`it needs ${need}="…" (${error.message})`) : error; });
         let data: unknown;
         try {
           data = JSON.parse(result);

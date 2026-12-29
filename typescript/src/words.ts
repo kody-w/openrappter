@@ -1,3 +1,5 @@
+import type { Command } from 'commander';
+
 /** Commands people know from the docs or from earlier versions, which this CLI does not have. */
 const elsewhere: Record<string, string> = {
   rappterhub: 'It belongs to the Python version.',
@@ -53,4 +55,19 @@ export function readWords(words: string[], commands: string[], under: (command: 
     slip(first, name) && (words.length === 1 || under(name).includes(words[1]) || swapped(first, name))) : [];
   if (near.length) return { message, problem: `There is no command "${first}". Did you mean: openrappter ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
   return { message };
+}
+
+/**
+ * A command runs only when it knows every word that was given. Without this it ignored the others: `gateway status` started a
+ * gateway, and `bar status` opened the app.
+ */
+export function refuseUnknownWords(program: Command): void {
+  program.hook('preAction', (_, command) => {
+    const known = command.registeredArguments;
+    if (known.at(-1)?.variadic || command.args.length <= known.length) return;
+    const path: string[] = [];
+    for (let c: Command | null = command; c?.parent; c = c.parent) path.unshift(c.name());
+    const name = ['openrappter', ...path].join(' '), under = command.commands.map(c => c.name()).filter(n => n !== 'help');
+    command.error(`"${command.args.slice(known.length).join(' ')}" means nothing to ${name}, so nothing was done. ${under.length ? `It has: ${under.join(', ')}. ` : known.length ? 'Put several words in quotes. ' : ''}More: ${name} --help`);
+  });
 }

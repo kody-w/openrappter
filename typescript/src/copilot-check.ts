@@ -164,13 +164,19 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * onboard/installer device code flow produces tokens with Copilot access,
  * while GH_TOKEN/GITHUB_TOKEN from gh CLI typically do not.
  */
+/** Not a token that merely lies around: that one has to show first that Copilot takes it. */
+const OWN_SIGN_IN = /^env(?:-file)?:COPILOT_|^credentials$|^auth-profile$|^brainstem$/;
 let borrowNoticeShown = false;
 /** Where the last token resolveGithubToken() returned came from ('brainstem' means borrowed: never save it). */
 let lastTokenSource: string | null = null;
 export function lastResolvedTokenSource(): string | null { return lastTokenSource; }
+/** Whether Copilot took it just now. False: nobody could ask, as without a network. */
+let lastTokenChecked = false;
+export const lastTokenWasChecked = () => lastTokenChecked;
 
 export async function resolveGithubToken(): Promise<string | null> {
   lastTokenSource = null;
+  lastTokenChecked = false;
   // Collect all candidate tokens in priority order, validate the first one that works
   const candidates: { token: string; source: string }[] = [];
 
@@ -231,22 +237,30 @@ export async function resolveGithubToken(): Promise<string | null> {
   });
 
   // Try each candidate — validate with Copilot API, return first that works
+  const { CopilotAccessDenied, resolveCopilotApiToken } = await import('./providers/copilot-token.js');
+  let unknown = false; // Whether one before this could not be asked about.
   for (const candidate of unique) {
     try {
-      const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
       await resolveCopilotApiToken({ githubToken: candidate.token });
       // This token works — sync it to all sources so they stay consistent.
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
       lastTokenSource = candidate.source;
+      lastTokenChecked = true;
       if (candidate.source === 'brainstem') {
         if (!borrowNoticeShown) console.error('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
-      } else if (candidate.token !== cached) { // One that is there already keeps its source: a sign-in stays one.
+      } else if (candidate.token !== cached && !unknown) { // One that is there already keeps its source: a sign-in stays one.
         saveGitHubToken(candidate.token, candidate.source === 'gh-cli' ? 'gh_cli' : candidate.source === 'auth-profile' ? 'manual' : 'env');
       }
       return candidate.token;
-    } catch {
-      // Token doesn't work with Copilot — try next
+    } catch (error) {
+      // Refused: the next one. Without a network nobody knows, so their own sign-in stays, and no other token is saved over it.
+      if (error instanceof CopilotAccessDenied) continue;
+      unknown = true;
+      if (OWN_SIGN_IN.test(candidate.source)) {
+        lastTokenSource = candidate.source;
+        return candidate.token;
+      }
     }
   }
 
@@ -264,24 +278,7 @@ export async function autoAuthIfNeeded(options?: {
   silent?: boolean;
 }): Promise<string | null> {
   const existing = await resolveGithubToken();
-  if (existing) {
-    // Validate the existing token actually works with Copilot
-    try {
-      const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
-      await resolveCopilotApiToken({ githubToken: existing });
-      // Token is valid — save it to the credentials file if not already there, unless it is the brainstem's:
-      // a borrowed sign-in is read fresh every time and never copied (the brainstem owns and refreshes it).
-      if (!loadCachedGitHubToken() && lastTokenSource !== 'brainstem') {
-        saveGitHubToken(existing, 'env');
-      }
-      return existing;
-    } catch {
-      // Token exists but doesn't work with Copilot — fall through to re-auth
-      if (!options?.silent) {
-        console.warn('🦖 Cached GitHub token rejected by Copilot API — re-authenticating…');
-      }
-    }
-  }
+  if (existing) return existing; // Copilot took it, or nobody could ask just now. Neither needs a new sign-in.
 
   // With a model on the person's own machine nobody has to sign in; `openrappter onboard` still offers it.
   if (localSettings()) return null;

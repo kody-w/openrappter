@@ -19,9 +19,13 @@ export interface LocalModelOptions {
 
 /** After a refusal without an end the cloud is left alone this long, then asked again. */
 export const ASK_CLOUD_AGAIN_MS = 10 * 60_000;
+export const ASK_ONCE_MORE_WITHIN_MS = 60_000;
 export const LONGEST_ANSWER_MS = 10 * 60_000;
 /** What fits when the server does not say: 16,384 tokens, at about three bytes each. A small machine reads slowly, so there is a most. */
 const USUAL_TOKENS = 16_384, BYTES_PER_TOKEN = 3, MOST_BYTES = 200_000;
+
+/** The connection went while the answer was on its way. */
+export const brokeOff = (error: unknown) => error instanceof Error && /^terminated$|socket hang up|ECONNRESET/i.test(error.message);
 
 /** Why the cloud cannot answer now, or null when the fault is in the question. */
 export function cloudIsOut(error: unknown): string | null {
@@ -32,7 +36,8 @@ export function cloudIsOut(error: unknown): string | null {
   if (/No GitHub token found/.test(text)) return 'nobody is signed in to it';
   if (/\bHTTP 5\d\d\b/.test(text)) return 'it has a fault';
   if (/\bHTTP 40[13]\b|does not have Copilot/.test(text)) return 'it refuses the sign-in: run openrappter onboard to sign in again';
-  if (error instanceof TypeError && /fetch failed/i.test(text)) return 'it cannot be reached';
+  if (error instanceof TypeError && /fetch failed/i.test(text) || /due to timeout/i.test(text)) return 'it cannot be reached';
+  if (brokeOff(error)) return 'its answer broke off';
   return null;
 }
 

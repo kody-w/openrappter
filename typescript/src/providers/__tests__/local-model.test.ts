@@ -51,6 +51,26 @@ describe('a local model as the backup', () => {
     expect((await p.chat(hello)).content).toBe('from the cloud');
   });
 
+  it('asks once more when an answer breaks off, and then the local model', async () => {
+    const torn = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"choices":')); c.error(new TypeError('terminated')); } }));
+    let n = 0; cloud = () => n++ ? says('from the cloud') : torn();
+    expect((await provider().chat(hello)).content).toBe('from the cloud'); expect(asked).toEqual(['cloud', 'cloud']);
+    asked = []; cloud = torn; let by;
+    expect((await provider().chat(hello, { answered: b => { by = b; } })).content).toBe('from here'); expect(asked).toEqual(['cloud', 'cloud', 'local']); expect(by).toEqual({ model: 'small', why: 'its answer broke off' });
+    asked = []; await expect(new CopilotProvider({ githubToken: 'gh', fetchImpl, local: null }).chat(hello)).rejects.toThrow('terminated'); expect(asked).toEqual(['cloud', 'cloud']);
+    asked = []; const stop = new AbortController(); cloud = () => { stop.abort(); return torn(); };
+    await expect(provider().chat(hello, { signal: stop.signal })).rejects.toThrow(); expect(asked).toEqual(['cloud']);
+  });
+
+  it('blames nobody else when the local model breaks off', async () => {
+    const torn = () => new Response(new ReadableStream({ start(c) { c.error(new TypeError('terminated')); } }));
+    const until = Date.now() + 3_600_000; cloud = () => json({}, 429, { 'Retry-After': '3600' }); local = torn;
+    const p = provider(); await expect(p.chat(hello)).rejects.toMatchObject({ name: 'ModelClosedError' }); expect(asked).toEqual(['cloud', 'local']);
+    await expect(p.chat(hello)).rejects.toSatisfy(e => Math.abs((e as ModelClosedError).until - until) < 5000); // Still known until when.
+    const q = provider(); cloud = torn; await expect(q.chat(hello)).rejects.toThrow('terminated');
+    cloud = () => says('from the cloud'); expect((await q.chat(hello)).content).toBe('from the cloud'); // Well again: asked again.
+  });
+
   it('streams too', async () => {
     cloud = () => { throw new TypeError('fetch failed'); };
     local = body => { expect(body.stream).toBe(true); return new Response('data: {"choices":[{"delta":{"content":"from "}}]}\n\ndata: {"choices":[{"delta":{"content":"here"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'); };
@@ -119,6 +139,7 @@ describe('setting it up', () => {
   });
   it('knows when the cloud is out', () => {
     expect(cloudIsOut(new Error('No GitHub token found. Set GITHUB_TOKEN'))).toMatch(/signed in/); expect(cloudIsOut(new Error('Copilot API error: HTTP 403'))).toMatch(/sign in again/); expect(cloudIsOut(new Error('cannot be compacted safely'))).toBeNull();
+    expect(cloudIsOut(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toMatch(/reached/); expect(cloudIsOut(new DOMException('This operation was aborted', 'AbortError'))).toBeNull();
   });
   it('picks the largest model that leaves room', () => {
     expect(pick(17, 100)?.model).toBe('qwen3:8b'); expect(pick(17, 13)?.model).toBe('qwen3:4b'); expect(pick(4, 100)?.model).toBe('qwen3:1.7b'); expect(pick(64, 100)?.model).toBe('qwen4:35b-a3b'); expect(pick(64, 5)).toBeNull();

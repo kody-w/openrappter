@@ -91,7 +91,7 @@ it('leaves their own model alone when the question was at fault', async () => {
 it('names who is silent rightly', async () => {
   const alone = await go({ found: { here: [splash] }, say: ['hi', ''], hands: { think: async () => ({ text: 'Hi.', by: splash.models[0] }) } });
   expect(alone.lines).toContain('= Hi.'); // It is the one who was asked.
-  let cut = 0; const torn = await go({ found: { token: 't', here: [splash] }, say: ['hi', 'hi', ''], hands: { think: async () => { if (!cut++) throw new Error('socket hang up'); return { text: 'Hi.' }; } } });
+  let cut = 0; const torn = await go({ found: { token: 't', here: [splash] }, say: ['hi', 'hi', ''], hands: { think: async () => { if (!cut++) throw new Error('an odd fault'); return { text: 'Hi.' }; } } });
   expect(torn.lines).toContain('Try it once more, or ask something else.'); expect(torn.lines).toContain('= Hi.');
   let n = 0; const think = async () => { if (!n++) throw new Error('HTTP 503'); return { text: 'Monday.', by: 'qwen4:35b' }; };
   const { lines } = await go({ found: { token: 't', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, say: ['Plan my week', ''], hands: { think } });

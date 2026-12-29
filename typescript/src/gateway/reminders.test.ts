@@ -21,11 +21,13 @@ describe('the time in a sentence', () => {
     ['in 20 minutes', '2026-12-29 14:40'], ['in an hour', '2026-12-29 15:20'], ['in half an hour', '2026-12-29 14:50'], ['in 2h', '2026-12-29 16:20'], ['in 3 days', '2027-1-1 14:20'], ['in a week', '2027-1-5 14:20'],
     ['at 3', '2026-12-29 15:00'], ['at 9', '2026-12-29 21:00'], ['at 2', '2026-12-30 2:00'], ['at 9am', '2026-12-30 9:00'], ['at 3:15 pm', '2026-12-29 15:15'], ['at 15:30', '2026-12-29 15:30'], ['at 09:00', '2026-12-30 9:00'], ['at noon', '2026-12-30 12:00'], ['at midnight', '2026-12-30 0:00'],
     ['tomorrow', '2026-12-30 9:00'], ['tomorrow at 9', '2026-12-30 9:00'], ['tomorrow at 3', '2026-12-30 15:00'], ['at 9 tomorrow', '2026-12-30 9:00'], ['tomorrow evening', '2026-12-30 19:00'], ['tomorrow evening at 8', '2026-12-30 20:00'], ['tomorrow morning at 6', '2026-12-30 6:00'], ['tonight', '2026-12-29 20:00'], ['tonight at 9', '2026-12-29 21:00'], ['this evening', '2026-12-29 19:00'], ['today at 5', '2026-12-29 17:00'], ['today at 9', '2026-12-29 21:00'], ['tonight at 12', '2026-12-30 0:00'], ['tonight at 1', '2026-12-30 1:00'], ['tonight at 12:30 am', '2026-12-30 0:30'], ['at 1 am tonight', '2026-12-30 1:00'], ['Friday night at 2', '2027-1-2 2:00'], ['tomorrow night at 11', '2026-12-30 23:00'], ['at 9.30 tomorrow', '2026-12-30 9:30'], ['2.10 pm', '2026-12-30 14:10'],
+    ['in one hour', '2026-12-29 15:20'], ['in one minute', '2026-12-29 14:21'], ['in an hour and a half', '2026-12-29 15:50'], ['in 2 days at 9', '2026-12-31 9:00'], ['in a week at 3', '2027-1-5 15:00'], ['at 3 in the afternoon', '2026-12-29 15:00'], ['at 9 in the morning', '2026-12-30 9:00'], ['tomorrow at 8 in the evening', '2026-12-30 20:00'],
+    ['at half past 9', '2026-12-29 21:30'], ['tomorrow at half past 9', '2026-12-30 9:30'], ['at quarter to 3', '2026-12-29 14:45'], ['at a quarter past 3', '2026-12-29 15:15'], ['at 5 to 9', '2026-12-29 20:55'],
     ['on Friday', '2027-1-1 9:00'], ['Friday at 3 pm', '2027-1-1 15:00'], ['next Monday at 10', '2027-1-4 10:00'], ['on tuesday at 1pm', '2027-1-5 13:00'], ['on tuesday at 6pm', '2026-12-29 18:00'],
     ['on January 5', '2027-1-5 9:00'], ['on 5 January at 10:30', '2027-1-5 10:30'], ['on the 3rd of March', '2027-3-3 9:00'], ['Dec 31st at 11 pm', '2026-12-31 23:00'], ['May 2, 2028', '2028-5-2 9:00'], ['2027-02-03', '2027-2-3 9:00'], ['2027-02-03 15:00', '2027-2-3 15:00'], ['2027-02-03T07:05', '2027-2-3 7:05'],
   ])('%s', (words, is) => expect(at(timeFrom(words, now))).toBe(is));
 
-  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
+  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10', 'in 2 hours at 9', 'at quarter to 25'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
 
   it('keeps the time of day over a change of the clocks', () => expect(timeFrom('in 200 days', now)!.getHours()).toBe(14));
 
@@ -33,6 +35,7 @@ describe('the time in a sentence', () => {
     ['remind me tomorrow at 9 to call the bank', 'call the bank', '2026-12-30 9:00'], ['Please remind me to call the bank tomorrow at 9.', 'call the bank', '2026-12-30 9:00'],
     ['hey, remind me about the dentist on Friday at 3pm', 'the dentist', '2027-1-1 15:00'], ['remind me in 20 minutes that the pizza is in the oven', 'the pizza is in the oven', '2026-12-29 14:40'],
     ['can you remind me to buy 2 tickets at 5?', 'buy 2 tickets', '2026-12-29 17:00'], ['remind me to read the news in an hour', 'read the news', '2026-12-29 15:20'],
+    ['remind me tomorrow at 9: call the bank', 'call the bank', '2026-12-30 9:00'], ['remind me to log in tomorrow', 'log in', '2026-12-30 9:00'], ['remind me at 5 to 9 to call', 'call', '2026-12-29 20:55'],
     ['remind me to call the bank at 9:30 tomorrow', 'call the bank', '2026-12-30 9:30'], ['remind me at 5 that the movie starts tomorrow', 'the movie starts tomorrow', '2026-12-29 17:00'], ['remind me at 9 to call about the trip in 2 days', 'call about the trip in 2 days', '2026-12-29 21:00'],
     ['remind me at 8 pm to set the alarm for tomorrow at 6', 'set the alarm for tomorrow at 6', '2026-12-29 20:00'], ['remind me to go to bed tonight at 12', 'go to bed', '2026-12-30 0:00'], ['remind me at 5 to pay Bob 12.50', 'pay Bob 12.50', '2026-12-29 17:00'], ['remind me to pay Bob 12.50 at 5', 'pay Bob 12.50', '2026-12-29 17:00'],
     ['set a reminder for 5pm to feed the cat', 'feed the cat', '2026-12-29 17:00'], ['Remind me to call Kim at home tomorrow', 'call Kim at home', '2026-12-30 9:00'], ['remind me at 10:30 to call', 'call', '2026-12-29 22:30'],
@@ -42,7 +45,7 @@ describe('the time in a sentence', () => {
     expect(it).toBeTypeOf('object');
     if (typeof it === 'object') expect([it.what, at(it.when)]).toEqual([what, when]);
   });
-  it.each(['to call Bob on Monday about the meeting at 3', 'to call Bob before 5 pm', 'to send the report by friday', 'to read chapter 3 of May in an hour', 'to call at 5 or at 6'])('asks back: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('unclear'));
+  it.each(['to call Bob on Monday about the meeting at 3', 'to call Bob before 5 pm', 'to send the report by friday', 'to read chapter 3 of May in an hour', 'to call at 5 or at 6', 'to be there from 3 to 5 pm', 'to call last friday', 'to say hi to Sunday', 'to watch the show called Tomorrow'])('asks back: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('unclear'));
   it.each(['to water the plants every monday at 9', 'every day at 9 to stretch', 'daily to stretch', 'to stretch every other friday', 'to take the pill daily at 9'])('sees that it comes again: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('again'));
   it('is quick with long input', () => {
     const start = performance.now();
@@ -144,6 +147,18 @@ describe('a reminder', () => {
     const ai = { getResponse: vi.fn().mockResolvedValue({ content: 'Fine', agentLogs: [] }) };
     await chatReply(ai, { ...kim, text: 'Again in ten minutes' });
     expect(ai.getResponse.mock.calls[0][0]).toContain('told the person here: Reminder: call');
+  });
+
+  it('tells the AI only one thing of a reminder that could not be sent', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    askedIn.run(kim, () => setReminder('call', now));
+    const to = there(vi.fn(async () => { throw new Error('socket hang up'); }));
+    for (let n = 0; n < 6; n++) { await remind(assistant, to, page()); vi.setSystemTime(Date.now() + 5 * 3_600_000 - 3_700_000); }
+    expect(to.sendMessage).toHaveBeenCalledTimes(5);
+    const ai = { getResponse: vi.fn().mockResolvedValue({ content: 'Fine', agentLogs: [] }) };
+    await chatReply(ai, { ...kim, text: 'And?' });
+    expect(ai.getResponse.mock.calls[0][0]).toContain('could not be sent'); expect(ai.getResponse.mock.calls[0][0]).not.toContain('told the person here');
+    quiet.mockRestore();
   });
 
   it('is nothing for another member of the pack, and a caller without a chat sees only what has none', async () => {

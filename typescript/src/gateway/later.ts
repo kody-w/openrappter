@@ -293,6 +293,7 @@ export async function drainLater(
         } else {
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
         }
+        if (entry.reminder) news.set(place(entry), [...news.get(place(entry)) ?? [], `OpenRappter told the person here: ${entry.answer}`].slice(-5)); // "Again in ten minutes" means this one.
       } catch (error) {
         const more = beganWith(error);
         if (more.length) update(path, id, { began: keepBegan([...entry.began ?? [], ...more]) });
@@ -313,7 +314,6 @@ export async function drainLater(
         }
         news.set(place(entry), [...news.get(place(entry)) ?? [], `Your answer to these words of the person could not be sent, or perhaps it was, and the person was not told of that: ${JSON.stringify(entry.text.slice(0, 200))}.`].slice(-5));
       }
-      if (entry.reminder) news.set(place(entry), [...news.get(place(entry)) ?? [], `OpenRappter told the person here: ${entry.answer}`].slice(-5)); // "Again in ten minutes" means this one.
       update(path, id);
     }
   } finally {

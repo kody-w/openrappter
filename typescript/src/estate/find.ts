@@ -15,8 +15,10 @@ export type Found = {
   loose: boolean;
   /** Anywhere in Downloads: it may be somebody else's, and its date is that of the download. */
   downloaded: boolean;
+  /** The folder of the repo it is in, or else the second one below the home folder. */
+  project: string;
 };
-export type Search = { found: Found[]; copies: number; private: string[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
+export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
 
 const LARGEST = 1024 ** 2;
 const never = new Set(['.git', 'node_modules', '__pycache__', 'site-packages', 'venv', '.venv', '.cache', '.cargo', '.rustup', '.npm', '.pnpm-store',
@@ -49,6 +51,19 @@ function about(kind: Kind, path: string, text: string) {
 const AT_ONCE = 16;
 /** A `.git` that is a file: a linked worktree has its real one elsewhere, a submodule is a repo of its own. */
 const linked = (file: string) => { try { return /[\\/]worktrees[\\/]/.test(readFileSync(file, 'utf8')); } catch { return true; } };
+/** The project a file belongs to. Asked once for each folder. */
+function projectIn(home: string) {
+  const known = new Map<string, string>();
+  const top = (dir: string) => join(home, ...dir.slice(home.length + 1).split(sep).slice(0, 2));
+  return (dir: string): string => {
+    let found = known.get(dir);
+    if (!found) {
+      for (let at = dir; ; at = dirname(at)) { if (existsSync(join(at, '.git'))) { found = at; break; } if (at === home || dirname(at) === at) break; }
+      known.set(dir, found ??= dir.startsWith(home + sep) ? top(dir) : dir);
+    }
+    return found;
+  };
+}
 function inRepo(dir: string): boolean {
   for (let at = dir; ; at = dirname(at)) { if (existsSync(join(at, '.git'))) return true; if (dirname(at) === at) return false; }
 }
@@ -58,6 +73,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
   const start = Date.now(), skipped = new Set(skip);
   const all: Found[] = [], secrets: string[] = [], sent: string[] = [];
   let folders = 0, copies = 0, closed = 0;
+  const project = projectIn(home);
   // Always from the person's home folder, wherever the search began.
   const loose = new Set([home, join(home, 'Downloads'), join(home, 'Desktop')].filter(dir => !inRepo(dir)));
   const waiting = [root];
@@ -77,7 +93,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
         if (!it || (kind === 'agent' && isCharacter(it.text))) continue; // A character card is worn, not used as a tool.
         if (secret.test(it.text)) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
-        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir) });
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };
@@ -91,5 +107,5 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
   });
   const contents = new Set<string>();
   for (const f of all) { const id = `${f.kind}:${f.sha256}`; if (contents.has(id)) copies++; else contents.add(id); }
-  return { found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
+  return { home, found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
 }

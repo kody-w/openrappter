@@ -20,6 +20,16 @@ type Theme = typeof themes[number] | typeof rest;
 export const themeOf = (f: Pick<Found, 'name' | 'description' | 'category'>): Theme =>
   themes.find(t => f.category && t.is.test(f.category)) ?? themes.find(t => t.is.test(f.name.replace(/[_-]/g, ' '))) ?? themes.find(t => t.is.test(f.description)) ?? rest;
 
+/** So many leftovers of one project are a rappter of their own: its parts were made to work together. */
+const OWN_PROJECT = 5;
+const plainFolder = /^(?:src|repo|repos|app|apps|agents|main|code|lib|packages|projects|github|skills|\W*)$/i;
+/** What to call the rappter of a project: its folder, or the one above when that says nothing. */
+function calledAfter(project: string) {
+  const name = [basename(project), basename(dirname(project))].map(n => n.replace(/^\.+/, '')).find(n => !plainFolder.test(n));
+  const words = (name ?? '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 4), id = words.join('-').toLowerCase().normalize('NFKD').replace(/[^a-z0-9-]/g, '').slice(0, 40);
+  return /^[a-z]/.test(id) && ![...themes, rest].some(t => t.id === id) ? { id, name: words.map(w => w[0].toUpperCase() + w.slice(1)).join(' ') } : undefined;
+}
+
 export type Rappter = { id: string; name: string; emoji: string; what: string; agents: Found[]; skills: Found[] };
 export type Plan = { rappters: Rappter[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
 
@@ -36,8 +46,12 @@ export function plan(s: Search): Plan {
   }
   const kept = new Set([...best.values()].map(f => `${f.kind}:${f.sha256}`));
   const rappters = new Map<string, Rappter>();
+  const left = new Map<string, number>();
+  const mayOwn = (f: Found) => f.kind === 'agent' && !f.downloaded && !f.loose && themeOf(f) === rest && f.project !== s.home;
+  for (const f of best.values()) if (mayOwn(f)) left.set(f.project, (left.get(f.project) ?? 0) + 1);
   for (const f of best.values()) {
-    const { id, name, emoji, what } = themeOf(f);
+    const own = mayOwn(f) && left.get(f.project)! >= OWN_PROJECT ? calledAfter(f.project) : undefined;
+    const { id, name, emoji, what } = own ? { ...own, emoji: '🧩', what: `what belongs to ${own.name}` } : themeOf(f);
     const r = rappters.get(id) ?? { id, name, emoji, what, agents: [], skills: [] };
     r[f.kind === 'agent' ? 'agents' : 'skills'].push(f);
     rappters.set(id, r);

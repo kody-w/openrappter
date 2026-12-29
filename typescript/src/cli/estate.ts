@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
+import { writeMap } from '../estate/map.js';
 import { unchosen } from '../agents/python.js';
 import { homeDir } from '../lan/peers.js';
 
@@ -92,6 +93,10 @@ export function registerEstateCommand(program: Command): void {
     if (!p.tidy.length) return console.log('There are no loose copies to move.');
     console.log(p.tidy.map(f => `  ${f.path}`).join('\n'));
     if (await yes(`Move these ${p.tidy.length} aside?`, o.yes)) doTidy(p); else console.log('Nothing was changed. Without a question: --yes');
+  }));
+  cmd.command('map').description('Write one page that says where each agent and skill is, with its copies and other versions').option('--in <folder>', 'Search only there').action(safe(async (o: { in?: string }) => {
+    const { file, count } = writeMap(homeDir(), await look(o.in));
+    console.log(`${count} agents and skills, and where each one is: ${file}`);
   }));
   cmd.command('undo').description('Take back the last build or tidy').action(safe(() => {
     const { what, back, kept } = undo(homeDir());

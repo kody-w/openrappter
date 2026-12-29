@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
+import { places, writeMap } from './map.js';
+import { EstateAgent } from '../agents/EstateAgent.js';
+import { answer, listOpen } from '../needs/index.js';
 import { told } from '../cli/estate.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
@@ -153,4 +156,43 @@ it('leaves out what another computer put in the Brainstem, until somebody here c
   save(join(home, 'config.json'), JSON.stringify({ absorb: { active: { 'brainstem-agent:film_agent.py': hash(Buffer.from(text)) } } }));
   expect(names(await see())).toEqual(['film_agent', 'mine_agent']);
   save(join(home, 'config.json'), '{}'); writeFileSync(sent[0], agent('Film', 'video, and I changed it')); expect(names(await see())).toEqual(['film_agent', 'mine_agent']);
+});
+
+it('makes a rappter of a project whose parts fit no other, and leaves single ones with the rest', async () => {
+  mkdirSync(join(root, 'code/pip-app/.git'), { recursive: true });
+  for (const n of ['one', 'two', 'three', 'four', 'five']) put(`code/pip-app/brain/agents/${n}_agent.py`, agent(n, `Asks ${n}`));
+  put('code/pip-app/film_agent.py', agent('Film', 'Makes a video')); // It fits one, so it goes there.
+  mkdirSync(join(root, 'other/.git'), { recursive: true }); put('other/lone_agent.py', agent('Lone', 'Nods'));
+  for (const n of ['a', 'b', 'c', 'd', 'e']) put(`Downloads/stuff/${n}x_agent.py`, agent(`${n}x`, 'Nods')); // A download names no rappter.
+  const p = await look();
+  expect(p.rappters.map(r => [r.id, r.name, r.agents.length]).sort()).toEqual([['helper', 'Helper', 6], ['maker', 'Maker', 1], ['pip-app', 'Pip App', 5]]);
+  build(home, p);
+  expect(readdirSync(join(home, 'rappters/pip-app/agents'))).toHaveLength(5);
+  expect(JSON.parse(readFileSync(join(home, 'souls/pip-app.json'), 'utf8'))).toMatchObject({ name: 'Pip App' });
+  expect(build(home, await look()).rappters.map(r => r.id).sort()).toEqual(['helper', 'maker', 'pip-app']); // Again gives the same.
+});
+
+it('writes down where each one is, with its copies and other versions', async () => {
+  const now = agent('Film', 'Makes a [video]');
+  const best = put('a/film_agent.py', now, 9), copy = put('b/film_agent.py', now, 3), old = put('c/film_agent.py', agent('Film', 'old'), 1);
+  const p = await look();
+  expect(places(p)).toMatchObject([{ name: 'film_agent', rappter: 'maker', path: best, copies: [copy], versions: [old] }]);
+  const { file, count } = writeMap(home, p), page = readFileSync(file, 'utf8');
+  expect(count).toBe(1); expect(page).toContain('Makes a \\[video\\]'); expect(page).toContain('other version');
+});
+
+it('does all of it as an agent without a model, and changes something only after a yes', async () => {
+  vi.stubEnv('OPENRAPPTER_HOME', home); mkdirSync(home, { recursive: true });
+  try {
+    put('work/film_agent.py', agent('Film', 'Makes a video')); const loose = put('Downloads/film_agent.py', agent('Film', 'Makes a video'));
+    const estate = new EstateAgent(root), ask = async (action: string) => JSON.parse(await estate.perform({ action })) as { status: string; message: string; approval?: string };
+    const yes = async () => { const [card] = await listOpen(); await answer(card.id, 1, 'test'); };
+    expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them exact copies[\s\S]*Maker: 1 agents/);
+    expect((await ask('map')).message).toContain('MAP.md');
+    expect(await ask('build')).toMatchObject({ approval: 'pending' }); expect(existsSync(join(home, 'rappters'))).toBe(false);
+    await yes(); expect(await ask('build')).toMatchObject({ status: 'success', message: expect.stringContaining('Maker') });
+    expect(await ask('tidy')).toMatchObject({ approval: 'pending' }); await yes();
+    expect((await ask('tidy')).message).toContain('1 moved aside'); expect(existsSync(loose)).toBe(false);
+    expect(await ask('undo')).toMatchObject({ approval: 'pending' }); await yes(); await ask('undo'); expect(existsSync(loose)).toBe(true);
+  } finally { vi.unstubAllEnvs(); }
 });

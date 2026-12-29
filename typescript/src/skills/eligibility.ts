@@ -79,13 +79,18 @@ export function resolveSkillMetadata(
   const openclaw = (metaObj.openclaw ?? metaObj.openrappter ?? metaObj) as Record<string, unknown>;
   if (!openclaw || typeof openclaw !== 'object') return null;
 
+  // Anybody can write such a head. What has another shape than it should counts as not said.
+  const text = (value: unknown) => typeof value === 'string' ? value : undefined;
+  const texts = (value: unknown) => typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : undefined;
+  const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+  const { requires, install } = openclaw;
   return {
-    emoji: openclaw.emoji as string | undefined,
-    skillKey: openclaw.skillKey as string | undefined,
-    primaryEnv: openclaw.primaryEnv as string | undefined,
-    os: openclaw.os as string[] | undefined,
-    requires: openclaw.requires as SkillRequirements | undefined,
-    install: openclaw.install as SkillInstallSpec[] | undefined,
+    emoji: text(openclaw.emoji),
+    skillKey: text(openclaw.skillKey),
+    primaryEnv: text(openclaw.primaryEnv),
+    os: texts(openclaw.os),
+    requires: isObject(requires) ? { ...requires, bins: texts(requires.bins), anyBins: texts(requires.anyBins), env: texts(requires.env), config: texts(requires.config) } : undefined,
+    install: Array.isArray(install) ? install.filter(isObject).map(one => ({ ...one, bins: texts(one.bins), formula: text(one.formula), module: text(one.module) }) as SkillInstallSpec) : undefined,
   };
 }
 

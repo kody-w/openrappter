@@ -51,7 +51,8 @@
     "!dist/**/*.test.*",
     "!dist/**/__tests__/",
     "!dist/**/__mocks__/",
-    "bin/"
+    "bin/",
+    "skills/"
   ],
   "dependencies": {
     "@clack/prompts": "^0.7.0",

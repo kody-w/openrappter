@@ -3,10 +3,7 @@
  * It only reads. The work itself is done by the other agents, which ask where they always ask.
  */
 import { BasicAgent } from './BasicAgent.js';
-import { readRegular } from '../lan/holding-files.js';
-import { mySkills, needs } from '../skills/bundled.js';
-
-const largest = 1024 ** 2;
+import { instructions, mySkills, needs } from '../skills/bundled.js';
 
 export class SkillsAgent extends BasicAgent {
   constructor() {
@@ -23,16 +20,17 @@ export class SkillsAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
-    const skills = await mySkills(), asked = text(kwargs.name);
+    const said = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+    const skills = await mySkills(), asked = said(kwargs.name);
     if (kwargs.action === 'read' || asked && !kwargs.action) {
       const skill = skills.find(s => s.name.toLowerCase() === asked.toLowerCase());
-      const instructions = skill && readRegular(skill.path, largest)?.toString();
-      if (!skill || !instructions) return JSON.stringify({ status: 'error', message: `There is no skill ${asked || 'without a name'}. "list" says which there are.` });
-      const missing = needs(skill);
-      return JSON.stringify({ status: 'success', skill: skill.name, ...(missing.length ? { ready: false, needs: missing } : { ready: true }), instructions });
+      if (!skill) return JSON.stringify({ status: 'error', message: `There is no skill ${asked || 'without a name'}. "list" says which there are.` });
+      const missing = needs(skill), text = instructions(skill);
+      if (!text) return JSON.stringify({ status: 'error', message: `The skill ${skill.name} cannot be read. ${missing.join('. ')}` });
+      return JSON.stringify({ status: 'success', skill: skill.name, ...(skill.member ? { from: 'another member of the pack, not the person you work for' } : {}),
+        ...(missing.length ? { ready: false, needs: missing } : { ready: true }), instructions: text });
     }
-    const words = text(kwargs.query).toLowerCase().split(/\s+/);
+    const words = said(kwargs.query).toLowerCase().split(/\s+/);
     const found = skills.filter(s => words.every(w => `${s.name} ${s.description}`.toLowerCase().includes(w)));
     const ready = found.filter(s => !s.eligibility.blocked);
     return JSON.stringify({

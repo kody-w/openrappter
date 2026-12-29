@@ -170,4 +170,11 @@ describe('changeEnv', () => {
     await changeEnv({ A: '1' }, file); // One that failed holds up no other.
     expect(await loadEnv(file)).toEqual({ A: '1' });
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('still saves where the folder takes no new file', async () => {
+    const folder = path.join(tmpDir, 'closed'), file = path.join(folder, '.env');
+    await fs.mkdir(folder); await fs.writeFile(file, 'A=1\n'); await fs.chmod(folder, 0o500);
+    try { await changeEnv({ B: '2' }, file); expect(await loadEnv(file)).toEqual({ A: '1', B: '2' }); }
+    finally { await fs.chmod(folder, 0o700); }
+  });
 });

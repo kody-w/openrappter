@@ -91,7 +91,7 @@ export class OpenRappterLogs extends LitElement {
   render() {
     const shown = this.shown();
     return html`
-      <p>What OpenRappter said since it started, up to the last 500 lines. Anything that looks like a password or token is left out.</p>
+      <p>What OpenRappter said since it started, up to the last 500 lines. Passwords and tokens it can recognize are left out, but names and messages can be in it: look before you pass it on.</p>
       ${this.error ? html`<p role="alert" class="wrong">${this.error}</p>` : nothing}
       <div class="bar">
         <input type="search" aria-label="Search the log" placeholder="Search" .value=${this.words} @input=${(e: Event) => { this.words = (e.target as HTMLInputElement).value; }}>

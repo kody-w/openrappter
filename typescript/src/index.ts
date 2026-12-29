@@ -716,6 +716,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       installed: true,
       needs: needs(s),
       own: s.own,
+      member: s.member,
       source: s.own ? 'local' : 'builtin',
     }));
   });

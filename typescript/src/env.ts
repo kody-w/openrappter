@@ -41,15 +41,22 @@ export function parseEnv(data: string): Record<string, string> {
 async function writeEnv(content: string, filePath: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const file = await fs.realpath(filePath).catch(() => filePath), next = `${file}.${randomUUID()}.tmp`;
-  try {
-    await fs.writeFile(next, content, { mode: 0o600 });
-    await fs.rename(next, file).catch(async (error: NodeJS.ErrnoException) => {
-      // One file given to a container, or held open by another program on Windows: it cannot be replaced, only written.
-      if (!['EBUSY', 'EXDEV', 'EPERM', 'EACCES'].includes(error.code ?? '')) throw error;
-      await fs.writeFile(file, content, { mode: 0o600 });
-      await fs.rm(next, { force: true });
-    });
-  } catch (error) { await fs.rm(next, { force: true }); throw error; }
+  // A folder that takes no new file, one file given to a container, or one held open by another program on Windows: such a
+  // file cannot be replaced, only written.
+  const refused = (error: NodeJS.ErrnoException) => ['EBUSY', 'EXDEV', 'EPERM', 'EACCES'].includes(error.code ?? '');
+  const inPlace = () => fs.writeFile(file, content, { mode: 0o600 });
+  try { await fs.writeFile(next, content, { mode: 0o600 }); }
+  catch (error) {
+    await fs.rm(next, { force: true }).catch(() => undefined);
+    if (!refused(error as NodeJS.ErrnoException)) throw error;
+    return inPlace();
+  }
+  try { await fs.rename(next, file); }
+  catch (error) {
+    if (refused(error as NodeJS.ErrnoException)) await inPlace(); // Broken off half way, the whole of it is still in the other file.
+    await fs.rm(next, { force: true });
+    if (!refused(error as NodeJS.ErrnoException)) throw error;
+  }
 }
 
 /** The whole file anew. To set one thing in it, use `changeEnv`. */

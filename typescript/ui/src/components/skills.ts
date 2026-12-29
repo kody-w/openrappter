@@ -14,6 +14,8 @@ interface Skill {
   needs?: string[];
   /** The owner's own, from ~/.openrappter/skills. */
   own?: boolean;
+  /** It came from another member of the pack. */
+  member?: boolean;
 }
 
 @customElement('openrappter-skills')
@@ -84,10 +86,10 @@ export class OpenRappterSkills extends LitElement {
     `;
   }
 
-  private renderSkill({ name, description, enabled, needs = [], own }: Skill) {
+  private renderSkill({ name, description, enabled, needs = [], own, member }: Skill) {
     return html`
       <details>
-        <summary><strong>${name}</strong>${own ? ' · yours' : ''} <span>${description}</span></summary>
+        <summary><strong>${name}</strong>${member ? ' · from your pack' : own ? ' · yours' : ''} <span>${description}</span></summary>
         <div class="more">
           ${enabled ? html`<div class="row"><button @click=${() => this.use(name)}>Use it in the chat</button></div>` : html`<h3>What it needs</h3>${needs.map(n => {
             const [what, how] = n.split(/: (?=(?:brew|go) install )/);

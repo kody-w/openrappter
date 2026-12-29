@@ -193,8 +193,9 @@ export class TelegramChannel extends BaseChannel {
 
         try {
           await this.callApi('sendMessage', payload);
-        } catch {
-          // Fallback to plain text if MarkdownV2 parsing fails
+        } catch (error) {
+          // Plain text only where Telegram refused the formatting. After any other error the message can have arrived.
+          if (!/^Telegram API sendMessage: 400\b/.test((error as Error).message)) throw i || msg.attachments?.length ? new Error(`Only a part was sent: ${(error as Error).message}`) : error;
           payload.text = msg.content.slice(
             i * MAX_MESSAGE_LENGTH,
             (i + 1) * MAX_MESSAGE_LENGTH,

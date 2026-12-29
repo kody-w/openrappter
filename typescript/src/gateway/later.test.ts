@@ -418,13 +418,13 @@ describe('a later answer that cannot be sent', () => {
   it('goes out five times at most, and the AI hears of it in that chat', async () => {
     const assistant = { getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true };
     saveForLater(mine);
-    const to = channels(async () => { throw new Error('fetch failed'); });
+    const to = channels(async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } }); });
     await aDay(assistant, to);
     expect(to.sendMessage).toHaveBeenCalledTimes(5);
     expect(assistant.getResponse).toHaveBeenCalledTimes(1);
     expect(readFileSync(path, 'utf8')).toBe('');
     await chatReply(assistant, { ...mine, text: 'And?' });
-    expect(assistant.getResponse.mock.calls[1][0]).toContain('could not be sent');
+    expect(assistant.getResponse.mock.calls[1][0]).toMatch(/^\[Since your last answer\. Your answer to these words of the person could not be sent[^]*"Hello\\nthere"\.\]\n\nAnd\?$/);
   });
 
   it('goes out once when an outage is over', async () => {
@@ -435,14 +435,42 @@ describe('a later answer that cannot be sent', () => {
     expect(to.sendMessage).toHaveBeenCalledTimes(2);
   });
 
+  it('waits as long as it takes while there is no way to that chat', async () => {
+    let down = true;
+    const to = channels(async () => { if (down) throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new AggregateError([{ code: 'ENETUNREACH' }, { code: 'EHOSTUNREACH' }])) }); });
+    const assistant = { getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true };
+    saveForLater(mine);
+    await aDay(assistant, to);
+    down = false;
+    vi.mocked(to.sendMessage).mockClear();
+    await aDay(assistant, to);
+    expect(to.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not held up by a clock that was set back', async () => {
+    let calls = 0;
+    const to = channels(async () => { if (++calls < 3) throw new Error('socket hang up'); }), assistant = { getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true };
+    saveForLater(mine);
+    await drainLater(assistant, to, server);
+    await drainLater(assistant, to, server); // The next try is in half an hour.
+    await drainLater(assistant, to, server);
+    expect(calls).toBe(2);
+    vi.setSystemTime(Date.now() - 3 * 86_400_000);
+    await drainLater(assistant, to, server);
+    expect(calls).toBe(3);
+  });
+
   it('waits for an AI that is out as long as it takes, but not for a fault of another kind', async () => {
     const out = { getResponse: vi.fn().mockRejectedValue(new Error('fetch failed')), isAvailable: async () => true };
     saveForLater(mine);
     await aDay(out, channels(async () => {}));
     expect(readFileSync(path, 'utf8')).toContain('Hello');
     const broken = { getResponse: vi.fn().mockRejectedValue(new Error('something odd')), isAvailable: async () => true };
-    await aDay(broken, channels(async () => {}));
+    const told = channels(async () => {});
+    await aDay(broken, told);
     expect(broken.getResponse).toHaveBeenCalledTimes(5);
     expect(readFileSync(path, 'utf8')).toBe('');
+    expect(told.sendMessage).toHaveBeenCalledTimes(1);
+    expect(told.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringMatching(/^I tried 5 times to answer this and could not: "Hello/) }));
   });
 });

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { delimiter, join } from 'node:path';
@@ -112,7 +112,7 @@ posix('CleanUp clears only old files on its list, after a yes, and a model canno
 posix('ColdStore stores in pieces, compares, moves to the Trash and brings back the same', async () => {
   const folder = join(home, 'old-films'), big = Array.from({ length: 9000 }, (_, n) => `${n * 7919 % 100003}`).join(' ');
   put(join(folder, 'a.txt'), big); put(join(folder, 'in', 'ü b.txt'), 'two'); mkdirSync(join(folder, 'empty')); chmodSync(join(folder, 'in'), 0o700);
-  put(join(home, '.cold-store', 'receipts.jsonl'), '{"tag": "cut o'); symlinkSync('a.txt', join(folder, 'link'));
+  put(join(home, '.cold-store', 'receipts.jsonl'), '{"tag": "cut o'); symlinkSync('a.txt', join(folder, 'link')); lutimesSync(join(folder, 'link'), 1e9, 1e9);
   const done = await yes('ColdStore', { action: 'store', query: 'old-films' });
   expect(done.message).toMatch(/is in the Trash/);
   expect(existsSync(folder)).toBe(false);
@@ -123,6 +123,7 @@ posix('ColdStore stores in pieces, compares, moves to the Trash and brings back 
   expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe(big);
   expect(readFileSync(join(folder, 'in', 'ü b.txt'), 'utf8')).toBe('two');
   expect(existsSync(join(folder, 'empty'))).toBe(true);
+  expect(Math.round(lstatSync(join(folder, 'link')).mtimeMs)).toBe(1e12);
   expect(statSync(join(folder, 'in')).mode & 0o777).toBe(0o700);
   expect(readdirSync(home).filter(n => n.startsWith('.cold-store-'))).toEqual([]);
 }, 60_000);

@@ -331,6 +331,8 @@ def compare(repo, tag, pieces, sums, into=None):
                 seen[m.name] = "link " + m.linkname
                 if target:
                     target.symlink_to(m.linkname)
+                    if os.utime in os.supports_follow_symlinks:  # The link's own date, not that of what it leads to.
+                        os.utime(target, (m.mtime, m.mtime), follow_symlinks=False)
             elif m.isreg():
                 h, source, out = hashlib.sha256(), tar.extractfile(m), open(target, "xb") if target else None
                 try:

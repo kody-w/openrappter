@@ -244,9 +244,9 @@ describe('a reminder', () => {
   it('sets nothing where a time is left over or could be two', () => {
     const is = (sentences: string[]) => sentences.map(words => { const it = timerFrom(words, now); return [words, typeof it === 'object' ? at(it.when) : it]; });
     const unclear = ['set an alarm for tomorrow for 7 am', 'set an alarm for friday for 7', 'set an alarm for january 5 for 9 am', 'set an alarm for 7 for tomorrow', 'set an alarm for 7 for tomorrow morning', 'set an alarm for 7 am for monday', 'set an alarm for monday to friday at 7', 'set an alarm for monday to friday at 7 am', 'set an alarm for 7 am monday to friday',
-      'set an alarm for 5 minutes to 9', 'set an alarm for 10 minutes to 7 pm', 'set a 10 minute timer for tomorrow at 9', 'set an alarm for 7 to 8 am', 'set an alarm for 9 to 5', 'set an alarm for 9 to noon', 'wake me up at 7 to 8', 'set a timer for 5 minutes to 10 minutes', 'set an alarm for 7 am to call Kim on friday'];
+      'set an alarm for 5 minutes to 9', 'set an alarm for 10 minutes to 7 pm', 'set a 10 minute timer for tomorrow at 9', 'set an alarm for 7 to 8 am', 'set an alarm for 9 to 5', 'set an alarm for 9 to noon', 'wake me up at 7 to 8', 'set a timer for 5 minutes to 10 minutes', 'set an alarm for 7 am to call Kim on friday', 'set an alarm for 7 for the morning', 'set an alarm for 7 for morning', 'set a timer for 20 minutes to nine', 'set an alarm for 9 to six', 'set an alarm for 7 am to nine'];
     expect(is(unclear)).toEqual(unclear.map(words => [words, 'unclear']));
-    const again = ['set an alarm for 7 am every day', 'set an alarm for 7 am for every day', 'set an alarm for 7 am for weekdays', 'set an alarm for 7 am to take pills every day', 'set an alarm for every day at 7', 'set a timer for 5 minutes for each egg'];
+    const again = ['set an alarm for 7 am every day', 'set an alarm for 7 am for every day', 'set an alarm for 7 am for weekdays', 'set an alarm for 7 am to take pills every day', 'set an alarm for every day at 7', 'set a timer for 5 minutes for each egg', 'set an alarm for 7 am for mondays', 'set an alarm for 7 am for all days', 'set an alarm for 7 am for mornings', 'set an alarm for 7 am for the week', 'set an alarm for 7 am for the next 3 days'];
     expect(is(again)).toEqual(again.map(words => [words, 'again']));
     const ask = ['set a timer', 'set a timer for 5', 'set an alarm']; expect(is(ask)).toEqual(ask.map(words => [words, 'when']));
     expect(is(['set a timer for 30 seconds', 'a 30 second timer', 'set a timer for 0 minutes', 'set an alarm for tomorrow at 6:30']).map(one => one[1])).toEqual(['short', 'short', 'short', 'half']);
@@ -254,7 +254,7 @@ describe('a reminder', () => {
 
   it('leaves to the AI what only sounds like a timer', () => {
     for (const words of ['set a timer in Python', 'what is a timer?', 'set a timer for 5 minutes in my React app', 'set a timer for 5 minutes to run in my app', 'set a 5 minute timer to fire the callback in my code', 'timer', 'timer 5', 'alarm systems for a house', 'the alarm at 3 am', 'alarm on Friday', 'start the timer function', 'set an alarm system up at 5 houses',
-      'give me a timer for the web', 'wake me when it is done', 'set the timer of the oven', 'set a timer for 5 to 10 minutes', 'set a timer for 7 am', 'how do I set a timer for 5 minutes', 'the 5 minute timer did not work']) expect([words, timerFrom(words, now)]).toEqual([words, undefined]);
+      'give me a timer for the web', 'wake me when it is done', 'set the timer of the oven', 'set a timer for 5 to 10 minutes', 'set a timer for 7 am', 'how do I set a timer for 5 minutes', 'the 5 minute timer did not work', 'the 5 minute timer', 'the timer for 5 minutes']) expect([words, timerFrom(words, now)]).toEqual([words, undefined]);
   });
 
   it('sets and cancels a timer in plain words, and takes nothing away that is not certain', async () => {
@@ -272,6 +272,17 @@ describe('a reminder', () => {
     const typed = /Say: (.+)$/.exec(String(await say('cancel my reminder')))![1]; expect(await say(typed)).toContain('will not remind you'); expect(reminders()).toHaveLength(2);
     await askedIn.run(kim, async () => { expect(await say('cancel the reminder about the alarm')).toBeUndefined(); expect(await say(`Reminder remove ${reminders()[0].id}`)).toBeUndefined(); }); // Another chat.
     expect(reminders()).toHaveLength(2);
+  });
+
+  it('cancels a timer by how long it was set for, not by a number that stands in it', async () => {
+    const say = (words: string) => asked(words, tools);
+    for (const [set, others, right] of [['1 hour 30 minutes', ['30 minutes', '1 hour'], '90 minutes'], ['1 hour 5 minutes', ['5 minutes'], '1 hour and 5 minutes'], ['1.5 hours', ['5 hours'], 'an hour and a half'], ['half an hour', ['an hour'], 'thirty minutes'], ['5 minutes', ['15 minutes'], 'five minutes']] as const) {
+      await say(`set a timer for ${set}`);
+      for (const other of others) expect([other, await say(`cancel the timer for ${other}`)]).toEqual([other, expect.stringContaining('There is no such timer')]);
+      expect(await say(`cancel the timer for ${right}`)).toContain('will not remind you'); expect(reminders()).toEqual([]);
+    }
+    await say('remind me tomorrow at 9 to not call the bank'); expect(await say('cancel the reminder to call the bank')).toContain('There is no such reminder');
+    expect(await say('remove the timer of the app')).toBeUndefined();
   });
 
   it('says when nothing runs that could remind', async () => {

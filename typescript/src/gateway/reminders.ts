@@ -156,14 +156,19 @@ const PLEASE = String.raw`^(?:(?:ok|okay|hey|please|(?:can|could|will|would) you
 const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, 'twenty-five': 25, 'twenty five': 25, thirty: 30, forty: 40, 'forty-five': 45, 'forty five': 45, fifty: 50, sixty: 60, ninety: 90, 'half an': 0.5, 'half a': 0.5, 'a quarter of an': 0.25 };
 const N = String.raw`\d{1,4}(?:\.5)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|')}`;
 const LONG = String.raw`(?:(?<h>${N})[ -]?(?:hours?|hrs?|h)\b(?<more> and a half)?(?:,? (?:and )?(?<hm>${N})[ -]?(?:minutes?|mins?|m)\b)?|(?<m>${N})[ -]?(?:minutes?|mins?|m)\b(?<more2> and a half)?|(?<s>${N}|a few)[ -]?(?:seconds?|secs?|s)\b)`;
+/** How many minutes that is. */
+const lasts = (g: Record<string, string | undefined>) => { const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word); return g.h ? (n(g.h) + (g.more ? 0.5 : 0)) * 60 + n(g.hm) : n(g.m) + (g.more2 ? 0.5 : 0); };
 const LABEL = String.raw`(?: (?:to|for|called) (?<label>.+))?`;
 /** A timer runs for a while: "set a timer for 5 minutes", "a 10 minute timer for the pasta", "timer 20 min". */
-const TIMERS = [String.raw`(?:(?:set|start|give)(?: me| up)? )?(?:an? |the |my )?timer(?: (?:for|of|to|in))? ${LONG}${LABEL}`, String.raw`(?:(?:set|start|give)(?: me| up)? )?(?:an? |the )?${LONG} timer${LABEL}`].map(one => new RegExp(`${PLEASE}${one}$`, 'i'));
+const TIMERS = [String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?|an? )?timer(?: (?:for|of|to|in))? ${LONG}${LABEL}`, String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the )?|an? )?${LONG} timer${LABEL}`].map(one => new RegExp(`${PLEASE}${one}$`, 'i'));
 /** An alarm goes off at a time of day, and somebody asks for it: "the alarm at 3 am" is a sentence about one. */
 const ALARM = new RegExp(String.raw`${PLEASE}(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?alarm(?: clock)?(?: to go off)?|(?<wake>wake me(?: up)?)) (?<rest>.+)$`, 'i');
 const OFTEN = /\b(?:every|each|daily|weekly|weekdays?|weekends?)\b/i;
 /** What is no name for a timer: a time that is left over, or a number that may be one. */
-const leftOver = (label = '') => OFTEN.test(label) ? 'again' as const : /^\W*\d/.test(label) || ANOTHER.test(label) || /^(?:noon|midnight)\b/i.test(label) ? 'unclear' as const : undefined;
+const PARTS = 'morning|afternoon|evening|night';
+const AGAINST = new RegExp(String.raw`^(?:the |all |all the )?(?:next \w+ )?(?:(?:${[...DAYS, PARTS].join('|')})s|days|weeks?|months?)$`, 'i');
+const TIMELIKE = new RegExp(String.raw`^\W*\d|^(?:noon|midnight)\b|^(?:the |this )?(?:${PARTS})$|^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: ?(?:[ap]\.?m\.?|o'?clock))?$`, 'i');
+const leftOver = (label = '') => OFTEN.test(label) || AGAINST.test(label) ? 'again' as const : TIMELIKE.test(label) || ANOTHER.test(label) ? 'unclear' as const : undefined;
 /** "Set a timer for 5 minutes in my app" is work for the AI. */
 const CODE = /\b(?:app|code|script|function|component|callback|website|web ?page|server|python|javascript|react)\b/i;
 
@@ -179,7 +184,7 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
     if (timer.s) return 'short';
     const left = leftOver(timer.label);
     if (left) return left;
-    const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word), minutes = timer.h ? (n(timer.h) + (timer.more ? 0.5 : 0)) * 60 + n(timer.hm) : n(timer.m) + (timer.more2 ? 0.5 : 0);
+    const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word), minutes = lasts(timer);
     if (!(minutes >= 1)) return 'short';
     const said = [timer.h && `${timer.h} ${n(timer.h) > 1 ? 'hours' : 'hour'}${timer.more ?? ''}`, (timer.hm ?? timer.m) && `${timer.hm ?? timer.m} ${n(timer.hm ?? timer.m) > 1 ? 'minutes' : 'minute'}${timer.more2 ?? ''}`].filter(Boolean).join(' ').toLowerCase();
     return { what: timer.label ?? `time is up (${said})`, when: new Date(now.getTime() + minutes * 60_000), kind: 'timer' };
@@ -205,12 +210,15 @@ const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filt
 /** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant. Undefined when it is no such sentence. */
 export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[] } | undefined {
   const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off)(?: (?:all )?(?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, ''))?.groups;
-  if (!it) return;
+  if (!it || CODE.test(message)) return;
   const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
   if (it.rest && !wanted.length) return; // "The timer from firing twice".
   const time = about && /[ap]\.?m\b|:\d/i.test(about) ? timeFrom(about, now) ?? timeFrom(`at ${about}`, now) : undefined;
+  const long = about && new RegExp(`^${LONG}$`, 'i').exec(about)?.groups, minutes = long && !long.s ? lasts(long) : undefined;
   const ofKind = all.filter(one => kind === 'reminder' || one.kind === kind);
-  const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); return !wanted.length || wanted.every(word => has.has(word)) || !!time && due.getTime() === time.getTime(); });
+  const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); 
+    if (minutes) return Math.abs((due.getTime() - Date.parse(one.set)) / 60_000 - minutes) < 0.5; // For how long it was set, not a number that stands in it.
+    return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && due.getTime() === time.getTime(); });
   return !meant.length && about && !ofKind.length ? undefined : { kind, meant }; // None of that kind is set, so it is about something else.
 }
 

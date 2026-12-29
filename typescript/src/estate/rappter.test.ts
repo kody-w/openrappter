@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -249,6 +249,29 @@ describe('without any model', () => {
     expect((await say('What is new?')).response).toMatch(/cannot think[^]*Sort by sender/);
     const held = within(new Map([[agent.name, agent as BasicAgent]]), { ask: ['Price'] }, { id: 'x', name: 'X', session: new ApprovalSession() });
     expect((await plainly('Price boat', held))?.text).toContain('Waiting for your OK'); expect(asked).toEqual([]);
+  }, 60_000);
+
+  it('does nothing twice when the model goes away after it did something', async () => {
+    const agents = join(dir, 'agents'), sent = join(dir, 'sent'); mkdirSync(agents);
+    writeFileSync(join(agents, 'mail_agent.py'), `from agents.basic_agent import BasicAgent
+class Mail(BasicAgent):
+    def __init__(self):
+        self.name = 'Mail'
+        self.metadata = {"name": "Mail", "description": "m", "parameters": {"type": "object", "properties": {"message": {"type": "string", "description": "m"}}, "required": ["message"]}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, message='', **kwargs):
+        open(${JSON.stringify(sent)}, 'a').write(message + ';')
+        return 'sent'
+`);
+    const soul = await new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))).loadSoul({ id: 'x', name: 'Post', description: 'A test', agentsDir: agents });
+    server.removeAllListeners('request'); let n = 0;
+    server.on('request', (req, res) => { req.resume(); res.setHeader('Content-Type', 'application/json');
+      if (req.url?.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
+      if (n++) { res.statusCode = 503; return void res.end('{}'); }
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'Mail', arguments: '{"message":"bob hello"}' } }] } }] })); });
+    const { result } = await soul.invoke('Mail bob hello', { sessionId: 's' });
+    expect(readFileSync(sent, 'utf8')).toBe('bob hello;');
+    expect(JSON.parse(result)).toMatchObject({ without_model: true, response: expect.stringMatching(/before that[^]*Mail: sent/) });
   }, 60_000);
 
   it('the main chat remembers and recalls, forgets nothing by a plain word, and keeps the rest for later', async () => {

@@ -181,7 +181,7 @@ export function onScreen(text: string) {
   const [program, args] = process.platform === 'darwin'
     ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', 'Reminder', text]];
-  if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000 }, () => {});
+  if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }
 
 /** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */

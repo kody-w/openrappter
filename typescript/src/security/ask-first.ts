@@ -118,6 +118,14 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   return 'allowed';
 }
 
+/** Before something others will see is done for another member of the pack: its task may have been let in without a person, this is not.
+ * What it returns is the answer to give instead; undefined means go on. */
+export async function othersWillSee(title: string, detail: string): Promise<string | undefined> {
+  if (!forMember()) return;
+  const decision = await askFirst('publish', title, detail, { session: new ApprovalSession() });
+  return decision === 'allowed' ? undefined : blocked(decision);
+}
+
 /** Whether the card for this very request was allowed and nothing came of it yet. Only looks: `askFirst` still decides, and uses it up. */
 export async function wasAllowed(session: ApprovalSession, kind: string, request: string): Promise<boolean> {
   if (peerSession.getStore()) return false;

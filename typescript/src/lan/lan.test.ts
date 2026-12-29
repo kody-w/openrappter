@@ -2177,7 +2177,7 @@ process.exit(${code});
     registerPackCommand(cli);
     await cli.parseAsync(['pack', '--all'], { from: 'user' });
     const output = log.mock.calls.flat().join('\n');
-    for (const label of ['Paddocks', 'Gates', 'B: Pull-only', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
+    for (const label of ['Paddocks', 'Gates', 'B: Checks in by itself', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
       expect(output).toContain(label);
     }
     expect(output.split('Hatchery')[0].split('\n').every(line => line.length <= 40)).toBe(true);

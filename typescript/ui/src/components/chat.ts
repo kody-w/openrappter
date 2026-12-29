@@ -44,6 +44,10 @@ interface AttachmentPreview {
   filename: string;
 }
 
+/** What one can try first. The plain ones name a tool, or are understood without a model. */
+const THINKING = ['How is this computer doing?', 'What can you do for me?', 'Remember that my car is due for service in May'];
+const PLAIN = ['How is this computer?', 'Remember that my car is due for service in May', 'What do you remember about my car?'];
+
 @customElement('openrappter-chat')
 export class OpenRappterChat extends LitElement {
   static styles = css`
@@ -713,6 +717,13 @@ export class OpenRappterChat extends LitElement {
       font-size: 0.9375rem;
     }
 
+    .tries { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; max-width: 560px; }
+    .tries button {
+      font: inherit; font-size: 0.875rem; padding: 0.5rem 0.875rem; cursor: pointer;
+      color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 999px;
+    }
+    .tries button:hover, .tries button:focus-visible { border-color: var(--accent); }
+
     .error-toast {
       background: var(--error);
       color: white;
@@ -841,6 +852,7 @@ export class OpenRappterChat extends LitElement {
 
   @state() private messages: Message[] = [];
   @state() private inputValue = '';
+  @state() private thinks = true;
   @state() private sending = false;
   @state() private sessionKey: string | null = null;
   @state() private activeRunId: string | null = null;
@@ -869,6 +881,7 @@ export class OpenRappterChat extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this.loadSessions();
+    gateway.call<{ checks?: Record<string, unknown> }>('health').then(h => { this.thinks = h?.checks?.copilot !== false; }, () => { /* Then the usual examples stand there. */ });
 
     // Listen for chat events (streaming deltas + finals)
     gateway.on('chat', this.handleChatEvent);
@@ -1097,6 +1110,12 @@ export class OpenRappterChat extends LitElement {
   }
 
   // ── Sending Messages ──
+
+  /** An example goes into the box, not off: the person sees it and presses Send. */
+  private tryOut(text: string) {
+    this.inputValue = text;
+    this.textarea?.focus();
+  }
 
   private async handleSend() {
     const content = this.inputValue.trim();
@@ -1589,8 +1608,10 @@ export class OpenRappterChat extends LitElement {
                   <div class="empty-state">
                     <div class="empty-state-icon">🦖</div>
                     <div class="empty-state-text">
-                      Start a conversation with OpenRappter.<br />
-                      Ask questions, run commands, or just chat!
+                      ${this.thinks ? 'Ask a question, or say what should be done.' : html`No AI model answers right now. What you ask is kept and answered later. These work without one:`}
+                    </div>
+                    <div class="tries">
+                      ${(this.thinks ? THINKING : PLAIN).map(text => html`<button @click=${() => this.tryOut(text)}>${text}</button>`)}
                     </div>
                   </div>
                 `
@@ -1638,7 +1659,7 @@ export class OpenRappterChat extends LitElement {
               />
               <textarea
                 class="${this.draggingOver ? 'drag-over' : ''}"
-                placeholder=${this.sending ? 'Type to queue a message...' : 'Message (↩ to send, Shift+↩ for line breaks, paste images)'}
+                placeholder=${this.sending ? 'Type to queue a message...' : 'Write a message'}
                 .value=${this.inputValue}
                 @input=${this.handleInput}
                 @keydown=${this.handleKeyDown}

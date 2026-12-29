@@ -8,6 +8,9 @@ import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 import type { GatewayStatus, HealthResponse } from '../types.js';
 
+/** `busy` is no fault: it only says that something runs right now. */
+const CHECKS: Record<string, string> = { gateway: 'OpenRappter itself', storage: 'Storage', channels: 'Channels', agents: 'Agents', copilot: 'AI model' };
+
 @customElement('openrappter-presence')
 export class OpenRappterPresence extends LitElement {
   static styles = css`
@@ -204,7 +207,7 @@ export class OpenRappterPresence extends LitElement {
     return html`
       <div class="page-header">
         <h2>System Health</h2>
-        <p>Gateway status, health checks, and diagnostics.</p>
+        <p>Is everything working on this computer?</p>
       </div>
 
       ${this.health
@@ -258,12 +261,12 @@ export class OpenRappterPresence extends LitElement {
                   <span class="card-title">Health Checks</span>
                 </div>
                 <div class="checks-list">
-                  ${Object.entries(this.health.checks).map(
+                  ${Object.entries(this.health.checks).filter(([name]) => name !== 'busy').map(
                     ([name, ok]) => html`
                       <div class="check-item">
                         <span class="check-dot ${ok === true ? 'ok' : ok === false ? 'error' : 'unknown'}"></span>
-                        <span class="check-name">${name}</span>
-                        <span class="check-status">${ok === true ? 'Pass' : ok === false ? 'Fail' : 'Unknown'}</span>
+                        <span class="check-name">${CHECKS[name] ?? name}</span>
+                        <span class="check-status">${ok === true ? 'Good' : ok === false ? 'Not working' : 'Not known yet'}</span>
                       </div>
                     `,
                   )}

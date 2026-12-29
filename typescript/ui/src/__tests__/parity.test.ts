@@ -220,9 +220,9 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
     expect(indexHtml).toContain('--text-primary');
   });
 
-  it('openrappter sidebar has all navigation sections', () => {
+  it('openrappter sidebar keeps every page and puts the rarer ones under More', () => {
     const sidebarSrc = readFile(path.join(uiRoot, 'components', 'sidebar.ts'));
-    expect(sidebarSrc).toContain('Main');
-    expect(sidebarSrc).toContain('System');
+    expect(sidebarSrc).toContain('>More<');
+    for (const id of ['channels', 'sessions', 'cron', 'config', 'logs', 'agents', 'skills', 'devices', 'presence', 'debug', 'showcase', 'accounts']) expect(sidebarSrc).toContain(`id: '${id}'`);
   });
 });

@@ -5,7 +5,16 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
-import type { View } from './sidebar.js';
+import { address, type View } from './sidebar.js';
+
+const TITLES: Record<View, string> = {
+  chat: 'Chat', pack: 'Pack', channels: 'Channels', sessions: 'Past chats', cron: 'Scheduled jobs', config: 'Settings', logs: 'Logs',
+  agents: 'Agents', skills: 'Skills', devices: 'Connections', presence: 'Health', debug: 'Debug', showcase: 'Showcase', accounts: 'GitHub accounts',
+};
+const here = (): View => {
+  const name = location.hash.slice(1);
+  return location.pathname === '/pack' ? 'pack' : Object.hasOwn(TITLES, name) ? name as View : 'chat';
+};
 
 @customElement('openrappter-app')
 export class OpenRappterApp extends LitElement {
@@ -93,13 +102,13 @@ export class OpenRappterApp extends LitElement {
   `;
 
   @state()
-  private currentView: View = location.pathname === '/pack' ? 'pack' : 'chat';
+  private currentView: View = here();
 
   @state()
   private connected = false;
 
   @state()
-  private status: { uptime: number; connections: number } | null = null;
+  private status: { uptime: number; connections: number; version?: string } | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -126,7 +135,7 @@ export class OpenRappterApp extends LitElement {
       } catch { /* status endpoint may not exist */ }
 
       gateway.on('heartbeat', (data) => {
-        this.status = data as { uptime: number; connections: number };
+        this.status = { ...this.status, ...data as { uptime: number; connections: number } };
       });
     } catch (error) {
       console.error('Failed to connect to gateway:', error);
@@ -140,14 +149,12 @@ export class OpenRappterApp extends LitElement {
   }
 
   private onPopState = () => {
-    this.currentView = location.pathname === '/pack' ? 'pack' : 'chat';
+    this.currentView = here();
   };
 
   private handleNavigation(e: CustomEvent<{ view: View }>) {
     const { view } = e.detail;
-    if ((view === 'pack') !== (this.currentView === 'pack')) {
-      history.pushState(null, '', view === 'pack' ? '/pack' : '/');
-    }
+    if (view !== this.currentView) history.pushState(null, '', address(view));
     this.currentView = view;
   }
 
@@ -190,16 +197,16 @@ export class OpenRappterApp extends LitElement {
     return html`
       <openrappter-sidebar
         .currentView=${this.currentView}
+        .version=${this.status?.version ?? ''}
         @navigate=${this.handleNavigation}
       ></openrappter-sidebar>
 
       <div class="main-content">
         <header class="header">
-          <h1>${this.getViewTitle()}</h1>
+          <h1>${TITLES[this.currentView]}</h1>
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
-            ${this.connected ? 'Connected' : 'Disconnected'}
-            ${this.status ? html` • Uptime: ${this.formatUptime(this.status.uptime)}` : ''}
+            ${this.connected ? this.status ? `Running for ${this.formatUptime(this.status.uptime)}` : 'Connected' : 'OpenRappter does not answer. Start it with: openrappter gateway start'}
           </div>
         </header>
 
@@ -208,26 +215,6 @@ export class OpenRappterApp extends LitElement {
         </div>
       </div>
     `;
-  }
-
-  private getViewTitle(): string {
-    const titles: Record<View, string> = {
-      chat: 'Chat',
-      pack: 'Pack',
-      channels: 'Channels',
-      sessions: 'Sessions',
-      cron: 'Cron Jobs',
-      config: 'Configuration',
-      logs: 'Logs',
-      agents: 'Agents',
-      skills: 'Skills',
-      devices: 'Devices',
-      presence: 'System Health',
-      debug: 'Debug',
-      showcase: 'Showcase',
-      accounts: 'GitHub Accounts',
-    };
-    return titles[this.currentView];
   }
 
   private formatUptime(seconds: number): string {

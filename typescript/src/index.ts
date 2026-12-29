@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
+import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { ensureHomeDir, loadEnv, saveEnv, loadConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
@@ -866,6 +867,8 @@ program
       }
       return;
     }
+
+    if (options.exec || options.task) stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);

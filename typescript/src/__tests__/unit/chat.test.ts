@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { chat, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
-import { exactly } from '../../gateway/plain.js';
+import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
 import { BasicAgent } from '../../agents/index.js';
@@ -407,6 +407,13 @@ describe('a job from the pack while no AI answers', () => {
     for (const no of ['Git commit everything and push it', 'Git commit mesage="x"', 'Git status of what I did, please']) expect(exactly(no, some), no).toBeUndefined();
     await chat('Git commit everything and push it', { getAllAgents: async () => some } as never, '', true);
     expect(git.execute).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'commit' }));
+    // Where a card comes first, loose words may follow: the person sees there what they were taken for.
+    const store = createMockAgent('ColdStore', 'c', 'asked'); store.metadata = { ...git.metadata, name: 'ColdStore', asks_first: ['store'], parameters: { type: 'object', properties: { action: { type: 'string', description: '', enum: ['look', 'store'] }, query: { type: 'string', description: '' } }, required: [] } } as never;
+    const both = new Map([...some, ['ColdStore', store]]);
+    expect(typed('ColdStore store old-films', both)?.kwargs).toEqual({ action: 'store', query: 'old-films' });
+    expect(typed('ColdStore look at my old films', both)).toBeUndefined(); expect(typed('Git commit everything', both)).toBeUndefined();
+    expect(await chat('ColdStore store old-films', { getAllAgents: async () => both } as never, '', true)).toBe('asked');
+    expect(store.execute).toHaveBeenCalledWith({ action: 'store', query: 'old-films' });
     expect(exactly('please run Git commit message="all of it"', some)?.kwargs).toEqual({ action: 'commit', message: 'all of it' });
     expect(cron.execute).toHaveBeenCalledWith({ action: 'list' });
     const outcomes = await form('pack', ['A', 'B'], ['Write me a poem'], async member => member === 'A' ? taskAnswer(await chat('Write me a poem', registry, '', true)) : 'Roses.');

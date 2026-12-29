@@ -33,6 +33,37 @@ Where the look did not get through, it says so: not seen is not well.
 A resting gateway looks once an hour. Under **Resting** it then says how many jobs need a hand, and not which: their names and
 paths are private, stay on this machine and go into no finding, message or pull request. Looking changes nothing.
 
+## Keeping its body well
+
+The computer is the body a rappter lives on. Four small `agent.py` files look after it. Each has one job, needs no AI, and also
+looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
+
+```sh
+openrappter --task "Health look"                    # disk, load, memory, jobs that fail
+openrappter --task "Jobs restart"                   # start what failed again
+openrappter --task "CleanUp clear"                  # old download caches, from its own short list
+openrappter --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
+openrappter --task "ColdStore restore old-films"
+openrappter --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
+```
+
+- **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
+  what the card names (for caches: which ones, not their size to the byte): when that changes, nothing is done. A model cannot give
+  it. In a plain Brainstem it could, so there these three only look.
+- **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
+  everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
+  It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a
+  password. No list of those is complete, so look at what the card names. Contents, links, dates and permissions come back;
+  Finder tags do not. A store has two hours: give it very big folders in parts. Not on Windows yet.
+- **Another computer of the pack** can ask for all of this. It hears how much and how many, never names or places.
+- **They are swappable.** They lie in `~/.openrappter/body/`. Change one, replace it or take it out, and the next question knows:
+  no restart. An update leaves a file you changed or removed alone.
+- **So is what came built in.** An `agent.py` in `~/.openrappter/agents/` whose metadata says `"replaces": "Shell"` and whose name is
+  `Shell` takes that agent's place. Take the file out and the built-in one is back.
+
+For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
+and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
+
 ## Found code is memory
 
 Somebody wrote such a job because they wanted something. Its code, documents, tests and log are the record of that wish, whoever

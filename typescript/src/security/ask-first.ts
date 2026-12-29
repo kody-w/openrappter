@@ -33,6 +33,9 @@ const peerSession = new AsyncLocalStorage<ApprovalSession>();
 // "Allow for this session" on a peer's card lasts, for that peer only, until this gateway restarts.
 const peerSessions = new Map<string, ApprovalSession>();
 
+/** Is this done for another member of the pack? */
+export const forMember = () => !!peerSession.getStore();
+
 // `key` (the peer's pinned id) scopes "Allow for this session", so two peers sharing a display name never share grants;
 // the card shows only the readable name.
 // `waitSeconds` is how long the card stays answerable: the owner is assumed to be away, so the task's sender says how
@@ -70,14 +73,14 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   if (policy === 'deny') return 'declined';
   // What others will see is asked for each time: no setting and no earlier yes covers the next one.
   // Nor does one cover the next where the owner set a limit to be asked (gateway/limits.ts).
-  const everyTime = kind === 'publish' || kind.startsWith('limits.');
+  const everyTime = kind === 'publish' || kind.startsWith('limits.') || kind.startsWith('delete.');
   if (!everyTime && ((!peer && policy === 'full') || session.allowed.has(kind))) return 'allowed';
 
   const key = JSON.stringify([kind, title, detail, opts.request]);
   let pending = session.pending.get(key);
   if (!pending) {
     pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', 'Allow for this session'], {
-      class: kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
+      class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
     try {

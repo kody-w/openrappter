@@ -7,7 +7,7 @@ import { scheduler } from '../agents/CronAgent.js';
 import { asked } from './plain.js';
 import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { askedIn, handOver, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom } from './reminders.js';
+import { askedIn, handOver, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timerFrom, dropReminder } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
 const pack = vi.hoisted(() => ({ asks: false }));
@@ -228,6 +228,31 @@ describe('a reminder', () => {
     expect((await say({ action: 'set', what: 'x', when: 'this' })).message).toContain('did not understand when');
     expect((await say({ action: 'set', query: 'remind me tomorrow at 6:30 am to get up' })).message).toContain('tomorrow at 6:30 AM');
     expect((await say({ action: 'set', query: 'remind me at 6:30 to eat' })).message).toContain('today at 6:30 PM'); // The next time the clock shows it.
+  });
+
+  it.each([
+    ['set a timer for 5 minutes', 'time is up (5 minutes)', '2026-12-29 14:25'], ['Set a 10 minute timer for the pasta.', 'the pasta', '2026-12-29 14:30'], ['please start a timer for an hour', 'time is up (an hour)', '2026-12-29 15:20'],
+    ['timer 20 min', 'time is up (20 min)', '2026-12-29 14:40'], ['set a timer for 5 minutes to check the oven', 'check the oven', '2026-12-29 14:25'], ['set an alarm for 7 am', 'your alarm', '2026-12-30 7:00'], ['set an alarm for 7', 'your alarm', '2026-12-29 19:00'],
+    ['set an alarm for quarter to 9 pm', 'your alarm', '2026-12-29 20:45'], ['alarm at 7:30 am to catch the bus', 'catch the bus', '2026-12-30 7:30'], ['set an alarm for tomorrow at 7', 'your alarm', '2026-12-30 7:00'], ['wake me up at 7 tomorrow', 'wake up', '2026-12-30 7:00'], ['can you wake me in 20 minutes?', 'wake up', '2026-12-29 14:40'],
+  ])('%s', (words, what, when) => { const it = timerFrom(words, now) as { what: string; when: Date }; expect([it.what, at(it.when)]).toEqual([what, when]); });
+
+  it('leaves to the AI what only sounds like a timer', () => {
+    for (const words of ['set a timer in Python', 'what is a timer?', 'set a timer for 5 minutes in my React app', 'timer', 'alarm systems for a house', 'start the timer function', 'set an alarm system up at 5 houses', 'give me a timer for the web', 'stop the timer from firing twice in my code', 'wake me when it is done', 'set the timer of the oven', 'remove the reminder from line 5']) {
+      expect([words, timerFrom(words, now)]).toEqual([words, undefined]);
+    }
+    expect([timerFrom('set a timer'), timerFrom('set a timer for 30 seconds'), timerFrom('set an alarm for 7 am every day'), timerFrom('set an alarm for tomorrow at 6:30')]).toEqual(['when', 'short', 'again', 'half']);
+  });
+
+  it('sets and cancels a timer in plain words, and takes nothing away that is not certain', async () => {
+    expect(await asked('set a timer for 5 minutes', tools)).toContain('time is up (5 minutes)');
+    expect(await asked('set an alarm for 7 am', tools)).toContain('Do not count on it to wake you.');
+    await asked('remind me tomorrow at 9 to call the bank', tools); await asked('remind me tomorrow at 10 to call Kim', tools);
+    expect(await asked('cancel my reminder', tools)).toContain('Which one? Nothing was taken away yet'); expect(await asked('forget my reminder about the dentist', tools)).toContain('There is no such reminder'); expect(reminders()).toHaveLength(4);
+    expect(await asked('forget my reminder about the bank', tools)).toContain('will not remind you of that: call the bank'); expect(await asked('cancel the timer', tools)).toContain('time is up');
+    expect(reminders().map(it => it.what).sort()).toEqual(['call Kim', 'your alarm']);
+    expect(await asked('stop the timer', tools)).toContain('There is no such timer'); for (const it of reminders()) dropReminder(it.id);
+    expect(await asked('stop the timer for the nightly build', tools)).toBeUndefined(); // None is set, so this is about something else.
+    expect(await asked('set a timer', tools)).toContain('For how long');
   });
 
   it('says when nothing runs that could remind', async () => {

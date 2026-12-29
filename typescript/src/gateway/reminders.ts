@@ -152,6 +152,37 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   return when === 'half' ? when : { what, when };
 }
 
+const PLEASE = String.raw`^(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*`;
+const TIMER = new RegExp(String.raw`${PLEASE}(?:(?:(?:set|start|give)(?: me| up)? )?(?:an? |the )?(?<kind>timer|alarm)(?: clock)?(?: to go off)?(?: (?:for|of|at))?|(?<wake>wake me(?: up)?))(?<rest>(?: .+)?)$`, 'i');
+/** "Set a 5 minute timer for the pasta". */
+const SHORT = new RegExp(String.raw`${PLEASE}(?:set|start|give)(?: me)? an? (?<count>\d{1,4}|half an|one|two|three|four|five|ten)[ -](?<unit>min(?:ute)?s?|hours?) timer(?: (?:to|for|called) (?<label>.+))?$`, 'i');
+/** A timer or an alarm is a reminder in other words. Undefined unless it is certain: "set a timer in Python" is for the AI. `when`: only the time is missing. */
+export function timerFrom(message: string, now = new Date()): { what: string; when: Date; wakes?: boolean } | 'when' | 'short' | 'again' | 'half' | undefined {
+  const text = tidy(message).replace(/[.!?]+$/, ''), by = SHORT.exec(text)?.groups;
+  if (by) { const span = `${by.count} ${by.unit}`, when = timeFrom(`in ${span}`, now); return when && { what: by.label ?? `time is up (${span})`, when }; }
+  const it = TIMER.exec(text)?.groups;
+  if (!it) return;
+  const wakes = !!it.wake || /alarm/i.test(it.kind), rest = it.rest.trim();
+  if (!rest) return /^(?:.* )?(?:set|start|give|wake) /i.test(`${text} `) ? 'when' : undefined;
+  if (/^(?:for |in )?(?:\d+|an?|a few|ten|thirty) ?(?:s|secs?|seconds?)$/i.test(rest)) return 'short';
+  // The whole of it is a time, or what stands before "to" or "for" is; "quarter to 9" has a "to" of its own.
+  const cuts = [rest.length, ...[...rest.matchAll(/ (?:to|for|called) /gi)].map(cut => cut.index).reverse()];
+  for (const cut of cuts) {
+    const said = rest.slice(0, cut).replace(/^for /i, ''), label = rest.slice(cut).replace(/^ (?:to|for|called) /i, '');
+    const often = said.replace(/ (?:every (?:day|morning|evening|night|week|\w+day)|daily)$/i, ''), read = (words: string) => timeOrHalf(words, now) ?? timeOrHalf(`in ${words}`, now) ?? timeOrHalf(`at ${words}`, now);
+    const when = read(often);
+    if (!when) continue;
+    if (often !== said) return 'again';
+    return when === 'half' ? when : { what: label || (it.wake ? 'wake up' : wakes ? 'your alarm' : `time is up (${said.replace(/^in /i, '')})`), when, ...(wakes ? { wakes } : {}) };
+  }
+}
+
+/** "Cancel the timer", "forget my reminder about the bank": which kind, and words that must stand in it. */
+export function cancels(message: string): { kind: string; about: string[] } | undefined {
+  const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off) (?:my |the |that )(?<kind>timer|alarm|reminder)(?: (?:about|for|to|of) (?<about>.+))?$`, 'i').exec(tidy(message).replace(/[.!?]+$/, ''))?.groups;
+  return it && { kind: it.kind.toLowerCase(), about: (it.about ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of)$/.test(word)) };
+}
+
 /** Of "remind me to call the bank", with no time in it: what to do. */
 export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
 
@@ -185,7 +216,7 @@ export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`),
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
 export function onScreen(text: string) {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder" sound name "Glass"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', 'Reminder', text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }

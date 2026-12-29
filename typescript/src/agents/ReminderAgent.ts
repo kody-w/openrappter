@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, askedIn, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeOrHalf } from '../gateway/reminders.js';
+import { MOST, OWN, askedIn, cancels, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -37,14 +37,22 @@ export class ReminderAgent extends BasicAgent {
     const here = reminders(askedIn.getStore() ?? (scheduler.jobs ? OWN : undefined));
     if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
     if (action === 'remove') {
-      const it = here.find(one => one.id === id?.trim().toLowerCase());
+      const named = !id && query ? cancels(query) : undefined;
+      // A timer with a name of its own is known by the sentence it was set with.
+      const meant = named ? here.filter(one => (named.kind === 'reminder' || new RegExp(`\\b${named.kind}\\b`, 'i').test(`${one.text} ${one.what}`)) && named.about.every(word => one.what.toLowerCase().includes(word))) : [];
+      if (named && !meant.length) return say('error', { message: `There is no such ${named.kind}.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
+      if (meant.length > 1) return say('error', { message: `Which one? Nothing was taken away yet:\n${meant.map(one => `- ${spoken(new Date(one.due))}: ${one.what} (${one.id})`).join('\n')}\nSay: Reminder remove ${meant[0].id}` });
+      const it = meant[0] ?? here.find(one => one.id === id?.trim().toLowerCase());
       if (!it) return say('error', { message: `${id ? `There is no reminder ${id}` : 'Which one?'}${here.length ? `. There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : '. None is set.'}` });
       dropReminder(it.id);
       return say('success', { message: `I will not remind you of that: ${it.what}` });
     }
     if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
     const time = what && when ? timeOrHalf(when) : undefined;
-    const it = what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined;
+    const timer = !what && query ? timerFrom(query) : undefined;
+    if (timer === 'when') return say('error', { message: 'For how long, or for when? Nothing was set yet. Say it in one sentence: set a timer for 5 minutes' });
+    if (timer === 'short') return say('error', { message: 'I look at the clock only every few seconds, so a minute is the shortest. Nothing was set.' });
+    const it = timer ?? (what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined);
     if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
     if (it === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: at 6:30 am' });
     if (it === 'again') return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });
@@ -58,6 +66,6 @@ export class ReminderAgent extends BasicAgent {
     const kept = setReminder(it.what.trim(), it.when, query ?? it.what);
     // The running gateway says it. From another process: is there one?
     const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);
-    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: openrappter gateway start' : ''}`, id: kept.id });
+    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${timer && typeof timer === 'object' && timer.wakes ? '\nIt is one message and no alarm clock. Do not count on it to wake you.' : ''}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: openrappter gateway start' : ''}`, id: kept.id });
   }
 }

@@ -19,7 +19,7 @@ export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
-type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
+type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number };
 /** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
 const bare = (text: string) => text.replace(/\bhttps?:\/\/[^\s"'<>\\]+/gi, url => url.replace(/[?#].*$/, '?…').replace(/\/\/[^/@]*@/, '//').split('/')
   .map((part, at) => at > 2 && part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/\.\w{2,5}$/.test(part) ? '…' : part).join('/'));
@@ -213,16 +213,18 @@ export function cancelDeferredChat(sessionId: string, only?: string) {
 }
 
 // Re-read after each await so questions appended during inference or delivery survive.
-function update(path: string, id: string, answer?: string, ran?: string[], began?: string[]) {
+function update(path: string, id: string, change?: Partial<Entry>) {
   const rows = entries(path);
   const index = rows.findIndex(row => row.id === id);
   if (index === -1) return false; // The conversation was deleted while inference ran.
-  if (began) Object.assign(rows[index], { began });
-  else if (answer === undefined) rows.splice(index, 1);
-  else Object.assign(rows[index], { answer, ran });
+  if (change) Object.assign(rows[index], change);
+  else rows.splice(index, 1);
   writeEntries(path, rows);
   return true;
 }
+
+/** A sending that failed can have arrived all the same, so it is not repeated for ever: at the next round, then three times more, over some six hours. */
+const waits = [0, 30, 90, 240].map(minutes => minutes * 60_000);
 
 let draining = false;
 export async function drainLater(
@@ -248,6 +250,7 @@ export async function drainLater(
         ? !!server.deliverDeferredChat || server.getConnections().some(conn => conn.authenticated)
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
       const heard = () => channel === 'webchat' || (channels.hears?.(entry) ?? true);
+      if (entry.next && entry.next > Date.now()) continue;
       try {
         if (!heard()) { update(path, id); continue; }
         if (!entry.answer) {
@@ -255,7 +258,7 @@ export async function drainLater(
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
           entry.answer = await answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; });
-          if (!update(path, id, entry.answer, entry.ran)) continue;
+          if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined })) continue;
         }
         if (!connected()) continue;
         if (!heard()) { update(path, id); continue; }
@@ -268,10 +271,14 @@ export async function drainLater(
         }
       } catch (error) {
         const more = beganWith(error);
-        if (more.length) update(path, id, undefined, undefined, keepBegan([...entry.began ?? [], ...more]));
+        if (more.length) update(path, id, { began: keepBegan([...entry.began ?? [], ...more]) });
         if (error instanceof ModelClosedError) { closed = true; continue; } // The others wait for the same service; what is answered still goes out.
         console.error(`Deferred reply ${id} failed:`, error);
-        continue;
+        if (!entry.answer && modelUnavailable(error)) continue; // It waits for the AI, however long that takes.
+        const tries = (entries(path).find(row => row.id === id)?.tries ?? 0) + 1;
+        if (tries <= waits.length) { update(path, id, { tries, next: Date.now() + waits[tries - 1] }); continue; }
+        console.error(`Deferred reply ${id} is given up after ${tries} tries.`);
+        if (channel !== 'webchat') news.set(place(entry), [...news.get(place(entry)) ?? [], `An answer to "${entry.text.slice(0, 200)}" could not be sent. It may not have arrived.`].slice(-5));
       }
       update(path, id);
     }

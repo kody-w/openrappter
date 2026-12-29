@@ -403,3 +403,46 @@ it('writes no secret down, and says when the list is not whole', () => {
   expect(saved().began![0]).toContain('not listed');
   expect(saved().began!.at(-1)).toBe('Look {"n":23}');
 });
+
+describe('a later answer that cannot be sent', () => {
+  const mine = { ...question, conversationId: '79', sessionId: 'telegram_79' };
+  const channels = (sendMessage: () => Promise<void>) => ({ getStatusList: () => [{ id: 'telegram', type: 'telegram', connected: true }], sendMessage: vi.fn(sendMessage) }) as unknown as Parameters<typeof drainLater>[1];
+  const server = { getConnections: () => [], deliverChat: vi.fn() } as unknown as Parameters<typeof drainLater>[2];
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => { vi.useRealTimers(); });
+  /** A round every five minutes, for a day. */
+  const aDay = async (assistant: Parameters<typeof drainLater>[0], to: Parameters<typeof drainLater>[1]) => {
+    for (let round = 0; round < 288; round++) { await drainLater(assistant, to, server); vi.setSystemTime(Date.now() + 300_000); }
+  };
+
+  it('goes out five times at most, and the AI hears of it in that chat', async () => {
+    const assistant = { getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true };
+    saveForLater(mine);
+    const to = channels(async () => { throw new Error('fetch failed'); });
+    await aDay(assistant, to);
+    expect(to.sendMessage).toHaveBeenCalledTimes(5);
+    expect(assistant.getResponse).toHaveBeenCalledTimes(1);
+    expect(readFileSync(path, 'utf8')).toBe('');
+    await chatReply(assistant, { ...mine, text: 'And?' });
+    expect(assistant.getResponse.mock.calls[1][0]).toContain('could not be sent');
+  });
+
+  it('goes out once when an outage is over', async () => {
+    let down = true;
+    const to = channels(async () => { if (down) { down = false; throw new Error('fetch failed'); } });
+    saveForLater(mine);
+    await aDay({ getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true }, to);
+    expect(to.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for an AI that is out as long as it takes, but not for a fault of another kind', async () => {
+    const out = { getResponse: vi.fn().mockRejectedValue(new Error('fetch failed')), isAvailable: async () => true };
+    saveForLater(mine);
+    await aDay(out, channels(async () => {}));
+    expect(readFileSync(path, 'utf8')).toContain('Hello');
+    const broken = { getResponse: vi.fn().mockRejectedValue(new Error('something odd')), isAvailable: async () => true };
+    await aDay(broken, channels(async () => {}));
+    expect(broken.getResponse).toHaveBeenCalledTimes(5);
+    expect(readFileSync(path, 'utf8')).toBe('');
+  });
+});

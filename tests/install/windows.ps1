@@ -65,3 +65,11 @@ Main
 if (($calls -join ',') -ne 'lan on --remote,gateway autostart on,gateway start,join,brainstem,login --remote --if-needed --share-brainstem') {
     throw "Unexpected join commands: $calls"
 }
+
+$names = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
+$null = New-Item -ItemType Directory $names
+'theirs' | Set-Content (Join-Path $names 'airaptr.cmd')
+Add-OtherNames $names; Add-OtherNames $names
+$made = @('raptr', 'airaptr') | ForEach-Object { (Get-Content (Join-Path $names "$_.cmd")) -join '|' }
+Remove-Item -Recurse $names
+if (($made -join ',') -ne '@"%~dp0openrappter.cmd" %*,theirs') { throw "Unexpected names: $made" }

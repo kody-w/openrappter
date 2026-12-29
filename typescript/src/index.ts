@@ -1044,6 +1044,7 @@ program
       { path: ENV_FILE, label: '.env (credentials)' },
       { path: CONFIG_FILE, label: 'config.json' },
       { path: path.join(HOME_DIR, 'config.json5'), label: 'config.json5' },
+      { path: path.join(HOME_DIR, 'local-model.json'), label: 'choice of a local model (the model itself stays)' },
       { path: path.join(HOME_DIR, 'auth-profiles.json'), label: 'accounts you signed in with' },
       { path: path.join(HOME_DIR, 'credentials', 'copilot-token.json'), label: 'cached Copilot token' },
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
@@ -1086,6 +1087,7 @@ program
     }
 
     console.log(`\n${EMOJI} Reset complete (${deleted} files removed).`);
+    console.log('  If its service runs, it remembers until you say: openrappter gateway restart');
     console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
   });
 

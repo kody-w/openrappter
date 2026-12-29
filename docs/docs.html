@@ -88,7 +88,7 @@
     <div id="providers" class="doc-section">
       <h2>What it thinks with</h2>
       <p>You choose. Memory, settings and chats are kept on your computer. What you ask goes to the model you chose, with the conversation and what it remembers about it.</p>
-      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>openrappter login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>openrappter local setup</code> downloads one that fits. It needs <a href="https://ollama.com">Ollama</a></td></tr><tr><td>A model that another computer of yours shares</td><td><code>openrappter local use RAPPTER-2</code></td></tr></tbody></table>
+      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>openrappter login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>openrappter local setup</code> downloads one that fits. It needs <a href="https://ollama.com">Ollama</a>, and answers when the cloud does not. With <code>--only</code> your questions go nowhere else</td></tr><tr><td>A model that another computer of yours shares</td><td><code>openrappter local use RAPPTER-2</code></td></tr></tbody></table>
       <p>When none of them answers, the agents, jobs and memory go on. What needs thinking is kept and answered later. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/local-model.md">a model of your own</a>.</p>
     </div>
 
@@ -221,7 +221,7 @@ openrappter tools run Weather place=Atlanta</pre>
 
     <div id="security" class="doc-section">
       <h2>What it asks you first</h2>
-      <p>Before it clears files away (<code>CleanUp</code>, <code>ColdStore</code>, <code>Jobs</code>), keeps an agent it wrote, posts a video, or clicks in your own browser or on the screen, it puts a card to you and waits. You answer on the computer or on your phone:</p>
+      <p>Before it clears files away (<code>CleanUp</code>, <code>ColdStore</code>), restarts a background job of yours (<code>Jobs</code>), keeps an agent it wrote, posts a video, or clicks in your own browser or on the screen, it puts a card to you and waits. You answer on the computer or on your phone:</p>
       <pre>openrappter needs</pre>
       <p>An "OK" typed in the chat is not an answer to a card, since any program could type it. It does not ask before a message that you or your job told it to send, nor before <code>Shell</code> writes a file; commands that are known to do harm it refuses. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/needs.md">approval cards</a> and <a href="https://github.com/kody-w/openrappter/blob/main/docs/stand-in.md">who may answer routine ones</a>.</p>
     </div>

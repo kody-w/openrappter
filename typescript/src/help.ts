@@ -1,5 +1,5 @@
 // What `openrappter --help` shows: by what a person wants to do, the everyday things first. Commander 12 knows no groups of its own.
-import type { Command } from 'commander';
+import type { Command, Option } from 'commander';
 
 /** In plain words, short enough for one line. What is not named here still shows, under "Everything else". */
 export const GROUPS: [string, Record<string, string>][] = [
@@ -76,14 +76,20 @@ export function plainHelp(program: Command): void {
 /** What to write when a word is missing. Commander only names it: "missing required argument 'where'". */
 export function sayWhatIsMissing(program: Command): void {
   for (const command of program.commands) {
-    (command as unknown as { missingArgument: (name: string) => void }).missingArgument = name => {
+    const say = (missing: string, code: string) => {
       const path: string[] = [];
       for (let c: Command | null = command; c?.parent; c = c.parent) path.unshift(c.name());
-      const line = ['openrappter', ...path].join(' ');
-      const words = command.registeredArguments.map(a => a.required ? `<${a.name()}${a.variadic ? '...' : ''}>` : `[${a.name()}${a.variadic ? '...' : ''}]`).join(' ');
-      const about = command.registeredArguments.find(a => a.name() === name)?.description, what = command.description();
-      command.error(`${line} needs one thing more: ${name}${about ? ` (${about})` : ''}.\n  ${line} ${words}${what ? `\n  ${what}` : ''}\nMore: ${line} --help`, { code: 'commander.missingArgument' });
+      const line = ['openrappter', ...path].join(' '), what = command.description();
+      const words = [...command.registeredArguments.map(a => { const name = `${a.name()}${a.variadic ? '...' : ''}`; return a.required ? `<${name}>` : `[${name}]`; }),
+        ...command.options.filter(o => o.mandatory).map(o => o.flags)].join(' ');
+      command.error(`${line} needs more: ${missing}.\n  ${line} ${words}${what ? `\n  ${what}` : ''}\nMore: ${line} --help`, { code });
     };
+    const own = command as unknown as { missingArgument: (name: string) => void; missingMandatoryOptionValue: (option: Option) => void };
+    own.missingArgument = name => {
+      const about = command.registeredArguments.find(a => a.name() === name)?.description;
+      say(`${name}${about ? ` (${about})` : ''}`, 'commander.missingArgument');
+    };
+    own.missingMandatoryOptionValue = option => say(option.flags, 'commander.missingMandatoryOptionValue');
     sayWhatIsMissing(command);
   }
 }

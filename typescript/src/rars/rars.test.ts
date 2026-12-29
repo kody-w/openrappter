@@ -96,6 +96,30 @@ describe('rars at work', () => {
     for (const { folder } of [one, two]) rmSync(join(folder, '..'), { recursive: true, force: true });
   }, 30_000);
 
+  it('names what was committed too, and leaves no way back to the repository it came from', async () => {
+    const repo = join(root, 'repo'), git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
+    mkdirSync(repo); git('init', '-q'); writeFileSync(join(repo, 'a.txt'), 'before'); git('add', '.'); git('commit', '-qm', 'one');
+    install('commits', `const { execFileSync: run } = require('child_process'); require('fs').writeFileSync('b.txt', 'x'); run('git', ['add', '.']); run('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'two']); console.log('done, remotes: ' + run('git', ['remote']))`);
+    meet(home, 'commits', { ask: 'commits {task}' });
+    const { text, changed, folder } = await ask(get('commits'), 'x', { from: repo });
+    expect({ text, changed }).toEqual({ text: 'done, remotes:', changed: ['b.txt'] });
+    rmSync(join(folder, '..'), { recursive: true, force: true });
+  }, 30_000);
+
+  it('does not wait for what it left running, and lets its words steer nothing', async () => {
+    install('leaves', `require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' }).unref(); process.stdout.write('good\\rbad\\x07\\x1b]0;title\\x07 é', () => process.exit(0))`);
+    meet(home, 'leaves', { ask: 'leaves {task}' });
+    const from = Date.now(), { text, failed } = await ask(get('leaves'), 'x');
+    expect({ text, failed }).toEqual({ text: 'goodbad é', failed: undefined }); expect(Date.now() - from).toBeLessThan(15_000);
+  }, 30_000);
+
+  it('stays out of the way of every other command when its files are broken, and writes over nothing', () => {
+    mkdirSync(join(home, 'rardex')); writeFileSync(join(home, 'rardex', 'deck.json'), '{'); writeFileSync(join(home, 'rardex', 'met.json'), '{');
+    expect(rardex(home, true).some(rar => rar.id === 'pi')).toBe(true);
+    expect(() => rardex(home)).toThrow('cannot be read'); expect(() => met(home)).toThrow('nothing is written over them');
+    expect(() => lookAround(home, rardex(home, true))).toThrow(); expect(readFileSync(join(home, 'rardex', 'met.json'), 'utf8')).toBe('{');
+  });
+
   it('tells one that fails, says nothing or never ends', async () => {
     install('fails', 'console.error("no sign-in"); process.exit(3)'); install('mute', ''); install('slow', 'setTimeout(() => {}, 60000)');
     for (const name of ['fails', 'mute', 'slow']) meet(home, name, { ask: `${name} {task}` });

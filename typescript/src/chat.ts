@@ -57,6 +57,9 @@ export async function inlineAuth(): Promise<string | null> {
   }
 }
 
+/** One question to the AI, with its tools. It throws what the AI throws. */
+export type Think = (message: string) => Promise<string>;
+
 /** Whether the last chat() ended without what was asked for. Noted where it happens: an AI may answer with a text that only looks like an error. */
 let without = false;
 /** Whether an agent said it. What an AI wrote is shown as it wrote it: JSON can be just what was asked for. */
@@ -118,8 +121,11 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   return from(await recollect(message, agents));
 }
 
-/** `forMember`: another member of the pack sent this. That no AI answers is told as such, so that the job can go to the next one. */
-export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false): Promise<string> {
+/**
+ * `forMember`: another member of the pack sent this. That no AI answers is told as such, so that the job can go to the next one.
+ * `think`: the AI with all its tools. Then it does whatever has not exactly one meaning, and no word in a sentence calls an agent.
+ */
+export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false, think?: Think): Promise<string> {
   without = false; found = false;
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
@@ -135,13 +141,12 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   if (simple) { found = true; without = isError(simple); return simple; }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
-  const result = await matchAndExecuteAgent(message, agents);
+  const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
+  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)), think);
+  const result = await matchAndExecuteAgent(message, agents, sure);
   if (result) { found = true; without = isError(result); return result; }
 
-  // If no agent matched, use Copilot API if available
-  const hasCopilot = await hasCopilotAvailable();
-
-  if (!hasCopilot && !localSettings()) {
+  if (!(sure ? hasCopilot : await hasCopilotAvailable()) && !localSettings()) {
     if (forMember) return noModel(agents);
     const known = await recollect(message, agents);
     if (known) return from(known)!;
@@ -151,13 +156,13 @@ export async function chat(message: string, registry: AgentRegistry, context = '
       const token = await inlineAuth();
       if (token) {
         // Retry the chat with the new token
-        return chatWithProvider(message, context);
+        return chatWithProvider(message, context, undefined, undefined, think);
       }
       // Auth failed — fall back to agents-only response
       return failed('You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed('No GitHub token. Run: raptr onboard', 'response');
+    return failed('I have no AI to think with yet. To give me one: raptr onboard. What works without: raptr "what can you do?"', 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);
@@ -169,8 +174,9 @@ const from = (known?: string) => known && `${known}\n\n(No AI answers right now.
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
 
-async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, fallback?: (error: unknown) => Promise<string | undefined>): Promise<string> {
+async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, fallback?: (error: unknown) => Promise<string | undefined>, think?: Think): Promise<string> {
   try {
+    if (think) { const said = await think(message); return said.trim() ? said : failed('The AI sent back an empty answer. Ask again.'); }
     const provider = await getChatProvider();
     const response = await provider.chat([
       { role: 'system', content: `You are ${NAME}, a helpful local-first AI assistant.${context}` },
@@ -179,6 +185,9 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     return response.content?.trim() ? response.content : failed('The AI sent back an empty answer. Ask again.');
   } catch (error) {
     const err = error as Error;
+    // It had begun. Asked again, with a new sign-in or without, it could do the same thing twice.
+    const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
+    if (used.length) return failed(`${err.message}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`);
     if (forMember) return noModel(forMember);
     const fromMemory = modelUnavailable(error) ? await fallback?.(error) : undefined;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
@@ -190,7 +199,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
       if (process.stdin.isTTY) {
         const token = await inlineAuth();
         if (token) {
-          return chatWithProvider(message, context);
+          return chatWithProvider(message, context, undefined, undefined, think);
         }
       }
       if (fromMemory) return fromMemory;
@@ -209,7 +218,9 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
  */
 export async function matchAndExecuteAgent(
   message: string,
-  agents: Map<string, BasicAgent>
+  agents: Map<string, BasicAgent>,
+  /** Only what begins with the word that calls an agent: nothing is guessed from words further on. */
+  sure = false,
 ): Promise<string | null> {
   const msgLower = message.toLowerCase();
 
@@ -227,7 +238,7 @@ export async function matchAndExecuteAgent(
   let bestScore = 0;
 
   // Whole words only: "tools" holds an "ls", and "education" a "cat".
-  const said = (kw: string) => kw === '$' ? msgLower.includes(kw) : new RegExp(`(?<![\\p{L}\\p{N}_])${kw}(?![\\p{L}\\p{N}_])`, 'u').test(msgLower);
+  const said = (kw: string) => sure ? called.startsWith(kw) && !/^[\p{L}\p{N}_'’-]/u.test(called.slice(kw.length)) && !/\?\s*$/.test(message) : kw === '$' ? msgLower.includes(kw) : new RegExp(`(?<![\\p{L}\\p{N}_])${kw}(?![\\p{L}\\p{N}_])`, 'u').test(msgLower);
   // Check patterns first
   for (const [agentName, keywords] of Object.entries(patterns)) {
     const score = keywords.filter(said).length;
@@ -270,6 +281,7 @@ export async function matchAndExecuteAgent(
       continue;
     }
 
+    if (sure) continue;
     // Description matching: filter out stop words and short words,
     // require at least 2 meaningful keyword matches
     const desc = agent.metadata?.description?.toLowerCase() ?? '';

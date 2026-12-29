@@ -1013,7 +1013,11 @@ program
       return;
     }
     if (message) {
-      const response = await chat(message, registry);
+      const response = await chat(message, registry, '', false, async task => {
+        const { assistant } = await thinker(true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
+        const { answer } = await answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
+      });
       displayResult(response);
       if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;

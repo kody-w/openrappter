@@ -49,7 +49,7 @@ it('takes what is piped in, and does not wait for ever for nothing', async () =>
 });
 
 it('prints only the answer, or JSON with the steps', async () => {
-  const assistant = (getResponse: unknown) => ({ setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse }) as unknown as Assistant;
+  const assistant = (getResponse: unknown) => ({ setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponseStreaming: getResponse }) as unknown as Assistant;
   const said: string[] = [], write = (text: string) => { said.push(text); }, good = assistant(async () => ({ content: 'Four.|||VOICE|||4', agentLogs: [], steps: [{ tool: 'Shell', args: {} }] }));
   expect(await printAnswer({ assistant: good, task: '2+2', chat: new Chat(dir, dir), write })).toBe(true); expect(said.pop()).toBe('Four.\n');
   await printAnswer({ assistant: good, task: '2+2', chat: new Chat(dir, dir), json: true, write }); expect(JSON.parse(said.pop()!)).toMatchObject({ status: 'success', answer: 'Four.', steps: [{ tool: 'Shell' }], model: 'm' });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
-import { asked, plainChat, recollect, remembered } from './plain.js';
+import { asked, plainChat, readable, recollect, remembered } from './plain.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
 const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
@@ -40,4 +40,12 @@ it('says what it remembers, and forgets one thing at a time', async () => {
   await tell({ action: 'remember', message: 'Sam plays the cello' });
   expect((await tell({ action: 'forget', query: 'Sam', all: true })).deleted).toHaveLength(2);
   expect((await tell({ action: 'list' })).count).toBe(1);
+});
+
+it("says what Memory found once, without what only programs need", () => {
+  expect(readable(JSON.stringify({ status: 'success', message: 'I remember: "milk is out"', matches: [{ key: 'mem_1', message: 'milk is out', relevance: 1 }], words: 1 }))).toBe('I remember: "milk is out"');
+  expect(readable(JSON.stringify({ status: 'success', message: 'Remembered: "milk is out"', theme: 'general', key: 'mem_1' }))).toBe('Remembered: "milk is out"');
+  // What is not said yet stays, also under the same names.
+  expect(readable(JSON.stringify({ message: 'Two songs', count: 2, theme: 'blue', key: 'C minor' }))).toBe('Two songs\ncount: 2\ntheme: blue\nkey: C minor');
+  expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
 });

@@ -62,7 +62,8 @@ export function readWords(words: string[], commands: string[], under: (command: 
  * `help me move house` is still something to say.
  */
 export function helpWords(args: string[], program: Command): string[] {
-  if (args[0] !== 'help') return args;
+  if (args[0]?.toLowerCase() !== 'help') return args;
+  if (args.length === 2 && args[1] === '--all') return ['--help', '--all'];
   let at: Command | undefined = program;
   for (const word of args.slice(1)) at = at?.commands.find(c => c.name() === word);
   return at ? [...args.slice(1), '--help'] : args;

@@ -114,6 +114,17 @@ describe.skipIf(process.platform === 'win32')('restarting a gateway that somethi
     expect(asked).toBe(2);
   }, 60_000);
 
+  it.skipIf(process.platform !== 'linux')('does not start one again that came up and was then stopped', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, port: 1, name: 'Mini' } })); // Its LAN side stays away, so it is waited for.
+    system.ps = () => '';
+    const start = system.start;
+    let asked = 0;
+    system.start = () => { asked++; start(); setTimeout(() => { void close(); }, 1000); };
+    system.state = () => server.listening ? 'active\n' : 'inactive\n';
+    await expect(restartGateway()).rejects.toThrow('Gateway not ready');
+    expect(asked).toBe(1);
+  }, 60_000);
+
   // From 25 December 2026 the Mac app held the LAN port, and thirteen good builds were put back for it.
   describe('in an update, where the LAN listener was already missing', () => {
     const says = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id, port, build }));

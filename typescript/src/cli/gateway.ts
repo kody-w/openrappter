@@ -432,9 +432,12 @@ export async function startGateway(quiet = false, withoutLan = false) {
   }
   const deadline = Date.now() + 30_000;
   do {
-    if (await gatewayRunning() && (withoutLan || await lanReady())) {
-      if (!quiet) console.log('Gateway ready.');
-      return;
+    if (await gatewayRunning()) {
+      again = undefined; // It came up. When it ends after this, somebody stopped it.
+      if (withoutLan || await lanReady()) {
+        if (!quiet) console.log('Gateway ready.');
+        return;
+      }
     }
     await sleep(250);
     try { again?.(); } catch { again = undefined; }

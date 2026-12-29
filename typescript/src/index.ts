@@ -926,12 +926,12 @@ program
       if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
         const url = `http://127.0.0.1:${running}`;
         const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
-        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but was started without its page. Stop it there, then: openrappter gateway start`);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (openrappter gateway stop), then: openrappter gateway start. A copy from source needs npm run build:page first.`);
         console.log(`${EMOJI} ${url}`);
         openPage(url);
         return;
       }
-      if (await portHeld(running)) throw new Error(`Another program uses port ${running}. OPENRAPPTER_PORT in ~/.openrappter/.env gives OpenRappter another one.`);
+      if (await portHeld(running)) throw new Error(`Another program uses port ${running}. Stop that program, then try again.`);
       const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
         console.error('Web UI not built. Run: npm run build:page');

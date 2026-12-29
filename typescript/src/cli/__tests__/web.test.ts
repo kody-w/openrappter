@@ -33,7 +33,7 @@ it.skipIf(process.platform === 'win32')('opens the page of the gateway that runs
 
 it('says so when the gateway has no page, or when another program has the port', async () => {
   const bare = await web(url => url === '/health' ? [200, health] : [404, {}]);
-  expect(bare).toMatchObject({ failed: true, opened: false, said: expect.stringContaining('started without its page') });
+  expect(bare).toMatchObject({ failed: true, opened: false, said: expect.stringContaining('but without its page') });
   const other = await web(() => [200, { hello: 'from something else' }]);
   expect(other).toMatchObject({ failed: true, opened: false, said: expect.stringContaining(`Another program uses port ${other.port}`) });
 }, 150_000);

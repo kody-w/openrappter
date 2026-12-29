@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { delimiter, join } from 'node:path';
@@ -112,7 +112,7 @@ posix('CleanUp clears only old files on its list, after a yes, and a model canno
 posix('ColdStore stores in pieces, compares, moves to the Trash and brings back the same', async () => {
   const folder = join(home, 'old-films'), big = Array.from({ length: 9000 }, (_, n) => `${n * 7919 % 100003}`).join(' ');
   put(join(folder, 'a.txt'), big); put(join(folder, 'in', 'ü b.txt'), 'two'); mkdirSync(join(folder, 'empty')); chmodSync(join(folder, 'in'), 0o700);
-  put(join(home, '.cold-store', 'receipts.jsonl'), '{"tag": "cut o'); symlinkSync('a.txt', join(folder, 'link'));
+  put(join(home, '.cold-store', 'receipts.jsonl'), '{"tag": "cut o'); symlinkSync('a.txt', join(folder, 'link')); lutimesSync(join(folder, 'link'), 1e9, 1e9);
   const done = await yes('ColdStore', { action: 'store', query: 'old-films' });
   expect(done.message).toMatch(/is in the Trash/);
   expect(existsSync(folder)).toBe(false);
@@ -123,6 +123,7 @@ posix('ColdStore stores in pieces, compares, moves to the Trash and brings back 
   expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe(big);
   expect(readFileSync(join(folder, 'in', 'ü b.txt'), 'utf8')).toBe('two');
   expect(existsSync(join(folder, 'empty'))).toBe(true);
+  expect(Math.round(lstatSync(join(folder, 'link')).mtimeMs)).toBe(1e12);
   expect(statSync(join(folder, 'in')).mode & 0o777).toBe(0o700);
   expect(readdirSync(home).filter(n => n.startsWith('.cold-store-'))).toEqual([]);
 }, 60_000);
@@ -162,6 +163,12 @@ posix('ColdStore never deletes a finished copy, and puts back a folder that was 
   expect(readdirSync(join(home, 'gh', 'repo'))).toContain(first);
   const gone = spawnSync('true').pid, aside = join(home, `.cold-store-${gone}-three`);
   put(join(aside, 'a.txt'), 'three'); put(join(home, '.cold-store', 'aside.jsonl'), JSON.stringify({ tag: 't', pid: gone, aside, folder: join(home, 'three') }));
+  if (process.getuid?.()) { // Root can write anywhere.
+    const shut = join(home, 'shut'), there = join(shut, `.cold-store-${gone}-four`); put(join(there, 'a.txt'), 'four');
+    appendFileSync(join(home, '.cold-store', 'aside.jsonl'), `\n${JSON.stringify({ tag: 'f', pid: gone, aside: there, folder: join(shut, 'four') })}`); chmodSync(shut, 0o500);
+    expect((await ask('ColdStore', { action: 'list' })).status).toBe('success'); chmodSync(shut, 0o700);
+    await ask('ColdStore', { action: 'list' }); expect(existsSync(join(shut, 'four', 'a.txt'))).toBe(true);
+  }
   await ask('ColdStore', { action: 'list' });
   expect(readFileSync(join(home, 'three', 'a.txt'), 'utf8')).toBe('three'); expect(existsSync(aside)).toBe(false);
 }, 60_000);
@@ -209,6 +216,7 @@ posix('ColdStore holds a repository that others hang on, or whose work is only h
   const git = (cwd: string, ...a: string[]) => { const r = spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); };
   const age = (dir: string) => { for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) if (e.isFile()) utimesSync(join(e.parentPath, e.name), OLD, OLD); };
   const origin = join(home, 'origin.git'), work = join(home, 'work');
+  writeFileSync(join(home, '.gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n'); // Git tidying in the background takes files away while they are aged here.
   git(home, 'init', '-q', '--bare', origin); git(home, 'init', '-q', work); put(join(work, 'a'), 'a');
   git(work, 'add', '.'); git(work, 'commit', '-qm', 'a'); git(work, 'remote', 'add', 'origin', origin); git(work, 'push', '-q', 'origin', 'HEAD');
   const why = async (q: string) => { age(join(home, q)); return (await ask('ColdStore', { action: 'store', query: q })).message; };

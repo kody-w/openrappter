@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { chat, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { chat, displayResult, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
 import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
@@ -462,5 +462,62 @@ describe('a job from the pack while no AI answers', () => {
     expect(cron.execute).toHaveBeenCalledWith({ action: 'list' });
     const outcomes = await form('pack', ['A', 'B'], ['Write me a poem'], async member => member === 'A' ? taskAnswer(await chat('Write me a poem', registry, '', true)) : 'Roses.');
     expect(outcomes.map(o => o.status)).toEqual(['failed', 'answered']); expect(outcomes[0].error).toContain('No AI answers there');
+  });
+});
+
+describe('plain sentences, with no AI asked', () => {
+  const agents = () => new Map(['Shell', 'Memory', 'Weather'].map(name => [name, createMockAgent(name, name)]));
+  const registry = (all: Map<string, BasicAgent>) => ({ getAllAgents: async () => all }) as unknown as Parameters<typeof chat>[1];
+
+  it.each(['remind me tomorrow at 9 to call the bank', 'Please remind me to run the backup', 'can you remind me to call the bank', 'hey, remind me about the dentist tomorrow at 9', 'remind me when I get home to feed the cat', 'remind me at 10:30 to call', 'remind me at 9am to call', 'remind me at noon to call',
+    'remind me on January 5 to pay rent', 'remind me in 2h to call', 'remind me, please, to call', 'would you remind me daily to stretch', 'remind me not to call Bob', 'remind me'])('sets no reminder and says so: %s', async words => {
+    const all = agents();
+    const said = JSON.parse(await chat(words, registry(all)));
+    expect(said).toMatchObject({ status: 'error', message: expect.stringContaining('nothing was set') });
+    for (const agent of all.values()) expect(agent.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe', 'remind me when I have to pay rent', 'remind me when to take my pills', 'remind me when the shop used to open',
+    'remind me about the meeting in 2024', 'remind me about my lesson in English', 'remind me my flight number for tomorrow', 'remind me the name of the book I wanted to read later', 'remind me in which drawer the key is'])('still asks the memory: %s', async words => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
+  });
+
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
+  });
+
+  it('asks which place', async () => {
+    expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
+  });
+
+  it.each(['list the files in my downloads', 'show me my Downloads', "what's in my downloads folder?"])('lists the folder: %s', async words => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Shell')!.execute).toHaveBeenCalledWith({ action: 'list', path: expect.stringMatching(/[\\/]Downloads$/) });
+  });
+
+  it('shows JSON that an AI wrote as it is, also at a terminal', async () => {
+    const was = process.stdout.isTTY, log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    process.stdout.isTTY = true;
+    try {
+      await chat('remind me to rest', registry(agents())); // No agent did anything.
+      displayResult('{"name":"demo","private":true}');
+      expect(JSON.parse(String(log.mock.calls.at(-1)))).toEqual({ name: 'demo', private: true });
+      const all = agents();
+      vi.mocked(all.get('Weather')!.execute).mockResolvedValue('{"status":"success","sky":"clear"}');
+      await chat('weather in Oslo', registry(all));
+      displayResult('{"status":"success","sky":"clear"}');
+      expect(String(log.mock.calls.at(-1)).trim()).toBe('sky: clear');
+    } finally { process.stdout.isTTY = was; log.mockRestore(); }
+  });
+
+  it('does none of this for another member of the pack', async () => {
+    const all = agents();
+    await chat('list my downloads', registry(all), '', true).catch(() => undefined);
+    expect(all.get('Shell')!.execute).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'list' }));
   });
 });

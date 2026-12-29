@@ -322,7 +322,8 @@ class ShellAgent(BasicAgent):
                 return self._read_file(path)
             
             items = []
-            for item in sorted(list(p.iterdir())[:50]):
+            entries = sorted(p.iterdir())
+            for item in entries[:50]:
                 items.append({
                     "name": item.name,
                     "type": "directory" if item.is_dir() else "file",
@@ -333,7 +334,9 @@ class ShellAgent(BasicAgent):
                 "status": "success",
                 "path": str(p),
                 "items": items,
-                "count": len(items)
+                "count": len(items),
+                # Only the first ones are listed.
+                **({"total": len(entries)} if len(entries) > len(items) else {})
             })
             
         except Exception as e:

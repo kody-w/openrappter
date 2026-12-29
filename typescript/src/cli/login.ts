@@ -87,10 +87,13 @@ export async function remoteLogin(share = false): Promise<void> {
 
 /** There is one account to sign in with. What somebody who names another one is after, and where that is. */
 function noSuchLogin(name: string): string {
-  const keys: Record<string, string> = { telegram: 'TELEGRAM_BOT_TOKEN', discord: 'DISCORD_BOT_TOKEN', slack: 'SLACK_BOT_TOKEN and SLACK_APP_TOKEN' };
-  const word = name.toLowerCase();
-  if (Object.hasOwn(keys, word)) return `${name} needs no sign-in here, but a key: put ${keys[word]} into the file .env in ~/.openrappter, then run openrappter gateway restart.`;
-  return `OpenRappter signs in with GitHub only: openrappter login. To think with a model on this computer instead: openrappter local setup`;
+  const word = name.toLowerCase(), key = (keys: string, then: string) =>
+    `${name} needs no sign-in here, but a key: put ${keys} into the file .env in ~/.openrappter, then run openrappter gateway restart. ${then}`;
+  if (word === 'telegram') return key('TELEGRAM_BOT_TOKEN', 'After that, open the link on the Channels page, and you can talk to it there.');
+  if (word === 'discord') return key('DISCORD_BOT_TOKEN', 'Then it can send messages there.');
+  if (word === 'slack') return key('SLACK_BOT_TOKEN and SLACK_APP_TOKEN', 'Then it can send messages there.');
+  const thinks = ['openai', 'chatgpt', 'anthropic', 'claude', 'gemini', 'ollama', 'qwen'].includes(word);
+  return `OpenRappter signs in with GitHub only: openrappter login${thinks ? '. To think with a model on this computer instead: openrappter local setup' : ''}`;
 }
 
 export function registerLoginCommand(program: Command): void {

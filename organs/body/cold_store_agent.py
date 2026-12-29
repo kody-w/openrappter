@@ -391,7 +391,10 @@ def put_back():
         if alive and note["pid"] != os.getpid() or os.path.lexists(folder):
             left.append(note)
         else:
-            os.rename(aside, folder)
+            try:
+                os.rename(aside, folder)
+            except OSError:  # Its place is closed to us now. That stops nothing else.
+                left.append(note)
     if own("aside.jsonl").exists():
         write_notes("aside.jsonl", left)
 

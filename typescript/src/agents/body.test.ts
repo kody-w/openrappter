@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { delimiter, join } from 'node:path';
@@ -153,6 +153,12 @@ posix('ColdStore never deletes a finished copy, and puts back a folder that was 
   expect(readdirSync(join(home, 'gh', 'repo'))).toContain(first);
   const gone = spawnSync('true').pid, aside = join(home, `.cold-store-${gone}-three`);
   put(join(aside, 'a.txt'), 'three'); put(join(home, '.cold-store', 'aside.jsonl'), JSON.stringify({ tag: 't', pid: gone, aside, folder: join(home, 'three') }));
+  if (process.getuid?.()) { // Root can write anywhere.
+    const shut = join(home, 'shut'), there = join(shut, `.cold-store-${gone}-four`); put(join(there, 'a.txt'), 'four');
+    appendFileSync(join(home, '.cold-store', 'aside.jsonl'), `\n${JSON.stringify({ tag: 'f', pid: gone, aside: there, folder: join(shut, 'four') })}`); chmodSync(shut, 0o500);
+    expect((await ask('ColdStore', { action: 'list' })).status).toBe('success'); chmodSync(shut, 0o700);
+    await ask('ColdStore', { action: 'list' }); expect(existsSync(join(shut, 'four', 'a.txt'))).toBe(true);
+  }
   await ask('ColdStore', { action: 'list' });
   expect(readFileSync(join(home, 'three', 'a.txt'), 'utf8')).toBe('three'); expect(existsSync(aside)).toBe(false);
 }, 60_000);

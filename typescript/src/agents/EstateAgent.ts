@@ -10,7 +10,7 @@ import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { writeMap } from '../estate/map.js';
 import { homeDir } from '../lan/peers.js';
-import { ApprovalSession, askFirst, blocked, forMember } from '../security/ask-first.js';
+import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
 
 const LONGEST_MS = 90_000;
 export class EstateAgent extends BasicAgent {
@@ -62,6 +62,6 @@ export class EstateAgent extends BasicAgent {
   private async asked(what: string, title: string, detail: string, go: () => Promise<string>): Promise<string> {
     const ask = (): ReturnType<typeof askFirst> => askFirst(`estate.${what}`, title, detail, { session: this.session, again: async () => { const said = await ask(); return said === 'allowed' ? go() : blocked(said, undefined, true); } });
     const said = await ask();
-    return said === 'allowed' ? go() : blocked(said, undefined, true); // The yes does it. Asked for again, an undo would take back one more.
+    return said === 'allowed' ? go() : blocked(said, undefined, !!waitsForCard.getStore()); // Where nobody waits for the card, it has to be asked for again.
   }
 }

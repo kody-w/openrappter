@@ -69,12 +69,14 @@ it('takes what was piped in as text only: no @ in it brings a file along, and no
 });
 
 it('says that it did what needs no AI, and that it did not when it did not', async () => {
+  let done = 0;
   const said: string[] = [], out = vi.spyOn(console, 'error').mockImplementation(() => {});
   const assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponse: async () => { throw new Error('No GitHub token found'); } } as unknown as Assistant;
   const run = (task: string, status: string, given = '') => printAnswer({ assistant, given, task, json: true, chat: new Chat(dir, dir), write: text => { said.push(text); },
-    agents: new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory', description: '', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['remember', 'recall'] }, message: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: async () => JSON.stringify({ status, message: 'told' }) } as never]]) });
+    agents: new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory', description: '', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['remember', 'recall'] }, message: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: async () => { done++; return JSON.stringify({ status, message: 'told' }); } } as never]]) });
   expect(await run('remember that tea is out', 'success')).toBe(true); expect(JSON.parse(said[0])).toMatchObject({ status: 'success', answer: 'told' });
   expect(await run('remember that tea is out', 'error')).toBe(false); expect(JSON.parse(said[1])).toMatchObject({ status: 'error' });
+  expect(await run('remember this is bad', 'success', 'a log')).toBe(false); expect(done).toBe(2); // It was about the log, and nothing was done.
   out.mockRestore();
 });
 

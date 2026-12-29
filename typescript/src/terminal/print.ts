@@ -42,7 +42,7 @@ export async function printAnswer({ assistant, agents, task, given = '', chat, j
     // A timer, or a memory: done for good without an AI. A script that is told it failed would do it twice.
     const did = steps?.length || given.trim() || !agents ? undefined : await withoutAi(task, agents, error, true).catch(() => undefined);
     if (did && !unanswered()) { write(json ? `${JSON.stringify({ status: 'success', answer: tame(did).trim(), steps: [], model: null, ms: Date.now() - from })}\n` : `${tame(did).trim()}\n`); return true; }
-    const message = clean(did ?? await whenNoAnswer(task, error, agents)).trim();
+    const message = clean(did ?? await whenNoAnswer(task, error, given.trim() ? undefined : agents)).trim();
     if (json) write(`${JSON.stringify({ status: 'error', message, ...(steps ? { steps } : {}), ms: Date.now() - from })}\n`); else console.error(message);
     return false;
   }

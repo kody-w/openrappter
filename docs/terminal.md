@@ -21,7 +21,7 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 ## For scripts and other AIs
 
-`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers.
+`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.
 
 ## What it does not do by itself
 

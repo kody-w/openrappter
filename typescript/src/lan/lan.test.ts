@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomUUID, X509Certificate } from 'node:crypto';
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -1135,6 +1135,45 @@ describe('LAN peers', () => {
       expect(await listOpen(home)).toHaveLength(0);
     } finally { await c.stop(); }
   });
+
+  it('says once that a repository is too big to send, and goes on checking in', async () => {
+    const home = a.local.home;
+    const left = join(root, 'left'), right = join(root, 'right');
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const commit = (text: string) => { git(left, 'add', '.'); git(left, 'commit', '-qm', text); };
+    git(root, 'init', '-q', '-b', 'main', left);
+    git(left, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    put(left, 'file', 'base');
+    commit('base');
+    git(root, 'clone', '-q', left, right);
+    git(right, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+    writeFileSync(join(left, 'big'), randomBytes(cap + 1000));
+    commit('big');
+    put(home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
+    addRepo(home, left);
+    addRepo(b.local.home, right);
+    await pair(a.local, target(), await show());
+    const back = peers(b.local.home)[0];
+    await exchange(b.local, back, ['repo:demo']);
+    expect(wanted(b.local.home, back)).toMatchObject([{ kind: 'repo' }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    // Many Git calls in one process: on a busy machine it rightly says that it stalled.
+    const said = () => warn.mock.calls.flat().filter(line => !String(line).includes('stalled'));
+    expect(said()).toEqual([expect.stringContaining('too big to send to B: what is new in it is over 5 MB')]);
+    // What changed since is tried again.
+    git(left, 'reset', '-q', '--hard', 'HEAD~1');
+    put(left, 'file', 'small');
+    commit('small');
+    await freshHoldings(home);
+    await exchange(b.local, back, ['repo:demo']);
+    await a.checkIn();
+    expect(git(right, 'log', '--all', '--format=%s').split('\n')).toContain('small');
+    expect(said()).toHaveLength(1);
+  }, 60_000);
 
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
     const home = a.local.home;

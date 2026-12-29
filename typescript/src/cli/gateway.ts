@@ -386,6 +386,20 @@ export async function startGateway(quiet = false, withoutLan = false) {
   throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
 }
 
+/** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing. */
+export async function gatewayStatus(): Promise<{ running: boolean; lines: string[] }> {
+  let noted: number | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
+  try { noted = z.object({ port: z.int().min(1).max(65535) }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data?.port; } catch { /* none noted */ }
+  const set = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+  const port = noted && noted !== set && await gatewayAlive(noted) ? noted : set, running = await gatewayAlive(port);
+  let itself: string;
+  try { itself = gatewayAutostart('status').startsWith('Gateway autostart on') ? 'yes' : 'no. To change that: openrappter gateway autostart on'; } catch { itself = 'not known here'; }
+  return { running, lines: [
+    running ? `OpenRappter runs: http://127.0.0.1:${port}` : await portHeld(port) ? `OpenRappter does not run. Another program uses its port, ${port}.` : 'OpenRappter does not run. To start it: openrappter gateway start',
+    `Starts with the computer: ${itself}`,
+  ] };
+}
+
 export function registerGatewayCommand(program: Command): void {
   const gateway = program
     .command('gateway')
@@ -395,6 +409,8 @@ export function registerGatewayCommand(program: Command): void {
     .option('--token <token>', 'Auth token')
     .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
+      // `gateway status` used to start one here, and stay.
+      if (gateway.args.length) gateway.error(`There is no "gateway ${gateway.args.join(' ')}". There are: ${gateway.commands.map(c => c.name()).join(', ')}. To run it in this window: openrappter gateway`);
       const asked = options.port.trim() || '18790', port = Number(asked); // `set OPENRAPPTER_PORT=1 && …` leaves a space, an empty one is none.
       if (!/^\d+$/.test(asked) || port > 65535) gateway.error(`${asked} is no port. Use a number up to 65535, such as 18790.`);
       const word = options.bind.trim(), bind = ['loopback', '127.0.0.1', 'localhost'].includes(word) ? 'loopback' : ['all', '0.0.0.0'].includes(word) ? 'all' : undefined;
@@ -438,5 +454,10 @@ export function registerGatewayCommand(program: Command): void {
       else console.log('Gateway stopped.');
     });
   }
+  gateway.command('status').description('Whether it runs, and whether it starts with the computer').action(async () => {
+    const { running, lines } = await gatewayStatus();
+    console.log(lines.join('\n'));
+    if (!running) process.exitCode = 1;
+  });
   gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(() => startGateway());
 }

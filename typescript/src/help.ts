@@ -16,7 +16,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     local: 'A model on your own computer, as a backup or as the only one',
   }],
   ['The Rardex', {
-    rars: 'Every AI there is, and those you have met: raptr claude, raptr pi, raptr hermes',
+    rars: 'Other AIs you know and have met: raptr claude, raptr pi',
   }],
   ['Your agents', {
     tools: 'Use its agents as plain tools, also with no model: JSON in and out',

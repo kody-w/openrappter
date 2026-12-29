@@ -202,6 +202,12 @@ export async function discoverRepos(home: string, ask = true) {
   return found.map(f => f.identity);
 }
 
+/**
+ * Takes a folder of our own away. Windows keeps the files of a program for a moment after it was stopped, and one that is still
+ * held must not hide what the work itself said: what stays lies in the temporary folder.
+ */
+const away = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* The system clears it. */ } };
+
 // Only fetch needs a temporary object store. It borrows the checkout's objects
 // read-only; even the temporary refs and index live outside the source.
 function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => T) {
@@ -215,7 +221,7 @@ function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => 
       GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
       GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
     });
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } finally { away(tmp); }
 }
 
 // Runtime records often live in the installation itself: chats, settings, sign-ins, questions that wait. They must neither
@@ -397,7 +403,7 @@ export function importBundle(home: string, here: Repo, repo: Repo, from: string,
     if (heads.some(h => !expected.includes(h)) || expected.some(h =>
       !heads.includes(h) && !here.commits.includes(h.split(' ')[0]))) throw new Error('Bundle does not match approved tips');
     git(dir, '-c', 'fetch.fsckObjects=true', 'bundle', 'unbundle', file);
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } finally { away(tmp); }
   if (payload.work) verifyWork(dir, repo, payload.work);
   for (const r of refs) {
     if (git(dir, 'cat-file', '-t', r.tip) !== 'commit' ||

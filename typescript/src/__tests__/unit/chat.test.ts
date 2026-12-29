@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { chat, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { exactly } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
 import { BasicAgent } from '../../agents/index.js';
@@ -390,6 +391,13 @@ describe('a job from the pack while no AI answers', () => {
     cron.metadata.parameters = { type: 'object', properties: { action: { type: 'string', description: 'a', enum: ['list', 'remove'] } }, required: [] };
     const registry = { getAllAgents: async () => new Map([['Cron', cron]]) } as never;
     expect(await chat('Cron list', registry, '', true)).toBe('Two jobs.');
+    // A sentence that begins like a command is none: nobody has read yet what it means.
+    const git = createMockAgent('Git', 'g', 'done'); git.metadata.parameters = { type: 'object', properties: { action: { type: 'string', description: '', enum: ['status', 'commit'] }, message: { type: 'string', description: '' } }, required: [] };
+    const some = new Map([['Git', git]]);
+    for (const no of ['Git commit everything and push it', 'Git commit mesage="x"', 'Git status of what I did, please']) expect(exactly(no, some), no).toBeUndefined();
+    await chat('Git commit everything and push it', { getAllAgents: async () => some } as never, '', true);
+    expect(git.execute).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'commit' }));
+    expect(exactly('please run Git commit message="all of it"', some)?.kwargs).toEqual({ action: 'commit', message: 'all of it' });
     expect(cron.execute).toHaveBeenCalledWith({ action: 'list' });
     const outcomes = await form('pack', ['A', 'B'], ['Write me a poem'], async member => member === 'A' ? taskAnswer(await chat('Write me a poem', registry, '', true)) : 'Roses.');
     expect(outcomes.map(o => o.status)).toEqual(['failed', 'answered']); expect(outcomes[0].error).toContain('No AI answers there');

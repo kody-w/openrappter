@@ -12,7 +12,7 @@ import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
-import { chat, displayResult, isError, unanswered } from './chat.js';
+import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
@@ -530,6 +530,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Wire auth profile token updates → live provider refresh (no restart needed)
   const useToken = (token: string) => {
     assistant.setGithubToken(token);
+    resetChatProvider(); // What the pack asks goes through chat(), which keeps one of its own.
     log(`${EMOJI} Another GitHub sign-in is used from now on`);
     void drain();
   };

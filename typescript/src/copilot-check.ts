@@ -30,6 +30,14 @@ export function loadCachedGitHubToken(): string | null {
   return null;
 }
 
+/** The token of the last sign-in here. One that was only found somewhere and kept is none. */
+function signedIn(): string | undefined {
+  try {
+    const { token, source } = JSON.parse(fs.readFileSync(GITHUB_TOKEN_FILE, 'utf-8')) as CachedGitHubToken;
+    return source === 'device_code' && token ? token : undefined;
+  } catch { return undefined; }
+}
+
 /** Load a token from auth-profiles.json (saved by device-code flow via auth.login RPC) */
 export function loadAuthProfileToken(): string | null {
   try {
@@ -104,19 +112,31 @@ export async function saveDeviceLogin(token: string): Promise<void> {
   try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
 }
 
-/** The sign-in that was saved here since, by `openrappter login`, `onboard` or a phone. Undefined where another one goes first: after a restart that would answer too. */
-export async function savedSince(now: string | undefined): Promise<string | undefined> {
-  const token = loadCachedGitHubToken();
-  if (!token || token === now) return;
-  const first = (await loadEnv()).COPILOT_GITHUB_TOKEN ?? process.env.COPILOT_GITHUB_TOKEN;
-  return first && first !== token ? undefined : token;
-}
-
-/** A gateway that runs uses a new sign-in without a restart. */
-export function watchSignIn(now: () => string | undefined, use: (token: string) => void, interval = 2000): () => void {
-  const look = () => { void savedSince(now()).then(token => { if (token) use(token); }).catch(() => {}); };
-  fs.watchFile(GITHUB_TOKEN_FILE, { interval, persistent: false }, look);
-  return () => fs.unwatchFile(GITHUB_TOKEN_FILE, look);
+/**
+ * A gateway that runs uses a sign-in made meanwhile, by `openrappter login`, `onboard` or a phone, without a restart. Only a real
+ * sign-in, not a token that some command found and kept, and only once Copilot takes it: the one in use may work, and this one not.
+ */
+export function watchSignIn(now: () => string | undefined, use: (token: string) => void, every = 2000, again = 60_000): () => void {
+  let known = signedIn(), open: string | undefined, left = 0, next = 0, busy = false;
+  const look = async () => {
+    const token = signedIn();
+    if (token !== known) { known = open = token; left = 5; next = 0; }
+    if (!open || open === now()) { open = undefined; return; }
+    if (Date.now() < next) return;
+    // Somebody's own goes first, as after a restart. The sign-in changes the one in .env a moment after its file, so this is looked at a few times.
+    const first = (await loadEnv()).COPILOT_GITHUB_TOKEN ?? process.env.COPILOT_GITHUB_TOKEN;
+    if (first && first !== open) { if (!--left) open = undefined; return; }
+    const { CopilotAccessDenied, resolveCopilotApiToken } = await import('./providers/copilot-token.js');
+    try { await resolveCopilotApiToken({ githubToken: open, skipCache: true }); } catch (error) {
+      if (error instanceof CopilotAccessDenied) open = undefined; else next = Date.now() + again; // Without a network nobody knows yet.
+      return;
+    }
+    if (signedIn() !== open) return;
+    use(open); open = undefined;
+  };
+  const timer = setInterval(() => { if (busy) return; busy = true; void look().catch(() => {}).finally(() => { busy = false; }); }, every);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /** Check if Copilot is available via direct token exchange (no CLI needed) */
@@ -217,7 +237,7 @@ export async function resolveGithubToken(): Promise<string | null> {
         if (!borrowNoticeShown) console.error('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
       } else if (candidate.source !== 'credentials') {
-        saveGitHubToken(candidate.token, 'device_code');
+        saveGitHubToken(candidate.token, candidate.source === 'gh-cli' ? 'gh_cli' : candidate.source === 'auth-profile' ? 'manual' : 'env');
       }
       return candidate.token;
     } catch {

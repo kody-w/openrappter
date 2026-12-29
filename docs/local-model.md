@@ -12,8 +12,8 @@ openrappter local share                 # let your pack use the model of this co
 openrappter local off
 ```
 
-Add `--only` to `setup` or `use` and the cloud is never asked: no sign-in is needed. `openrappter onboard` offers the same
-in its first step. A change counts from the next question, without a restart. It is saved in `~/.openrappter/local-model.json`;
+Add `--only` to `setup` or `use` and the cloud is never asked: no sign-in is needed. `openrappter onboard` finds
+a running one by itself. A change counts from the next question, without a restart. It is saved in `~/.openrappter/local-model.json`;
 `OPENRAPPTER_LOCAL_URL`, `OPENRAPPTER_LOCAL_MODEL` and `OPENRAPPTER_LOCAL=only` go before it.
 
 ## When the backup answers

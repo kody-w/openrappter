@@ -48,7 +48,7 @@ export function saveForLater(question: Question, why?: unknown) {
   return reply;
 }
 
-type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
+type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain'>>;
 
 async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   try {
@@ -145,7 +145,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
-    return saveForLater(question, error);
+    return await assistant.plain?.(question.text).catch(() => undefined) ?? saveForLater(question, error);
   } finally {
     turns.delete(turn);
     if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.

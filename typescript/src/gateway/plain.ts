@@ -1,0 +1,90 @@
+import type { BasicAgent } from '../agents/BasicAgent.js';
+
+/** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
+type Tools = Map<string, BasicAgent>;
+type Parameter = { enum?: unknown[]; type?: string };
+export interface Command { tool: string; kwargs: Record<string, unknown>; missing?: string }
+/** The words that go in when only one text is given, the likeliest first. */
+const FREE = ['query', 'question', 'message', 'text', 'content', 'input', 'words', 'place', 'url', 'path'];
+const shape = (agent: BasicAgent) => {
+  const { properties = {}, required = [] } = (agent.metadata?.parameters ?? {}) as { properties?: Record<string, Parameter>; required?: string[] };
+  return { properties, required, actions: (properties.action?.enum ?? []).filter((a): a is string => typeof a === 'string') };
+};
+
+/** "Price red boat", "run Memory recall nuts", "Price product="red boat"". Undefined when it does not begin with a tool. */
+export function command(text: string, tools: Tools): Command | undefined {
+  const words = text.trim().replace(/^(?:please\s+)?(?:run|use|call)\s+/i, '');
+  const tool = [...tools.keys()].sort((a, b) => b.length - a.length).find(name => words.toLowerCase().startsWith(name.toLowerCase()) && !/^[\w'’-]/.test(words.slice(name.length)));
+  if (!tool) return;
+  const { properties, required, actions } = shape(tools.get(tool)!), kwargs: Record<string, unknown> = {};
+  let rest = words.slice(tool.length).replace(/^\s*:?\s*/, '').replace(/(^|\s)(\w+)=(?:"([^"]*)"|(\S+))/g, (all, before: string, key: string, quoted?: string, bare?: string) => {
+    if (!Object.hasOwn(properties, key)) return all;
+    const value = quoted ?? bare ?? '', type = properties[key].type;
+    kwargs[key] = type === 'number' || type === 'integer' ? Number(value) : type === 'boolean' ? value === 'true' : value;
+    return before;
+  }).trim();
+  if (actions.length && kwargs.action === undefined) {
+    const action = actions.find(a => new RegExp(`^${a}(?![\\w-])`, 'i').test(rest));
+    if (!action) return { tool, kwargs, missing: `one of ${actions.join(', ')}` };
+    kwargs.action = action; rest = rest.slice(action.length).trim();
+  }
+  const open = required.filter(name => kwargs[name] === undefined);
+  if (rest) {
+    const into = open.length === 1 ? open[0] : [...(/^(?:remember|send|add|post)$/.test(String(kwargs.action)) ? ['message'] : []), ...FREE].find(name => Object.hasOwn(properties, name) && kwargs[name] === undefined && (!open.length || open.includes(name)));
+    if (!into) return { tool, kwargs, missing: open.length ? open.map(n => `${n}="…"`).join(' ') : 'nothing more than its name' };
+    kwargs[into] = rest;
+  }
+  const still = required.filter(name => kwargs[name] === undefined);
+  return { tool, kwargs, ...(still.length ? { missing: still.map(n => `${n}="…"`).join(' ') } : {}) };
+}
+
+/** The same, but only when the line is nothing else: a tool, an action, and values only as name="value". "Git commit everything and push it"
+ * is a sentence, for somebody who thinks. */
+export function exactly(line: string, tools: Tools): Command | undefined {
+  const it = command(line, tools);
+  if (!it || it.missing || it.kwargs.action === undefined) return;
+  if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
+  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
+  return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
+}
+
+const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
+/** The answer of a tool for somebody to read. */
+export function readable(result: unknown): string {
+  const text = String(result ?? '').trim();
+  let it: unknown;
+  try { it = JSON.parse(text); } catch { return text || 'Done.'; }
+  if (!it || typeof it !== 'object') return line(it);
+  if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
+  const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
+  const more = Object.entries(o).filter(([k, v]) => !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `${k}:\n${Object.entries(v).map(([a, b]) => `- ${a}: ${line(b)}`).join('\n')}` : `${k}: ${line(v)}`)].filter(Boolean).join('\n').slice(0, 6000) || 'Done.';
+}
+
+/** Do what was named. Undefined when nothing was. */
+export async function plainly(text: string, tools: Tools): Promise<{ text: string; tool?: string } | undefined> {
+  const it = command(text, tools);
+  if (!it) return;
+  if (it.missing) return { text: `${it.tool} needs ${it.missing}.` };
+  try { return { text: readable(await tools.get(it.tool)!.execute(it.kwargs)), tool: it.tool }; }
+  catch (error) { return { text: `${it.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }; }
+}
+
+export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
+  const { required, actions } = shape(agent), needs = required.filter(n => n !== 'action');
+  return `- ${name}${actions.length ? ` ${actions.slice(0, 6).join('|')}` : ''}${needs.length === 1 ? ` <${needs[0]}>` : needs.map(n => ` ${n}="…"`).join('')}`;
+}).join('\n');
+
+/** In the main chat, where a message can come from others too: only what looks, and its own memory. */
+const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [] };
+export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
+  const words = text.trim()
+    .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)/i, 'Memory remember ')
+    .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
+    .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
+  const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);
+  if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;
+  const did = await plainly(words, tools);
+  // What did not work is better kept for when there is an AI again.
+  return did?.tool && !/^\s*(?:status|error): error/im.test(did.text) ? `${did.text}\n\n(No AI answers right now. I did this without one.)` : undefined;
+}

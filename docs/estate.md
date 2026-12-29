@@ -7,6 +7,7 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
     openrappter estate --in ~/work     search only there
     openrappter estate build --yes     make the rappters without a question
     openrappter estate ask maker "What can you do?"
+    openrappter estate traits maker --voice on
     openrappter estate tidy            move loose copies aside
     openrappter estate undo            take the last step back
     openrappter estate log             what was made and moved
@@ -16,5 +17,62 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
 **The rappters are copies.** The newest version of each name that is not in Downloads goes to `~/.openrappter/rappters/<name>`, sorted by what it is for: Builder, Maker, Business, Researcher, Organizer, Keeper and Helper. The sorting goes by the category, the name and the description of a file, so some will land in a neighbour's folder; move a file and it counts from the next question. Build again and a newer version takes the place of the older copy, unless you changed that copy; where you already have a rappter called Maker, the new one is Maker 2. A file in Downloads is taken only when you have none of that name elsewhere, and a newer one there is named. An agent that another computer of your pack sent waits until you choose it. At most 24 agents of a rappter are at hand, the newest; the others are in its `more` folder.
 
 **A rappter thinks before it acts.** It reads your question with the model and calls the agents it needs. None runs because it was found. It uses the sign-in and the model of your main chat. It does start the Python of its own agents to read what they are, so make rappters from files you trust. The gateway knows new rappters after its next start; `estate ask` knows them at once.
+
+**Each one has its own character,** for one rappter or for `all`:
+
+    openrappter estate traits maker --voice on --speaker Daniel
+    openrappter estate traits maker --senses emoji,eli5
+    openrappter estate traits all --style "short, and in Spanish"
+    openrappter estate traits                 how each one is set
+    openrappter estate traits maker --reset   back to how it came; its limits and its card stay
+
+Voice mode is off unless you turn it on, as in the Brainstem. With it a rappter also gives a short answer to be heard, and `estate ask` says it aloud on a Mac. What you set for one goes before what you set for all, and that before what the rappter came with (`traits` in its file). It counts from the next question, also in a running gateway, and stays when you build again; it is kept in `~/.openrappter/traits.json`. Other programs read and set it with `rappter.traits`, and get `voice_mode` and `voice_response` with an answer, the names the Brainstem uses. A brainstem of [the table](organs.md) has the same switch: `openrappter table voice business on`.
+
+**Senses say the same answer in another way**, after the answer and beside it: `emoji`, `eli5` (as for a five-year-old), `haiku`, `headline`, `tldr`, and your own:
+
+    openrappter estate senses                                      which there are
+    openrappter estate senses new pirate "your answer as a pirate would shout it, in one line"
+    openrappter estate senses add ~/Downloads/spark_sense.py       from a file, such as one from RAR
+
+A sense is one small `*_sense.py` file (`rapp-sense/1.0`, as in [RAR](https://github.com/kody-w/RAR/tree/main/stacks/senses)): a mark such as `|||EMOJI|||` and the words that ask for it. It is read as data and never run, and one you made can go to RAR as it is. Your own are in `~/.openrappter/senses` and go before one of the same name that came along. Other programs find each in the answer under its own name, such as `emoji_response`, and `senses` lists which came. Every sense makes an answer longer, so choose a few. For a brainstem of the table: `openrappter table senses business emoji,tldr`; the Brainstem's own files stay as they are.
+
+**Limits.** What a rappter may not do, for one or for `all`:
+
+    openrappter estate traits business --without Shell             it does not get this tool at all
+    openrappter estate traits business --ask-first Mail Price      you get a card before each use
+    openrappter estate traits business --never "give a discount"   it is told so
+
+The first two are kept by OpenRappter, whatever the model wants. A yes on a card counts once, for exactly what the card shows. The third is words, and a model mostly keeps to words: what must hold belongs in the first two. `--without all` leaves it no tools. Naming one more adds it, and only `none` takes a kind back. Limits only add up: one set for all, one from a card and one set for this rappter hold together. If the settings cannot be read or name something OpenRappter does not know, a rappter still answers, without any tools. A limit is about the tool, not about what the tool's own program does once it runs.
+
+**Handoffs.** Rappters give each other what is not their work:
+
+    openrappter estate traits maker --handoff "business: anything about prices or money"
+
+The other one answers with its own tools and within its own limits, not those of the one that asked. It gets the question and not the conversation, and never hands it back in a circle.
+
+**When no AI answers.** Basic work goes on: no cloud, no local model, no model lent by the pack, and a rappter still does what you name.
+
+    openrappter estate ask business "Price red boat"
+    openrappter estate ask maker "business: Price red boat"
+    openrappter estate traits watch --without-ai "Rounds"
+
+It runs that tool, within the same limits and with the same cards, and shows what came back as it is. Asked anything else it says that it cannot think right now and names what it can still do; it never makes an answer up. With `--without-ai` a rappter has one thing it does then for every question, so what is asked on a schedule goes on too. The main chat still does a few harmless things (`remember that …`, `what do you remember about …`, `how is this computer`, `Cron list`, `Weather Paris`) and keeps every other question for later.
+
+The pack goes on as well. Whoever leads it needs no AI to see the members, answer cards, find and move files, queue visits, or send a job that names a tool, to one member or to all:
+
+    openrappter --task "Git status" --on RAPPTER-3
+    openrappter --task "ThisComputer" --formation flock
+
+A member that would have to think says that it cannot, and in a `pack`, `swarm` or `hive` the job goes to one that can. Each member still asks its own owner on a card first. Cards, visits, scheduled jobs and the pack's own status never needed an AI.
+
+**Character cards.** Who a rappter is, as one file to keep, swap or share:
+
+    openrappter estate traits maker --persona "You are Bess, a pirate who keeps the books."
+    openrappter estate card save maker --name "Red Bess"
+    openrappter estate card wear business red_bess
+    openrappter estate card off business
+    openrappter estate card show ~/Downloads/red_bess_agent.py
+
+A card holds the name, the persona, voice, senses (with your own ones inside), style, limits and handoffs; no tools, memory or files. It is an ordinary `agent.py` as RAR has them, and a RAR card page (`.card.html`) that carries one can be worn too. Nothing in it runs in OpenRappter, and the senses it brings are only for the one who wears it. The same file in the agents folder of any Brainstem tells that Brainstem who it is; there its limits are words only. What you set yourself goes before what the card says, except limits, which hold together. A card is words somebody chose, so look at all of it with `card show` before a rappter wears it.
 
 **Tidying is small on purpose.** Only an agent file lying straight in Downloads, on the Desktop or in the home folder is moved, not one in a folder there, only when a rappter has the very same file, and never from a repo or a backup. It goes to `~/.openrappter/estate/aside`; nothing is deleted. `undo` puts it back and leaves alone what you changed since.

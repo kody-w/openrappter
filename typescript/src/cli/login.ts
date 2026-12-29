@@ -34,7 +34,7 @@ async function signInCard(app: string, code: string, url: string, ttl: number, r
   return card;
 }
 
-function shareWithBrainstem(token: string, refreshToken?: string) {
+export function shareWithBrainstem(token: string, refreshToken?: string) {
   if (process.env.OPENRAPPTER_PACK === '1' && existsSync(borrowedTokenPath())) return;
   save(borrowedTokenPath(), JSON.stringify({ access_token: token, refresh_token: refreshToken }));
 }

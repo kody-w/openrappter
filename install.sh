@@ -2105,7 +2105,18 @@ save_github_token_to_env() {
     ui_success "GitHub token saved (from $token_source)"
 }
 
+# The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a model by
+# itself, so nothing about that is asked before it. `curl | bash` has no terminal on its input, but there is one behind it.
+opening_follows() {
+    [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
+    ! grep -qs '"setupComplete": *true' "$INSTALL_DIR/config.json" || return 1
+    [[ "$(detect_existing_install)" == none ]] || return 1
+    somebody_there
+}
+somebody_there() { { : </dev/tty; } 2>/dev/null; }
+
 setup_copilot_sdk() {
+    if [[ "${opens:-false}" == true ]]; then return 0; fi
     # Skip if --no-copilot flag set
     if [[ "${OPT_NO_COPILOT:-false}" == "true" ]]; then
         ui_success "Copilot setup skipped (--no-copilot)"
@@ -2771,7 +2782,7 @@ main() {
         print_usage
         return 0
     fi
-    local compact=false shared_login=false
+    local compact=false shared_login=false opens=false
     if [[ ! -t 1 && "$DRY_RUN" != 1 && "$VERBOSE" != 1 ]]; then
         compact=true
         local SUCCESS="" WARN="" ERROR="" NC=""
@@ -2806,7 +2817,10 @@ main() {
 
     choose_install_method
 
-    if [[ "$compact" != true ]]; then show_install_plan; fi
+    if [[ "$compact" != true ]]; then
+        show_install_plan
+        if opening_follows; then opens=true; fi
+    fi
     if [[ "$INSTALL_METHOD" == git ]]; then shared_login=true; fi
 
     ui_stage "Your Brainstem"
@@ -2870,7 +2884,7 @@ main() {
         ui_success "Installation complete ($INSTALL_METHOD)"
         return
     fi
-    if [[ -n "$OPENRAPPTER_BIN" ]]; then
+    if [[ -n "$OPENRAPPTER_BIN" && "$opens" != true ]]; then
         "$OPENRAPPTER_BIN" --status 2>/dev/null || true
     fi
 
@@ -2935,62 +2949,53 @@ main() {
         needs_activation=true
     fi
 
-    ui_section "What's next"
+    if [[ "$opens" != true ]]; then
+        ui_section "What's next"
 
-    # Show prominent activation step FIRST if needed
-    if [[ "$needs_activation" == "true" ]]; then
-        echo ""
-        if [[ -n "$GUM" ]]; then
-            local activate_msg
-            activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
-            "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
-        else
+        # Show prominent activation step FIRST if needed
+        if [[ "$needs_activation" == "true" ]]; then
             echo ""
-            echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
-            echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
-            echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            if [[ -n "$GUM" ]]; then
+                local activate_msg
+                activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
+                "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
+            else
+                echo ""
+                echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
+                echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
+                echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            fi
+            echo ""
+        fi
+
+        if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
+            ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
+        fi
+        ui_kv "Begin" "openrappter onboard"
+        ui_kv "Check status" "openrappter --status"
+        ui_kv "List agents" "openrappter --list-agents"
+        ui_kv "Chat" "openrappter \"hello\""
+        if [[ "$INSTALL_METHOD" == "git" ]]; then
+            ui_kv "Install dir" "$INSTALL_DIR"
+            ui_kv "Command" "$bin_dir/$BIN_NAME"
+            ui_kv "Update" "Run this installer again with --method git"
+        else
+            ui_kv "Method" "npm global"
+            ui_kv "Update" "npm update -g openrappter"
+        fi
+        if [[ "$HAS_PYTHON" == "true" ]]; then
+            ui_kv "Python runtime" "also installed"
         fi
         echo ""
-    fi
 
-    if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
-        ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
     fi
-    ui_kv "Setup wizard" "openrappter onboard"
-    ui_kv "Check status" "openrappter --status"
-    ui_kv "List agents" "openrappter --list-agents"
-    ui_kv "Chat" "openrappter \"hello\""
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        ui_kv "Install dir" "$INSTALL_DIR"
-        ui_kv "Command" "$bin_dir/$BIN_NAME"
-        ui_kv "Update" "Run this installer again with --method git"
-    else
-        ui_kv "Method" "npm global"
-        ui_kv "Update" "npm update -g openrappter"
-    fi
-    if [[ "$HAS_PYTHON" == "true" ]]; then
-        ui_kv "Python runtime" "also installed"
-    fi
-    echo ""
-
-    # Auto-run onboard wizard (skip with --no-onboard; requires TTY for interactive prompts)
-    # Note: `curl | bash` redirects stdin from the pipe, so -t 0 is false even in a terminal.
-    # We check /dev/tty instead and redirect stdin from it so the wizard can prompt the user.
-    if [[ "${OPT_NO_ONBOARD:-false}" != "true" ]] && [[ -n "$OPENRAPPTER_BIN" ]]; then
-        if [[ -e /dev/tty ]]; then
-            echo ""
-            ui_info "Running setup wizard..."
-            echo ""
-            OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty
-        else
-            echo ""
-            ui_info "Non-interactive shell detected — skipping setup wizard."
-            ui_info "Run 'openrappter onboard' in your terminal to complete setup."
-        fi
+    if [[ "$opens" == true && -n "$OPENRAPPTER_BIN" ]]; then
+        # Whatever happens in it, the installation is done.
+        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: openrappter onboard"
     fi
 
     # Repeat the activation reminder AFTER onboard (so user sees it last)

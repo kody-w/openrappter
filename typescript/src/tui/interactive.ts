@@ -5,7 +5,7 @@
 
 import chalk from 'chalk';
 import readline from 'readline';
-import { speakAloud } from '../channels/speak.js';
+import { forSpeech, speakAloud } from '../channels/speak.js';
 import type { Assistant } from '../agents/Assistant.js';
 
 export interface InteractiveChatOptions {
@@ -90,16 +90,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
           if (voiceIdx !== -1) {
             ttsText = ttsText.substring(voiceIdx + 11).trim();
           }
-          // Clean text for speech: remove markdown, URLs, code blocks
-          ttsText = ttsText
-            .replace(/```[\s\S]*?```/g, '') // code blocks
-            .replace(/`[^`]+`/g, '')        // inline code
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // links → text
-            .replace(/[#*_~>]/g, '')        // markdown chars
-            .replace(/https?:\/\/\S+/g, '') // URLs
-            .replace(/\n+/g, '. ')          // newlines → pauses
-            .trim()
-            .slice(0, 500);
+          ttsText = forSpeech(ttsText);
           if (ttsText.length > 5) {
             void speakAloud(ttsText);
           }

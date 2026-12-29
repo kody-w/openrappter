@@ -46,3 +46,8 @@ it('listens to this computer alone unless told otherwise', async () => {
   expect((await start()).bind).toBe('loopback');
   expect((await start('--bind', 'all')).bind).toBe('all');
 });
+
+it('takes an address for what it says, and a port with a space or none', async () => {
+  for (const [word, bind] of [['127.0.0.1', 'loopback'], ['localhost', 'loopback'], ['0.0.0.0', 'all']]) expect((await start('--bind', word)).bind, word).toBe(bind);
+  for (const [port, real] of [['18997 ', 18997], ['18997\r', 18997], ['', 18790]] as const) expect((await start('--port', port)).port, port).toBe(real);
+});

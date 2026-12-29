@@ -76,7 +76,7 @@ export function setCallsign(home: string, requested?: string, minimum?: string) 
   return callsign;
 }
 
-export function save(path: string, value: string) {
+export function save(path: string, value: string | Buffer) {
   const tmp = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });

@@ -78,9 +78,10 @@ function brainRoot(home: string) {
   return join(user, '.brainstem');
 }
 
+export const brainKernel = (home: string) => join(brainRoot(home), 'src', 'rapp_brainstem');
 export function brainAgents(home: string) {
   const root = brainRoot(home);
-  const kernel = join(root, 'src', 'rapp_brainstem');
+  const kernel = brainKernel(home);
   if (!directory(root, kernel)) return;
   const env = parseEnv(readRegular(join(kernel, '.env'), 65536)?.toString() ?? '');
   const agents = resolve(kernel, env.AGENTS_PATH || 'agents');

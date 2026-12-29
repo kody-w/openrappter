@@ -84,7 +84,8 @@ function registerOverBrainstem(program: Command): void {
   const over = () => import('../estate/over-brainstem.js');
   const souls = async () => new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls'));
   program.command('load [rappter]').description('Load a rappter over your Brainstem, in the place of the one before; without a name: which there are').action(safe(async (id?: string) => {
-    const { load, loaded } = await over(), store = await souls(), now = loaded();
+    const { load, loaded, recheck } = await over(), store = await souls(), said = recheck(), now = loaded();
+    if (said) console.log(said);
     if (!id) {
       for (const soul of await store.list()) console.log(`${now?.rappter === soul.id ? '●' : '○'} ${soul.id.padEnd(14)}${soul.description}`);
       return console.log(now ? `\n${now.name} is loaded over your Brainstem. The plain Brainstem again: raptr unload` : `\nNothing is loaded: this is the plain Brainstem. ${(await store.list()).length ? 'Load one: raptr load <name>' : 'Make rappters of the agents you have: raptr estate'}`);
@@ -95,13 +96,13 @@ function registerOverBrainstem(program: Command): void {
     console.log(`${soul.emoji ?? '🦖'} ${name} is loaded over your Brainstem${before ? `, and ${before} is out` : ''}. It counts from the next message, without a restart.`);
     if (took.length) console.log(`It brought: ${took.join(', ')}`);
     for (const { file, why } of left) console.log(`Left out: ${file} (${why})`);
-    if (kept.length) console.log(`You had changed these, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`);
+    if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`);
     console.log('The plain Brainstem again: raptr unload');
   }));
   program.command('unload').description('Take the loaded rappter out: the plain Brainstem again').action(safe(async () => {
     const { was, kept } = (await over()).unload();
-    console.log(was ? `${was.name} is out. From the next message it is the plain Brainstem again.` : 'Nothing is loaded: this is the plain Brainstem.');
-    if (kept.length) console.log(`You had changed these, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`);
+    console.log(was ? `${was} is out. From the next message it is the plain Brainstem again.` : 'Nothing is loaded: this is the plain Brainstem.');
+    if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`);
   }));
 }
 

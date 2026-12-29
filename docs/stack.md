@@ -25,11 +25,13 @@ raptr unload            # the plain Brainstem again
 ```
 
 - **It only adds.** A rappter's agents and its soul become files of their own in the Brainstem's `agents/`, which it reads anew for
-  every message. `brainstem.py`, `soul.md` and every file that was there stay byte for byte. Of two agents with one name, the Brainstem's own wins.
+  every message. `brainstem.py`, `soul.md` and every file that was there stay byte for byte. Of two agents with one name, the Brainstem's own stays.
 - **It is checked at once.** The Brainstem is asked what it took. If it did not take who the rappter is, or an agent of its own stopped
   working, everything is put back.
 - **It comes out whole**, also while the Brainstem is down. A file that somebody changed meanwhile is moved aside, not lost.
-- **Limits are not dropped.** A rappter with limits that only OpenRappter keeps (`--without`, `--ask-first`) is not loaded there.
+- **Limits are not dropped.** A rappter with limits that only OpenRappter keeps (`--without`, `--ask-first`) is not loaded there, and one that
+  gets such a limit while it is loaded comes out at once.
+- **What cannot come along is named**: skills, handoffs, built-in agents, and an agent.py that needs a file of its own beside it.
 
 **Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home
 with a `user_guid`. Use it when two callers must not see each other's memory.

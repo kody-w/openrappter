@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { recheck } from '../estate/over-brainstem.js';
 import { readSense, textOf } from './senses.js';
 
 /** What a rappter may not do. Limits only add up: what is set for all, by a card or for one holds together, and nothing takes back another's. */
@@ -128,6 +129,7 @@ export function setTraits(home: string, id: string, change: { [K in keyof Traits
   mkdirSync(dirname(file(home)), { recursive: true, mode: 0o700 });
   writeFileSync(`${file(home)}.new`, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   renameSync(`${file(home)}.new`, file(home));
+  const said = recheck(home); if (said) console.warn(said); // A new limit counts at once, also for one that is loaded over the Brainstem.
 }
 
 /** What the model is told of all this. What must hold is not left to it. */

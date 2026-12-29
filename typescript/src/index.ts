@@ -18,7 +18,7 @@ import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
-import { readWords, refuseUnknownWords } from './words.js';
+import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
@@ -1242,7 +1242,7 @@ program.enablePositionalOptions();
 plainHelp(program);
 sayWhatIsMissing(program);
 refuseUnknownWords(program);
-program.parseAsync(args, { from: 'user' }).catch(error => {
+program.parseAsync(helpWords(args, program), { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
 });

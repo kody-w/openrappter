@@ -7,7 +7,7 @@ import { inWords } from '../settings-view.js';
 
 // The program reads its home once, at its start; a test's home comes later. So the owner's rule is given here.
 const rule = vi.hoisted(() => ({ is: 'allowlist' }));
-vi.mock('../../security/ask-first.js', async original => ({ ...await original<object>(), approvalPolicy: () => rule.is }));
+vi.mock('../../security/ask-first.js', async original => ({ ...await original<object>(), approvalPolicy: () => { if (rule.is === 'ful') throw new Error('not a rule'); return rule.is; } }));
 
 const page = join(process.cwd(), 'ui/src');
 let home: string, server: GatewayServer;
@@ -58,9 +58,11 @@ it('says the main settings in words, also where nothing is set', async () => {
   const says = (text: string) => expect.stringContaining(text);
   writeSettings({});
   expect(await now()).toMatchObject({ 'Questions to you': 'It asks you before what needs your OK', 'New versions': 'It asks before it takes one', 'What it thinks with': says('no backup'),
-    'Your other computers': 'Not connected', 'Its name in the pack': 'The name of this computer', 'Repairs itself': says('No, ') });
+    'Your other computers': 'Not connected', 'Its name in the pack': says('No call sign'), 'Repairs itself': says('No, ') });
   writeSettings({ callsign: 'RAPPTER-9', lan: { enabled: true }, builder: { mode: 'merge' }, update: { mode: 'auto' } });
   expect(await now()).toMatchObject({ 'Its name in the pack': 'RAPPTER-9', 'New versions': says('by itself, and goes back'), 'Your other computers': says('paired'), 'Repairs itself': says('merge rule allows') });
+  writeSettings({ builder: { mode: 'pr' }, update: { mode: 'auto' }, homeostasis: { enabled: false } });
+  expect(await now()).toMatchObject({ 'Repairs itself': says('resting is switched off'), 'New versions': says('resting is switched off') });
   // Not understood: as careful as the program itself takes it.
   writeSettings({ builder: { mode: 'yes please' }, update: { mode: 'auto', onlyProven: true } });
   expect(await now()).toMatchObject({ 'Repairs itself': says('No, '), 'New versions': says('once another of your computers') });
@@ -74,6 +76,7 @@ it('never says it asks the owner where something else says yes', async () => {
   writeSettings({});
   rule.is = 'full'; expect(questions()).toContain('runs without a question');
   rule.is = 'deny'; expect(questions()).toContain('is refused');
+  rule.is = 'ful'; expect(questions()).toContain('is not understood');
   rule.is = 'allowlist'; expect(questions()).toBe('It asks you before what needs your OK');
   writeSettings({ needs: { standIn: { name: 'Helper', command: 'helper' } } });
   chmodSync(join(home, 'config.json'), 0o600);

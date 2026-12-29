@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { buildSettings } from '../builder/state.js';
 import { autostartInstalled } from '../cli/gateway.js';
 import { config, homeDir } from '../lan/peers.js';
+import { enabled } from '../lan/rest-store.js';
 import { policy } from '../needs/stand-in.js';
 import { localSettings } from '../providers/local-settings.js';
 import { approvalPolicy } from '../security/ask-first.js';
@@ -50,7 +51,9 @@ function thinksWith(home: string) {
 
 /** Who says yes: the owner's rule for their own tasks, and then whoever answers cards for them. */
 function whoAnswers(home: string) {
-  const own = { allowlist: '', full: 'What you ask for runs without a question, except publishing, deleting and your limits. ', deny: 'What you ask for is refused when it would need an OK. ' }[approvalPolicy()];
+  let rule: ReturnType<typeof approvalPolicy>;
+  try { rule = approvalPolicy(); } catch { return 'The rule for your own tasks (security in config.json) is not understood, so what needs your OK does not run'; }
+  const own = { allowlist: '', full: 'What you ask for runs without a question, except publishing, deleting and your limits. ', deny: 'What you ask for is refused when it would need an OK. ' }[rule];
   const stands = policy(home, process.env.OPENRAPPTER_NEEDS_DIR || join(home, 'needs'));
   if (!stands) return own ? `${own}It asks you about the rest` : 'It asks you before what needs your OK';
   if (!stands.auto) return `${own}${stands.builtin ? 'Your pack says yes to a few things that can be undone, such as a computer another one already knows' : 'The stand-in you set up answers some for you'}. It asks you about the rest`;
@@ -58,10 +61,14 @@ function whoAnswers(home: string) {
   return `${own}Auto-approve is on ${until === null ? 'until you turn it off' : `until ${new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}: it says yes by itself to new versions, restarts and other things that can be undone${tasks ? ', and to tasks from your other computers' : ''}. It asks you about the rest`;
 }
 
+/** New versions and repairs both happen while it rests. */
+const resting = 'Not by itself: resting is switched off (homeostasis in config.json), and this is part of it';
+
 function newVersions(home: string) {
   if (!hasCheckout(installFolder)) return 'This copy does not look for them by itself';
   const { mode, onlyProven } = updateSettings(home);
   if (mode === 'off') return 'It takes one only when you say so';
+  if (!enabled(home)) return resting;
   const when = onlyProven ? ', once another of your computers has run it well' : '';
   return mode === 'auto' ? `It takes them by itself${when}, and goes back when one is worse` : `It asks before it takes one${when}`;
 }
@@ -81,8 +88,8 @@ export function inWords(home: string): PlainSetting[] {
   }, 'openrappter gateway autostart on, or off');
   say('Your other computers', () => config(home).lan.enabled ? 'It can be reached by those you paired' : 'Not connected', 'openrappter lan on, or off');
   // Without one its name is the computer's, often somebody's own: not shown, as in the file below.
-  say('Its name in the pack', () => config(home).callsign ?? 'The name of this computer', 'openrappter callsign set Studio');
-  say('Repairs itself', () => ({ off: 'No, it only notes what goes wrong', pr: 'It writes repairs. Somebody else puts them in',
+  say('Its name in the pack', () => config(home).callsign ?? 'No call sign is set. It goes by a name that is not shown here', 'openrappter callsign set Studio');
+  say('Repairs itself', () => buildSettings(home).mode !== 'off' && !enabled(home) ? resting : ({ off: 'No, it only notes what goes wrong', pr: 'It writes repairs. Somebody else puts them in',
     merge: 'It writes repairs, and puts in those that its merge rule allows. The rest wait for somebody' })[buildSettings(home).mode],
   process.platform === 'win32' ? 'it runs on macOS and Linux only; turn it on on one of those' : 'openrappter builder on (writes repairs), on --merge (also puts them in), or off');
   return all;

@@ -20,10 +20,12 @@ what this AI remembers stays in memory/ under its guid. Written by OpenRappter.
 import builtins
 import concurrent.futures
 import datetime
+import functools
 import glob
 import gzip
 import hashlib
 import json
+import multiprocessing.pool
 import os
 import re
 import sys
@@ -168,11 +170,11 @@ def wrap(owner, name, around):
         setattr(owner, name, lambda *args, **kwargs: around(plain, *args, **kwargs))
 
 
-def whose(name, in_call):
+def whose(name, in_call, nobody=None):
     """Asked anew each time, and never written on the storage object: that can live on into somebody else's call."""
     def get(self):
         call = current()
-        return in_call(self, call.guid) if call else self.__dict__.get(name)
+        return in_call(self, call.guid) if call else self.__dict__.get(name, getattr(self, nobody, None) if nobody else None)
 
     def set(self, value):
         if not current():
@@ -180,12 +182,12 @@ def whose(name, in_call):
     return property(get, set)
 
 
-def context(plain, self, user_guid=None):
+def context(plain, self, /, user_guid=None):
     call = current()
     return plain(self, call.guid if call else user_guid)
 
 
-def named_file(plain, self, file_path=""):
+def named_file(plain, self, /, file_path=""):
     call = current()
     if not call:
         return plain(self, file_path)
@@ -196,7 +198,7 @@ def named_file(plain, self, file_path=""):
     return store._safe_join(os.path.relpath(path, os.path.abspath(store._DATA_DIR)))
 
 
-def atomic_write(plain, path, write_fn):
+def atomic_write(plain, /, path, write_fn):
     plain(path, write_fn)
     try:
         call = current()
@@ -223,7 +225,7 @@ def carried(target):
     return {"call": call, "own": not lasting}
 
 
-def with_call(state, run, *args, **kwargs):
+def with_call(state, run, /, *args, **kwargs):
     here = over["call"].__dict__
     before = dict(here)
     here.clear()
@@ -235,30 +237,43 @@ def with_call(state, run, *args, **kwargs):
         here.update(before)
 
 
-def start(plain, self):
+def bring(run):
+    return functools.partial(with_call, carried(run), run)
+
+
+def start(plain, self, /):
     if current() and not over["call"].__dict__.get("pool"):
         state, run = carried(getattr(self, "_target", None) or getattr(self, "function", None) or type(self).run), self.run
         self.run = lambda: with_call(state, run)
     return plain(self)
 
 
-def submit(plain, self, run, *args, **kwargs):
-    # The threads of a pool outlast a call, so each piece of work brings its own.
-    state, here = carried(run), over["call"].__dict__
+# The threads of a pool outlast a call, so each piece of work brings its own, and so does what is done with its result.
+def hand_over(plain, /, *args, **kwargs):
+    here = over["call"].__dict__
     here["pool"] = True
     try:
-        return plain(self, with_call, state, run, *args, **kwargs)
+        return plain(*args, **kwargs)
     finally:
         here.pop("pool", None)
+
+
+def one(plain, self, run, /, *args, **kwargs):
+    return hand_over(plain, self, bring(run), *args, **kwargs)
+
+
+def every(plain, self, /, *args, **kwargs):
+    return hand_over(plain, self, *[bring(it) if callable(it) else it for it in args], **{name: bring(it) if callable(it) else it for name, it in kwargs.items()})
 
 
 with over["lock"]:
     if "wrapped" not in over:  # Once for each Brainstem that runs.
         manager = over["wrapped"] = store.AzureFileStorageManager
         manager.current_guid = whose("current_guid", lambda self, guid: guid)
-        manager.current_memory_path = whose("current_memory_path", lambda self, guid: os.path.join(getattr(self, "storage_root", ""), "memory", guid))
+        manager.current_memory_path = whose("current_memory_path", lambda self, guid: os.path.join(getattr(self, "storage_root", ""), "memory", guid), "shared_memory_path")
         for _owner, _name, _around in ((manager, "set_memory_context", context), (manager, "_scoped_path", named_file),
-                                       (store, "_atomic_write", atomic_write), (threading.Thread, "start", start), (concurrent.futures.ThreadPoolExecutor, "submit", submit)):
+                                       (store, "_atomic_write", atomic_write), (threading.Thread, "start", start), (concurrent.futures.ThreadPoolExecutor, "submit", one), (concurrent.futures.Future, "add_done_callback", one),
+                                       *((multiprocessing.pool.ThreadPool, name, every) for name in ("apply_async", "_map_async", "imap", "imap_unordered"))):
             wrap(_owner, _name, _around)
 
 

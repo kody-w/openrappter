@@ -93,10 +93,13 @@ stores in a named share (`share_name`) is its own, but not in its history. A fil
 back leaves it as it is. A long saved chat that is imported on a computer where it was never held has lost its first message by the time it is
 sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
 The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
-newer file put in its place brings its newer agents. The Brainstem's storage helper is wrapped in memory, never on disk, until the Brainstem
-starts again; for a call that names no raptr it does what it always did. What a lasting
-helper of the Brainstem's own agents still does on a thread of its own after the answer went out counts as the plain Brainstem's. The
-same file on two computers is one guid with two memories that do not know of each other.
+newer file put in its place brings its newer agents. The same
+file on two computers is one guid with two memories that do not know of each other.
+
+The Brainstem's storage helper, and Python's threads and thread pools, are wrapped in memory, never on disk, until the Brainstem starts
+again. For a call that names no raptr they do what they always did. The Brainstem's own agents have two gaps, because a thread does not say
+whose work it does: what a lasting helper of theirs does after the answer went out, or on a thread or an event loop that ran before, counts as
+the plain Brainstem's; and a thread that one of their files starts in a call stays with that AI. A thread pool has neither gap.
 
 **Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home
 with a `user_guid` too. Use it when two callers must not be able to reach each other's memory.

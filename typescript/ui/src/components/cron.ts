@@ -125,12 +125,6 @@ const PRESET_JOBS: PresetJob[] = [
   },
 ];
 
-function everyMsFromForm(amount: string, unit: string): number {
-  const n = parseInt(amount, 10) || 1;
-  const multipliers: Record<string, number> = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
-  return n * (multipliers[unit] ?? 60_000);
-}
-
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
@@ -373,10 +367,19 @@ export class OpenRappterCron extends LitElement {
   /** The job whose runs are shown, and the one about to be removed. */
   @state() private open = '';
   @state() private leaving = '';
+  private asked = 0;
   @state() private runs: CronRun[] = [];
+
+  private readonly again = () => { void this.refresh(); };
+
+  disconnectedCallback() {
+    gateway.off('connected', this.again);
+    super.disconnectedCallback();
+  }
 
   connectedCallback() {
     super.connectedCallback();
+    gateway.on('connected', this.again);
     void this.refresh();
     gateway.call<{ id: string }[]>('agents.list').then(list => { this.agents = list.map(a => a.id).sort(); }, () => { /* The chat itself can always do it. */ });
   }
@@ -408,7 +411,8 @@ export class OpenRappterCron extends LitElement {
   }
 
   private async removeJob(job: CronJob) {
-    if (this.leaving !== job.id) { this.leaving = job.id; return; }
+    if (this.leaving !== job.id) { this.leaving = job.id; this.asked = Date.now(); return; }
+    if (Date.now() - this.asked < 600) return; // A double click is no second thought.
     this.leaving = '';
     if (await this.act(`"${job.name}" could not be removed`, 'cron.remove', { jobId: job.id }) && this.open === job.id) this.open = '';
   }
@@ -467,7 +471,7 @@ export class OpenRappterCron extends LitElement {
           <div class="list-title">${job.name}</div>
           <div class="list-sub">${inWords(job.schedule)}${job.agentId && job.agentId !== 'Assistant' ? ` · by ${job.agentId}` : ''}</div>
           ${job.message && job.message !== job.name ? html`<details class="muted"><summary>What it does</summary>${job.message}</details>` : nothing}
-          <div class="muted">${job.enabled ? job.nextRun ? `Next: ${formatMs(job.nextRun)}` : 'On' : 'Paused'}${job.lastRun ? ` · Last: ${formatMs(job.lastRun)}` : ''}</div>
+          <div class="muted">${job.enabled ? job.nextRun ? `Next: ${formatMs(job.nextRun)}` : 'Never comes due: remove it and add it with another time' : 'Paused'}${job.lastRun ? ` · Last: ${formatMs(job.lastRun)}` : ''}</div>
           ${this.open === job.id ? this.renderRuns() : nothing}
         </div>
         <div class="row">

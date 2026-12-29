@@ -180,3 +180,12 @@ it('outlives an address that is none, shows its page to no other site, and nothi
   expect(page).toContain('panel');
   expect(page).toMatch(/frame-ancestors 'self'/);
 });
+
+it('refuses what never comes due, new or changed, and says when a job is next', async () => {
+  for (const expr of ['0 22-6 * * *', '0 9 31 2 *']) expect((await rpc('cron.add', { ...web, schedule: { kind: 'cron', expr } })).error?.message).toContain('never comes due');
+  const { id } = (await rpc('cron.add', web)).result;
+  expect((await rpc('cron.update', { jobId: id, schedule: '0 9 31 2 *' })).error?.message).toContain('never comes due');
+  expect(new Date((await rpc('cron.get', { jobId: id })).result.nextRun).getHours()).toBe(9);
+  await rpc('cron.pause', { jobId: id });
+  expect((await rpc('cron.get', { jobId: id })).result.nextRun).toBeNull();
+});

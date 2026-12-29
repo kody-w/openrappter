@@ -108,7 +108,7 @@ export class OpenRappterApp extends LitElement {
   private connected = false;
 
   @state()
-  private status: { uptime: number; connections: number; version?: string } | null = null;
+  private status: { since: number; version?: string } | null = null;
 
   connectedCallback() {
     super.connectedCallback();
@@ -121,22 +121,22 @@ export class OpenRappterApp extends LitElement {
     };
   }
 
+  private async listen() {
+    await gateway.subscribe(['chat', 'agent', 'presence', 'heartbeat']);
+    try {
+      const { uptime = 0, version } = await gateway.call<{ uptime?: number; version?: string }>('status');
+      this.status = { since: Date.now() - uptime * 1000, version };
+    } catch { /* Then it only says that it is connected. */ }
+  }
+
   private async connectToGateway() {
     try {
+      // Every new connection, after a drop too, hears nothing until it asks.
+      gateway.on('connected', () => { void this.listen().catch(() => { /* It dropped again; the next one asks. */ }); });
       await gateway.connect();
       this.connected = true;
 
-      // Subscribe to chat events for streaming
-      await gateway.subscribe(['chat', 'agent', 'presence', 'heartbeat']);
-
-      // Get initial status
-      try {
-        this.status = await gateway.call('status');
-      } catch { /* status endpoint may not exist */ }
-
-      gateway.on('heartbeat', (data) => {
-        this.status = { ...this.status, ...data as { uptime: number; connections: number } };
-      });
+      gateway.on('heartbeat', () => this.requestUpdate()); // The time it has been running moves on.
     } catch (error) {
       console.error('Failed to connect to gateway:', error);
       this.connected = false;
@@ -206,7 +206,7 @@ export class OpenRappterApp extends LitElement {
           <h1>${TITLES[this.currentView]}</h1>
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
-            ${this.connected ? this.status ? `Running for ${this.formatUptime(this.status.uptime)}` : 'Connected' : 'OpenRappter does not answer. Start it with: openrappter gateway start'}
+            ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: openrappter gateway start'}
           </div>
         </header>
 

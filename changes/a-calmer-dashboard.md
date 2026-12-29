@@ -10,3 +10,5 @@
 - Health called "not busy" a failure, every channel counted as set up, and the version shown was an old one.
 - What did not work on Scheduled jobs was told only to the browser's console, and one click removed a job for good.
 - A job that is exactly the name of a tool without actions, such as `ThisComputer`, needs no AI model.
+- After OpenRappter was restarted, an open page got no more chat answers as they came, and gave up connecting after a minute or two.
+- A job for Sunday written as day 7 never ran. A schedule that never comes due, such as the hours `22-6`, is refused with what to write instead.

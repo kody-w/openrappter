@@ -14,6 +14,7 @@ async function open(copilot: boolean) {
   const call = vi.spyOn(gateway, 'call').mockImplementation(async method => method === 'status' ? { uptime: 60, connections: 1, version: '9.8.7' } as never
     : method === 'health' ? { status: 'ok', checks: { copilot } } as never : [] as never);
   const app = document.body.appendChild(new OpenRappterApp());
+  await (gateway as unknown as { handleEvent(e: unknown): void }).handleEvent({ event: 'connected' });
   await new Promise(r => setTimeout(r, 20));
   return { call, root: app.shadowRoot! };
 }
@@ -69,7 +70,9 @@ it('removes a job only on the second click, and says on the page when something 
   await press('Run now');
   expect(root.querySelector('[role=alert]')!.textContent).toBe('"Tidy" could not start: still starting');
   await press('Remove');
-  expect(call).not.toHaveBeenCalledWith('cron.remove', expect.anything());
+  await press('Really remove?');
+  expect(call).not.toHaveBeenCalledWith('cron.remove', expect.anything()); // That was a double click.
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
   await press('Really remove?');
   expect(call).toHaveBeenCalledWith('cron.remove', { jobId: 'a' });
 });

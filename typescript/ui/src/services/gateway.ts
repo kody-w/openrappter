@@ -53,7 +53,7 @@ export class GatewayClient {
       ?? `ws://${globalThis.location?.host ?? 'localhost:18790'}`;
     this.token = opts?.token ?? null;
     this.password = opts?.password ?? null;
-    this.maxReconnectAttempts = opts?.maxReconnectAttempts ?? 10;
+    this.maxReconnectAttempts = opts?.maxReconnectAttempts ?? Infinity;
   }
 
   set onStatusChange(fn: ((connected: boolean) => void) | null) {
@@ -67,6 +67,7 @@ export class GatewayClient {
     this.stopped = false;
     return this.opening = new Promise((resolve, reject) => {
       let settled = false;
+      const late = setTimeout(() => { if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); this.ws?.close(); } }, 10_000);
       try {
         this.ws = new WebSocket(this.url);
       } catch (e) {
@@ -79,8 +80,10 @@ export class GatewayClient {
         try {
           await this.sendConnect();
           this.connected = true;
+          clearTimeout(late);
           this._onStatusChange?.(true);
           if (!settled) { settled = true; resolve(); }
+          this.handleEvent({ type: 'event', event: 'connected', payload: null } as unknown as EventFrame);
         } catch (e) {
           if (!settled) { settled = true; reject(e); }
         }
@@ -88,13 +91,15 @@ export class GatewayClient {
 
       this.ws.onclose = () => {
         this.connected = false;
+        clearTimeout(late);
+        if (!settled) { settled = true; reject(new Error('Connection closed')); }
         this._onStatusChange?.(false);
         this.flushPending(new Error('Connection closed'));
         if (!this.stopped) this.scheduleReconnect();
       };
 
       this.ws.onerror = () => {
-        if (!settled) { settled = true; reject(new Error('WebSocket error')); }
+        if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); }
       };
 
       this.ws.onmessage = (ev) => {

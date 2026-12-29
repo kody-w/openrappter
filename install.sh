@@ -1400,53 +1400,6 @@ resolve_npm_conflicts() {
     fi
 }
 
-# ── Gateway Daemon Restart ─────────────────────────────────
-detect_and_restart_gateway() {
-    local pid_file="$INSTALL_DIR/gateway.pid"
-    if [[ ! -f "$pid_file" ]]; then
-        return 0
-    fi
-
-    local pid
-    pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -z "$pid" ]]; then
-        return 0
-    fi
-
-    # Check if process is still alive
-    if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pid_file"
-        return 0
-    fi
-
-    ui_info "Gateway daemon running (PID $pid)"
-
-    if [[ "$OPT_NO_PROMPT" == "true" ]]; then
-        ui_info "Restarting gateway (--no-prompt)"
-        kill "$pid" 2>/dev/null || true
-        sleep 1
-        # The gateway will auto-start on next openrappter invocation
-        rm -f "$pid_file"
-        ui_success "Gateway stopped (will auto-start on next use)"
-        return 0
-    fi
-
-    if [[ -n "$GUM" ]] && gum_is_tty; then
-        local choice
-        choice="$(ui_choose "Restart gateway daemon?" "Yes (recommended)" "No")" || true
-        if [[ "$choice" == "Yes (recommended)" ]]; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            rm -f "$pid_file"
-            ui_success "Gateway stopped (will auto-start on next use)"
-        else
-            ui_info "Gateway left running (you may want to restart it manually)"
-        fi
-    else
-        ui_info "Restart the gateway manually if needed: kill $pid"
-    fi
-}
-
 # ── Doctor/Migration ────────────────────────────────────────
 run_doctor_if_available() {
     local bin
@@ -2152,7 +2105,18 @@ save_github_token_to_env() {
     ui_success "GitHub token saved (from $token_source)"
 }
 
+# The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a model by
+# itself, so nothing about that is asked before it. `curl | bash` has no terminal on its input, but there is one behind it.
+opening_follows() {
+    [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
+    ! grep -qs '"setupComplete": *true' "$INSTALL_DIR/config.json" || return 1
+    [[ "$(detect_existing_install)" == none ]] || return 1
+    somebody_there
+}
+somebody_there() { { : </dev/tty; } 2>/dev/null; }
+
 setup_copilot_sdk() {
+    if [[ "${opens:-false}" == true ]]; then return 0; fi
     # Skip if --no-copilot flag set
     if [[ "${OPT_NO_COPILOT:-false}" == "true" ]]; then
         ui_success "Copilot setup skipped (--no-copilot)"
@@ -2296,6 +2260,13 @@ for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])])
 const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
 const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
   : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+// A whole file without a numbered choice is somebody's note, not an answer (needs/index.ts). Any other file closes the card.
+const closed = (needs, id) => {
+  try {
+    const a = JSON.parse(fs.readFileSync(join(needs, `${id}.answer.json`), 'utf8'));
+    return a === null || (a.id === id && Number.isInteger(a.choice));
+  } catch (e) { return e.code !== 'ENOENT'; }
+};
 for (const needs of cardFolders) {
   if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
   for (const file of fs.readdirSync(needs)) {
@@ -2305,10 +2276,11 @@ for (const needs of cardFolders) {
     try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
-        (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
-    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+        (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
+    // `openrappter update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
       if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
     }
@@ -2651,7 +2623,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -2811,7 +2783,7 @@ main() {
         print_usage
         return 0
     fi
-    local compact=false shared_login=false
+    local compact=false shared_login=false opens=false
     if [[ ! -t 1 && "$DRY_RUN" != 1 && "$VERBOSE" != 1 ]]; then
         compact=true
         local SUCCESS="" WARN="" ERROR="" NC=""
@@ -2846,7 +2818,10 @@ main() {
 
     choose_install_method
 
-    if [[ "$compact" != true ]]; then show_install_plan; fi
+    if [[ "$compact" != true ]]; then
+        show_install_plan
+        if opening_follows; then opens=true; fi
+    fi
     if [[ "$INSTALL_METHOD" == git ]]; then shared_login=true; fi
 
     ui_stage "Your Brainstem"
@@ -2893,11 +2868,6 @@ main() {
     # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
 
-    # Gateway restart on upgrades
-    if [[ "$is_upgrade" == "true" ]]; then
-        detect_and_restart_gateway
-    fi
-
     # Doctor/migration check on upgrades
     if [[ "$is_upgrade" == "true" ]]; then
         run_doctor_if_available
@@ -2915,7 +2885,7 @@ main() {
         ui_success "Installation complete ($INSTALL_METHOD)"
         return
     fi
-    if [[ -n "$OPENRAPPTER_BIN" ]]; then
+    if [[ -n "$OPENRAPPTER_BIN" && "$opens" != true ]]; then
         "$OPENRAPPTER_BIN" --status 2>/dev/null || true
     fi
 
@@ -2980,62 +2950,53 @@ main() {
         needs_activation=true
     fi
 
-    ui_section "What's next"
+    if [[ "$opens" != true ]]; then
+        ui_section "What's next"
 
-    # Show prominent activation step FIRST if needed
-    if [[ "$needs_activation" == "true" ]]; then
-        echo ""
-        if [[ -n "$GUM" ]]; then
-            local activate_msg
-            activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
-            "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
-        else
+        # Show prominent activation step FIRST if needed
+        if [[ "$needs_activation" == "true" ]]; then
             echo ""
-            echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
-            echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
-            echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            if [[ -n "$GUM" ]]; then
+                local activate_msg
+                activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
+                "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
+            else
+                echo ""
+                echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
+                echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
+                echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            fi
+            echo ""
+        fi
+
+        if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
+            ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
+        fi
+        ui_kv "Begin" "openrappter onboard"
+        ui_kv "Check status" "openrappter --status"
+        ui_kv "List agents" "openrappter --list-agents"
+        ui_kv "Chat" "openrappter \"hello\""
+        if [[ "$INSTALL_METHOD" == "git" ]]; then
+            ui_kv "Install dir" "$INSTALL_DIR"
+            ui_kv "Command" "$bin_dir/$BIN_NAME"
+            ui_kv "Update" "Run this installer again with --method git"
+        else
+            ui_kv "Method" "npm global"
+            ui_kv "Update" "npm update -g openrappter"
+        fi
+        if [[ "$HAS_PYTHON" == "true" ]]; then
+            ui_kv "Python runtime" "also installed"
         fi
         echo ""
-    fi
 
-    if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
-        ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
     fi
-    ui_kv "Setup wizard" "openrappter onboard"
-    ui_kv "Check status" "openrappter --status"
-    ui_kv "List agents" "openrappter --list-agents"
-    ui_kv "Chat" "openrappter \"hello\""
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        ui_kv "Install dir" "$INSTALL_DIR"
-        ui_kv "Command" "$bin_dir/$BIN_NAME"
-        ui_kv "Update" "Run this installer again with --method git"
-    else
-        ui_kv "Method" "npm global"
-        ui_kv "Update" "npm update -g openrappter"
-    fi
-    if [[ "$HAS_PYTHON" == "true" ]]; then
-        ui_kv "Python runtime" "also installed"
-    fi
-    echo ""
-
-    # Auto-run onboard wizard (skip with --no-onboard; requires TTY for interactive prompts)
-    # Note: `curl | bash` redirects stdin from the pipe, so -t 0 is false even in a terminal.
-    # We check /dev/tty instead and redirect stdin from it so the wizard can prompt the user.
-    if [[ "${OPT_NO_ONBOARD:-false}" != "true" ]] && [[ -n "$OPENRAPPTER_BIN" ]]; then
-        if [[ -e /dev/tty ]]; then
-            echo ""
-            ui_info "Running setup wizard..."
-            echo ""
-            OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty
-        else
-            echo ""
-            ui_info "Non-interactive shell detected — skipping setup wizard."
-            ui_info "Run 'openrappter onboard' in your terminal to complete setup."
-        fi
+    if [[ "$opens" == true && -n "$OPENRAPPTER_BIN" ]]; then
+        # Whatever happens in it, the installation is done.
+        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: openrappter onboard"
     fi
 
     # Repeat the activation reminder AFTER onboard (so user sees it last)

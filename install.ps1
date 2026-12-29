@@ -398,6 +398,13 @@ for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])])
 const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
 const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
   : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+// A whole file without a numbered choice is somebody's note, not an answer (needs/index.ts). Any other file closes the card.
+const closed = (needs, id) => {
+  try {
+    const a = JSON.parse(fs.readFileSync(join(needs, `${id}.answer.json`), 'utf8'));
+    return a === null || (a.id === id && Number.isInteger(a.choice));
+  } catch (e) { return e.code !== 'ENOENT'; }
+};
 for (const needs of cardFolders) {
   if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
   for (const file of fs.readdirSync(needs)) {
@@ -407,10 +414,11 @@ for (const needs of cardFolders) {
     try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
-        (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
-    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+        (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
+    // `openrappter update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
       if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
     }
@@ -1050,7 +1058,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -1256,7 +1264,14 @@ function Main {
     }
 
     # ── Copilot SDK setup ──
-    if (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
+    # The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a
+    # model by itself, so nothing about that is asked before it.
+    $setUp = Join-Path $HOME_DIR "config.json"
+    $opens = -not $isUpgrade -and -not $NoOnboard -and -not $NoPrompt -and -not $compact -and -not [Console]::IsInputRedirected -and
+        -not ((Test-Path $setUp) -and (Select-String -Path $setUp -Pattern '"setupComplete": *true' -Quiet))
+    if ($opens) {
+        Write-Info "Almost there"
+    } elseif (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
         ($compact -or (Test-Path "$env:USERPROFILE\.brainstem\src\rapp_brainstem\brainstem.py"))) {
         $entry = Join-Path $InstallDir "typescript\dist\index.js"
         $loginArgs = @('login', '--remote', '--if-needed')
@@ -1332,32 +1347,29 @@ function Main {
     Write-Host "  $msg" -ForegroundColor DarkGray
     Write-Host ""
 
-    # ── What's next ──
-    Write-Host "  What's next" -ForegroundColor Green
-    Write-Host "  ===========" -ForegroundColor DarkGray
-    Write-Kv "Setup wizard" "openrappter onboard"
-    Write-Kv "Check status" "openrappter --status"
-    Write-Kv "List agents"  "openrappter --list-agents"
-    Write-Kv "Chat"         'openrappter "hello"'
-    Write-Kv "Start gateway" "openrappter --daemon"
-    if ($Method -eq "git") {
-        Write-Kv "Install dir" $InstallDir
-        Write-Kv "Update"      "Run this installer again with -Method git"
-    } else {
-        Write-Kv "Method"      "npm global"
-        Write-Kv "Update"      "npm update -g openrappter"
-    }
-    Write-Host ""
-
-    # Auto-run onboard wizard
-    if (-not $NoOnboard -and $openrappterBin) {
-        Write-Info "Running setup wizard..."
-        Write-Host ""
-        try {
-            & openrappter onboard
-        } catch {
-            Write-Info "Setup wizard skipped. Run 'openrappter onboard' to complete setup."
+    if (-not $opens) {
+        # ── What's next ──
+        Write-Host "  What's next" -ForegroundColor Green
+        Write-Host "  ===========" -ForegroundColor DarkGray
+        Write-Kv "Begin" "openrappter onboard"
+        Write-Kv "Check status" "openrappter --status"
+        Write-Kv "List agents"  "openrappter --list-agents"
+        Write-Kv "Chat"         'openrappter "hello"'
+        Write-Kv "Start gateway" "openrappter --daemon"
+        if ($Method -eq "git") {
+            Write-Kv "Install dir" $InstallDir
+            Write-Kv "Update"      "Run this installer again with -Method git"
+        } else {
+            Write-Kv "Method"      "npm global"
+            Write-Kv "Update"      "npm update -g openrappter"
         }
+        Write-Host ""
+    } elseif ($openrappterBin) {
+        $began = $false
+        try { & openrappter onboard; $began = $LASTEXITCODE -eq 0 } catch { }
+        if (-not $began) { Write-Info "Begin any time: openrappter onboard" }
+    } else {
+        Write-Info "Begin in a new window: openrappter onboard"
     }
 
     # Footer

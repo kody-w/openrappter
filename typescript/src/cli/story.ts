@@ -19,7 +19,8 @@ export function registerStoryCommand(program: Command): void {
         if (id && !soul) throw new Error(`There is no rappter called ${id}. Yours: raptr load`);
         if (soul && options.backTo) {
           if (!/^\d{1,9}$/.test(options.backTo)) throw new Error('The entry is a number, as raptr story shows it.');
-          goBack(soul, Number(options.backTo)); recheck();
+          const left = goBack(soul, Number(options.backTo)); recheck();
+          if (left.length) console.log(`Too large to be kept, so left as it is: ${left.join(', ')}`);
           return console.log(`${soul.name} is as it was at entry ${Number(options.backTo)}. All that came after is still in its history.`);
         }
         if (soul) recheck(undefined, true);

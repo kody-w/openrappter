@@ -30,7 +30,8 @@ raptr unload maker      # that one out again; without a name: the plain Brainste
   answers a call that is not for it, everything is put back.
 - **It comes out whole**, also while the Brainstem is down.
 - **Limits are not dropped.** A rappter with limits that only OpenRappter keeps (`--without`, `--ask-first`) is not loaded there, and one that
-  gets such a limit while it is loaded comes out at once.
+  gets such a limit while it is loaded comes out at once, also a copy that was put there by hand. A limit that was written into the
+  settings by hand is seen within five minutes while the gateway runs.
 - **What cannot come along is named**: skills, handoffs, built-in agents, an agent whose package is missing.
 
 ## The traits of a raptr
@@ -51,6 +52,7 @@ message of its transcript, or as a message that is only the guid. That is the wh
 | The call names | Who answers |
 |---|---|
 | the guid of a raptr that is there | that raptr, with its agents and its memory |
+| nobody, in a conversation (`session_id`) that named one before | that one, also after a restart: the page sends only the newest messages |
 | nobody | the only raptr there, or the plain Brainstem when there are several or none |
 | another guid, or the grail's own word for nobody (`c0p110t0-…`) | the plain Brainstem |
 
@@ -75,7 +77,8 @@ A guid says who is meant. It is no password: whoever may talk to the Brainstem m
 
 - **Presence is ability; what was stored stays** ([Thought Contracts](https://kody-w.github.io/thought-contracts/paper.html)). In its
   own calls the AI knows the Brainstem's shared memory and its own, as in the RAPP grail, and the Brainstem's memory agents write to its own.
-  The file sets the guid for them, not the model. No other AI is shown its memory, and the plain Brainstem is not either.
+  The file sets the guid for them, not the model, to the end of the call, on threads they start, and also when an agent does not ask for it.
+  Files that they save by name go to `memory/<guid>/files/`. No other AI is shown its memory, and the plain Brainstem is not either.
 - **The chain is its identity and its clock** ([Frame Chains](https://kody-w.github.io/frame-chains/paper.html)). Each frame names the one
   before by its hash, and a chain that does not hold is told and never mended. It holds up neither a load nor an unload.
 - **Undoing is one more frame, never an edit** ([Living Holograms](https://kody-w.github.io/living-holograms/paper.html)).
@@ -85,9 +88,13 @@ raptr story maker                  # its whole history
 raptr story maker --back-to 12     # its code and data as they were at entry 12; what came after stays in its history
 ```
 
-Limits: an agent that writes to a file of its own choice, and not through the Brainstem's storage helper, is outside of this. A file over
-20 MB is named in the history but not kept. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
-The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. The
+Limits: an agent that writes to a file of its own choice, and not through the Brainstem's storage helper, is outside of this. What it
+stores in a named share (`share_name`) is its own, but not in its history. A file over 20 MB is named in the history but not kept, and going
+back leaves it as it is. A long saved chat that is imported on a computer where it was never held has lost its first message by the time it is
+sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
+The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
+newer file put in its place brings its newer agents. The Brainstem's storage helper is wrapped in memory, never on disk, until the Brainstem
+starts again; for a call that names no raptr it does what it always did. The
 same file on two computers is one guid with two memories that do not know of each other.
 
 **Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home

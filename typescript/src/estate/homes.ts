@@ -26,6 +26,11 @@ export function guidOf(ai: string): string {
 }
 /** Where the grail keeps what this guid was told. */
 export const memoryOf = (home: string, id: string) => join(brainKernel(home), '.brainstem_data', 'memory', guidOf(homeOf(home, id)));
+/** Tells its file in the Brainstem where it lives. It stands beside the memory and not in the file, which is made to be handed on. */
+export function tellsHome(home: string, soul: RappterSoulConfig, agents: string): void {
+  const own = homeOf(home, soul.id), file = join(brainKernel(home), '.brainstem_data', 'raptrs', guidOf(own), 'home.json'), now = JSON.stringify({ home: own, agents });
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== now) put(file, Buffer.from(now));
+}
 /** What there is of it now. Data by its path in its memory folder. */
 export type Self = { soul: string; code: Record<string, string>; data: Record<string, string> };
 const most = 20 * 1024 * 1024;
@@ -33,10 +38,11 @@ const put = (file: string, bytes: Buffer) => { mkdirSync(dirname(file), { recurs
 const sorted = (one: Record<string, string>) => Object.fromEntries(Object.entries(one).sort(([a], [b]) => a < b ? -1 : 1));
 
 const keptAt = (ai: string, sha256: string) => join(ai, 'kept', `${sha256}.gz`);
+const large = (ai: string, sha256: string) => existsSync(join(ai, 'kept', `${sha256}.large`));
 /** Keeps these bytes for good. One that is very large is only named. */
 export function keep(ai: string, bytes: Buffer): string {
   const sha256 = hash(bytes);
-  if (bytes.length <= most && !existsSync(keptAt(ai, sha256))) put(keptAt(ai, sha256), gzipSync(bytes));
+  if (bytes.length > most) { if (!large(ai, sha256)) put(join(ai, 'kept', `${sha256}.large`), Buffer.alloc(0)); } else if (!existsSync(keptAt(ai, sha256))) put(keptAt(ai, sha256), gzipSync(bytes));
   return sha256;
 }
 function kept(ai: string, sha256: string): Buffer {
@@ -94,20 +100,23 @@ export function look(home: string, soul: RappterSoulConfig, words: string, event
 
 export const history = (home: string, id: string): Frame[] => story(homeOf(home, id));
 
-/** As it was at that entry: its code and its data. The way there becomes the newest entry, and all that came after stays in its history. */
-export function backTo(home: string, soul: RappterSoulConfig, words: string, seq: number, now = new Date()): void {
+/** As it was at that entry: its code and its data. The way there becomes the newest entry, and all that came after stays in its history. -> files too large to be kept, which are left as they are. */
+export function backTo(home: string, soul: RappterSoulConfig, words: string, seq: number, now = new Date()): string[] {
   const ai = homeOf(home, soul.id), dir = soul.agentsDir, memory = memoryOf(home, soul.id);
   if (!dir || dirname(dir) !== ai) throw new Error('Its agents are not in its own home, so they are not changed.');
   const none = look(home, soul, words, undefined, now);
   if (none) throw new Error(none);
   const then = history(home, soul.id)[seq]?.payload.is as unknown as Self | undefined, is = selfNow(ai, dir, memory, words);
   if (!then) throw new Error(`Its history has no entry ${seq}.`);
+  const left: string[] = [];
   const steps = (['code', 'data'] as const).flatMap(kind => {
-    const at = kind === 'code' ? dir : memory, changed = Object.entries(then[kind]).filter(([name, sha256]) => is[kind][name] !== sha256), gone = Object.keys(is[kind]).filter(name => !Object.hasOwn(then[kind], name));
+    const at = kind === 'code' ? dir : memory, movable = (name: string) => { const some = [then[kind][name], is[kind][name]].some(one => one && large(ai, one)); if (some) left.push(name); return !some; };
+    const changed = Object.entries(then[kind]).filter(([name, sha256]) => is[kind][name] !== sha256 && movable(name)), gone = Object.keys(is[kind]).filter(name => !Object.hasOwn(then[kind], name) && movable(name));
     for (const name of [...changed.map(([one]) => one), ...gone]) if (name.split('/').some(part => !part || part === '..' || basename(part) !== part)) throw new Error('Its history names a file outside its home. Nothing was changed.');
     for (const name of [...changed.map(([one]) => one), ...gone]) if (Object.hasOwn(is[kind], name)) kept(ai, is[kind][name]); // What is there now has to be kept before it goes.
     return [...changed.map(([name, sha256]) => ({ file: join(at, name), bytes: kept(ai, sha256) as Buffer | undefined })), ...gone.map(name => ({ file: join(at, name), bytes: undefined }))];
   });
   for (const { file, bytes } of steps) if (bytes) put(file, bytes); else rmSync(file, { force: true });
   look(home, soul, words, `went back to entry ${seq}`, now);
+  return left;
 }

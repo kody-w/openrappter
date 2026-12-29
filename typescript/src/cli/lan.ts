@@ -34,6 +34,23 @@ function enabled() {
   return lan;
 }
 
+async function turn(mode: 'on' | 'off', remote = false, firewall = false) {
+  const { path, data, lan } = config(), saved = typeof data.lan === 'object' ? data.lan : {};
+  if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
+  const running = await gatewayRunning();
+  console.log(running ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
+  if (mode === 'on' && !remote) await offerFirewall(lan.port, firewall);
+  return running;
+}
+
+/** Who types join or pair at a terminal wants the LAN on. A script or an AI does not turn it on in passing. -> whether it just came on. */
+async function wanted(): Promise<boolean> {
+  if (config().lan.enabled || !process.stdin.isTTY) { enabled(); return false; }
+  const running = await turn('on');
+  console.log('To turn it off again: raptr lan off');
+  return running;
+}
+
 export function taskAnswer(answer: string) {
   let result;
   try {
@@ -131,10 +148,15 @@ export async function listPeers(discovery: Discovery) {
 }
 
 async function pairCode(name?: string, code?: string, notify = false) {
-  const lan = enabled();
+  const fresh = await wanted(), lan = enabled();
   if (!name) {
+    const nobody = async () => new Error(await gatewayRunning() ? 'Check that the gateway is running and try again in a few seconds.'
+      : 'OpenRappter does not run here, and it gives out the code. To start it: raptr gateway start');
+    // A gateway that hears only now that the LAN is on needs a moment. On Windows its socket is no file.
+    const ready = () => { try { return readPairKey(homeDir()) && (process.platform === 'win32' || existsSync(socketPath(homeDir()))); } catch { return false; } };
+    for (let left = fresh ? 30 : 0; left && !ready(); left--) await sleep(500);
     let key: string;
-    try { key = readPairKey(homeDir()); } catch { throw new Error('Check that the gateway is running and try again in a few seconds.'); }
+    try { key = readPairKey(homeDir()); } catch { throw await nobody(); }
     const socket = createConnection(socketPath(homeDir()));
     socket.write(`${key}${notify ? ' notify' : ''}\n`);
     let output = '';
@@ -143,9 +165,7 @@ async function pairCode(name?: string, code?: string, notify = false) {
         process.stdout.write(chunk);
         output += chunk;
       }
-    } catch {
-      throw new Error('Check that the gateway is running and try again in a few seconds.');
-    }
+    } catch { throw await nobody(); }
     if (!output.includes('\nPaired with ')) process.exitCode = 1;
     return;
   }
@@ -161,6 +181,7 @@ async function pairCode(name?: string, code?: string, notify = false) {
 export const joinLooks = [3000, 5000, 8000];
 
 async function join(host?: string, pin?: string, fallback: string[] = []) {
+  await wanted();
   const local = await localPeer(homeDir(), enabled());
   if (pin !== undefined) {
     identity.shape.id.parse(pin);
@@ -335,17 +356,14 @@ export function registerLanCommand(program: Command) {
         console.log(rows.join('\n') || 'No queued tasks.');
         return;
       }
-      const { path, data, lan } = config();
+      const { lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
         if (!lan.enabled) console.log('To connect your computers: raptr lan on');
         return;
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox|carriers|route|channels|accept-channel|watch-channels');
-      const saved = typeof data.lan === 'object' ? data.lan : {};
-      if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
-      console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
-      if (mode === 'on' && !options.remote) await offerFirewall(lan.port, options.firewall);
+      await turn(mode, options.remote, options.firewall);
     });
   program.command('peers').description('List nearby and paired machines').action(() => listPeers(bonjour));
   program.command('pair [name-or-host] [code]').description('Show or enter a LAN pairing code')

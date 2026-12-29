@@ -21,6 +21,7 @@ ObsidianVault/
 
 # Local user data (stays on machine, not in repo)
 memory.json
+memory-removed.json
 /benches/
 /leases/
 /logs/

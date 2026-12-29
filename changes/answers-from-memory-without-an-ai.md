@@ -11,3 +11,4 @@
 - One odd saved chat, or one broken record of what another computer sent, no longer empties the whole list of chats or skills.
 - A skill from another computer of the pack is marked as such in the list, and cannot hide one that came with OpenRappter.
 - A double click no longer deletes a chat or an account.
+- Notices of updates that were undone go away by themselves once a later update works.

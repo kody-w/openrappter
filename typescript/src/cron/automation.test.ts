@@ -221,6 +221,23 @@ describe('a scheduled job without a model', () => {
     expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/the disk is gone[\s\S]*Two cleared/) });
   });
 
+  it('knows a card that puts up another from one that failed', async () => {
+    const session = new ApprovalSession(); let end = 'success';
+    const asks = (name: string, then: () => Promise<string>) => { const ask = async (): Promise<string> => { const said = await askFirst(`delete.${name}`, `Clear ${name}?`, '', { session, request: name, again: ask }); return said === 'allowed' ? then() : blocked(said); }; return ask; };
+    const says = (name: string, status = 'success') => async () => JSON.stringify({ status, message: `${name} cleared` });
+    const three = asks('Three', says('Three')), two = asks('Two', says('Two')), one = asks('One', () => three());
+    const half = asks('Half', async () => { await three(); return JSON.stringify({ status: end, message: 'half of it' }); });
+    for (const [name, act] of [['One', one], ['Two', two], ['Half', half]] as const) agents.set(name, new Does(name, act));
+    auto = new Automation(home, () => agents, { getResponse: async () => { for (const name of ['One', 'Two']) await agents.get(name)!.execute({ action: 'clear' }); return { content: 'I asked you.' }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, id => id === 'Assistant') });
+    const yes = async (title: string) => { await answer((await listOpen()).find(c => c.title.includes(title))!.id, 1, 'test'); await auto.afterCards(service); };
+    const several = await job('clear what is old'); await go(several.id);
+    for (const title of ['One', 'Two', 'Three']) await yes(title);
+    expect(service.getRunLogs(several.id).at(-1)).toMatchObject({ status: 'success', result: expect.stringContaining('Three cleared') });
+    end = 'error'; const single = await job('Half clear'); await go(single.id); await yes('Half'); await yes('Three');
+    expect(service.getRunLogs(single.id).at(-1)).toMatchObject({ status: 'error', error: expect.stringMatching(/half of it[\s\S]*Three cleared/) });
+  });
+
   it('lets one that never gets an answer hold up no other, and keeps nothing of a job removed while it ran', async () => {
     const mute = await job('mute'), other = await job('other'); await go(mute.id); await go(other.id);
     think = words => ({ content: words === 'mute' ? '' : 'done' });

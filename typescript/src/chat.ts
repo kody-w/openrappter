@@ -3,6 +3,7 @@ import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
+import { exactly, readable } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 
 const NAME = 'openrappter';
@@ -54,9 +55,16 @@ async function inlineAuth(): Promise<string | null> {
   }
 }
 
-export async function chat(message: string, registry: AgentRegistry, context = ''): Promise<string> {
+/** `forMember`: another member of the pack sent this. That no AI answers is told as such, so that the job can go to the next one. */
+export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false): Promise<string> {
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
+  // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
+  const named = exactly(message.trim(), agents);
+  if (named) {
+    try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
+    catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }
+  }
   const result = await matchAndExecuteAgent(message, agents);
   if (result) return result;
 
@@ -64,6 +72,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const hasCopilot = await hasCopilotAvailable();
 
   if (!hasCopilot && !localSettings()) {
+    if (forMember) return noModel(agents);
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();
@@ -85,10 +94,13 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     });
   }
 
-  return chatWithProvider(message, context);
+  return chatWithProvider(message, context, forMember ? agents : undefined);
 }
 
-async function chatWithProvider(message: string, context: string): Promise<string> {
+const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
+  message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
+
+async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>): Promise<string> {
   try {
     const provider = await getChatProvider();
     const response = await provider.chat([
@@ -98,6 +110,7 @@ async function chatWithProvider(message: string, context: string): Promise<strin
     return response.content ?? `${EMOJI} ${NAME}: I processed your request but got no response.`;
   } catch (error) {
     const err = error as Error;
+    if (forMember) return noModel(forMember);
     if (err.message.includes('timeout')) {
       return `${EMOJI} ${NAME}: Request timed out. Try a simpler question.`;
     }

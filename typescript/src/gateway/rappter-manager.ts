@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import type { Assistant } from '../agents/Assistant.js';
+import { forSpeech } from '../channels/speak.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import {
   type SoulTemplate,
@@ -19,6 +20,13 @@ import {
   templateToConfig,
 } from './soul-templates/index.js';
 import { SoulStore } from './soul-store.js';
+import { dirname } from 'node:path';
+import { HOME_DIR } from '../env.js';
+import { chosen, split } from './senses.js';
+import { asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
+import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
+import { howTo, plainly, readable } from './plain.js';
+import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -43,6 +51,8 @@ export interface RappterSoulConfig {
   model?: string;
   /** Personality/identity override */
   systemPrompt?: string;
+  /** What it comes with. What the owner sets (traits.json) goes before it. */
+  traits?: Traits;
 }
 
 export interface RappterSoulStatus {
@@ -56,6 +66,7 @@ export interface RappterSoulStatus {
   invocationCount: number;
   model?: string;
   systemPrompt?: string;
+  traits: Traits;
 }
 
 /**
@@ -160,7 +171,9 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 export const MAX_SOUL_SUMMON_DEPTH = 3;
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
-export type ThinksWith = () => { githubToken?: string; model?: string };
+export type ThinksWith = () => { githubToken?: string; model?: string; waits?: Asker['waits'] };
+/** Read for every question, so a change counts at once. */
+type ReadTraits = () => TraitsNow;
 
 export class RappterSoul {
   readonly id: string;
@@ -170,7 +183,7 @@ export class RappterSoul {
   private _loadedAt: number;
   private _invocationCount: number = 0;
 
-  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner, private readonly thinksWith?: ThinksWith) {
+  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner, private readonly thinksWith?: ThinksWith, private readonly traitsNow: ReadTraits = () => config.traits ?? {}, private readonly home = HOME_DIR) {
     this.id = config.id;
     this.config = config;
     this.agents = agents;
@@ -188,8 +201,10 @@ export class RappterSoul {
     defaults: { agents: Map<string, BasicAgent> },
     summoner?: SoulSummoner,
     thinksWith?: ThinksWith,
+    traitsNow?: ReadTraits,
+    home?: string,
   ): Promise<RappterSoul> {
-    if (config.agentsDir || config.skillsDir) return new RappterSoul(config, new Map(), summoner, thinksWith);
+    if (config.agentsDir || config.skillsDir) return new RappterSoul(config, new Map(), summoner, thinksWith, traitsNow, home);
     let agentMap = new Map(defaults.agents);
 
     // Apply whitelist
@@ -207,7 +222,7 @@ export class RappterSoul {
       }
     }
 
-    return new RappterSoul(config, agentMap, summoner, thinksWith);
+    return new RappterSoul(config, agentMap, summoner, thinksWith, traitsNow, home);
   }
 
   /**
@@ -256,26 +271,71 @@ export class RappterSoul {
   }
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
-  private async think(message: string, start: number, sessionId?: string): Promise<RappterInvokeResult> {
+  private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
     const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
     const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
-    this.agents = own;
-    const { githubToken, model } = this.thinksWith?.() ?? {};
-    const fresh = () => new Assistant(own, { name: this.config.name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
+    const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
+    this.agents = kept(own, traits.limits);
+    // Only to those that are here, and never back to one that is waiting for this answer.
+    const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
+    const handOff = ways.length ? new HandOffAgent(ways, (to, question) => this.handOver(to, question, chain)) : undefined;
+    const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
+    const name = traits.name ?? this.config.name, character = { name, character: inWords({ ...traits, handoffs: ways }), voice, senses: senses.map(s => s.system_prompt) };
+    const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
     const thinker = sessionId ? this.thinker ??= fresh() : fresh();
+    thinker.setCharacter(character);
     if (sessionId) {
-      thinker.setAgents(own);
+      thinker.setAgents(tools);
       if (!this.config.model && model) thinker.setModel(model);
       if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
-    const { content, agentLogs } = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`);
-    return { soulId: this.id, soulName: this.config.name, durationMs: Date.now() - start,
-      result: JSON.stringify({ status: 'success', soul: this.id, response: content.split('|||VOICE|||')[0].trim(), agentLogs }) };
+    const { modelUnavailable } = await import('./later.js');
+    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
+    const did: { tool: string; result: string }[] = [];
+    thinker.setAgents(new Map([...tools].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
+      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
+      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+    } } }) as BasicAgent])));
+    let answered: { content: string; agentLogs: string[] };
+    try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`); }
+    catch (error) {
+      if (!modelUnavailable(error)) throw error;
+      const { text, tool, to } = did.length
+        ? { text: `The AI stopped answering in the middle. This was done before that, and I do not do it again by myself:\n${did.map(d => `- ${d.tool}: ${readable(d.result)}`).join('\n')}`, tool: undefined, to: handOff?.to[0] }
+        : await this.withoutModel(message, tools, ways, traits.basic, chain);
+      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : did.map(d => `[${d.tool}] ran before the model went away`) }) };
+    }
+    const { content, agentLogs } = answered;
+    const { answer: response, parts } = split(content, ['|||VOICE|||', ...senses.map(s => s.delimiter)]), heard = parts.get('|||VOICE|||');
+    const said = Object.fromEntries(senses.filter(s => parts.get(s.delimiter)).map(s => [s.response_key, parts.get(s.delimiter)]));
+    return { soulId: this.id, soulName: name, durationMs: Date.now() - start,
+      result: JSON.stringify({ ...said, ...(handOff?.to.length ? { handed_to: handOff.to } : {}), status: 'success', soul: this.id, response, senses: senses.filter(s => said[s.response_key]).map(s => ({ name: s.name, key: s.response_key })), voice_mode: voice, ...(voice ? { voice_response: heard || forSpeech(response), speaker } : {}), agentLogs }) };
+  }
+  /** Basic work goes on: what is named is done, by the same tools within the same limits. What needs thinking is not made up. */
+  private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
+    const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
+    if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
+    const did = await plainly(message, tools);
+    if (did) return did;
+    const usual = basic ? await plainly(basic, tools) : undefined;
+    if (usual) return { ...usual, text: `No AI answers right now, so I cannot think about that. This is what I do without one (${basic}):\n\n${usual.text}` };
+    const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
+    return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
   }
   private thinker?: Assistant;
+  private readonly asks = new ApprovalSession();
+  private get asker(): Asker { return { id: this.id, name: this.traitsNow().name ?? this.config.name, session: this.asks, waits: this.thinksWith?.().waits }; }
+  /** Set by the manager: whether there is a rappter of this name now. */
+  isHere: (id: string) => boolean = () => false;
+  private async handOver(to: string, question: string, chain: string[]): Promise<string> {
+    const { results, error } = await this.buildSoulHandle(chain).summon([to], question);
+    if (error || results[0]?.error) throw new Error(error ?? results[0].error);
+    const { response } = JSON.parse(results[0].result) as { response?: string };
+    return response ?? results[0].result;
+  }
   private readonly turns = new Map<string, Promise<unknown>>();
   /** One question at a time in a session: the next one reads the answer to the one before. */
   private async inTurn<T>(sessionId: string | undefined, run: () => Promise<T>): Promise<T> {
@@ -298,10 +358,10 @@ export class RappterSoul {
     const chain = [...(options?.chain ?? []), this.id];
 
     try {
-      if (this.config.agentsDir || this.config.skillsDir) return await this.inTurn(options?.sessionId, () => this.think(message, start, options?.sessionId));
+      if (this.config.agentsDir || this.config.skillsDir) return await this.inTurn(options?.sessionId, () => this.think(message, start, chain, options?.sessionId));
 
       // Route to the first available agent and execute
-      const agentEntries = Array.from(this.agents.entries());
+      const { limits } = this.traitsNow(), agentEntries = [...kept(this.agents, limits)];
       if (agentEntries.length === 0) {
         return {
           soulId: this.id,
@@ -316,7 +376,8 @@ export class RappterSoul {
       // and a _soul handle for soul-to-soul summons
       const results: Record<string, unknown> = {};
       for (const [name, agent] of agentEntries) {
-        const agentResult = await withAgentLock(agent, () =>
+        const no = asksFor(limits, name) || asksFor(limits, agent.metadata?.name ?? name) ? await permit(this.asker, name, { query: message }) : undefined;
+        const agentResult = no ?? await withAgentLock(agent, () =>
           agent.execute({
             query: message,
             upstream_slush: { soul_identity: this.identity },
@@ -371,6 +432,7 @@ export class RappterSoul {
       invocationCount: this._invocationCount,
       model: this.config.model,
       systemPrompt: this.config.systemPrompt,
+      traits: this.traitsNow(),
     };
   }
 
@@ -422,7 +484,10 @@ export class RappterManager {
       { agents: this.defaultAgents },
       (params, chain) => this.summonInternal(params, chain),
       () => this.thinksWith?.() ?? {},
+      () => traitsOf(this.home, config.id, config.traits),
+      this.home,
     );
+    soul.isHere = id => this.souls.has(id);
     this.souls.set(config.id, soul);
 
     if (options?.persist) {
@@ -450,6 +515,15 @@ export class RappterManager {
     const config = soul.config;
     await this.unloadSoul(soulId);
     return this.loadSoul(config);
+  }
+
+  private get home() { return dirname(this.store.soulsDir); }
+  /** What makes this rappter its own: voice mode, its voice, how it answers. Counts from its next question. */
+  traits(soulId: string, change?: Parameters<typeof setTraits>[2]): TraitsNow {
+    const soul = this.souls.get(soulId);
+    if (!soul) throw new Error(`Soul not found: ${soulId}`);
+    if (change) setTraits(this.home, soulId, change);
+    return traitsOf(this.home, soulId, soul.config.traits);
   }
 
   /** Get a soul by ID */

@@ -69,7 +69,8 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const session = peer ?? opts.session;
   if (policy === 'deny') return 'declined';
   // What others will see is asked for each time: no setting and no earlier yes covers the next one.
-  const everyTime = kind === 'publish';
+  // Nor does one cover the next where the owner set a limit to be asked (gateway/limits.ts).
+  const everyTime = kind === 'publish' || kind.startsWith('limits.');
   if (!everyTime && ((!peer && policy === 'full') || session.allowed.has(kind))) return 'allowed';
 
   const key = JSON.stringify([kind, title, detail, opts.request]);

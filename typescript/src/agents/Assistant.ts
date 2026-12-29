@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { plainChat } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
@@ -50,6 +51,12 @@ export interface AssistantConfig {
   maxRequestBytes?: number;
   /** False: only the agents that were given, without those in the home's agents folder */
   homeAgents?: boolean;
+  /** False: it writes no second, short answer to be heard (default: it does) */
+  voice?: boolean;
+  /** Who it is, how it answers and what it never does, in words */
+  character?: string;
+  /** What else to add after the answer, each with its own mark (gateway/senses.ts) */
+  senses?: string[];
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -189,6 +196,16 @@ const now = learn.getLoadedAgents();
   /** Hot-swap the model without restarting. Takes effect on the next message. */
   setModel(model: string): void {
     this.config.model = model;
+  }
+
+  /** What can be done for this message without a model, if anything (gateway/plain.ts). */
+  plain(message: string): Promise<string | undefined> {
+    return plainChat(message, this.agents);
+  }
+
+  /** Who it is from now on, in a conversation that goes on. */
+  setCharacter(is: Pick<AssistantConfig, 'name' | 'character' | 'voice' | 'senses'>): void {
+    Object.assign(this.config, is);
   }
 
   /**
@@ -667,7 +684,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>
@@ -689,7 +706,9 @@ ${agentList}
 - Infer reasonable parameters from context when the user doesn't specify them explicitly.
 </agent_usage>
 
-<response_format>
+${this.config.voice === false ? `<response_format>
+Use **bold** for emphasis, \`code blocks\` for technical content, and lists and headings only where they help.
+</response_format>` : `<response_format>
 CRITICAL: You must structure your response in TWO distinct parts separated by the delimiter |||VOICE|||
 
 1. FIRST PART (before |||VOICE|||): Your full formatted response
@@ -717,7 +736,13 @@ Here's the analysis you requested:
 
 |||VOICE|||
 Revenue's up 12 percent and customers are happier - looking good this quarter.
-</response_format>`;
+</response_format>`}${this.config.senses?.length ? `
+
+<senses>
+After all of that, add each of these, in this order:
+
+${this.config.senses.join('\n\n')}
+</senses>` : ''}`;
   }
 }
 

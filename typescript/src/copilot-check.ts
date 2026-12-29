@@ -148,7 +148,7 @@ export async function resolveGithubToken(): Promise<string | null> {
 
   // 7. gh CLI token (least preferred — usually different OAuth app)
   try {
-    const { stdout } = await execAsync('gh auth token', { windowsHide: true, timeout: 8000 });
+    const { stdout } = await execAsync('gh auth token', { windowsHide: true, timeout: 8000, killSignal: 'SIGKILL' });
     if (stdout.trim()) candidates.push({ token: stdout.trim(), source: 'gh-cli' });
   } catch { /* gh not available, or it hangs: every question waits for this */ }
 

@@ -35,6 +35,7 @@ irm https://kody-w.github.io/openrappter/install.ps1 | iex
 > `Set-ExecutionPolicy Bypass -Scope Process -Force;`
 
 The installer sets up Node.js if needed and creates the `openrappter` command.
+Then it asks [what it can do for you](docs/opening.md), and does it. It thinks with your GitHub Copilot, a model on your own computer, or one that another computer of yours lends.
 On Windows it builds the latest code from GitHub and removes any older global npm copy so Windows starts the right one.
 The npm release may not include LAN. To choose it anyway, use `.\install.ps1 -Method npm` or set `$env:OPENRAPPTER_INSTALL_METHOD = 'npm'` before installing.
 
@@ -393,7 +394,7 @@ Prebuilt rappter personas you can summon with one call. Each template defines wh
 
 ## Background Daemon & Cron
 
-The daemon keeps the gateway alive, runs cron jobs, and maintains Telegram/channel connections. Windows installs a hidden per-user Startup launcher; macOS onboarding installs a LaunchAgent.
+The daemon keeps the gateway alive, runs cron jobs, and maintains Telegram/channel connections. Windows installs a hidden per-user Startup launcher; on a Mac a LaunchAgent does it, once you say yes to staying on.
 
 ```bash
 # Sign in from your phone via GitHub (also: openrappter login --remote)
@@ -414,7 +415,7 @@ openrappter gateway autostart off
 
 ### Built-in Cron Jobs
 
-After onboarding, these are pre-configured:
+These are built in. The daily tip is off until you turn it on with `openrappter onboard --more`:
 
 | Job | Schedule | Agent | What it does |
 |-----|----------|-------|-------------|

@@ -34,7 +34,7 @@ function enabled() {
   return lan;
 }
 
-function taskAnswer(answer: string) {
+export function taskAnswer(answer: string) {
   let result;
   try {
     result = JSON.parse(answer);
@@ -42,6 +42,7 @@ function taskAnswer(answer: string) {
     if (error instanceof SyntaxError) return answer; // Plain text is also a valid answer.
     throw error;
   }
+  if (result?.status === 'error' && result.no_model === true) throw new Error(String(result.message)); // The next member can try.
   if (result?.status === 'error' && result.approval === 'pending') {
     throw new Error('The remote task is waiting for a second approval.');
   }

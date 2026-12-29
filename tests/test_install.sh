@@ -435,6 +435,20 @@ HELP=0
 parse_args --dry-run
 assert_eq "$DRY_RUN" "1" "parse_args sets DRY_RUN"
 
+# The opening finds a sign-in or a model by itself: before it the installer asks for none. There is no terminal here, so it is said to be there.
+out="$(
+  INSTALL_DIR="$TEMP_BIN/opens"; mkdir -p "$INSTALL_DIR"
+  somebody_there() { return 0; }
+  existing=none; detect_existing_install() { echo "$existing"; }
+  OPT_NO_ONBOARD=false OPT_NO_PROMPT=false; opening_follows && echo first
+  existing=git; opening_follows || echo update; existing=none
+  OPT_NO_ONBOARD=true; opening_follows || echo no-onboard
+  OPT_NO_ONBOARD=false OPT_NO_PROMPT=true; opening_follows || echo no-prompt
+  OPT_NO_PROMPT=false; echo '{ "setupComplete": true }' > "$INSTALL_DIR/config.json"; opening_follows || echo again
+  copilot_validate_token() { exit 42; }; opens=true; setup_copilot_sdk && echo nothing-asked
+)"
+assert_eq "$(echo $out)" "first update no-onboard no-prompt again nothing-asked" "the opening follows a first install with somebody there, and no sign-in comes before it"
+
 join_plan="Install OpenRappter (git)
 openrappter lan on --remote
 openrappter gateway autostart on

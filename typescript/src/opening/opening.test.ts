@@ -1,0 +1,92 @@
+import { expect, it } from 'vitest';
+import type { Plan } from '../estate/build.js';
+import { FIRST, opening, short, talkers, type Found, type Hands, type Local, type Ui } from './opening.js';
+
+const splash = { name: 'Splash', url: 'http://127.0.0.1:8090/v1', models: ['x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS'] };
+const member = { name: 'RAPPTER-2', url: 'pack:RAPPTER-2', models: ['qwen4:35b'] };
+const empty = { rappters: [], older: [], tidy: [], search: {} } as unknown as Plan;
+/** Goes through the opening with these answers. What is said and asked comes back as lines. */
+async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial<Found>; say?: (string | boolean | null)[]; hands?: Partial<Hands>; local?: Local }) {
+  const lines: string[] = [], thought: { question: string; token: string | null; local?: Local }[] = [], did: string[] = [], left = [...say];
+  const next = (message: string, otherwise: unknown) => { lines.push(`? ${message}`); const a = left.length ? left.shift() : otherwise; return Promise.resolve(a === '' ? otherwise : a) as Promise<never>; };
+  const ui: Ui = { hello: () => {}, say: t => { lines.push(t); }, ask: next, yes: (m, o = true) => next(m, o), pick: m => next(m, null), answer: (t, by) => { lines.push(`= ${t}${by ? ` (${by})` : ''}`); }, bye: t => { lines.push(`bye ${t}`); },
+    busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
+  await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
+    download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
+    look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+  return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
+}
+
+it('signed in: the first thing asked is what the person wants, and Enter is enough', async () => {
+  const { lines, thought, asked } = await go({ found: { token: 't' } });
+  expect(lines[0]).toBe('I think with GitHub Copilot.'); expect(asked[0]).toContain('What can I do for you?');
+  expect(thought).toMatchObject([{ question: FIRST, token: 't' }]); expect(asked).toHaveLength(3);
+});
+
+it('a model that runs already, here or in the pack, needs no question and no account', async () => {
+  const here = await go({ found: { here: [splash], pack: [member] }, say: ['hi'] });
+  expect(here.lines[0]).toBe('I think with Qwen4-35B-A3B on this computer.'); expect(here.local).toEqual({ url: splash.url, model: splash.models[0] });
+  expect((await go({ found: { pack: [member] } })).lines[0]).toBe('I think with qwen4:35b from RAPPTER-2.');
+  const both = await go({ found: { token: 't', pack: [member] } });
+  expect(both.lines[0]).toBe('I think with GitHub Copilot. If that is ever out, qwen4:35b from RAPPTER-2 steps in.'); expect(both.local?.url).toBe(member.url);
+  const stood = await go({ found: { token: 't', pack: [member] }, hands: { think: async () => ({ text: 'Hi.', by: 'qwen4:35b' }) } });
+  expect(stood.lines).toContain('= Hi. (GitHub Copilot did not answer, so qwen4:35b did.)');
+});
+
+it('leaves the model that is set as it is', async () => {
+  const mine = { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true };
+  const { lines, local } = await go({ found: { token: 't', here: [splash] }, local: mine }); expect(lines[0]).toBe('I think with mine.'); expect(local).toBe(mine);
+});
+
+it('prefers a model that uses tools, and passes over one that is broken', async () => {
+  const { local } = await go({ found: { here: [{ ...splash, models: ['nomic-embed-text', 'broken', 'talks', 'works'] }] }, hands: { tryLocal: async ({ model }) => { if (model === 'broken') throw new Error('no'); return { model: model!, tools: model === 'works' }; } } });
+  expect(local?.model).toBe('works');
+});
+
+it('when the cloud refuses, the same question goes to the next one', async () => {
+  let n = 0; const asked: string[] = [];
+  const { lines, local } = await go({ found: { token: 't' }, say: ['Plan my week', 'model', ''], hands: { think: async q => { asked.push(q); if (!n++) throw new Error('the credits are used up'); return { text: 'Monday.' }; } } });
+  expect(asked).toEqual(['Plan my week', 'Plan my week']); expect(lines).toContain('GitHub Copilot did not answer: the credits are used up'); expect(lines).toContain('= Monday.'); expect(local?.model).toBe('qwen3:8b');
+});
+
+it('a local model that fails is not chosen again', async () => {
+  const seen: (string | undefined)[] = [];
+  const { lines } = await go({ found: { here: [splash], pack: [member] }, say: ['hi', ''], hands: { think: async () => { seen.push('x'); if (seen.length === 1) throw new Error('gone'); return { text: 'Hi.' }; } } });
+  expect(lines).toContain('I try it with qwen4:35b from RAPPTER-2.'); expect(lines).toContain('= Hi.');
+});
+
+it('with nothing here: sign in with a code, or not now, and a failed sign-in asks again', async () => {
+  const signed = await go({ say: ['github', 'hi', ''] }); expect(signed.lines.join('\n')).toContain('ABCD-1234'); expect(signed.thought[0]).toMatchObject({ question: 'hi', token: 'new' });
+  const later = await go({ say: ['later', false] }); expect(later.thought).toEqual([]); expect(later.lines.at(-1)).toContain('openrappter onboard');
+  const failed = await go({ say: ['github', 'later', false], hands: { signIn: async () => { throw new Error('the code ran out'); } } }); expect(failed.lines).toContain('That did not work: the code ran out'); expect(failed.asked.filter(l => l.includes('think with'))).toHaveLength(2);
+});
+
+it('asks before it looks and before it makes anything, and Ctrl-C ends it with the way back', async () => {
+  let looked = 0, built = 0;
+  const p = { ...empty, rappters: [{ id: 'maker', name: 'Maker', agents: [{}, {}], skills: [{}] }] } as unknown as Plan, hands = { look: async () => { looked++; return p; }, build: () => { built++; return { names: ['Maker'], first: 'maker' }; } };
+  const no = await go({ found: { token: 't' }, say: ['hi', '', false], hands }); expect([looked, built]).toEqual([0, 0]); expect(no.lines.at(-1)).toContain('Talk to me');
+  const yes = await go({ found: { token: 't' }, say: ['hi', '', true, true], hands }); expect([looked, built]).toEqual([1, 1]); expect(yes.lines).toContain('You have 2 agents and 1 skill here.');
+  const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: openrappter onboard'); expect(out.did).toEqual([]);
+});
+
+it('stays on only when the person says so', async () => {
+  const hands = { running: async () => false };
+  expect((await go({ found: { token: 't' }, say: ['hi', '', false, false], hands })).did).not.toContain('stay'); expect((await go({ found: { token: 't' }, say: ['hi', '', false, true], hands })).did).toContain('stay');
+});
+
+it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });
+
+it('keeps "only my own model" and the sharing when that model fails and another steps in', async () => {
+  const { local, lines } = await go({ found: { here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.
+  expect(local).toMatchObject({ url: splash.url, only: true, share: true });
+  const other = await go({ found: { pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(other.local?.url).not.toBe(member.url); // Only their own: no question goes to another computer unasked.
+  const lent = await go({ found: { pack: [member] }, local: { url: 'pack:gone', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(lent.local).toMatchObject({ url: member.url, only: true, share: false }); // They chose one of the pack. It is not ours to share.
+});
+
+it('names no backup that does not answer', async () => {
+  const { lines, local } = await go({ found: { token: 't' }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { there: async () => false } });
+  expect(lines[0]).toBe('I think with GitHub Copilot.'); expect(local?.model).toBe('mine');
+});

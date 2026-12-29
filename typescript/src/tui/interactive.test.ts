@@ -72,7 +72,7 @@ describe('while no AI answers', () => {
     const said = await whenNoAnswer('hello', closed, agents());
     expect(said).toMatch(/takes no more questions/);
     expect(said).toContain('\n  weather in Paris, France\n');
-    expect(said).not.toContain('openrappter "');
+    expect(said).not.toContain('raptr "');
   });
 
   it('says why, and what to ask, for all else', async () => {

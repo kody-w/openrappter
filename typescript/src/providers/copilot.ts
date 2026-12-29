@@ -156,7 +156,7 @@ interface CopilotOptions {
   maxRequestBytes?: number;
   minimumRequestBytes?: number;
   fetchImpl?: typeof fetch;
-  /** The model on the person's own machines; as `openrappter local` set it when left out, `null` for none. */
+  /** The model on the person's own machines; as `raptr local` set it when left out, `null` for none. */
   local?: LocalModelOptions | null;
 }
 
@@ -229,7 +229,7 @@ export class CopilotProvider implements LLMProvider {
   private readonly localOption?: LocalModelOptions | null;
   private madeFrom?: string;
   private made?: LocalModel;
-  /** Looked up anew for every question: `openrappter local` takes effect without a restart. */
+  /** Looked up anew for every question: `raptr local` takes effect without a restart. */
   private get local(): LocalModel | undefined {
     const set = this.localOption === undefined ? localSettings() : this.localOption;
     const from = set ? JSON.stringify([set.url, set.model, set.only]) : undefined;
@@ -295,7 +295,7 @@ export class CopilotProvider implements LLMProvider {
     const githubToken = this.getGithubToken();
     if (!githubToken) {
       throw new Error(
-        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `openrappter onboard`.',
+        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `raptr onboard`.',
       );
     }
 

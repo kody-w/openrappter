@@ -1,4 +1,4 @@
-/** Finding, choosing and testing a model on this computer. `openrappter local` and the onboarding use it. */
+/** Finding, choosing and testing a model on this computer. `raptr local` and the onboarding use it. */
 import { statfsSync } from 'node:fs';
 import os from 'node:os';
 import { LocalModel, type LocalModelOptions } from './providers/local-model.js';

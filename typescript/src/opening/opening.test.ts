@@ -54,7 +54,7 @@ it('while the service is closed it says so, does what needs no AI, and still ask
   const { lines, asked, thought, did } = await go({ found: { token: 't', closed: 'Dec 31, 6:59 PM' }, say: ['', 'Plan my week', 'later', false], hands: { alone, think: async () => { throw shut; } } });
   expect(lines[0]).toBe('GitHub Copilot takes no more questions until Dec 31, 6:59 PM. Until then I do what needs no AI.');
   expect(lines).toContain('= 31 GB are free.'); expect(asked[1]).toContain('Anything else?'); expect(asked[2]).toContain('think with'); expect(did).toContain('done'); expect(thought).toEqual([]);
-  expect(lines.join('\n')).toContain('openrappter "how is this computer?"'); // Not now: this still works.
+  expect(lines.join('\n')).toContain('raptr "how is this computer?"'); // Not now: this still works.
   expect((await go({ found: { token: 't', closed: 'Dec 31', pack: [member] } })).lines[0]).toBe('GitHub Copilot takes no more questions until Dec 31. Until then qwen4:35b from RAPPTER-2 answers.');
 });
 
@@ -96,7 +96,7 @@ it('names who is silent rightly', async () => {
   let n = 0; const think = async () => { if (!n++) throw new Error('HTTP 503'); return { text: 'Monday.', by: 'qwen4:35b' }; };
   const { lines } = await go({ found: { token: 't', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, say: ['Plan my week', ''], hands: { think } });
   expect(lines).toContain('= Monday.');
-  const own = await go({ found: { here: [splash] }, say: ['Plan my week', 'later', false], hands: { think: async () => { throw new Error('No GitHub token found. Run: openrappter onboard'); } } });
+  const own = await go({ found: { here: [splash] }, say: ['Plan my week', 'later', false], hands: { think: async () => { throw new Error('No GitHub token found. Run: raptr onboard'); } } });
   expect(own.lines).toContain('Qwen4-35B-A3B on this computer did not answer.');
 });
 
@@ -120,7 +120,7 @@ it('a local model that fails is not chosen again', async () => {
 
 it('with nothing here: sign in with a code, or not now, and a failed sign-in asks again', async () => {
   const signed = await go({ say: ['github', 'hi', ''] }); expect(signed.lines.join('\n')).toContain('ABCD-1234'); expect(signed.thought[0]).toMatchObject({ question: 'hi', token: 'new' });
-  const later = await go({ say: ['later', false] }); expect(later.thought).toEqual([]); expect(later.lines.at(-1)).toContain('openrappter onboard');
+  const later = await go({ say: ['later', false] }); expect(later.thought).toEqual([]); expect(later.lines.at(-1)).toContain('raptr onboard');
   const failed = await go({ say: ['github', 'later', false], hands: { signIn: async () => { throw new Error('the code ran out'); } } }); expect(failed.lines).toContain('That did not work: the code ran out'); expect(failed.asked.filter(l => l.includes('think with'))).toHaveLength(2);
 });
 
@@ -129,7 +129,7 @@ it('asks before it looks and before it makes anything, and Ctrl-C ends it with t
   const p = { ...empty, rappters: [{ id: 'maker', name: 'Maker', agents: [{}, {}], skills: [{}] }] } as unknown as Plan, hands = { look: async () => { looked++; return p; }, build: () => { built++; return { names: ['Maker'], first: 'maker' }; } };
   const no = await go({ found: { token: 't' }, say: ['hi', '', false], hands }); expect([looked, built]).toEqual([0, 0]); expect(no.lines.at(-1)).toContain('Talk to me');
   const yes = await go({ found: { token: 't' }, say: ['hi', '', true, true], hands }); expect([looked, built]).toEqual([1, 1]); expect(yes.lines).toContain('You have 2 agents and 1 skill here.');
-  const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: openrappter onboard'); expect(out.did).toEqual([]);
+  const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: raptr onboard'); expect(out.did).toEqual([]);
 });
 
 it('stays on only when the person says so', async () => {

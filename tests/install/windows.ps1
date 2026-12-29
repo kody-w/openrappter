@@ -37,16 +37,16 @@ if ($Method -ne 'npm') { throw 'Environment override ignored' }
 
 $plan = @(
     'Install OpenRappter (git)'
-    'openrappter lan on --remote'
-    'openrappter gateway autostart on'
-    'openrappter gateway start'
-    'openrappter join'
+    'raptr lan on --remote'
+    'raptr gateway autostart on'
+    'raptr gateway start'
+    'raptr join'
     'Install Brainstem'
-    'openrappter login --remote --if-needed --share-brainstem'
+    'raptr login --remote --if-needed --share-brainstem'
 ) -join "`n"
 $script = [scriptblock]::Create((Get-Content -Raw $installer))
 if (((& $script -DryRun -Join) -join "`n") -ne $plan) { throw 'Incorrect discovery join steps' }
-$explicit = $plan.Replace('openrappter join', 'openrappter join 192.168.1.20:19000')
+$explicit = $plan.Replace('raptr join', 'raptr join 192.168.1.20:19000')
 if (((& $script -Join -JoinHost 192.168.1.20:19000 -DryRun) -join "`n") -ne $explicit) {
     throw 'Incorrect explicit host join steps'
 }

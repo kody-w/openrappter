@@ -45,15 +45,15 @@ Put `Set-ExecutionPolicy Bypass -Scope Process -Force;` before it. On Windows th
 ## Try it
 
 ```bash
-openrappter                                            # a conversation
-openrappter "how is this computer doing?"
-openrappter "remember that the spare key is with Sam"
-openrappter "where is the spare key?"
+raptr                                                  # a conversation
+raptr "how is this computer doing?"
+raptr "remember that the spare key is with Sam"
+raptr "where is the spare key?"
 ```
 
 Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:18790. There you chat, see what its agents can do, plan jobs, and read what went wrong.
 
-`openrappter --help` lists everything by what it is for. If something does not work, `openrappter doctor` looks for the reason.
+`raptr --help` lists everything by what it is for. If something does not work, `raptr doctor` looks for the reason.
 
 ## What it does
 
@@ -63,24 +63,24 @@ Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:
 - **Asks first.** Before it clears files away, keeps an agent it wrote, posts a video or clicks in your own browser, it puts a card to you. You answer on the computer or [on your phone](docs/needs.md).
 - **Goes on without an AI.** Each agent is a program of its own. Jobs run, agents can be used, and plain questions are answered. What needs thinking is kept in the chat and answered later.
 - **Learns.** Ask for something no agent can do, and it writes one, tries it, and asks you before it stays.
-- **Works for other AIs.** [`openrappter tools`](docs/tools.md) gives Claude Code, Copilot CLI or a script everything your agents can do, on every computer of your pack.
-- **Tidies up what you have.** [`openrappter estate`](docs/estate.md) finds the agents and skills all over your computer and makes a set of rappters from them.
-- **Keeps itself up to date.** `openrappter update` builds the new version beside the running one and [goes back by itself](docs/update.md) if it is worse.
+- **Works for other AIs.** [`raptr tools`](docs/tools.md) gives Claude Code, Copilot CLI or a script everything your agents can do, on every computer of your pack.
+- **Tidies up what you have.** [`raptr estate`](docs/estate.md) finds the agents and skills all over your computer and makes a set of rappters from them.
+- **Keeps itself up to date.** `raptr update` builds the new version beside the running one and [goes back by itself](docs/update.md) if it is worse.
 
 ## Your computers as a pack
 
 Two computers in one home find each other and share what they can do: agents, a model, questions that wait for you.
 
 ```bash
-openrappter lan on        # on each of them
-openrappter pack          # all of them at a glance
+raptr lan on        # on each of them
+raptr pack          # all of them at a glance
 ```
 
-Each gets a [call sign](docs/lan.md#call-signs) such as `RAPPTER-1`; `openrappter callsign set Studio` changes it. On Windows, mark your home network **Private** and say yes to the firewall. On a Mac, click **Allow** if it asks about incoming connections for node.
+Each gets a [call sign](docs/lan.md#call-signs) such as `RAPPTER-1`; `raptr callsign set Studio` changes it. On Windows, mark your home network **Private** and say yes to the firewall. On a Mac, click **Allow** if it asks about incoming connections for node.
 
 <details><summary>Install on a new computer and join in one go</summary>
 
-On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
+On a trusted LAN, keep one existing member's gateway running with `raptr lan on`.
 Run **one** of these on the new machine. For phone delivery, configure a
 [card notifier](docs/needs.md#telling-the-person-notify-hook) on the existing member.
 
@@ -111,13 +111,13 @@ More: [the pack](docs/pack.md) · [connecting computers](docs/lan.md) · [taking
 
 ## In the Mac menu bar
 
-`openrappter bar` puts a small dinosaur 🦖 there. A click opens the chat. It looks around, sleeps when OpenRappter is not running, and minds being poked.
+`raptr bar` puts a small dinosaur 🦖 there. A click opens the chat. It looks around, sleeps when OpenRappter is not running, and minds being poked.
 
 Without a terminal: download the DMG from [Releases](https://github.com/kody-w/openrappter/releases?q=bar), or `brew install --cask kody-w/tap/openrappter`. The app is not signed by Apple yet: the first time, **right-click it → Open → Open**.
 
 ## Its agents
 
-Say what you want, and the right one is used. `openrappter tools list` shows them all, `openrappter tools show Cron` what one takes.
+Say what you want, and the right one is used. `raptr tools list` shows them all, `raptr tools show Cron` what one takes.
 
 | For | Agents |
 |---|---|
@@ -132,10 +132,10 @@ An agent is one file. [Write your own](docs/developers.md#creating-custom-agents
 ## Staying on
 
 ```bash
-openrappter gateway autostart on       # start with the computer; off and status work too
-openrappter onboard --remote           # sign in from your phone (later: openrappter login --remote)
-openrappter onboard --more             # more to set up, such as one tip a day
-openrappter --exec DailyTip "preview"  # those tips, all at once
+raptr gateway autostart on       # start with the computer; off and status work too
+raptr onboard --remote           # sign in from your phone (later: raptr login --remote)
+raptr onboard --more             # more to set up, such as one tip a day
+raptr --exec DailyTip "preview"  # those tips, all at once
 ```
 
 One job comes with it, and it runs only once you turn it on: `DailyTip` shows one thing a day that it can do. Others you make yourself, for example "tidy your memory every night".
@@ -147,12 +147,12 @@ One job comes with it, and it runs only once you turn it on: `DailyTip` shows on
 - Loads a deck of agents into your Brainstem.
 - Exports your AI in one bundle so you can restore it on another computer.
 
-It is a program of its own. When it is not there yet, `openrappter keeper` says how to get it.
+It is a program of its own. When it is not there yet, `raptr keeper` says how to get it.
 
 ```bash
-openrappter keeper help --json
-openrappter deck use Genesis
-openrappter carry export
+raptr keeper help --json
+raptr deck use Genesis
+raptr carry export
 ```
 
 ## More to read

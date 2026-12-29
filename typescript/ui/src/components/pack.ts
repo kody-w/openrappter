@@ -143,7 +143,7 @@ export class OpenRappterPack extends LitElement {
       <section>
         <h3>Waiting for you · ${waits}</h3>
         ${openCards ? html`<article><strong>${openCards} open approval ${openCards === 1 ? 'card' : 'cards'}</strong>
-          <small>Read and answer them with: openrappter needs list</small></article>` : ''}
+          <small>Read and answer them with: raptr needs list</small></article>` : ''}
         ${visits.map(v => html`<article>
           <strong>At ${v.machine}${v.waiting ? ' (it does not know yet)' : ''}</strong>
           <div>${v.what}</div>${v.why ? html`<small>${v.why}</small>` : ''}

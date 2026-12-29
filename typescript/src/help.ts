@@ -1,4 +1,4 @@
-// What `openrappter --help` shows: by what a person wants to do, the everyday things first. Commander 12 knows no groups of its own.
+// What `raptr --help` shows: by what a person wants to do, the everyday things first. Commander 12 knows no groups of its own.
 import type { Command, Option } from 'commander';
 
 /** In plain words, short enough for one line. What is not named here still shows, under "Everything else". */
@@ -26,7 +26,7 @@ export const GROUPS: [string, Record<string, string>][] = [
   }],
   ['Your computers', {
     pack: 'Your computers at a glance',
-    lan: 'Connect your computers at home: openrappter lan on',
+    lan: 'Connect your computers at home: raptr lan on',
     join: 'Join a pack from this computer',
     pair: 'Pair two computers with a code',
     unpair: 'Forget a paired computer',
@@ -54,7 +54,7 @@ const row = (name: string, words: string) => `  ${name.padEnd(12)}${words}`;
 export function helpText(program: Command, all = false): string {
   const there = new Map(program.commands.filter(c => !(c as unknown as { _hidden?: boolean })._hidden).map(c => [c.name(), c.description()]));
   const out = ['🦖 OpenRappter: an assistant that lives on your computers.', '',
-    'Talk to it', row('', 'openrappter                        a conversation'), row('', 'openrappter "tidy my downloads"    one thing, and done')];
+    'Talk to it', row('', 'raptr                        a conversation'), row('', 'raptr "tidy my downloads"    one thing, and done')];
   for (const [title, commands] of GROUPS) {
     const rows = Object.entries(commands).filter(([name]) => there.delete(name)).map(([name, words]) => row(name, words));
     if (rows.length) out.push('', title, ...rows);
@@ -64,7 +64,7 @@ export function helpText(program: Command, all = false): string {
     const h = program.createHelp(), options = h.visibleOptions(program), wide = Math.max(...options.map(o => o.flags.length)) + 2;
     out.push('', 'Options', ...options.map(o => `  ${o.flags.padEnd(wide)}${h.optionDescription(o)}`));
   }
-  out.push('', 'More about one: openrappter pack --help', ...all ? [] : ['Options, for scripts: openrappter --help --all'], '');
+  out.push('', 'More about one: raptr pack --help', ...all ? [] : ['Options, for scripts: raptr --help --all'], '');
   return out.join('\n');
 }
 
@@ -79,7 +79,7 @@ export function sayWhatIsMissing(program: Command): void {
     const say = (missing: string, code: string) => {
       const path: string[] = [];
       for (let c: Command | null = command; c?.parent; c = c.parent) path.unshift(c.name());
-      const line = ['openrappter', ...path].join(' '), what = command.description();
+      const line = ['raptr', ...path].join(' '), what = command.description();
       const words = [...command.registeredArguments.map(a => { const name = `${a.name()}${a.variadic ? '...' : ''}`; return a.required ? `<${name}>` : `[${name}]`; }),
         ...command.options.filter(o => o.mandatory).map(o => o.flags)].join(' ');
       command.error(`${line} needs more: ${missing}.\n  ${line} ${words}${what ? `\n  ${what}` : ''}\nMore: ${line} --help`, { code });

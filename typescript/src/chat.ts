@@ -11,7 +11,7 @@ import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
 
-const NAME = 'openrappter';
+const NAME = 'raptr';
 const EMOJI = '🦖';
 
 /** Singleton CopilotProvider for quick chat (non-daemon mode) */
@@ -83,7 +83,7 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
   const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text);
   if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1], ...(place[2] ? { days: 7 } : {}) }); // So that the day asked for is among them.
   if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
-    return JSON.stringify({ status: 'error', message: 'Which place? For example: openrappter "weather in Paris, France"' });
+    return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
   return undefined;
 }
 
@@ -93,13 +93,13 @@ const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,
   ...([['ThisComputer', 'how is this computer?'], ['ThisComputer', 'how much space is left?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Reminder', 'set a timer for 5 minutes'], ['Reminder', 'remind me tomorrow at 9 to call the bank'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
-    .filter(([tool]) => agents.has(tool)).map(([, words]) => inChat ? `  ${words}` : `  openrappter "${words}"`), inChat ? 'Everything else I have: /quit, then openrappter tools' : 'Everything else I have: openrappter tools'].join('\n');
+    .filter(([tool]) => agents.has(tool)).map(([, words]) => inChat ? `  ${words}` : `  raptr "${words}"`), inChat ? 'Everything else I have: /quit, then raptr tools' : 'Everything else I have: raptr tools'].join('\n');
 
 /** The answer of a tool, for somebody in the chat window: what to type there is no command. */
 function inWindow(result: string): string {
   try {
     const it = JSON.parse(result) as { approval?: unknown; status?: unknown; message?: unknown } | null;
-    if (it?.approval === 'pending') return 'This needs your yes first. In another window: openrappter needs list. After your yes, type the same line here again.';
+    if (it?.approval === 'pending') return 'This needs your yes first. In another window: raptr needs list. After your yes, type the same line here again.';
     if (it?.status === 'error' && typeof it.message === 'string') return it.message.replace(/openrappter "([^"]+)"/g, '$1');
   } catch { /* Plain words. */ }
   return readable(result);
@@ -145,7 +145,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     if (forMember) return noModel(agents);
     const known = await recollect(message, agents);
     if (known) return from(known)!;
-    if (ALONE.test(message)) return `${alone(agents)}\nTo sign in, so that an AI answers: openrappter login`;
+    if (ALONE.test(message)) return `${alone(agents)}\nTo sign in, so that an AI answers: raptr login`;
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();
@@ -154,10 +154,10 @@ export async function chat(message: string, registry: AgentRegistry, context = '
         return chatWithProvider(message, context);
       }
       // Auth failed — fall back to agents-only response
-      return failed('You are not signed in, so no AI can answer. To try again: openrappter login. Your agents work without one: openrappter tools', 'response');
+      return failed('You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed('No GitHub token. Run: openrappter onboard', 'response');
+    return failed('No GitHub token. Run: raptr onboard', 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);
@@ -194,11 +194,11 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
         }
       }
       if (fromMemory) return fromMemory;
-      return failed('GitHub token expired or invalid. Run: openrappter onboard', 'response');
+      return failed('GitHub token expired or invalid. Run: raptr onboard', 'response');
     }
     if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
-      ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup\nWhat works without any: openrappter "what can you do?"`
+      ? `${err.message}. A model on your own computer can answer meanwhile: raptr local setup\nWhat works without any: raptr "what can you do?"`
       : `That did not work: ${err.message}`);
   }
 }

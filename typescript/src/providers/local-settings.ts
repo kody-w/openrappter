@@ -12,7 +12,7 @@ export interface LocalSettings extends LocalModelOptions {
 const file = (home: string) => join(home, 'local-model.json');
 export const localHome = () => process.env.OPENRAPPTER_HOME || HOME_DIR;
 
-/** The environment first (OPENRAPPTER_LOCAL_URL, _MODEL, OPENRAPPTER_LOCAL=only), else what `openrappter local` saved. */
+/** The environment first (OPENRAPPTER_LOCAL_URL, _MODEL, OPENRAPPTER_LOCAL=only), else what `raptr local` saved. */
 export function localSettings(home = localHome(), env: Record<string, string | undefined> = process.env): LocalSettings | undefined {
   const url = env.OPENRAPPTER_LOCAL_URL?.trim();
   if (url) return { url, model: env.OPENRAPPTER_LOCAL_MODEL?.trim() || undefined, only: env.OPENRAPPTER_LOCAL?.trim() === 'only' };

@@ -1,7 +1,7 @@
 /**
  * A model on the person's own machines: the backup while the cloud takes no questions, or the only one, with no account at all.
  *
- * Off unless `openrappter local` or OPENRAPPTER_LOCAL_URL names a server that speaks the OpenAI wire (Splash, Ollama, llama.cpp,
+ * Off unless `raptr local` or OPENRAPPTER_LOCAL_URL names a server that speaks the OpenAI wire (Splash, Ollama, llama.cpp,
  * LM Studio), for example http://127.0.0.1:11434/v1, or a member of the pack that shares its own (pack:RAPPTER-2, see
  * lan/model.ts). As a backup the cloud is asked first; when its credits are used up, it is closed for a while, cannot be
  * reached or was never signed in to, the same question goes here, tools included. The cloud's sign-in is never sent to it.
@@ -35,7 +35,7 @@ export function cloudIsOut(error: unknown): string | null {
   if (/\bHTTP 429\b/.test(text)) return 'it takes no more questions for a while';
   if (/No GitHub token found/.test(text)) return 'nobody is signed in to it';
   if (/\bHTTP 5\d\d\b/.test(text)) return 'it has a fault';
-  if (/\bHTTP 40[13]\b|does not have Copilot/.test(text)) return 'it refuses the sign-in: run openrappter onboard to sign in again';
+  if (/\bHTTP 40[13]\b|does not have Copilot/.test(text)) return 'it refuses the sign-in: run raptr onboard to sign in again';
   if (error instanceof TypeError && /fetch failed/i.test(text) || /due to timeout/i.test(text)) return 'it cannot be reached';
   if (brokeOff(error)) return 'its answer broke off';
   return null;

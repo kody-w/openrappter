@@ -111,7 +111,7 @@ export async function atFence(root: string, known: Pick<Peer, 'id' | 'host'>[]) 
       const latest = current && db?.prepare(`SELECT state, invites.expires, pending FROM invites
         JOIN messages USING(channel,role,id) WHERE channel=?
         ORDER BY created DESC LIMIT 1`).get(channel) as { state: string; expires: number; pending: number } | undefined;
-      let invite = stored && !db ? 'invitation unreadable, run openrappter doctor' : 'not invited';
+      let invite = stored && !db ? 'invitation unreadable, run raptr doctor' : 'not invited';
       if (latest) {
         if (['approved', 'declined', 'visit'].includes(latest.state)) invite = latest.state;
         else if (latest.expires <= Date.now() / 1000) invite = 'expired';
@@ -180,7 +180,7 @@ export async function runHatch(action: string, args: string[] = []) {
     action = 'init';
     args = [bonjourName()];
   } else {
-    if (!existsSync(agent) || !existsSync(join(root, 'identity/name'))) throw new Error('Run openrappter hatch install first.');
+    if (!existsSync(agent) || !existsSync(join(root, 'identity/name'))) throw new Error('Run raptr hatch install first.');
     verifiedAgent(agent);
   }
   if (action === 'up') return service(root, [process.execPath, join(bundle, 'serve.mjs'), home(), python, agent]);

@@ -508,7 +508,7 @@ it('reports an earlier day of pack answers once, lists only what the pack answer
   expect(messages()).toEqual(['digest', 'digest']);
   expect(readFileSync(file, 'utf8')).toBe(
     `The pack answered 1 card for you on ${day}\nDesk holds 2 things this machine lac\nAbsorb them\n${card.id}\n` +
-    'Undo one: openrappter needs stand-in undo <card>\n');
+    'Undo one: raptr needs stand-in undo <card>\n');
 
   // No notifier here: the report rides the approval relay as one open-ended card that holds no restart.
   rmSync(file);

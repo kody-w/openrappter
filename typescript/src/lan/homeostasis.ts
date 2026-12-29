@@ -169,7 +169,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: raptr update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
@@ -177,7 +177,7 @@ async function pass(home: string, opts: Options) {
     try {
       await askPack(home, local);
       lines = tendBuilder(home);
-    } catch { lines = ['Check the builder: openrappter builder']; }
+    } catch { lines = ['Check the builder: raptr builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.
     if (lines.length) record('build', lines);

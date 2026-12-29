@@ -19,7 +19,7 @@ async function check(name?: string, only?: string[]) {
   }
   const home = homeDir();
   const { lan } = config(home);
-  if (!lan.enabled) throw new Error('Run openrappter lan on first.');
+  if (!lan.enabled) throw new Error('Run raptr lan on first.');
   const targets = name ? [paired(name)] : peers(home);
   if (!targets.length) return line('No paired machines.');
   const local = await localPeer(home, lan);
@@ -97,7 +97,7 @@ export function registerAbsorbCommand(program: Command) {
     }
     const brain = rows.find(r => r.startsWith('brainstem-agent:') && r.includes(' on '));
     const prefix = brain ? `${brain.split(' ')[0]} ` : '';
-    line(`Remote task: openrappter --task "${prefix}..." --on <peer>`);
+    line(`Remote task: raptr --task "${prefix}..." --on <peer>`);
   });
   cmd.command('auto <mode>').description('What to do with new things: ask, fold (take them in) or off').action((value: string) => {
     const auto = policy.parse(value);

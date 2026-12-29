@@ -159,7 +159,7 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
     return `Gateway autostart ${installed ? 'on' : 'off'}: ${file}`;
   } catch (error) {
     if (!['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    const visit = addVisit(`Allow access to the user Startup folder and retry openrappter gateway autostart ${mode}`,
+    const visit = addVisit(`Allow access to the user Startup folder and retry raptr gateway autostart ${mode}`,
       { why: 'Windows blocked gateway autostart configuration' });
     throw new Error(`Startup folder access denied. Queued visit ${visit.id} on ${visit.machine}.`);
   }
@@ -461,14 +461,14 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
   const says = {
     ours: `OpenRappter runs: http://127.0.0.1:${port}`,
     'other home': `An OpenRappter runs on port ${port}, but from another folder than ${homeDir()}.`,
-    silent: `Something has port ${port} and does not answer. It may be OpenRappter, very busy or stuck: openrappter doctor`,
+    silent: `Something has port ${port} and does not answer. It may be OpenRappter, very busy or stuck: raptr doctor`,
     program: `OpenRappter does not run. Another program uses its port, ${port}.`,
-    nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: openrappter gateway start',
+    nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: raptr gateway start',
   }[who];
   // The Mac app keeps a start file of its own. A second one would start a second gateway.
   const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
   const installed = byApp || autostartInstalled();
-  return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: openrappter gateway autostart on'}`] };
+  return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
 }
 
 export function registerGatewayCommand(program: Command): void {
@@ -516,7 +516,7 @@ export function registerGatewayCommand(program: Command): void {
       const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
-        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: openrappter needs list`);
+        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: raptr needs list`);
       }
       // Stopped by hand it stays stopped, also when an update was cut short just now.
       const finishing = process.env.OPENRAPPTER_FINISHING;

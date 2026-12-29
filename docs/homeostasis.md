@@ -1,12 +1,12 @@
 # Resting with the pack
 
 ```sh
-openrappter pack tend --dry-run --json
-openrappter pack tend --rhythm sense
-openrappter pack tend --rhythm digest --json
-openrappter pack waiting
-openrappter pack dig --json
-openrappter pack harvest
+raptr pack tend --dry-run --json
+raptr pack tend --rhythm sense
+raptr pack tend --rhythm digest --json
+raptr pack waiting
+raptr pack dig --json
+raptr pack harvest
 ```
 
 The TypeScript gateway checks every minute while idle. With less than `minFreeGB` available (on a Mac cached files count, since macOS

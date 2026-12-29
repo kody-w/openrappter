@@ -46,7 +46,7 @@ for (const needs of cardFolders) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
-    // `openrappter update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
+    // `raptr update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
       if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
@@ -111,7 +111,7 @@ if (!fs.existsSync(join(dir, '.git'))) {
   if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
   git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
     ...(upstream ? [] : ['origin', 'main'])]);
-  // `openrappter update` names the exact commit it built and checked.
+  // `raptr update` names the exact commit it built and checked.
   const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
   if (head === next) console.log('Already up to date');
   else if (!branch || git(['rev-list', '-1', head, '--not', next])) {

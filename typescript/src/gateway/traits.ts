@@ -63,7 +63,7 @@ function right(value: unknown, also: string[] = []): Traits {
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('what is set for it is no list of settings');
   const v = (value ?? {}) as Record<string, unknown>, strange = Object.keys(v).find(key => !(NAMES as readonly string[]).includes(key) && !also.includes(key));
   if (strange) throw new Error(`there is no setting called ${visible(strange).slice(0, 40)}`);
-  if (v.card !== undefined && !(typeof v.card === 'string' && CARD.test(v.card))) throw new Error('its card is not named as in openrappter estate card list');
+  if (v.card !== undefined && !(typeof v.card === 'string' && CARD.test(v.card))) throw new Error('its card is not named as in raptr estate card list');
   const all: Traits = { card: v.card as string | undefined, name: line(v.name, 80), emoji: line(v.emoji, 16), persona: text(v.persona, 6000),
     voice: typeof v.voice === 'boolean' ? v.voice : undefined, speaker: line(v.speaker, 80), style: text(v.style), basic: text(v.basic), senses: list(v.senses)?.slice(0, 12),
     limits: v.limits === undefined ? undefined : limitsIn(v.limits) ?? { without: [EVERYBODY] },

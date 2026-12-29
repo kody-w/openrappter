@@ -19,7 +19,7 @@ async function iMessage() {
   const others = await text({ message: 'Who else may it answer? Commas between them, or Enter for nobody', initialValue: env.IMESSAGE_ALLOWED_CONTACTS ?? '', placeholder: '+15551234567, friend@example.com' });
   if (isCancel(others)) return;
   await changeEnv({ IMESSAGE_SELF_ID: self, IMESSAGE_ALLOWED_CONTACTS: others?.trim() || undefined });
-  log.success(`It answers ${others?.trim() ? `you and ${others.trim()}` : 'only you'} after its next start (openrappter gateway autostart status says how it starts). @ begins a conversation, and @ again ends it.`);
+  log.success(`It answers ${others?.trim() ? `you and ${others.trim()}` : 'only you'} after its next start (raptr gateway autostart status says how it starts). @ begins a conversation, and @ again ends it.`);
 }
 
 async function menuBar() {
@@ -56,5 +56,5 @@ export async function more() {
     else if (what === 'bar') await menuBar();
     else log.success(tips() ? 'A tip a day, from the next start.' : 'No more tips, from the next start.');
   }
-  outro('Another computer of yours: openrappter lan on        A model of your own: openrappter local        Everything: openrappter --help');
+  outro('Another computer of yours: raptr lan on        A model of your own: raptr local        Everything: raptr --help');
 }

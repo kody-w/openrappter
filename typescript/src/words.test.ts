@@ -9,7 +9,7 @@ import { helpWords, readWords, refuseUnknownWords, slip } from './words.js';
 
 const commands = ['bar', 'lan', 'pack', 'status', 'doctor', 'update', 'deck'];
 
-describe('words after openrappter', () => {
+describe('words after raptr', () => {
   it('takes all of them, not only the first', () => {
     expect(readWords(['fix', 'my', 'notes'], commands)).toEqual({ message: 'fix my notes' });
     expect(readWords(['fix my notes'], commands)).toEqual({ message: 'fix my notes' });
@@ -18,8 +18,8 @@ describe('words after openrappter', () => {
   });
 
   it('asks about a slip of the finger, and says how to say it anyway', () => {
-    expect(readWords(['statu'], commands).problem).toContain('openrappter status\n');
-    expect(readWords(['pakc', 'find'], commands, name => name === 'pack' ? ['find', 'tend'] : []).problem).toContain('openrappter pack find\n');
+    expect(readWords(['statu'], commands).problem).toContain('raptr status\n');
+    expect(readWords(['pakc', 'find'], commands, name => name === 'pack' ? ['find', 'tend'] : []).problem).toContain('raptr pack find\n');
     expect(readWords(['statu'], commands).problem).toContain('--task "statu"');
   });
 
@@ -36,10 +36,10 @@ describe('words after openrappter', () => {
       expect(readWords(said.split(' '), all, under)).toEqual({ message: said });
     }
     for (const [said, meant] of [['unpiar Studio', 'unpair Studio'], ['piar Studio', 'pair Studio'], ['pakc help', 'pack help']]) {
-      expect(readWords(said.split(' '), [...all, 'pair', 'unpair'], under).problem).toContain(`openrappter ${meant}\n`);
+      expect(readWords(said.split(' '), [...all, 'pair', 'unpair'], under).problem).toContain(`raptr ${meant}\n`);
     }
     expect(readWords(['paid', 'bills'], [...all, 'pair'], under)).toEqual({ message: 'paid bills' });
-    expect(readWords(['need', 'list'], all, under).problem).toContain('openrappter needs list');
+    expect(readWords(['need', 'list'], all, under).problem).toContain('raptr needs list');
   });
 
   it('says where a command of the docs went', () => {
@@ -50,7 +50,7 @@ describe('words after openrappter', () => {
   });
 
   it('knows what people try because other programs have it', () => {
-    for (const [said, meant] of [['agents', 'openrappter tools'], ['jobs', 'openrappter "Cron list"'], ['Stop', 'openrappter gateway stop'], ['upgrade', 'openrappter update']]) {
+    for (const [said, meant] of [['agents', 'raptr tools'], ['jobs', 'raptr "Cron list"'], ['Stop', 'raptr gateway stop'], ['upgrade', 'raptr update']]) {
       expect(readWords([said], commands).problem).toContain(`What does that here: ${meant}\n`);
     }
     // More words, or a command of that name: not taken for it.
@@ -97,7 +97,7 @@ describe('words after openrappter', () => {
       const { OPENRAPPTER_HOME: _, ...env } = process.env;
       const result = spawnSync(process.execPath, ['--no-deprecation', '--import', 'tsx', 'src/index.ts', 'statu'],
         { env: { ...env, HOME: home, USERPROFILE: home }, encoding: 'utf8', input: '' });
-      expect(result.stderr).toContain('Did you mean: openrappter status');
+      expect(result.stderr).toContain('Did you mean: raptr status');
       expect(result.stdout).toBe('');
       expect(result.status).toBe(1);
     } finally {
@@ -130,18 +130,18 @@ describe('a word that a command does not know', () => {
     return ran;
   };
   it('runs nothing', async () => {
-    expect(await run('bar', 'status')).toEqual(['"status" means nothing to openrappter bar, so nothing was done. More: openrappter bar --help']);
-    expect(await run('login', 'github', 'now')).toEqual([expect.stringMatching(/^"now" means nothing to openrappter login.*in quotes/)]);
-    expect(await run('gateway', 'start', 'it')).toEqual([expect.stringMatching(/^"it" means nothing to openrappter gateway start/)]);
+    expect(await run('bar', 'status')).toEqual(['"status" means nothing to raptr bar, so nothing was done. More: raptr bar --help']);
+    expect(await run('login', 'github', 'now')).toEqual([expect.stringMatching(/^"now" means nothing to raptr login.*in quotes/)]);
+    expect(await run('gateway', 'start', 'it')).toEqual([expect.stringMatching(/^"it" means nothing to raptr gateway start/)]);
     expect(await run('gateway', 'stat')).toEqual([expect.stringContaining('It has: start.')]);
   });
   it('names the command that was typed, not the one that runs when nothing is said', async () => {
-    expect(await run('estate', 'make')).toEqual(['"make" means nothing to openrappter estate, so nothing was done. It has: look, make-rappters. More: openrappter estate --help']);
-    expect(await run('estate', 'lok')).toEqual([expect.stringContaining('Did you mean: openrappter estate look?')]);
-    expect(await run('estate', 'look', 'here')).toEqual([expect.stringMatching(/^"here" means nothing to openrappter estate look/)]);
-    expect(await run('gateway', 'strat')).toEqual([expect.stringContaining('Did you mean: openrappter gateway start?')]);
+    expect(await run('estate', 'make')).toEqual(['"make" means nothing to raptr estate, so nothing was done. It has: look, make-rappters. More: raptr estate --help']);
+    expect(await run('estate', 'lok')).toEqual([expect.stringContaining('Did you mean: raptr estate look?')]);
+    expect(await run('estate', 'look', 'here')).toEqual([expect.stringMatching(/^"here" means nothing to raptr estate look/)]);
+    expect(await run('gateway', 'strat')).toEqual([expect.stringContaining('Did you mean: raptr gateway start?')]);
     expect(await run('estate')).toEqual(['look']);
-    expect(await run('lease', 'tke')).toEqual(['"tke" means nothing to openrappter lease, so nothing was done. Did you mean: openrappter lease take? It has: take. More: openrappter lease --help']);
+    expect(await run('lease', 'tke')).toEqual(['"tke" means nothing to raptr lease, so nothing was done. Did you mean: raptr lease take? It has: take. More: raptr lease --help']);
   });
   it('leaves alone what each of them takes', async () => {
     for (const [args, name] of [[['bar'], 'bar'], [['login', 'github'], 'login'], [['table', 'a', 'b', 'c'], 'table'], [['gateway', 'start'], 'start'], [['tidy', 'my', 'desk'], 'said']] as const)

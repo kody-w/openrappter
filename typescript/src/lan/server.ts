@@ -95,7 +95,7 @@ async function runTask(task: string) {
   const { AgentRegistry } = await import('../agents/AgentRegistry.js');
   const { chat } = await import('../chat.js');
   return chat(task, new AgentRegistry(fileURLToPath(new URL('../agents/', import.meta.url))),
-    ' To locate an agent, the owner can use openrappter absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.', true);
+    ' To locate an agent, the owner can use raptr absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.', true);
 }
 
 async function brainTask(home: string, peer: Peer, task: string) {

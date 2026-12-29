@@ -255,6 +255,11 @@ assert_eq "$(cat "$TEMP_BIN/fresh-home-path")" "$TEMP_BIN/fresh-join" "fresh joi
 echo custom > "$TEMP_BIN/$BIN_NAME"
 create_launcher "$TEMP_BIN"
 assert_eq "$(cat "$TEMP_BIN/$BIN_NAME"@*)" custom "previous launcher stays beside the new one"
+more_names "$TEMP_BIN"; more_names "$TEMP_BIN"
+assert_eq "$(readlink "$TEMP_BIN/raptr") $(readlink "$TEMP_BIN/airaptr")" "openrappter openrappter" "raptr and airaptr are the same command"
+rm "$TEMP_BIN/raptr"; echo theirs > "$TEMP_BIN/raptr"
+more_names "$TEMP_BIN" >/dev/null 2>&1
+assert_eq "$(cat "$TEMP_BIN/raptr")" theirs "another program called raptr stays as it is"
 
 # ── UI Functions ──
 printf "\n\033[1m▸ UI functions\033[0m\n"
@@ -450,14 +455,14 @@ out="$(
 assert_eq "$(echo $out)" "first update no-onboard no-prompt again nothing-asked" "the opening follows a first install with somebody there, and no sign-in comes before it"
 
 join_plan="Install OpenRappter (git)
-openrappter lan on --remote
-openrappter gateway autostart on
-openrappter gateway start
-openrappter join
+raptr lan on --remote
+raptr gateway autostart on
+raptr gateway start
+raptr join
 Install Brainstem
-openrappter login --remote --if-needed --share-brainstem"
+raptr login --remote --if-needed --share-brainstem"
 assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
-assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/openrappter join/openrappter join 192.168.1.20:19000}" "join passes the explicit host and port"
+assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/raptr join/raptr join 192.168.1.20:19000}" "join passes the explicit host and port"
 
 # A dry run must show the plan a real run follows: with a Brainstem already here, it is skipped, not installed.
 out="$(
@@ -467,7 +472,7 @@ out="$(
   parse_args --join --dry-run; main
 )"
 assert_contains "$out" "Skipping Brainstem setup; borrowing any existing sign-in read-only." "dry run skips Brainstem setup where one exists"
-assert_contains "$out" "openrappter login --remote --if-needed" "dry run borrows the existing sign-in"
+assert_contains "$out" "raptr login --remote --if-needed" "dry run borrows the existing sign-in"
 case "$out" in *"Install Brainstem"*) fail "dry run must not plan a Brainstem install where one exists" ;; *) pass "dry run plans no Brainstem install where one exists" ;; esac
 case "$out" in *"--share-brainstem"*) fail "dry run must not share a Brainstem it did not install" ;; *) pass "dry run does not share a Brainstem it did not install" ;; esac
 

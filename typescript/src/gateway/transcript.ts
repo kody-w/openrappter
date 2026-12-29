@@ -1,6 +1,6 @@
 /**
  * Every chat is kept as the file a Brainstem exports (brainstem.json): what was asked, what ran, and the answer. So it can be
- * backed up, opened in a Brainstem, or run again on any of the two (`openrappter rerun`).
+ * backed up, opened in a Brainstem, or run again on any of the two (`raptr rerun`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';

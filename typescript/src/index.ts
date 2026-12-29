@@ -44,6 +44,7 @@ import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
+import { placeNames } from './names.js';
 import { plainHelp, sayWhatIsMissing } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
@@ -54,7 +55,7 @@ import { thisMachine } from './visits/index.js';
 const execAsync = promisify(exec);
 
 const EMOJI = '🦖';
-const NAME = 'openrappter';
+const NAME = 'raptr';
 
 // Initialize agent registry
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -108,7 +109,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   } else if (localSettings()) {
     log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {
-    console.warn(`${EMOJI} No GitHub token found. Run 'openrappter onboard' to set up Copilot.`);
+    console.warn(`${EMOJI} No GitHub token found. Run 'raptr onboard' to set up Copilot.`);
   }
 
   const assistant = new Assistant(agents, {
@@ -602,8 +603,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       execute: async (agentId, message, job) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
-          const result = await automation.run(job, id => id === 'Assistant' || id === NAME);
-          const content = agentId === 'Assistant' || agentId === NAME ? result.split('|||VOICE|||')[0].trim() : result;
+          const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
+          const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
           console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
           return content;
         } catch (err) {
@@ -818,7 +819,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 // ═══════════════════════════════════════════════════════════════════════════════
 
 program
-  .name('openrappter')
+  .name('raptr')
   .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
   .version(VERSION);
 
@@ -827,7 +828,7 @@ program
   .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
-  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
+  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: raptr formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
@@ -885,13 +886,13 @@ program
       return;
     }
 
-    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
+    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
       if (!agent) {
-        console.error(`Agent '${options.exec}' not found. Those there are: openrappter tools`);
+        console.error(`Agent '${options.exec}' not found. Those there are: raptr tools`);
         process.exitCode = 2;
         return;
       }
@@ -929,7 +930,7 @@ program
       if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
         const url = `http://127.0.0.1:${running}`;
         const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
-        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (openrappter gateway stop), then: openrappter gateway start. A copy from source needs npm run build:page first.`);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (raptr gateway stop), then: raptr gateway start. A copy from source needs npm run build:page first.`);
         console.log(`${EMOJI} ${url}`);
         openPage(url);
         return;
@@ -950,6 +951,7 @@ program
 
     if (options.daemon) {
       recordCrashes();
+      placeNames();
       keepGateway();
       const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
@@ -1097,8 +1099,8 @@ program
     }
 
     console.log(`\n${EMOJI} Reset complete (${deleted} files removed).`);
-    console.log('  If its service runs, it remembers until you say: openrappter gateway restart');
-    console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
+    console.log('  If its service runs, it remembers until you say: raptr gateway restart');
+    console.log(`  Run ${chalk.bold('raptr onboard')} to set up again.\n`);
   });
 
 // Status command
@@ -1118,11 +1120,11 @@ async function statusCommand(): Promise<void> {
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
   const { running, lines } = await gatewayStatus();
   console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
-  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
   const local = localSettings();
-  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
+  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
+  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);

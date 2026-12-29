@@ -54,7 +54,7 @@ export async function whenNoAnswer(message: string, error: unknown, agents: Map<
 }
 
 export async function startInteractiveChat(opts: InteractiveChatOptions): Promise<void> {
-  const { assistant, emoji = '🦖', name = 'openrappter', version = '' } = opts;
+  const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts;
   const conversationKey = `interactive_${Date.now()}`;
 
   const header = `${emoji} ${name}${version ? ` v${version}` : ''} ${chalk.dim('• /help • /quit')}`;

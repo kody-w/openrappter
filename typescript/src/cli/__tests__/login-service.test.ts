@@ -19,7 +19,7 @@ it('says what another service needs, and starts nothing', async () => {
   await expect(login('slack')).rejects.toThrow('SLACK_BOT_TOKEN and SLACK_APP_TOKEN');
   for (const name of ['openai', 'notion', 'constructor']) await expect(login(name), name).rejects.toThrow('GitHub only');
   await expect(login('telegram')).rejects.toThrow('Channels page');
-  await expect(login('openai')).rejects.toThrow('openrappter local setup');
+  await expect(login('openai')).rejects.toThrow('raptr local setup');
   await expect(login('notion')).rejects.not.toThrow('local setup');
   await expect(login('google', '--remote')).rejects.toThrow('GitHub only');
   expect(inlineAuth).not.toHaveBeenCalled();

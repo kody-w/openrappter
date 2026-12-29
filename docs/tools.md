@@ -3,12 +3,12 @@
 Any AI, script or person can use what OpenRappter can do without a model taking part. It works the same when the cloud is out, when the credits are used up, and on a computer that never had a model. Another AI can keep a whole [pack](pack.md) going this way until its own model is back.
 
 ```sh
-openrappter tools list --json                          # what there is, and what goes into each
-openrappter tools show Git                             # one of them
-openrappter tools run Git '{"action":"status"}'        # run it
-openrappter tools run Memory recall query="red boat"   # the same without JSON
-echo '{"action":"list"}' | openrappter tools run Memory -
-openrappter tools run Health --on RAPPTER-2            # on another computer of the pack
+raptr tools list --json                          # what there is, and what goes into each
+raptr tools show Git                             # one of them
+raptr tools run Git '{"action":"status"}'        # run it
+raptr tools run Memory recall query="red boat"   # the same without JSON
+echo '{"action":"list"}' | raptr tools run Memory -
+raptr tools run Health --on RAPPTER-2            # on another computer of the pack
 ```
 
 ## What comes back

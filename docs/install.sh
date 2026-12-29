@@ -1396,6 +1396,11 @@ resolve_npm_conflicts() {
         if [[ ! -L "$bin_dir/$BIN_NAME" ]] && grep -q "openrappter launcher" "$bin_dir/$BIN_NAME" 2>/dev/null; then
             keep_launcher "$bin_dir/$BIN_NAME" || return 1
             rm "$bin_dir/$BIN_NAME"
+            # npm makes these itself, and stops when one is there.
+            local name
+            for name in raptr airaptr; do
+                if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == "$BIN_NAME" ]]; then rm "$bin_dir/$name"; fi
+            done
         fi
     fi
 }
@@ -1846,6 +1851,19 @@ LAUNCHER
     mv -f "$launcher" "$target"
 }
 
+# The same command by its other names: `raptr` is the one people are told. What is there already and not ours stays.
+more_names() {
+    local bin_dir="$1" name
+    for name in raptr airaptr; do
+        if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == openrappter ]]; then continue; fi
+        if [[ -e "$bin_dir/$name" || -L "$bin_dir/$name" ]]; then
+            ui_warn "Another program is called $name already. Use openrappter instead; it is the same command."
+        else
+            ln -s openrappter "$bin_dir/$name" || return 1
+        fi
+    done
+}
+
 # ── Resolve Binary ──────────────────────────────────────────
 resolve_openrappter_bin() {
     refresh_shell_command_cache
@@ -1870,7 +1888,7 @@ resolve_openrappter_bin() {
 resolve_openrappter_version() {
     local version=""
 
-    # Try openrappter --version first (works for both npm and git installs)
+    # Try raptr --version first (works for both npm and git installs)
     local bin
     bin="$(resolve_openrappter_bin 2>/dev/null || true)"
     if [[ -n "$bin" ]]; then
@@ -2105,7 +2123,7 @@ save_github_token_to_env() {
     ui_success "GitHub token saved (from $token_source)"
 }
 
-# The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a model by
+# The opening (raptr onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a model by
 # itself, so nothing about that is asked before it. `curl | bash` has no terminal on its input, but there is one behind it.
 opening_follows() {
     [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
@@ -2174,7 +2192,7 @@ setup_copilot_sdk() {
 
     # 4. Non-interactive with no token — print instructions
     if [[ -z "$github_token" ]]; then
-        ui_warn "Not signed in. Use openrappter login --remote."
+        ui_warn "Not signed in. Use raptr login --remote."
         return 0
     fi
 
@@ -2198,9 +2216,9 @@ setup_copilot_sdk() {
                 return 0
             fi
         fi
-        ui_warn "Could not obtain a valid Copilot token — run 'openrappter onboard' to retry"
+        ui_warn "Could not obtain a valid Copilot token — run 'raptr onboard' to retry"
     else
-        ui_warn "Non-interactive shell — run 'openrappter onboard' to authenticate for Copilot"
+        ui_warn "Non-interactive shell — run 'raptr onboard' to authenticate for Copilot"
     fi
 }
 
@@ -2277,7 +2295,7 @@ for (const needs of cardFolders) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
-    // `openrappter update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
+    // `raptr update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
       if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
@@ -2342,7 +2360,7 @@ if (!fs.existsSync(join(dir, '.git'))) {
   if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
   git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
     ...(upstream ? [] : ['origin', 'main'])]);
-  // `openrappter update` names the exact commit it built and checked.
+  // `raptr update` names the exact commit it built and checked.
   const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
   if (head === next) console.log('Already up to date');
   else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
@@ -2477,16 +2495,19 @@ install_via_git() {
     local bin_dir
     bin_dir="$(get_bin_dir)"
     create_launcher "$bin_dir" || return 1
-    if [[ -z "$PACK_PORT" ]]; then ensure_path "$bin_dir"; fi
-    ui_success "Created $bin_dir/$BIN_NAME"
+    if [[ -z "$PACK_PORT" ]]; then more_names "$bin_dir"; ensure_path "$bin_dir"; fi
+    ui_success "Created $bin_dir/$(told_name)"
 
     # PATH warning
     warn_shell_path_missing_dir "$bin_dir" "bin dir"
 }
 
+# The name people are told.
+told_name() { if [[ "$BIN_NAME" == openrappter ]]; then echo raptr; else echo "$BIN_NAME"; fi; }
+
 join_step() {
     if [[ "$DRY_RUN" == 1 ]]; then
-        echo "$BIN_NAME $*"
+        echo "$(told_name) $*"
         return
     fi
     local result
@@ -2502,7 +2523,7 @@ join_step() {
             echo "✓ $result"
         else
             echo "… Gateway autostart unavailable here; queued as a visit, continuing"
-            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run $BIN_NAME gateway autostart on" \
+            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run $(told_name) gateway autostart on" \
                 --why "it failed during the --join install (user systemd unavailable?)" </dev/null >/dev/null 2>&1 || true
         fi
     elif [[ -n "$result" ]]; then
@@ -2623,7 +2644,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: raptr update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -2746,6 +2767,7 @@ install_and_join() {
         if [[ -n "$PACK_PORT" ]]; then
             if ! command -v openrappter >/dev/null && [[ ! -e "${OPENRAPPTER_BIN%-pack}" && ! -L "${OPENRAPPTER_BIN%-pack}" ]]; then
                 ln -s "$BIN_NAME" "${OPENRAPPTER_BIN%-pack}"
+                more_names "$(dirname "$OPENRAPPTER_BIN")"
             fi
             echo "Kept your existing ~/.openrappter untouched ($PACK_SUMMARY); installed the pack member beside it in ${root/#$HOME/\~}"
         fi
@@ -2773,7 +2795,7 @@ install_and_join() {
     if [[ "$DRY_RUN" != 1 ]]; then echo "✓ Installation complete. Pack joined and signed in."; fi
     if [[ -n "$PACK_PORT" && "$DRY_RUN" != 1 ]]; then
         printf 'Rollback: %q gateway autostart off (stop and remove pack unit); remove %q and %q.\n' "$OPENRAPPTER_BIN" "$OPENRAPPTER_BIN" "$root"
-        if [[ "$(readlink "${OPENRAPPTER_BIN%-pack}" || true)" == "$BIN_NAME" ]]; then echo "Remove the alias ${OPENRAPPTER_BIN%-pack} too."; fi
+        if [[ "$(readlink "${OPENRAPPTER_BIN%-pack}" || true)" == "$BIN_NAME" ]]; then echo "Remove the alias ${OPENRAPPTER_BIN%-pack} too, and raptr and airaptr beside it."; fi
     fi
 }
 
@@ -2976,13 +2998,13 @@ main() {
         if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
             ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
         fi
-        ui_kv "Begin" "openrappter onboard"
-        ui_kv "Check status" "openrappter --status"
-        ui_kv "List agents" "openrappter --list-agents"
-        ui_kv "Chat" "openrappter \"hello\""
+        ui_kv "Begin" "raptr onboard"
+        ui_kv "Check status" "raptr --status"
+        ui_kv "List agents" "raptr --list-agents"
+        ui_kv "Chat" "raptr \"hello\""
         if [[ "$INSTALL_METHOD" == "git" ]]; then
             ui_kv "Install dir" "$INSTALL_DIR"
-            ui_kv "Command" "$bin_dir/$BIN_NAME"
+            ui_kv "Command" "$bin_dir/$(told_name)"
             ui_kv "Update" "Run this installer again with --method git"
         else
             ui_kv "Method" "npm global"
@@ -2996,7 +3018,7 @@ main() {
     fi
     if [[ "$opens" == true && -n "$OPENRAPPTER_BIN" ]]; then
         # Whatever happens in it, the installation is done.
-        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: openrappter onboard"
+        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: raptr onboard"
     fi
 
     # Repeat the activation reminder AFTER onboard (so user sees it last)

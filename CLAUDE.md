@@ -15,7 +15,7 @@ Make a plan, write test cases, build the application, run those tests until the 
 ## Remote-First Design
 
 Assume the owner is away from every machine (see `docs/remote-first.md`). Consent and sign-in reach the phone; nothing
-waits silently on a local screen; a step that truly needs hands is queued with `openrappter visit add` and batched for
+waits silently on a local screen; a step that truly needs hands is queued with `raptr visit add` and batched for
 the owner's next short window at that machine. Prefer outbound connections and pull over inbound listeners.
 
 ## The Human Is the Bottleneck

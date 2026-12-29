@@ -5,6 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
+    "raptr": "./bin/openrappter.mjs",
+    "airaptr": "./bin/openrappter.mjs",
     "openrappter": "./bin/openrappter.mjs"
   },
   "scripts": {

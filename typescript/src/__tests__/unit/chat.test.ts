@@ -418,7 +418,7 @@ describe('chat auto-auth', () => {
     Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
     try {
       const { chat } = await import('../../chat.js');
-      expect(await chat('Hello!', mockRegistry)).toMatch(/^No AI answers right now[\s\S]*openrappter tools$/);
+      expect(await chat('Hello!', mockRegistry)).toMatch(/^The AI service takes no more questions from this account until .*, so I cannot think things over[\s\S]*openrappter tools$/);
       expect(JSON.parse(await chat('hello, tell me a story', mockRegistry)).message).toContain('takes no more questions');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
@@ -530,10 +530,16 @@ describe('plain sentences, with no AI asked', () => {
     expect(await meant(words, new Map([['ThisComputer', computer]]))).toBe(answer);
   });
 
-  it.each(['what time is it in Tokyo?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
+  it.each(['what time is it in Tokyo?', 'what is time?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
     const computer = createMockAgent('ThisComputer', 'ThisComputer');
     expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
     expect(computer.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['It is noon', 'null', '{"status":"error","message":"no"}', '{"now":5,"disk":{"free_gb":"much"}}', new Error('broken')])('goes on when somebody\'s own agent of that name answers in another way: %s', async answer => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    if (answer instanceof Error) vi.mocked(computer.execute).mockRejectedValue(answer); else vi.mocked(computer.execute).mockResolvedValue(answer);
+    for (const words of ['what time is it', 'what day is it', 'how much space is left']) expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
   });
 
   it('shows JSON that an AI wrote as it is, also at a terminal', async () => {

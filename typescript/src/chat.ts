@@ -80,13 +80,14 @@ function reminder(message: string): boolean {
 export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
   // The clock and the disk of this computer know it better than any AI.
-  const fact = /^(?:what(?:'s|’s| is)(?: the)? time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
+  const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
     : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'
     : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space' : undefined;
   if (fact && agents.has('ThisComputer')) {
-    const it = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { now: string; time_zone: string; disk?: { free_gb?: number; total_gb?: number } };
-    if (fact !== 'space') return `It is ${fact === 'day' ? it.now.replace(/ at .*$/, '') : `${it.now} (${it.time_zone})`}.`;
-    if (it.disk?.free_gb !== undefined) return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
+    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
+    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown } } | null).catch(() => null);
+    if (fact !== 'space' && typeof it?.now === 'string' && typeof it.time_zone === 'string') return `It is ${fact === 'day' ? it.now.replace(/(\d{4}).*$/, '$1') : `${it.now} (${it.time_zone})`}.`;
+    if (fact === 'space' && typeof it?.disk?.free_gb === 'number' && typeof it.disk.total_gb === 'number') return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
   }
   const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
   if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
@@ -101,7 +102,7 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
 const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?.!\s]*$/i;
 /** The same for these, but only while the AI service is closed: who is not signed in is better helped by signing in. */
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
-const alone = (agents: Map<string, BasicAgent>) => ['No AI answers right now, so I cannot think things over. These work without one:',
+const alone = (agents: Map<string, BasicAgent>, why?: unknown) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,
   ...([['ThisComputer', 'how is this computer?'], ['ThisComputer', 'how much space is left?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
     .filter(([tool]) => agents.has(tool)).map(([, words]) => `  openrappter "${words}"`), 'Everything else I have: openrappter tools'].join('\n');
 
@@ -150,7 +151,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents) : from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;

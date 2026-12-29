@@ -3,7 +3,7 @@ import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import { HOME_DIR, ENV_FILE, changeEnv, loadEnv } from './env.js';
-import { AuthProfileStore } from './auth/profiles.js';
+import { AuthProfileStore, fetchGitHubUsername } from './auth/profiles.js';
 import { localSettings } from './providers/local-settings.js';
 
 const execAsync = promisify(exec);
@@ -110,6 +110,11 @@ export async function saveDeviceLogin(token: string): Promise<void> {
   } catch { /* non-fatal */ }
   // Somebody's own token there, for git, stays. The token file is asked before it anyway.
   try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  // Last, because it can take a while: everything is saved by now, whatever happens meanwhile.
+  try {
+    const name = await fetchGitHubUsername(token);
+    if (name) new AuthProfileStore().nameByToken('copilot', token, name);
+  } catch { /* the number stays */ }
 }
 
 /**

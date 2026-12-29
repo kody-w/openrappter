@@ -11,7 +11,8 @@
  */
 
 import { forgetSignIn, resolveGithubToken, useSignIn } from '../../copilot-check.js';
-import { AuthProfileStore } from '../../auth/profiles.js';
+import { AuthProfileStore, fetchGitHubUsername } from '../../auth/profiles.js';
+export { fetchGitHubUsername };
 import {
   requestDeviceCode,
   pollForAccessToken,
@@ -46,25 +47,6 @@ const pendingFlows = new Map<
     error?: string;
   }
 >();
-
-/**
- * Fetch the GitHub username for a given access token.
- */
-export async function fetchGitHubUsername(token: string): Promise<string | undefined> {
-  try {
-    const res = await fetch('https://api.github.com/user', {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-      },
-    });
-    if (!res.ok) return undefined;
-    const json = (await res.json()) as { login?: string };
-    return json.login;
-  } catch {
-    return undefined;
-  }
-}
 
 export function registerAuthMethods(
   server: MethodRegistrar,

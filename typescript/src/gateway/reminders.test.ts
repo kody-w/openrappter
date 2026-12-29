@@ -287,6 +287,16 @@ describe('a reminder', () => {
     expect(await say('cancel the 5 minute timer')).toContain('(5 minutes)'); expect(await say('cancel the 5 minute timer')).toContain('There is no such timer');
   });
 
+  it('says on Windows where it can be seen, as there is no notice', async () => {
+    const real = process.platform, on = (platform: string) => Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      on('win32'); expect(await asked('set a timer for 5 minutes', tools)).toContain('in the chat "reminders"');
+      expect((await askedIn.run({ channel: 'webchat', conversationId: 'c1', sessionId: 'c1' }, () => say({ action: 'set', what: 'x', when: 'tomorrow' }))).message).toContain('in the chat where you asked');
+      expect((await askedIn.run(kim, () => say({ action: 'set', what: 'x', when: 'tomorrow' }))).message).not.toContain('Windows'); // Telegram tells it itself.
+      on('darwin'); expect(await asked('set a timer for 6 minutes', tools)).not.toContain('Windows');
+    } finally { on(real); }
+  });
+
   it('says when nothing runs that could remind', async () => {
     scheduler.jobs = undefined;
     expect((await say({ action: 'set', what: 'x', when: 'tomorrow' })).message).toContain('openrappter gateway start');

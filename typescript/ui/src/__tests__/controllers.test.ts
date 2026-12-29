@@ -70,10 +70,12 @@ describe('Chat Controller', () => {
 import { loadConfig } from '../services/config.js';
 
 describe('Settings', () => {
-  it('come by topic, and as the file they are', async () => {
+  it('come in words, by topic, and as the file they are', async () => {
     const raw = '{"callsign":"RAPPTER-9","lan":{"enabled":true}}';
     expect(await loadConfig(createMockClient({ 'config.get': { raw, format: 'json', path: '/x/config.json' } })))
-      .toEqual({ raw, path: '/x/config.json', sections: [['callsign', 'RAPPTER-9'], ['lan', { enabled: true }]] });
+      .toEqual({ raw, path: '/x/config.json', sections: [['callsign', 'RAPPTER-9'], ['lan', { enabled: true }]], plain: [] }); // An older gateway.
+    const plain = [{ name: 'New versions', now: 'It asks you', change: 'edit it' }];
+    expect((await loadConfig(createMockClient({ 'config.get': { raw, format: 'json', plain } }))).plain).toEqual(plain);
     await expect(loadConfig(createMockClient({ 'config.get': new Error('denied') }))).rejects.toThrow('denied');
   });
 });

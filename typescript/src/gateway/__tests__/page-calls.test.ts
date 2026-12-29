@@ -48,6 +48,17 @@ it('shows what is set and known to be harmless, and lets no window change it', a
   expect(readdirSync(home)).not.toContain('config.yaml');
 });
 
+it('says the main settings in words, also where nothing is set', async () => {
+  const now = async () => Object.fromEntries(((await ask('config.get')).result.plain as { name: string; now: string }[]).map(one => [one.name, one.now]));
+  writeSettings({});
+  expect(await now()).toMatchObject({ 'Questions to you': 'It asks you before what needs your OK', 'New versions': expect.stringContaining('asks you'),
+    'Your other computers': 'Not connected', 'Repairs itself': expect.stringMatching(/^No/) });
+  writeSettings({ callsign: 'RAPPTER-9', lan: { enabled: true }, builder: { mode: 'merge' }, update: { mode: 'auto' } });
+  expect(await now()).toMatchObject({ 'Its name in the pack': 'RAPPTER-9', 'New versions': expect.stringContaining('by itself'), 'Your other computers': expect.stringContaining('paired'), 'Repairs itself': expect.stringContaining('every check') });
+  writeSettings({ builder: { mode: 'yes please' } }); // Not understood: off, as the program itself takes it.
+  expect(await now()).toMatchObject({ 'Repairs itself': expect.stringMatching(/^No/) });
+});
+
 it('hides every other word, whatever it is called and wherever it lies', async () => {
   // Made up. The first try had a list of secret names and shapes; all of these came through it or stood close to one that did.
   const names = ['pass', 'DB_PASS', 'pwd', 'passphrase', 'passcode', 'authorization', 'auth', 'bearer', 'keys', 'sshKeys', 'api-key', 'x-api-key', 'access-key', 'accessKeyId',

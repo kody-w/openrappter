@@ -18,7 +18,7 @@ import { addVisit } from '../visits/index.js';
 import { endWhenFrozen } from '../infra/frozen.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
-import { allowGateway } from './lease.js';
+import { allowGateway, held } from './lease.js';
 import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
@@ -386,18 +386,42 @@ export async function startGateway(quiet = false, withoutLan = false) {
   throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
 }
 
+/** What has the port: this home's gateway, another one's, something that says nothing, another program, or nobody. */
+async function whoAnswers(port: number, run?: string): Promise<'ours' | 'other home' | 'silent' | 'program' | 'nobody'> {
+  const ask = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000) })).json() as Promise<{ checks?: { gateway?: boolean }; run?: string } | null>;
+  try {
+    if ((await ask('/health'))?.checks?.gateway !== true) return 'program';
+    const its = run && (await ask('/version').catch(() => null))?.run;
+    return its && its !== run ? 'other home' : 'ours';
+  } catch (error) {
+    if (!await portHeld(port)) return 'nobody';
+    return (error as Error).name === 'TimeoutError' ? 'silent' : 'program';
+  }
+}
+
 /** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing. */
-export async function gatewayStatus(): Promise<{ running: boolean; lines: string[] }> {
-  let noted: number | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
-  try { noted = z.object({ port: z.int().min(1).max(65535) }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data?.port; } catch { /* none noted */ }
-  const set = Number(process.env.OPENRAPPTER_PORT ?? 18790);
-  const port = noted && noted !== set && await gatewayAlive(noted) ? noted : set, running = await gatewayAlive(port);
-  let itself: string;
-  try { itself = gatewayAutostart('status').startsWith('Gateway autostart on') ? 'yes' : 'no. To change that: openrappter gateway autostart on'; } catch { itself = 'not known here'; }
-  return { running, lines: [
-    running ? `OpenRappter runs: http://127.0.0.1:${port}` : await portHeld(port) ? `OpenRappter does not run. Another program uses its port, ${port}.` : 'OpenRappter does not run. To start it: openrappter gateway start',
-    `Starts with the computer: ${itself}`,
-  ] };
+export async function gatewayStatus(home = homedir()): Promise<{ running: boolean; lines: string[] }> {
+  let noted: { port: number; run?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
+  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
+  const word = (process.env.OPENRAPPTER_PORT ?? '').trim() || '18790', set = Number(word);
+  if (!/^\d+$/.test(word) || set > 65535) return { running: false, lines: [`OPENRAPPTER_PORT is ${word}, and that is no port. Use a number up to 65535, such as 18790.`] };
+  let port = set, who = await whoAnswers(set, noted?.run);
+  if (noted && noted.port !== set) {
+    const there = await whoAnswers(noted.port, noted.run);
+    if (there === 'ours') { port = noted.port; who = there; }
+  }
+  const lease = held('gateway');
+  const says = {
+    ours: `OpenRappter runs: http://127.0.0.1:${port}`,
+    'other home': `An OpenRappter runs on port ${port}, but from another folder than ${homeDir()}.`,
+    silent: `Something has port ${port} and does not answer. It may be OpenRappter, very busy or stuck: openrappter doctor`,
+    program: `OpenRappter does not run. Another program uses its port, ${port}.`,
+    nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: openrappter gateway start',
+  }[who];
+  // The Mac app keeps a start file of its own. A second one would start a second gateway.
+  const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+  const installed = byApp || autostartInstalled();
+  return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: openrappter gateway autostart on'}`] };
 }
 
 export function registerGatewayCommand(program: Command): void {
@@ -454,7 +478,7 @@ export function registerGatewayCommand(program: Command): void {
       else console.log('Gateway stopped.');
     });
   }
-  gateway.command('status').description('Whether it runs, and whether it starts with the computer').action(async () => {
+  gateway.command('status').allowExcessArguments(false).description('Whether it runs, and whether it starts with the computer').action(async () => {
     const { running, lines } = await gatewayStatus();
     console.log(lines.join('\n'));
     if (!running) process.exitCode = 1;

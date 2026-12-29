@@ -402,6 +402,29 @@ describe('chat auto-auth', () => {
     }
   });
 
+  it('greets with what works meanwhile, while the AI service is closed', async () => {
+    vi.doMock('../../env.js', () => ({
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
+      ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
+    }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
+      hasCopilotAvailable: vi.fn().mockResolvedValue(true),
+      resolveGithubToken: vi.fn().mockResolvedValue('ghu_token'),
+    }));
+    const { ModelClosedError } = await import('../../providers/model-closed.js');
+    vi.doMock('../../providers/copilot.js', () => ({ ModelClosedError, CopilotProvider: class { async chat() { throw new ModelClosedError(Date.now() + 3_600_000); } } }));
+    const origIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      const { chat } = await import('../../chat.js');
+      expect(await chat('Hello!', mockRegistry)).toMatch(/^No AI answers right now[\s\S]*openrappter tools$/);
+      expect(JSON.parse(await chat('hello, tell me a story', mockRegistry)).message).toContain('takes no more questions');
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
+    }
+  });
+
   it('resetChatProvider should clear cached provider', async () => {
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: vi.fn() }));
     vi.doMock('../../env.js', () => ({

@@ -98,7 +98,9 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
 }
 
 /** What it says of itself when no AI answers. Each line is something to type that works then. */
-const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you|hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
+const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?.!\s]*$/i;
+/** The same for these, but only while the AI service is closed: who is not signed in is better helped by signing in. */
+const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>) => ['No AI answers right now, so I cannot think things over. These work without one:',
   ...([['ThisComputer', 'how is this computer?'], ['ThisComputer', 'how much space is left?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
     .filter(([tool]) => agents.has(tool)).map(([, words]) => `  openrappter "${words}"`), 'Everything else I have: openrappter tools'].join('\n');
@@ -148,14 +150,14 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async () => ALONE.test(message) ? alone(agents) : from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents) : from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
 
-async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, fallback?: () => Promise<string | undefined>): Promise<string> {
+async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, fallback?: (error: unknown) => Promise<string | undefined>): Promise<string> {
   try {
     const provider = await getChatProvider();
     const response = await provider.chat([
@@ -166,7 +168,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);
-    const fromMemory = modelUnavailable(error) ? await fallback?.() : undefined;
+    const fromMemory = modelUnavailable(error) ? await fallback?.(error) : undefined;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
       return failed('Request timed out. Try a simpler question.');

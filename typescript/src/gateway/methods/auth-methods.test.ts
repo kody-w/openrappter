@@ -1,18 +1,24 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import { AuthProfileStore } from '../../auth/profiles.js';
 import { loadCachedGitHubToken, saveGitHubToken } from '../../copilot-check.js';
 import { HOME_DIR } from '../../env.js';
 import { registerAuthMethods } from './auth-methods.js';
 
+// A home of its own: other test files leave sign-ins in the one they share, and which runs first differs.
+const home = vi.hoisted(() => {
+  const { mkdtempSync } = process.getBuiltinModule('node:fs'), { tmpdir } = process.getBuiltinModule('node:os'), { join } = process.getBuiltinModule('node:path');
+  return process.env.OPENRAPPTER_HOME = mkdtempSync(join(tmpdir(), 'auth-methods-'));
+});
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
 // Nothing here asks GitHub or its command line tool.
 vi.mock('../../copilot-check.js', async original => ({ ...await original<object>(), resolveGithubToken: async () => null }));
 
 it('keeps the picked account after a restart, and signs out of the one that is removed', async () => {
-  // vitest.config.ts redirects the home folder. Never write a sign-in into the real one.
-  if (HOME_DIR.startsWith(join(userInfo().homedir, '.openrappter')) || !HOME_DIR.startsWith(homedir())) throw new Error(`Not a test home: ${HOME_DIR}`);
+  // Never write a sign-in into the real home.
+  if (HOME_DIR !== home) throw new Error(`Not the test home: ${HOME_DIR}`);
   const token = (name: string) => name.repeat(24), env = join(HOME_DIR, '.env');
   mkdirSync(HOME_DIR, { recursive: true });
   const store = new AuthProfileStore();

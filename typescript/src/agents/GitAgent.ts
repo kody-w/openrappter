@@ -80,11 +80,11 @@ export class GitAgent extends BasicAgent {
         timeout: 30000,
         windowsHide: true,
       });
-      return { stdout: stdout.trim(), stderr: '' };
+      return { stdout: stdout.trimEnd(), stderr: '' }; // A status line may begin with a space that counts.
     } catch (error) {
       const err = error as { stdout?: string; stderr?: string; message?: string };
       return {
-        stdout: (err.stdout ?? '').toString().trim(),
+        stdout: (err.stdout ?? '').toString().trimEnd(),
         stderr: (err.stderr ?? err.message ?? '').toString().trim(),
       };
     }

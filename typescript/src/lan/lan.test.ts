@@ -2175,7 +2175,7 @@ process.exit(${code});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const cli = new Command();
     registerPackCommand(cli);
-    await cli.parseAsync(['pack'], { from: 'user' });
+    await cli.parseAsync(['pack', '--all'], { from: 'user' });
     const output = log.mock.calls.flat().join('\n');
     for (const label of ['Paddocks', 'Gates', 'B: Pull-only', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
       expect(output).toContain(label);

@@ -11,6 +11,17 @@ openrappter is a dual-runtime (Python + TypeScript) AI agent framework. It uses 
 - **TypeScript Version**: 1.8.0
 - **Python Version**: 1.8.0
 
+## Already installed? Use it as a tool
+
+You need no model of OpenRappter's for this, so it works also when its AI is out of credits. JSON in, one line of JSON out, and exit codes that mean something ([all of it](./docs/tools.md)):
+
+```bash
+openrappter tools list --json                        # every tool with its parameters
+openrappter tools run Git '{"action":"status"}'      # 0 done, 1 failed, 2 wrong call (nothing ran), 75 the owner did not allow it
+openrappter tools run Health --on RAPPTER-2          # on another computer of the pack
+openrappter pack --json                              # the computers there are
+```
+
 ---
 
 ## 1. Prerequisites

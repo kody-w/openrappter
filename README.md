@@ -56,6 +56,8 @@ The [hive operations field notes](docs/hive-operations.md) record what running a
 
 No GitHub account, or out of credits? [A model of your own](docs/local-model.md) answers instead: `openrappter local setup`, or `openrappter local use RAPPTER-2` for one that your pack shares.
 
+Working with another AI, such as Claude Code or Copilot CLI? [`openrappter tools`](docs/tools.md) gives it everything your agents can do, on every computer of the pack, also when OpenRappter's own model is out.
+
 Agents and skills all over the place? [`openrappter estate`](docs/estate.md) finds them on this computer and makes a set of rappters from them.
 Use [Absorb](docs/absorb.md) to find agents on paired machines or bring verified agents and skills home with approval.
 

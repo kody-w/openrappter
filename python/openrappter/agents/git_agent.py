@@ -79,7 +79,7 @@ class GitAgent(BasicAgent):
                 timeout=30
             )
             return {
-                'stdout': result.stdout.strip(),
+                'stdout': result.stdout.rstrip(),  # A status line may begin with a space that counts.
                 'stderr': result.stderr.strip(),
             }
         except subprocess.TimeoutExpired:

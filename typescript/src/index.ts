@@ -42,6 +42,9 @@ import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
+import { exactly } from './gateway/plain.js';
+import { plainHelp } from './cli/help.js';
+import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
@@ -813,6 +816,7 @@ program
   .option('-l, --list-agents', 'List available agents')
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
+  .option('--all', 'With --help: the options too')
   .action(async (words: string[], options) => {
     const { message, problem } = readWords(words, program.commands.map(command => command.name()),
       name => program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? []);
@@ -864,10 +868,18 @@ program
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
       if (!agent) {
-        console.log(`Agent '${options.exec}' not found`);
+        console.error(`Agent '${options.exec}' not found. Those there are: openrappter tools`);
+        process.exitCode = 2;
         return;
       }
-      const query = message || '';
+      const query = message || execWords;
+      const tools = new Map([[agent.name, agent]]), named = exactly(`${agent.name} ${query}`, tools);
+      if (named || /^\s*\{/.test(query)) { // Exactly this, as an AI or a script gives it.
+        const done = await runTool(options.exec, query, tools, text => console.error(text));
+        displayResult(done.ok ? typeof done.result === 'string' ? done.result : JSON.stringify(done.result) : JSON.stringify({ message: done.error }));
+        process.exitCode = exitCode(done);
+        return;
+      }
       const result = await agent.execute({ query });
       displayResult(result);
       return;
@@ -951,6 +963,11 @@ program
       return;
     }
 
+    // Somebody who is new gets the opening, not an empty prompt.
+    if (process.stdin.isTTY && process.stdout.isTTY && !(await loadConfig()).setupComplete) {
+      await (await import('./opening/here.js')).onboard(() => registry.getAllAgents());
+      process.exit(0);
+    }
     // Interactive mode — drop straight into streaming chat
     await interactiveMode();
   });
@@ -989,6 +1006,7 @@ program
   .action(() => listFormations());
 
 registerOnboardCommand(program);
+registerToolsCommand(program, () => registry.getAllAgents());
 
 // Reset command
 program
@@ -1177,9 +1195,13 @@ channelCmd
 const args = process.argv.slice(2);
 if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
 
+// `--exec Git status` names what Git does, and is no `status` of the whole program.
+const execWords = args[0] === '--exec' && args.length > 2 ? args.splice(2).join(' ') : '';
+
 // What stands behind a command is that command's alone. Otherwise the program took its own options from there, such as --status,
 // and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
 program.enablePositionalOptions();
+plainHelp(program);
 program.parseAsync(args, { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;

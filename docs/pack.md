@@ -1,6 +1,6 @@
 # Pack
 
-Open **Pack** in the web dashboard (`/pack`) or run `openrappter pack`.
+Open **Pack** in the web dashboard (`/pack`). `openrappter pack` shows your computers and what waits for you, and `openrappter pack --all` everything below.
 Use `openrappter pack --json` for the same snapshot as the authenticated
 gateway method `pack.status` (no arguments). The CLI reads local state
 directly; it doesn't need a running local gateway.

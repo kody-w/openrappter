@@ -1,19 +1,49 @@
 import type { Command } from 'commander';
 import { packStatus } from '../lan/pack.js';
 import { packFind } from '../lan/find.js';
-import { gateLabel, holds } from '../lan/pack-types.js';
+import { gateLabel, holds, type PackStatus } from '../lan/pack-types.js';
 import { line } from './visit.js';
 import { rhythm, tend } from '../lan/homeostasis.js';
 import { harvestList } from '../lan/harvest.js';
 import { homeDir } from '../lan/peers.js';
 import { buildLines, builds } from '../update/follow.js';
 
+const oses: Record<string, string> = { darwin: 'Mac', win32: 'Windows', linux: 'Linux' };
+const state = { inbound: 'answers', 'pull-only': 'checks in by itself', offline: 'not reachable', busy: 'busy', slow: 'slow to answer' };
+const ago = (at: number | null, now: number) => {
+  if (!at) return 'never seen';
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  return minutes < 60 ? `seen ${minutes} min ago` : minutes < 2880 ? `seen ${Math.round(minutes / 60)} h ago` : `seen ${Math.round(minutes / 1440)} days ago`;
+};
+const some = (n: number, one: string, many: string) => n === 1 ? `1 ${one}` : `${n} ${many}`;
+
+/** The pack for a person: who is there, and what waits for them. The rest is behind --all. */
+export function brief(pack: PackStatus, now = Date.now()): string[] {
+  const { local, peers } = pack, rows = [
+    [local.name, oses[local.os] ?? local.os, 'this computer'],
+    ...peers.map(p => [p.name, oses[p.os ?? ''] ?? p.os ?? '', p.status === 'offline' ? `${state.offline}, ${ago(p.lastSeen, now)}` : state[p.status]]),
+  ], wide = [0, 1].map(i => Math.max(...rows.map(r => r[i].length)) + 2);
+  const waits = [
+    ...(pack.gate ?? []).map(g => { const m = Math.max(0, Math.floor((now - g.firstSeen) / 60_000)); return `${g.name} wants to join, at the gate for ${Math.floor(m / 60)}h ${m % 60}m: openrappter needs list`; }),
+    ...pack.openCards ? [`${some(pack.openCards, 'question waits', 'questions wait')} for your answer: openrappter needs list`] : [],
+    ...pack.visits.length ? [`${some(pack.visits.length, 'step needs', 'steps need')} somebody at a computer: openrappter visit list`] : [],
+  ];
+  return ['🦖 Your computers', '', ...rows.map(r => `  ${r[0].padEnd(wide[0])}${r[1].padEnd(wide[1])}${r[2]}`), '',
+    ...waits.length ? [...waits.map(w => `  ${w}`), ''] : [],
+    ...!peers.length ? ['  Only this one so far. To add another, run this there:', '',
+      ...Object.entries(pack.hatchery).filter(([os]) => os !== 'Linux').flatMap(([os, command]) => [`  ${os.replace('macOS', 'Mac or Linux')}`, `  ${command}`, '']),
+      ...local.lan ? [] : ['  And here, once: openrappter lan on', '']] : [],
+    'Everything about them: openrappter pack --all'];
+}
+
 export function registerPackCommand(program: Command) {
   const pack = program.command('pack').description('Show this machine and its paired pack')
     .option('--json', 'Print the pack snapshot as JSON')
-    .action(async ({ json }: { json?: boolean }) => {
+    .option('--all', 'Everything: what each holds, builds, workbenches and how to add one')
+    .action(async ({ json, all: full }: { json?: boolean; all?: boolean }) => {
       const [pack, all] = await Promise.all([packStatus(), builds(homeDir()).catch(() => [])]);
       if (json) return console.log(JSON.stringify({ ...pack, builds: all }));
+      if (!full) return brief(pack).forEach(text => console.log(text));
       const { local, peers } = pack;
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);

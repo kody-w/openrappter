@@ -5,6 +5,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
 import { readable, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
+import { ModelClosedError } from './providers/model-closed.js';
 
 const NAME = 'openrappter';
 const EMOJI = '🦖';
@@ -127,7 +128,9 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
         response: 'GitHub token expired or invalid. Run: openrappter onboard',
       });
     }
-    return `${EMOJI} ${NAME}: I couldn't process that. Error: ${err.message}`;
+    return err instanceof ModelClosedError && !localSettings()
+      ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup`
+      : `That did not work: ${err.message}`;
   }
 }
 

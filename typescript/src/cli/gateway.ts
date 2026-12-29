@@ -425,7 +425,7 @@ export function registerGatewayCommand(program: Command): void {
       const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
-        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: openrappter needs list`);
       }
       await stopGateway();
       if (action === 'restart') await startGateway();

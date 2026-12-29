@@ -35,7 +35,7 @@ export function named(message: string, agents: Agents): Step[] | undefined {
   const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
     const it = command(line, agents);
     if (!it || it.missing || it.kwargs.action === undefined) return;
-    if ([...line.matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs)) && !/"[^"]*\s\w+=[^"]*"/.test(line)) return; // A mistyped name is no value.
+    if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
     const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
     return bare.join(' ').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? { tool: it.tool, args: it.kwargs } : undefined;
   });
@@ -71,7 +71,7 @@ export class Automation {
   private async withCards(job: CronJob, act: () => Promise<string>, then: (result: string) => string | Promise<string>, before: string[] = []): Promise<string> {
     const waiting: Waiting[] = [];
     let cut = '';
-    const result = await waitsForCard.run(one => { waiting.push(one); }, act).catch((error: Error) => {
+    const result = await waitsForCard.run(one => { if (!waiting.some(w => w.card === one.card)) waiting.push(one); }, act).catch((error: Error) => {
       if (!waiting.length) throw error;
       cut = `\n\n(It was cut off after it had asked you, so only this was done: ${error.message})`; // The card is there, and a yes to it has to count.
       return '';
@@ -80,10 +80,15 @@ export class Automation {
     this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
+    let came = '';
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
-      return first.again();
-    }, async done => await then(done) + cut, before) });
+      return came = await first.again();
+    }, async done => {
+      if (!more.length) return await then(done) + cut;
+      if (failed(came)) throw new Error([readable(came), readable(done)].join('\n\n')); // One no among several is told, not covered by the last yes.
+      return [readable(came), await then(done) + cut].join('\n\n');
+    }, before) });
     throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
   }
 

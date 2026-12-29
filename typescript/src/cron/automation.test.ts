@@ -120,7 +120,8 @@ describe('a scheduled job without a model', () => {
     expect(did).toEqual([]);
     expect(await go((await job('run Message send message="good morning"')).id)).toMatchObject({ status: 'success' });
     expect(did).toEqual(['Message send']);
-    await go((await job('Message send mesage="x"')).id); expect(did).toHaveLength(1); // A name it does not have.
+    for (const typo of ['Message send mesage="x"', 'Message send message="Bob" mesage="hi"']) await go((await job(typo)).id);
+    expect(did).toHaveLength(1); // A name it does not have.
   });
 
   it('runs once, whoever starts it', async () => {
@@ -180,6 +181,21 @@ describe('a scheduled job without a model', () => {
     cut = false; await go(id);
     const no = (await listOpen())[0].opts.findIndex(o => /^(no|not)/i.test(o.label)) + 1; expect(no).toBeGreaterThan(0);
     expect(await say(no)).toMatchObject({ status: 'error', error: expect.stringContaining('I asked you.') });
+  });
+
+  it('asks once for the same thing asked twice, and tells of each when there were several', async () => {
+    const session = new ApprovalSession(), done: string[] = [];
+    for (const name of ['One', 'Two']) { const ask = async (): Promise<string> => { const said = await askFirst(`delete.${name}`, `Clear ${name}?`, '', { session, request: name, again: ask }); if (said !== 'allowed') return blocked(said); done.push(name); return JSON.stringify({ status: 'success', message: `${name} cleared` }); }; agents.set(name, new Does(name, ask)); }
+    let ask = ['One', 'One'];
+    auto = new Automation(home, () => agents, { getResponse: async () => { for (const name of ask) await agents.get(name)!.execute({ action: 'clear' }); return { content: 'I asked you.' }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, () => true) });
+    const { id } = await job('clear what is old'), last = () => service.getRunLogs(id).at(-1);
+    const say = async (title: string, yes: boolean) => { const card = (await listOpen()).find(c => c.title.includes(title))!; await answer(card.id, yes ? 1 : card.opts.findIndex(o => /^(no|not)/i.test(o.label)) + 1, 'test'); await auto.afterCards(service); };
+    await go(id); await say('One', true);
+    expect(last()).toMatchObject({ status: 'success', result: expect.stringContaining('One cleared') }); expect(done).toEqual(['One']);
+    ask = ['One', 'Two']; await go(id); await say('One', false); expect(last()).toMatchObject({ status: 'waiting' });
+    await say('Two', true); expect(last()).toMatchObject({ status: 'error', error: expect.stringMatching(/declined[\s\S]*Two cleared/) });
+    expect(done).toEqual(['One', 'Two']);
   });
 
   it('lets one that never gets an answer hold up no other, and keeps nothing of a job removed while it ran', async () => {

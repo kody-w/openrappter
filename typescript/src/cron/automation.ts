@@ -29,17 +29,25 @@ const same = (a: Step, b: Step) => a.tool === b.tool && sorted(a.args) === sorte
 const sorted = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
 const words = (job: Pick<CronJob, 'agentId' | 'message'>) => createHash('sha256').update(`${job.agentId}\n${job.message}`).digest('hex');
 
-/** The steps a job names, when every line of it is one. */
+/** The steps a job names, when every line of it is one: an agent, an action, and values only as name="value". Any other word is for
+ * somebody who thinks: "Web search for news and sum it up" is no step. */
 export function named(message: string, agents: Agents): Step[] | undefined {
-  const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => command(line, agents));
-  return steps.length && steps.every(s => s && !s.missing && s.kwargs.action !== undefined) ? steps.map(s => ({ tool: s!.tool, args: s!.kwargs })) : undefined;
+  const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+    const it = command(line, agents);
+    if (!it || it.missing || it.kwargs.action === undefined) return;
+    const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
+    return bare.join(' ').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? { tool: it.tool, args: it.kwargs } : undefined;
+  });
+  return steps.length && steps.every(s => !!s) ? steps : undefined;
 }
 
 export class Automation {
   private readonly file: string;
   private catching = false;
   /** What goes on once a card is answered. Kept only while this runs, like the approvals themselves. */
-  private readonly cards = new Map<string, { waiting: Waiting; goOn: () => Promise<string> }>();
+  private readonly cards = new Map<string, { card: string; for: string; goOn: () => Promise<string> }>();
+  /** Jobs under way. The clock, a person and what waited can all start one: it runs once. */
+  private readonly running = new Set<string>();
   constructor(home: string, private readonly agents: () => Agents, private readonly assistant: Thinks) { this.file = join(home, 'cron-steps.json'); }
 
   private read(): Kept {
@@ -56,48 +64,66 @@ export class Automation {
   }
   waiting(): string[] { return Object.keys(this.read().waiting); }
 
+  /** Do one thing; when it puts up a card, the job waits for that and goes on with `then`. */
+  private async withCards(job: CronJob, act: () => Promise<string>, then: (result: string) => string | Promise<string>, before: string[] = []): Promise<string> {
+    const waiting: Waiting[] = [];
+    const result = await waitsForCard.run(one => { waiting.push(one); }, act);
+    if (!waiting.length) return then(result);
+    // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
+    const [first, ...more] = waiting;
+    this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
+      for (const other of more) waitsForCard.getStore()?.(other);
+      return first.again();
+    }, then, before) });
+    throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
+  }
+
   /** One after the other. Stops at the first that does not work: the next may build on it. */
-  private async take(id: string, steps: Step[], before: string[] = [], many = steps.length > 1, first?: () => Promise<string>): Promise<string> {
-    const said = [...before];
-    for (const [n, { tool, args }] of steps.entries()) {
-      const agent = this.agents().get(tool);
-      if (!agent) throw new Error([...said, `There is no agent ${tool} here any more.`].join('\n\n'));
-      const waiting: Waiting[] = [];
-      const result = await waitsForCard.run(one => { waiting.push(one); }, first && !n ? first : () => agent.execute({ ...args }));
-      if (waiting.length && failed(result)) {
-        this.cards.set(id, { waiting: waiting[0], goOn: () => this.take(id, steps.slice(n), said, many, waiting[0].again) });
-        throw new JobWaits([...said, `${tool} has put a card to you, and goes on once you allow it.`].join('\n\n'));
-      }
-      said.push(many ? `${tool}: ${readable(result)}` : readable(result));
-      if (failed(result)) throw new Error(said.join('\n\n'));
-    }
-    return said.join('\n\n');
+  private async take(job: CronJob, steps: Step[], said: string[] = [], many = steps.length > 1): Promise<string> {
+    if (!steps.length) return said.join('\n\n');
+    const [{ tool, args }, ...rest] = steps, agent = this.agents().get(tool);
+    if (!agent) throw new Error([...said, `There is no agent ${tool} here any more.`].join('\n\n'));
+    return this.withCards(job, () => agent.execute({ ...args }), result => {
+      const now = [...said, many ? `${tool}: ${readable(result)}` : readable(result)];
+      if (failed(result)) throw new Error(now.join('\n\n'));
+      return this.take(job, rest, now, many);
+    }, said);
   }
 
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
-    const done = (text: string) => { this.change(k => { delete k.waiting[job.id]; }); return text; };
+    if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
+    this.running.add(job.id);
+    try { return await this.once(job, main); } finally { this.running.delete(job.id); }
+  }
+  private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
+    const over = () => this.change(k => { delete k.waiting[job.id]; });
     const card = this.cards.get(job.id);
-    if (card) {
-      if (!await this.answered(card.waiting.card)) throw new JobWaits('It waits for your answer on its card.');
+    if (card && card.for === words(job)) {
+      if (!await this.answered(card.card)) throw new JobWaits('It waits for your answer on its card.');
       this.cards.delete(job.id);
       return card.goOn();
     }
+    this.cards.delete(job.id); // It was about what the job said before.
     if (!main(job.agentId)) {
       const agent = this.agents().get(job.agentId);
       if (!agent) throw new Error(`There is no agent ${job.agentId} here.`);
       const it = command(`${job.agentId} ${job.message}`, new Map([[job.agentId, agent]]));
-      return agent.execute({ query: job.message, ...(it && !it.missing && it.kwargs.action !== undefined ? it.kwargs : {}) });
+      const args = { query: job.message, ...(it && !it.missing && it.kwargs.action !== undefined ? it.kwargs : {}) };
+      return this.withCards(job, () => agent.execute(args), result => { if (failed(result)) throw new Error(readable(result)); return result; });
     }
     const steps = named(job.message, this.agents());
-    if (steps) { this.change(k => { delete k.waiting[job.id]; }); return this.take(job.id, steps); }
+    if (steps) { over(); return this.take(job, steps); }
     try {
-      const { content, steps: took = [] } = await this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`);
-      if (!content.trim() && !took.length) throw new Error('The AI gave no answer.');
-      this.learn(job, took);
-      return done(content);
+      return await this.withCards(job, async () => {
+        const { content, steps: took = [] } = await this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`);
+        if (!content.trim() && !took.length) throw new Error('Empty model response');
+        this.learn(job, took); over();
+        return content;
+      }, content => content);
     } catch (error) {
-      if (!modelUnavailable(error)) { done(''); throw error; }
-      return done(await this.without(job, (error as { ran?: Step[] }).ran ?? []));
+      if (error instanceof JobWaits) throw error;
+      if (!modelUnavailable(error)) { over(); throw error; }
+      return this.without(job, (error as { ran?: Step[] }).ran ?? []);
     }
   }
 
@@ -119,7 +145,7 @@ export class Automation {
     const knows = it?.for === words(job) && it.times >= PRACTICED && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
     if (knows) {
       this.change(k => { delete k.waiting[job.id]; });
-      const text = await this.take(job.id, it.steps.slice(ran.length));
+      const text = await this.take(job, it.steps.slice(ran.length));
       return `${text || 'Done.'}\n\n(No AI answers right now. These are the steps this job always takes, done without one. Nobody has read or summed up what came of them.)`;
     }
     if (ran.length) this.change(k => { delete k.waiting[job.id]; });
@@ -133,12 +159,15 @@ export class Automation {
     const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
     return !!reply || card?.expires == null || card.expires <= Date.now() / 1000;
   }
+  /** Each by itself: one that takes long must not let the card of another run out. */
   async afterCards(service: Pick<CronService, 'getJob' | 'executeJob'>) {
-    for (const [id, { waiting }] of [...this.cards]) {
+    await Promise.all([...this.cards].map(async ([id, { card }]) => {
       if (!service.getJob(id)?.enabled) this.cards.delete(id);
-      else if (await this.answered(waiting.card)) await service.executeJob(id, 'force');
-    }
+      else if (!this.running.has(id) && await this.answered(card) && !this.running.has(id)) await service.executeJob(id, 'force');
+    }));
   }
+  /** What a removed job was given goes with it. */
+  forget(id: string) { this.cards.delete(id); this.change(k => { delete k.waiting[id]; delete k.learned[id]; }); }
 
   /** What waited, one after the other, for as long as a model answers. */
   async catchUp(service: Pick<CronService, 'getJob' | 'executeJob'>) {
@@ -147,6 +176,7 @@ export class Automation {
     try {
       for (const id of this.waiting()) {
         if (!service.getJob(id)?.enabled) { this.change(k => { delete k.waiting[id]; }); continue; }
+        if (this.running.has(id)) continue;
         await service.executeJob(id, 'force');
         if (this.waiting().includes(id)) return; // Still nobody to think: the others wait for the same.
       }

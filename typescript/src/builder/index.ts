@@ -1537,6 +1537,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       asked = { ...asked, reader: only?.reader ?? asked.reader, breaker: only?.breaker };
       read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     }
+    if (!read.answer && nothingLeft(read.out)) throw new NobodyThinks(`the AI account of ${asked.reader[0]} has nothing left just now, so nobody could read the change; it goes on when it has`);
     const weighed = read.answer && weigh(read.answer);
     problems = !weighed ? [noAnswer] : weighed.problems.length ? weighed.problems : weighed.ok ? [] : [noReason];
     kept = { tree, files, ran: result.ran, notes: weighed?.notes };

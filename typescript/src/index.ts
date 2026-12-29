@@ -576,8 +576,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // ── Cron Service — load jobs and start scheduler ──
   const { JobWaits } = await import('./cron/types.js');
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
-  let going = false; // One that takes long is not started twice.
-  setInterval(() => { if (!going) { going = true; void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)).finally(() => { going = false; }); } }, 2000).unref();
+  setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
+  cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
   setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({

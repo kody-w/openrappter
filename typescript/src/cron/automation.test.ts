@@ -112,4 +112,56 @@ describe('a scheduled job without a model', () => {
     expect(await go(id)).toMatchObject({ status: 'waiting' }); // The next time asks anew.
     expect(clears).toHaveBeenCalledTimes(1);
   });
+
+  it('takes only plain steps for steps, never a sentence that begins with one', async () => {
+    think = words => ({ content: `thought: ${words}` });
+    for (const words of ['Health look and tell me what matters', 'Health look, then write a plan', 'Message send Bob a good morning', 'Health look\nsum it up'])
+      expect(await go((await job(words)).id)).toMatchObject({ status: 'success', result: `thought: ${words}` });
+    expect(did).toEqual([]);
+    expect(await go((await job('run Message send message="good morning"')).id)).toMatchObject({ status: 'success' });
+    expect(did).toEqual(['Message send']);
+  });
+
+  it('runs once, whoever starts it', async () => {
+    const { id } = await job('think long');
+    await go(id); // Waits.
+    let end!: () => void, turns = 0; const long = new Promise<void>(done => { end = done; });
+    auto = new Automation(home, () => agents, { getResponse: async () => { turns++; await long; return { content: 'done' }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, () => true) });
+    const first = service.executeJob(id, 'force');
+    await auto.catchUp(service); expect(await go(id)).toMatchObject({ status: 'waiting' });
+    end(); await first;
+    expect(turns).toBe(1); expect(auto.waiting()).toEqual([]);
+  });
+
+  it('goes on after a card that an AI or a single agent put up, each job by itself, and not for words that changed', async () => {
+    const session = new ApprovalSession(); let slow = Promise.resolve(); const done: string[] = [];
+    const clean = (name: string) => { const ask = async (): Promise<string> => { const said = await askFirst(`delete.${name}`, `Clear ${name}?`, '', { session, request: name, again: ask }); if (said !== 'allowed') return blocked(said); await slow; done.push(name); return JSON.stringify({ status: 'success', message: `${name} cleared` }); }; return new Does(name, ask); };
+    for (const name of ['One', 'Two', 'Three']) agents.set(name, clean(name));
+    think = () => { throw new Error('not here'); };
+    const byAi = await job('clear what is old'), single = await job('clear', 'Two'), changed = await job('Three clear');
+    auto = new Automation(home, () => agents, { getResponse: async () => { const r = await agents.get('One')!.execute({ action: 'clear' }); return { content: 'I asked you.', steps: [{ tool: 'One', args: {}, failed: /error/.test(r) || undefined }] as Step[] }; } });
+    service.stop(); await service.start({ execute: (_a, _m, j) => auto.run(j, a => a === 'Assistant') });
+    for (const { id } of [byAi, single, changed]) expect(await go(id)).toMatchObject({ status: 'waiting' });
+    await service.updateJob(changed.id, { message: 'Health look' });
+    for (const card of await listOpen()) await answer(card.id, 1, 'test');
+    let free!: () => void; slow = new Promise(r => { free = r; });
+    const going = auto.afterCards(service); await new Promise(r => setTimeout(r, 30));
+    await auto.afterCards(service); free(); await going;
+    expect(done.sort()).toEqual(['One', 'Two']);
+    for (const { id } of [byAi, single]) expect(service.getRunLogs(id).filter(l => l.status === 'success')).toHaveLength(1);
+    expect(service.getRunLogs(changed.id).at(-1)).toMatchObject({ status: 'success', result: 'Health is well' });
+  });
+
+  it('waits on when the line breaks, says when a single agent fails, and forgets a removed job', async () => {
+    const { id } = await job('think');
+    await go(id);
+    think = () => { throw new TypeError('terminated'); };
+    await auto.catchUp(service); expect(auto.waiting()).toEqual([id]);
+    think = () => ({ content: '' });
+    await auto.catchUp(service); expect(auto.waiting()).toEqual([id]);
+    auto.forget(id); expect(auto.waiting()).toEqual([]);
+    agents.set('Bad', new Does('Bad', () => ({ status: 'error', message: 'broken' })));
+    expect(await go((await job('look', 'Bad')).id)).toMatchObject({ status: 'error', error: expect.stringContaining('broken') });
+  });
 });

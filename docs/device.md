@@ -67,7 +67,8 @@ and a code in `approved` into such a card. `"takes_seconds"` allows more than tw
 
 A job must not stop because an account has nothing left. So OpenRappter does each one in the first of these ways that works:
 
-1. **Its steps are named.** Words such as `Health look`, one step on each line, are done by those agents. No AI is asked, ever.
+1. **Its steps are named.** `Health look`, one step on each line: an agent, what it should do, and values only as `name="value"`.
+   Those agents do it, and no AI is asked, ever. With any other word in it, it is a job for an AI.
 2. **An AI does it:** the cloud model, or [a model of your own](local-model.md) when the cloud is out.
 3. **It is practiced.** When an AI took the very same steps twice running, with the same values, those steps are done again
    without one. The answer says that nobody has read it. Jobs that changed an agent, or sent a message after looking at
@@ -75,7 +76,8 @@ A job must not stop because an account has nothing left. So OpenRappter does eac
 4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
    five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
 
-A step that needs your yes puts up its card, and the job goes on from there. The steps lie in `~/.openrappter/cron-steps.json`,
+A step that needs your yes puts up its card, and the job goes on from there. When OpenRappter starts anew before you answered,
+that card no longer counts, and the job asks again at its next time. The steps lie in `~/.openrappter/cron-steps.json`,
 readable only by you. The self-builder follows the same rule: an account with nothing left is no failed try, and it uses the
 other assistant when that one can.
 

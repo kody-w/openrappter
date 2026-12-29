@@ -31,7 +31,7 @@ const closedReply = (until: number) => {
 
 export function modelUnavailable(error: unknown) {
   return error instanceof ModelClosedError || error instanceof Error &&
-    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|The local model did not answer|Copilot token|HTTP (?:401|402|403|429|5\d\d)\b|exceeded your .*quota|out of credits|fetch failed/i.test(error.message);
+    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|The local model did not answer|Copilot token|HTTP (?:401|402|403|429|5\d\d)\b|exceeded your .*quota|out of credits|fetch failed|^terminated$|socket hang up|ECONNRESET|ETIMEDOUT|due to timeout|^Empty model response$/i.test(error.message);
 }
 
 export function saveForLater(question: Question, why?: unknown) {

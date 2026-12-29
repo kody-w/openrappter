@@ -191,6 +191,13 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
   });
 
+  it('counts a reader with nothing left as no try either', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    writer(fixes + says()); reader(`console.log('You have exceeded your monthly quota.');process.exitCode=1`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringContaining('has nothing left just now') });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ tries: 0, outcome: 'stopped' });
+  });
+
   it('builds a fault another member wrote down only when the owner allows it, and never merges that by itself', async () => {
     const id = findingId('stall', 'elsewhere');
     const said = { v: 1 as const, id, kind: 'stall' as const, subject: 'elsewhere', detail: 'It stalled', first: 1, last: Date.now(), count: 3, from: ['Attic'] };

@@ -191,16 +191,18 @@ export class TelegramChannel extends BaseChannel {
           payload.reply_to_message_id = msg.replyTo;
         }
 
+        const part = (error: unknown) => i || msg.attachments?.length ? new Error(`Only a part was sent: ${(error as Error).message}`) : error;
         try {
           await this.callApi('sendMessage', payload);
-        } catch {
-          // Fallback to plain text if MarkdownV2 parsing fails
+        } catch (error) {
+          // Plain text only where Telegram refused the formatting. After any other error the message can have arrived.
+          if (!/^Telegram API sendMessage: 400\b/.test((error as Error).message)) throw part(error);
           payload.text = msg.content.slice(
             i * MAX_MESSAGE_LENGTH,
             (i + 1) * MAX_MESSAGE_LENGTH,
           ) || chunks[i];
           delete payload.parse_mode;
-          await this.callApi('sendMessage', payload);
+          await this.callApi('sendMessage', payload).catch(again => { throw part(again); });
         }
       }
     }

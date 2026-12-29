@@ -502,9 +502,25 @@ describe('self-update', () => {
     expect(up).toBe(true);
   });
 
+  it('sees files that were built by hand after an update was cut short, and never calls them the old ones', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    sh(install, 'pull', '-q');
+    rmSync(join(install, 'typescript/dist'), { recursive: true }); // As `npm run build` and the installers do.
+    put(install, 'typescript/dist/index.js', 'two');
+    storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
+    expect(await check(home, install)).toMatchObject({ status: 'current', current: to });
+    expect(updateState(home).moving).toBeUndefined();
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'refused' });
+    const next = commit(origin, 'typescript/src.txt', 'three');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from: to, to: next });
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'rolled-back' });
+    expect([live(), sh(install, 'rev-parse', 'HEAD'), readFileSync(join(install, 'typescript/dist/.build'), 'utf8')]).toEqual(['two', to, to]);
+  });
+
   it('goes on with an update that was cut short after the checkout had moved, and can still go back', async () => {
     const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
     sh(install, 'pull', '-q');
+    put(install, 'typescript/dist/.build', from);
     storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
     expect(await check(home, install)).toMatchObject({ status: 'behind', current: from, target: to, behind: 1 });
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
@@ -519,6 +535,7 @@ describe('self-update', () => {
   it('keeps knowing of it while the build does not go in, and goes straight to a newer one', async () => {
     const from = sh(install, 'rev-parse', 'HEAD'), mid = commit(origin, 'typescript/src.txt', 'broken');
     sh(install, 'pull', '-q');
+    put(install, 'typescript/dist/.build', from);
     storeState(home, { ...updateState(home), moving: { from, to: mid, lock: false } });
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'build-failed' });
     expect(updateState(home).moving).toMatchObject({ from, to: mid });
@@ -529,6 +546,7 @@ describe('self-update', () => {
 
   it('takes it as done when only the note was missing, and as nothing when the checkout is elsewhere', async () => {
     const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    put(install, 'typescript/dist/.build', from);
     storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
     expect(await check(home, install)).toMatchObject({ status: 'behind', current: from });
     expect(updateState(home).moving).toBeUndefined();
@@ -547,6 +565,7 @@ describe('self-update', () => {
     sh(install, 'pull', '-q');
     renameSync(join(install, 'typescript/node_modules'), join(install, 'typescript/node_modules.previous'));
     put(install, 'typescript/node_modules/is.txt', 'new');
+    put(install, 'typescript/dist/.build', from);
     storeState(home, { ...updateState(home), moving: { from, to, lock: true, modules: true } });
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
     expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'rolled-back' });
@@ -557,6 +576,7 @@ describe('self-update', () => {
     const from = sh(install, 'rev-parse', 'HEAD'), between = commit(origin, 'typescript/src.txt', 'two'), head = commit(origin, 'typescript/src.txt', 'three');
     sh(install, 'pull', '-q');
     const newest = commit(origin, 'typescript/src.txt', 'four');
+    put(install, 'typescript/dist/.build', from);
     storeState(home, { ...updateState(home), moving: { from, to: head, lock: false } });
     await check(home, install);
     expect(updateState(home).checked).toMatchObject({ behind: 3, newer: [newest, head] });

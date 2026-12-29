@@ -67,11 +67,11 @@ export class CronAgent extends BasicAgent {
     if (!['list', 'add', 'remove', 'run', 'enable', 'disable', 'status', 'logs'].includes(action)) return say('error', { message: `Unknown action: ${action}` });
     try {
       const jobs = scheduler.jobs ?? runningJobs();
-      const all = await jobs.list() as { id: string; name: string; enabled: boolean; schedule: string; message: string }[];
+      const all = await jobs.list() as { id: string; name: string; enabled: boolean; schedule: string; message: string; agentId?: string }[];
       if (action === 'list' || action === 'status' && !jobId) return say('success', { jobs: all, count: all.length });
       if (action === 'add') {
         if (!name || !schedule || !message) return say('error', { message: 'A job needs name, schedule and message' });
-        const no = await othersWillSee(`Add the scheduled job "${name}"?`, `When: ${schedule}\nWhat: ${message}\nIt then runs as a job of this computer, without asking again.`);
+        const no = await othersWillSee(`Add the scheduled job "${name}"?`, `When: ${schedule}\nWho: ${kwargs.agentId ?? 'the assistant'}\nWhat: ${message}\nIt then runs as a job of this computer, without asking again.`);
         if (no) return no;
         const job = await jobs.add({ name, schedule, message, enabled: kwargs.enabled ?? true, ...(kwargs.agentId ? { agentId: kwargs.agentId } : {}) }) as { id: string; nextRun?: string };
         return say('success', { jobId: job.id, name, nextRun: job.nextRun, message: `Job ${name} added successfully` });
@@ -82,11 +82,9 @@ export class CronAgent extends BasicAgent {
       const id = found.id;
       if (action === 'status') return say('success', { job: found });
       if (action === 'logs') { const logs = await jobs.runs(id); return say('success', { jobId: id, logs, count: logs.length }); }
+      const no = await othersWillSee(`${{ run: 'Run', enable: 'Turn on', disable: 'Turn off', remove: 'Remove' }[action]} the scheduled job "${found.name}"?`, `When: ${found.schedule}\nWho: ${found.agentId ?? 'the assistant'}\nWhat: ${found.message}`);
+      if (no) return no;
       if (action === 'remove') { await jobs.remove(id); return say('success', { jobId: id, message: 'Job removed' }); }
-      if (action === 'run' || action === 'enable') {
-        const no = await othersWillSee(`${action === 'run' ? 'Run' : 'Turn on'} the scheduled job "${found.name}"?`, `When: ${found.schedule}\nWhat: ${found.message}`);
-        if (no) return no;
-      }
       if (action === 'run') {
         // Not waited for here: a job may ask the assistant, which is answering just now. The running gateway says by itself that it started one.
         if (scheduler.jobs) void scheduler.jobs.run(id).catch(error => console.error(`Cron job ${id} failed:`, error));

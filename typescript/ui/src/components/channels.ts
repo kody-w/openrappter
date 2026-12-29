@@ -1,566 +1,146 @@
 /**
- * Channels View Component
- * Manage and monitor channel connections (Telegram, Discord, WhatsApp).
- * Inspired by OpenClaw's channels UI with per-channel cards and status fields.
+ * Where else the assistant can be reached. Telegram is set up here, one step after the other; iMessage is set up on the
+ * Mac and only shown. Discord and Slack can send, and nothing there is answered yet, so the page says that.
  */
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 
-interface ChannelStatus {
-  id: string;
+interface Channel {
   type: string;
   connected: boolean;
   configured?: boolean;
-  running?: boolean;
-  lastActivity?: string;
-  lastConnectedAt?: string;
-  lastMessageAt?: string;
-  lastError?: string;
-  metadata?: Record<string, unknown>;
+  /** Telegram only: who may talk to it, and the link that lets one more in. */
+  access?: { link?: string; people: number };
 }
 
-interface ChannelDefinition {
-  type: string;
-  label: string;
-  icon: string;
-  description: string;
-  envVars: string[];
-}
-
-const SUPPORTED_CHANNELS: ChannelDefinition[] = [
-  {
-    type: 'telegram',
-    label: 'Telegram',
-    icon: '✈️',
-    description: 'Bot API with polling or webhook mode.',
-    envVars: ['TELEGRAM_BOT_TOKEN'],
-  },
-  {
-    type: 'discord',
-    label: 'Discord',
-    icon: '🎮',
-    description: 'Bot via Gateway WebSocket and REST API.',
-    envVars: ['DISCORD_TOKEN'],
-  },
-  {
-    type: 'whatsapp',
-    label: 'WhatsApp',
-    icon: '📱',
-    description: 'WhatsApp Web via Baileys with QR auth.',
-    envVars: ['WHATSAPP_ENABLED'],
-  },
-  {
-    type: 'imessage',
-    label: 'iMessage',
-    icon: '💬',
-    description: 'macOS self-chat — text your AI from iPhone, iPad, Watch.',
-    envVars: ['IMESSAGE_SELF_ID'],
-  },
-];
+const SENDS: Record<string, { label: string; fields: [key: string, label: string][] }> = {
+  discord: { label: 'Discord', fields: [['botToken', 'Bot token']] },
+  slack: { label: 'Slack', fields: [['botToken', 'Bot token (xoxb-…)'], ['appToken', 'App token (xapp-…)']] },
+};
 
 @customElement('openrappter-channels')
 export class OpenRappterChannels extends LitElement {
   static styles = css`
-    :host {
-      display: block;
-      padding: 1.5rem 2rem;
-    }
-
-    .page-header {
-      margin-bottom: 1.5rem;
-    }
-
-    .page-header h2 {
-      font-size: 1.25rem;
-      font-weight: 600;
-      margin-bottom: 0.25rem;
-    }
-
-    .page-header p {
-      font-size: 0.875rem;
-      color: var(--text-secondary);
-    }
-
-    .channels-list {
-      display: flex;
-      flex-direction: column;
-      gap: 1.25rem;
-      max-width: 720px;
-    }
-
-    .card {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      padding: 1.5rem;
-    }
-
-    .card-title {
-      font-size: 1.125rem;
-      font-weight: 600;
-      margin-bottom: 0.25rem;
-    }
-
-    .card-sub {
-      font-size: 0.8125rem;
-      color: var(--text-secondary);
-      margin-bottom: 1rem;
-    }
-
-    .status-list {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .status-list > div {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 0.5rem 0;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.875rem;
-    }
-
-    .status-list > div:last-child {
-      border-bottom: none;
-    }
-
-    .label {
-      color: var(--text-secondary);
-    }
-
-    .callout {
-      padding: 0.625rem 0.75rem;
-      border-radius: 0.375rem;
-      font-size: 0.8125rem;
-      background: var(--bg-tertiary);
-      margin-top: 0.75rem;
-    }
-
-    .callout.danger {
-      background: rgba(239, 68, 68, 0.15);
-      color: #fca5a5;
-    }
-
-    .callout.success {
-      background: rgba(16, 185, 129, 0.15);
-      color: #6ee7b7;
-    }
-
-    .row {
-      display: flex;
-      gap: 0.5rem;
-      margin-top: 1rem;
-      flex-wrap: wrap;
-    }
-
-    .btn {
-      padding: 0.5rem 1rem;
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      background: var(--bg-tertiary);
-      color: var(--text-primary);
-      font-size: 0.8125rem;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .btn:hover {
-      background: var(--border);
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: white;
-    }
-
-    .btn.primary:hover {
-      background: var(--accent-hover);
-    }
-
-    .btn.danger {
-      background: transparent;
-      border-color: var(--error);
-      color: var(--error);
-    }
-
-    .btn.danger:hover {
-      background: rgba(239, 68, 68, 0.15);
-    }
-
-    .env-hint {
-      font-size: 0.75rem;
-      color: var(--text-secondary);
-      margin-top: 0.75rem;
-      padding: 0.5rem 0.75rem;
-      background: var(--bg-tertiary);
-      border-radius: 0.375rem;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-
-    .loading {
-      display: flex;
-      justify-content: center;
-      padding: 2rem;
-      color: var(--text-secondary);
-    }
-
-    .config-section {
-      margin-top: 1rem;
-      padding-top: 1rem;
-      border-top: 1px solid var(--border);
-    }
-
-    .config-section summary {
-      cursor: pointer;
-      font-size: 0.875rem;
-      font-weight: 500;
-      color: var(--text-secondary);
-      user-select: none;
-    }
-
-    .config-section summary:hover {
-      color: var(--text-primary);
-    }
-
-    .config-fields {
-      margin-top: 0.75rem;
-    }
-
-    .config-field {
-      margin-bottom: 0.625rem;
-    }
-
-    .config-field label {
-      display: block;
-      font-size: 0.75rem;
-      color: var(--text-secondary);
-      margin-bottom: 0.25rem;
-    }
-
-    .config-field input {
-      width: 100%;
-      padding: 0.5rem 0.625rem;
-      background: var(--bg-primary);
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      color: var(--text-primary);
-      font-size: 0.8125rem;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-    }
-
-    .config-field input:focus {
-      outline: none;
-      border-color: var(--accent);
-    }
-
-    .allow-list {
-      margin-top: 0.5rem;
-    }
-
-    .allow-list-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 0.8125rem;
-      color: var(--text-secondary);
-    }
-
-    .allow-list-items {
-      margin-top: 0.375rem;
-    }
-
-    .allow-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.25rem 0.5rem;
-      background: var(--bg-primary);
-      border-radius: 0.25rem;
-      font-size: 0.8125rem;
-      margin-bottom: 0.25rem;
-    }
-
-    .remove-btn {
-      background: none;
-      border: none;
-      color: var(--error);
-      cursor: pointer;
-      font-size: 0.75rem;
-      padding: 0.125rem 0.375rem;
-    }
+    :host { display: block; padding: 1.5rem; max-width: 45rem; }
+    h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.25rem; }
+    h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
+    p, li { color: var(--text-secondary); font-size: 0.875rem; line-height: 1.6; margin: 0 0 0.75rem; }
+    ol { padding-left: 1.25rem; margin: 0; }
+    section, details { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 0.5rem; padding: 1.25rem; margin-top: 1rem; }
+    summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; }
+    summary + * { margin-top: 1rem; }
+    .on { color: var(--accent); font-size: 0.8125rem; font-weight: 400; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    input { flex: 1 1 14rem; min-width: 0; padding: 0.5rem 0.75rem; font: inherit; font-size: 0.875rem; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border); border-radius: 0.375rem; }
+    button, .go { font: inherit; font-size: 0.8125rem; padding: 0.5rem 0.875rem; cursor: pointer; border-radius: 0.375rem; color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border); text-decoration: none; }
+    .go { background: var(--accent); border-color: var(--accent); color: #06281c; font-weight: 600; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    a:not(.go) { color: var(--accent); }
+    code { overflow-wrap: anywhere; }
+    .wrong { color: var(--error); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   `;
 
-  @state()
-  private channelStatuses: Map<string, ChannelStatus> = new Map();
+  @state() private channels = new Map<string, Channel>();
+  @state() private loading = true;
+  @state() private busy = '';
+  @state() private wrong: Record<string, string> = {};
 
-  @state()
-  private loading = true;
+  private look?: ReturnType<typeof setInterval>;
 
-  @state()
-  private actionBusy: Map<string, boolean> = new Map();
-
-  @state()
-  private configForms: Map<string, Record<string, string>> = new Map();
+  private readonly load = async () => {
+    try {
+      this.channels = new Map((await gateway.call<Channel[]>('channels.list') ?? []).map(c => [c.type, c]));
+      this.wrong = { ...this.wrong, page: '' };
+    } catch (e) { this.wrong = { ...this.wrong, page: `This could not be read: ${(e as Error).message}` }; }
+    this.loading = false;
+  };
 
   connectedCallback() {
     super.connectedCallback();
-    this.loadChannels();
-
-    gateway.on('channel.status', (data) => {
-      const status = data as ChannelStatus;
-      if (status?.type) {
-        this.channelStatuses = new Map(this.channelStatuses);
-        this.channelStatuses.set(status.type, status);
-        this.requestUpdate();
-      }
-    });
+    gateway.on('connected', this.load);
+    void this.load();
+    // Somebody who opened the link on the phone looks here for whether it worked.
+    this.look = setInterval(() => { if (!this.busy && !document.hidden) void this.load(); }, 5000);
   }
 
-  private async loadChannels() {
-    this.loading = true;
-    try {
-      const list = await gateway.call<ChannelStatus[]>('channels.list');
-      const map = new Map<string, ChannelStatus>();
-      for (const ch of list ?? []) {
-        map.set(ch.type, ch);
-      }
-      this.channelStatuses = map;
-    } catch {
-      this.channelStatuses = new Map();
-    }
-    this.loading = false;
+  disconnectedCallback() {
+    gateway.off('connected', this.load);
+    clearInterval(this.look);
+    super.disconnectedCallback();
   }
 
-  private async connectChannel(type: string) {
-    this.actionBusy = new Map(this.actionBusy);
-    this.actionBusy.set(type, true);
-    this.requestUpdate();
-    try {
-      await gateway.call('channels.connect', { type });
-      await this.loadChannels();
-    } catch (e) {
-      console.error(`Failed to connect ${type}:`, e);
-    }
-    this.actionBusy.set(type, false);
-    this.requestUpdate();
+  private async act(type: string, ...calls: [method: string, params?: object][]) {
+    if (this.busy) return;
+    this.busy = type;
+    this.wrong = { ...this.wrong, [type]: '' };
+    try { for (const [method, params] of calls) await gateway.call(method, { type, ...params }); }
+    catch (e) { this.wrong = { ...this.wrong, [type]: `It did not work: ${(e as Error).message}` }; }
+    await this.load();
+    this.busy = '';
   }
 
-  private async disconnectChannel(type: string) {
-    this.actionBusy = new Map(this.actionBusy);
-    this.actionBusy.set(type, true);
-    this.requestUpdate();
-    try {
-      await gateway.call('channels.disconnect', { type });
-      await this.loadChannels();
-    } catch (e) {
-      console.error(`Failed to disconnect ${type}:`, e);
-    }
-    this.actionBusy.set(type, false);
-    this.requestUpdate();
+  /** What was typed is saved and tried at once, and does not stay in the page. */
+  private connect(type: string, e: Event) {
+    e.preventDefault();
+    const form = e.target as HTMLFormElement, config = Object.fromEntries([...new FormData(form)].filter(([, v]) => String(v).trim()));
+    void this.act(type, ...(Object.keys(config).length ? [['channels.configure', { config }] as [string, object]] : []), ['channels.connect']).then(() => form.reset());
   }
 
-  private async probeChannel(type: string) {
-    this.actionBusy = new Map(this.actionBusy);
-    this.actionBusy.set(type, true);
-    this.requestUpdate();
-    try {
-      await gateway.call('channels.probe', { type });
-      await this.loadChannels();
-    } catch (e) {
-      console.error(`Failed to probe ${type}:`, e);
-    }
-    this.actionBusy.set(type, false);
-    this.requestUpdate();
+  private form(type: string, fields: [string, string][], configured?: boolean) {
+    return html`<form class="row" @submit=${(e: Event) => this.connect(type, e)}>
+      ${fields.map(([key, label]) => html`<input type="password" name=${key} autocomplete="off" aria-label=${label} placeholder=${configured ? `${label}: saved. Type here to change it` : label} ?required=${!configured}>`)}
+      <button class="go" ?disabled=${!!this.busy}>${this.busy === type ? 'Connecting…' : 'Connect'}</button>
+    </form>`;
   }
 
-  private formatAgo(ts?: string): string {
-    if (!ts) return 'n/a';
-    const diff = Date.now() - new Date(ts).getTime();
-    const sec = Math.round(diff / 1000);
-    if (sec < 60) return `${sec}s ago`;
-    const min = Math.round(sec / 60);
-    if (min < 60) return `${min}m ago`;
-    const hr = Math.round(min / 60);
-    return `${hr}h ago`;
-  }
+  private said(type: string) { return this.wrong[type] ? html`<p role="alert" class="wrong">${this.wrong[type]}</p>` : nothing; }
 
-  private renderChannelCard(def: ChannelDefinition) {
-    const status = this.channelStatuses.get(def.type);
-    const busy = this.actionBusy.get(def.type) ?? false;
-    const configured = status?.configured ?? false;
-    const running = status?.running ?? false;
-    const connected = status?.connected ?? false;
-
-    return html`
-      <div class="card">
-        <div class="card-title">${def.icon} ${def.label}</div>
-        <div class="card-sub">${def.description}</div>
-
-        <div class="status-list">
-          <div>
-            <span class="label">Configured</span>
-            <span>${configured ? 'Yes' : 'No'}</span>
-          </div>
-          <div>
-            <span class="label">Running</span>
-            <span>${running ? 'Yes' : 'No'}</span>
-          </div>
-          <div>
-            <span class="label">Connected</span>
-            <span>${connected ? 'Yes' : 'No'}</span>
-          </div>
-          <div>
-            <span class="label">Last activity</span>
-            <span>${this.formatAgo(status?.lastActivity)}</span>
-          </div>
-          ${status?.lastConnectedAt
-            ? html`<div>
-                <span class="label">Last connect</span>
-                <span>${this.formatAgo(status.lastConnectedAt)}</span>
-              </div>`
-            : nothing}
-          ${status?.lastMessageAt
-            ? html`<div>
-                <span class="label">Last message</span>
-                <span>${this.formatAgo(status.lastMessageAt)}</span>
-              </div>`
-            : nothing}
-        </div>
-
-        ${status?.lastError
-          ? html`<div class="callout danger">${status.lastError}</div>`
-          : nothing}
-
-        ${connected
-          ? html`<div class="callout success">Channel is active and receiving messages.</div>`
-          : nothing}
-
+  private telegram() {
+    const { connected = false, configured, access: { link, people } = { people: 0 } } = this.channels.get('telegram') ?? {};
+    return html`<section>
+      <h3>Telegram ${connected ? html`<span class="on">connected</span>` : nothing}</h3>
+      ${this.said('telegram')}
+      ${connected ? html`
+        <p>${people ? `${people === 1 ? 'One person or chat' : `${people} people or chats`} may talk to it. Nobody else gets an answer.` : 'One step is left: tell it who you are. Until then it answers nobody.'}</p>
         <div class="row">
-          ${connected
-            ? html`<button class="btn danger" ?disabled=${busy} @click=${() => this.disconnectChannel(def.type)}>
-                ${busy ? 'Working…' : 'Disconnect'}
-              </button>`
-            : html`<button class="btn primary" ?disabled=${busy} @click=${() => this.connectChannel(def.type)}>
-                ${busy ? 'Working…' : 'Connect'}
-              </button>`}
-          <button class="btn" ?disabled=${busy} @click=${() => this.probeChannel(def.type)}>
-            Probe
-          </button>
-          <button class="btn" @click=${() => this.loadChannels()}>
-            Refresh
-          </button>
+          ${link ? html`<a class=${people ? '' : 'go'} href=${link} target="_blank" rel="noopener noreferrer">${people ? 'Let one more in' : 'Open it in Telegram and press Start'}</a>` : nothing}
+          ${people ? html`<button ?disabled=${!!this.busy} @click=${() => this.act('telegram', ['channels.configure', { config: { allowedChatIds: [] } }])}>Forget everybody</button>` : nothing}
+          <button ?disabled=${!!this.busy} @click=${() => this.act('telegram', ['channels.disconnect'])}>Disconnect</button>
         </div>
-
-        ${!configured
-          ? html`
-              <div class="env-hint">
-                Required: ${def.envVars.join(', ')}
-              </div>
-            `
-          : nothing}
-
-        ${this.renderConfigSection(def)}
-      </div>
-    `;
-  }
-
-  private renderConfigSection(def: ChannelDefinition) {
-    const form = this.configForms.get(def.type) ?? {};
-
-    const fields: { key: string; label: string; placeholder: string }[] = [];
-    if (def.type === 'telegram') {
-      fields.push(
-        { key: 'botToken', label: 'Bot Token', placeholder: 'e.g. 123456:ABC-DEF...' },
-        { key: 'allowedChatIds', label: 'Allowed Chat IDs', placeholder: 'Comma-separated IDs' },
-      );
-    } else if (def.type === 'discord') {
-      fields.push(
-        { key: 'token', label: 'Bot Token', placeholder: 'Discord bot token' },
-        { key: 'allowedGuilds', label: 'Allowed Guild IDs', placeholder: 'Comma-separated IDs' },
-        { key: 'allowedChannels', label: 'Allowed Channel IDs', placeholder: 'Comma-separated IDs' },
-      );
-    } else if (def.type === 'whatsapp') {
-      fields.push(
-        { key: 'sessionPath', label: 'Session Path', placeholder: '~/.openrappter/whatsapp-session' },
-        { key: 'allowedNumbers', label: 'Allowed Numbers', placeholder: 'Comma-separated numbers' },
-      );
-    }
-
-    if (fields.length === 0) return nothing;
-
-    return html`
-      <div class="config-section">
-        <details>
-          <summary>${def.label} Configuration</summary>
-          <div class="config-fields">
-            ${fields.map(
-              (f) => html`
-                <div class="config-field">
-                  <label>${f.label}</label>
-                  <input
-                    type="${f.key.toLowerCase().includes('token') ? 'password' : 'text'}"
-                    placeholder=${f.placeholder}
-                    .value=${form[f.key] ?? ''}
-                    @input=${(e: Event) => {
-                      const val = (e.target as HTMLInputElement).value;
-                      const updated = new Map(this.configForms);
-                      const existing = updated.get(def.type) ?? {};
-                      existing[f.key] = val;
-                      updated.set(def.type, existing);
-                      this.configForms = updated;
-                    }}
-                  />
-                </div>
-              `
-            )}
-            <div class="row">
-              <button
-                class="btn primary"
-                @click=${() => this.saveConfig(def.type)}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </details>
-      </div>
-    `;
-  }
-
-  private async saveConfig(type: string) {
-    const form = this.configForms.get(type);
-    if (!form) return;
-    try {
-      await gateway.call('channels.configure', { type, config: form });
-      await this.loadChannels();
-    } catch (e) {
-      console.error(`Failed to save ${type} config:`, e);
-    }
+        ${link ? html`<p style="margin:0.75rem 0 0">On another device: <code>${link}</code><br>The link works once. Whoever opens it can give this computer work, so do not pass it on.</p>` : nothing}`
+      : html`<ol>
+          <li>In Telegram, write to <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>, send <code>/newbot</code> and choose a name. It answers with a token.</li>
+          <li>Paste the token here.${this.form('telegram', [['token', 'Token, such as 123456:ABC…']], configured)}</li>
+          <li>Then a link appears here that tells it who you are.</li>
+        </ol>`}
+    </section>`;
   }
 
   render() {
-    if (this.loading) {
-      return html`<div class="loading">Loading channels…</div>`;
-    }
-
+    if (this.loading) return html`<p>Looking…</p>`;
+    const imessage = this.channels.get('imessage');
     return html`
-      <div class="page-header">
-        <h2>Channels</h2>
-        <p>Manage channels and settings.</p>
-      </div>
-
-      <div class="channels-list">
-        ${SUPPORTED_CHANNELS.map((def) => this.renderChannelCard(def))}
-      </div>
+      <h2>Reach it from elsewhere</h2>
+      <p>Write to your assistant from your phone. It answers only the people you let in.</p>
+      ${this.said('page')}
+      ${this.telegram()}
+      <section>
+        <h3>iMessage ${imessage?.connected ? html`<span class="on">connected</span>` : nothing}</h3>
+        <p style="margin:0">${imessage?.connected ? 'It answers your messages.' : imessage?.configured ? 'It is set up, and not running now. openrappter doctor says why.' : html`On a Mac: <code>openrappter onboard --more</code> sets it up in a terminal.`}</p>
+      </section>
+      <details>
+        <summary>Discord and Slack: for sending only</summary>
+        <p>Your assistant can post there when you ask it to. It does not answer what others write there.</p>
+        ${Object.entries(SENDS).map(([type, { label, fields }]) => {
+          const it = this.channels.get(type);
+          return html`<h3>${label} ${it?.connected ? html`<span class="on">connected</span>` : nothing}</h3>${this.said(type)}
+            ${it?.connected ? html`<button ?disabled=${!!this.busy} @click=${() => this.act(type, ['channels.disconnect'])}>Disconnect</button>` : this.form(type, fields, it?.configured)}<br>`;
+        })}
+      </details>
+      <p style="margin-top:1rem"><button @click=${this.load}>Refresh</button></p>
     `;
   }
 }

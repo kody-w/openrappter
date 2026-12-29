@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
 import { BUILD, VERSION } from './version.js';
@@ -143,7 +143,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const channelRegistry = new ChannelRegistry();
 
   // Register all supported channels (they show as Offline until configured/connected)
-  const telegram = new TelegramChannel({ token: process.env.TELEGRAM_BOT_TOKEN || '' });
+  // The file and not what was in the environment at the start of some earlier run: somebody may have been forgotten since.
+  const mayTalk = (await loadEnv()).TELEGRAM_ALLOWED_CHAT_IDS ?? process.env.TELEGRAM_ALLOWED_CHAT_IDS;
+  const telegram = new TelegramChannel({
+    token: process.env.TELEGRAM_BOT_TOKEN || '',
+    // As long as no list was ever kept: the person that job results go to was named by the owner. A group is more than one person.
+    allowedChatIds: (mayTalk ?? process.env.CRON_TELEGRAM_CHAT_ID?.match(/^\s*\d+\s*$/)?.[0] ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    remember: allowed => changeEnv({ TELEGRAM_ALLOWED_CHAT_IDS: allowed.join(',') }),
+  });
   channelRegistry.register(telegram);
   channelRegistry.register(new DiscordChannel({ botToken: process.env.DISCORD_BOT_TOKEN || '' }));
   channelRegistry.register(new SlackChannel('slack', 'slack', { botToken: process.env.SLACK_BOT_TOKEN || '', appToken: process.env.SLACK_APP_TOKEN || '' }));
@@ -411,11 +418,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             // Save the new token everywhere
             const { saveGitHubToken } = await import('./copilot-check.js');
             saveGitHubToken(newToken, 'device_code');
-            const { loadEnv, saveEnv } = await import('./env.js');
-            const envData = await loadEnv();
-            envData.GITHUB_TOKEN = newToken;
-            envData.COPILOT_GITHUB_TOKEN = newToken;
-            await saveEnv(envData);
+            await changeEnv({ GITHUB_TOKEN: newToken, COPILOT_GITHUB_TOKEN: newToken });
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
@@ -457,7 +460,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       log(`${EMOJI} Telegram ← ${incoming.senderName}: ${incoming.content}`);
 
       let reply = await chatReply(assistant, {
-        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId,
+        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender,
       });
       // Strip |||VOICE||| delimiter — only send the formatted part
       const voiceIdx = reply.indexOf('|||VOICE|||');
@@ -542,7 +545,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   if (telegramToken) {
     try {
       await telegram.connect();
-      log(`${EMOJI} Telegram connected & polling (t.me/rappterbot)`);
+      log(`${EMOJI} Telegram connected${telegram.access().people ? '' : ', and nobody may talk to it yet: the Channels page has the link that lets you in'}`);
     } catch (err) {
       console.error(`${EMOJI} Telegram connect failed:`, err);
     }
@@ -730,9 +733,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
     // Persist to .env so it survives restarts
     try {
-      const env = await loadEnv();
-      env.OPENRAPPTER_MODEL = params.model;
-      await saveEnv(env);
+      await changeEnv({ OPENRAPPTER_MODEL: params.model });
     } catch { /* non-fatal — runtime switch still works */ }
 
     log(`${EMOJI} Model switched: ${oldModel} → ${params.model}`);

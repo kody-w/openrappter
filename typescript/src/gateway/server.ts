@@ -12,7 +12,7 @@ import { safeCompare } from '../security/safe-compare.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR } from '../env.js';
+import { HOME_DIR, changeEnv } from '../env.js';
 import type {
   GatewayConfig,
   GatewayStatus,
@@ -1056,7 +1056,7 @@ export class GatewayServer {
     });
     this.registerMethod('channels.configure', async (params: { type: string; config: Record<string, unknown> }) => {
       if (!this.channelRegistry) throw new Error('Channel registry not configured');
-      this.channelRegistry.configureChannel(params.type, params.config);
+      await this.channelRegistry.configureChannel(params.type, params.config);
       // Persist channel tokens to ~/.openrappter/.env so they survive restarts
       await this.persistChannelConfig(params.type, params.config);
       return { configured: true };
@@ -1325,7 +1325,7 @@ export class GatewayServer {
 
   /** Map channel config keys to env var names */
   private static readonly CHANNEL_ENV_MAP: Record<string, Record<string, string>> = {
-    telegram: { token: 'TELEGRAM_BOT_TOKEN' },
+    telegram: { token: 'TELEGRAM_BOT_TOKEN' }, // Who may talk to it is kept by the channel.
     discord: { botToken: 'DISCORD_BOT_TOKEN' },
     slack: { botToken: 'SLACK_BOT_TOKEN', appToken: 'SLACK_APP_TOKEN' },
     whatsapp: { token: 'WHATSAPP_TOKEN' },
@@ -1336,48 +1336,10 @@ export class GatewayServer {
     const mapping = GatewayServer.CHANNEL_ENV_MAP[channelType];
     if (!mapping) return;
 
-    const envFile = path.join(HOME_DIR, '.env');
-    const existing: Record<string, string> = {};
-
-    // Read existing env file
-    try {
-      const data = await fs.promises.readFile(envFile, 'utf-8');
-      for (const line of data.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx > 0) {
-          const key = trimmed.slice(0, eqIdx).trim();
-          let val = trimmed.slice(eqIdx + 1).trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          existing[key] = val;
-        }
-      }
-    } catch { /* file doesn't exist yet */ }
-
-    // Update with new values
-    let changed = false;
-    for (const [configKey, envKey] of Object.entries(mapping)) {
-      const val = config[configKey];
-      if (typeof val === 'string' && val) {
-        existing[envKey] = val;
-        process.env[envKey] = val;
-        changed = true;
-      }
-    }
-
-    if (!changed) return;
-
-    // Write back
-    await fs.promises.mkdir(path.dirname(envFile), { recursive: true });
-    const lines = ['# openrappter environment — managed by openrappter', ''];
-    for (const [key, val] of Object.entries(existing)) {
-      lines.push(`${key}="${val}"`);
-    }
-    lines.push('');
-    await fs.promises.writeFile(envFile, lines.join('\n'));
+    const said = Object.entries(mapping).flatMap(([key, name]) => { const value = config[key]; return typeof value === 'string' && value.trim() && !value.includes('•') ? [[name, value.trim()]] : []; });
+    if (!said.length) return;
+    Object.assign(process.env, Object.fromEntries(said));
+    await changeEnv(Object.fromEntries(said));
   }
 
   private appendMessage(sessionId: string, message: ChatMessage) {

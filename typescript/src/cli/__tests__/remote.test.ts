@@ -207,7 +207,7 @@ it('onboard --remote posts the public code, saves all three stores and withdraws
   expect(JSON.parse(read('auth-profiles.json'))).toMatchObject([
     { provider: 'copilot', default: true, type: 'device-code', token: 'mock-access-token' },
   ]);
-  expect(read('.env')).toContain('KEEP="yes"');
+  expect(read('.env')).toContain('KEEP=yes');
   expect(read('.env')).toContain('GITHUB_TOKEN="mock-access-token"');
   expect(existsSync(join(root, 'needs', `${card.id}.json`))).toBe(false);
 }, 20_000);

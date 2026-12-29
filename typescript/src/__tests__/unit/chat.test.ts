@@ -191,12 +191,12 @@ describe('chat auto-auth', () => {
 
   it('should trigger device code login when no provider and TTY', async () => {
     const mockDeviceCodeLogin = vi.fn().mockResolvedValue('ghu_test_token_123');
-    const mockSaveEnv = vi.fn().mockResolvedValue(undefined);
+    const mockChangeEnv = vi.fn().mockResolvedValue(undefined);
     const mockLoadEnv = vi.fn().mockResolvedValue({});
 
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: mockDeviceCodeLogin }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: mockSaveEnv,
+      changeEnv: mockChangeEnv,
       loadEnv: mockLoadEnv,
       HOME_DIR: '/tmp/.openrappter',
       CONFIG_FILE: '/tmp/.openrappter/config.json',
@@ -232,7 +232,7 @@ describe('chat auto-auth', () => {
 
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: mockDeviceCodeLogin }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
@@ -257,13 +257,13 @@ describe('chat auto-auth', () => {
 
   it('should re-auth on 404 auth error when TTY available', async () => {
     const mockDeviceCodeLogin = vi.fn().mockResolvedValue('ghu_new_token');
-    const mockSaveEnv = vi.fn().mockResolvedValue(undefined);
+    const mockChangeEnv = vi.fn().mockResolvedValue(undefined);
     const mockLoadEnv = vi.fn().mockResolvedValue({});
     let callCount = 0;
 
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: mockDeviceCodeLogin }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: mockSaveEnv, loadEnv: mockLoadEnv,
+      changeEnv: mockChangeEnv, loadEnv: mockLoadEnv,
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
@@ -299,7 +299,7 @@ describe('chat auto-auth', () => {
 
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: mockDeviceCodeLogin }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
@@ -330,7 +330,7 @@ describe('chat auto-auth', () => {
   it('should return error JSON for auth error without TTY', async () => {
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: vi.fn() }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));
@@ -361,7 +361,7 @@ describe('chat auto-auth', () => {
   it('resetChatProvider should clear cached provider', async () => {
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: vi.fn() }));
     vi.doMock('../../env.js', () => ({
-      saveEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
       HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
       ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
     }));

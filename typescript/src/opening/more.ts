@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { intro, isCancel, log, outro, select, spinner, text } from '@clack/prompts';
-import { loadEnv, saveEnv } from '../env.js';
+import { changeEnv, loadEnv } from '../env.js';
 import { homeDir } from '../lan/peers.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, resolveAppPath } from '../cli/bar.js';
 
@@ -18,8 +18,7 @@ async function iMessage() {
   // Nobody is proposed: an answer sent to somebody by mistake cannot be taken back.
   const others = await text({ message: 'Who else may it answer? Commas between them, or Enter for nobody', initialValue: env.IMESSAGE_ALLOWED_CONTACTS ?? '', placeholder: '+15551234567, friend@example.com' });
   if (isCancel(others)) return;
-  delete env.IMESSAGE_ALLOWED_CONTACTS;
-  await saveEnv({ ...env, IMESSAGE_SELF_ID: self, ...(others?.trim() ? { IMESSAGE_ALLOWED_CONTACTS: others.trim() } : {}) });
+  await changeEnv({ IMESSAGE_SELF_ID: self, IMESSAGE_ALLOWED_CONTACTS: others?.trim() || undefined });
   log.success(`It answers ${others?.trim() ? `you and ${others.trim()}` : 'only you'} after its next start (openrappter gateway autostart status says how it starts). @ begins a conversation, and @ again ends it.`);
 }
 

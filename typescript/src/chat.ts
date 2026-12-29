@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
-import { saveEnv, loadEnv } from './env.js';
+import { changeEnv } from './env.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
 import { readable, typed } from './gateway/plain.js';
@@ -45,9 +45,7 @@ async function inlineAuth(): Promise<string | null> {
       }).catch(() => {});
     });
     // Persist the token
-    const env = await loadEnv();
-    env.GITHUB_TOKEN = token;
-    await saveEnv(env);
+    await changeEnv({ GITHUB_TOKEN: token });
     process.env.GITHUB_TOKEN = token;
     resetChatProvider();
     console.log(chalk.green('  Authenticated successfully!\n'));

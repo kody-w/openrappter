@@ -2,7 +2,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR, ENV_FILE, loadEnv, saveEnv } from './env.js';
+import { HOME_DIR, ENV_FILE, changeEnv } from './env.js';
 import { AuthProfileStore } from './auth/profiles.js';
 import { localSettings } from './providers/local-settings.js';
 
@@ -71,7 +71,7 @@ export async function saveDeviceLogin(token: string): Promise<void> {
       id: `copilot-${Date.now()}`, provider: 'copilot', type: 'device-code', token, default: true,
     });
   } catch { /* non-fatal */ }
-  try { await saveEnv({ ...await loadEnv(), GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  try { await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
 }
 
 /** Check if Copilot is available via direct token exchange (no CLI needed) */

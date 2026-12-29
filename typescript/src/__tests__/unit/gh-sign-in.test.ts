@@ -34,3 +34,10 @@ it('has none when gh is not signed in, whatever it complains', async () => {
   const { resolveGithubToken } = await import('../../copilot-check.js');
   expect(await resolveGithubToken()).toBeNull();
 });
+
+it('goes on without it when gh hangs', async () => {
+  gh('sleep 25', 'ping -n 25 127.0.0.1 >nul');
+  const { resolveGithubToken } = await import('../../copilot-check.js');
+  const start = Date.now(); expect(await resolveGithubToken()).toBeNull();
+  expect(Date.now() - start).toBeLessThan(20_000);
+}, 40_000);

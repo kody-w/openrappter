@@ -1,5 +1,6 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, sep } from 'node:path';
 import { z } from 'zod';
 import { parseEnv } from '../env.js';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
@@ -8,22 +9,22 @@ import { inWords, traitsOf } from '../gateway/traits.js';
 import { brainAgents, brainKernel } from '../lan/holding-files.js';
 import { homeDir, save } from '../lan/peers.js';
 import { hash } from '../lan/repos.js';
+import { backTo, guidOf, homeOf, look as write } from './homes.js';
+import { NOBODY, RAPTR, raptrFile, SELF } from './raptr-file.js';
 
 /**
- * A rappter over the Brainstem. The Brainstem is the base and is never edited: it reads its agents folder anew for every message, so
- * a rappter is loaded by putting its files beside the Brainstem's own, and unloaded by taking exactly those out again. The same rule as
- * grail-layers: what is put over the Brainstem only adds, is checked at once, and when it fails the plain Brainstem is what is left.
+ * Raptrs over the Brainstem. The Brainstem is the base and is never edited: it reads its agents folder anew for every message, so an AI is
+ * loaded by putting its one file (raptr-file.ts) beside the Brainstem's own, and unloaded by taking it out. Several can be there at once,
+ * and each call names one by its guid. The same rule as grail-layers: what is put over the Brainstem only adds, is checked at once, and
+ * when it fails the plain Brainstem is what is left. The file is made from the AI's home (homes.ts), so taking it out loses nothing.
  */
-/** Its files come last in the folder, and the Brainstem keeps the first of two agents with one name: what was there wins. */
-export const OVER = 'zz_rappter_';
-const front = (id: string) => `${OVER}${id.replace(/\./g, '_')}__`;
-/** No file of a rappter starts like this, so none can take its place. */
-const soulName = (id: string) => `${front(id)}_soul_agent.py`;
-const loadedSchema = z.object({ rappter: z.string(), name: z.string(), at: z.string(), folder: z.string(), /** Set once the Brainstem said that it took it. */ checked: z.boolean(),
-  files: z.object({ name: z.string().startsWith(OVER).regex(/^[\w-]+\.py$/), sha256: z.string() }).array() });
+const fileOf = (id: string) => `${RAPTR}${id.replace(/\W/g, '_')}_agent.py`; // Last in the folder: of two agents with one name the Brainstem keeps the first, its own.
+const loadedSchema = z.object({ folder: z.string(), raptrs: z.record(z.string(), z.object({ name: z.string(), guid: z.string(), at: z.string(), sha256: z.string(), /** Set once the Brainstem said that it took it. */ checked: z.boolean() })) });
 export type Loaded = z.infer<typeof loadedSchema>;
 const note = (home: string) => join(home, 'over-brainstem.json');
+const says = (home: string, what: Loaded) => save(note(home), `${JSON.stringify(what, null, 1)}\n`);
 const isThere = (file: string) => !!lstatSync(file, { throwIfNoEntry: false }); // Also a link that leads nowhere.
+const bytesOf = (file: string) => lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file) : undefined;
 
 export function loaded(home = homeDir()): Loaded | undefined {
   if (!existsSync(note(home))) return undefined;
@@ -31,16 +32,18 @@ export function loaded(home = homeDir()): Loaded | undefined {
   catch { throw new Error(`The note of what is loaded cannot be read: ${note(home)}. raptr unload clears it all away.`); }
 }
 
-/** One at a time: two loads at once would each take the other's files for its own. A lock whose program is gone holds nobody up. */
+const BUSY = 'Another load or unload is at work right now. Try again in a moment.';
+/** One at a time. A lock whose program is gone, or that is older than any load, holds nobody up. */
 function alone<T>(home: string, run: () => T): T {
   const lock = join(home, 'over-brainstem.lock');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   for (let again = false; ; again = true) {
     try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      let pid = 0; try { pid = Number(readFileSync(lock, 'utf8')); } catch { /* It is just being let go. */ }
-      let runs = false; if (pid > 0) try { process.kill(pid, 0); runs = true; } catch (gone) { runs = (gone as NodeJS.ErrnoException).code !== 'ESRCH'; }
-      if (runs || again) throw new Error('Another load or unload is at work right now. Try again in a moment.');
+      let pid = 0, age = 0; try { pid = Number(readFileSync(lock, 'utf8')); age = Date.now() - statSync(lock).mtimeMs; } catch { /* It is just being let go. */ }
+      let runs = !pid && age < 5000; // Just made, and its number is not in it yet.
+      if (pid > 0) try { process.kill(pid, 0); runs = true; } catch (gone) { runs = (gone as NodeJS.ErrnoException).code !== 'ESRCH'; }
+      if (runs && age < 20 * 60_000 || again) throw new Error(BUSY);
       rmSync(lock, { force: true });
     }
   }
@@ -50,33 +53,7 @@ function alone<T>(home: string, run: () => T): T {
   free(); return done;
 }
 
-/** Who it is, as an agent.py: the Brainstem asks every agent for a `system_context()` at each message, so its own soul.md stays as it is. */
-const soulFile = (id: string, name: string, words: string) => `"""Written by OpenRappter: who is loaded over this Brainstem. "raptr unload" takes it out again."""
-from agents.basic_agent import BasicAgent
-
-NAME = ${JSON.stringify(name)}
-SOUL = ${JSON.stringify(words)}
-
-
-class LoadedRappter(BasicAgent):
-    def __init__(self):
-        self.name = "LoadedRappter"
-        self.metadata = {
-            "name": self.name,
-            "description": "Says which rappter is loaded over this Brainstem.",
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        }
-        super().__init__(self.name, self.metadata)
-
-    def system_context(self):
-        return SOUL
-
-    def perform(self, **kwargs):
-        return f"{NAME} (${id}) is loaded over this Brainstem. To take it out: raptr unload"
-`;
-
 export interface Left { file: string; why: string }
-export interface Layer { name: string; files: Map<string, Buffer>; left: Left[] }
 
 /** Throws when this rappter may not go over a Brainstem: only OpenRappter keeps such limits, and without them it could do what its owner said it may not. */
 function permitted(home: string, soul: RappterSoulConfig) {
@@ -89,28 +66,21 @@ function permitted(home: string, soul: RappterSoulConfig) {
   return { traits, name };
 }
 
-/** What a rappter puts over the Brainstem, and what of it cannot go there. */
-export function layer(home: string, soul: RappterSoulConfig): Layer {
-  const { traits, name } = permitted(home, soul), files = new Map<string, Buffer>(), left: Left[] = [], dir = soul.agentsDir;
-  const inside = dir && existsSync(dir) ? readdirSync(dir).filter(file => file.endsWith('.py') && file !== 'basic_agent.py').sort() : [], beside = new Set(inside.map(file => file.slice(0, -3)));
-  for (const file of inside) {
-    if (!file.endsWith('_agent.py')) continue; // Named by the agent that needs it.
-    if (!/^[A-Za-z]\w*\.py$/.test(file)) { left.push({ file, why: 'its name has other signs than letters, digits and _' }); continue; }
-    if (!lstatSync(join(dir!, file)).isFile()) { left.push({ file, why: 'it is a link' }); continue; }
-    const bytes = readFileSync(join(dir!, file));
-    // The Brainstem would look for a helper of that name on the internet and install it.
-    const helper = [...bytes.toString().matchAll(/^[ \t]*(?:from[ \t]+(\S+)[ \t]+import|import[ \t]+([^#\n]+))/gm)].flatMap(([, from, names]) => from ? [from] : names.split(',').map(one => one.trim().split(/\s/)[0]))
-      .map(one => one.replace(/^(?:\.+|agents\.)/, '').split('.')[0]).find(one => beside.has(one) && `${one}.py` !== file);
-    if (helper) { left.push({ file, why: `it needs ${helper}.py beside it` }); continue; }
-    files.set(`${front(soul.id)}${file}`, bytes);
+/** One AI as the one file that goes over any Brainstem, and what of it cannot go along. */
+export function layer(home: string, soul: RappterSoulConfig): { name: string; words: string; guid: string; file: string; bytes: Buffer; left: Left[] } {
+  const { traits, name } = permitted(home, soul), left: Left[] = [], seed: Record<string, string> = {}, own = homeOf(home, soul.id), dir = soul.agentsDir ?? join(own, 'agents'), guid = guidOf(own);
+  for (const file of existsSync(dir) ? readdirSync(dir).filter(one => one.endsWith('.py') && one !== 'basic_agent.py').sort() : []) {
+    const bytes = bytesOf(join(dir, file)), text = bytes?.toString('utf8');
+    if (bytes && Buffer.from(text!).equals(bytes)) seed[file] = text!; else left.push({ file, why: 'it is a link or not written in UTF-8, so it works on this computer and does not travel with the file' });
   }
   if (soul.skillsDir && existsSync(soul.skillsDir) && readdirSync(soul.skillsDir).length) left.push({ file: 'its skills', why: 'a Brainstem runs agent files only' });
-  if (!dir) left.push({ file: 'the built-in agents', why: 'they are part of OpenRappter' });
+  if (!soul.agentsDir) left.push({ file: 'the built-in agents', why: 'they are part of OpenRappter' });
   if (traits.handoffs?.length) left.push({ file: 'its handoffs', why: 'the other rappters are not there' });
   if (traits.voice || traits.senses?.length) left.push({ file: 'its voice mode and senses', why: 'the Brainstem has its own' });
   const words = [`You are ${name}. ${soul.description}`, soul.systemPrompt, inWords({ ...traits, handoffs: [] })].filter(Boolean).join('\n\n');
-  files.set(soulName(soul.id), Buffer.from(soulFile(soul.id, name, words)));
-  return { name, files, left };
+  // Without the name of the person's own folder: this file is made to be handed on.
+  const short = (path: string) => (path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path).replaceAll('\\', '/');
+  return { name, words, guid, file: fileOf(soul.id), left, bytes: Buffer.from(raptrFile({ id: soul.id, guid, name, words, home: short(own), agents: short(dir), seed })) };
 }
 
 function place(home: string): { folder: string; url: string } {
@@ -127,11 +97,11 @@ async function get(url: string) {
   if (!answer.ok) throw new Error(`it answered ${answer.status}`);
   return answer.json();
 }
-async function look(url: string) {
-  const { quarantined } = healthSchema.parse(await get(`${url}/health`)), { files } = agentsSchema.parse(await get(`${url}/agents`)), refused = new Map(quarantined.map(q => [q.file, q.reason ?? 'refused']));
-  /** Why it does not work there, or nothing when it does. */
-  const wrong = (name: string) => refused.get(name) ?? (files.find(f => f.filename === name)?.agents.length ? undefined : 'it did not load');
-  return { files, wrong };
+/** What the Brainstem has for a call that names this guid. */
+async function look(url: string, guid: string) {
+  const { quarantined } = healthSchema.parse(await get(`${url}/health?user_guid=${guid}`)), { files } = agentsSchema.parse(await get(`${url}/agents?user_guid=${guid}`));
+  const refused = (name: string) => quarantined.filter(q => q.file === name).map(q => q.reason ?? 'refused');
+  return { files, refused, works: files.filter(f => f.agents.length && !refused(f.filename).length && !f.filename.startsWith(RAPTR)).map(f => f.filename) };
 }
 
 /** Moves a file out of the way and never loses it, also to another disk. */
@@ -144,85 +114,114 @@ function aside(home: string, file: string, name: string, at: Date): string {
   }
   return to;
 }
-/** Takes exactly these out. One that is not as it was written, or a link in its place, is moved aside. -> where those went. */
-function takeOut(home: string, was: Pick<Loaded, 'folder' | 'files'>, at: Date): string[] {
-  const kept: string[] = [];
-  for (const { name, sha256 } of was.files) {
-    const file = join(was.folder, name), it = lstatSync(file, { throwIfNoEntry: false });
-    if (!it) continue;
-    if (it.isFile() && hash(readFileSync(file)) === sha256) rmSync(file); else kept.push(aside(home, file, name, at));
-  }
-  return kept;
+/** Takes this file out. One that is not as OpenRappter wrote it is moved aside. -> where to. */
+function takeOut(home: string, folder: string, name: string, sha256: string | undefined, at: Date): string[] {
+  const file = join(folder, name), bytes = bytesOf(file);
+  if (!isThere(file)) return [];
+  if (!bytes || hash(bytes) !== sha256) return [aside(home, file, name, at)];
+  rmSync(file); return [];
 }
 
-/** The plain Brainstem again, also while it is not running, and also when the note of what was loaded is gone or spoiled. */
-export function unload(home = homeDir(), at = new Date()): { was?: string; kept: string[] } {
+const soulOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig;
+function wordsOf(home: string, soul: RappterSoulConfig) { try { return layer(home, soul).words; } catch { return `${soul.name}. ${soul.description}`; } } // Also of one that may not be loaded.
+/** Its history can never hold up a load or an unload. -> why there is none, or nothing. */
+function remembers(home: string, soul: RappterSoulConfig, event?: string, at?: Date): string | undefined {
+  try { return write(home, soul, wordsOf(home, soul), event, at); } catch (error) { return `Its history was not written: ${(error as Error).message}`; }
+}
+/** As it was at an entry of its history, also while it is loaded: its code and its memory are read anew for each call. */
+export const goBack = (soul: RappterSoulConfig, seq: number, home = homeDir()) => alone(home, () => backTo(home, soul, wordsOf(home, soul), seq));
+
+/** The plain Brainstem again, or only without this one. Also while it is not running, and when the note of what is loaded is gone or spoiled. */
+export function unload(home = homeDir(), id?: string, at = new Date()): { was: string[]; kept: string[] } {
   return alone(home, () => {
-    let was: Loaded | undefined, spoiled = false;
-    try { was = loaded(home); } catch { spoiled = true; }
-    const kept = was ? takeOut(home, was, at) : [], folder = brainAgents(home);
-    // Whatever else is there by our name was left by a load that did not end.
-    if (folder) for (const name of readdirSync(folder)) if (name.startsWith(OVER)) kept.push(aside(home, join(folder, name), name, at));
-    rmSync(note(home), { force: true });
-    return { was: was?.name ?? (spoiled || kept.length ? 'What was loaded' : undefined), kept };
+    let now: Loaded | undefined, spoiled = false;
+    try { now = loaded(home); } catch { spoiled = true; }
+    if (id && spoiled) throw new Error('The note of what is loaded cannot be read. raptr unload, without a name, clears it all away.');
+    if (id && !now?.raptrs[id]) throw new Error(`${id} is not loaded.`);
+    const out = Object.entries(now?.raptrs ?? {}).filter(([one]) => !id || one === id), folder = brainAgents(home), kept = out.flatMap(([one, it]) => takeOut(home, now!.folder, fileOf(one), it.sha256, at));
+    // Whatever else is there by our name was left by a load that did not end, or was copied there by hand.
+    if (!id && folder) for (const name of readdirSync(folder)) if (name.startsWith(RAPTR)) kept.push(aside(home, join(folder, name), name, at));
+    const compiled = folder && join(folder, '__pycache__'), ours = id ? fileOf(id).slice(0, -2) : RAPTR; // `x_agent.` cpython-312.pyc
+    if (compiled && existsSync(compiled)) for (const name of readdirSync(compiled)) if (name.startsWith(ours)) rmSync(join(compiled, name), { force: true });
+    const others = Object.fromEntries(Object.entries(now?.raptrs ?? {}).filter(([one]) => id && one !== id));
+    if (Object.keys(others).length) says(home, { ...now!, raptrs: others }); else rmSync(note(home), { force: true });
+    for (const [one] of out) try { remembers(home, soulOf(home, one), 'was taken out of the Brainstem', at); } catch { /* It is no rappter any more. */ }
+    return { was: out.map(([, it]) => it.name), kept };
   });
 }
 
-export interface Took { name: string; took: string[]; /** What of it did not go there, and why. */ left: Left[]; before?: string; kept: string[] }
+export interface Took { name: string; guid: string; took: string[]; /** What of it did not go there, and why. */ left: Left[]; kept: string[]; others: string[]; history?: string }
 
-/** Load it in the place of the one before. The Brainstem is asked whether it took it; if not, everything is as it was. */
+/** Load it beside those that are there. The Brainstem is asked whether it took it; if not, everything is as it was. */
 export async function load(soul: RappterSoulConfig, home = homeDir(), at = new Date()): Promise<Took> {
-  recheck(home); // The one that is loaded may have got limits in some other way than through here.
-  return alone(home, async () => {
-    const { folder, url } = place(home), { name, files, left } = layer(home, soul), before = loaded(home);
-    try { await get(`${url}/health`); } catch (error) { throw new Error(`Nothing was loaded: your Brainstem does not answer at ${url} (${(error as Error).message}). While the gateway runs, it starts it again within a minute.`); }
-    const mine = [...files].map(([file, bytes]) => ({ name: file, sha256: hash(bytes), bytes })), ours = new Set(before?.folder === folder ? before.files.map(f => f.name) : []);
-    const foreign = mine.find(file => isThere(join(folder, file.name)) && !ours.has(file.name));
-    if (foreign) throw new Error(`Nothing was loaded: ${join(folder, foreign.name)} is there already, and OpenRappter has no note of it. raptr unload moves it aside.`);
-    const old = (before?.files ?? []).flatMap(({ name: file }) => { const path = join(before!.folder, file); return lstatSync(path, { throwIfNoEntry: false })?.isFile() ? [{ path, bytes: readFileSync(path) }] : []; });
-    const says = (list: Loaded['files'], checked: boolean) => save(note(home), `${JSON.stringify({ rappter: soul.id, name, at: at.toISOString(), folder, checked, files: list.map(({ name: file, sha256 }) => ({ name: file, sha256 })) } satisfies Loaded, null, 1)}\n`);
+  recheck(home); // One that is loaded may have got limits in some other way than through here.
+  let took: Took;
+  try { took = await alone(home, () => put(soul, home, at)); }
+  catch (error) { const said = (error as Error).message === BUSY ? undefined : recheck(home); throw said ? new Error(`${(error as Error).message} ${said}`) : error; }
+  const said = recheck(home); // A limit that was set while it was at work.
+  if (!loaded(home)?.raptrs[soul.id]) throw new Error(said ?? `${soul.name} is not there any more.`);
+  return took;
+}
+async function put(soul: RappterSoulConfig, home: string, at: Date): Promise<Took> {
+  const { folder, url } = place(home), before = loaded(home), { name, guid, file, bytes, left } = layer(home, soul), path = join(folder, file), sha256 = hash(bytes);
+  if (before && before.folder !== folder) throw new Error(`Your Brainstem reads its agents from another folder than before (${before.folder}). First: raptr unload`);
+  const twin = Object.keys(before?.raptrs ?? {}).find(one => one !== soul.id && fileOf(one) === file);
+  if (twin) throw new Error(`${twin} is loaded, and its file has the same name. First: raptr unload ${twin}`);
+  try { await get(`${url}/health?user_guid=${NOBODY}`); } catch (error) { throw new Error(`Nothing was loaded: your Brainstem does not answer at ${url} (${(error as Error).message}). While the gateway runs, it starts it again within a minute.`); }
+  const was = before?.raptrs[soul.id], old = was && bytesOf(path), others = Object.entries(before?.raptrs ?? {}).filter(([one]) => one !== soul.id);
+  const next = (checked: boolean): Loaded => ({ folder, raptrs: { ...before?.raptrs, [soul.id]: { name, guid, at: at.toISOString(), sha256, checked } } });
+  try {
+    const base = await look(url, NOBODY);
+    // Written down before it is done: after a power cut in between, the next look takes it out.
+    says(home, next(false));
+    const kept = takeOut(home, folder, file, was?.sha256, at);
+    save(path, bytes);
+    const now = await look(url, guid), its = now.files.find(f => f.filename === file);
+    if (!its) throw new Error(`the Brainstem at ${url} reads its agents from another folder than ${folder}`);
+    if (!its.agents.includes(SELF)) throw new Error(`the Brainstem did not take it: ${now.refused(file)[0] ?? 'it did not load'}`);
+    const plain = await look(url, NOBODY), lost = base.works.filter(one => !now.works.includes(one) || !plain.works.includes(one));
+    if (lost.length) throw new Error(`the Brainstem's own ${lost.join(', ')} stopped working beside it`);
+    if (plain.files.some(f => f.filename === file && f.agents.length)) throw new Error('it answered a call that was not for it');
+    const doubles = now.refused(file).map(why => /agent name '([^']+)'/.exec(why)?.[1] ?? why);
+    let out: Record<string, string> = {}; try { out = z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(join(homeOf(home, soul.id), 'left-out.json'), 'utf8'))); } catch { /* none */ }
+    permitted(home, soul); // Its owner may have set a limit meanwhile.
+    says(home, next(true));
+    return { name, guid, took: its.agents.filter(one => one !== SELF && !doubles.includes(one)), kept, others: others.map(([, it]) => it.name),
+      left: [...Object.entries(out).map(([one, why]) => ({ file: one, why })), ...doubles.map(one => ({ file: one, why: 'the Brainstem has one of that name, and its own stays' })), ...left], history: remembers(home, soul, 'was loaded over the Brainstem', at) };
+  } catch (error) {
     try {
-      const kept = before ? takeOut(home, before, at) : [], base = await look(url);
-      // Written down before it is done: after a power cut in between, unload still knows every file.
-      says(mine, false);
-      for (const file of mine) save(join(folder, file.name), file.bytes);
-      const now = await look(url), who = soulName(soul.id);
-      if (!now.files.some(f => f.filename === who)) throw new Error(`the Brainstem at ${url} reads its agents from another folder than ${folder}`);
-      if (now.wrong(who)) throw new Error(`the Brainstem did not take who it is: ${now.wrong(who)}`);
-      const lost = base.files.map(f => f.filename).filter(file => !base.wrong(file) && now.wrong(file));
-      if (lost.length) throw new Error(`the Brainstem's own ${lost.join(', ')} stopped working beside it`);
-      // What it did not take has no business in its folder: it would try it again at every message.
-      const refused = mine.filter(file => now.wrong(file.name));
-      takeOut(home, { folder, files: refused }, at);
-      permitted(home, soul); // Its owner may have set a limit meanwhile.
-      says(mine.filter(file => !refused.includes(file)), true);
-      return { name, took: now.files.filter(f => f.filename !== who && files.has(f.filename) && !now.wrong(f.filename)).flatMap(f => f.agents),
-        left: [...refused.map(file => ({ file: file.name.slice(front(soul.id).length), why: now.wrong(file.name)! })), ...left], before: before && before.rappter !== soul.id ? before.name : undefined, kept };
-    } catch (error) {
-      const stuck: string[] = [], safely = (file: string, run: () => unknown) => { try { run(); } catch { stuck.push(file); } };
-      for (const file of mine) if (!ours.has(file.name) || !old.some(o => o.path === join(folder, file.name))) safely(join(folder, file.name), () => takeOut(home, { folder, files: [file] }, at));
-      for (const { path, bytes } of old) safely(path, () => { if (!existsSync(path) || !readFileSync(path).equals(bytes)) save(path, bytes); });
-      if (stuck.length) throw new Error(`Nothing was loaded: ${(error as Error).message}. These could not be put right: ${stuck.join(', ')}. raptr unload tries again.`);
-      safely(note(home), () => before ? save(note(home), `${JSON.stringify(before, null, 1)}\n`) : rmSync(note(home), { force: true }));
-      throw new Error(`Nothing was loaded: ${(error as Error).message}. ${before ? `${before.name} is there again.` : 'Your Brainstem is as it was.'}`);
-    }
-  });
+      if (!old || !bytesOf(path)?.equals(old)) takeOut(home, folder, file, sha256, at); // Changed by somebody meanwhile: aside, not lost.
+      if (old && !isThere(path)) save(path, old);
+      if (before) says(home, before); else rmSync(note(home), { force: true });
+    } catch (stuck) { throw new Error(`Nothing was loaded: ${(error as Error).message}. It could not be put right (${(stuck as Error).message}). raptr unload tries again.`); }
+    throw new Error(`Nothing was loaded: ${(error as Error).message}. ${old ? `${was!.name} is there as before.` : 'Your Brainstem is as it was.'}`);
+  }
 }
 
 /**
- * Whether what is loaded may still be there. Called whenever a rappter's traits or a card change, and before it is shown: one that got a
- * limit only OpenRappter keeps comes out at once, and so does one whose check was cut short. -> what to tell its owner, or nothing.
+ * Whether those that are loaded may still be there. Called whenever traits change, before they are shown, and by the gateway from time to
+ * time: one that got a limit only OpenRappter keeps comes out at once, and so does one whose check was cut short. The file of one that
+ * learned something or got other traits is written anew. With `history`, what became of each goes into it. -> what to tell the owner.
  */
-export function recheck(home = homeDir()): string | undefined {
-  let was: Loaded | undefined;
-  try { was = loaded(home); } catch { return undefined; } // load and unload say so.
-  if (!was) return undefined;
-  const out = (why: string) => { unload(home); return `${was!.name} was taken out of your Brainstem: ${why}`; };
-  if (!was.checked) return out('loading it was cut short.');
-  let soul: RappterSoulConfig = { id: was.rappter, name: was.name, description: '', agentsDir: was.folder }, known = false; // Its file can be gone; what its owner set for it still holds.
-  try { soul = JSON.parse(readFileSync(join(home, 'souls', `${was.rappter}.json`), 'utf8')) as RappterSoulConfig; known = true; } catch { /* as above */ }
-  try { permitted(home, soul); } catch (error) { return out((error as Error).message); }
-  if (!known) return undefined;
-  const now = layer(home, soul).files.get(soulName(soul.id)), then = was.files.find(f => f.name === soulName(soul.id));
-  return now && then && hash(now) !== then.sha256 ? `${was.name} is loaded over your Brainstem as it was before. To load it as it is now: raptr load ${was.rappter}` : undefined;
+export function recheck(home = homeDir(), history = false): string | undefined {
+  try {
+    let now: Loaded | undefined;
+    try { now = loaded(home); } catch { unload(home); return 'All that was loaded was taken out of your Brainstem: the note of it could not be read.'; }
+    const told: string[] = [];
+    for (const [id, it] of Object.entries(now?.raptrs ?? {})) {
+      const out = (why: string) => { unload(home, id); told.push(`${it.name} was taken out of your Brainstem: ${why}`); };
+      if (existsSync(join(home, 'over-brainstem.lock'))) alone(home, () => undefined); // One that is at work looks for itself when it is done.
+      if (!it.checked) { out('loading it was cut short.'); continue; }
+      let soul: RappterSoulConfig = { id, name: it.name, description: '', agentsDir: now!.folder }, known = false; // Its file can be gone; what its owner set for it still holds.
+      try { soul = soulOf(home, id); known = true; } catch { /* as above */ }
+      try { permitted(home, soul); } catch (error) { out((error as Error).message); continue; }
+      if (!known) continue;
+      alone(home, () => {
+        const here = loaded(home), mine = here?.raptrs[id], path = join(now!.folder, fileOf(id)), { bytes, name } = layer(home, soul), there = bytesOf(path);
+        if (mine && there && hash(there) === mine.sha256 && !there.equals(bytes)) { save(path, bytes); says(home, { ...here!, raptrs: { ...here!.raptrs, [id]: { ...mine, name, sha256: hash(bytes) } } }); }
+        const none = history ? remembers(home, soul) : undefined; if (none?.startsWith('Its history was not')) told.push(none);
+      });
+    }
+    return told.join('\n') || undefined;
+  } catch (error) { if ((error as Error).message === BUSY) return history ? undefined : 'A load or unload is at work right now; it looks at the limits again when it is done.'; throw error; }
 }

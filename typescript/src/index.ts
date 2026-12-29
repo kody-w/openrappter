@@ -579,6 +579,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         if (!owner) return;
         beBorn(home, owner);
       }
+      (await import('./estate/over-brainstem.js')).recheck(home, true); // Those over the Brainstem have a history of their own.
       // Only what two looks in a row see: LearnNew puts an ability there before it is tried, and takes it away when it fails.
       const learned = learnedNow(home), now = JSON.stringify(learned), same = now === seen;
       seen = now;

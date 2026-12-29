@@ -1,5 +1,8 @@
 ### Added
-- `raptr load maker` loads one of your rappters over your Brainstem, while it runs: its agents and who it is count from the next message. Loading another takes the first one out, and `raptr unload` leaves the plain Brainstem. The Brainstem's own files are never changed; if it does not take the rappter, everything is put back. `raptr load` alone shows which there are.
+- `raptr load maker` loads one of your rappters over your Brainstem, while it runs, beside those that are there. Each is one file that also works when you copy it into any Brainstem by hand. The Brainstem's own files are never changed; if it does not take the rappter, everything is put back. `raptr unload maker` takes it out, and `raptr unload` leaves the plain Brainstem.
+- Every AI has a guid. Send it as the first message of a conversation, or as `user_guid`, and that AI answers, with its own agents and its own memory, for that call only. It is the rule of the RAPP grail, and works with the Brainstem's own page and its saved chats.
+- Each AI has a memory of its own: its code and its data. No other AI is shown it.
+- `raptr story maker` shows the whole history of that AI, as a chain in which nothing can be changed unnoticed. `--back-to 12` brings back its code and data as they were at that entry.
 
 ### Fixed
 - The page about [the stack](docs/stack.md) said that OpenRappter stands beside the Brainstem and has nothing to do with it. It is built on it.

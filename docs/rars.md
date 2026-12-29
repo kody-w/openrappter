@@ -6,7 +6,7 @@
 
 New AIs keep coming, each with its own command, habits and strengths. OpenRappter meets that frontier for you: one place that knows them all.
 
-**Every AI is a rar**, a creature with its own nature. Claude Code is one, and so are Pi, Hermes, Grok and Muse. `raptr`, which came with OpenRappter, is one too: its strain shares an ancestor, a life on a grail Brainstem, and each of them grew its own character.
+**Every AI is a rar**, a creature with its own nature. Claude Code is one, and so are Pi, Hermes, Grok and Muse. `raptr`, which came with OpenRappter, is one too: its strain shares an ancestor, a life on a grail Brainstem, and each of them grew its own character. [The traits of a raptr](stack.md#the-traits-of-a-raptr): it is one file that works over any grail Brainstem, also copied there by hand; its guid calls it; and its code and its data are its memory.
 
     raptr rars                         who there is, and whom you have met
     raptr claude                       that rar itself, with everything you type after its name

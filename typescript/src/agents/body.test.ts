@@ -128,6 +128,15 @@ posix('ColdStore stores in pieces, compares, moves to the Trash and brings back 
   expect(readdirSync(home).filter(n => n.startsWith('.cold-store-'))).toEqual([]);
 }, 60_000);
 
+posix('where no card can be shown, a model cannot say yes for the person', () => {
+  const folder = join(home, 'films'); put(join(folder, 'a.txt'), 'words '.repeat(9000));
+  const say = (approved?: string) => { const r = spawnSync('python3', ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+from cold_store_agent import ColdStoreAgent
+print(ColdStoreAgent().perform(action='store', query='films', approved=sys.argv[1]))`, approved ?? ''], { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_ASKS: '' } }); return JSON.parse(r.stdout) as { status: string; message: string; approved?: string }; };
+  const first = say(); expect(first).toMatchObject({ status: 'error', message: expect.stringContaining('Nothing is done') }); expect(first.approved).toBeUndefined();
+  expect(say('None').status).toBe('error'); expect(existsSync(folder)).toBe(true);
+});
+
 posix('ColdStore leaves the folder when the copy is damaged, the repository is public, or it changed after the yes', async () => {
   const folder = join(home, 'work'), file = put(join(folder, 'a.txt'), 'words '.repeat(9000));
   for (const what of ['part', 'files.json']) {

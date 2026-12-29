@@ -38,6 +38,16 @@ export function command(text: string, tools: Tools): Command | undefined {
   return { tool, kwargs, ...(still.length ? { missing: still.map(n => `${n}="…"`).join(' ') } : {}) };
 }
 
+/** The same, but only when the line is nothing else: a tool, an action, and values only as name="value". "Git commit everything and push it"
+ * is a sentence, for somebody who thinks. */
+export function exactly(line: string, tools: Tools): Command | undefined {
+  const it = command(line, tools);
+  if (!it || it.missing || it.kwargs.action === undefined) return;
+  if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
+  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
+  return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
+}
+
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {

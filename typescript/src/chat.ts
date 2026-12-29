@@ -3,7 +3,7 @@ import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { saveEnv, loadEnv } from './env.js';
-import { command, readable } from './gateway/plain.js';
+import { exactly, readable } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 
 const NAME = 'openrappter';
@@ -60,8 +60,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
-  const named = command(message, agents);
-  if (named && !named.missing && named.kwargs.action !== undefined) {
+  const named = exactly(message.trim(), agents);
+  if (named) {
     try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
     catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }
   }
@@ -145,15 +145,20 @@ export async function matchAndExecuteAgent(
   const patterns: Record<string, string[]> = {
     Memory: ['remember', 'store', 'save', 'memorize', 'recall', 'what do you know', 'memory', 'remind me', 'forget'],
     Shell: ['run', 'execute', 'bash', 'ls', 'cat', 'read file', 'write file', 'list dir', 'command', '$'],
+    Weather: ['weather'], // Said anywhere, it means just this.
   };
+  // Most names are everyday words too (Message, Update, Web), so a name calls its agent only where the message begins with it.
+  const called = msgLower.replace(/^\s*(?:please\s+)?(?:(?:run|use|call|ask)\s+)?(?:the\s+)?/, '');
 
   // Find best matching agent
   let bestMatch: string | null = null;
   let bestScore = 0;
 
+  // Whole words only: "tools" holds an "ls", and "education" a "cat".
+  const said = (kw: string) => kw === '$' ? msgLower.includes(kw) : new RegExp(`(?<![\\p{L}\\p{N}_])${kw}(?![\\p{L}\\p{N}_])`, 'u').test(msgLower);
   // Check patterns first
   for (const [agentName, keywords] of Object.entries(patterns)) {
-    const score = keywords.filter(kw => msgLower.includes(kw)).length;
+    const score = keywords.filter(said).length;
     if (score > bestScore && agents.has(agentName)) {
       bestScore = score;
       bestMatch = agentName;
@@ -176,15 +181,15 @@ export async function matchAndExecuteAgent(
   ]);
 
   // Also check dynamically loaded agents by their descriptions
-  // but require the agent name to appear explicitly in the message,
+  // but require the message to begin with the agent name,
   // or require multiple non-stop-word matches against the description.
   for (const [agentName, agent] of agents) {
     if (agentName in patterns) continue; // Already checked
 
     const nameLower = agentName.toLowerCase();
 
-    // Direct agent name mention is a strong signal (score 3)
-    if (msgLower.includes(nameLower)) {
+    // Beginning with the agent name is a strong signal (score 3)
+    if (called.startsWith(nameLower) && !/^[\p{L}\p{N}_'’-]/u.test(called.slice(nameLower.length))) {
       const nameScore = 3;
       if (nameScore > bestScore && agents.has(agentName)) {
         bestScore = nameScore;

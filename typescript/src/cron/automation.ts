@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Step } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { modelUnavailable } from '../gateway/later.js';
-import { command, readable } from '../gateway/plain.js';
+import { command, exactly, readable } from '../gateway/plain.js';
 import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
 import { waitsForCard, type Waiting } from '../security/ask-first.js';
@@ -33,11 +33,8 @@ const words = (job: Pick<CronJob, 'agentId' | 'message'>) => createHash('sha256'
  * somebody who thinks: "Web search for news and sum it up" is no step. */
 export function named(message: string, agents: Agents): Step[] | undefined {
   const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-    const it = command(line, agents);
-    if (!it || it.missing || it.kwargs.action === undefined) return;
-    if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
-    const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
-    return bare.join(' ').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? { tool: it.tool, args: it.kwargs } : undefined;
+    const it = exactly(line, agents);
+    return it && { tool: it.tool, args: it.kwargs };
   });
   return steps.length && steps.every(s => !!s) ? steps : undefined;
 }

@@ -53,7 +53,7 @@ class HealthAgent(BasicAgent):
         disk = shutil.disk_usage(Path.home())
         lines.append(f"Disk: {disk.free / GB:.0f} of {disk.total / GB:.0f} GB free.")
         if disk.free < TIGHT * GB:
-            todo.append("The disk is tight: CleanUp look, then ColdStore look.")
+            todo.append("The disk is tight: CleanUp look" + (", then ColdStore look." if sys.platform != "win32" else "."))
         if hasattr(os, "getloadavg"):
             load, cores = os.getloadavg()[0], os.cpu_count() or 1
             lines.append(f"Load: {load:.1f} for {cores} cores.")

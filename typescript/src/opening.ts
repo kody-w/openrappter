@@ -1,0 +1,166 @@
+// The opening: what a person meets first. It finds something to think with by itself, does one real thing for them, and only then
+// offers the rest. Its order and its rules come from the desktop app's opening: nothing is asked before something needs it.
+import { plan, type Plan } from './estate/build.js';
+import { search } from './estate/find.js';
+
+export type Place = { name: string; url: string; models: string[] };
+export type Found = { token: string | null; here: Place[]; pack: Place[] };
+export type Local = { url: string; model?: string; only?: boolean; share?: boolean };
+/** Who answers: the words for it, and the one that steps in. */
+export type Thinker = { name: string; backup?: string };
+
+/** What the opening says and asks. `null` from a question: the person wants out. */
+export interface Ui {
+  hello(): void;
+  say(text: string): void;
+  ask(message: string, otherwise: string): Promise<string | null>;
+  yes(message: string, otherwise?: boolean): Promise<boolean | null>;
+  pick(message: string, options: { value: string; label: string; hint?: string }[]): Promise<string | null>;
+  busy(text: string): { say(text: string): void; stop(text: string): void };
+  answer(text: string, by?: string): void;
+  bye(text: string): void;
+}
+/** What the opening does, so that a test can go through it without a network, a sign-in or a model. */
+export interface Hands {
+  find(): Promise<Found>;
+  local(): Local | undefined;
+  keepLocal(set: Local): void;
+  /** Ask a model one question that needs a tool. */
+  tryLocal(at: { url: string; model?: string }): Promise<{ model: string; tools: boolean }>;
+  /** A model that fits this computer and is not here yet. */
+  fits(): Promise<{ model: string; gb: number } | { why: string }>;
+  download(model: string, say: (text: string) => void): Promise<{ url: string; model?: string }>;
+  signIn(show: (code: string, url: string) => void): Promise<string>;
+  /** `by`: the model that stepped in, when it was not the one that was asked. `doing`: what it is at. */
+  think(question: string, token: string | null, doing: (text: string) => void): Promise<{ text: string; by?: string }>;
+  look(): Promise<Plan>;
+  build(p: Plan): { names: string[]; first: string };
+  /** Is it running now, and does it come back after a restart? */
+  running(): Promise<boolean>;
+  stayOn(): Promise<string | undefined>;
+  done(): Promise<void>;
+}
+
+/** What Enter asks. Safe on every computer, needs no permission, and is about something of theirs. */
+export const FIRST = 'How is this computer doing?';
+const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
+/** Models of a server that can hold a conversation, by their names. */
+export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
+/** `OpenferenceLabs/Qwen4-35B-A3B-GGUF:IQ3_XXS` is no name to greet somebody with. */
+export const short = (model: string) => model.split('/').at(-1)!.replace(/:latest$/, '').replace(/[-_]?gguf(?::\S+)?$/i, '').replace(/[-_](?:uncensored|instruct|it|chat|q\d\w*)(?=[-_:]|$)/gi, '') || model;
+const from = (p: Place, pack: Place[]) => pack.includes(p) ? `from ${p.name}` : 'on this computer';
+
+/** Someone to think with, from what is here. Nothing is asked: a sign-in of theirs goes first, then a model on this computer, then one of the pack. */
+export async function settle(found: Found, hands: Pick<Hands, 'local' | 'keepLocal' | 'tryLocal'>, tried = new Set<string>()): Promise<Thinker | null> {
+  const set = hands.local(), places = [...found.here, ...found.pack].flatMap(p => talkers(p.models).slice(0, 3).map(model => ({ p, model }))).filter(c => !tried.has(`${c.p.url} ${c.model}`));
+  const words = ({ p, model }: { p: Place; model: string }) => `${short(model)} ${from(p, found.pack)}`;
+  if (found.token && !set?.only) {
+    if (set) return { name: 'GitHub Copilot', backup: set.model ? short(set.model) : 'your own model' };
+    if (!places.length) return { name: 'GitHub Copilot' };
+    hands.keepLocal({ url: places[0].p.url, model: places[0].model }); // It answers when the cloud does not.
+    return { name: 'GitHub Copilot', backup: words(places[0]) };
+  }
+  if (set && !tried.has(`${set.url} ${set.model}`)) return { name: set.model ? short(set.model) : 'your own model' };
+  let talks: typeof places[number] | undefined;
+  for (const c of places) {
+    const { tools } = await hands.tryLocal({ url: c.p.url, model: c.model }).catch(() => ({ tools: undefined }));
+    if (tools === undefined) { tried.add(`${c.p.url} ${c.model}`); continue; }
+    if (tools) { talks = c; break; }
+    talks ??= c; // One that can only talk is better than none.
+  }
+  if (!talks) return null;
+  hands.keepLocal({ url: talks.p.url, model: talks.model });
+  return { name: words(talks) };
+}
+
+/** Nothing here thinks yet: the person chooses once. Null: not now. */
+async function choose(ui: Ui, hands: Hands, found: Found): Promise<Thinker | null> {
+  for (;;) {
+    const fits = await hands.fits();
+    const how = await ui.pick('I need something to think with. What suits you?', [
+      { value: 'github', label: 'My GitHub account', hint: 'it needs Copilot; you type a short code on any device' },
+      ...('model' in fits ? [{ value: 'model', label: 'A model on this computer', hint: `${fits.gb} GB to download, no account, nothing leaves this computer` }] : []),
+      { value: 'later', label: 'Not now' },
+    ]);
+    if (!how || how === 'later') return null;
+    let b: ReturnType<Ui['busy']> | undefined;
+    try {
+      if (how === 'github') {
+        found.token = await hands.signIn((code, url) => { ui.say(`Open ${url} and type\n\n    ${code}\n`); b = ui.busy('Waiting for you there'); });
+        b?.stop('You are signed in.');
+        return await settle(found, hands);
+      }
+      if (!('model' in fits)) continue;
+      b = ui.busy(`Downloading ${fits.model}`);
+      const at = await hands.download(fits.model, text => b!.say(`Downloading ${fits.model}: ${text}`));
+      hands.keepLocal(at); b.stop(`${short(fits.model)} is here.`);
+      return { name: `${short(fits.model)} on this computer` };
+    } catch (error) { const why = `That did not work: ${error instanceof Error ? error.message : error}`; if (b) b.stop(why); else ui.say(why); }
+  }
+}
+
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const list = (names: string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+export async function opening(ui: Ui, hands: Hands): Promise<void> {
+  const later = 'Go on any time: openrappter onboard';
+  ui.hello();
+  // What is here is looked up while they read.
+  const b = ui.busy('Looking for something to think with');
+  const found = await hands.find();
+  let thinker = await settle(found, hands);
+  b.stop(thinker ? `I think with ${thinker.name}.${thinker.backup ? ` If that is ever out, ${thinker.backup} steps in.` : ''}` : 'Nothing here thinks yet.');
+  thinker ??= await choose(ui, hands, found);
+
+  if (thinker) {
+    let question = await ui.ask('What can I do for you? Say it in your own words.', FIRST);
+    if (question === null) return ui.bye(later);
+    const tried = new Set<string>();
+    let stoodIn = false; // Said once.
+    while (question) {
+      const w = ui.busy('On it');
+      try {
+        const { text, by } = await hands.think(question, found.token, text => w.say(text));
+        w.stop('Here it is.'); ui.answer(text, by && !stoodIn ? `${thinker!.name} did not answer, so ${short(by)} did.` : undefined);
+        stoodIn ||= !!by;
+        await hands.done();
+      } catch (error) {
+        w.stop(`${thinker!.name} did not answer: ${error instanceof Error ? error.message : error}`);
+        // The same question goes to whoever is next. Nobody types it twice.
+        const set = hands.local(); if (set) tried.add(`${set.url} ${set.model}`);
+        found.token = null;
+        thinker = await settle(found, hands, tried) ?? await choose(ui, hands, found);
+        if (!thinker) break;
+        ui.say(`I try it with ${thinker.name}.`);
+        continue;
+      }
+      question = await ui.ask('Anything else? Enter goes on.', '');
+      if (question === null) return ui.bye(later);
+    }
+  }
+
+  const look = await ui.yes(`May I look for agents and skills you already have on this computer? I only read.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`);
+  if (look === null) return ui.bye(later);
+  if (look) {
+    const l = ui.busy('Looking'), p = await hands.look().catch(() => null);
+    const agents = p?.rappters.reduce((n, r) => n + r.agents.length, 0) ?? 0, skills = p?.rappters.reduce((n, r) => n + r.skills.length, 0) ?? 0;
+    if (!p) l.stop('I could not finish looking. Any time: openrappter estate');
+    else if (!agents && !skills) l.stop('None yet. Say "make an agent that…" and I write you one.');
+    else {
+      l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
+      const make = await ui.yes(`Shall I make ${p.rappters.length === 1 ? 'a rappter' : `${p.rappters.length} rappters`} of them: ${list(p.rappters.map(r => r.name))}? Your files stay where they are.`);
+      if (make === null) return ui.bye(later);
+      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: openrappter estate ask ${first} "What can you do?"\nTake it back: openrappter estate undo`); }
+    }
+  }
+
+  // Last, so that it starts with everything that is there by now.
+  if (!await hands.running()) {
+    const stay = await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
+    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: openrappter --daemon` : 'I stay on.'); }
+  }
+  await hands.done();
+  ui.bye(thinker ? 'Talk to me: openrappter        More, when you want it: openrappter onboard --more' : later);
+}
+
+export const lookAtHome = async (root: string, home: string) => plan(await search(root, { stop: AbortSignal.timeout(20_000), skip: [home] }));

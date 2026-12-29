@@ -1263,7 +1263,14 @@ function Main {
     }
 
     # ── Copilot SDK setup ──
-    if (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
+    # The opening (openrappter onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a
+    # model by itself, so nothing about that is asked before it.
+    $setUp = Join-Path $HOME_DIR "config.json"
+    $opens = -not $NoOnboard -and -not $NoPrompt -and -not $compact -and -not [Console]::IsInputRedirected -and
+        -not ((Test-Path $setUp) -and (Select-String -Path $setUp -Pattern '"setupComplete": *true' -Quiet))
+    if ($opens) {
+        Write-Info "Almost there"
+    } elseif (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
         ($compact -or (Test-Path "$env:USERPROFILE\.brainstem\src\rapp_brainstem\brainstem.py"))) {
         $entry = Join-Path $InstallDir "typescript\dist\index.js"
         $loginArgs = @('login', '--remote', '--if-needed')
@@ -1339,32 +1346,25 @@ function Main {
     Write-Host "  $msg" -ForegroundColor DarkGray
     Write-Host ""
 
-    # ── What's next ──
-    Write-Host "  What's next" -ForegroundColor Green
-    Write-Host "  ===========" -ForegroundColor DarkGray
-    Write-Kv "Setup wizard" "openrappter onboard"
-    Write-Kv "Check status" "openrappter --status"
-    Write-Kv "List agents"  "openrappter --list-agents"
-    Write-Kv "Chat"         'openrappter "hello"'
-    Write-Kv "Start gateway" "openrappter --daemon"
-    if ($Method -eq "git") {
-        Write-Kv "Install dir" $InstallDir
-        Write-Kv "Update"      "Run this installer again with -Method git"
-    } else {
-        Write-Kv "Method"      "npm global"
-        Write-Kv "Update"      "npm update -g openrappter"
-    }
-    Write-Host ""
-
-    # Auto-run onboard wizard
-    if (-not $NoOnboard -and $openrappterBin) {
-        Write-Info "Running setup wizard..."
-        Write-Host ""
-        try {
-            & openrappter onboard
-        } catch {
-            Write-Info "Setup wizard skipped. Run 'openrappter onboard' to complete setup."
+    if (-not $opens) {
+        # ── What's next ──
+        Write-Host "  What's next" -ForegroundColor Green
+        Write-Host "  ===========" -ForegroundColor DarkGray
+        Write-Kv "Begin" "openrappter onboard"
+        Write-Kv "Check status" "openrappter --status"
+        Write-Kv "List agents"  "openrappter --list-agents"
+        Write-Kv "Chat"         'openrappter "hello"'
+        Write-Kv "Start gateway" "openrappter --daemon"
+        if ($Method -eq "git") {
+            Write-Kv "Install dir" $InstallDir
+            Write-Kv "Update"      "Run this installer again with -Method git"
+        } else {
+            Write-Kv "Method"      "npm global"
+            Write-Kv "Update"      "npm update -g openrappter"
         }
+        Write-Host ""
+    } elseif ($openrappterBin) {
+        try { & openrappter onboard } catch { Write-Info "Begin any time: openrappter onboard" }
     }
 
     # Footer

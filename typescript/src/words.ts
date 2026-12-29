@@ -7,7 +7,8 @@ const elsewhere: Record<string, string> = {
   config: 'Settings are the files config.json and config.json5 in ~/.openrappter.',
 };
 
-const page = 'http://localhost:18790 in the browser, while OpenRappter runs', log = 'the file gateway.log in ~/.openrappter (everything)';
+const port = /^\d+$/.test(process.env.OPENRAPPTER_PORT ?? '') ? process.env.OPENRAPPTER_PORT : 18790;
+const page = `http://localhost:${port} in the browser, while OpenRappter runs`, log = 'the file gateway.log in ~/.openrappter (everything)';
 const channels = `the Channels page, at ${page}. The keys go into the file .env in ~/.openrappter`;
 /** Words people try because other programs have them, and what does it here. Only when such a word stands alone. */
 const instead: Record<string, string> = {
@@ -62,6 +63,8 @@ export function readWords(words: string[], commands: string[], under: (command: 
  * `help me move house` is still something to say.
  */
 export function helpWords(args: string[], program: Command): string[] {
+  // An AI writes `tools --json run Memory`. What these two answer is JSON anyway.
+  if (args[0] === 'tools' && args[1] === '--json' && (args[2] === 'run' || args[2] === 'show')) return ['tools', ...args.slice(2)];
   if (args[0]?.toLowerCase() !== 'help') return args;
   if (args.length === 2 && args[1] === '--all') return ['--help', '--all'];
   let at: Command | undefined = program;
@@ -78,8 +81,9 @@ export function refuseUnknownWords(program: Command): void {
     const known = command.registeredArguments;
     const words = command.args.slice(known.length).join(' ');
     // `estate make` lands at `estate look`, the one that runs when nothing is said. Nobody typed that name, so speak of `estate`.
-    const parent = command.parent, unsaid = parent?.parent && (parent as unknown as { _defaultCommandName?: string })._defaultCommandName === command.name() &&
-      !(program as unknown as { rawArgs?: string[] }).rawArgs?.includes(command.name());
+    // Its name can stand further on all the same: `tools runn Memory list`.
+    const parent = command.parent, raw = (program as unknown as { rawArgs?: string[] }).rawArgs ?? [];
+    const unsaid = parent?.parent && (parent as unknown as { _defaultCommandName?: string })._defaultCommandName === command.name() && raw[raw.indexOf(parent.name()) + 1] !== command.name();
     const said = unsaid ? parent : command, path: string[] = [];
     for (let c: Command | null = said; c?.parent; c = c.parent) path.unshift(c.name());
     const name = ['openrappter', ...path].join(' ');

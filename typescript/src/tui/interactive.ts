@@ -7,9 +7,14 @@ import chalk from 'chalk';
 import readline from 'readline';
 import { forSpeech, speakAloud } from '../channels/speak.js';
 import type { Assistant } from '../agents/Assistant.js';
+import type { BasicAgent } from '../agents/BasicAgent.js';
+import { withoutAi } from '../chat.js';
+import { modelUnavailable } from '../gateway/later.js';
 
 export interface InteractiveChatOptions {
   assistant: Assistant;
+  /** What it can use when no AI answers. */
+  agents?: Map<string, BasicAgent>;
   emoji?: string;
   name?: string;
   version?: string;
@@ -35,6 +40,17 @@ export function handleCommand(
     default:
       return chalk.yellow(`Unknown command: /${cmd}`);
   }
+}
+
+/** What stands in the window when the AI did not answer. */
+export async function whenNoAnswer(message: string, error: unknown, agents: Map<string, BasicAgent> = new Map()): Promise<string> {
+  const why = error instanceof Error ? error.message : String(error);
+  // It may have done what was asked, or half of it, before it broke off. Then nothing is done here: it could be done twice.
+  const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
+  if (used.length) return `${chalk.red(`Error: ${why}`)}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`;
+  const said = await withoutAi(message, agents, error).catch(() => undefined);
+  if (said) return said;
+  return chalk.red(`Error: ${why}`) + (modelUnavailable(error) && agents.size ? '\nWhat works without an AI: ask me "what can you do?"' : '');
 }
 
 export async function startInteractiveChat(opts: InteractiveChatOptions): Promise<void> {
@@ -71,8 +87,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
 
       process.stdout.write(chalk.green(`\n${emoji}: `));
+      let fullResponse = '';
       try {
-        let fullResponse = '';
         const result = await assistant.getResponseStreaming(
           trimmed,
           (delta) => {
@@ -100,8 +116,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
           }
         }
       } catch (err) {
-        process.stdout.write('\n');
-        console.log(chalk.red(`Error: ${(err as Error).message}`));
+        // Where the AI broke off in the middle, what it said stands.
+        console.log(fullResponse ? chalk.red(`\nError: ${(err as Error).message}`) : await whenNoAnswer(trimmed, err, opts.agents));
         console.log('');
       }
       prompt();

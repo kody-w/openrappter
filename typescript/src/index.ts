@@ -1142,7 +1142,7 @@ async function interactiveMode(): Promise<void> {
   });
 
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ assistant, emoji: EMOJI, name: NAME, version: VERSION });
+  await startInteractiveChat({ assistant, agents, emoji: EMOJI, name: NAME, version: VERSION });
 }
 
 // Bar command — launch macOS bar app or TUI bar

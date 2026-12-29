@@ -147,7 +147,8 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
-    const did = await assistant.plain?.(question.text).catch(() => undefined);
+    // Where the AI used a tool before it broke off, this could do the same thing a second time.
+    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await assistant.plain?.(question.text).catch(() => undefined);
     if (did) return did;
     const known = await assistant.recollect?.(question.text).catch(() => undefined);
     return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');

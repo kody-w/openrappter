@@ -236,9 +236,14 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
+    return this.noting(() => this.respond(message, onDelta, memoryContext, conversationKey, signal));
+  }
+
+  /** One turn, with what its tools did: in the answer, or on the error when there is none. */
+  private async noting(turn: () => Promise<AssistantResponse>): Promise<AssistantResponse> {
     const mine: string[] = [], steps: Step[] = [];
     this.stepsOf.set(mine, steps);
-    try { return { ...await this.ran.run(mine, () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal))), steps }; }
+    try { return { steps, ...await this.ran.run(mine, () => duringTask(turn)) }; }
     catch (error) {
       if (error instanceof Error && steps.length) Object.assign(error, { ran: steps }); // Whoever tries again should know what is done already.
       throw error;
@@ -366,7 +371,7 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return this.ran.run([], () => duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal)));
+    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal));
   }
 
   private async streamResponse(
@@ -401,7 +406,8 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    add(history, { role: 'user', content: message });
+    let userMessage: Message = { role: 'user', content: message };
+    add(history, userMessage);
 
     let rounds = 0;
     const maxRounds = this.config.maxToolRounds ?? 10;
@@ -411,6 +417,7 @@ const now = learn.getLoadedAgents();
       signal?.throwIfAborted(); // Stopped: no further call to the model.
       if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
       history = this.compactHistory(history, key);
+      if (rounds === 1) userMessage = history[history.length - 1];
 
       let fullContent = '';
       const toolCallAccumulator = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
@@ -467,6 +474,8 @@ const now = learn.getLoadedAgents();
             toolCallAccumulator.clear();
             continue;
           }
+          // Nothing came of it: it will be asked again, and must not stand there as something still to do.
+          if (!fullContent && history.at(-1) === userMessage) history.pop();
           throw lastError;
         }
       }

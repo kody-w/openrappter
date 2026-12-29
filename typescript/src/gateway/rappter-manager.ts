@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import type { Assistant } from '../agents/Assistant.js';
+import { forSpeech } from '../channels/speak.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import {
   type SoulTemplate,
@@ -19,6 +20,10 @@ import {
   templateToConfig,
 } from './soul-templates/index.js';
 import { SoulStore } from './soul-store.js';
+import { dirname } from 'node:path';
+import { HOME_DIR } from '../env.js';
+import { chosen, split } from './senses.js';
+import { setTraits, traitsOf, type Traits } from './traits.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -43,6 +48,8 @@ export interface RappterSoulConfig {
   model?: string;
   /** Personality/identity override */
   systemPrompt?: string;
+  /** What it comes with. What the owner sets (traits.json) goes before it. */
+  traits?: Traits;
 }
 
 export interface RappterSoulStatus {
@@ -56,6 +63,7 @@ export interface RappterSoulStatus {
   invocationCount: number;
   model?: string;
   systemPrompt?: string;
+  traits: Traits;
 }
 
 /**
@@ -161,6 +169,8 @@ export const MAX_SOUL_SUMMON_DEPTH = 3;
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
 export type ThinksWith = () => { githubToken?: string; model?: string };
+/** Read for every question, so a change counts at once. */
+type TraitsNow = () => Traits;
 
 export class RappterSoul {
   readonly id: string;
@@ -170,7 +180,7 @@ export class RappterSoul {
   private _loadedAt: number;
   private _invocationCount: number = 0;
 
-  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner, private readonly thinksWith?: ThinksWith) {
+  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner, private readonly thinksWith?: ThinksWith, private readonly traitsNow: TraitsNow = () => config.traits ?? {}, private readonly home = HOME_DIR) {
     this.id = config.id;
     this.config = config;
     this.agents = agents;
@@ -188,8 +198,10 @@ export class RappterSoul {
     defaults: { agents: Map<string, BasicAgent> },
     summoner?: SoulSummoner,
     thinksWith?: ThinksWith,
+    traitsNow?: TraitsNow,
+    home?: string,
   ): Promise<RappterSoul> {
-    if (config.agentsDir || config.skillsDir) return new RappterSoul(config, new Map(), summoner, thinksWith);
+    if (config.agentsDir || config.skillsDir) return new RappterSoul(config, new Map(), summoner, thinksWith, traitsNow, home);
     let agentMap = new Map(defaults.agents);
 
     // Apply whitelist
@@ -207,7 +219,7 @@ export class RappterSoul {
       }
     }
 
-    return new RappterSoul(config, agentMap, summoner, thinksWith);
+    return new RappterSoul(config, agentMap, summoner, thinksWith, traitsNow, home);
   }
 
   /**
@@ -262,7 +274,7 @@ export class RappterSoul {
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
     this.agents = own;
-    const { githubToken, model } = this.thinksWith?.() ?? {};
+    const { githubToken, model } = this.thinksWith?.() ?? {}, { voice = false, speaker, style, senses: names } = this.traitsNow(), senses = chosen(this.home, names);
     const fresh = () => new Assistant(own, { name: this.config.name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
     const thinker = sessionId ? this.thinker ??= fresh() : fresh();
@@ -271,9 +283,12 @@ export class RappterSoul {
       if (!this.config.model && model) thinker.setModel(model);
       if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
-    const { content, agentLogs } = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`);
+    thinker.setSenses(voice, senses.map(s => s.system_prompt));
+    const { content, agentLogs } = await thinker.getResponse(message, undefined, style && `How your owner wants you to answer: ${style}`, `rappter:${this.id}:${sessionId ?? randomUUID()}`);
+    const { answer: response, parts } = split(content, ['|||VOICE|||', ...senses.map(s => s.delimiter)]), heard = parts.get('|||VOICE|||');
+    const said = Object.fromEntries(senses.filter(s => parts.get(s.delimiter)).map(s => [s.response_key, parts.get(s.delimiter)]));
     return { soulId: this.id, soulName: this.config.name, durationMs: Date.now() - start,
-      result: JSON.stringify({ status: 'success', soul: this.id, response: content.split('|||VOICE|||')[0].trim(), agentLogs }) };
+      result: JSON.stringify({ ...said, status: 'success', soul: this.id, response, senses: senses.filter(s => said[s.response_key]).map(s => ({ name: s.name, key: s.response_key })), voice_mode: voice, ...(voice ? { voice_response: heard || forSpeech(response), speaker } : {}), agentLogs }) };
   }
   private thinker?: Assistant;
   private readonly turns = new Map<string, Promise<unknown>>();
@@ -371,6 +386,7 @@ export class RappterSoul {
       invocationCount: this._invocationCount,
       model: this.config.model,
       systemPrompt: this.config.systemPrompt,
+      traits: this.traitsNow(),
     };
   }
 
@@ -422,6 +438,8 @@ export class RappterManager {
       { agents: this.defaultAgents },
       (params, chain) => this.summonInternal(params, chain),
       () => this.thinksWith?.() ?? {},
+      () => traitsOf(this.home, config.id, config.traits),
+      this.home,
     );
     this.souls.set(config.id, soul);
 
@@ -450,6 +468,15 @@ export class RappterManager {
     const config = soul.config;
     await this.unloadSoul(soulId);
     return this.loadSoul(config);
+  }
+
+  private get home() { return dirname(this.store.soulsDir); }
+  /** What makes this rappter its own: voice mode, its voice, how it answers. Counts from its next question. */
+  traits(soulId: string, change?: Parameters<typeof setTraits>[2]): Traits {
+    const soul = this.souls.get(soulId);
+    if (!soul) throw new Error(`Soul not found: ${soulId}`);
+    if (change) setTraits(this.home, soulId, change);
+    return traitsOf(this.home, soulId, soul.config.traits);
   }
 
   /** Get a soul by ID */

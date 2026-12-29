@@ -50,6 +50,10 @@ export interface AssistantConfig {
   maxRequestBytes?: number;
   /** False: only the agents that were given, without those in the home's agents folder */
   homeAgents?: boolean;
+  /** False: it writes no second, short answer to be heard (default: it does) */
+  voice?: boolean;
+  /** What else to add after the answer, each with its own mark (gateway/senses.ts) */
+  senses?: string[];
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -189,6 +193,10 @@ const now = learn.getLoadedAgents();
   /** Hot-swap the model without restarting. Takes effect on the next message. */
   setModel(model: string): void {
     this.config.model = model;
+  }
+
+  setSenses(voice: boolean, prompts: string[]): void {
+    Object.assign(this.config, { voice, senses: prompts });
   }
 
   /**
@@ -689,7 +697,9 @@ ${agentList}
 - Infer reasonable parameters from context when the user doesn't specify them explicitly.
 </agent_usage>
 
-<response_format>
+${this.config.voice === false ? `<response_format>
+Use **bold** for emphasis, \`code blocks\` for technical content, and lists and headings only where they help.
+</response_format>` : `<response_format>
 CRITICAL: You must structure your response in TWO distinct parts separated by the delimiter |||VOICE|||
 
 1. FIRST PART (before |||VOICE|||): Your full formatted response
@@ -717,7 +727,13 @@ Here's the analysis you requested:
 
 |||VOICE|||
 Revenue's up 12 percent and customers are happier - looking good this quarter.
-</response_format>`;
+</response_format>`}${this.config.senses?.length ? `
+
+<senses>
+After all of that, add each of these, in this order:
+
+${this.config.senses.join('\n\n')}
+</senses>` : ''}`;
   }
 }
 

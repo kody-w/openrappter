@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RappterManager } from '../gateway/rappter-manager.js';
 import { SoulStore } from '../gateway/soul-store.js';
+import { addSense, newSense, sensesIn } from '../gateway/senses.js';
+import { EVERYBODY, setTraits } from '../gateway/traits.js';
 
 let dir: string, server: Server, asked: { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] }[];
 const answers: object[] = [], before = { ...process.env };
@@ -61,3 +63,56 @@ it('questions of one session wait for each other, and those without one know not
   await Promise.all([soul.invoke('c'), soul.invoke('d')]);
   expect([words(2), words(3)].sort()).toEqual([['c'], ['d']]);
 }, 30_000);
+
+it('each rappter has its own voice mode, off unless switched on, and a change counts at once', async () => {
+  const manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), own = { description: 'A test', agentsDir: join(dir, 'none') };
+  const quiet = await manager.loadSoul({ id: 'quiet', name: 'Quiet', ...own }), born = await manager.loadSoul({ id: 'born', name: 'Born', ...own, traits: { voice: true, speaker: 'Daniel' } });
+  const ask = async (soul: typeof quiet, content: string) => { answers.push({ content }); return JSON.parse((await soul.invoke('Hi', { sessionId: 's' })).result) as object; };
+  const prompt = () => asked.at(-1)!.messages[0].content;
+
+  expect(await ask(quiet, 'Hello.')).toMatchObject({ response: 'Hello.', voice_mode: false });
+  expect(prompt()).not.toContain('|||VOICE|||');
+  expect(await ask(born, 'Hello there.|||VOICE|||Hey.')).toMatchObject({ response: 'Hello there.', voice_mode: true, voice_response: 'Hey.', speaker: 'Daniel' });
+
+  // In a session that goes on. A model that forgets the short answer is still heard.
+  expect(manager.traits('quiet', { voice: true, style: 'in Spanish' })).toEqual({ voice: true, style: 'in Spanish' });
+  expect(await ask(quiet, '**Hola** `x`')).toMatchObject({ voice_mode: true, voice_response: 'Hola' });
+  expect(prompt()).toContain('|||VOICE|||'); expect(prompt()).toContain('in Spanish');
+
+  // One goes before all, all before how it came, and taking it back leaves that.
+  setTraits(dir, EVERYBODY, { voice: false });
+  expect([quiet.getStatus().traits.voice, born.getStatus().traits.voice]).toEqual([true, false]);
+  setTraits(dir, EVERYBODY, { voice: null }); manager.traits('quiet', { voice: null, style: null });
+  expect([quiet.getStatus().traits, born.getStatus().traits.voice]).toEqual([{}, true]);
+
+  writeFileSync(join(dir, 'traits.json'), '{ broken');
+  expect(await ask(quiet, 'Still here.')).toMatchObject({ response: 'Still here.' });
+  expect(() => setTraits(dir, 'quiet', { voice: true })).toThrow(); // And what cannot be read is not written over.
+}, 30_000);
+
+it('senses are read as data, chosen for each rappter, and come beside the answer in any order', async () => {
+  const manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), soul = await manager.loadSoul({ id: 'x', name: 'X', description: 'A test', agentsDir: join(dir, 'none') });
+  expect([...sensesIn(dir).keys()]).toEqual(['eli5', 'emoji', 'haiku', 'headline', 'tldr']);
+  expect(sensesIn(dir).get('eli5')!.system_prompt).toContain('("a cookie, which is a tiny note your browser remembers")');
+  newSense(dir, 'pirate', 'your answer as a "pirate" would\nshout it');
+  expect(sensesIn(dir).get('pirate')).toMatchObject({ delimiter: '|||PIRATE|||', response_key: 'pirate_response' });
+  expect(sensesIn(dir).get('pirate')!.system_prompt).toContain('as a "pirate" would shout it');
+
+  manager.traits('x', { voice: true, senses: ['emoji', 'pirate', 'gone'] });
+  answers.push({ content: 'Yes.|||PIRATE|||Arr!|||PIRATE|||Again|||VOICE||||||VOICE|||Yep.|||EMOJI|||👍' });
+  const said = JSON.parse((await soul.invoke('Really?')).result) as object;
+  expect(said).toMatchObject({ response: 'Yes.', voice_response: 'Yep.', emoji_response: '👍', pirate_response: 'Arr!', senses: [{ name: 'emoji' }, { name: 'pirate' }] });
+  expect(asked.at(-1)!.messages[0].content).toContain('|||PIRATE|||');
+  manager.traits('x', { voice: null, senses: null });
+  answers.push({ content: 'No.' });
+  expect(JSON.parse((await soul.invoke('And now?')).result)).toMatchObject({ response: 'No.', senses: [] });
+  expect(asked.at(-1)!.messages[0].content).not.toContain('|||');
+});
+
+it('a file that is no sense is refused, and nothing in it runs', () => {
+  const good = `name = 'x'\ndelimiter = "|||X|||"\nresponse_key = "x_response"\nsystem_prompt = "After your main reply, append |||X||| and one more line."\n`;
+  expect(addSense(dir, `import os\nopen(${JSON.stringify(join(dir, 'ran'))}, 'w')\n${good}`, 'x_sense.py').name).toBe('x');
+  expect(existsSync(join(dir, 'ran'))).toBe(false);
+  for (const [bad, file] of [[good, 'voice_sense.py'], [good, '../x.py'], [good, 'y_sense.py'], [good.replace('"|||X|||"', '"X"'), 'x_sense.py'], [good.replace('"x_response"', 'open("f")'), 'x_sense.py'], [good.replace('append |||X|||', 'append'), 'x_sense.py']])
+    expect(() => addSense(dir, bad, file), file).toThrow('is not a sense');
+});

@@ -97,7 +97,45 @@ export function registerEstateCommand(program: Command): void {
     manager.thinksWith = () => ({ githubToken: token ?? undefined, model: process.env.OPENRAPPTER_MODEL });
     const rappter = await manager.loadSoul(config), { result, error } = await rappter.invoke(question);
     if (error) throw new Error(error);
-    console.log(JSON.parse(result).response ?? result);
+    const answer = JSON.parse(result) as { response?: string; voice_response?: string; speaker?: string; senses?: { name: string; key: string }[] }, { response, voice_response, speaker, senses = [] } = answer;
+    console.log(response ?? result);
+    for (const { name, key } of senses) console.log(`\n[${name}] ${(answer as Record<string, unknown>)[key] as string}`);
+    if (voice_response) await (await import('../channels/speak.js')).speakAloud(voice_response, speaker);
     process.exit(0);
+  }));
+  cmd.command('traits [rappter]').description('What makes a rappter its own: voice mode, its voice, how it answers. "all" is for every one of them')
+    .option('--voice <on|off>', 'Voice mode: it also says its answer, in short').option('--speaker <name>', 'The voice it speaks with, such as Daniel').option('--senses <names>', 'What else comes with its answer, such as emoji,eli5; none for nothing').option('--style <words>', 'How it answers, in your words').option('--reset', 'Back to how it came')
+    .action(safe(async (id: string | undefined, o: { voice?: string; speaker?: string; style?: string; senses?: string; reset?: boolean }) => {
+      const [{ EVERYBODY, setTraits, traitsOf }, { sensesIn }, { SoulStore }] = await Promise.all([import('../gateway/traits.js'), import('../gateway/senses.js'), import('../gateway/soul-store.js')]);
+      const mine = await new SoulStore(join(homeDir(), 'souls')).list();
+      if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw new Error(`There is no rappter called ${id}. Yours: ${mine.map(c => c.id).join(', ') || 'none yet, make some with openrappter estate'}.`);
+      if (o.voice !== undefined && o.voice !== 'on' && o.voice !== 'off') throw new Error('--voice is on or off.');
+      const senses = o.senses === undefined ? undefined : o.senses === 'none' ? [] : o.senses.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), there = sensesIn(homeDir());
+      const unknown = senses?.find(s => !there.has(s));
+      if (unknown) throw new Error(unknown === 'voice' ? 'Voice mode has its own switch: --voice on.' : `There is no sense called ${unknown}. There are: ${[...there.keys()].join(', ')}. Make one: openrappter estate senses new ${unknown} "what it should say"`);
+      const set = { ...(o.reset ? { voice: null, speaker: null, style: null, senses: null } : {}), ...(senses ? { senses } : {}), ...(o.voice ? { voice: o.voice === 'on' } : {}), ...(o.speaker !== undefined ? { speaker: o.speaker } : {}), ...(o.style !== undefined ? { style: o.style } : {}) };
+      if (Object.keys(set).length) {
+        if (!id) throw new Error('Say which rappter, or all.');
+        setTraits(homeDir(), id, set);
+      }
+      for (const c of mine) if (!id || id === EVERYBODY || c.id === id) {
+        const { voice, speaker, style, senses: also } = traitsOf(homeDir(), c.id, c.traits);
+        console.log(`${c.emoji ?? '🦖'} ${c.id}: voice mode ${voice ? 'on' : 'off'}${speaker ? `, speaks as ${speaker}` : ''}${also?.length ? `, also says it as ${also.join(', ')}` : ''}${style ? `, answers: ${style}` : ''}`);
+      }
+      if (!mine.length) console.log('There are no rappters yet. Make some: openrappter estate');
+    }));
+  const senses = cmd.command('senses').description('Other ways a rappter can say its answer as well: emoji, for a five-year-old, a headline, and your own');
+  senses.command('list', { isDefault: true }).description('Those there are').action(safe(async () => {
+    const { sensesDir, sensesIn } = await import('../gateway/senses.js');
+    for (const s of sensesIn(homeDir(), why => console.log(`Left out: ${why}`)).values()) console.log(`${s.name}  ${s.delimiter}  ${s.system_prompt.replace(/\s+/g, ' ').replace(/^.*?followed by /, '').slice(0, 90)}`);
+    console.log(`\nYour own are in ${sensesDir(homeDir())}\nGive a rappter some: openrappter estate traits <rappter> --senses emoji,eli5`);
+  }));
+  senses.command('new <name> <words>').description('Make one of your own, in your words').action(safe(async (name: string, words: string) => {
+    const made = (await import('../gateway/senses.js')).newSense(homeDir(), name.toLowerCase(), words);
+    console.log(`${made.name} is there. Give it to a rappter: openrappter estate traits <rappter> --senses ${made.name}`);
+  }));
+  senses.command('add <file>').description('Take one from a *_sense.py file, such as one from RAR; it is read and never run').action(safe(async (file: string) => {
+    const [{ addSense }, { readFileSync }] = await Promise.all([import('../gateway/senses.js'), import('node:fs')]);
+    console.log(`${addSense(homeDir(), readFileSync(resolve(file), 'utf8'), file).name} is there.`);
   }));
 }

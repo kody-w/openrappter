@@ -64,7 +64,8 @@ function minutesOf(g: Record<string, string | undefined>, now: Date): { at: numb
   if (part === 'evening') return face < 5 * 60 ? undefined : { at: face + NOON };
   if (part === 'night') return face >= 4 * 60 && face < 5 * 60 ? undefined : { at: face < 5 * 60 ? after(face) : face + NOON }; // "Tonight at 5" is before the night; at 4 it can be both.
   if (!day || g.near === 'today') return { at: face, next: true };
-  return { at: face < 7 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
+  if (face >= 6 * 60 && face < 7 * 60) return; // "Tomorrow at 6:30": to get up, or for dinner?
+  return { at: face < 6 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
 }
 
 /** The time these words name, by this computer's clock. Undefined when they name none that exists or could mean two; it can lie in the past. */
@@ -111,6 +112,9 @@ export function timeFrom(words: string, now = new Date()): Date | undefined {
   }
 }
 
+/** Whether these words would name a time, if only they said morning or evening. */
+export const halfOpen = (words: string, now = new Date()) => !timeFrom(words, now) && [' in the', ''].some(the => timeFrom(`${words}${the} morning`, now) && timeFrom(`${words}${the} evening`, now));
+
 const ASKS = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*(?:remind me|set (?:me )?a reminder)\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i;
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
  * wifi code": those ask the memory. */
@@ -130,7 +134,7 @@ const ANOTHER = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\
 
 /** What to say, and when, from such a sentence. What stands before "to" counts first; else what stands last, as much of it as names a time.
  * One in the middle can belong to the thing itself. `again` and `unclear`: why it is not certain. */
-export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | 'again' | 'unclear' | undefined {
+export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | 'again' | 'unclear' | 'half' | undefined {
   const rest = tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, '');
   const told = (text: string) => text.replace(/^[\s,:]+|[\s,:]+$/g, '').replace(/^(?:to|about|that|for)\s+/i, '').trim();
   const found = (how: (one: string) => RegExp) => WHEN.map(one => how(one).exec(rest)).filter(it => !!it && !amount(it[0])).sort((a, b) => b![0].length - a![0].length)[0];
@@ -139,7 +143,8 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   const it = first ?? found(one => new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i'));
   if (!it) return AGAIN.test(rest) ? 'again' : undefined;
   const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
-  if (!what || !when) return;
+  if (!what) return;
+  if (!when) return halfOpen(it[0].replace(/^(?:for )?/i, ''), now) ? 'half' : undefined;
   if (AGAIN.test(what)) return 'again';
   if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';

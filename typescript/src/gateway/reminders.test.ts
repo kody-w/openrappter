@@ -221,6 +221,13 @@ describe('a reminder', () => {
     expect(existsSync(join(home, 'reminders'))).toBe(false);
   });
 
+  it('asks whether morning or evening, where both are likely', async () => {
+    for (const kwargs of [{ query: 'remind me tomorrow at 6:30 to get up' }, { query: 'remind me to get up on Friday at quarter to 7' }, { what: 'get up', when: 'tomorrow at 6' }, { query: 'remind me to get up at 6:30 tomorrow' }])
+      expect(await say({ action: 'set', ...kwargs })).toMatchObject({ status: 'error', message: expect.stringMatching(/^Morning or evening\? Nothing was set yet/) });
+    expect((await say({ action: 'set', query: 'remind me tomorrow at 6:30 am to get up' })).message).toContain('tomorrow at 6:30 AM');
+    expect((await say({ action: 'set', query: 'remind me at 6:30 to eat' })).message).toContain('today at 6:30 PM'); // The next time the clock shows it.
+  });
+
   it('says when nothing runs that could remind', async () => {
     scheduler.jobs = undefined;
     expect((await say({ action: 'set', what: 'x', when: 'tomorrow' })).message).toContain('openrappter gateway start');

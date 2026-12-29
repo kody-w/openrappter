@@ -25,7 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
-import { howTo, plainly } from './plain.js';
+import { howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -293,12 +293,20 @@ export class RappterSoul {
       if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
     const { modelUnavailable } = await import('./later.js');
+    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
+    const did: { tool: string; result: string }[] = [];
+    thinker.setAgents(new Map([...tools].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
+      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
+      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+    } } }) as BasicAgent])));
     let answered: { content: string; agentLogs: string[] };
     try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
-      const { text, tool, to } = await this.withoutModel(message, tools, ways, traits.basic, chain);
-      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : [] }) };
+      const { text, tool, to } = did.length
+        ? { text: `The AI stopped answering in the middle. This was done before that, and I do not do it again by myself:\n${did.map(d => `- ${d.tool}: ${readable(d.result)}`).join('\n')}`, tool: undefined, to: handOff?.to[0] }
+        : await this.withoutModel(message, tools, ways, traits.basic, chain);
+      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : did.map(d => `[${d.tool}] ran before the model went away`) }) };
     }
     const { content, agentLogs } = answered;
     const { answer: response, parts } = split(content, ['|||VOICE|||', ...senses.map(s => s.delimiter)]), heard = parts.get('|||VOICE|||');

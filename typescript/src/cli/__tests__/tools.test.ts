@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,3 +135,18 @@ it('takes the exact name of a tool without actions for that tool, and no word th
   for (const words of ['dream', 'Dream of boats', 'Dream night=2']) expect(exactly(words, bare), words).toBeUndefined();
   expect(exactly('Boat', new Map<string, BasicAgent>([['Boat', new Boat()]]))).toBeUndefined();
 });
+
+it('answers every mistake in JSON, and takes --json where the answer is JSON anyway', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tools-json-'));
+  const run = (...words: string[]) => {
+    const { stdout, status } = spawnSync(process.execPath, ['--import', 'tsx', 'src/index.ts', 'tools', ...words], { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_HOME: dir, HOME: dir, USERPROFILE: dir } });
+    return { status, said: JSON.parse(stdout) as { ok?: boolean; why?: string; error?: string; name?: string } };
+  };
+  try {
+    expect(run('show')).toMatchObject({ status: 2, said: { ok: false, why: 'bad_call' } });
+    expect(run('list', 'a', 'b')).toMatchObject({ status: 2, said: { ok: false, why: 'bad_call' } });
+    expect(run('show', 'memroy')).toMatchObject({ status: 2, said: { why: 'unknown_tool', error: expect.stringContaining('Did you mean Memory?') } });
+    expect(run('show', 'Memory', '--json')).toMatchObject({ status: 0, said: { name: 'Memory' } });
+    expect(run('run', 'Memory', 'list', '--json')).toMatchObject({ status: 0, said: { ok: true } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);

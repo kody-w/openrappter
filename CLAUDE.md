@@ -343,13 +343,10 @@ All demos are deterministic (mock agents, no LLM calls). Each demo runner create
 
 ## Architecture: Skills (ClawHub)
 
-Skills are `SKILL.md` files stored in `~/.openrappter/skills/`. Skills get wrapped as `ClawHubSkillAgent` instances (extending `BasicAgent`).
+Skills are `SKILL.md` files stored in `~/.openrappter/skills/`.
 
-- `ClawHubClient` handles search/install/load via `npx clawhub@latest`
-- Skills can include executable `scripts/` directories (Python or shell)
-- Lock file at `~/.openrappter/skills/.clawhub/lock.json`
-- TypeScript: `src/clawhub.ts`, `src/skills/registry.ts`
-- Python: `openrappter/clawhub.py`
+- TypeScript lists and reads them, with those that come with it: `src/agents/SkillsAgent.ts`, `src/skills/bundled.ts`, `src/clawhub.ts` (reads one file)
+- Python: `openrappter/clawhub.py`. `ClawHubClient` searches and installs via `npx clawhub@latest` (lock file at `~/.openrappter/skills/.clawhub/lock.json`) and wraps skills as `ClawHubSkillAgent`; their `scripts/` can run
 
 ## Architecture: Other Key Systems
 
@@ -374,7 +371,6 @@ TypeScript and Python implementations are designed to mirror each other. When mo
 - `typescript/src/agents/GitAgent.ts` ↔ `python/openrappter/agents/git_agent.py`
 - `typescript/src/agents/CodeReviewAgent.ts` ↔ `python/openrappter/agents/code_review_agent.py`
 - `typescript/src/agents/WebAgent.ts` ↔ `python/openrappter/agents/web_agent.py`
-- `typescript/src/clawhub.ts` ↔ `python/openrappter/clawhub.py`
 
 Parity tests: `typescript/src/__tests__/parity/` and `python/tests/` (broadcast, router, subagent, pipeline, git_agent, code_review, web_agent).
 

@@ -32,8 +32,8 @@ const PART: Record<string, number> = { morning: 9, afternoon: 15, evening: 19, n
 
 const NOON = 12 * 60, FULL = 24 * 60;
 /** The minutes after the midnight a day begins with; more than a day's when it is "at night" and past the next one. `next`: only what a clock face
- * shows was said, so it is the next time it shows that. */
-function minutesOf(g: Record<string, string | undefined>, now: Date): { at: number; next?: boolean } | undefined {
+ * shows was said, so it is the next time it shows that. `half`: morning or evening, both are likely. */
+function minutesOf(g: Record<string, string | undefined>, now: Date): { at: number; next?: boolean; half?: boolean } | undefined {
   const parts = [g.part ?? g.part2 ?? g.now, g.part3 ?? g.late].filter(p => !!p);
   if (new Set(parts).size > 1) return; // "In the morning at 8 in the evening".
   const tonight = g.near === 'tonight', part = parts[0] ?? (tonight ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso ?? g.count;
@@ -64,19 +64,21 @@ function minutesOf(g: Record<string, string | undefined>, now: Date): { at: numb
   if (part === 'evening') return face < 5 * 60 ? undefined : { at: face + NOON };
   if (part === 'night') return face >= 4 * 60 && face < 5 * 60 ? undefined : { at: face < 5 * 60 ? after(face) : face + NOON }; // "Tonight at 5" is before the night; at 4 it can be both.
   if (!day || g.near === 'today') return { at: face, next: true };
-  return { at: face < 7 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
+  if (face >= 6 * 60 && face < 7 * 60) return { at: face, half: true }; // "Tomorrow at 6:30": to get up, or for dinner?
+  return { at: face < 6 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
 }
 
+const timeOf = (g: Record<string, string | undefined>, now: Date) => { const it = found(g, now); return it?.half ? 'half' as const : it?.when; };
 /** The time these words name, by this computer's clock. Undefined when they name none that exists or could mean two; it can lie in the past. */
-function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefined {
+function found(g: Record<string, string | undefined>, now: Date): { when: Date; half?: boolean } | undefined {
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   if (g.count) {
     const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], days = unit === 'd' || unit === 'w', timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
     if (!n || days && n < 1 || !days && timed) return;
-    if (!days) return new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000));
+    if (!days) return { when: new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000)) };
     d += n * (unit === 'w' ? 7 : 1);
     // A day is the same time on another day, also when the clocks change in between.
-    if (!timed) return new Date(y, m, d, now.getHours(), now.getMinutes());
+    if (!timed) return { when: new Date(y, m, d, now.getHours(), now.getMinutes()) };
   }
   const it = minutesOf(g, now);
   if (!it) return;
@@ -84,24 +86,25 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
   else if (g.weekday) d += (DAYS.indexOf(g.weekday) - now.getDay() + 7) % 7;
   else if (g.iso) [y, m, d] = [Number(g.iso.slice(0, 4)), Number(g.iso.slice(5, 7)) - 1, Number(g.iso.slice(8))];
   else if (g.m1 ?? g.m2) { m = MONTHS.findIndex(name => name.startsWith((g.m1 ?? g.m2)!.slice(0, 3))); d = Number(g.d1 ?? g.d2); if (g.year) y = Number(g.year); }
-  const at = (days = 0, more = 0) => new Date(y, m, d + days, 0, it.at + more);
+  const at = (days = 0, more = 0) => new Date(y, m, d + days, 0, it.at + more), is = (when: Date) => ({ when, half: it.half });
   if (g.iso || g.m1 || g.m2) {
     const right = new Date(y, m, d);
     if (right.getMonth() !== m || right.getDate() !== d) return; // 31 February.
     if (!g.iso && !g.year && at() <= now) y++;
-    return at();
+    return is(at());
   }
-  if (g.weekday) return at() <= now ? at(7) : at();
-  if (g.near === 'today') return it.next && at() <= now ? at(0, NOON) : at();
-  if (g.near || g.now || g.count) return at();
-  return [-1, 0, 1, 2].flatMap(days => it.next ? [at(days), at(days, NOON)] : [at(days)]).find(one => one > now);
+  if (g.weekday) return is(at() <= now ? at(7) : at());
+  if (g.near === 'today') return is(it.next && at() <= now ? at(0, NOON) : at());
+  if (g.near || g.now || g.count) return is(at());
+  const next = [-1, 0, 1, 2].flatMap(days => it.next ? [at(days), at(days, NOON)] : [at(days)]).find(one => one > now);
+  return next && is(next);
 }
 
 /** "Pay Bob 12.50" and "version 2.10" hold no time: with a dot it is one only after "at", or with am or pm. */
 const amount = (text: string) => /(?<!\bat |@ ?|\d)\d{1,2}\.\d{2}(?! ?[ap]\.?m\b)(?!\d)/i.test(text);
 const tidy = (text: string) => text.slice(0, 2000).replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
-/** Only words that name a time, and nothing else. */
-export function timeFrom(words: string, now = new Date()): Date | undefined {
+/** Only words that name a time, and nothing else. `half`: they would, if they said morning or evening. */
+export function timeOrHalf(words: string, now = new Date()): Date | 'half' | undefined {
   const text = tidy(words).toLowerCase();
   if (/^20\d{2}-\d{2}-\d{2}t\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})$/.test(text)) { const it = new Date(text.toUpperCase()); return Number.isNaN(it.getTime()) ? undefined : it; }
   if (amount(text)) return;
@@ -110,6 +113,8 @@ export function timeFrom(words: string, now = new Date()): Date | undefined {
     if (it) return timeOf(it.groups ?? {}, now);
   }
 }
+
+export const timeFrom = (words: string, now = new Date()) => { const it = timeOrHalf(words, now); return it === 'half' ? undefined : it; };
 
 const ASKS = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*(?:remind me|set (?:me )?a reminder)\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i;
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
@@ -130,7 +135,7 @@ const ANOTHER = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\
 
 /** What to say, and when, from such a sentence. What stands before "to" counts first; else what stands last, as much of it as names a time.
  * One in the middle can belong to the thing itself. `again` and `unclear`: why it is not certain. */
-export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | 'again' | 'unclear' | undefined {
+export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | 'again' | 'unclear' | 'half' | undefined {
   const rest = tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, '');
   const told = (text: string) => text.replace(/^[\s,:]+|[\s,:]+$/g, '').replace(/^(?:to|about|that|for)\s+/i, '').trim();
   const found = (how: (one: string) => RegExp) => WHEN.map(one => how(one).exec(rest)).filter(it => !!it && !amount(it[0])).sort((a, b) => b![0].length - a![0].length)[0];
@@ -139,11 +144,12 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   const it = first ?? found(one => new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i'));
   if (!it) return AGAIN.test(rest) ? 'again' : undefined;
   const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
-  if (!what || !when) return;
+  if (!what) return;
+  if (!when) return;
   if (AGAIN.test(what)) return 'again';
   if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';
-  return { what, when };
+  return when === 'half' ? when : { what, when };
 }
 
 /** Of "remind me to call the bank", with no time in it: what to do. */
@@ -181,7 +187,7 @@ export function onScreen(text: string) {
   const [program, args] = process.platform === 'darwin'
     ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', 'Reminder', text]];
-  if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000 }, () => {});
+  if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }
 
 /** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */

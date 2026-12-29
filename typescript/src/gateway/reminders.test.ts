@@ -1,14 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReminderAgent } from '../agents/ReminderAgent.js';
 import { scheduler } from '../agents/CronAgent.js';
 import { asked } from './plain.js';
+import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { askedIn, handOver, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom } from './reminders.js';
+import { askedIn, handOver, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
+const pack = vi.hoisted(() => ({ asks: false }));
+vi.mock('../security/ask-first.js', async real => ({ ...await real<object>(), forMember: () => pack.asks }));
+const asMember = async <T>(run: () => Promise<T>) => { pack.asks = true; try { return await run(); } finally { pack.asks = false; } };
 const now = new Date(2026, 11, 29, 14, 20); // A Tuesday, 2:20 PM.
 const at = (when?: Date) => when && `${when.getFullYear()}-${when.getMonth() + 1}-${when.getDate()} ${when.getHours()}:${String(when.getMinutes()).padStart(2, '0')}`;
 
@@ -16,26 +20,36 @@ describe('the time in a sentence', () => {
   it.each([
     ['in 20 minutes', '2026-12-29 14:40'], ['in an hour', '2026-12-29 15:20'], ['in half an hour', '2026-12-29 14:50'], ['in 2h', '2026-12-29 16:20'], ['in 3 days', '2027-1-1 14:20'], ['in a week', '2027-1-5 14:20'],
     ['at 3', '2026-12-29 15:00'], ['at 9', '2026-12-29 21:00'], ['at 2', '2026-12-30 2:00'], ['at 9am', '2026-12-30 9:00'], ['at 3:15 pm', '2026-12-29 15:15'], ['at 15:30', '2026-12-29 15:30'], ['at 09:00', '2026-12-30 9:00'], ['at noon', '2026-12-30 12:00'], ['at midnight', '2026-12-30 0:00'],
-    ['tomorrow', '2026-12-30 9:00'], ['tomorrow at 9', '2026-12-30 9:00'], ['tomorrow at 3', '2026-12-30 15:00'], ['at 9 tomorrow', '2026-12-30 9:00'], ['tomorrow evening', '2026-12-30 19:00'], ['tomorrow evening at 8', '2026-12-30 20:00'], ['tomorrow morning at 6', '2026-12-30 6:00'], ['tonight', '2026-12-29 20:00'], ['tonight at 9', '2026-12-29 21:00'], ['this evening', '2026-12-29 19:00'], ['today at 5', '2026-12-29 17:00'], ['today at 9', '2026-12-29 21:00'],
+    ['tomorrow', '2026-12-30 9:00'], ['tomorrow at 9', '2026-12-30 9:00'], ['tomorrow at 3', '2026-12-30 15:00'], ['at 9 tomorrow', '2026-12-30 9:00'], ['tomorrow evening', '2026-12-30 19:00'], ['tomorrow evening at 8', '2026-12-30 20:00'], ['tomorrow morning at 6', '2026-12-30 6:00'], ['tonight', '2026-12-29 20:00'], ['tonight at 9', '2026-12-29 21:00'], ['this evening', '2026-12-29 19:00'], ['today at 5', '2026-12-29 17:00'], ['today at 9', '2026-12-29 21:00'], ['tonight at 12', '2026-12-30 0:00'], ['tonight at 1', '2026-12-30 1:00'], ['tonight at 12:30 am', '2026-12-30 0:30'], ['at 1 am tonight', '2026-12-30 1:00'], ['Friday night at 2', '2027-1-2 2:00'], ['tomorrow night at 11', '2026-12-30 23:00'], ['at 9.30 tomorrow', '2026-12-30 9:30'], ['2.10 pm', '2026-12-30 14:10'],
     ['on Friday', '2027-1-1 9:00'], ['Friday at 3 pm', '2027-1-1 15:00'], ['next Monday at 10', '2027-1-4 10:00'], ['on tuesday at 1pm', '2027-1-5 13:00'], ['on tuesday at 6pm', '2026-12-29 18:00'],
     ['on January 5', '2027-1-5 9:00'], ['on 5 January at 10:30', '2027-1-5 10:30'], ['on the 3rd of March', '2027-3-3 9:00'], ['Dec 31st at 11 pm', '2026-12-31 23:00'], ['May 2, 2028', '2028-5-2 9:00'], ['2027-02-03', '2027-2-3 9:00'], ['2027-02-03 15:00', '2027-2-3 15:00'], ['2027-02-03T07:05', '2027-2-3 7:05'],
   ])('%s', (words, is) => expect(at(timeFrom(words, now))).toBe(is));
 
-  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
+  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
 
   it('keeps the time of day over a change of the clocks', () => expect(timeFrom('in 200 days', now)!.getHours()).toBe(14));
 
   it.each([
     ['remind me tomorrow at 9 to call the bank', 'call the bank', '2026-12-30 9:00'], ['Please remind me to call the bank tomorrow at 9.', 'call the bank', '2026-12-30 9:00'],
     ['hey, remind me about the dentist on Friday at 3pm', 'the dentist', '2027-1-1 15:00'], ['remind me in 20 minutes that the pizza is in the oven', 'the pizza is in the oven', '2026-12-29 14:40'],
-    ['can you remind me to buy 2 tickets at 5?', 'buy 2 tickets', '2026-12-29 17:00'], ['remind me to read chapter 3 of May in an hour', 'read chapter 3 of May', '2026-12-29 15:20'],
+    ['can you remind me to buy 2 tickets at 5?', 'buy 2 tickets', '2026-12-29 17:00'], ['remind me to read the news in an hour', 'read the news', '2026-12-29 15:20'],
+    ['remind me to call the bank at 9:30 tomorrow', 'call the bank', '2026-12-30 9:30'], ['remind me at 5 that the movie starts tomorrow', 'the movie starts tomorrow', '2026-12-29 17:00'], ['remind me at 9 to call about the trip in 2 days', 'call about the trip in 2 days', '2026-12-29 21:00'],
+    ['remind me at 8 pm to set the alarm for tomorrow at 6', 'set the alarm for tomorrow at 6', '2026-12-29 20:00'], ['remind me to go to bed tonight at 12', 'go to bed', '2026-12-30 0:00'], ['remind me at 5 to pay Bob 12.50', 'pay Bob 12.50', '2026-12-29 17:00'], ['remind me to pay Bob 12.50 at 5', 'pay Bob 12.50', '2026-12-29 17:00'],
     ['set a reminder for 5pm to feed the cat', 'feed the cat', '2026-12-29 17:00'], ['Remind me to call Kim at home tomorrow', 'call Kim at home', '2026-12-30 9:00'], ['remind me at 10:30 to call', 'call', '2026-12-29 22:30'],
   ])('%s', (words, what, when) => {
     expect(isReminder(words)).toBe(true);
     const it = reminderFrom(words, now);
-    expect([it?.what, at(it?.when)]).toEqual([what, when]);
+    expect(it).toBeTypeOf('object');
+    if (typeof it === 'object') expect([it.what, at(it.when)]).toEqual([what, when]);
   });
-  it.each(['remind me', 'remind me to call the bank', 'remind me when I get home to feed the cat', 'remind me tomorrow', 'remind me daily to stretch'])('takes nothing from: %s', words => expect(reminderFrom(words, now)).toBeUndefined());
+  it.each(['to call Bob on Monday about the meeting at 3', 'to call Bob before 5 pm', 'to send the report by friday', 'to read chapter 3 of May in an hour', 'to call at 5 or at 6'])('asks back: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('unclear'));
+  it.each(['to water the plants every monday at 9', 'every day at 9 to stretch', 'daily to stretch', 'to stretch every other friday', 'to take the pill daily at 9'])('sees that it comes again: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('again'));
+  it('is quick with long input', () => {
+    const start = performance.now();
+    for (const c of [',', '!', ' ', 'at 3 ', '1', 'in ']) { isReminder(`remind me ${c.repeat(50_000)}`); reminderFrom(`remind me to ${c.repeat(50_000)}x`, now); timeFrom(c.repeat(50_000), now); }
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+  it.each(['remind me', 'remind me to call the bank', 'remind me when I get home to feed the cat', 'remind me tomorrow', 'remind me to pay Bob 12.50', 'remind me to install version 2.10'])('takes nothing from: %s', words => expect(reminderFrom(words, now)).toBeUndefined());
   it('says a day as people do', () => expect([spoken(new Date(2026, 11, 29, 15), now), spoken(new Date(2026, 11, 30, 9), now), spoken(new Date(2027, 0, 5, 9), now)]).toEqual(['today at 3:00 PM', 'tomorrow at 9:00 AM', 'Tuesday, January 5, 2027 at 9:00 AM']));
 });
 
@@ -93,11 +107,50 @@ describe('a reminder', () => {
     cancelDeferredChat('reminders');
     vi.setSystemTime(now.getTime() + 2000);
     const server = page(), show = vi.fn();
-    expect(handOver(() => { throw new Error('disk full'); }, show, new Date(0))).toBe(0);
     expect(() => handOver(() => { throw new Error('disk full'); }, show)).toThrow('disk full');
     expect(reminders()).toHaveLength(1); expect(show).not.toHaveBeenCalled(); // Not lost.
     await remind(assistant, there(), server);
     expect(server.deliverDeferredChat).toHaveBeenCalledWith('reminders', expect.any(String), 'Reminder: call', 'remind me to call', now.toISOString(), undefined);
+  });
+
+  it('is sent once, also when it was stopped halfway or its file cannot be removed', async () => {
+    const { id } = askedIn.run(kim, () => setReminder('call', new Date(now.getTime() - 1000))), path = join(home, 'reminders', `${id}.json`), kept = readFileSync(path, 'utf8');
+    writeFileSync(join(home, 'later.jsonl'), `${JSON.stringify({ ...kim, id, at: now.toISOString(), text: 'call', answer: 'Reminder: call', reminder: true })}\n`); // Stopped after it was kept there.
+    const to = there();
+    await remind(assistant, to, page());
+    expect(to.sendMessage).toHaveBeenCalledTimes(1); expect(reminders()).toEqual([]);
+    rmSync(path, { force: true }); mkdirSync(join(home, 'x'));
+    const stuck = JSON.parse(kept) as { id: string }; stuck.id = 'abc123'; // A file held open: rm fails, here because a folder cannot be written.
+    writeFileSync(join(home, 'reminders', 'abc123.json'), JSON.stringify(stuck));
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    chmodSync(join(home, 'reminders'), 0o500);
+    try { for (let n = 0; n < 4; n++) await remind(assistant, to, page()); } finally { chmodSync(join(home, 'reminders'), 0o700); }
+    await remind(assistant, to, page());
+    expect(to.sendMessage).toHaveBeenCalledTimes(2); expect(reminders()).toEqual([]);
+  });
+
+  it('gives the words to the screen as words only', () => {
+    vi.mocked(execFile).mockClear();
+    onScreen('-eproperty x : 1');
+    if (process.platform === 'win32') { expect(execFile).not.toHaveBeenCalled(); return; }
+    const args = vi.mocked(execFile).mock.calls[0][1] as string[];
+    expect(args.at(-1)).toBe('-eproperty x : 1'); expect(args.lastIndexOf('--')).toBeLessThan(args.length - 1); expect(args).toContain('--');
+    if (process.platform === 'darwin') expect(args.at(-2)).toBe('--');
+  });
+
+  it('is heard of by the AI with the next message', async () => {
+    askedIn.run(kim, () => setReminder('call', now));
+    await remind(assistant, there(), page());
+    const ai = { getResponse: vi.fn().mockResolvedValue({ content: 'Fine', agentLogs: [] }) };
+    await chatReply(ai, { ...kim, text: 'Again in ten minutes' });
+    expect(ai.getResponse.mock.calls[0][0]).toContain('told the person here: Reminder: call');
+  });
+
+  it('is nothing for another member of the pack, and a caller without a chat sees only what has none', async () => {
+    askedIn.run(kim, () => setReminder('secret', new Date(now.getTime() + 9e6)));
+    expect((await say({ action: 'list' })).message).toBe('No reminders are set.');
+    for (const action of ['list', 'set', 'remove']) expect(await asMember(() => say({ action, what: 'x', when: 'tomorrow' }))).toMatchObject({ status: 'error', message: expect.stringContaining('stay on their own computer') });
+    expect(reminders()).toHaveLength(1);
   });
 
   it('shows and removes only those of the chat that asks', async () => {
@@ -106,7 +159,8 @@ describe('a reminder', () => {
       expect((await say({ action: 'list' })).message).toBe('No reminders are set.');
       expect((await say({ action: 'remove', id })).status).toBe('error');
     });
-    expect((await say({ action: 'list' })).message).toContain(`- tomorrow at 9:00 AM: call (${id})`); // The owner, at the computer.
+    scheduler.jobs = undefined; // The owner, at the command line.
+    expect((await say({ action: 'list' })).message).toContain(`- tomorrow at 9:00 AM: call (${id})`);
     expect(await asked('what are my reminders?', tools)).toContain('- tomorrow at 9:00 AM: call');
     expect((await askedIn.run(kim, () => say({ action: 'remove', id }))).message).toContain('will not remind you');
     expect(reminders()).toEqual([]);

@@ -3,9 +3,10 @@
  */
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, askedIn, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeFrom } from '../gateway/reminders.js';
+import { MOST, OWN, askedIn, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -31,7 +32,9 @@ export class ReminderAgent extends BasicAgent {
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     const { action = 'list', what, when, id, query } = kwargs as Record<string, string | undefined>;
     const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, ...more });
-    const here = reminders(askedIn.getStore());
+    // What a person wants to be reminded of is theirs. And a chat sees only its own; all of them only who sits at the command line.
+    if (forMember()) return say('error', { message: 'Reminders stay on their own computer: another member of the pack neither sees nor sets them.' });
+    const here = reminders(askedIn.getStore() ?? (scheduler.jobs ? OWN : undefined));
     if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
     if (action === 'remove') {
       const it = here.find(one => one.id === id?.trim().toLowerCase());
@@ -40,15 +43,16 @@ export class ReminderAgent extends BasicAgent {
       return say('success', { message: `I will not remind you of that: ${it.what}` });
     }
     if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
-    const it = what && when ? { what, when: timeFrom(when) } : query ? reminderFrom(query) : undefined;
-    if (/\b(?:every|each|daily|weekly|monthly)\b/i.test(when ?? (it ? '' : query ?? ''))) return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });
+    const it = what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : { what, when: timeFrom(when) } : query ? reminderFrom(query) : undefined;
+    if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
+    if (it === 'again') return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });
     const bare = query && !it ? taskOf(query) : undefined;
     if (bare) return say('error', { message: `When? Nothing was set yet. Say it in one sentence: remind me tomorrow at 9 to ${bare}` });
     if (!it?.when || !it.what.trim()) return say('error', { message: `I did not understand ${it ? 'when' : 'what or when'}, so nothing was set. ${example}` });
     const now = Date.now(), at = it.when.getTime();
     if (at <= now) return say('error', { message: `That time is over (${spoken(it.when)}), so nothing was set.` });
     if (at > now + 5 * 366 * 86_400_000) return say('error', { message: 'That is more than five years away, so nothing was set.' });
-    if (reminders().length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
+    if (here.length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
     const kept = setReminder(it.what.trim(), it.when, query ?? it.what);
     // The running gateway says it. From another process: is there one?
     const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);

@@ -9,7 +9,7 @@ import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
-import { askedIn, handOver } from './reminders.js';
+import { OWN, askedIn, handOver } from './reminders.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
@@ -170,13 +170,13 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   turns.add(turn);
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
-    const go = () => askedIn.run(from(question), () => answer(assistant, told, relay, signal, ran));
+    const go = () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran));
     return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     // Where the AI used a tool before it broke off, this could do the same thing a second time.
-    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
+    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(once ? OWN : from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
     if (did) return did;
     const known = await assistant.recollect?.(question.text).catch(() => undefined);
     return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
@@ -240,7 +240,11 @@ function neverLeft(error: unknown): boolean {
 
 /** What is due goes into the file of later answers, and out by its own round: an AI that thinks for minutes over a question holds up no reminder. */
 export async function remind(...to: Parameters<typeof drainLater>) {
-  handOver(({ id, set, channel, conversationId, sessionId, from, text }, answer) => append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true }));
+  handOver(({ id, set, channel, conversationId, sessionId, from, text }, answer) => {
+    if (existsSync(file()) && entries(file()).some(row => row.id === id)) return false; // It stopped between the two the last time.
+    append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true });
+    return true;
+  });
   await drainLater(to[0], to[1], to[2], true);
 }
 
@@ -309,6 +313,7 @@ export async function drainLater(
         }
         news.set(place(entry), [...news.get(place(entry)) ?? [], `Your answer to these words of the person could not be sent, or perhaps it was, and the person was not told of that: ${JSON.stringify(entry.text.slice(0, 200))}.`].slice(-5));
       }
+      if (entry.reminder) news.set(place(entry), [...news.get(place(entry)) ?? [], `OpenRappter told the person here: ${entry.answer}`].slice(-5)); // "Again in ten minutes" means this one.
       update(path, id);
     }
   } finally {

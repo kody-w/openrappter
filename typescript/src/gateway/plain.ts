@@ -110,13 +110,16 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
   } catch { return []; }
 }
 
+/** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
+export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
+  const kwargs = isReminder(text) ? { action: 'set', query: text } : /^\s*(?:(?:what are|list|show(?: me)?) )?my reminders[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+  return kwargs && agents.get('Reminder')?.execute(kwargs);
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
-  if (agents.has('Reminder')) {
-    // What is not clear is asked back at once: kept for an AI, it could come too late.
-    if (isReminder(text)) return readable(await agents.get('Reminder')!.execute({ action: 'set', query: text }));
-    if (/^\s*(?:(?:what are|list|show(?: me)?) )?my reminders[?.!\s]*$/i.test(text)) return readable(await agents.get('Reminder')!.execute({ action: 'list' }));
-  }
+  const said = await reminded(text, agents);
+  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
     .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')

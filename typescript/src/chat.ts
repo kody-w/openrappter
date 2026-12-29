@@ -6,7 +6,7 @@ import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copi
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, readable, recollect, remembered, typed } from './gateway/plain.js';
+import { asked, command, readable, recollect, reminded, remembered, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -129,7 +129,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     try { const result = await agents.get(named.tool)!.execute(named.kwargs); without = isError(result); return readable(result); }
     catch (error) { return failed(`${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}`); }
   }
-  const simple = forMember ? undefined : await meant(message, agents);
+  const simple = forMember ? undefined : await reminded(message, agents) ?? await meant(message, agents);
   if (simple) { found = true; without = isError(simple); return simple; }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;

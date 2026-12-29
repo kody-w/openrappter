@@ -15,7 +15,7 @@ export interface Reminder extends Where { id: string; due: string; what: string;
 
 /** The chat that is being answered just now. Outside of one, such as on the command line, a reminder goes to a chat of its own. */
 export const askedIn = new AsyncLocalStorage<Where>();
-const own: Where = { channel: 'webchat', conversationId: 'reminders', sessionId: 'reminders' };
+export const OWN: Where = { channel: 'webchat', conversationId: 'reminders', sessionId: 'reminders' };
 export const MOST = 100;
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -57,6 +57,11 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
   }
   if (minute > 59) return;
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
+  // "Tonight at 1" and "Friday night at 12" are after that midnight. Said after midnight, tonight is now.
+  if ((g.part ?? g.part2 ?? (g.near === 'tonight' ? 'night' : '')) === 'night') {
+    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? NaN), early = said === 12 ? !g.half || g.half[0] === 'a' : said < 6 && (!g.half || g.half[0] === 'a');
+    if (early) { hour = said % 12; if (g.near !== 'tonight' || now.getHours() >= 6) d++; }
+  }
   if (g.near?.startsWith('tomorrow')) d++;
   else if (g.weekday) d += (DAYS.indexOf(g.weekday) - now.getDay() + 7) % 7;
   else if (g.iso) [y, m, d] = [Number(g.iso.slice(0, 4)), Number(g.iso.slice(5, 7)) - 1, Number(g.iso.slice(8))];
@@ -77,10 +82,14 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
   return at();
 }
 
-const tidy = (text: string) => text.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+/** "Pay Bob 12.50" and "version 2.10" hold no time: with a dot it is one only after "at", or with am or pm. */
+const amount = (text: string) => /(?<!\bat |@ ?|\d)\d{1,2}\.\d{2}(?! ?[ap]\.?m\b)(?!\d)/i.test(text);
+const tidy = (text: string) => text.slice(0, 2000).replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
 /** Only words that name a time, and nothing else. */
 export function timeFrom(words: string, now = new Date()): Date | undefined {
   const text = tidy(words).toLowerCase();
+  if (/^20\d{2}-\d{2}-\d{2}t\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})$/.test(text)) { const it = new Date(text.toUpperCase()); return Number.isNaN(it.getTime()) ? undefined : it; }
+  if (amount(text)) return;
   for (const one of WHEN) {
     const it = new RegExp(`^${one}$`, 'i').exec(text);
     if (it) return timeOf(it.groups ?? {}, now);
@@ -91,29 +100,38 @@ const ASKS = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) 
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
  * wifi code": those ask the memory. */
 export function isReminder(message: string): boolean {
-  const rest = ASKS.exec(message)?.[1].replace(/\s+/g, ' ').trim();
+  const rest = ASKS.exec(message.slice(0, 2000))?.[1].replace(/\s+/g, ' ').trim();
   if (rest === undefined) return false;
-  if (!rest || /^(?:not )?to\b/i.test(rest) || /\bset (?:me )?a reminder\b/i.test(message)) return true;
+  if (!rest || /^(?:not )?to\b/i.test(rest) || /\bset (?:me )?a reminder\b/i.test(message.slice(0, 200))) return true;
   if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
   if (/^(?:about|for)\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 
-/** What to say, and when, from such a sentence. The time stands first or last: one in the middle can belong to the thing itself. */
-export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | undefined {
-  const rest = tidy(ASKS.exec(message)?.[1] ?? '').replace(/[.!?]+$/, '');
+const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
+const DANGLING = /\b(?:before|by|after|until|till|or|and|the|from|since|between|of|not|on|at|in|than|around|about)$/i;
+/** A day or a time that is left in what to say. Then it is not certain which one was meant. */
+const ANOTHER = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])`, 'i');
+
+/** What to say, and when, from such a sentence. What stands before "to" counts first; else what stands last, as much of it as names a time.
+ * One in the middle can belong to the thing itself. `again` and `unclear`: why it is not certain. */
+export function reminderFrom(message: string, now = new Date()): { what: string; when: Date } | 'again' | 'unclear' | undefined {
+  const rest = tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, '');
   const told = (text: string) => text.replace(/^[\s,:]+|[\s,:]+$/g, '').replace(/^(?:to|about|that|for)\s+/i, '').trim();
-  for (const one of WHEN) {
-    const first = new RegExp(`^(?:for )?${one}(?=[\\s,:]+(?:to|about|that)\\b)`, 'i').exec(rest);
-    const it = first ?? new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i').exec(rest);
-    if (!it) continue;
-    const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
-    if (what && when) return { what, when };
-  }
+  const found = (how: (one: string) => RegExp) => WHEN.map(one => how(one).exec(rest)).filter(it => !!it && !amount(it[0])).sort((a, b) => b![0].length - a![0].length)[0];
+  if (/^(?:every|each|daily|weekly|monthly)\b/i.test(rest)) return 'again';
+  const first = found(one => new RegExp(`^(?:for )?${one}(?=[\\s,:]+(?:to|about|that)\\b)`, 'i'));
+  const it = first ?? found(one => new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i'));
+  if (!it) return AGAIN.test(rest) ? 'again' : undefined;
+  const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
+  if (!what || !when) return;
+  if (AGAIN.test(what)) return 'again';
+  if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';
+  return { what, when };
 }
 
 /** Of "remind me to call the bank", with no time in it: what to do. */
-export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(message)?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
+export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
 
 export const spoken = (when: Date, now = new Date()) => {
   const days = Math.round((new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
@@ -122,7 +140,7 @@ export const spoken = (when: Date, now = new Date()) => {
 };
 
 const folder = () => join(homeDir(), 'reminders');
-/** All of them, or those of the chat that asks: what one person set is nothing to show another. */
+/** All of them, or those of one chat. A group is one chat: who is in it saw them set. */
 export function reminders(where?: Where): Reminder[] {
   if (!existsSync(folder())) return [];
   return readdirSync(folder()).filter(name => /^[a-z0-9]+\.json$/.test(name)).flatMap(name => {
@@ -133,7 +151,7 @@ export function reminders(where?: Where): Reminder[] {
   }).filter(it => !where || it.channel === where.channel && it.conversationId === where.conversationId && it.sessionId === where.sessionId).sort((a, b) => a.due < b.due ? -1 : 1);
 }
 export function setReminder(what: string, when: Date, text = what): Reminder {
-  const { channel, conversationId, sessionId, from } = askedIn.getStore() ?? own;
+  const { channel, conversationId, sessionId, from } = askedIn.getStore() ?? OWN;
   const it: Reminder = { id: randomBytes(3).toString('hex'), due: when.toISOString(), what: what.slice(0, 1000), text: text.slice(0, 1000), set: new Date().toISOString(), channel, conversationId, sessionId, ...(from ? { from } : {}) };
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
   const next = join(folder(), `${it.id}.tmp`);
@@ -145,19 +163,23 @@ export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`),
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
 export function onScreen(text: string) {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', text]]
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', 'Reminder', text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000 }, () => {});
 }
 
-/** What is due now goes to `send`, which keeps it until it is sent. Kept there first, then gone here: a stop in between loses none. */
-export function handOver(send: (it: Reminder, says: string) => void, show = onScreen, now = new Date()): number {
-  const all = reminders().filter(it => Date.parse(it.due) <= now.getTime());
-  for (const it of all) {
-    const late = now.getTime() - Date.parse(it.due) > 5 * 60_000;
-    send(it, `Reminder: ${it.what}${late ? `\n\n(This was for ${spoken(new Date(it.due), now)}. I was not running then.)` : ''}`);
-    dropReminder(it.id);
-    if (it.channel === 'webchat') show(it.what);
+/** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */
+const handed = new Set<string>();
+/** What is due now goes to `send`, which keeps it until it is sent and takes none twice. Kept there first, then gone here: a stop in between loses none. */
+export function handOver(send: (it: Reminder, says: string) => boolean, show = onScreen, now = new Date()): void {
+  for (const it of reminders()) {
+    if (Date.parse(it.due) > now.getTime()) continue;
+    if (!handed.has(it.id)) {
+      const late = now.getTime() - Date.parse(it.due) > 5 * 60_000;
+      const isNew = send(it, `Reminder: ${it.what}${late ? `\n\n(This was for ${spoken(new Date(it.due), now)}. I was not running then.)` : ''}`);
+      handed.add(it.id);
+      if (isNew && it.channel === 'webchat') show(it.what);
+    }
+    try { dropReminder(it.id); handed.delete(it.id); } catch { /* The next round tries again. */ }
   }
-  return all.length;
 }

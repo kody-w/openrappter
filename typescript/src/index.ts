@@ -78,7 +78,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const { SlackChannel } = await import('./channels/slack.js');
   const { CLIChannel } = await import('./channels/cli.js');
   const { IMessageProxyChannel } = await import('./channels/imessage-proxy.js');
-  const { listBundledSkills } = await import('./skills/bundled.js');
+  const { mySkills, needs } = await import('./skills/bundled.js');
+  const { keepRecent, recent } = await import('./logging/recent.js');
+  keepRecent();
 
   const port = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
   const token = process.env.OPENRAPPTER_TOKEN || undefined;
@@ -98,7 +100,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Auto-authenticate: try cached token first, then inline device code flow
   const githubToken = await autoAuthIfNeeded({ silent: opts?.silent });
-  (await import('./gateway/model-state.js')).markModel(!!githubToken || !!localSettings());
+  // Without a sign-in nothing can answer. With one, only an answer shows that it does: there may be no credits.
+  if (!githubToken && !localSettings()) (await import('./gateway/model-state.js')).markModel(false);
   if (githubToken) {
     log(`${EMOJI} Copilot token validated`);
   } else if (localSettings()) {
@@ -703,15 +706,23 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Register skills.list RPC method
   server.registerMethod('skills.list', async () => {
-    const skills = await listBundledSkills();
+    const skills = await mySkills();
     return skills.map(s => ({
+      id: s.name,
       name: s.name,
       description: s.description,
       category: s.category,
       enabled: s.eligibility.eligible === 'eligible',
-      version: '1.0.0',
+      installed: true,
+      needs: needs(s),
+      own: s.own,
+      member: s.member,
+      source: s.own ? 'local' : 'builtin',
     }));
   });
+
+  // What this process said lately. Whoever may call this may already run agents here.
+  server.registerMethod('logs.recent', async (params?: { after?: number }) => recent(typeof params?.after === 'number' ? params.after : 0));
 
   // ── Model switching RPC methods ──
   const { COPILOT_DEFAULT_MODELS, COPILOT_DEFAULT_MODEL } = await import('./providers/copilot.js');

@@ -284,7 +284,7 @@ export class OpenRappterDebug extends LitElement {
       const result = await gateway.call<Record<string, unknown>>('health');
       if (result && typeof result === 'object') {
         const { status, checks = {} } = result as { status?: string; checks?: Record<string, unknown> };
-        this.healthResults = [{ name: 'gateway', pass: status === 'ok' }, ...Object.entries(checks).filter(([name]) => name !== 'gateway' && name !== 'busy').map(([name, ok]) => ({ name, pass: ok === true }))];
+        this.healthResults = [{ name: 'gateway', pass: status === 'ok' }, ...Object.entries(checks).filter(([name]) => name !== 'gateway' && name !== 'busy').map(([name, ok]) => ({ name, pass: ok !== false, ...(ok === null ? { detail: 'not known yet' } : {}) }))];
       } else {
         this.healthResults = [{ name: 'health', pass: true, detail: JSON.stringify(result) }];
       }

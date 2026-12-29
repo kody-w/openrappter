@@ -122,7 +122,14 @@ export class OpenRappterDevices extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this.loadDevices();
-    gateway.on('presence', () => this.loadDevices());
+    gateway.on('presence', this.changed);
+  }
+
+  private readonly changed = () => { void this.loadDevices(); };
+
+  disconnectedCallback() {
+    gateway.off('presence', this.changed);
+    super.disconnectedCallback();
   }
 
   private async loadDevices() {
@@ -150,8 +157,7 @@ export class OpenRappterDevices extends LitElement {
 
     return html`
       <div class="page-header">
-        <h2>Connected Devices</h2>
-        <p>Active WebSocket connections to the gateway.</p>
+        <p>What is connected to OpenRappter on this computer right now: this page, the menu bar app, other programs. Your other computers are under Pack.</p>
       </div>
 
       <div class="toolbar">
@@ -167,11 +173,11 @@ export class OpenRappterDevices extends LitElement {
                 (d) => html`
                   <div class="device-card">
                     <div class="device-main">
-                      <div class="device-title">${d.deviceId ?? d.id}</div>
-                      <div class="device-sub">${d.deviceType ?? 'WebSocket client'}</div>
+                      <div class="device-title">${d.deviceId ?? d.deviceType ?? 'A page or program that gives no name'}</div>
+                      <div class="device-sub">${d.id}</div>
                       <div class="chip-row">
                         <span class="chip ${d.authenticated ? 'auth' : 'unauth'}">
-                          ${d.authenticated ? '✓ Authenticated' : '✗ Unauthenticated'}
+                          ${d.authenticated ? '✓ Signed in' : '✗ Not signed in'}
                         </span>
                         ${d.metadata?.platform
                           ? html`<span class="chip">${d.metadata.platform}</span>`

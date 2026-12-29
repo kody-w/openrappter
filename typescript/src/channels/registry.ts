@@ -9,7 +9,7 @@ export interface ChannelStatusInfo {
   id: string;
   type: string;
   connected: boolean;
-  configured: boolean;
+  configured: boolean; failed?: boolean;
   running: boolean;
   lastActivity?: string;
   lastConnectedAt?: string;
@@ -114,6 +114,7 @@ export class ChannelRegistry {
         id: info.name,
         type: info.type,
         connected: info.status === 'connected',
+        ...(info.status === 'error' && ready(ch) ? { failed: true } : {}),
         configured: ready(ch),
         running: info.status === 'connected' || info.status === 'connecting',
         lastActivity: info.connectedAt,

@@ -4,7 +4,13 @@
  */
 
 import { readdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { existsSync, readFileSync } from 'node:fs';
+import { loadConfig } from '../env.js';
+import { log } from '../lan/fold.js';
+import { readRegular } from '../lan/holding-files.js';
+import { activeVersion } from '../lan/holdings.js';
+import { homeDir } from '../lan/peers.js';
+import { basename, join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import {
   resolveSkillMetadata,
@@ -130,16 +136,16 @@ export async function loadBundledSkills(
  */
 export async function listBundledSkills(
   skillsDir?: string,
-  config?: Record<string, unknown>
+  config?: Record<string, unknown>,
+  folders?: string[]
 ): Promise<BundledSkillInfo[]> {
   const dir = skillsDir ?? getBundledSkillsDir();
-  const skills = await loadBundledSkills(dir);
+  const skills = folders ? (await Promise.all(folders.map(folder => parseSkillFile(join(dir, folder, 'SKILL.md'))))).filter(s => s !== null) : await loadBundledSkills(dir);
   const results: BundledSkillInfo[] = [];
 
   for (const skill of skills) {
-    const metadata = resolveSkillMetadata({
-      metadata: skill.metadata,
-    });
+    // The whole head of the file: what a skill needs stands in it under `metadata`.
+    const metadata = resolveSkillMetadata(skill.metadata ?? {});
     const eligibility = checkSkillEligibility(metadata, config);
     const installInstructions = getSkillInstallInstructions(metadata);
 
@@ -189,4 +195,54 @@ export function parseBundledFrontmatter(
   }
 
   return { frontmatter, body };
+}
+
+/** Larger than that is no page of instructions. The largest that comes with this copy has 3 KB. */
+const largest = 200_000;
+
+/** `own`: from ~/.openrappter/skills. `member`: it got there from another member of the pack. */
+export type MySkill = BundledSkillInfo & { own: boolean; member: boolean };
+
+/**
+ * Those that came with this copy and those in ~/.openrappter/skills. Of two with one name the owner's counts, but what another
+ * member sent never takes the place of anything: of its other versions only the one that the owner chose is here.
+ */
+export async function mySkills(): Promise<MySkill[]> {
+  const home = homeDir(), dir = join(home, 'skills'), config = await loadConfig(join(home, 'config.json'));
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const sent = new Set(log(home).filter(j => !j.restored).flatMap(j => j.files.map(f => f.path.split('/').slice(0, 2).join('/'))));
+  const good: string[] = [], bad: MySkill[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || !entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    const path = join(dir, entry.name, 'SKILL.md');
+    try {
+      if (activeVersion(home, 'skill', entry.name.replace(/@[a-f0-9]{12}$/, '')) !== entry.name || !existsSync(path)) continue;
+      if (entry.isDirectory() && readRegular(path, largest)) { good.push(entry.name); continue; }
+    } catch { continue; } // The version that was chosen is not there.
+    bad.push({ name: entry.name, description: '', metadata: null, eligibility: { eligible: 'blocked', blocked: true, missing: ['file:'] }, installInstructions: [], path, category: 'other', own: true, member: sent.has(`skills/${entry.name}`) });
+  }
+  const [came, own] = await Promise.all([listBundledSkills(undefined, config), listBundledSkills(dir, config, good)]);
+  const all = new Map<string, MySkill>();
+  const mine = own.map(s => ({ ...s, own: true, member: sent.has(`skills/${basename(dirname(s.path))}`) }));
+  for (const s of [...mine.filter(s => !s.member), ...bad, ...came.map(s => ({ ...s, own: false, member: false })), ...mine.filter(s => s.member)]) {
+    if (!all.has(s.name.toLowerCase())) all.set(s.name.toLowerCase(), s);
+  }
+  return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The whole page. What came with this copy is read as it is: a package manager may have linked it. */
+export const instructions = (skill: MySkill) => (skill.own ? readRegular(skill.path, largest) : readFileSync(skill.path))?.toString();
+
+/** What a skill still needs here, in words. */
+export function needs({ eligibility: { missing }, metadata, installInstructions }: BundledSkillInfo): string[] {
+  return missing.map(one => {
+    const [, kind, what] = /^(\w+):(.*)$/.exec(one) ?? ['', '', one];
+    if (kind === 'file') return 'Its SKILL.md is only a link to another place, or larger than 200 KB. Put the file itself there';
+    if (kind === 'os') return `It is only for ${(metadata?.os ?? []).map(o => ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[o] ?? o).join(' and ')}`;
+    if (kind === 'env') return `The setting ${what} in ~/.openrappter/.env`;
+    if (kind === 'config') return `The setting ${what} in ~/.openrappter/config.json`;
+    const install = installInstructions.find(i => i.bins?.some(b => what.split('|').includes(b)));
+    const how = install?.kind === 'brew' && install.formula ? `: brew install ${install.formula}` : install?.kind === 'go' && install.module ? `: go install ${install.module}` : '';
+    return `The program ${what.split('|').join(' or ')}${how}`;
+  });
 }

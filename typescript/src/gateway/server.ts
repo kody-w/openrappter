@@ -104,6 +104,11 @@ interface ParsedFrame {
   params?: Record<string, unknown>;
 }
 
+/** Can this copy still write what it learns? With less than 200 MB left it soon cannot. */
+function storage(): boolean {
+  try { fs.accessSync(HOME_DIR, fs.constants.W_OK); const disk = fs.statfsSync(HOME_DIR); return disk.bavail * disk.bsize > 200_000_000; } catch { return false; }
+}
+
 export class GatewayServer {
   private wss: WebSocketServer | null = null;
   private httpServer: ReturnType<typeof createServer> | null = null;
@@ -134,7 +139,7 @@ export class GatewayServer {
   /** Answers being written now, by run. */
   private answering = new Map<string, { sessionKey: string; stop(): void }>();
   private channelRegistry?: {
-    getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
+    getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; failed?: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
     sendMessage(request: SendMessageRequest): Promise<void>;
     connectChannel(type: string): Promise<void>;
     disconnectChannel(type: string): Promise<void>;
@@ -263,7 +268,7 @@ export class GatewayServer {
   ): void {
     this.methods.set(name, {
       handler: handler as RpcMethodHandler,
-      requiresAuth: options?.requiresAuth ?? false,
+      requiresAuth: options?.requiresAuth ?? true, // Forgotten, it must not be open.
     });
   }
 
@@ -642,11 +647,11 @@ export class GatewayServer {
       checks: {
         gateway: !!this.wss,
         busy: busy(),
-        storage: true,
-        channels: !!this.channelRegistry,
+        storage: storage(),
+        channels: !this.channelRegistry?.getStatusList().some(ch => ch.failed),
         agents: !!this.agentHandler,
-        // Did a model actually answer? Unknown until the first attempt or the startup sign-in check.
-        copilot: modelState() ?? !!this.onAuthTokenUpdate,
+        // Did a model actually answer? null as long as nobody asked one.
+        copilot: modelState(),
       },
     };
   }
@@ -1005,6 +1010,8 @@ export class GatewayServer {
       return Array.from(this.sessionStore.values()).map((s) => ({
         id: s.id, agentId: s.agentId, messageCount: s.messages.length,
         createdAt: s.createdAt, updatedAt: s.updatedAt,
+        // What the person said first says best which one it is.
+        label: s.messages.find(m => m.role === 'user')?.content.replace(/\s+/g, ' ').trim().slice(0, 100) || undefined,
       }));
     });
 

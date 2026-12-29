@@ -3,7 +3,8 @@
  * Checks whether a skill's requirements are satisfied (binaries, env vars, config, OS).
  */
 
-import { execSync } from 'child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { platform } from 'os';
 
 export type SkillEligibility = 'eligible' | 'blocked';
@@ -44,13 +45,10 @@ export interface EligibilityResult {
  * Check if a binary exists on $PATH
  */
 export function hasBinary(bin: string): boolean {
-  const cmd = process.platform === 'win32' ? `where ${bin}` : `command -v ${bin}`;
-  try {
-    execSync(cmd, { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
+  const ends = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')] : [''];
+  return (process.env.PATH ?? '').split(delimiter).some(dir => dir && ends.some(end => {
+    try { const file = join(dir, bin + end); accessSync(file, constants.X_OK); return statSync(file).isFile(); } catch { return false; }
+  }));
 }
 
 /**
@@ -81,13 +79,18 @@ export function resolveSkillMetadata(
   const openclaw = (metaObj.openclaw ?? metaObj.openrappter ?? metaObj) as Record<string, unknown>;
   if (!openclaw || typeof openclaw !== 'object') return null;
 
+  // Anybody can write such a head. What has another shape than it should counts as not said.
+  const text = (value: unknown) => typeof value === 'string' ? value : undefined;
+  const texts = (value: unknown) => typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : undefined;
+  const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+  const { requires, install } = openclaw;
   return {
-    emoji: openclaw.emoji as string | undefined,
-    skillKey: openclaw.skillKey as string | undefined,
-    primaryEnv: openclaw.primaryEnv as string | undefined,
-    os: openclaw.os as string[] | undefined,
-    requires: openclaw.requires as SkillRequirements | undefined,
-    install: openclaw.install as SkillInstallSpec[] | undefined,
+    emoji: text(openclaw.emoji),
+    skillKey: text(openclaw.skillKey),
+    primaryEnv: text(openclaw.primaryEnv),
+    os: texts(openclaw.os),
+    requires: isObject(requires) ? { ...requires, bins: texts(requires.bins), anyBins: texts(requires.anyBins), env: texts(requires.env), config: texts(requires.config) } : undefined,
+    install: Array.isArray(install) ? install.filter(isObject).map(one => ({ ...one, bins: texts(one.bins), formula: text(one.formula), module: text(one.module) }) as SkillInstallSpec) : undefined,
   };
 }
 

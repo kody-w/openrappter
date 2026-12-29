@@ -3,6 +3,10 @@ import { OpenRappterApp } from '../components/app.js';
 import '../components/sidebar.js';
 import '../components/chat.js';
 import '../components/logs.js';
+import '../components/skills.js';
+import '../components/sessions.js';
+import '../components/accounts.js';
+import '../components/presence.js';
 import { gateway } from '../services/gateway.js';
 
 afterEach(() => { document.body.replaceChildren(); history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
@@ -102,4 +106,60 @@ it('opens the chat that was picked under Past chats', async () => {
   await new Promise(r => setTimeout(r, 30));
   expect(call).toHaveBeenCalledWith('chat.messages', { sessionId: 's1', limit: 100 });
   expect(root.querySelector('openrappter-chat')!.shadowRoot!.textContent).toContain('the red boat');
+});
+
+const show = async (view: string, tag: string, answers: Record<string, unknown>) => {
+  const { call, root } = await open(true);
+  call.mockImplementation(async method => (answers[method as string] ?? []) as never);
+  root.querySelector('.view-container')!.dispatchEvent(new CustomEvent('navigate', { detail: { view } }));
+  (gateway as unknown as { handleEvent(e: unknown): void }).handleEvent({ event: 'connected' });
+  await new Promise(r => setTimeout(r, 30));
+  return { call, root, page: root.querySelector(tag)!.shadowRoot! };
+};
+
+it('says what a skill needs, and puts a ready one into the chat unsent', async () => {
+  const { call, root, page } = await show('skills', 'openrappter-skills', { 'skills.list': [
+    { name: 'mail', description: 'Reads mail', enabled: false, needs: ['The program himalaya: brew install himalaya'] }, { name: 'notes', description: 'Notes', enabled: true, own: true }] });
+  expect([...page.querySelectorAll('h3')].map(h => h.textContent)).toEqual(['Ready on this computer (1)', 'These need something first (1)', 'What it needs']);
+  expect(page.querySelector('code')!.textContent).toBe('brew install himalaya');
+  page.querySelector('button')!.click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(root.querySelector('openrappter-chat')!.shadowRoot!.querySelector('textarea')!.value).toBe('Use the skill notes to ');
+  expect(call.mock.calls.map(([m]) => m)).not.toContain('chat.send');
+});
+
+it('shows what the gateway said, and only the problems when asked', async () => {
+  const { page } = await show('logs', 'openrappter-logs', { 'logs.recent': [{ id: 1, at: '2026-12-29T00:00:00Z', level: 'info', text: 'up' }, { id: 2, at: '2026-12-29T00:00:01Z', level: 'error', text: 'no <b>net</b>' }] });
+  expect([...page.querySelectorAll('.line span')].map(s => s.textContent)).toEqual(['up', 'no <b>net</b>']);
+  page.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(page.querySelectorAll('.line')).toHaveLength(1);
+});
+
+it('says on the Health page what is wrong and what still works', async () => {
+  const health = (checks: object) => ({ health: { status: 'ok', timestamp: '2026-12-29T00:00:00Z', checks: { gateway: true, busy: true, storage: true, channels: true, agents: true, ...checks } }, status: { port: 1, connections: 1, version: '9' } });
+  const { page } = await show('presence', 'openrappter-presence', health({ copilot: false }));
+  expect(page.querySelector('h2')!.textContent).toBe('One thing needs a look'); expect(page.textContent).toContain('go on without it');
+  document.body.replaceChildren(); vi.restoreAllMocks();
+  const good = await show('presence', 'openrappter-presence', health({ copilot: null }));
+  expect(good.page.querySelector('h2')!.textContent).toBe('Everything is working'); expect(good.page.textContent).toContain('Not asked anything yet');
+});
+
+it('lists past chats by what was said, newest first, and deletes only on the second click', async () => {
+  const chat = (id: string, label: string, messageCount = 2) => ({ id, label, messageCount, agentId: 'default', createdAt: '2026-12-01T00:00:00Z', updatedAt: `2026-12-0${id}T00:00:00Z` });
+  const { call, page } = await show('sessions', 'openrappter-sessions', { 'chat.list': [chat('1', 'the red boat'), chat('3', 'empty', 0), chat('2', 'the blue car')] });
+  expect([...page.querySelectorAll('strong')].map(s => s.textContent)).toEqual(['the blue car', 'the red boat']);
+  const button = page.querySelector<HTMLElement>('.small')!, deleted = () => call.mock.calls.filter(([m]) => m === 'chat.delete');
+  button.click(); await new Promise(r => setTimeout(r, 10));
+  expect(button.textContent).toBe('Delete for good?'); expect(deleted()).toEqual([]);
+  button.click(); await new Promise(r => setTimeout(r, 10));
+  expect(deleted()).toEqual([['chat.delete', { sessionId: '2' }]]);
+  expect(page.querySelectorAll('li')).toHaveLength(1);
+});
+
+it('removes a GitHub account only on the second click', async () => {
+  const { call, page } = await show('accounts', 'openrappter-accounts', { 'auth.profiles': [{ id: 'kim', provider: 'copilot', type: 'device-code', default: true, createdAt: '2026-12-01T00:00:00Z' }] });
+  const button = page.querySelector<HTMLElement>('.btn-danger')!, removed = () => call.mock.calls.filter(([m]) => m === 'auth.remove').length;
+  button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(0);
+  button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(1);
 });

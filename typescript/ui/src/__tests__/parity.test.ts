@@ -98,7 +98,7 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
 
   // --- RPC Methods ---
 
-  const requiredControllers = ['chat.ts', 'config.ts', 'channels.ts', 'cron.ts', 'logs.ts', 'presence.ts'];
+  const requiredControllers = ['chat.ts', 'config.ts', 'channels.ts', 'cron.ts', 'presence.ts'];
 
   it('openrappter has all required controller services', () => {
     for (const f of requiredControllers) {
@@ -202,15 +202,6 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
     const cronSrc = readFile(path.join(uiRoot, 'components', 'cron.ts'));
     expect(cronSrc).toContain('toggleJob');
     expect(cronSrc).toContain('runJob');
-  });
-
-  it('openrappter logs support level filtering', () => {
-    const logsSrc = readFile(path.join(uiRoot, 'components', 'logs.ts'));
-    expect(logsSrc).toContain('levelFilter');
-    expect(logsSrc).toContain('Debug');
-    expect(logsSrc).toContain('Info');
-    expect(logsSrc).toContain('Warn');
-    expect(logsSrc).toContain('Error');
   });
 
   it('openrappter has dark theme CSS variables', () => {

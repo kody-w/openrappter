@@ -122,7 +122,7 @@ Say what you want, and the right one is used. `openrappter tools list` shows the
 | For | Agents |
 |---|---|
 | This computer | `ThisComputer` `Health` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
-| Every day | `Weather` `Memory` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
+| Every day | `Weather` `Memory` `Reminder` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
 | The web | `Web` `Browser` ([also your own Chrome](docs/signed-in-browser.md)) `HackerNews` `YouTube` |
 | Making things | `Git` `CodeReview` `Image` `TTS` `DemoRecorder` `Skills` |
 | Itself | `LearnNew` `Wish` `Dream` `Update` `Sessions` `Pipeline` `Watchmaker` `Ouroboros` |

@@ -15,7 +15,7 @@ import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
@@ -560,6 +560,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
+  const reminds = () => void remind(assistant, channelRegistry, server).catch(error => console.error('Could not remind:', error));
+  reminds();
+  setInterval(reminds, 10_000).unref();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 

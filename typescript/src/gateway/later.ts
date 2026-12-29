@@ -9,6 +9,7 @@ import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
+import { OWN, askedIn, handOver } from './reminders.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
@@ -19,7 +20,7 @@ export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
-type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number };
+type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number; /** A reminder that is due (reminders.ts). It has its words already, and does not wait behind questions. */ reminder?: true };
 /** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
 const bare = (text: string) => text.replace(/\bhttps?:\/\/[^\s"'<>\\]+/gi, url => url.replace(/[?#].*$/, '?…').replace(/\/\/[^/@]*@/, '//').split('/')
   .map((part, at) => at > 2 && part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/\.\w{2,5}$/.test(part) ? '…' : part).join('/'));
@@ -59,7 +60,7 @@ export function saveForLater(question: Question, why?: unknown) {
   const path = file();
   const reply = why instanceof ModelClosedError ? closedReply(why.until) : offlineReply;
   const before = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  if (parse(before).filter(row => chatOf(row) === chatOf(question)).length >= keeps) {
+  if (parse(before).filter(row => !row.reminder && chatOf(row) === chatOf(question)).length >= keeps) {
     return `${reply.slice(0, reply.indexOf(' I saved your question'))} I keep ${keeps} questions of this chat already, and did not save this one.`;
   }
   const began = keepBegan(beganWith(why)), entry: Entry = { id: randomUUID(), at: new Date().toISOString(), ...question, ...(began.length ? { began } : {}) };
@@ -157,6 +158,8 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
   }));
 }
 
+const from = ({ channel, conversationId, sessionId, from }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}) });
+
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
@@ -167,13 +170,13 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   turns.add(turn);
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
-    const go = () => answer(assistant, told, relay, signal, ran);
+    const go = () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran));
     return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     // Where the AI used a tool before it broke off, this could do the same thing a second time.
-    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await assistant.plain?.(question.text).catch(() => undefined);
+    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(once ? OWN : from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
     if (did) return did;
     const known = await assistant.recollect?.(question.text).catch(() => undefined);
     return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
@@ -208,7 +211,7 @@ export function cancelDeferredChat(sessionId: string, only?: string) {
   const path = file();
   if (!existsSync(path)) return;
   const rows = entries(path);
-  const remaining = rows.filter(row => row.channel !== 'webchat' || row.sessionId !== sessionId || (only !== undefined && row.text !== only));
+  const remaining = rows.filter(row => row.reminder || row.channel !== 'webchat' || row.sessionId !== sessionId || (only !== undefined && row.text !== only));
   if (remaining.length !== rows.length) writeEntries(path, remaining);
 }
 
@@ -235,19 +238,31 @@ function neverLeft(error: unknown): boolean {
     /^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
 }
 
-let draining = false;
+/** What is due goes into the file of later answers, and out by its own round: an AI that thinks for minutes over a question holds up no reminder. */
+export async function remind(...to: Parameters<typeof drainLater>) {
+  handOver(({ id, set, channel, conversationId, sessionId, from, text }, answer) => {
+    if (existsSync(file()) && entries(file()).some(row => row.id === id)) return false; // It stopped between the two the last time.
+    append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true });
+    return true;
+  });
+  await drainLater(to[0], to[1], to[2], true);
+}
+
+const draining = { questions: false, reminders: false };
 export async function drainLater(
   assistant: Pick<Assistant, 'isAvailable' | 'getResponse'>,
   channels: Pick<ChannelRegistry, 'getStatusList' | 'sendMessage'> & Hears,
   server: Pick<GatewayServer, 'getConnections' | 'deliverChat'> & Partial<Pick<GatewayServer, 'deliverDeferredChat'>>,
+  due = false,
 ) {
   const path = file();
-  if (draining || !existsSync(path)) return;
-  draining = true;
+  const round = due ? 'reminders' : 'questions';
+  if (draining[round] || !existsSync(path)) return;
+  draining[round] = true;
   try {
     // One of each chat in turn: whoever saved many does not use up the AI before the others had theirs.
     const nth = new Map<string, number>();
-    const queue = entries(path).map(entry => {
+    const queue = entries(path).filter(row => !!row.reminder === due).map(entry => {
       const turn = nth.get(chatOf(entry)) ?? 0;
       nth.set(chatOf(entry), turn + 1);
       return { entry, turn };
@@ -278,6 +293,7 @@ export async function drainLater(
         } else {
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
         }
+        if (entry.reminder) news.set(place(entry), [...news.get(place(entry)) ?? [], `OpenRappter told the person here: ${entry.answer}`].slice(-5)); // "Again in ten minutes" means this one.
       } catch (error) {
         const more = beganWith(error);
         if (more.length) update(path, id, { began: keepBegan([...entry.began ?? [], ...more]) });
@@ -301,6 +317,6 @@ export async function drainLater(
       update(path, id);
     }
   } finally {
-    draining = false;
+    draining[round] = false;
   }
 }

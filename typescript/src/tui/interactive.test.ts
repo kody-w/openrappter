@@ -64,7 +64,8 @@ describe('while no AI answers', () => {
   it('still does what needs none', async () => {
     expect(await whenNoAnswer('what time is it?', closed, agents())).toBe('It is Tuesday, December 29, 2026 at 5:00 AM (Europe/Paris).');
     expect((await whenNoAnswer('weather in Oslo', closed, agents())).trim()).toBe('sky: clear');
-    expect(await whenNoAnswer('remind me at 9 to call', closed, agents())).toContain('nothing was set');
+    const reminder = { name: 'Reminder', metadata: { name: 'Reminder', description: '', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn().mockResolvedValue('{"status":"success","message":"I will remind you"}') } as unknown as BasicAgent;
+    expect(await whenNoAnswer('remind me at 9 to call', closed, agents().set('Reminder', reminder))).toBe('I will remind you');
   });
 
   it('greets with sentences to type here, not with commands', async () => {

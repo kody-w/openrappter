@@ -1,4 +1,5 @@
 import type { BasicAgent } from '../agents/BasicAgent.js';
+import { isReminder } from './reminders.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
 type Tools = Map<string, BasicAgent>;
@@ -87,7 +88,7 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 }).join('\n');
 
 /** In the main chat, where a message can come from others too: only what looks, and its own memory. */
-const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [] };
+const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
   const did = await asked(text, agents);
@@ -109,8 +110,16 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
   } catch { return []; }
 }
 
+/** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
+export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
+  const kwargs = isReminder(text) ? { action: 'set', query: text } : /^\s*(?:(?:what are|list|show(?: me)?) )?my reminders[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+  return kwargs && agents.get('Reminder')?.execute(kwargs);
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
+  const said = await reminded(text, agents);
+  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
     .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')

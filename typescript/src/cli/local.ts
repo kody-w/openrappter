@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
+import { talkers } from '../opening/opening.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { localHome, localSettings, saveLocal } from '../providers/local-settings.js';
 import { download, find, getOllama, hasOllama, MODELS, pick, test, thisComputer } from '../local-setup.js';
@@ -44,7 +45,10 @@ export function registerLocalCommand(program: Command): void {
     } else console.log('No local model is set.');
     for (const place of found) console.log(`Running: ${place.name} at ${place.url} with ${place.models.join(', ')}`);
     for (const member of pack) console.log(`In the pack: ${member.name} shares ${member.models.join(', ')}`);
-    if (!set) console.log(found.length ? `Use ${found.length + found[0].models.length > 2 ? 'the first one' : 'it'} with: openrappter local use ${found[0].url}${!found[0].models[0] ? '' : /^\w[\w.:/@+-]*$/.test(found[0].models[0]) ? ` --model ${found[0].models[0]}` : ' --model <name>'}` : pack.length ? `Use it with: openrappter local use ${pack[0].name}` : 'Set one up with: openrappter local setup');
+    const talks = found.flatMap(place => talkers(place.models).map(model => ({ url: place.url, model })))[0], plain = (word: string, or: string) => /^\w[\w.:/@+-]*$/.test(word) ? word : or;
+    if (!set) console.log(talks ? `Use ${found.flatMap(place => place.models).length > 1 ? talks.model.split(/[\\/]/).pop() : 'it'} with: openrappter local use ${talks.url} --model ${plain(talks.model, '<name>')}`
+      : found.some(place => !place.models.length) ? `Use it with: openrappter local use ${found.find(place => !place.models.length)!.url}`
+      : pack.length ? `Use it with: openrappter local use ${plain(pack[0].name, `"${pack[0].name}"`)}` : 'Set one up with: openrappter local setup');
   }));
   cmd.command('use <where>').description('Use a server that is running already (http://127.0.0.1:8090/v1), or the model that a member of the pack shares (RAPPTER-2)').option('--model <name>', 'Which of its models')
     .option('--only', 'Never ask the cloud: no account needed').action(told((where: string, o: { model?: string; only?: boolean }) => {

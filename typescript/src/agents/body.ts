@@ -20,13 +20,15 @@ export function layBody(home: string, from = bundled): void {
   let laid: Record<string, string> = {};
   try { laid = JSON.parse(readFileSync(note, 'utf8')) as Record<string, string>; } catch { /* The first time, or nobody can say: then what is there stays. */ }
   let changed = false;
+  // Two that start at the same moment each write a file of their own first.
+  const put = (file: string, data: Buffer | string) => { const mine = `${file}.${process.pid}`; writeFileSync(mine, data, { mode: 0o600 }); renameSync(mine, file); };
   for (const name of readdirSync(from).filter(n => n.endsWith('_agent.py'))) {
     const data = readFileSync(join(from, name)), now = sum(data), file = join(dir, name), there = existsSync(file) ? sum(readFileSync(file)) : undefined;
     if (laid[name] === now || (laid[name] && there !== laid[name])) continue;
     if (there && there !== now && !laid[name]) continue;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(`${file}.new`, data, { mode: 0o600 }); renameSync(`${file}.new`, file);
+    put(file, data);
     laid[name] = now; changed = true;
   }
-  if (changed) { writeFileSync(`${note}.new`, `${JSON.stringify(laid, null, 2)}\n`, { mode: 0o600 }); renameSync(`${note}.new`, note); }
+  if (changed) put(note, `${JSON.stringify(laid, null, 2)}\n`);
 }

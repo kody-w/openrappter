@@ -1,0 +1,375 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 5,
+ "utc": "2026-12-29T07:53:58.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "c4756d69b34aaf482f092e7a2f05c6786da25d52",
+  "tip": "925ca415bccfbd269b5dc97dea5a7cfa92c6dd34",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "2e22877a6df78196cc855e2e07bb64649f632753",
+    "when": "2026-12-28T03:43:39-05:00",
+    "what": "Look back: remove what nothing calls in the separate browser (#928)",
+    "pull": 928,
+    "files": 2,
+    "added": 15,
+    "removed": 218,
+    "says": [
+     "Removed the functions of the separate browser that nothing called: typing, waiting for an element, running a page's script, reading one attribute, and a page picked by its number. What the Browser agent does is as it was."
+    ]
+   },
+   {
+    "commit": "c9a6c013cf74f5a5e2570a75d36db950b77129cf",
+    "when": "2026-12-28T03:43:48-05:00",
+    "what": "The lore, frame 4: what changed until 28 December (#929)",
+    "pull": 929,
+    "files": 1,
+    "added": 134,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "36afa472d91fcea25aeab89497fc0803634c32df",
+    "when": "2026-12-28T18:19:54-05:00",
+    "what": "A model of your own: as the backup, as the only one, or lent in the pack (#930)",
+    "pull": 930,
+    "files": 24,
+    "added": 1821,
+    "removed": 24,
+    "says": [
+     "OpenRappter works without a GitHub account and goes on when the cloud's credits are used up: `openrappter local` sets a model on your own computer as the backup or as the only one, and `openrappter onboard` offers it. The answer says which model wrote it. See `docs/local-model.md`.",
+     "One computer's model serves the whole pack: `openrappter local share` there, `openrappter local use RAPPTER-2` elsewhere. Tools still run on the computer that asked.",
+     "`openrappter local agent` puts in an agent.py that sets up Qwen4 35B on a Mac by itself. It also works in a Brainstem."
+    ]
+   },
+   {
+    "commit": "d8a4ac9ee242491003dd74a6c77f329f68e29ef0",
+    "when": "2026-12-28T19:24:07-05:00",
+    "what": "Find the agents and skills on a computer and make rappters from them (#931)",
+    "pull": 931,
+    "files": 13,
+    "added": 709,
+    "removed": 11,
+    "says": [
+     "`openrappter estate` searches the whole computer for agent.py and SKILL.md files, shows them, and makes a set of rappters from them by what they are for. The newest version of each is taken, the files stay where they are, and whatever may hold a password or a key is left out. Loose copies can be moved aside. `openrappter estate undo` takes either step back, and setting OpenRappter up ends with the offer to do this. A rappter with its own agents now thinks with the model and calls only what it needs."
+    ]
+   },
+   {
+    "commit": "d48ddcef7502f0d8a51d8e14239c515351d2b248",
+    "when": "2026-12-28T20:48:55-05:00",
+    "what": "Merge pull request #932 from kody-w/fix/estate-own-before-download",
+    "pull": null,
+    "files": 7,
+    "added": 75,
+    "removed": 17,
+    "says": [
+     "`openrappter estate` takes your own agent before one of the same name in Downloads, also when the download is newer, and says so. It leaves out agents that another computer sent and nobody chose here."
+    ]
+   },
+   {
+    "commit": "59f95f62881be4a74becce93adf6ba3594c1093b",
+    "when": "2026-12-28T22:02:20-05:00",
+    "what": "Merge pull request #937 from kody-w/fix/a-name-is-no-command",
+    "pull": null,
+    "files": 3,
+    "added": 22,
+    "removed": 4,
+    "says": [
+     "`openrappter \"How do I make my website load faster\"` ran the Web agent, and \"Write a message to my landlord\" the Message agent, because an agent's name was found inside the words. A name now calls its agent only when the message begins with it: `git status`, `use Web`, `ask HackerNews`. The words that call Shell and Memory have to be whole words as well: \"tools\" and \"education\" ran Shell, because they hold `ls` and `cat`."
+    ]
+   },
+   {
+    "commit": "373ccf9c7168042568de30ec9a4cfb870716785e",
+    "when": "2026-12-28T22:33:40-05:00",
+    "what": "Merge pull request #933 from kody-w/feat/opening",
+    "pull": null,
+    "files": 46,
+    "added": 2023,
+    "removed": 782,
+    "says": [
+     "Every rappter can have its own character: voice mode on or off, the voice it speaks with, and how it answers. `openrappter estate traits maker --voice on` sets it for one, `all` for every one. Voice mode stays off unless you turn it on. It counts from the next question and survives building the rappters again.",
+     "Senses for each rappter: the same answer once more in emoji, as for a five-year-old, as a headline, or in a way of your own. `openrappter estate traits maker --senses emoji,eli5` picks them, `openrappter estate senses new` makes one from a sentence. They are the sense files RAR has, read as data and never run.",
+     "`openrappter table voice <name> on` and `openrappter table senses <name> emoji,tldr` do the same for one brainstem at the table. The Brainstem's own files stay as they are.",
+     "Limits for each rappter: tools it does not get (`--without`), tools it asks you about on a card before each use (`--ask-first`), and what it is told never to do (`--never`). They only add up, and when they cannot be read the rappter has no tools until they can.",
+     "Handoffs: `openrappter estate traits maker --handoff \"business: anything about money\"` lets one rappter give a question to the one whose work it is, and answer with what comes back.",
+     "Character cards: `openrappter estate card save`, `wear` and `off` swap a whole character in and out. A card is one `agent.py` that also works in any Brainstem.",
+     "Basic work goes on while no AI answers at all: a rappter does what you name (`Price red boat`, `business: …`) within its limits, or its one usual thing (`--without-ai`), and says plainly when something needs thinking. The main chat still remembers, recalls and reads this computer, and keeps every other question for later.",
+     "The pack can be led without any model: a member does a job that names a tool (`openrappter --task \"Git status\" --on RAPPTER-3`), and one that would have to think says it cannot, so that the job goes to the next member instead of coming back as an answer.",
+     "**A new first minute.** `openrappter onboard` finds something to think with by itself (your GitHub sign-in, a model on this computer, or one your pack lends), asks what it can do for you, and does it. Then it offers to gather the agents you already have, and to stay on in the background. The four setup steps, the list of files and the summary are gone. iMessage, the menu bar app and the daily tip are off until you pick them in `openrappter onboard --more`.",
+     "The installer goes straight into it and no longer asks for a GitHub sign-in first, so a computer without an account gets as far as one with it. An update does not go through it again.",
+     "Setting up on a Mac started the background program twice, and the two fought over the same port."
+    ]
+   },
+   {
+    "commit": "8969b89e0fca6ccff94b2763f7610b2146f82d16",
+    "when": "2026-12-28T23:08:10-05:00",
+    "what": "Merge pull request #934 from kody-w/feat/body-agents",
+    "pull": null,
+    "files": 17,
+    "added": 1267,
+    "removed": 12,
+    "says": [
+     "Every rappter can look after its own computer, also with no AI: `Health` (disk, load, memory, failing jobs), `Jobs` (start what failed again), `CleanUp` (old download caches) and `ColdStore` (a folder to your own private GitHub repository, every file compared, then the Trash, and back). Each is one `agent.py` that also runs in any Brainstem. What removes or restarts something asks you on a card first.",
+     "These files can be swapped while OpenRappter runs: they lie in `~/.openrappter/body/`, and an update leaves what you changed or removed alone. An `agent.py` that says `\"replaces\"` can take the place of a built-in agent, which comes back when the file goes."
+    ]
+   },
+   {
+    "commit": "d2338346ae50b346617b81a1afb5eaefac1ba577",
+    "when": "2026-12-28T23:08:18-05:00",
+    "what": "Merge pull request #938 from kody-w/fix/a-stuck-gh",
+    "pull": null,
+    "files": 3,
+    "added": 12,
+    "removed": 2,
+    "says": [
+     "When GitHub's `gh` command hangs, a question no longer waits for it for ever: after 8 seconds OpenRappter goes on without that sign-in."
+    ]
+   },
+   {
+    "commit": "471a14b411122e32862da280cfbdb3236284c809",
+    "when": "2026-12-28T23:08:29-05:00",
+    "what": "Merge pull request #935 from kody-w/feat/automations",
+    "pull": null,
+    "files": 15,
+    "added": 585,
+    "removed": 189,
+    "says": [
+     "Scheduled jobs go on when the AI account has nothing left. A job that names its steps (`Health look`, one on each line) is done by the agents and asks no AI. One that took the same steps twice running is repeated without an AI. Any other waits and is done once an AI answers; it is no longer marked as failed.",
+     "The jobs the `Cron` agent made in a chat were never run: it kept a list of its own. It now makes and changes the ones the scheduler runs, and they show on the Cron page.",
+     "The self-builder counted an AI account with nothing left as a failed try and gave a fault up after three. It now uses the other assistant, or waits.",
+     "An answer on an approval card for an `agent.py` is used once."
+    ]
+   },
+   {
+    "commit": "38cef5a5977e8e0c24e972525e0a3381d7424486",
+    "when": "2026-12-28T23:08:49-05:00",
+    "what": "Merge pull request #936 from kody-w/feat/estate-map",
+    "pull": null,
+    "files": 10,
+    "added": 203,
+    "removed": 9,
+    "says": [
+     "`openrappter estate map` writes one page that says where every agent and skill on this computer is, which file counts, and where its copies and other versions are.",
+     "Five or more agents of one project that fit no other rappter become a rappter of their own.",
+     "An `Estate` agent does the search, the map and the rest without an AI, also from a scheduled job or another computer of the pack. What changes something asks you on a card first."
+    ]
+   },
+   {
+    "commit": "b4afcfcf2a52a649d8ad7401a6b0c876bb8bc8b5",
+    "when": "2026-12-28T23:51:43-05:00",
+    "what": "Merge pull request #940 from kody-w/fix/what-others-see-waits",
+    "pull": null,
+    "files": 5,
+    "added": 46,
+    "removed": 2,
+    "says": [
+     "When another computer of the pack asks this one to open a pull request or to send a message, the owner is asked on a card of its own, with all of the text, also where tasks from the pack start by themselves."
+    ]
+   },
+   {
+    "commit": "040f415d54993ab7452982e6986e6152f5285eda",
+    "when": "2026-12-29T00:28:39-05:00",
+    "what": "Merge pull request #942 from kody-w/feat/agents-page",
+    "pull": null,
+    "files": 62,
+    "added": 1545,
+    "removed": 3653,
+    "says": [
+     "The dashboard shows what a day needs: five pages in the menu, the rest under More. Every page has its own address, so reload and Back work, and a page opened directly waits for the connection.",
+     "An empty chat offers things to try. When no AI model answers it says so, and offers what works without one.",
+     "Pack uses plain words and puts what waits for you first. Its states are Online, Checks in by itself and Offline, on the page and in the terminal.",
+     "Scheduled jobs asks what should be done and when. The fields that the scheduler ignored are gone, times read as \"Monday to Friday at 07:30\", and the next run is shown.",
+     "Health called \"not busy\" a failure, every channel counted as set up, and the version shown was an old one.",
+     "What did not work on Scheduled jobs was told only to the browser's console, and one click removed a job for good.",
+     "A job that is exactly the name of a tool without actions, such as `ThisComputer`, needs no AI model.",
+     "After OpenRappter was restarted, an open page got no more chat answers as they came, and gave up connecting after a minute or two.",
+     "A job for Sunday written as day 7 never ran. A schedule that never comes due, such as the hours `22-6`, is refused with what to write instead.",
+     "`openrappter tools` lets another AI or a script use every agent as a plain tool, with no model: a list with what goes into each, JSON in, one line of JSON out, and exit codes that can be trusted. Also on another computer of the pack with `--on`.",
+     "`openrappter --help` is sorted by what you want to do, the everyday things first. The options are behind `--help --all`.",
+     "Somebody who starts `openrappter` for the first time gets the opening, not an empty prompt.",
+     "`openrappter pack` shows your computers and what waits for you. Everything else is behind `openrappter pack --all`.",
+     "`--exec Agent '{\"action\":\"…\"}'` passes on what you wrote, and an agent that is not there is an error for a script too.",
+     "`--exec Git status` ran the `status` of OpenRappter itself.",
+     "Git status cut the first letter off the name of the first changed file.",
+     "A message about something that failed no longer begins with the name twice.",
+     "The Git agent called a commit done that git had refused, and a folder without a repository clean. It says now what git said.",
+     "A value that is no value, such as `dry_run=yes` or `count=many`, is no longer taken for \"no\" or for nothing when a tool is named in the chat.",
+     "A question whether a program may use OpenRappter no longer holds back an update or a restart. It outlives both.",
+     "The Agents page says what each agent does, what it can be asked and told, and which actions ask you first. A click puts it into the chat box for you to finish and send. The tabs for tools, skills, channels and capabilities are gone: they were empty or the same for every agent.",
+     "`skills.md`, which other AIs read to set OpenRappter up, is written anew: the one-line install, the tools, jobs, new abilities and what to do when something is wrong. It said that a model is required, described three terminals, and recommended deleting `~/.openrappter`, which holds a person's memory and the identity of their computer.",
+     "`openrappter tools run Cron` works from a terminal and for other AIs: it asks the background service of this computer. It only said that jobs run elsewhere. The answer to a new job says when it is next due.",
+     "A job that another member of the pack adds, turns on or runs here asks you first, as a message or a pull request does. It would go on as a job of this computer and ask nobody.",
+     "A chat picked under Past chats opens. It opened an empty one.",
+     "`openrappter reset` says beforehand, in its help too, that it deletes memory and saved chats."
+    ]
+   },
+   {
+    "commit": "17ecc4e849c19af8e0a8a7ae59301c990a66a968",
+    "when": "2026-12-29T00:37:25-05:00",
+    "what": "Merge pull request #943 from kody-w/fix/telegram-only-its-owner",
+    "pull": null,
+    "files": 20,
+    "added": 379,
+    "removed": 644,
+    "says": [
+     "**Security:** a Telegram bot answers only the people its owner let in. Before, anybody who found the bot could give work to the assistant, and so to the computer it runs on; the page's field for allowed chats did nothing. **If you use Telegram:** open the Channels page once after the update and use the link there. Until then the bot answers nobody, except the person that `CRON_TELEGRAM_CHAT_ID` names. Questions that strangers left while no model answered are dropped.",
+     "A pack member's change to a scheduled job asks you first, whichever change it is, and the card says which agent does the job.",
+     "The Channels page sets up Telegram in three steps, says what went wrong, and says plainly that Discord and Slack are for sending only. Its forms for Telegram and Discord could not work: each sent the token under the name the other one uses.",
+     "Two settings saved at the same moment could lose one of them, and now and then the GitHub sign-in in `~/.openrappter/.env`. They are saved one after the other now, whole or not at all, and notes in that file stay.",
+     "After a change of the Telegram token the new bot could stay deaf until a restart."
+    ]
+   },
+   {
+    "commit": "e96c18717a5b3d0f32aeec8fd55ef0aded29ab4e",
+    "when": "2026-12-29T00:54:48-05:00",
+    "what": "Merge pull request #944 from kody-w/feat/calmer-rest",
+    "pull": null,
+    "files": 30,
+    "added": 700,
+    "removed": 1198,
+    "says": [
+     "Past chats are listed by what you said first, newest on top, and one is deleted only on a second click. Before, the page showed internal ids. The list in the chat itself names them the same way.",
+     "GitHub accounts: removing one asks once more, and when it was the active one the next account answers at once.",
+     "Connections and Debug say in plain words what they show.",
+     "**Security:** a method of the gateway needs a sign-in unless it says otherwise. Nothing was open before; now a forgotten mark cannot open anything.",
+     "`Skills`: OpenRappter can now read the skills that come with it and your own in `~/.openrappter/skills`, in the chat and with `openrappter tools run Skills`. A skill that another pack member sent is marked as such and takes the place of none of yours. Before, the Skills page listed them and nothing could use them.",
+     "The Logs page shows what the gateway says, with a search, \"Only problems\" and Copy. Before, it was always empty.",
+     "The Skills page says which skills are ready on this computer and what each of the others still needs. Before, it called every one of them ready.",
+     "The Health page says what is wrong, what still works and where to look. It really checks the disk now, and says that the AI model answers only after it did.",
+     "A Telegram bot that was disconnected while it connected or listened stays disconnected.",
+     "`~/.openrappter/.env` can also be saved where it cannot be replaced, such as a single file given to a container.",
+     "The npm package holds the skills. They were missing in it."
+    ]
+   },
+   {
+    "commit": "7e84d6bd77e14d43f4d452b6b46269dacdc45a6c",
+    "when": "2026-12-29T01:20:43-05:00",
+    "what": "Merge pull request #945 from kody-w/feat/hearing-and-words",
+    "pull": null,
+    "files": 40,
+    "added": 690,
+    "removed": 573,
+    "says": [
+     "The README begins with what OpenRappter is for, how to get it and what to try first. How it is made moved to docs/developers.md.",
+     "`openrappter keeper` says how to get the Keeper when it is not there.",
+     "Without an AI, a question shows what the memory holds when one memory has all that it asks about, in the chat and with `openrappter \"…\"`. In the chat the question also still waits for the AI.",
+     "`openrappter \"…\"` gives the AI what the memory holds about a question.",
+     "Memory says what it remembers, and not only how many things it found.",
+     "\"Forget Sam\" with several memories about Sam lists them and forgets none until it is clear which one. It took all of them before, and also those that only held the letters.",
+     "The account that you pick stays after a restart. Another account no longer answers with what was saved for the one before, and removing an account removes the saved copy of its sign-in. A token of your own in `.env` is left alone.",
+     "One odd saved chat, or one broken record of what another computer sent, no longer empties the whole list of chats or skills.",
+     "A skill from another computer of the pack is marked as such in the list, and cannot hide one that came with OpenRappter.",
+     "A double click no longer deletes a chat or an account.",
+     "Notices of updates that were undone go away by themselves once a later update works."
+    ]
+   },
+   {
+    "commit": "36e63ac0adf1a0c8aed1fd94d8079151c83b2382",
+    "when": "2026-12-29T01:32:41-05:00",
+    "what": "Merge pull request #946 from kody-w/feat/words-people-guess",
+    "pull": null,
+    "files": 17,
+    "added": 238,
+    "removed": 70,
+    "says": [
+     "The Settings page says in words how the main things are set, also where nothing was set, and how to change each. The file as it stands is under it.",
+     "`openrappter login` no longer replaces a token of your own in `.env`.",
+     "`openrappter agents`, `jobs`, `stop`, `logs` and other words people try say which command does that here, instead of asking the AI.",
+     "`openrappter tools Git` shows what goes into that one agent.",
+     "`openrappter \"Cron\"` lists the scheduled jobs instead of asking for an action.",
+     "A question on the command line that got no answer, or an agent that did not do what it was told, now ends with exit code 1, so a script or another AI notices."
+    ]
+   },
+   {
+    "commit": "736dd970fd728f2d01c3b71b178c9a01412e3331",
+    "when": "2026-12-29T01:41:32-05:00",
+    "what": "Merge pull request #947 from kody-w/feat/no-answer-says-so",
+    "pull": null,
+    "files": 12,
+    "added": 117,
+    "removed": 19,
+    "says": [
+     "An empty answer of the AI, or a sign-in that was broken off, is told as such, and ends with exit code 1.",
+     "A scheduled job no longer counts as done when one of several things you allowed broke off.",
+     "The line \"Using the global brainstem's Copilot sign-in\" no longer stands in the output that a script reads.",
+     "`openrappter status` and `openrappter doctor` say when the AI service takes no more questions, and until when. They said that all was well.",
+     "`openrappter doctor` sees the sign-in it uses from your Brainstem, and no longer warns that nothing was remembered yet.",
+     "After a limit, an account you switch to is asked at once. It was told that it had no questions left, which was true of the other one."
+    ]
+   },
+   {
+    "commit": "de93f4ea498cdca3835da3f8dad85ad9f5f5974d",
+    "when": "2026-12-29T02:00:47-05:00",
+    "what": "Merge pull request #949 from kody-w/feat/waits-is-not-failed",
+    "pull": null,
+    "files": 21,
+    "added": 442,
+    "removed": 1536,
+    "says": [
+     "The tutorial on the website shows commands that exist. It used an option that was never there and an agent you had to build; now it is six short steps, and an agent is one file that works as soon as it is saved.",
+     "`openrappter \"Greeter Alice\"` hands Alice to an agent that needs one thing. It ended in a Python error.",
+     "The documentation on the website describes the program as it is. It named a settings file, a port, variables and a \"production lockdown\" that never existed. A test now checks its commands, links and settings.",
+     "The home page no longer says that nothing leaves your computer. What you ask goes to the model you choose; with a local one it stays with you.",
+     "`openrappter login` signs you in with GitHub. It asked for the name of a service. A GitHub token of your own in `.env` stays when you sign in from a chat.",
+     "`openrappter reset` deletes the accounts you signed in with, and `config.json5`. You stayed signed in after it.",
+     "`openrappter needs` lists what waits for you.",
+     "The help no longer offers `openrappter channel`, which has not worked for a long time. `openrappter update` gets new versions.",
+     "A scheduled job no longer ends as an error when something you allowed only had to ask you for one thing more. When it did fail after asking, that is told."
+    ]
+   },
+   {
+    "commit": "1b252fb136eafd02bee64314cf9aa362adbd6f4b",
+    "when": "2026-12-29T02:17:23-05:00",
+    "what": "Merge pull request #951 from kody-w/feat/sign-in-is-noticed",
+    "pull": null,
+    "files": 6,
+    "added": 94,
+    "removed": 12,
+    "says": [
+     "After `openrappter login`, or a sign-in from your phone, the running gateway answers with it at once. It needed a restart, and said until then that nobody was signed in.",
+     "The Accounts page shows a sign-in made in the terminal, and no longer loses it with the next change there."
+    ]
+   },
+   {
+    "commit": "41fd50b7cf6beca3838593d685da3fdaaacd79c3",
+    "when": "2026-12-29T02:22:16-05:00",
+    "what": "Merge pull request #952 from kody-w/docs/which-openrappter",
+    "pull": null,
+    "files": 8,
+    "added": 33,
+    "removed": 17,
+    "says": [
+     "The documentation says that it is about version 3, for the terminal, and leads to OpenRappter 4 for who wants the app. The Mac button no longer brings an old companion app."
+    ]
+   },
+   {
+    "commit": "925ca415bccfbd269b5dc97dea5a7cfa92c6dd34",
+    "when": "2026-12-29T02:36:25-05:00",
+    "what": "Merge pull request #953 from kody-w/feat/one-line-per-account",
+    "pull": null,
+    "files": 6,
+    "added": 81,
+    "removed": 24,
+    "says": [
+     "An account that signs in from the terminal or by iMessage stands under its GitHub name on the Accounts page, and a new sign-in replaces its line. It had a number for a name, and one more line for each sign-in. Lines with a number from before stay until you remove them.",
+     "A sign-in renewed by iMessage is still the one in use after the next start."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 85,
+   "added": 18692,
+   "removed": 14015
+  }
+ },
+ "payload_hash": "325c9a72ec8c9586f0a0b2a363c756c6c93272287b8c1688a058480036cdfbb0",
+ "prev": "ff3beee3b22d4adaf631b6d1f1c84a8e6d1346ecf1be57f3655668e69efc93d4",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "d111de9e377cb13715512021ad38c2c54cca6ba5aa5d69c6e52d90312a734975"
+}

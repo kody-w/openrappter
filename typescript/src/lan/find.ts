@@ -315,7 +315,7 @@ function results(home: string, key: string): FindResults {
       names.add(p.name.toLowerCase());
       const why = !lan.enabled ? 'local LAN is off' : p.recent ? 'pull-only' : 'offline or not checked in';
       waiting.set(p.id, `Waiting for ${p.name}${via(route)}, usually checks in every ${interval / 1000} s. ` +
-        blocked(p.name, why, !lan.enabled ? 'run openrappter lan on --remote here' : `run openrappter --daemon on ${p.name}`));
+        blocked(p.name, why, !lan.enabled ? 'run openrappter lan on --remote here' : `run openrappter gateway start on ${p.name}`));
     }
     for (const k of a.known) {
       const name = k.name.toLowerCase();

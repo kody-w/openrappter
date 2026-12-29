@@ -157,5 +157,7 @@ it('shows help for help, and says the rest', () => {
   expect(helpWords(['help', '--all'], program)).toEqual(['--help', '--all']);
   expect(helpWords(['help', 'lease'], program)).toEqual(['lease', '--help']);
   expect(helpWords(['help', 'lease', 'take'], program)).toEqual(['lease', 'take', '--help']);
+  expect(helpWords(['tools', '--json', 'run', 'Memory', 'list'], program)).toEqual(['tools', 'run', 'Memory', 'list']);
+  expect(helpWords(['tools', '--json'], program)).toEqual(['tools', '--json']);
   for (const words of [['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
 });

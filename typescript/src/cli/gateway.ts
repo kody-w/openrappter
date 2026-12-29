@@ -355,7 +355,7 @@ export async function startGateway(quiet = false, withoutLan = false) {
   if (!await gatewayRunning()) {
     const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore',
-        env: { ...process.env, OPENRAPPTER_KEEPER: 'ask' } });
+        env: { ...process.env, OPENRAPPTER_KEEPER: 'ask', OPENRAPPTER_FINISHING: undefined } });
       await once(child, 'spawn');
       child.unref();
     };

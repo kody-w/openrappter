@@ -1,10 +1,15 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { requestJoin } from '../../lan/gate.js';
-import { localPeer, peers, save, turnedAway, type Peer } from '../../lan/peers.js';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tablePython } from '../../cli/table.js';
+import { watchNeeds } from '../../gateway/methods/needs-methods.js';
+import { heedRefusals, requestJoin } from '../../lan/gate.js';
+import { localPeer, peers, remember, save, turnedAway, type Peer } from '../../lan/peers.js';
 import { receive, scan, scanned, wanted } from '../../lan/absorb.js';
 import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
@@ -650,4 +655,84 @@ it('a relayed automatic answer needs this machine to have its own switch on', ()
   expect(permitted({ ...card, class: 'peer-task' }, 1, false)).toBe(false);
   expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
   expect(permitted({ ...card, class: 'delete' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
+});
+
+describe('a no to a join that Python writes', () => {
+  const [exe, ...pre] = tablePython(); // python3, or the py launcher on Windows.
+  const python = (id: string, choice: number) => promisify(execFile)(exe,
+    [...pre, '-c', 'import sys; from openrappter.needs import answer; answer(sys.argv[1], int(sys.argv[2]), "cli")', id, String(choice)],
+    { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../../../../python', import.meta.url)) } });
+  /** A machine the pack let in, by its own yes. */
+  const letIn = async () => {
+    await packOnly();
+    const id = `join-${randomUUID()}`;
+    await create('Desk wants to join the pack', ['Allow', 'Not now'], { id, class: 'join' });
+    await answer(id, 1, 'The pack for owner', home, true);
+    save(join(home, 'peers.json'), JSON.stringify([{ ...peer, joinCard: id }]));
+    await vi.waitFor(() => expect(messages()).toContain(id));
+    return id;
+  };
+  let stop: (() => void) | undefined;
+  const gateway = async () => { stop = await watchNeeds(() => {}); };
+  afterEach(() => { stop?.(); stop = undefined; });
+
+  it('unpairs while the gateway runs, and the pack does not let that machine in again', async () => {
+    const id = await letIn();
+    await gateway();
+    expect(peers(home)).toHaveLength(1); // The pack's yes stands until the owner says otherwise.
+    await python(id, 2);
+    await vi.waitFor(() => expect(peers(home)).toEqual([]), { timeout: 8000 });
+    expect(turnedAway(home)).toEqual([pin]);
+    // Nor does auto-approve: its new request waits for the owner.
+    await switchAuto('on');
+    const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+    const { card } = await requestJoin(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', () => true);
+    expect(await readAnswer(card!)).toBeNull();
+    expect(peers(home)).toEqual([]);
+    await vi.waitFor(() => expect(messages()).toContain(card));
+  }, 20_000);
+
+  it('unpairs when the gateway next starts, and pairing by hand afterwards lasts', async () => {
+    const id = await letIn();
+    await python(id, 2);
+    expect(peers(home)).toHaveLength(1);
+    await gateway();
+    expect(peers(home)).toEqual([]);
+    stop!();
+    const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+    remember(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', peer.token_for_them_to_use);
+    await gateway();
+    expect(peers(home)).toHaveLength(1);
+    expect(turnedAway(home)).toEqual([]);
+  }, 20_000);
+
+  it('unpairs nobody for a yes, a no before any yes, or a no to another card', async () => {
+    const id = await letIn();
+    await python(id, 1);
+    const fresh = `join-${randomUUID()}`;
+    await create('Lamp wants to join the pack', ['Allow', 'Not now'], { id: fresh, class: 'join' });
+    await python(fresh, 2);
+    const other = await create('Spend money?', ['Yes', 'No'], { class: 'paid' });
+    await python(other.id, 2);
+    await gateway();
+    expect(peers(home)).toHaveLength(1);
+    expect(turnedAway(home)).toEqual([]);
+    await vi.waitFor(() => expect(messages()).toEqual(expect.arrayContaining([fresh, other.id])));
+  }, 20_000);
+
+  it('goes on past an answer or a pairing list it cannot read, and says so once', async () => {
+    const id = await letIn();
+    await python(id, 2);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = `join-${randomUUID()}`;
+    mkdirSync(join(home, 'needs', `${bad}.answer.json`)); // Reading it fails.
+    save(join(home, 'peers.json'), JSON.stringify([{ ...peer, id: 'B'.repeat(43), joinCard: bad }, { ...peer, joinCard: id }]));
+    await heedRefusals(home);
+    await heedRefusals(home);
+    expect(peers(home).map(p => p.joinCard)).toEqual([bad]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    save(join(home, 'peers.json'), 'broken');
+    await gateway(); // Starts all the same.
+    expect(warn).toHaveBeenCalledTimes(2);
+  }, 20_000);
 });

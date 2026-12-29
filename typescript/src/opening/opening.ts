@@ -36,8 +36,8 @@ export interface Hands {
   signIn(show: (code: string, url: string) => void): Promise<string>;
   /** `by`: the model that stepped in, when it was not the one that was asked. `doing`: what it is at. */
   think(question: string, token: string | null, doing: (text: string) => void): Promise<{ text: string; by?: string }>;
-  /** What agents can do of it by themselves when no AI answered. Undefined: nothing that is certain. */
-  alone(question: string, error: unknown): Promise<string | undefined>;
+  /** What agents can do of it by themselves when no AI answered. `done`: only what is over with that, no help and nothing from the memory. */
+  alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
   /** Is it running now, and does it come back after a restart? */
@@ -133,45 +133,59 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   const found = await hands.find();
   let thinker = await settle(found, hands);
   const closed = thinker?.name === 'GitHub Copilot' && found.closed;
-  b.stop(closed ? `GitHub Copilot takes no more questions until ${closed}. ${thinker!.backup ? `Until then ${thinker!.backup} answers.` : 'Until then I do what needs no AI.'}` : thinker ? `I think with ${thinker.name}.${thinker.backup ? ` If that is ever out, ${thinker.backup} steps in.` : ''}` : 'Nothing here thinks yet.');
+  b.stop(closed ? `GitHub Copilot takes no more questions until ${closed}. ${thinker!.backup ? `Until then ${thinker!.backup} answers.` : [...found.here, ...found.pack].some(p => talkers(p.models).length) ? 'Until then I look for another one to think with.' : 'Until then I do what needs no AI.'}` : thinker ? `I think with ${thinker.name}.${thinker.backup ? ` If that is ever out, ${thinker.backup} steps in.` : ''}` : 'Nothing here thinks yet.');
   thinker ??= await choose(ui, hands, found);
-  if (!thinker) ui.say(ALONE);
 
   if (thinker) {
     let question = await ui.ask('What can I do for you? Say it in your own words.', FIRST);
     if (question === null) return ui.bye(later);
     const tried = new Set<string>();
     let stoodIn = !!closed; // Said once, and not again after the first line.
+    let out = false; // The last one who was asked did not answer, and nobody else is there yet.
+    const next = async () => {
+      const set = hands.local(); if (set) tried.add(`${set.url} ${set.model}`);
+      const other = await settle({ ...found, token: null }, hands, tried);
+      if (other) { found.token = null; out = false; }
+      return other;
+    };
     while (question) {
       const w = ui.busy('On it');
       try {
         const { text, by } = await hands.think(question, found.token, text => w.say(text));
         w.stop('Here it is.'); ui.answer(text, by && !stoodIn ? `${thinker!.name} did not answer, so ${short(by)} did.` : undefined);
-        stoodIn ||= !!by;
+        stoodIn ||= !!by; out = false;
         await hands.done();
       } catch (error) {
         w.stop(`${thinker!.name} did not answer: ${error instanceof Error ? error.message : error}`);
-        // An agent may know it without any AI. Not where the AI had begun on it: that could do a thing twice.
-        const did = (error as { ran?: unknown[] } | null)?.ran?.length ? undefined : await hands.alone(question, error).catch(() => undefined);
-        if (did) {
-          ui.answer(did, 'I did this without an AI.');
+        out = true;
+        const ran = ((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool);
+        if (ran.length) { // Whoever is next would do it a second time.
+          ui.say(`It had begun and used ${list([...new Set(ran)])}. Look whether it is done before you ask again.`);
+          thinker = await next() ?? thinker;
+        } else {
+          let did = await hands.alone(question, error, true).catch(() => undefined);
+          if (!did) {
+            // The same question goes to whoever is next. Nobody types it twice.
+            let other = await next();
+            if (!other) did = await hands.alone(question, error, false).catch(() => undefined);
+            if (!other && !did) { found.token = null; other = await choose(ui, hands, found); if (other) out = false; else { thinker = null; break; } }
+            if (other) { thinker = other; ui.say(`I try it with ${other.name}.`); continue; }
+          }
+          ui.answer(did!);
           await hands.done();
-          question = await ui.ask('Anything else? Enter goes on.', '');
-          if (question === null) return ui.bye(later);
-          continue;
         }
-        // The same question goes to whoever is next. Nobody types it twice.
-        const set = hands.local(); if (set) tried.add(`${set.url} ${set.model}`);
-        found.token = null;
-        thinker = await settle(found, hands, tried) ?? await choose(ui, hands, found);
-        if (!thinker) { ui.say(ALONE); break; }
-        ui.say(`I try it with ${thinker.name}.`);
-        continue;
       }
       question = await ui.ask('Anything else? Enter goes on.', '');
       if (question === null) return ui.bye(later);
     }
-  }
+    // Who only pressed Enter was not asked yet who else could think.
+    if (thinker && out) {
+      const w = ui.busy('Looking for another one to think with'), other = await next();
+      w.stop(other ? `From now on I think with ${other.name}.` : 'Nobody else is here yet.');
+      thinker = other ?? await choose(ui, hands, found);
+    }
+    if (!thinker) ui.say(ALONE);
+  } else ui.say(ALONE);
 
   const look = await ui.yes(`May I look for agents and skills you already have on this computer? I only read.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`);
   if (look === null) return ui.bye(later);

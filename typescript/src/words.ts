@@ -6,6 +6,7 @@ const elsewhere: Record<string, string> = {
 };
 
 const page = 'http://localhost:18790 in the browser, while OpenRappter runs', log = 'the file gateway.log in ~/.openrappter (everything)';
+const channels = `the Channels page, at ${page}. The keys go into the file .env in ~/.openrappter`;
 /** Words people try because other programs have them, and what does it here. Only when such a word stands alone. */
 const instead: Record<string, string> = {
   agents: 'openrappter tools', agent: 'openrappter tools', skills: 'openrappter "Skills list"', skill: 'openrappter "Skills list"',
@@ -13,6 +14,7 @@ const instead: Record<string, string> = {
   start: 'openrappter gateway start', stop: 'openrappter gateway stop', restart: 'openrappter gateway restart',
   logs: `openrappter findings (what went wrong), or ${log}`, log: `openrappter findings (what went wrong), or ${log}`, errors: 'openrappter findings', version: 'openrappter --version', upgrade: 'openrappter update',
   setup: 'openrappter onboard', init: 'openrappter onboard', install: 'openrappter onboard', signin: 'openrappter login',
+  channels, telegram: channels, discord: channels, slack: channels,
   chat: 'openrappter', web: page, ui: page, dashboard: page,
 };
 

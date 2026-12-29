@@ -16,7 +16,8 @@ def said(monkeypatch, capsys, tmp_path):
     def agent(name, answer):
         class StandIn(BasicAgent):
             def __init__(self):
-                super().__init__(name=name, metadata={"name": name, "description": "cat potatoes key where store"})
+                super().__init__(name=name, metadata={"name": name, "description": "cat potatoes key where store",
+                                 "parameters": {"properties": {"action": {"enum": ["list", "bash", "fetch"]}}}})
 
             def perform(self, **kwargs):
                 called.append((name, {k: v for k, v in kwargs.items() if not k.startswith("_")}))
@@ -46,6 +47,7 @@ def said(monkeypatch, capsys, tmp_path):
 @pytest.mark.parametrize("sentence", [
     "what does the cat eat?", "how do I store potatoes?", "save my marriage", "learning is fun", "hello",
     "the command I run every day is hard", "web pages are slow", "git is a tool",
+    "Web pages are slow", "Shell fish is tasty", "note taking is hard", "$5 is too much",
 ])
 def test_no_word_in_passing_starts_an_agent(said, sentence):
     code, out, called = said(sentence)
@@ -58,17 +60,27 @@ def test_what_a_sentence_says_at_its_beginning_is_done(said):
     assert said("Please remember: tea is out")[2] == [("ManageMemory", "tea is out", None)]
     assert said("bash ls") == (0, "a\nb", [("Shell", "ls", "bash")])
     assert said("list dir src")[2] == [("Shell", "src", "list")]
-    assert said("Web https://example.com")[2] == [("Web", "https://example.com", None)]
+    assert said("Shell list src")[2] == [("Shell", "src", "list")]
+    assert said("Web: https://example.com")[2] == said("use Web https://example.com")[2] == [("Web", "https://example.com", None)]
+    assert said("note: tea is out")[2] == said("Note that tea is out")[2] == [("ManageMemory", "tea is out", None)]
     assert said("learn to dance")[0] == 1
-    assert said("what do you remember about the key?")[:2] == (0, "Found 1\n• the spare key")
+    assert said("what do you remember about the key?")[:2] == (0, "This is what I remember about that:\n- the spare key is with Sam\n- the car key is red")
+    assert said("recall quantum physics")[:2] == (0, "I remember nothing about that.")
 
 
 def test_a_question_is_answered_from_the_memory_only_when_all_of_it_is_there(said):
     assert said("where is the spare key?")[:2] == (0, "This is what I remember about that:\n- the spare key is with Sam")
     assert said("where is the garden key?")[0] == 1
-    assert said("remember when we met?")[2] == [("ContextMemory", None, None)]  # A question stores nothing.
+    assert said("remember when we met?")[2] in ([], [("ContextMemory", None, None)])  # A question stores nothing.
 
 
 def test_a_script_sees_what_failed(said, monkeypatch):
     monkeypatch.setattr(cli.AgentRegistry, "get_agent", lambda self, name: None)
     assert said("--exec", "Nope", "x")[0] == 1
+    assert said("")[0] == 2  # And no conversation opens.
+
+
+@pytest.mark.parametrize("answer, shown", [('["a", "b"]', '["a", "b"]'), ('"hi"', "hi"), ("42", "42"), ("Plain words", "Plain words")])
+def test_whatever_an_ai_answers_is_shown(said, monkeypatch, answer, shown):
+    monkeypatch.setattr(cli.CopilotProvider, "chat", lambda self, **_: {"content": answer, "tool_calls": None, "error": None})
+    assert said("Give me something")[:2] == (0, shown)

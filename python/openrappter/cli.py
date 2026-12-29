@@ -577,27 +577,36 @@ Be helpful, concise, and use the appropriate tool when needed.
         question = text.endswith('?') or re.match(r"(?:who|what|where|when|which|how)\b", text, re.IGNORECASE)
         wanted = [
             ('LearnNew', after(r"learn (?:how )?to|(?:create|make|generate) an? (?:new )?agent(?: that| to)?|teach yourself to"), 'description'),
-            ('ManageMemory', None if question else after(r"(?:remember|memorize|keep in mind|note)(?: that)?"), 'query'),
+            ('ManageMemory', None if question else after(r"(?:remember|memorize|keep in mind)(?: that)?|note that|note(?=:)"), 'query'),
             ('Shell', after(r"bash|execute|\$"), 'command'),
-            ('ContextMemory', after(r"recall|what do you (?:know|remember) about"), 'query'),
         ]
         for action, said in (('list', 'list dir'), ('read', 'read file')):
             if after(said):
                 wanted.append(('Shell', {'action': action, 'path': after(said)}, 'query'))
-        # An agent by its name, written as it is, comes first: "Git status", "use Web: …". "git is a tool" is a sentence.
-        named = re.match(r"(?:(?:run|use|call)\s+)?(\w+)\s*:?\s+(?=\S)", text)
-        if named and named[1] in self.agents:
-            rest = text[named.end():]
-            actions = ((self.agents[named[1]].metadata.get('parameters') or {}).get('properties') or {}).get('action', {}).get('enum') or []
+        # An agent by its name comes first, when it is clear that it is meant: "Git status", "Web: …", "use Web …". "Git is great" is a sentence.
+        named = re.match(r"((?:run|use|call)\s+)?(\w+)(\s*:)?(?:\s+(?=\S)|$)", text)
+        if named and named[2] in self.agents:
+            name, rest = named[2], text[named.end():]
+            actions = ((self.agents[name].metadata.get('parameters') or {}).get('properties') or {}).get('action', {}).get('enum') or []
             first, _, more = rest.partition(' ')
-            wanted.insert(0, (named[1], {'action': first, 'query': more} if first in actions else rest, 'query'))
+            if first in actions:
+                about = {'Shell': ('path', 'command'), 'Web': ('url',)}.get(name, ())
+                wanted.insert(0, (name, {'action': first, 'query': more, **({key: more for key in about} if more else {})}, 'query'))
+            elif named[1] or named[3] or not rest:
+                wanted.insert(0, (name, rest, 'query'))
         for name, asked, key in wanted:
             if asked is not None and name in self.agents:
                 if isinstance(asked, dict):
                     return self.agents[name].execute(**asked)
                 return self.agents[name].execute(**{'query': asked, key: asked, **({'action': 'bash'} if key == 'command' else {})})
 
-        known = self._remembered(text) if question else []
+        about = after(r"recall|what do you (?:know|remember) about")
+        if about and 'ContextMemory' in self.agents:
+            known = self._remembered(about, 1)
+            if not known:
+                return json.dumps({"status": "success", "response": "I remember nothing about that."})
+        else:
+            known = self._remembered(text) if question else []
         if known:
             return json.dumps({"status": "success", "response": "This is what I remember about that:\n" + "\n".join(f"- {fact}" for fact in known)})
         return json.dumps({
@@ -607,11 +616,11 @@ Be helpful, concise, and use the appropriate tool when needed.
                         "An agent by its name works too: openrappter --list-agents",
         })
 
-    def _remembered(self, text: str) -> list:
-        """Facts in which every word of a question stands that says something, when there are two or more."""
+    def _remembered(self, text: str, least: int = 2) -> list:
+        """Facts in which every word stands that says something, when there are so many of them."""
         small = {'who', 'what', 'where', 'when', 'which', 'how', 'the', 'and', 'are', 'was', 'were', 'does', 'did', 'has', 'have', 'had', 'you', 'your', 'our', 'with', 'for', 'from', 'can', 'will', 'please'}
         words = [w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in small]
-        if len(words) < 2 or 'ContextMemory' not in self.agents:
+        if len(words) < least or 'ContextMemory' not in self.agents:
             return []
         try:
             found = json.loads(self.agents['ContextMemory'].execute(keywords=words, max_messages=50)).get('memories') or []
@@ -676,8 +685,10 @@ def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
 
 
-def _words(data: dict) -> Optional[str]:
-    """What an answer says to a person."""
+def _words(data) -> Optional[str]:
+    """What an answer says to a person. An AI may answer with a list or a number: that is shown as it is."""
+    if not isinstance(data, dict):
+        return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
     said = data.get('response') or data.get('message')
     if not said and isinstance(data.get('items'), list) and data.get('path'):
         return "\n".join([f"{data['path']}:", *(f"  {one.get('name')}{'/' if one.get('type') == 'directory' else ''}" for one in data['items'])])
@@ -691,7 +702,7 @@ def _failed(result: str) -> int:
         data = json.loads(result)
     except (TypeError, ValueError):
         return 0
-    return 1 if isinstance(data, dict) and data.get('status') == 'error' else 0
+    return 1 if isinstance(data, dict) and (data.get('status') == 'error' or data.get('return_code')) else 0
 
 
 def main():
@@ -857,6 +868,9 @@ Examples:
         return _failed(result)
     
     # Single task via chat
+    if args.task is not None and not args.task.strip():
+        print("There is no question or task in that.", file=sys.stderr)
+        return 2
     if args.task:
         result = orchestrator.chat(args.task)
         # Pretty print if JSON
@@ -864,7 +878,7 @@ Examples:
             data = json.loads(result)
             if _words(data):
                 print(_words(data))
-            elif isinstance(data.get('output'), str):
+            elif isinstance(data, dict) and isinstance(data.get('output'), str):
                 print(data['output'].rstrip())
             else:
                 print(json.dumps(data, indent=2))
@@ -923,7 +937,7 @@ Examples:
             # Display result
             try:
                 data = json.loads(result)
-                if data.get("status") == "exit":
+                if isinstance(data, dict) and data.get("status") == "exit":
                     print(f"\nGoodbye! {orchestrator.emoji}")
                     break
                 elif _words(data):

@@ -13,7 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
-import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
+import { memoryTurn, readMemories, removedFile, wordForWord, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -25,6 +25,8 @@ interface MemoryEntry {
   time?: string;
   timestamp: string;
   accessed?: number;
+  /** Who said it, and who may hear it (python/openrappter/agents/manage_memory_agent.py). */
+  trust?: unknown;
 }
 
 /** Words that stand in nearly every memory or question, and so find nothing. */
@@ -334,11 +336,19 @@ export class MemoryAgent extends BasicAgent {
 
     // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
     // in nearly every one.
-    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)], entries = Object.entries(memory);
-    const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
-    const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)];
     // "I like coffee" is not "I don't like coffee".
-    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text), other = !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery);
+    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text);
+    const look = (entries: [string, MemoryEntry][]) => {
+      const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
+      const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
+      return { found, other: !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
+    };
+    // What a clean-up took out is forgotten as well: by the same rules when the memory itself has nothing, else what is the same.
+    const removed = await readMemories<MemoryEntry>(removedFile(this.memoryFile)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
+    let { found, other } = look(Object.entries(memory));
+    const from = found.length ? memory : removed;
+    if (!found.length) ({ found, other } = look(out));
     if (found.length > 1 && !all || other) {
       return JSON.stringify({
         status: 'info',
@@ -355,11 +365,14 @@ export class MemoryAgent extends BasicAgent {
       });
     }
 
-    for (const key of toDelete) {
-      delete memory[key];
+    const whose = (entry: MemoryEntry) => JSON.stringify([wordForWord(entry.message), (entry.trust as { custodians?: unknown } | undefined)?.custodians ?? null]);
+    const gone = from === removed ? toDelete : out.filter(([, entry]) => found.some(([, one]) => whose(one) === whose(entry))).map(([key]) => key);
+    for (const key of gone) delete removed[key];
+    if (gone.length) await writeMemories(removedFile(this.memoryFile), removed);
+    if (from === memory) {
+      for (const key of toDelete) delete memory[key];
+      await this.saveMemory(memory);
     }
-
-    await this.saveMemory(memory);
 
     return JSON.stringify({
       status: 'success',

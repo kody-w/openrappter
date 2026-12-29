@@ -1,10 +1,14 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unwatchFile, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { gatewayAlive, stopGateway } from '../gateway.js';
+import { gatewayAlive, stopGateway, watchGatewayStop } from '../gateway.js';
+import { RUN } from '../../gateway/run.js';
+import * as peers from '../../lan/peers.js';
+
+vi.mock('../../lan/peers.js', async original => { const all = await original<typeof import('../../lan/peers.js')>(); return { ...all, save: vi.fn(all.save) }; });
 
 const id = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
 describe('stopping a gateway that is too busy to answer', () => {
@@ -53,6 +57,55 @@ describe('stopping a gateway that is too busy to answer', () => {
     await stopping;
     expect(existsSync(join(home, `stop-${id}.json`))).toBe(false);
   }, 30_000);
+});
+
+describe('a gateway that started on a full disk', () => {
+  let home: string, server: Server, port: number, asked: NodeJS.Timeout | undefined;
+  const file = () => join(home, 'gateway-run.json'), old = '0'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12);
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'gateway-full-'));
+    server = createServer((req, res) => res.end(JSON.stringify(req.url === '/version' ? { run: id } : { checks: { gateway: true } })));
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+    port = (server.address() as AddressInfo).port;
+    for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'OPENRAPPTER_HOME']) vi.stubEnv(name, home);
+    vi.stubEnv('OPENRAPPTER_PORT', String(port));
+  });
+  afterEach(async () => {
+    clearInterval(asked); vi.unstubAllEnvs(); server.closeAllConnections();
+    await new Promise(done => server.close(done));
+    rmSync(home, { recursive: true, force: true });
+  });
+  /** Takes a stop that lies in its home, as the real one does. */
+  const listens = () => { asked = setInterval(() => { const request = join(home, `stop-${id}.json`); if (existsSync(request)) { rmSync(request); server.closeAllConnections(); server.close(); } }, 50); };
+
+  it.each([['with no note of its run', undefined], ['with the note of a run that is dead', old]])('is stopped %s', async (_, noted) => {
+    if (noted) writeFileSync(file(), JSON.stringify({ id: noted, run: noted, port }));
+    listens(); await stopGateway(); expect(server.listening).toBe(false);
+  });
+
+  it('is left running when it is another home\'s, with or without a note here', async () => {
+    await expect(stopGateway(300)).rejects.toThrow('Gateway not managed by this home; left running.');
+    writeFileSync(file(), JSON.stringify({ id: old, run: old, port }));
+    await expect(stopGateway(300)).rejects.toThrow('left running'); expect(server.listening).toBe(true); expect(readdirSync(home).filter(name => name.startsWith('stop-'))).toEqual([]);
+  });
+
+  it('writes down its run as soon as there is room, and leaves no old one meanwhile', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = process.listeners('exit');
+    try {
+      writeFileSync(file(), JSON.stringify({ id: old, run: old, port }));
+      const full = () => { throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }); };
+      vi.mocked(peers.save).mockImplementationOnce(full).mockImplementationOnce(full);
+      watchGatewayStop(port); expect(existsSync(file())).toBe(false);
+      vi.advanceTimersByTime(5000); expect(existsSync(file())).toBe(false);
+      vi.advanceTimersByTime(5000); expect(JSON.parse(readFileSync(file(), 'utf8'))).toMatchObject({ id: RUN, run: RUN, port });
+      vi.mocked(peers.save).mockImplementationOnce(() => { throw Object.assign(new Error('no'), { code: 'EACCES' }); });
+      expect(() => watchGatewayStop(port)).toThrow('no'); // Any other fault is told, as before.
+    } finally {
+      unwatchFile(join(home, `stop-${RUN}.json`)); for (const one of process.listeners('exit')) if (!before.includes(one)) process.off('exit', one);
+      vi.useRealTimers(); vi.restoreAllMocks();
+    }
+  });
 });
 
 it('ends when its port is taken, so a supervisor can try again', async () => {

@@ -249,12 +249,25 @@ export function watchGatewayStop(port: number, jobs = true) {
   const home = homeDir();
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const file = join(home, 'gateway-run.json');
-  const id = randomUUID();
+  const id = RUN; // What /version answers too, so a stop finds this run also when it could not be written down.
   const request = join(home, `stop-${id}.json`);
   const run = JSON.stringify({ id, ...(jobs ? { run: RUN } : {}), port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
-  save(file, run);
+  const note = () => {
+    try { save(file, run); return true; } catch (error) {
+      if (!['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      rmSync(file, { force: true }); // It names a run that is over. Removing works on a full disk too.
+      return false;
+    }
+  };
+  if (!note()) {
+    console.warn('The disk is full. OpenRappter runs, and writes down that it does as soon as there is room.');
+    const again = setInterval(() => { try { if (note()) clearInterval(again); } catch { /* The next time. */ } }, 5000);
+    again.unref();
+  }
   watchFile(request, { interval: 200, persistent: false }, current => {
-    if (current.isFile()) process.emit('SIGINT');
+    if (!current.isFile()) return;
+    rmSync(request, { force: true }); // Taken: whoever asks sees that this is the right one.
+    process.emit('SIGINT');
   });
   process.once('exit', () => {
     rmSync(request, { force: true });
@@ -262,16 +275,13 @@ export function watchGatewayStop(port: number, jobs = true) {
   });
 }
 
-export async function stopGateway() {
+export async function stopGateway(taken = TAKEN_LIMIT) {
   endKeeping();
   const file = join(homeDir(), 'gateway-run.json');
-  if (!existsSync(file)) {
-    if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
-    return;
-  }
-  const { id, port } = JSON.parse(readFileSync(file, 'utf8'));
-  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !Number.isInteger(port)) throw new Error('Invalid gateway run');
-  if (!await gatewayAlive(port)) return;
+  const noted = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown; port?: unknown; run?: unknown } : undefined;
+  if (noted && (!isRun(noted.id) || !Number.isInteger(noted.port))) throw new Error('Invalid gateway run');
+  const port = noted ? noted.port as number : Number(process.env.OPENRAPPTER_PORT?.trim() || 18790);
+  if (!await (noted ? gatewayAlive(port) : gatewayRunning())) return;
   if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
     // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
     const unit = unixFile(process.platform);
@@ -283,22 +293,41 @@ export async function stopGateway() {
     }
   }
   if (!await gatewayAlive(port)) return;
+  // A gateway that started on a full disk could not write down its run. It says which one it is, and takes a stop that lies in its own home.
+  // Another home's gateway never looks here, so it is left running.
+  const running = await runAt(port), unnoted = running !== undefined && (!noted || typeof noted.run === 'string' && noted.run !== running);
+  if (!noted && !unnoted) throw new Error('Gateway not managed by this home; left running.');
+  const id = unnoted ? running : noted!.id as string;
   const request = join(homeDir(), `stop-${id}.json`);
-  save(request, 'true');
+  writeFileSync(request, '', { mode: 0o600 }); // Empty, so that it can be asked on a full disk too.
   // The run is over when its file is gone, or names a new run because a supervisor already started the next one.
-  const over = () => {
+  const over = async () => {
+    if (unnoted) { const now = await runAt(port); return now ? now !== id : !await portHeld(port); }
     try { return JSON.parse(readFileSync(file, 'utf8')).id !== id; }
     catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   };
   try {
-    const deadline = Date.now() + STOP_LIMIT;
-    while (!over() && Date.now() < deadline) await sleep(200);
-    if (!over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
+    const asked = Date.now();
+    while (!await over() && Date.now() < asked + STOP_LIMIT) {
+      if (unnoted && existsSync(request) && Date.now() > asked + taken) throw new Error('Gateway not managed by this home; left running.');
+      await sleep(200);
+    }
+    if (!await over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
 }
 
 /** A frozen gateway on a busy machine was seen silent for 165 s; it reads the request when it comes back. */
 const STOP_LIMIT = 180_000;
+/** So long a gateway may take to see that it is asked, before it is taken for another home's. */
+const TAKEN_LIMIT = 30_000;
+const isRun = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
+/** The run of the gateway that answers there. Undefined when it says none. */
+const runAt = async (port: number): Promise<string | undefined> => {
+  try {
+    const { run } = await (await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000), redirect: 'error' })).json() as { run?: unknown };
+    return isRun(run) ? run : undefined;
+  } catch { return undefined; }
+};
 
 /**
  * Is a gateway there, even one too busy to answer? The system accepts connections for a frozen process, so a held

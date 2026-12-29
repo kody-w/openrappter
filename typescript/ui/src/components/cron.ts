@@ -326,7 +326,8 @@ export class OpenRappterCron extends LitElement {
     details summary { cursor: pointer; }
     .run { border-top: 1px solid var(--border); padding-top: 0.5rem; }
     .said { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8125rem; max-height: 14rem; overflow: auto; }
-    @media (max-width: 720px) { .list-item { flex-direction: column; } }
+    @media (max-width: 720px) { .list-item { flex-direction: column; } .row { flex-wrap: wrap; } }
+    .btn { white-space: nowrap; }
 
     .preset-schedule {
       font-size: 0.6875rem;

@@ -59,6 +59,7 @@ export function typed(line: string, tools: Tools): Command | undefined {
 }
 
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
+const plain = (name: string) => name.replace(/_/g, ' ');
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {
   const text = String(result ?? '').trim();
@@ -68,7 +69,7 @@ export function readable(result: unknown): string {
   if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
   const more = Object.entries(o).filter(([k, v]) => !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
-  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `${k}:\n${Object.entries(v).map(([a, b]) => `- ${a}: ${line(b)}`).join('\n')}` : `${k}: ${line(v)}`)].filter(Boolean).join('\n').slice(0, 6000) || 'Done.';
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
 }
 
 /** Do what was named. Undefined when nothing was. */

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { chat, displayResult, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { chat, displayResult, matchAndExecuteAgent, resetChatProvider, meant } from '../../chat.js';
 import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
@@ -402,6 +402,29 @@ describe('chat auto-auth', () => {
     }
   });
 
+  it('greets with what works meanwhile, while the AI service is closed', async () => {
+    vi.doMock('../../env.js', () => ({
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
+      ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
+    }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
+      hasCopilotAvailable: vi.fn().mockResolvedValue(true),
+      resolveGithubToken: vi.fn().mockResolvedValue('ghu_token'),
+    }));
+    const { ModelClosedError } = await import('../../providers/model-closed.js');
+    vi.doMock('../../providers/copilot.js', () => ({ ModelClosedError, CopilotProvider: class { async chat() { throw new ModelClosedError(Date.now() + 3_600_000); } } }));
+    const origIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      const { chat } = await import('../../chat.js');
+      expect(await chat('Hello!', mockRegistry)).toMatch(/^The AI service takes no more questions from this account until .*, so I cannot think things over[\s\S]*openrappter tools$/);
+      expect(JSON.parse(await chat('hello, tell me a story', mockRegistry)).message).toContain('takes no more questions');
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
+    }
+  });
+
   it('resetChatProvider should clear cached provider', async () => {
     vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: vi.fn() }));
     vi.doMock('../../env.js', () => ({
@@ -498,6 +521,25 @@ describe('plain sentences, with no AI asked', () => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Shell')!.execute).toHaveBeenCalledWith({ action: 'list', path: expect.stringMatching(/[\\/]Downloads$/) });
+  });
+
+  it.each([['what time is it?', 'It is Tuesday, December 29, 2026 at 5:00 AM (Europe/Paris).'], ["What's the date today?", 'It is Tuesday, December 29, 2026.'], ['what day is it', 'It is Tuesday, December 29, 2026.'],
+    ['How much space is left?', '31.5 GB of 245.1 GB are free on this computer.'], ['how much free space do I have on this Mac', '31.5 GB of 245.1 GB are free on this computer.']])('lets the computer answer: %s', async (words, answer) => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    vi.mocked(computer.execute).mockResolvedValue(JSON.stringify({ status: 'success', now: 'Tuesday, December 29, 2026 at 5:00 AM', time_zone: 'Europe/Paris', disk: { free_gb: 31.5, total_gb: 245.1 } }));
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBe(answer);
+  });
+
+  it.each(['what time is it in Tokyo?', 'what is time?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
+    expect(computer.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['It is noon', 'null', '{"status":"error","message":"no"}', '{"now":5,"disk":{"free_gb":"much"}}', new Error('broken')])('goes on when somebody\'s own agent of that name answers in another way: %s', async answer => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    if (answer instanceof Error) vi.mocked(computer.execute).mockRejectedValue(answer); else vi.mocked(computer.execute).mockResolvedValue(answer);
+    for (const words of ['what time is it', 'what day is it', 'how much space is left']) expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
   });
 
   it('shows JSON that an AI wrote as it is, also at a terminal', async () => {

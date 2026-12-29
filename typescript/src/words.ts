@@ -65,6 +65,7 @@ export function readWords(words: string[], commands: string[], under: (command: 
 export function helpWords(args: string[], program: Command): string[] {
   // An AI writes `tools --json run Memory`. What these two answer is JSON anyway.
   if (args[0] === 'tools' && args[1] === '--json' && (args[2] === 'run' || args[2] === 'show')) return ['tools', ...args.slice(2)];
+  if (args[0] === 'tools' && args[1] === '--json' && args[2] === 'list') return ['tools', 'list', '--json', ...args.slice(3)];
   if (args[0]?.toLowerCase() !== 'help') return args;
   if (args.length === 2 && args[1] === '--all') return ['--help', '--all'];
   let at: Command | undefined = program;

@@ -22,12 +22,14 @@ type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
 /** What an AI that broke off had used, as lines for the one that is asked again. */
 const beganWith = (error: unknown) => ((error as { ran?: Step[] } | null)?.ran ?? []).map(({ tool, args, failed }) => {
-  const all = JSON.stringify(args), hidden = secret.test(all) || keyLike.test(all); // A key does not belong into a file that waits for days.
-  return `${tool} ${hidden ? `${typeof args.action === 'string' && !keyLike.test(args.action) ? `${args.action.slice(0, 40)} ` : ''}(details left out)` : all.slice(0, 500)}${failed ? ' (failed, perhaps half done)' : ''}`;
+  const all = JSON.stringify(args), telling = (text: string) => secret.test(text) || keyLike.test(text);
+  // A key does not belong into a file that waits for days. To whom, or where, still tells two messages apart.
+  const shown = telling(all) ? `${JSON.stringify(Object.fromEntries(['action', 'to', 'recipient', 'channel', 'conversationId', 'path', 'url', 'id', 'name'].flatMap(key => ['string', 'number'].includes(typeof args[key]) && !telling(`${args[key]}`) ? [[key, `${args[key]}`.slice(0, 100)]] : [])))} (the rest is left out here)` : all.slice(0, 500);
+  return `${tool} ${shown}${failed ? ' (failed, perhaps half done)' : ''}`;
 });
 const mostBegan = 20, notAll = '(and more before these, not listed: look whether a thing is done before you do it)';
 const keepBegan = (lines: string[]) => {
-  const all = [...new Set(lines)].filter(line => line !== notAll);
+  const all = lines.filter(line => line !== notAll); // The same line twice was done twice.
   return [...(all.length > mostBegan || lines.includes(notAll) ? [notAll] : []), ...all.slice(-mostBegan)];
 };
 /** A second try at once, after `error`. What this one does before it breaks off too is noted on that error, for the try after it. */
@@ -63,11 +65,25 @@ export function saveForLater(question: Question, why?: unknown) {
   if (parse(before).filter(row => chatOf(row) === chatOf(question)).length >= keeps) {
     return `${reply.slice(0, reply.indexOf(' I saved your question'))} I keep ${keeps} questions of this chat already, and did not save this one.`;
   }
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const began = keepBegan(beganWith(why)), entry: Entry = { id: randomUUID(), at: new Date().toISOString(), ...question, ...(began.length ? { began } : {}) };
+  append(entry);
+  return reply;
+}
+
+function append(entry: Entry) {
+  const path = file(), before = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   appendFileSync(path, (before && !before.endsWith('\n') ? '\n' : '') + JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
-  return reply;
+}
+
+/** Send a finished answer. Where only the sending fails, it is kept and goes out later as it is: the AI has done its work. */
+export async function sendOrKeep(question: Question, answer: string, send: (answer: string) => Promise<unknown>): Promise<boolean> {
+  try { await send(answer); return true; } catch (error) {
+    console.error(`An answer for ${question.channel} could not be sent, so it is kept and sent later:`, error);
+    append({ id: randomUUID(), at: new Date().toISOString(), ...question, answer });
+    return false;
+  }
 }
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain' | 'recollect'>>;

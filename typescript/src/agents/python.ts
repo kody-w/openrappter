@@ -8,9 +8,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
@@ -222,7 +222,8 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
     try { return await look(file); }
     catch (error) { return { agents: [], wrong: [error instanceof Error ? error.message : String(error)] }; }
   }));
-  for (const file of looked.keys()) if (!paths.includes(file)) looked.delete(file);
+  const own = join(homeDir(), 'agents');
+  for (const file of looked.keys()) if (dirname(file) === own && !paths.includes(file)) looked.delete(file); // A rappter's folder is its own.
   for (const file of setAside.keys()) if (!existsSync(file)) setAside.delete(file);
   const now = new Map<string, PythonAgent>();
   all.forEach(({ agents: found, wrong }, n) => {
@@ -239,6 +240,27 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
     mine.delete(agent);
   }
   for (const [name, agent] of now) { agents.set(name, agent); mine.add(agent); }
+}
+
+/** The agents in a rappter's own folder, as its files are now. One that cannot be used is named and left out. */
+export async function agentsIn(folder: string): Promise<Map<string, BasicAgent>> {
+  const agents = new Map<string, BasicAgent>();
+  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py').sort() : [];
+  const paths = names.map(name => join(folder, name)).filter(file => lstatSync(file).isFile());
+  if (paths.length) mkdirSync(homeDir(), { recursive: true, mode: 0o700 }); // They start there, and on a new computer it is not there yet.
+  const waiting = [...paths], found = new Map<string, Looked>();
+  // Each is read by a Python of its own; a few at a time leave the computer to its owner.
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let file = waiting.shift(); file; file = waiting.shift()) {
+      try { found.set(file, await look(file)); } catch (error) { aside(file, error instanceof Error ? error.message : String(error)); }
+    }
+  }));
+  for (const file of paths) {
+    const { agents: here = [], wrong = [] } = found.get(file) ?? {}, why = [...wrong];
+    for (const agent of here) if (agents.has(agent.name)) why.push(`there is already an agent called ${agent.name}`); else agents.set(agent.name, agent);
+    if (why.length) aside(file, why.join('; '));
+  }
+  return agents;
 }
 
 /** What the agent files want known for this answer. */

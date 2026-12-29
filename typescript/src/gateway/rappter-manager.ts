@@ -8,6 +8,9 @@
  * (parallel, race, or chain).
  */
 
+import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
+import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import {
   type SoulTemplate,
@@ -28,8 +31,10 @@ export interface RappterSoulConfig {
   description: string;
   /** Personality emoji */
   emoji?: string;
-  /** Custom agents directory (hot-loaded) */
+  /** Its own agent.py files, read again for every question. Such a rappter thinks with the model and calls the ones it needs; it never runs them all. */
   agentsDir?: string;
+  /** Its own skills: folders with a SKILL.md */
+  skillsDir?: string;
   /** Whitelist of agent names to include from default pool */
   agents?: string[];
   /** Blacklist agents from default set */
@@ -154,6 +159,9 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 /** Maximum soul-to-soul summon nesting (root invoke = depth 1). */
 export const MAX_SOUL_SUMMON_DEPTH = 3;
 
+/** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
+export type ThinksWith = () => { githubToken?: string; model?: string };
+
 export class RappterSoul {
   readonly id: string;
   readonly config: RappterSoulConfig;
@@ -162,7 +170,7 @@ export class RappterSoul {
   private _loadedAt: number;
   private _invocationCount: number = 0;
 
-  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner) {
+  private constructor(config: RappterSoulConfig, agents: Map<string, BasicAgent>, summoner?: SoulSummoner, private readonly thinksWith?: ThinksWith) {
     this.id = config.id;
     this.config = config;
     this.agents = agents;
@@ -179,7 +187,9 @@ export class RappterSoul {
     config: RappterSoulConfig,
     defaults: { agents: Map<string, BasicAgent> },
     summoner?: SoulSummoner,
+    thinksWith?: ThinksWith,
   ): Promise<RappterSoul> {
+    if (config.agentsDir || config.skillsDir) return new RappterSoul(config, new Map(), summoner, thinksWith);
     let agentMap = new Map(defaults.agents);
 
     // Apply whitelist
@@ -197,7 +207,7 @@ export class RappterSoul {
       }
     }
 
-    return new RappterSoul(config, agentMap, summoner);
+    return new RappterSoul(config, agentMap, summoner, thinksWith);
   }
 
   /**
@@ -245,6 +255,36 @@ export class RappterSoul {
     };
   }
 
+  /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
+  private async think(message: string, start: number, sessionId?: string): Promise<RappterInvokeResult> {
+    const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
+    const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
+    const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
+    if (skills) own.set(skills.name, skills);
+    this.agents = own;
+    const { githubToken, model } = this.thinksWith?.() ?? {};
+    const fresh = () => new Assistant(own, { name: this.config.name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
+    // Without a session each question stands alone: two callers never read each other's words.
+    const thinker = sessionId ? this.thinker ??= fresh() : fresh();
+    if (sessionId) {
+      thinker.setAgents(own);
+      if (!this.config.model && model) thinker.setModel(model);
+      if (githubToken && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
+    }
+    const { content, agentLogs } = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`);
+    return { soulId: this.id, soulName: this.config.name, durationMs: Date.now() - start,
+      result: JSON.stringify({ status: 'success', soul: this.id, response: content.split('|||VOICE|||')[0].trim(), agentLogs }) };
+  }
+  private thinker?: Assistant;
+  private readonly turns = new Map<string, Promise<unknown>>();
+  /** One question at a time in a session: the next one reads the answer to the one before. */
+  private async inTurn<T>(sessionId: string | undefined, run: () => Promise<T>): Promise<T> {
+    if (!sessionId) return run();
+    const mine = (this.turns.get(sessionId) ?? Promise.resolve()).then(run, run);
+    this.turns.set(sessionId, mine);
+    try { return await mine; } finally { if (this.turns.get(sessionId) === mine) this.turns.delete(sessionId); }
+  }
+
   /**
    * Core async function — this IS the rappter.
    * Invokes agents with the given message and returns the result.
@@ -258,6 +298,8 @@ export class RappterSoul {
     const chain = [...(options?.chain ?? []), this.id];
 
     try {
+      if (this.config.agentsDir || this.config.skillsDir) return await this.inTurn(options?.sessionId, () => this.think(message, start, options?.sessionId));
+
       // Route to the first available agent and execute
       const agentEntries = Array.from(this.agents.entries());
       if (agentEntries.length === 0) {
@@ -312,18 +354,19 @@ export class RappterSoul {
 
   /** Cleanup resources */
   async unload(): Promise<void> {
-    this.agents.clear();
+    this.agents = new Map(); // A question that is still being answered keeps the ones it has.
   }
 
   /** Get current status */
   getStatus(): RappterSoulStatus {
+    const names = this.agentNames();
     return {
       id: this.id,
       name: this.config.name,
       description: this.config.description,
       emoji: this.config.emoji,
-      agentCount: this.agents.size,
-      agentNames: Array.from(this.agents.keys()),
+      agentCount: names.length,
+      agentNames: names,
       loadedAt: this._loadedAt,
       invocationCount: this._invocationCount,
       model: this.config.model,
@@ -331,9 +374,16 @@ export class RappterSoul {
     };
   }
 
+  /** Before its first question its own files have not been read, so they go by their file names. */
+  private agentNames(): string[] {
+    const dir = this.config.agentsDir;
+    if (this.agents.size || !dir || !existsSync(dir)) return Array.from(this.agents.keys());
+    return readdirSync(dir).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).map(name => name.slice(0, -3)).sort();
+  }
+
   /** Get agent count */
   get agentCount(): number {
-    return this.agents.size;
+    return this.agentNames().length;
   }
 
   /** Get invocation count */
@@ -353,6 +403,8 @@ export class RappterManager {
   private souls = new Map<string, RappterSoul>();
   private defaultAgents: Map<string, BasicAgent>;
   private store: SoulStore;
+  /** Set by the gateway: what its main chat thinks with now. */
+  thinksWith?: ThinksWith;
 
   constructor(defaultAgents?: Map<string, BasicAgent>, store?: SoulStore) {
     this.defaultAgents = defaultAgents ?? new Map();
@@ -369,6 +421,7 @@ export class RappterManager {
       config,
       { agents: this.defaultAgents },
       (params, chain) => this.summonInternal(params, chain),
+      () => this.thinksWith?.() ?? {},
     );
     this.souls.set(config.id, soul);
 

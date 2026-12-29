@@ -55,3 +55,9 @@ it('finds a setting that a skill needs, and marks what another member sent', asy
   expect((await ask({ name: 'weather' })).instructions).not.toContain('Their'); // It takes nobody's place.
   expect(await ask({ name: 'tides' })).toMatchObject({ from: expect.stringContaining('another member') });
 });
+
+it('reads a head with the line ends of Windows to its last line', async () => {
+  put('yak', 'description: Zzcounts yaks');
+  writeFileSync(join(home, 'skills', 'yak', 'SKILL.md'), '\uFEFF---\r\nname: yak\r\ndescription: Zzcounts yaks\r\nmetadata: {"openclaw":{"requires":{"bins":["no-such-yak"]}}}\r\n---\r\n\r\nCount.\r\n');
+  expect(await ask({ name: 'yak' })).toMatchObject({ ready: false, needs: ['The program no-such-yak'], instructions: expect.stringContaining('Count.') });
+});

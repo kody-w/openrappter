@@ -22,7 +22,8 @@ export interface ClawHubSkill {
  */
 export async function parseSkillFile(filePath: string): Promise<ClawHubSkill | null> {
   try {
-    const content = await readFile(filePath, 'utf8');
+    // Windows ends its lines with \r\n, and some editors begin a file with a mark of their own.
+    const content = (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
     const frontmatter: Record<string, unknown> = {};
     let name = '';
     let description = '';

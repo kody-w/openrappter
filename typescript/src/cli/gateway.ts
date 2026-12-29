@@ -434,8 +434,6 @@ export function registerGatewayCommand(program: Command): void {
     .option('--token <token>', 'Auth token')
     .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
-      // `gateway status` used to start one here, and stay.
-      if (gateway.args.length) gateway.error(`There is no "gateway ${gateway.args.join(' ')}". There are: ${gateway.commands.map(c => c.name()).join(', ')}. To run it in this window: openrappter gateway`);
       const asked = options.port.trim() || '18790', port = Number(asked); // `set OPENRAPPTER_PORT=1 && …` leaves a space, an empty one is none.
       if (!/^\d+$/.test(asked) || port > 65535) gateway.error(`${asked} is no port. Use a number up to 65535, such as 18790.`);
       const word = options.bind.trim(), bind = ['loopback', '127.0.0.1', 'localhost'].includes(word) ? 'loopback' : ['all', '0.0.0.0'].includes(word) ? 'all' : undefined;

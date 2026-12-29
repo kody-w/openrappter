@@ -72,3 +72,18 @@ export function helpText(program: Command, all = false): string {
 export function plainHelp(program: Command): void {
   program.configureHelp({ formatHelp: cmd => helpText(cmd as Command, process.argv.includes('--all')) });
 }
+
+/** What to write when a word is missing. Commander only names it: "missing required argument 'where'". */
+export function sayWhatIsMissing(program: Command): void {
+  for (const command of program.commands) {
+    (command as unknown as { missingArgument: (name: string) => void }).missingArgument = name => {
+      const path: string[] = [];
+      for (let c: Command | null = command; c?.parent; c = c.parent) path.unshift(c.name());
+      const line = ['openrappter', ...path].join(' ');
+      const words = command.registeredArguments.map(a => a.required ? `<${a.name()}${a.variadic ? '...' : ''}>` : `[${a.name()}${a.variadic ? '...' : ''}]`).join(' ');
+      const about = command.registeredArguments.find(a => a.name() === name)?.description, what = command.description();
+      command.error(`${line} needs one thing more: ${name}${about ? ` (${about})` : ''}.\n  ${line} ${words}${what ? `\n  ${what}` : ''}\nMore: ${line} --help`, { code: 'commander.missingArgument' });
+    };
+    sayWhatIsMissing(command);
+  }
+}

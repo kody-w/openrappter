@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { named as namedSteps } from './automation.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -218,4 +219,11 @@ describe('a scheduled job without a model', () => {
     agents.set('Bad', new Does('Bad', () => ({ status: 'error', message: 'broken' })));
     expect(await go((await job('look', 'Bad')).id)).toMatchObject({ status: 'error', error: expect.stringContaining('broken') });
   });
+});
+
+it('starts nothing that writes its own code because a job only says its name', () => {
+  const bare = (name: string) => [name, { metadata: { name, description: '', parameters: { type: 'object', properties: {}, required: [] } } }] as const;
+  const agents = new Map([bare('Ouroboros'), bare('Wish'), bare('ThisComputer')]) as unknown as Parameters<typeof namedSteps>[1];
+  expect(namedSteps('ThisComputer', agents)).toEqual([{ tool: 'ThisComputer', args: {} }]);
+  for (const job of ['Ouroboros', 'Wish', 'ThisComputer\nOuroboros']) expect(namedSteps(job, agents), job).toBeUndefined();
 });

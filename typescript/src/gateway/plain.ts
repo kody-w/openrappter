@@ -19,8 +19,10 @@ export function command(text: string, tools: Tools): Command | undefined {
   const { properties, required, actions } = shape(tools.get(tool)!), kwargs: Record<string, unknown> = {};
   let rest = words.slice(tool.length).replace(/^\s*:?\s*/, '').replace(/(^|\s)(\w+)=(?:"([^"]*)"|(\S+))/g, (all, before: string, key: string, quoted?: string, bare?: string) => {
     if (!Object.hasOwn(properties, key)) return all;
-    const value = quoted ?? bare ?? '', type = properties[key].type;
-    kwargs[key] = type === 'number' || type === 'integer' ? Number(value) : type === 'boolean' ? value === 'true' : value;
+    const value = quoted ?? bare ?? '', type = properties[key].type, number = type === 'number' || type === 'integer';
+    // dry_run=yes is no "false": what it does not understand is no value.
+    if (number ? !value.trim() || !Number.isFinite(Number(value)) : type === 'boolean' && !/^(?:true|false)$/i.test(value)) return all;
+    kwargs[key] = number ? Number(value) : type === 'boolean' ? /^true$/i.test(value) : value;
     return before;
   }).trim();
   if (actions.length && kwargs.action === undefined) {
@@ -42,9 +44,10 @@ export function command(text: string, tools: Tools): Command | undefined {
  * is a sentence, for somebody who thinks. */
 export function exactly(line: string, tools: Tools): Command | undefined {
   const it = command(line, tools);
-  if (!it || it.missing || it.kwargs.action === undefined) return;
+  // A tool without actions is named exactly by its own name, as it is written: "ThisComputer". "dream" may be a word.
+  if (!it || it.missing || it.kwargs.action === undefined && (Object.hasOwn(shape(tools.get(it.tool)!).properties, 'action') || !line.includes(it.tool))) return;
   if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
-  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action)}`.trim();
+  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action ?? '')}`.trim();
   return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
 }
 
@@ -56,6 +59,7 @@ export function typed(line: string, tools: Tools): Command | undefined {
 }
 
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
+const plain = (name: string) => name.replace(/_/g, ' ');
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {
   const text = String(result ?? '').trim();
@@ -65,7 +69,7 @@ export function readable(result: unknown): string {
   if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
   const more = Object.entries(o).filter(([k, v]) => !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
-  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `${k}:\n${Object.entries(v).map(([a, b]) => `- ${a}: ${line(b)}`).join('\n')}` : `${k}: ${line(v)}`)].filter(Boolean).join('\n').slice(0, 6000) || 'Done.';
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
 }
 
 /** Do what was named. Undefined when nothing was. */

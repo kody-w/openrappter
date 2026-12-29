@@ -1907,7 +1907,7 @@ process.exit(${code});
     const tools = ['ffmpeg', 'blender', 'git', 'nvidia-smi', 'gpu'];
     expect(values.filter(v => !tools.includes(v) && !v.startsWith('net:'))).toEqual([
       process.platform, process.arch, 'node', 'render', 'studio', 'carrier:imessage', 'notify',
-      `os:${process.platform}`, 'runtime:node', 'runtime:python',
+      `os:${process.platform}`, 'runtime:node', 'runtime:python', 'tool-calls',
     ].sort());
     expect(values.filter(v => v.startsWith('net:'))).toEqual([expect.stringMatching(/^net:[a-f0-9]{12}$/)]);
     const own = holdings(home);
@@ -2175,9 +2175,9 @@ process.exit(${code});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const cli = new Command();
     registerPackCommand(cli);
-    await cli.parseAsync(['pack'], { from: 'user' });
+    await cli.parseAsync(['pack', '--all'], { from: 'user' });
     const output = log.mock.calls.flat().join('\n');
-    for (const label of ['Paddocks', 'Gates', 'B: Pull-only', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
+    for (const label of ['Paddocks', 'Gates', 'B: Checks in by itself', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
       expect(output).toContain(label);
     }
     expect(output.split('Hatchery')[0].split('\n').every(line => line.length <= 40)).toBe(true);

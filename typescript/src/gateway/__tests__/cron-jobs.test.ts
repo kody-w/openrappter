@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronService } from '../../cron/service.js';
 import { cronJobs, scheduleFrom } from '../cron-jobs.js';
+import { RUN } from '../run.js';
 import { GatewayServer } from '../server.js';
 import { CronAgent, scheduler } from '../../agents/CronAgent.js';
 
@@ -71,6 +72,29 @@ describe('jobs from the pages', () => {
       expect(await ask({ action: 'remove', jobId })).toMatchObject({ status: 'success' });
       expect(service.listJobs()).toEqual([]);
     } finally { scheduler.jobs = undefined; }
+  });
+
+  it('are reached from another process, through the gateway of this home and no other', async () => {
+    const ask = async (kw: Record<string, unknown>) => JSON.parse(await new CronAgent().perform(kw));
+    const other = { action: 'list' };
+    expect(await ask(other)).toMatchObject({ status: 'error', message: expect.stringContaining('openrappter gateway start') }); // It runs, but not for this home.
+    // A run that crashed left its file behind, and another gateway has the port by now.
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port, run: 'an earlier one' }));
+    const asked = vi.spyOn(globalThis, 'fetch');
+    expect(await ask(other)).toMatchObject({ status: 'error', message: expect.stringContaining('openrappter gateway start') });
+    expect(asked.mock.calls.map(([to]) => String(to).replace(/.*:\d+/, ''))).toEqual(['/version']);
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port, run: RUN }));
+    const { jobId, nextRun } = await ask({ action: 'add', name: 'Look', schedule: '0 9 * * *', message: 'Health look' });
+    expect(new Date(nextRun).getHours()).toBe(9);
+    expect(service.getJob(jobId)).toMatchObject({ message: 'Health look', agentId: 'Assistant' });
+    expect(await ask({ action: 'add', name: 'Never', schedule: '0 22-6 * * *', message: 'x' })).toMatchObject({ status: 'error', message: expect.stringContaining('never comes due') });
+    expect(await ask({ action: 'run', jobId: 'look' })).toMatchObject({ status: 'success' });
+    await vi.waitFor(() => expect(ran).toEqual(['Health look']));
+    expect(await ask({ action: 'logs', jobId })).toMatchObject({ count: 1, logs: [{ status: 'success' }] });
+    expect(await ask({ action: 'disable', jobId })).toMatchObject({ status: 'success' });
+    expect(service.getJob(jobId)?.enabled).toBe(false);
+    expect(await ask({ action: 'remove', jobId })).toMatchObject({ status: 'success' });
+    expect(service.listJobs()).toEqual([]);
   });
 
   it('stay as they were left while they ran', async () => {
@@ -179,4 +203,13 @@ it('outlives an address that is none, shows its page to no other site, and nothi
   const page = await raw('/');
   expect(page).toContain('panel');
   expect(page).toMatch(/frame-ancestors 'self'/);
+});
+
+it('refuses what never comes due, new or changed, and says when a job is next', async () => {
+  for (const expr of ['0 22-6 * * *', '0 9 31 2 *']) expect((await rpc('cron.add', { ...web, schedule: { kind: 'cron', expr } })).error?.message).toContain('never comes due');
+  const { id } = (await rpc('cron.add', web)).result;
+  expect((await rpc('cron.update', { jobId: id, schedule: '0 9 31 2 *' })).error?.message).toContain('never comes due');
+  expect(new Date((await rpc('cron.get', { jobId: id })).result.nextRun).getHours()).toBe(9);
+  await rpc('cron.pause', { jobId: id });
+  expect((await rpc('cron.get', { jobId: id })).result.nextRun).toBeNull();
 });

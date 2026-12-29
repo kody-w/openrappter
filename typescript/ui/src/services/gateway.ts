@@ -53,48 +53,57 @@ export class GatewayClient {
       ?? `ws://${globalThis.location?.host ?? 'localhost:18790'}`;
     this.token = opts?.token ?? null;
     this.password = opts?.password ?? null;
-    this.maxReconnectAttempts = opts?.maxReconnectAttempts ?? 10;
+    this.maxReconnectAttempts = opts?.maxReconnectAttempts ?? Infinity;
   }
 
   set onStatusChange(fn: ((connected: boolean) => void) | null) {
     this._onStatusChange = fn;
   }
 
-  async connect(): Promise<void> {
+  /** The connection being made, so that what a page asks while it opens waits for it. */
+  private opening?: Promise<void>;
+
+  connect(): Promise<void> {
     this.stopped = false;
-    return new Promise((resolve, reject) => {
-      let settled = false;
+    return this.opening = new Promise((resolve, reject) => {
+      let settled = false, ws: WebSocket;
+      const late = setTimeout(() => { if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); ws?.close(); } }, 10_000);
       try {
-        this.ws = new WebSocket(this.url);
+        ws = this.ws = new WebSocket(this.url);
       } catch (e) {
         reject(e);
         return;
       }
 
-      this.ws.onopen = async () => {
+      ws.onopen = async () => {
         this.reconnectAttempts = 0;
         try {
           await this.sendConnect();
           this.connected = true;
+          clearTimeout(late);
           this._onStatusChange?.(true);
           if (!settled) { settled = true; resolve(); }
+          this.handleEvent({ type: 'event', event: 'connected', payload: null } as unknown as EventFrame);
         } catch (e) {
           if (!settled) { settled = true; reject(e); }
         }
       };
 
-      this.ws.onclose = () => {
+      ws.onclose = () => {
+        if (this.ws !== ws && this.ws) { clearTimeout(late); return; } // An older one: the connection that counts goes on.
         this.connected = false;
+        clearTimeout(late);
+        if (!settled) { settled = true; reject(new Error('Connection closed')); }
         this._onStatusChange?.(false);
         this.flushPending(new Error('Connection closed'));
         if (!this.stopped) this.scheduleReconnect();
       };
 
-      this.ws.onerror = () => {
-        if (!settled) { settled = true; reject(new Error('WebSocket error')); }
+      ws.onerror = () => {
+        if (!settled) { settled = true; reject(new Error('OpenRappter does not answer')); }
       };
 
-      this.ws.onmessage = (ev) => {
+      ws.onmessage = (ev) => {
         this.handleMessage(ev.data as string);
       };
     });
@@ -217,9 +226,9 @@ export class GatewayClient {
     });
   }
 
-  // Alias for backward compat
+  /** What the pages use: a page that opens before the connection does waits for it. */
   call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
-    return this.request<T>(method, params);
+    return this.connected || !this.opening ? this.request<T>(method, params) : this.opening.then(() => this.request<T>(method, params));
   }
 
   // Subscribe to gateway events

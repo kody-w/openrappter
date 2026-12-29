@@ -1,4 +1,5 @@
 import { connect } from 'node:net';
+import { RUN } from '../gateway/run.js';
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -249,7 +250,7 @@ export function watchGatewayStop(port: number) {
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
+  const run = JSON.stringify({ id, run: RUN, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');
@@ -425,7 +426,7 @@ export function registerGatewayCommand(program: Command): void {
       const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
-        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: openrappter needs list`);
       }
       await stopGateway();
       if (action === 'restart') await startGateway();

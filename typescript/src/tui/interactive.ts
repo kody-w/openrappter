@@ -46,6 +46,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
+  let left = false;
+  rl.on('close', () => { if (!left) console.log(`\n\nGoodbye! ${emoji}\n`); }); // Ctrl-D and Ctrl-C.
+
   const prompt = (): void => {
     rl.question(chalk.cyan('You: '), async (input) => {
       const trimmed = input.trim();
@@ -58,6 +61,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         const result = handleCommand(trimmed, assistant, conversationKey);
         if (result === 'quit') {
           console.log(`\nGoodbye! ${emoji}\n`);
+          left = true;
           rl.close();
           return;
         }

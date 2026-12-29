@@ -9,7 +9,7 @@ export class OpenRappterPack extends LitElement {
     :host {
       display: block;
       box-sizing: border-box;
-      max-width: 480px;
+      max-width: 760px;
       margin: auto;
       padding: 1rem;
       overflow-wrap: anywhere;
@@ -112,25 +112,25 @@ export class OpenRappterPack extends LitElement {
     const stale = !this.connected || this.failed;
     return html`
       <header>
-        <h2>🦖 Pack control</h2>
-        <small role="status">${stale ? (pack ? 'Update unavailable · last snapshot' : 'Waiting for gateway')
-          : pack ? 'Monitoring · 15 s refresh' : 'Checking paddocks…'}</small>
+        <h2>🦖 Your computers</h2>
+        <small role="status">${stale ? (pack ? 'Update unavailable · last snapshot' : 'Waiting for OpenRappter')
+          : pack ? 'Looks again every 15 seconds' : 'Looking…'}</small>
       </header>
       <section>
-        <h3>Find</h3>
+        <h3>Find something on any of them</h3>
         <form @submit=${(event: SubmitEvent) => {
           event.preventDefault();
           const words = new FormData(event.currentTarget as HTMLFormElement).get('words');
           if (typeof words === 'string' && words.trim()) void this.find({ words });
         }}>
-          <input type="search" name="words" aria-label="Find holdings" required maxlength="512" placeholder="Name or origin">
+          <input type="search" name="words" aria-label="Find holdings" required maxlength="512" placeholder="A repository, agent or skill">
           <button ?disabled=${!this.connected || this.finding}>Find</button>
         </form>
         <div aria-live="polite">
-          ${this.findFailed ? html`<small>Find unavailable. Check the gateway.</small>` : ''}
+          ${this.findFailed ? html`<small>Could not search. Is OpenRappter running?</small>` : ''}
           ${this.results?.hits.map(hit => html`<article>${hit}</article>`)}
           ${this.results?.unreached.map(reason => html`<article class="offline">${reason}</article>`)}
-          ${this.results && !this.results.hits.length ? html`<small>No matches in replies so far.</small>` : ''}
+          ${this.results && !this.results.hits.length ? html`<small>Nothing found so far.</small>` : ''}
         </div>
       </section>
       ${pack ? this.panels(pack) : ''}
@@ -138,63 +138,58 @@ export class OpenRappterPack extends LitElement {
   }
 
   private panels({ local, peers, versions = [], benches = [], visits, unavailable, openCards, hatchery, resting }: PackStatus) {
+    const waits = openCards + visits.length;
     return html`
-      ${resting ? html`<section>
-        <h3>Resting</h3>
-        ${resting.members.map(m => html`<article>${m.name}: ${m.time
-          ? html`${m.level}, ${m.reason}<small>Last pulse: ${new Date(m.time).toLocaleString()}</small>` : 'no pulse yet'}</article>`)}
-        <small>${resting.changes} changes today</small>
-        <details><summary>Waiting (${resting.waiting.length})</summary>
-          ${resting.waiting.map(w => html`<article>${w.text}</article>`)}
-        </details>
-        <details><summary>Harvest (${resting.harvest.length})</summary>
-          ${resting.harvest.map(j => html`<article>${j.name}: ${j.code ? 'failed' : 'draft ready'}
-            <small>${new Date(j.finished).toLocaleString()}</small></article>`)}
-        </details>
-      </section>` : ''}
       <section>
-        <h3>Paddocks</h3>
+        <h3>Waiting for you · ${waits}</h3>
+        ${openCards ? html`<article><strong>${openCards} open approval ${openCards === 1 ? 'card' : 'cards'}</strong>
+          <small>Read and answer them with: openrappter needs list</small></article>` : ''}
+        ${visits.map(v => html`<article>
+          <strong>At ${v.machine}${v.waiting ? ' (it does not know yet)' : ''}</strong>
+          <div>${v.what}</div>${v.why ? html`<small>${v.why}</small>` : ''}
+        </article>`)}
+        ${waits ? '' : 'Nothing. All goes on without you.'}
+        ${unavailable.map(name => html`<small>${name} could not be asked what waits there.</small>`)}
+      </section>
+      <section>
+        <h3>Computers · ${peers.length + 1}</h3>
         <article>
-          ${this.lamp(local.lan ? 'inbound' : 'offline', `${local.name} · here · LAN ${local.lan ? 'on' : 'off'}`)}
-          <small>${local.os} · ${local.version}</small>
-          <small>${holds(local.holds)}</small>
-          <small>${local.abilities?.join(' ')}</small>
-          ${versions.map(v => html`<small>${v}</small>`)}
-          Gateway autostart: ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}
+          ${this.lamp(local.lan ? 'inbound' : 'pull-only', `${local.name} · this one`)}
+          <small>${local.lan ? 'Shares with the others' : 'Not shared with others: the network part is off'}${local.autostart ? '' : local.autostart === null ? '' : ' · does not start by itself after a restart'}</small>
+          ${this.more([`${local.os} · ${local.version}`, holds(local.holds), local.abilities?.filter(a => !a.startsWith('net:')).join(', '), ...versions])}
         </article>
         ${peers.map(p => html`<article>
-          ${this.lamp(p.status, `${p.name} · ${p.wide ?? (p.status === 'inbound' ? 'online' : p.status)}`)}
-          <small>${[p.fingerprint, p.os, p.version].filter(Boolean).join(' · ')}</small>
-          <small>${holds(p.holds)}</small>
-          <small>${p.abilities?.join(' ')} ${p.budget}</small>
-          ${p.absorb ? html`<small>new to you: ${p.newToYou} · ${p.absorb}</small>` : ''}
-          Last seen: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString() : 'unknown'}
-        </article>`)}
-      </section>
-      <section>
-        <h3>Workbenches · ${benches.length}</h3>
-        ${benches.map(lines => html`<article>${lines.map(text => html`<div>${text}</div>`)}</article>`)}
-      </section>
-      <section>
-        <h3>Gates</h3>
-        ${peers.length ? peers.map(p => html`<article>
           ${this.lamp(p.status, `${p.name} · ${p.wide ?? gateLabel[p.status]}`)}
-        </article>`) : 'No paired machines'}
-      </section>
-      <section>
-        <h3>Ranger visits · ${visits.length}</h3>
-        ${visits.map(v => html`<article>
-          <strong>${v.waiting ? 'Waiting to reach ' : ''}${v.machine}</strong>
-          <div>${v.what}</div><small>${v.why}</small>
+          <small>Last seen: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString() : 'never'}${p.newToYou ? ` · ${p.newToYou} things you do not have here` : ''}</small>
+          ${this.more([[p.os, p.version, p.fingerprint].filter(Boolean).join(' · '), holds(p.holds), p.abilities?.filter(a => !a.startsWith('net:')).join(', '), p.budget, p.absorb])}
         </article>`)}
-        ${unavailable.map(name => html`<div>${name}: visits unavailable</div>`)}
       </section>
-      <section><h3>Radio</h3>${openCards} open approval cards here</section>
+      ${resting ? html`<section>
+        <h3>What they do by themselves</h3>
+        ${resting.members.map(m => html`<article>${m.name}: ${m.time
+          ? html`${m.level}, ${m.reason}<small>${new Date(m.time).toLocaleString()}</small>` : 'nothing reported yet'}</article>`)}
+        <small>${resting.changes} changes today</small>
+        ${resting.waiting.length ? html`<details><summary>Waiting (${resting.waiting.length})</summary>
+          ${resting.waiting.map(w => html`<article>${w.text}</article>`)}
+        </details>` : ''}
+        ${resting.harvest.length ? html`<details><summary>Finished jobs (${resting.harvest.length})</summary>
+          ${resting.harvest.map(j => html`<article>${j.name}: ${j.code ? 'failed' : 'draft ready'}
+            <small>${new Date(j.finished).toLocaleString()}</small></article>`)}
+        </details>` : ''}
+      </section>` : ''}
+      ${benches.length ? html`<section>
+        <h3>Being worked on · ${benches.length}</h3>
+        ${benches.map(lines => html`<article>${lines.map(text => html`<div>${text}</div>`)}</article>`)}
+      </section>` : ''}
       <section>
-        <h3>Hatchery</h3>
-        Run one on the new machine. Compare both fingerprints before allowing the join.
+        <h3>Add a computer</h3>
+        Run one of these on the new computer. Both screens then show a code: let it in only when the two are the same.
         ${Object.entries(hatchery).map(([os, command]) => html`<article>${os}<code>${command}</code></article>`)}
       </section>
     `;
+  }
+
+  private more(lines: (string | undefined)[]) {
+    return html`<details><summary>Details</summary>${lines.filter(Boolean).map(line => html`<small>${line}</small>`)}</details>`;
   }
 }

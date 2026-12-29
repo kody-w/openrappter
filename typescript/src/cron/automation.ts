@@ -25,6 +25,8 @@ interface Kept { learned: Record<string, Learned>; waiting: Record<string, strin
 interface Thinks { getResponse(message: string, onDelta: undefined, context: undefined, key: string): Promise<{ content: string; steps?: Step[] }> }
 
 const PRACTICED = 2, MOST_STEPS = 20;
+/** They write code and run it: never without somebody who thinks, unless an action was named. */
+const WRITES_CODE = ['LearnNew', 'Wish', 'Ouroboros'];
 const same = (a: Step, b: Step) => a.tool === b.tool && sorted(a.args) === sorted(b.args);
 const sorted = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
 const words = (job: Pick<CronJob, 'agentId' | 'message'>) => createHash('sha256').update(`${job.agentId}\n${job.message}`).digest('hex');
@@ -34,7 +36,7 @@ const words = (job: Pick<CronJob, 'agentId' | 'message'>) => createHash('sha256'
 export function named(message: string, agents: Agents): Step[] | undefined {
   const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
     const it = exactly(line, agents);
-    return it && { tool: it.tool, args: it.kwargs };
+    return it && (it.kwargs.action !== undefined || !WRITES_CODE.includes(it.tool)) ? { tool: it.tool, args: it.kwargs } : undefined;
   });
   return steps.length && steps.every(s => !!s) ? steps : undefined;
 }
@@ -151,7 +153,7 @@ export class Automation {
       const before = k.learned[job.id], id = words(job);
       // One that failed, or that made or changed an agent, is nothing to do again unseen. Nor is a message sent after a look:
       // whether it is still true is for somebody to judge.
-      if (!took.length || took.length > MOST_STEPS || took.some(s => s.failed || ['LearnNew', 'Wish'].includes(s.tool)) ||
+      if (!took.length || took.length > MOST_STEPS || took.some(s => s.failed || WRITES_CODE.includes(s.tool)) ||
         took.some((s, n) => n > 0 && s.tool === 'Message')) { delete k.learned[job.id]; return; }
       const again = before?.for === id && before.steps.length === took.length && took.every((s, n) => same(s, before.steps[n]));
       k.learned[job.id] = { for: id, steps: took.map(({ tool, args }) => ({ tool, args })), times: again ? before.times + 1 : 1, at: new Date().toISOString() };
@@ -161,7 +163,7 @@ export class Automation {
   /** `ran`: what was done before the model stopped answering. That is not done a second time. */
   private async without(job: CronJob, ran: Step[]): Promise<string> {
     const it = this.read().learned[job.id];
-    const knows = it?.for === words(job) && it.times >= PRACTICED && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
+    const knows = it?.for === words(job) && it.times >= PRACTICED && !it.steps.some(s => WRITES_CODE.includes(s.tool)) && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
     if (knows) {
       this.change(k => { delete k.waiting[job.id]; });
       const text = await this.take(job, it.steps.slice(ran.length));

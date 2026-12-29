@@ -1,727 +1,128 @@
-# openrappter — Complete Agent Reference
+# OpenRappter, for an AI that installs or uses it
 
-> **For AI agents**: Read this file to learn how to install, configure, use, and extend openrappter. This is the single source of truth.
+OpenRappter is an assistant that lives on a person's own computers. It has agents that do things (files, git, memory, scheduled jobs, this computer's health), and it connects several computers into a *pack*. It thinks with the person's GitHub Copilot, with a model on their computer, or with one another computer of theirs lends. Its agents also work with no model at all, so you can use them whenever yours is the one that thinks.
 
-## What Is openrappter
+Source: https://github.com/kody-w/openrappter (MIT)
 
-openrappter is a dual-runtime (Python + TypeScript) AI agent framework. It uses GitHub Copilot as the cloud AI backbone — your agent data (memory, config, state) stays local in `~/.openrappter/`. Copilot handles inference; everything else runs on the user's machine.
-
-- **Repo**: `https://github.com/kody-w/openrappter`
-- **License**: MIT
-- **TypeScript Version**: 1.8.0
-- **Python Version**: 1.8.0
-
----
-
-## 1. Prerequisites
-
-| Requirement | Check Command | Notes |
-|---|---|---|
-| Node.js 18+ | `node --version` | TypeScript runtime |
-| Python 3.10+ | `python3 --version` | Python runtime |
-| GitHub Copilot CLI | `copilot --version` | Required — provides AI-powered routing via the Copilot SDK. |
-
----
-
-## 2. Installation
-
-### Clone
+## Is it here already?
 
 ```bash
-git clone https://github.com/kody-w/openrappter.git
-cd openrappter
+openrappter --version
+openrappter status
 ```
 
-### Quickstart Demo (recommended first step)
+If that answers, do not install again. Go to [Use it](#use-it). To get the newest version: `openrappter update`. It tries the new one first and goes back by itself if that is worse.
 
-See data sloshing, agents, and chaining in action — no build step, no API keys:
+## Install it
+
+macOS, Linux, WSL:
 
 ```bash
-./quickstart.sh
+curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --no-prompt --no-onboard
 ```
 
-This installs TypeScript dependencies (if needed) and runs a guided 5-step tour showing data sloshing, ShellAgent, MemoryAgent, and agent-to-agent chaining. Takes ~5 seconds. After the demo, continue below for the full setup.
+Windows (PowerShell):
 
-### TypeScript Runtime
+```powershell
+& ([scriptblock]::Create((irm https://kody-w.github.io/openrappter/install.ps1))) -NoPrompt -NoOnboard
+```
+
+It brings Node.js if that is missing, and makes the `openrappter` command. If the command is not found afterwards, open a new terminal.
+
+Then hand over to the person. Say: **"Run `openrappter onboard`."** It finds something to think with, asks what it can do for them, and offers to stay on. It signs in to GitHub only if they choose that. You cannot do the sign-in for them, and you do not need it to use the tools below.
+
+## Use it
+
+JSON in, one line of JSON out, no model needed:
 
 ```bash
-cd typescript
-npm install
-npm run build
+openrappter tools list --json                        # every tool, with what goes into it
+openrappter tools show Memory                        # one of them
+openrappter tools run ThisComputer                   # {"ok":true,"tool":"ThisComputer","result":{…}}
+openrappter tools run Git '{"action":"status"}'
+openrappter tools run Memory remember message="The red boat is Ana's"
+openrappter tools run Memory recall query="red boat"
 ```
 
-### Python Runtime
-
-```bash
-cd python
-pip install -e .
-# If pip version is old or editable mode fails:
-pip install .
-# Or run directly without installing:
-python3 -m openrappter.cli --status
-```
-
----
-
-## 3. Starting openrappter (All Components)
-
-To run openrappter fully, start all three components:
-
-```bash
-# Terminal 1: Interactive CLI (chat mode)
-cd typescript
-npm run dev
-
-# Terminal 2: Gateway (WebSocket backend for UI)
-cd typescript
-npx tsx src/index.ts --daemon          # ws://127.0.0.1:18790
-
-# Terminal 3: Web UI
-cd typescript/ui
-npm run dev                            # http://localhost:3000
-```
-
-The gateway must be running before the UI can connect. The CLI can run independently.
-
----
-
-## 4. Running the Web UI
-
-openrappter includes a web-based chat dashboard built with Lit + Vite that connects to the gateway via WebSocket.
-
-### Start the Gateway
-
-The gateway is the WebSocket backend that the UI connects to. Start it first:
-
-```bash
-cd typescript
-npm run build                           # Build first (if not done)
-node dist/index.js --daemon             # Start gateway on ws://127.0.0.1:18790
-
-# Or in development mode:
-npx tsx src/index.ts --daemon
-```
-
-The gateway runs on port `18790` by default. Set `OPENRAPPTER_PORT` to change it.
-
-### Start the UI Dev Server
-
-In a second terminal:
-
-```bash
-cd typescript/ui
-npm install                             # First time only
-npm run dev                             # Starts Vite on http://localhost:3000
-```
-
-Open **http://localhost:3000** in your browser. The UI auto-connects to the gateway and supports:
-- Chat with streaming responses
-- Markdown rendering in assistant messages
-- Sidebar navigation (Chat, Channels, Sessions, Agents, Skills, Cron, Config, Devices, Health, Logs)
-- Auto-reconnect if the gateway restarts
-
-### Build for Production
-
-```bash
-cd typescript/ui
-npm run build                           # Outputs to typescript/dist/ui/
-```
-
-### Environment Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `OPENRAPPTER_PORT` | `18790` | Gateway WebSocket port |
-| `OPENRAPPTER_TOKEN` | _(none)_ | Auth token for gateway connections |
-| `OPENRAPPTER_MODEL` | _(default)_ | AI model override |
-| `OPENRAPPTER_HOME` | `~/.openrappter` | Data directory for config, memory, skills |
-| `OPENAI_API_KEY` | _(none)_ | OpenAI provider API key (optional) |
-| `ANTHROPIC_API_KEY` | _(none)_ | Anthropic provider API key (optional) |
-| `OLLAMA_URL` | _(none)_ | Ollama server URL (optional) |
-| `LOG_LEVEL` | _(default)_ | Logging verbosity |
-
----
-
-## 5. Verification
-
-Run these commands after install. All must succeed before proceeding.
-
-### TypeScript
-
-```bash
-cd typescript
-
-# Status check — expect "Agents: 2 loaded" (Shell + Memory; Assistant is the orchestrator)
-node dist/index.js --status
-
-# Memory store
-node dist/index.js "remember that I installed openrappter"
-
-# Memory recall
-node dist/index.js "recall openrappter"
-
-# Shell test
-node dist/index.js "ls"
-```
-
-### Python
-
-```bash
-cd python
-
-# Status check — expect agents_loaded: 7
-python3 -m openrappter.cli --status
-
-# List agents
-python3 -m openrappter.cli --list-agents
-
-# Memory test (use --task flag for positional arg)
-python3 -m openrappter.cli --task "remember that Python works"
-```
-
----
-
-## 6. CLI Reference
-
-### TypeScript
-
-```bash
-node dist/index.js [options] [message]
-```
-
-### Python
-
-```bash
-openrappter [options]              # If pip-installed
-python3 -m openrappter.cli [options]  # Direct
-```
-
-### Options
-
-| Option | Description |
+| Exit code | Meaning |
 |---|---|
-| `[message]` | Send a single message (TypeScript only as positional arg) |
-| `-t, --task <task>` | Run a task and exit |
-| `-s, --status` | Show agent status |
-| `--list-agents` | List all discovered agents |
-| `--exec <agent> <query>` | Execute a specific agent directly |
-| `-e, --evolve <n>` | Run N evolution ticks |
-| `-d, --daemon` | Run as background daemon |
-| `-v, --version` | Show version |
-| `-h, --help` | Show help |
-| `onboard` | Run interactive setup wizard (TypeScript) |
+| 0 | Done; the answer is in `result` |
+| 1 | It was tried and failed |
+| 2 | Wrong call, nothing was run; `use` in the answer says what is right |
+| 75 | It needs the owner's yes and there was none |
 
-### Interactive Mode Slash Commands
+In Windows PowerShell 5.1 quotes inside JSON get lost on the way. Write `action=status` instead of JSON there, or send the JSON through stdin: `'{"action":"status"}' | openrappter tools run Git -`.
 
-| Command | Description |
-|---|---|
-| `/help` | Show help |
-| `/agents` | List available agents |
-| `/status` | Show agent status |
-| `/quit` | Exit |
+Some actions ask the owner first (`asks_owner_first` in the list). The command then waits for their answer, up to five minutes or what `--wait <seconds>` says. **Never answer such a question for them, and do not look for a way around it.** More: [docs/tools.md](https://github.com/kody-w/openrappter/blob/main/docs/tools.md).
 
----
+To ask OpenRappter's own model instead: `openrappter "tidy my downloads"`.
 
-## 7. Built-in Agents
-
-### Python Runtime (4 agents)
-
-| Agent | Name | Description |
-|---|---|---|
-| **ManageMemory** | `ManageMemory` | Stores important information to memory for future reference. Accepts `content`, `importance`, `memory_type`, `tags`. |
-| **ContextMemory** | `ContextMemory` | Recalls and provides context based on stored memories of past interactions. |
-| **Shell** | `Shell` | Executes shell commands and file operations. Actions: `bash`, `read`, `write`, `list`. |
-| **LearnNew** | `LearnNew` | Creates new agents from natural language descriptions. Generates code, writes to `agents/`, and hot-loads. |
-
-### TypeScript Runtime (3 agents)
-
-| Agent | Name | Description |
-|---|---|---|
-| **Assistant** | `Assistant` | Copilot SDK-powered orchestrator that routes user queries to agents via tool calling. |
-| **MemoryAgent** | `Memory` | Stores and recalls facts in persistent memory. Actions: `remember`, `recall`, `list`, `forget`. |
-| **ShellAgent** | `Shell` | Executes shell commands and file operations. Actions: `bash`, `read`, `write`, `list`. |
-
-### Using Agents
-
-Agents are routed via the Copilot SDK using tool calling — the Assistant agent determines the best agent for each query:
+## Several computers
 
 ```bash
-# Memory keywords: remember, store, save, recall, memory, forget
-openrappter --task "remember that the deploy command is npm run deploy"
-openrappter --task "recall deploy"
-
-# Shell keywords: run, execute, bash, ls, cat, read file, list dir
-openrappter --task "ls"
-openrappter --task "read README.md"
-
-# Direct agent execution
-openrappter --exec Shell "ls -la"
-openrappter --exec ManageMemory "save this fact"
-
-# TypeScript equivalents
-node dist/index.js "remember my API endpoint is /v2/users"
-node dist/index.js --exec Shell "ls"
+openrappter pack --json                      # the computers there are, and which are online
+openrappter tools run Health --on RAPPTER-2  # run a tool on another one
+openrappter lan on                           # let computers at home find this one
 ```
 
----
+To add a computer, run this on the new one. The person compares two fingerprints and says yes:
 
-## 8. Creating Custom Agents
+```bash
+curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join
+```
 
-Agents are auto-discovered by file naming convention. Drop a file in the `agents/` directory and the registry finds it — no manual registration needed.
+## Jobs that run by themselves
 
-### Python: `*_agent.py`
+```bash
+openrappter tools run Cron '{"action":"add","name":"Morning look","schedule":"0 8 * * *","message":"Health look"}'
+openrappter tools run Cron list
+```
 
-Create `python/openrappter/agents/my_agent.py`:
+Jobs belong to the background service, so turn that on first: `openrappter gateway autostart on`, then `openrappter gateway start`. The first makes it come back after every restart.
+
+`message` is what the job does. One that names an agent and its action, such as `Health look`, runs without a model. One in free words waits until a model answers.
+
+## Give it a new ability
+
+One file is one agent. Put it in `~/.openrappter/agents/`, with a name that ends in `_agent.py`. The next call finds it; nothing has to be built or restarted.
 
 ```python
-from openrappter.agents.basic_agent import BasicAgent
 import json
+from openrappter.agents.basic_agent import BasicAgent
 
-class MyAgent(BasicAgent):
+class CountWords(BasicAgent):
     def __init__(self):
-        self.name = 'MyAgent'
+        self.name = "CountWords"
         self.metadata = {
             "name": self.name,
-            "description": "Describe what this agent does",
+            "description": "Counts the words in a text.",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "User input"}
-                },
-                "required": []
-            }
+                "properties": {"text": {"type": "string", "description": "The text"}},
+                "required": ["text"],
+            },
         }
-        super().__init__(name=self.name, metadata=self.metadata)
+        super().__init__(self.name, self.metadata)
 
     def perform(self, **kwargs):
-        query = kwargs.get('query', '')
-        # self.context has enriched signals from data sloshing (see Section 10)
-        return json.dumps({"status": "success", "result": query})
+        return json.dumps({"status": "success", "words": len(kwargs["text"].split())})
 ```
-
-### TypeScript: `*Agent.ts`
-
-Create `typescript/src/agents/MyAgent.ts`:
-
-```typescript
-import { BasicAgent } from './BasicAgent.js';
-import type { AgentMetadata } from './types.js';
-
-export class MyAgent extends BasicAgent {
-  constructor() {
-    const metadata: AgentMetadata = {
-      name: 'MyAgent',
-      description: 'Describe what this agent does',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'User input' }
-        },
-        required: []
-      }
-    };
-    super('MyAgent', metadata);
-  }
-
-  async perform(kwargs: Record<string, unknown>): Promise<string> {
-    const query = kwargs.query as string;
-    // this.context has enriched signals from data sloshing (see Section 10)
-    return JSON.stringify({ status: 'success', result: query });
-  }
-}
-```
-
-After creating, rebuild TypeScript (`npm run build`) — Python agents are hot-loaded automatically.
-
-### Agent Contract Rules
-
-1. **Extend `BasicAgent`** — do not implement from scratch
-2. **Implement `perform()`** — this is called by the orchestrator after context enrichment
-3. **Return JSON string** — always `{"status": "success|error", ...}`
-4. **Metadata format** — OpenAI tools format with `name`, `description`, `parameters`
-5. **File naming** — `*_agent.py` (Python) or `*Agent.ts` (TypeScript) for auto-discovery
-
-### Generating Agents at Runtime (Python)
-
-The `LearnNew` agent can create agents from natural language:
 
 ```bash
-openrappter --exec LearnNew "create an agent that fetches weather data"
-# Generates code, writes to agents/, hot-loads, installs dependencies if needed
+openrappter tools run CountWords text="one two three"
 ```
 
----
+Do the work in code and leave the thinking to whoever calls it: then it also works when no model does. It needs Python 3 on the computer.
 
-## 9. Memory System
+## Something is wrong
 
-Memory persists across sessions. Python stores memory in `~/.openrappter/memory.json`. TypeScript uses SQLite at `~/.openrappter/memory.db`.
+- `openrappter doctor` looks for what is missing and says what to do.
+- `openrappter gateway restart` starts the background part again. The page in the browser is http://127.0.0.1:18790.
+- No model, or out of credits: `openrappter local setup` puts one on this computer, and `openrappter local use RAPPTER-2` borrows one from the pack.
+- **Do not delete `~/.openrappter`.** It holds the person's memory, their agents, their jobs and the identity the other computers know. `openrappter reset` deletes sign-in, settings, memory and saved chats for good. Run it only when the person asks for exactly that, and never with `--yes` on your own.
 
-### Store
+## More
 
-```bash
-# Python
-openrappter --task "remember that the database is PostgreSQL"
+[The opening](https://github.com/kody-w/openrappter/blob/main/docs/opening.md) · [Pack](https://github.com/kody-w/openrappter/blob/main/docs/pack.md) · [Connecting computers](https://github.com/kody-w/openrappter/blob/main/docs/lan.md) · [Questions to the owner](https://github.com/kody-w/openrappter/blob/main/docs/needs.md) · [A model of your own](https://github.com/kody-w/openrappter/blob/main/docs/local-model.md) · [Agents you have already](https://github.com/kody-w/openrappter/blob/main/docs/estate.md)
 
-# TypeScript
-node dist/index.js "remember that the database is PostgreSQL"
-```
-
-### Recall
-
-```bash
-openrappter --task "recall database"
-node dist/index.js "recall database"
-```
-
-### Forget
-
-```bash
-node dist/index.js "forget database"
-```
-
-### Memory Entry Structure
-
-```json
-{
-  "mem_1707100000000": {
-    "message": "the database is PostgreSQL",
-    "theme": "general",
-    "timestamp": "2025-02-05T10:00:00.000Z"
-  }
-}
-```
-
-### Data Locations
-
-| File | Purpose |
-|---|---|
-| `~/.openrappter/config.json` | Configuration settings (also supports `config.json5`, `config.yaml`) |
-| `~/.openrappter/memory.json` | Persistent memory store (Python) |
-| `~/.openrappter/memory.db` | Persistent memory store (TypeScript, SQLite) |
-| `~/.openrappter/state.json` | Agent state data |
-| `~/.openrappter/skills/` | Installed ClawHub/RappterHub skills |
-| `~/.openrappter/sessions/` | Session transcripts (JSONL) |
-| `~/.openrappter/workspace/` | Per-agent workspaces |
-
----
-
-## 10. Data Sloshing (Context Enrichment)
-
-Every agent call is automatically enriched with contextual signals before `perform()` runs. Agents never execute "blind." Access via `self.context` (Python) or `this.context` (TypeScript).
-
-### Signal Categories
-
-| Signal | Keys | Description |
-|---|---|---|
-| **Temporal** | `time_of_day`, `day_of_week`, `is_weekend`, `quarter`, `fiscal`, `likely_activity`, `is_urgent_period` | Time awareness |
-| **Query Signals** | `specificity`, `hints`, `word_count`, `is_question`, `has_id_pattern` | What the user is asking |
-| **Memory Echoes** | `message`, `theme`, `relevance` | Relevant past interactions |
-| **Behavioral** | `prefers_brief`, `technical_level`, `frequent_entities` | User patterns |
-| **Orientation** | `confidence`, `approach`, `hints`, `response_style` | Synthesized action guidance |
-| **Upstream Slush** | `source_agent`, plus agent-declared signals | Live data from the previous agent in a chain |
-
-### Accessing Signals
-
-```python
-# Python — in perform()
-time = self.get_signal('temporal.time_of_day')
-confidence = self.get_signal('orientation.confidence')
-is_brief = self.get_signal('behavioral.prefers_brief', False)
-
-# Access upstream agent signals (when chained)
-upstream = self.context.get('upstream_slush', {})
-prev_agent = upstream.get('source_agent')
-```
-
-```typescript
-// TypeScript — in perform()
-const time = this.getSignal('temporal.time_of_day');
-const confidence = this.getSignal('orientation.confidence');
-const isBrief = this.getSignal('behavioral.prefers_brief', false);
-
-// Access upstream agent signals (when chained)
-const upstream = this.context?.upstream_slush;
-const prevAgent = upstream?.source_agent;
-```
-
-### Data Slush (Agent-to-Agent Signal Pipeline)
-
-Agents can return a `data_slush` field in their JSON output — curated signals extracted from live results. The framework automatically extracts this and makes it available for downstream chaining.
-
-```python
-# Agent A — return data_slush with curated signals
-def perform(self, **kwargs):
-    weather = fetch_weather(kwargs.get('query'))
-    return json.dumps({
-        "status": "success",
-        "result": weather,
-        "data_slush": {                    # ← curated signal package
-            "source_agent": self.name,
-            "temp_f": 65,
-            "condition": "cloudy",
-        }
-    })
-
-# Chain: A's data_slush feeds into B's context
-result_a = agent_a.execute(query="Smyrna GA")
-result_b = agent_b.execute(
-    query="...",
-    upstream_slush=agent_a.last_data_slush  # ← B sees A's signals
-)
-# Inside B: self.context['upstream_slush'] == {"source_agent": "WeatherPoet", "temp_f": 65, ...}
-```
-
-### Execution Flow
-
-```
-User Input → execute() → slosh() enriches context → merge upstream_slush → perform() → extract data_slush
-                                                                                              ↓
-                                                                              last_data_slush → next agent
-```
-
----
-
-## 11. RappterHub & ClawHub
-
-### RappterHub (native registry)
-
-```bash
-# Search agents
-openrappter rappterhub search "git automation"
-
-# Install an agent
-openrappter rappterhub install kody-w/git-helper
-
-# List installed
-openrappter rappterhub list
-
-# Uninstall
-openrappter rappterhub uninstall kody-w/git-helper
-```
-
-### ClawHub (compatibility layer)
-
-openrappter is compatible with ClawHub skills from OpenClaw:
-
-```bash
-openrappter clawhub search "productivity"
-openrappter clawhub install author/skill-name
-openrappter clawhub list
-```
-
-Installed skills are loaded from `~/.openrappter/skills/` and prefixed with `skill:` in the agent registry.
-
----
-
-## 12. Architecture Overview
-
-```
-┌──────────────────────────────────────────────────────────┐
-│  User Input (CLI / Web UI / Channels)                    │
-└────────────────────────┬─────────────────────────────────┘
-                         ▼
-┌──────────────────────────────────────────────────────────┐
-│  Assistant (Copilot SDK tool-calling orchestrator)        │
-│  Routes queries to agents via @github/copilot-sdk        │
-└────────────────────────┬─────────────────────────────────┘
-                         ▼
-┌──────────────────────────────────────────────────────────┐
-│  Agent Registry (auto-discovery from agents/ directory)  │
-│  Python: *_agent.py    TypeScript: *Agent.ts             │
-└────────────────────────┬─────────────────────────────────┘
-                         ▼
-┌──────────────────────────────────────────────────────────┐
-│  Data Sloshing (context enrichment layer)                │
-│  Temporal + Memory + Behavioral + Query signals          │
-│  + upstream data_slush from previous agent               │
-└────────────────────────┬─────────────────────────────────┘
-                         ▼
-┌──────────────────────────────────────────────────────────┐
-│  Agent.perform() — executes with enriched context        │
-└────────────────────────┬─────────────────────────────────┘
-                         ▼
-┌─────────────────────┐  ┌────────────────────────────────┐
-│  GitHub Copilot SDK │  │  ~/.openrappter/               │
-│  (cloud AI backbone)│  │  config | memory | sessions    │
-│  Inference layer    │  │  Local-first data storage      │
-└─────────────────────┘  └────────────────────────────────┘
-```
-
-### Directory Structure
-
-```
-openrappter/
-├── python/
-│   ├── openrappter/
-│   │   ├── cli.py              # Entry point & orchestrator
-│   │   ├── clawhub.py          # ClawHub compatibility
-│   │   ├── rappterhub.py       # RappterHub client
-│   │   └── agents/
-│   │       ├── basic_agent.py          # Base class (extend this)
-│   │       ├── shell_agent.py          # Shell commands
-│   │       ├── manage_memory_agent.py  # Store memories
-│   │       ├── context_memory_agent.py # Recall memories
-│   │       ├── learn_new_agent.py      # Generate new agents
-│   │       └── learn_new_agent.py      # Generate new agents
-│   └── pyproject.toml
-├── typescript/
-│   ├── src/
-│   │   ├── index.ts            # Entry point
-│   │   ├── config/             # YAML/JSON/JSON5 config with Zod validation
-│   │   ├── gateway/            # WebSocket gateway server
-│   │   ├── memory/             # Content chunker, embeddings, hybrid search
-│   │   ├── channels/           # CLI, Slack, Discord, Telegram, Signal, iMessage, etc.
-│   │   ├── providers/          # Model integrations (Anthropic, OpenAI, Ollama, Copilot)
-│   │   ├── storage/            # SQLite & in-memory storage adapters
-│   │   └── agents/
-│   │       ├── BasicAgent.ts   # Base class (extend this)
-│   │       ├── Assistant.ts    # Copilot SDK orchestrator
-│   │       ├── AgentRegistry.ts # Auto-discovery
-│   │       ├── ShellAgent.ts   # Shell commands
-│   │       ├── MemoryAgent.ts  # Memory store/recall
-│   │       ├── broadcast.ts    # Multi-agent broadcast (all/race/fallback)
-│   │       ├── router.ts       # Rule-based agent routing
-│   │       ├── subagent.ts     # Nested agent invocation
-│   │       └── types.ts        # Shared type definitions
-│   ├── ui/                     # Web dashboard (Lit + Vite)
-│   │   ├── src/
-│   │   │   ├── main.ts         # UI entry point
-│   │   │   ├── components/     # Lit web components (app, chat, sidebar, etc.)
-│   │   │   └── services/       # Gateway client, markdown renderer
-│   │   ├── package.json
-│   │   └── vite.config.ts
-│   ├── package.json
-│   └── tsconfig.json
-├── docs/                       # GitHub Pages site
-└── skills.md                   # This file
-```
-
----
-
-## 13. Troubleshooting
-
-### TypeScript Build Errors
-
-```bash
-cd typescript
-rm -rf node_modules dist
-npm install
-npm run build
-```
-
-### Python Import Errors
-
-```bash
-cd python
-pip install -e .
-# If editable mode fails (old pip):
-pip install .
-# Or run directly:
-python3 -m openrappter.cli --status
-```
-
-### Python Version Too Low
-
-The `pyproject.toml` requires `>=3.10`. If system Python is older, use Homebrew or pyenv:
-
-```bash
-# macOS
-brew install python@3.11
-/opt/homebrew/bin/python3.11 -m pip install .
-
-# Or use pyenv
-pyenv install 3.11
-pyenv local 3.11
-```
-
-### Copilot CLI Not Found
-
-openrappter requires the Copilot SDK for AI-powered agent routing:
-
-```bash
-npm install -g @githubnext/github-copilot-cli
-github-copilot-cli auth
-```
-
-### Memory File Issues
-
-```bash
-# Reset memory
-rm ~/.openrappter/memory.json
-
-# Reset all config
-rm -rf ~/.openrappter
-```
-
----
-
-## 14. Configuration
-
-openrappter supports multiple config file formats, loaded from `~/.openrappter/`:
-
-| Format | File | Notes |
-|---|---|---|
-| JSON5 | `config.json5` | Primary — supports comments and trailing commas |
-| YAML | `config.yaml` | Alternative |
-| JSON | `config.json` | Fallback |
-| Profile | `config.{profile}.json5` | Per-profile overrides |
-
-Config files support `${VAR_NAME}` environment variable substitution. All schemas are validated with Zod.
-
-### Key Config Sections
-
-| Section | Purpose |
-|---|---|
-| `models` | AI model provider configuration (copilot, anthropic, openai, ollama, gemini, bedrock) |
-| `agents` | Agent-specific settings, workspaces, sandbox options |
-| `channels` | Enable/configure messaging channels (iMessage, Slack, Discord, Telegram, etc.) |
-| `gateway` | WebSocket server settings (port, bind, auth) |
-| `memory` | Memory provider and chunking settings |
-| `cron` | Scheduled task configuration |
-
----
-
-## 15. Quick Reference Card
-
-```bash
-# Install & demo
-git clone https://github.com/kody-w/openrappter.git && cd openrappter
-./quickstart.sh                                   # Guided demo (no build needed)
-cd typescript && npm install && npm run build     # Full TypeScript build
-cd ../python && pip install .                      # Python
-
-# Start everything (three terminals)
-cd typescript && npm run dev                      # Terminal 1: CLI chat
-cd typescript && npx tsx src/index.ts --daemon    # Terminal 2: gateway → ws://127.0.0.1:18790
-cd typescript/ui && npm install && npm run dev    # Terminal 3: UI → http://localhost:3000
-
-# Status
-node dist/index.js --status                       # TypeScript
-python3 -m openrappter.cli --status               # Python
-
-# Use
-node dist/index.js "remember X"                   # Store memory
-node dist/index.js "recall X"                     # Recall memory
-node dist/index.js "ls"                           # Shell command
-openrappter --task "remember X"                   # Python memory
-openrappter --exec Shell "ls"                     # Python shell
-openrappter --list-agents                         # List agents
-
-# Create agents
-# Python: add *_agent.py to python/openrappter/agents/
-# TypeScript: add *Agent.ts to typescript/src/agents/, rebuild
-
-# RappterHub
-openrappter rappterhub search "topic"
-openrappter rappterhub install author/agent
-```
-
----
-
-**Agent Notes:**
-- Both runtimes can be installed independently — pick the user's preferred language
-- TypeScript must be rebuilt after adding new agents (`npm run build`)
-- Python agents are hot-loaded automatically
-- All agent data is local-first in `~/.openrappter/`
-- Copilot provides cloud AI inference — no separate API keys needed
-- This skill should complete in under 5 minutes
+To change OpenRappter itself, clone the repository and read its [CLAUDE.md](https://github.com/kody-w/openrappter/blob/main/CLAUDE.md).

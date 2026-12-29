@@ -16,6 +16,12 @@ export interface ChannelStatusInfo {
   messageCount: number;
 }
 
+/** Is all there that it needs? One that names no fields says so itself, or needs nothing. */
+function ready(ch: BaseChannel): boolean {
+  const config = ch.getConfig();
+  return typeof config.configured === 'boolean' ? config.configured : ch.getConfigFields().every(f => !f.required || !!config[f.key]);
+}
+
 export class ChannelRegistry {
   private channels: Map<string, BaseChannel> = new Map();
 
@@ -99,7 +105,7 @@ export class ChannelRegistry {
         id: info.name,
         type: info.type,
         connected: info.status === 'connected',
-        configured: true,
+        configured: ready(ch),
         running: info.status === 'connected' || info.status === 'connecting',
         lastActivity: info.connectedAt,
         lastConnectedAt: info.connectedAt,

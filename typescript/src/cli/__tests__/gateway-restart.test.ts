@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const system = vi.hoisted(() => ({ ps: (): string => '', start: () => {} }));
+const system = vi.hoisted(() => ({ ps: (): string => '', start: () => {}, state: (): string => 'active\n' }));
 // The process list and the service manager are stand-ins: a test must never touch this machine's own gateway.
 vi.mock('node:child_process', async original => ({
   ...await original<typeof import('node:child_process')>(),
-  execFileSync: (cmd: string) => {
+  execFileSync: (cmd: string, args: string[]) => {
     if (cmd === 'ps') return system.ps();
+    if (args.includes('show')) return system.state();
     system.start();
     return '';
   },
@@ -101,6 +102,16 @@ describe.skipIf(process.platform === 'win32')('restarting a gateway that somethi
     listenLate(() => begun);
     await restartGateway();
     expect(started).toBeUndefined();
+  }, 60_000);
+
+  it.skipIf(process.platform !== 'linux')('starts it again when systemd still took the old one, which was ending, for running', async () => {
+    system.ps = () => '';
+    const start = system.start, ended = () => Date.now() - first > 5000;
+    let asked = 0, first = Infinity;
+    system.start = () => { if (!asked++) first = Date.now(); if (ended()) start(); };
+    system.state = () => ended() && !server.listening ? 'inactive\n' : 'active\n';
+    await restartGateway();
+    expect(asked).toBe(2);
   }, 60_000);
 
   // From 25 December 2026 the Mac app held the LAN port, and thirteen good builds were put back for it.

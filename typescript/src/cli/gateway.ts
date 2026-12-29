@@ -398,6 +398,7 @@ export async function restartGateway(withoutLan = false) {
 }
 
 export async function startGateway(quiet = false, withoutLan = false) {
+  let again: (() => void) | undefined;
   if (!await gatewayRunning()) {
     const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore',
@@ -416,9 +417,17 @@ export async function startGateway(quiet = false, withoutLan = false) {
         catch { await detached(); } // No login session or no agent: run it directly.
       }
     } else {
-      // No user systemd (WSL without systemd, root with a custom HOME): run it directly.
-      try { run('systemctl', ['--user', 'start', basename(unixFile(process.platform))]); }
-      catch { await detached(); }
+      const unit = basename(unixFile(process.platform)), start = () => run('systemctl', ['--user', 'start', unit]);
+      // The old one says it has ended a moment before it is gone. Until then systemd takes it for running, starts nothing,
+      // and then lets it rest, as it ended well: so once more when that is what happened.
+      try {
+        start();
+        again = () => {
+          if (execFileSync('systemctl', ['--user', 'show', '-p', 'ActiveState', '--value', unit], { encoding: 'utf8', timeout: 15_000 }).trim() !== 'inactive') return;
+          again = undefined;
+          start();
+        };
+      } catch { await detached(); } // No user systemd (WSL without systemd, root with a custom HOME): run it directly.
     }
   }
   const deadline = Date.now() + 30_000;
@@ -428,6 +437,7 @@ export async function startGateway(quiet = false, withoutLan = false) {
       return;
     }
     await sleep(250);
+    try { again?.(); } catch { again = undefined; }
   } while (Date.now() < deadline);
   throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
 }

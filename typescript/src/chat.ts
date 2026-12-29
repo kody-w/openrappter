@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copilot-check.js';
@@ -61,6 +63,27 @@ export const unanswered = () => without;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
+/** "Remind me to call the bank", and not "remind me what the code was", which is a question to the memory. */
+const REMINDER = /^\s*(?:please\s+)?remind me\b(?!\s+(?:what|who|whose|where|when|which|why|how|about|of)\b)\s*(?:to\b)?/i;
+
+/** Sentences that can mean only one thing, done without an AI. They only look. */
+async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
+  const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
+  if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
+  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now))?$/iu.exec(text);
+  if (place && agents.has('Weather') && !/\b(?:and|or|tomorrow|week|weekend|days?|month)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1] });
+  if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
+    return JSON.stringify({ status: 'error', message: 'Which place? For example: openrappter "weather in Paris, France"' });
+  return undefined;
+}
+
+/** What it says of itself when no AI answers. Each line is something to type that works then. */
+const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?.!\s]*$/i;
+const alone = (agents: Map<string, BasicAgent>) => ['No AI answers right now, so I cannot think things over. These work without one:',
+  ...([['ThisComputer', 'how is this computer?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
+    .filter(([tool]) => agents.has(tool)).map(([, words]) => `  openrappter "${words}"`), 'Everything else I have: openrappter tools'].join('\n');
+
 /** `forMember`: another member of the pack sent this. That no AI answers is told as such, so that the job can go to the next one. */
 export async function chat(message: string, registry: AgentRegistry, context = '', forMember = false): Promise<string> {
   without = false;
@@ -76,7 +99,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
-  const result = await matchAndExecuteAgent(message, agents);
+  if (!forMember && REMINDER.test(message)) return failed(`I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: openrappter "remember: ${message.trim().replace(REMINDER, '').trim().replace(/"/g, "'")}"`);
+  const result = (forMember ? undefined : await meant(message, agents)) ?? await matchAndExecuteAgent(message, agents);
   if (result) { without = isError(result); return result; }
 
   // If no agent matched, use Copilot API if available
@@ -85,7 +109,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   if (!hasCopilot && !localSettings()) {
     if (forMember) return noModel(agents);
     const known = await recollect(message, agents);
-    if (known) return `${known}\n\n(No AI answers right now. This is from my memory.)`;
+    if (known) return from(known)!;
+    if (ALONE.test(message) && !process.stdin.isTTY) return alone(agents);
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();
@@ -102,9 +127,10 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, () => recollect(message, agents));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async () => ALONE.test(message) ? alone(agents) : from(await recollect(message, agents)));
 }
 
+const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
 
@@ -119,7 +145,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);
-    const known = modelUnavailable(error) ? await fallback?.() : undefined, fromMemory = known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
+    const fromMemory = modelUnavailable(error) ? await fallback?.() : undefined;
     if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
     if (err.message.includes('timeout')) {
       return failed('Request timed out. Try a simpler question.');
@@ -137,7 +163,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     }
     if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
-      ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup`
+      ? `${err.message}. A model on your own computer can answer meanwhile: openrappter local setup\nWhat works without any: openrappter "what can you do?"`
       : `That did not work: ${err.message}`);
   }
 }
@@ -154,7 +180,7 @@ export async function matchAndExecuteAgent(
 
   // Keyword patterns for core agents
   const patterns: Record<string, string[]> = {
-    Memory: ['remember', 'store', 'save', 'memorize', 'recall', 'what do you know', 'memory', 'remind me', 'forget'],
+    Memory: ['remember', 'store', 'save', 'memorize', 'recall', 'what do you know', 'memory', 'forget', 'remind me'],
     Shell: ['run', 'execute', 'bash', 'ls', 'cat', 'read file', 'write file', 'list dir', 'command', '$'],
     Weather: ['weather'], // Said anywhere, it means just this.
   };
@@ -300,7 +326,7 @@ export function displayResult(result: string): void {
       }
       console.log();
     } else {
-      console.log(`\n${JSON.stringify(data, null, 2)}\n`);
+      console.log(`\n${process.stdout.isTTY ? readable(result) : JSON.stringify(data, null, 2)}\n`); // A person reads words, a program JSON.
     }
     // Show hint in dim text if present
     if (data.hint) {

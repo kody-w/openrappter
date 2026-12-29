@@ -464,3 +464,43 @@ describe('a job from the pack while no AI answers', () => {
     expect(outcomes.map(o => o.status)).toEqual(['failed', 'answered']); expect(outcomes[0].error).toContain('No AI answers there');
   });
 });
+
+describe('plain sentences, with no AI asked', () => {
+  const agents = () => new Map(['Shell', 'Memory', 'Weather'].map(name => [name, createMockAgent(name, name)]));
+  const registry = (all: Map<string, BasicAgent>) => ({ getAllAgents: async () => all }) as unknown as Parameters<typeof chat>[1];
+
+  it.each(['remind me tomorrow at 9 to call the bank', 'Please remind me to run the backup'])('sets no reminder and says so: %s', async words => {
+    const all = agents();
+    const said = JSON.parse(await chat(words, registry(all)));
+    expect(said).toMatchObject({ status: 'error', message: expect.stringContaining('nothing was set') });
+    for (const agent of all.values()) expect(agent.execute).not.toHaveBeenCalled();
+  });
+
+  it('still asks the memory for what it was told', async () => {
+    const all = agents();
+    await chat('remind me what the code was', registry(all));
+    expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: 'remind me what the code was' });
+  });
+
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place) => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place });
+  });
+
+  it('asks which place', async () => {
+    expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
+  });
+
+  it.each(['list the files in my downloads', 'show me my Downloads', "what's in my downloads folder?"])('lists the folder: %s', async words => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Shell')!.execute).toHaveBeenCalledWith({ action: 'list', path: expect.stringMatching(/[\\/]Downloads$/) });
+  });
+
+  it('does none of this for another member of the pack', async () => {
+    const all = agents();
+    await chat('list my downloads', registry(all), '', true).catch(() => undefined);
+    expect(all.get('Shell')!.execute).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'list' }));
+  });
+});

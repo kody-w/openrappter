@@ -963,7 +963,7 @@ if (-not $source.Contains('$needsAuth = $true')) { throw "Unexpected Brainstem s
 }
 
 function Invoke-JoinStep {
-    if ($DryRun) { Write-Output "openrappter $args"; return }
+    if ($DryRun) { Write-Output "raptr $args"; return }
     $step = "$args"
     & node $entry @args | ForEach-Object {
         if ($_ -match '^Joined (.+?) as ') { Write-Success "Joined the pack via $($Matches[1])" }

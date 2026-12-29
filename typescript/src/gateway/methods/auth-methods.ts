@@ -10,6 +10,7 @@
  *   auth.remove    — Remove a saved profile
  */
 
+import { forgetSignIn, resolveGithubToken, useSignIn } from '../../copilot-check.js';
 import { AuthProfileStore } from '../../auth/profiles.js';
 import {
   requestDeviceCode,
@@ -146,6 +147,7 @@ export function registerAuthMethods(
             });
 
             // Notify the running provider so it picks up the new token
+            await useSignIn(token);
             if (onTokenUpdate) onTokenUpdate(token);
           }
         })
@@ -205,7 +207,7 @@ export function registerAuthMethods(
       const ok = store.setDefault('copilot', params.id);
       if (ok && onTokenUpdate) {
         const profile = store.get('copilot', params.id);
-        if (profile?.token) onTokenUpdate(profile.token);
+        if (profile?.token) { await useSignIn(profile.token); onTokenUpdate(profile.token); }
       }
       return { ok };
     }
@@ -215,9 +217,14 @@ export function registerAuthMethods(
   server.registerMethod<{ id: string }, { ok: boolean }>(
     'auth.remove',
     async (params) => {
-      const active = store.get('copilot')?.id === params.id, ok = store.remove('copilot', params.id);
-      const next = store.get('copilot');
-      if (ok && active && next?.token) onTokenUpdate?.(next.token); // The one that is active now also answers now.
+      const active = store.get('copilot'), gone = store.get('copilot', params.id), ok = store.remove('copilot', params.id);
+      if (ok && gone?.token) await forgetSignIn(gone.token);
+      if (ok && active?.id === params.id) {
+        // The next one answers now. Without a next one, what else is signed in on this computer, or nobody.
+        const next = store.get('copilot')?.token;
+        if (next) await useSignIn(next);
+        onTokenUpdate?.(next ?? await resolveGithubToken() ?? '');
+      }
       return { ok };
     }
   );

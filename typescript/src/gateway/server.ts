@@ -104,6 +104,12 @@ interface ParsedFrame {
   params?: Record<string, unknown>;
 }
 
+/** From an older or an edited file it can have any shape, and one odd chat must not hide the others. */
+function label(messages: unknown): string | undefined {
+  const said = Array.isArray(messages) ? messages.find(m => m?.role === 'user' && typeof m.content === 'string')?.content as string | undefined : undefined;
+  return said?.slice(0, 1000).replace(/\s+/g, ' ').trim().slice(0, 100) || undefined;
+}
+
 /** Can this copy still write what it learns? With less than 200 MB left it soon cannot. */
 function storage(): boolean {
   try { fs.accessSync(HOME_DIR, fs.constants.W_OK); const disk = fs.statfsSync(HOME_DIR); return disk.bavail * disk.bsize > 200_000_000; } catch { return false; }
@@ -1008,10 +1014,10 @@ export class GatewayServer {
 
     this.registerMethod('chat.list', async () => {
       return Array.from(this.sessionStore.values()).map((s) => ({
-        id: s.id, agentId: s.agentId, messageCount: s.messages.length,
+        id: s.id, agentId: s.agentId, messageCount: Array.isArray(s.messages) ? s.messages.length : 0,
         createdAt: s.createdAt, updatedAt: s.updatedAt,
         // What the person said first says best which one it is.
-        label: s.messages.find(m => m.role === 'user')?.content.replace(/\s+/g, ' ').trim().slice(0, 100) || undefined,
+        label: label(s.messages),
       }));
     });
 

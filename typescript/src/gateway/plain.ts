@@ -88,7 +88,25 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 
 /** In the main chat, where a message can come from others too: only what looks, and its own memory. */
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [] };
+const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
+  const did = await asked(text, agents);
+  if (did) return `${did}\n\n${NO_AI}`;
+  // A question is answered from memory only when all it is about stands in one memory. Anything less waits for an AI.
+  const found = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? (await remembered(text, agents)).filter(m => m.all) : [];
+  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}\n\n${NO_AI}` : undefined;
+}
+
+/** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean }[]> {
+  try {
+    const { matches = [], words = 0 } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number };
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1 }));
+  } catch { return []; }
+}
+
+/** The few sentences that mean exactly one thing, done without asking an AI. */
+export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)/i, 'Memory remember ')
     .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
@@ -97,5 +115,5 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
   if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;
   const did = await plainly(words, tools);
   // What did not work is better kept for when there is an AI again.
-  return did?.tool && !/^\s*(?:status|error): error/im.test(did.text) ? `${did.text}\n\n(No AI answers right now. I did this without one.)` : undefined;
+  return did?.tool && !/^\s*(?:status|error): error/im.test(did.text) ? did.text : undefined;
 }

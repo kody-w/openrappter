@@ -5,8 +5,9 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { changeEnv } from './env.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { readable, typed } from './gateway/plain.js';
+import { asked, plainChat, readable, remembered, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
+import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
 
 const NAME = 'openrappter';
@@ -68,6 +69,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     try { return readable(await agents.get(named.tool)!.execute(named.kwargs)); }
     catch (error) { return JSON.stringify({ status: 'error', message: `${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }); }
   }
+  const did = forMember ? undefined : await asked(message, agents);
+  if (did) return did;
   const result = await matchAndExecuteAgent(message, agents);
   if (result) return result;
 
@@ -76,6 +79,8 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (!hasCopilot && !localSettings()) {
     if (forMember) return noModel(agents);
+    const known = await plainChat(message, agents);
+    if (known) return known;
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
       const token = await inlineAuth();
@@ -97,13 +102,15 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     });
   }
 
-  return chatWithProvider(message, context, forMember ? agents : undefined);
+  if (forMember) return chatWithProvider(message, context, agents);
+  const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, () => plainChat(message, agents));
 }
 
 const noModel = (agents: Map<string, BasicAgent>) => JSON.stringify({ status: 'error', no_model: true,
   message: `No AI answers there right now, so it does only what a job names, such as "Git status" or "Memory recall nuts". It has: ${[...agents.keys()].sort().join(', ')}.` });
 
-async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>): Promise<string> {
+async function chatWithProvider(message: string, context: string, forMember?: Map<string, BasicAgent>, without?: () => Promise<string | undefined>): Promise<string> {
   try {
     const provider = await getChatProvider();
     const response = await provider.chat([
@@ -114,6 +121,8 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
   } catch (error) {
     const err = error as Error;
     if (forMember) return noModel(forMember);
+    const known = modelUnavailable(error) ? await without?.() : undefined;
+    if (known) return known;
     if (err.message.includes('timeout')) {
       return `${EMOJI} ${NAME}: Request timed out. Try a simpler question.`;
     }

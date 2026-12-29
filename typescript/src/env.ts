@@ -43,7 +43,7 @@ async function writeEnv(content: string, filePath: string): Promise<void> {
   const file = await fs.realpath(filePath).catch(() => filePath), next = `${file}.${randomUUID()}.tmp`;
   // A folder that takes no new file, one file given to a container, or one held open by another program on Windows: such a
   // file cannot be replaced, only written.
-  const refused = (error: NodeJS.ErrnoException) => ['EBUSY', 'EXDEV', 'EPERM', 'EACCES'].includes(error.code ?? '');
+  const refused = (error: NodeJS.ErrnoException) => ['EBUSY', 'EXDEV', 'EPERM', 'EACCES', 'EROFS'].includes(error.code ?? '');
   const inPlace = () => fs.writeFile(file, content, { mode: 0o600 });
   try { await fs.writeFile(next, content, { mode: 0o600 }); }
   catch (error) {

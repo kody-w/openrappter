@@ -514,6 +514,8 @@ describe('plain sentences, with no AI asked', () => {
 
   it('asks which place', async () => {
     expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
+    const { withoutAi } = await import('../../chat.js'); // In the chat window it is no command.
+    expect(await withoutAi('weather', agents(), new Error('No GitHub token found'))).toBe('Which place? For example: weather in Paris, France');
   });
 
   it.each(['list the files in my downloads', 'show me my Downloads', "what's in my downloads folder?"])('lists the folder: %s', async words => {

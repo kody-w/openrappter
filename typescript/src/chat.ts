@@ -103,7 +103,7 @@ function inWindow(result: string): string {
   try {
     const it = JSON.parse(result) as { approval?: unknown; status?: unknown; message?: unknown } | null;
     if (it?.approval === 'pending') return 'This needs your yes first. In another window: raptr needs list. After your yes, type the same line here again.';
-    if (it?.status === 'error' && typeof it.message === 'string') return it.message.replace(/openrappter "([^"]+)"/g, '$1');
+    if (it?.status === 'error' && typeof it.message === 'string') return it.message.replace(/(?:openrappter|raptr) "([^"]+)"/g, '$1');
   } catch { /* Plain words. */ }
   return readable(result);
 }

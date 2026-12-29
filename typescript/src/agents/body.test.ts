@@ -206,6 +206,7 @@ posix('ColdStore holds a repository that others hang on, or whose work is only h
   const git = (cwd: string, ...a: string[]) => { const r = spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); };
   const age = (dir: string) => { for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) if (e.isFile()) utimesSync(join(e.parentPath, e.name), OLD, OLD); };
   const origin = join(home, 'origin.git'), work = join(home, 'work');
+  writeFileSync(join(home, '.gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n'); // Git tidying in the background takes files away while they are aged here.
   git(home, 'init', '-q', '--bare', origin); git(home, 'init', '-q', work); put(join(work, 'a'), 'a');
   git(work, 'add', '.'); git(work, 'commit', '-qm', 'a'); git(work, 'remote', 'add', 'origin', origin); git(work, 'push', '-q', 'origin', 'HEAD');
   const why = async (q: string) => { age(join(home, q)); return (await ask('ColdStore', { action: 'store', query: q })).message; };

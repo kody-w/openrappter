@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 
@@ -31,8 +32,11 @@ const get = process.platform === 'win32' ? 'irm https://kody-w.github.io/rar-kee
 /** Asks whoever sits here, and gets it on a yes. True when its installer ended well. */
 async function offer(): Promise<boolean> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
-  const { confirm } = await import('@clack/prompts');
-  if (await confirm({ message: 'Get it now?' }) !== true) return false; // Ctrl+C is a no.
+  // A whole word, and not one key: what was typed or pasted before the question came counts as an answer too.
+  const ask = createInterface({ input: process.stdin, output: process.stdout });
+  const said = await new Promise<string>(done => { ask.once('close', () => done('')); ask.question('Get it now? Type yes: ', done); });
+  ask.close();
+  if (said.trim().toLowerCase() !== 'yes') return false;
   const [shell, ...args] = process.platform === 'win32' ? ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', get] : ['sh', '-c', get];
   return spawnSync(shell, args, { stdio: 'inherit' }).status === 0;
 }

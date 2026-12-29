@@ -2,6 +2,7 @@
 // offers the rest. Its order and its rules come from the desktop app's opening: nothing is asked before something needs it.
 import { plan, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
+import { unchosen } from '../agents/python.js';
 
 export type Place = { name: string; url: string; models: string[] };
 export type Found = { token: string | null; here: Place[]; pack: Place[] };
@@ -179,4 +180,4 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   ui.bye(thinker ? 'Talk to me: openrappter        More, when you want it: openrappter onboard --more' : later);
 }
 
-export const lookAtHome = async (root: string, home: string) => plan(await search(root, { stop: AbortSignal.timeout(20_000), skip: [home] }));
+export const lookAtHome = async (root: string, home: string) => plan(await search(root, { stop: AbortSignal.timeout(20_000), skip: [home], waiting: unchosen(home) }));

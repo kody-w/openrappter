@@ -31,5 +31,5 @@ One line of JSON on stdout and nothing else there. Notes for people go to stderr
 
 - What goes in is checked before anything runs. A mistyped name or value runs nothing. Loose words are refused too: nothing is guessed.
 - Tools that ask the owner first still do. The question goes out as a [card](needs.md), also to the phone, and the command waits for the answer: five minutes, or what `--wait <seconds>` says. An AI cannot answer it with the call.
-- With `--on`, the owner of the other computer is asked there, and reads the call on the card. The answer and the exit code are the same as here. A computer with an older version is sent nothing: update it first.
+- With `--on`, the owner of the other computer is asked there, and reads the call on the card. An owner who lets pack tasks start by themselves (`needs auto on --tasks`, see [Stand-in](stand-in.md)) isn't asked about the call; tools that ask by themselves still do, and so does anything that others will see, such as a message or a pull request. The answer and the exit code are the same as here. A computer with an older version is sent nothing: update it first.
 - A few tools do use a model for what they do, such as writing a new agent. They say so when none answers.

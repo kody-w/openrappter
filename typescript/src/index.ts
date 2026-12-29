@@ -44,7 +44,7 @@ import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
-import { plainHelp } from './help.js';
+import { plainHelp, sayWhatIsMissing } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { gatewayAlive, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
@@ -1240,6 +1240,7 @@ const execWords = args[0] === '--exec' && args.length > 2 && !args[2].startsWith
 // and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
 program.enablePositionalOptions();
 plainHelp(program);
+sayWhatIsMissing(program);
 program.parseAsync(args, { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;

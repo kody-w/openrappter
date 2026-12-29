@@ -13,7 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
-import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
+import { memoryTurn, readMemories, removedFile, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -347,6 +347,17 @@ export class MemoryAgent extends BasicAgent {
       });
     }
     const toDelete = found.map(([key]) => key);
+
+    // What a clean-up took out is forgotten as well: the same words, or, when the memory itself has none, what the question names.
+    const removed = await readMemories<MemoryEntry>(removedFile(this.memoryFile)), gone = Object.entries(removed).filter(([key, entry]) => {
+      const text = plain(entry.message), has = wordsOf(entry.message);
+      return found.some(([, one]) => plain(one.message) === text) || !found.length && (key === searchQuery || text === asked || words.length > 0 && words.every(w => has.has(w)));
+    });
+    if (gone.length) {
+      for (const [key] of gone) delete removed[key];
+      await writeMemories(removedFile(this.memoryFile), removed);
+      if (!found.length) return JSON.stringify({ status: 'success', message: gone.length === 1 ? `Forgotten: "${gone[0][1].message}"` : `Forgotten: ${gone.length} memories`, deleted: gone.map(([key]) => key) });
+    }
 
     if (toDelete.length === 0) {
       return JSON.stringify({

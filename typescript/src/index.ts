@@ -1060,6 +1060,7 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
+      { path: path.join(HOME_DIR, 'memory-removed.json'), label: 'what a clean-up took out of the memory' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];

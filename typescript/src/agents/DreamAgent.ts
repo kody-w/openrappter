@@ -13,7 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
-import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
+import { memoryTurn, readMemories, removedFile, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -25,6 +25,8 @@ interface MemoryEntry {
   time?: string;
   timestamp: string;
   accessed?: number;
+  /** Who said it, and who may hear it (python/openrappter/agents/manage_memory_agent.py). */
+  trust?: unknown;
 }
 
 /** Normalize text for comparison (lowercase, collapse whitespace, strip filler) */
@@ -36,8 +38,12 @@ function normalize(text: string): string {
     .trim();
 }
 
-/** What it says, without what makes no difference: capitals, spaces, articles, and marks around words. The order stays: "Sam owes Kim". */
-const says = (text: string) => normalize(text).split(' ').map(word => word.replace(/^["'“”‘’(]+|["'“”‘’),.;:!]+$/gu, '')).filter(word => word && !/^(?:the|a|an)$/.test(word)).join(' ');
+/** Two memories are one only when they are word for word the same, from the same person and about the same: spaces and a last full stop
+ * make no difference. Capitals do, as in a password. */
+const same = (a: MemoryEntry, b: MemoryEntry) => {
+  const says = ({ message, theme, tags, trust }: MemoryEntry) => JSON.stringify([message.replace(/\s+/g, ' ').trim().replace(/\.$/, ''), theme ?? '', [...tags ?? []].sort(), trust ?? null]);
+  return says(a) === says(b);
+};
 
 /** Simple similarity score (0–1) via token overlap (Jaccard) */
 function similarity(a: string, b: string): number {
@@ -97,7 +103,7 @@ export class DreamAgent extends BasicAgent {
 
   /** Written before anything is removed. When that fails, everything stays. */
   private async keepRemoved(memory: Record<string, MemoryEntry>, keys: Set<string>): Promise<void> {
-    const file = path.join(path.dirname(this.memoryFile), 'memory-removed.json');
+    const file = removedFile(this.memoryFile);
     const at = new Date().toISOString();
     await writeMemories(file, { ...await readMemories(file), ...Object.fromEntries([...keys].map(key => [key, { ...memory[key], removed: at }])) });
   }
@@ -115,11 +121,11 @@ export class DreamAgent extends BasicAgent {
     // Parse action from query string (for --exec usage)
     const query = kwargs.query as string | undefined;
     if (query && !kwargs.action) {
-      const q = query.toLowerCase().trim();
-      if (q === 'audit' || q.includes('dry')) { action = 'audit'; dryRun = true; }
-      else if (q === 'prune') action = 'prune';
-      // "Dream big" is no request to change what is remembered.
-      else if (/^(?:please )?(?:run |start |use )?(?:the |a )?(?:dream(?:ing)?(?: (?:cycle|mode|now))?)?[.!]?$/.test(q)) action = 'dream';
+      const q = query.toLowerCase().trim(), rest = /^(?:please )?dream(?:ing)?(?![\w'’-])[\s:]*(.*?)[\s.!]*$/.exec(q)?.[1];
+      if (/\b(?:audit|dry)\b/.test(q)) { action = 'audit'; dryRun = true; }
+      else if (/^prune$/.test(rest ?? q)) action = 'prune';
+      // "Dream big" is no request to change what is remembered. Any other words come from a job or a person that chose this agent.
+      else if (!rest || /^(?:cycle|mode|now|please|again|agent|tonight|nightly)\b/.test(rest) || /\b(?:memor(?:y|ies)|clean|consolidat|duplicates?|stale)/.test(rest)) action = 'dream';
       else return JSON.stringify({ status: 'error', message: 'Say what to do: dream (clean up the memories), audit (only look), or prune (remove stale ones).' });
     }
 
@@ -169,8 +175,7 @@ export class DreamAgent extends BasicAgent {
         const entryB = memory[keyList[j]];
 
         const sim = similarity(entryA.message, entryB.message);
-        const same = says(entryA.message);
-        if (!same || same !== says(entryB.message)) {
+        if (!same(entryA, entryB)) {
           if (sim >= threshold) alike.push({ one: entryA.message.slice(0, 80), other: entryB.message.slice(0, 80), similarity: Math.round(sim * 100) / 100 });
           continue;
         }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /**
@@ -53,6 +53,9 @@ export async function writeMemories(link: string, memories: object) {
     }
   } finally { await fs.rm(next, { force: true }); }
 }
+
+/** Where a clean-up keeps what it took out of the memory (src/agents/DreamAgent.ts). What is forgotten or reset goes from there too. */
+export const removedFile = (file: string) => join(dirname(file), 'memory-removed.json');
 
 const turns = new Map<string, Promise<unknown>>();
 /** Read, change and save as one step: the next change to this file in this program waits. */

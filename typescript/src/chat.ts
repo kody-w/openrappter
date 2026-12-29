@@ -65,17 +65,6 @@ export const unanswered = () => without;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
-/** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
- * wifi code": those ask the memory. */
-function reminder(message: string): boolean {
-  const rest = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*remind me\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i.exec(message)?.[1].replace(/\s+/g, ' ').trim();
-  if (rest === undefined) return false;
-  if (!rest || /^(?:not )?to\b/i.test(rest)) return true;
-  if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
-  if (/^about\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
-  return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
-}
-
 /** Sentences that can mean only one thing, done without an AI. They only look. */
 export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
@@ -123,7 +112,6 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   if (named) return agents.get(named.tool)!.execute(named.kwargs).then(inWindow, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
   const simple = await meant(message, agents) ?? await asked(message, agents);
   if (simple) return inWindow(simple);
-  if (reminder(message)) return 'I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: write "remember:" and then what it is.';
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, true);
   return from(await recollect(message, agents));
 }
@@ -145,7 +133,6 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   if (simple) { found = true; without = isError(simple); return simple; }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
-  if (!forMember && reminder(message)) return failed('I cannot remind you at a set time yet, so nothing was set. I can keep it as a note: write "remember:" and then what it is.');
   const result = await matchAndExecuteAgent(message, agents);
   if (result) { found = true; without = isError(result); return result; }
 

@@ -492,12 +492,11 @@ describe('plain sentences, with no AI asked', () => {
   const agents = () => new Map(['Shell', 'Memory', 'Weather'].map(name => [name, createMockAgent(name, name)]));
   const registry = (all: Map<string, BasicAgent>) => ({ getAllAgents: async () => all }) as unknown as Parameters<typeof chat>[1];
 
-  it.each(['remind me tomorrow at 9 to call the bank', 'Please remind me to run the backup', 'can you remind me to call the bank', 'hey, remind me about the dentist tomorrow at 9', 'remind me when I get home to feed the cat', 'remind me at 10:30 to call', 'remind me at 9am to call', 'remind me at noon to call',
-    'remind me on January 5 to pay rent', 'remind me in 2h to call', 'remind me, please, to call', 'would you remind me daily to stretch', 'remind me not to call Bob', 'remind me'])('sets no reminder and says so: %s', async words => {
-    const all = agents();
-    const said = JSON.parse(await chat(words, registry(all)));
-    expect(said).toMatchObject({ status: 'error', message: expect.stringContaining('nothing was set') });
-    for (const agent of all.values()) expect(agent.execute).not.toHaveBeenCalled();
+  it.each(['remind me tomorrow at 9 to call the bank', 'remind me to run the backup', 'remind me when I get home to feed the cat', 'would you remind me daily to stretch', 'remind me'])('gives to the reminders and to nobody else: %s', async words => {
+    const all = agents().set('Reminder', createMockAgent('Reminder', 'Reminder'));
+    await chat(words, registry(all));
+    for (const [name, agent] of all) if (name !== 'Reminder') expect(agent.execute).not.toHaveBeenCalled();
+    expect(all.get('Reminder')!.execute).toHaveBeenCalledWith({ action: 'set', query: words });
   });
 
   it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe', 'remind me when I have to pay rent', 'remind me when to take my pills', 'remind me when the shop used to open',
@@ -546,7 +545,7 @@ describe('plain sentences, with no AI asked', () => {
     const was = process.stdout.isTTY, log = vi.spyOn(console, 'log').mockImplementation(() => {});
     process.stdout.isTTY = true;
     try {
-      await chat('remind me to rest', registry(agents())); // No agent did anything.
+      await chat('hello', registry(agents())); // No agent did anything.
       displayResult('{"name":"demo","private":true}');
       expect(JSON.parse(String(log.mock.calls.at(-1)))).toEqual({ name: 'demo', private: true });
       const all = agents();

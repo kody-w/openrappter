@@ -1,0 +1,57 @@
+/**
+ * ReminderAgent - reminds a person once, at a time they name, in the chat where they asked. It needs no AI and no approval: nobody else hears of it.
+ */
+import { BasicAgent } from './BasicAgent.js';
+import type { AgentMetadata } from './types.js';
+import { scheduler } from './CronAgent.js';
+import { runningJobs } from '../gateway/running-jobs.js';
+import { MOST, askedIn, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeFrom } from '../gateway/reminders.js';
+
+const example = 'For example: remind me tomorrow at 9 to call the bank';
+
+export class ReminderAgent extends BasicAgent {
+  constructor() {
+    const metadata: AgentMetadata = {
+      name: 'Reminder',
+      description: 'Remind the person once at a set time, in this chat. Actions: set (what, when), list, remove (id). For something that comes again and again, use Cron. Look at the clock with ThisComputer before you work out a date.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['set', 'list', 'remove'], description: 'What to do.' },
+          what: { type: 'string', description: "What to remind of (for 'set'), such as 'call the bank'." },
+          when: { type: 'string', description: "When (for 'set'), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm'." },
+          id: { type: 'string', description: "Which one (for 'remove'), as 'list' shows it." },
+        },
+        required: [],
+      },
+    };
+    super('Reminder', metadata);
+  }
+
+  async perform(kwargs: Record<string, unknown>): Promise<string> {
+    const { action = 'list', what, when, id, query } = kwargs as Record<string, string | undefined>;
+    const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, ...more });
+    const here = reminders(askedIn.getStore());
+    if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
+    if (action === 'remove') {
+      const it = here.find(one => one.id === id?.trim().toLowerCase());
+      if (!it) return say('error', { message: `${id ? `There is no reminder ${id}` : 'Which one?'}${here.length ? `. There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : '. None is set.'}` });
+      dropReminder(it.id);
+      return say('success', { message: `I will not remind you of that: ${it.what}` });
+    }
+    if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
+    const it = what && when ? { what, when: timeFrom(when) } : query ? reminderFrom(query) : undefined;
+    if (/\b(?:every|each|daily|weekly|monthly)\b/i.test(when ?? (it ? '' : query ?? ''))) return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });
+    const bare = query && !it ? taskOf(query) : undefined;
+    if (bare) return say('error', { message: `When? Nothing was set yet. Say it in one sentence: remind me tomorrow at 9 to ${bare}` });
+    if (!it?.when || !it.what.trim()) return say('error', { message: `I did not understand ${it ? 'when' : 'what or when'}, so nothing was set. ${example}` });
+    const now = Date.now(), at = it.when.getTime();
+    if (at <= now) return say('error', { message: `That time is over (${spoken(it.when)}), so nothing was set.` });
+    if (at > now + 5 * 366 * 86_400_000) return say('error', { message: 'That is more than five years away, so nothing was set.' });
+    if (reminders().length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
+    const kept = setReminder(it.what.trim(), it.when, query ?? it.what);
+    // The running gateway says it. From another process: is there one?
+    const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);
+    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: openrappter gateway start' : ''}`, id: kept.id });
+  }
+}

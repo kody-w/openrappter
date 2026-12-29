@@ -105,13 +105,15 @@ function inWindow(result: string): string {
   return readable(result);
 }
 
-/** For the chat window, when the AI did not answer: what can be done all the same, or undefined. Only what is certain; nothing is guessed here. */
-export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown): Promise<string | undefined> {
+/** For the chat window, when the AI did not answer: what can be done all the same, or undefined. Only what is certain; nothing is guessed here.
+ * `done`: only what is then done and over, no greeting and nothing that stands in the memory. Another AI may still answer those. */
+export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown, done = false): Promise<string | undefined> {
   if (!modelUnavailable(error)) return undefined;
   const named = typed(message.trim(), agents);
   if (named) return agents.get(named.tool)!.execute(named.kwargs).then(inWindow, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
   const simple = await meant(message, agents) ?? await asked(message, agents);
   if (simple) return inWindow(simple);
+  if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, true);
   return from(await recollect(message, agents));
 }

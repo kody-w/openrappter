@@ -79,11 +79,11 @@ export function helpWords(args: string[], program: Command): string[] {
 export function refuseUnknownWords(program: Command): void {
   const refuse = (command: Command) => {
     const known = command.registeredArguments;
-    const words = command.args.slice(known.length).join(' ');
     // `estate make` lands at `estate look`, the one that runs when nothing is said. Nobody typed that name, so speak of `estate`.
     // Its name can stand further on all the same: `tools runn Memory list`.
     const parent = command.parent, raw = (program as unknown as { rawArgs?: string[] }).rawArgs ?? [];
     const unsaid = parent?.parent && (parent as unknown as { _defaultCommandName?: string })._defaultCommandName === command.name() && raw[raw.indexOf(parent.name()) + 1] !== command.name();
+    const words = (unsaid ? command.args : command.args.slice(known.length)).join(' ');
     const said = unsaid ? parent : command, path: string[] = [];
     for (let c: Command | null = said; c?.parent; c = c.parent) path.unshift(c.name());
     const name = ['openrappter', ...path].join(' ');

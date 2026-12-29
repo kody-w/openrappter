@@ -174,7 +174,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   // Last, so that it starts with everything that is there by now.
   if (!await hands.running()) {
     const stay = await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
-    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: openrappter --daemon` : 'I stay on.'); }
+    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: openrappter gateway start` : 'I stay on.'); }
   }
   await hands.done();
   ui.bye(thinker ? 'Talk to me: openrappter        More, when you want it: openrappter onboard --more' : later);

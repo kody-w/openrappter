@@ -85,7 +85,7 @@ The member needs a working notification path for the owner to answer remotely.
 
 1. On both machines, run `openrappter lan on`. A running gateway picks it up
    within a few seconds. If it isn't running, start it with
-   `openrappter --daemon`. `openrappter lan status` shows the saved setting,
+   `openrappter gateway start`. `openrappter lan status` shows the saved setting,
    name and port, not whether the gateway is running.
 2. On the first machine, run `openrappter pair`. Leave the terminal open.
    It shows the machine's name and a six-digit code. If you're away, run

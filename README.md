@@ -147,6 +147,8 @@ Two jobs come with it: every night `Dream` tidies its memory, and, once you turn
 - Loads a deck of agents into your Brainstem.
 - Exports your AI in one bundle so you can restore it on another computer.
 
+It is a program of its own. When it is not there yet, `openrappter keeper` says how to get it.
+
 ```bash
 openrappter keeper help --json
 openrappter deck use Genesis

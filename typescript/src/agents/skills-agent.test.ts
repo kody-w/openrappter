@@ -65,3 +65,9 @@ it('keeps the skills that came with it when the log of what was sent is broken, 
   expect((await ask({ name: 'weather' })).instructions).not.toContain('Unknown');
   expect((await ask({ query: 'whose?' })).ready).toEqual([{ name: 'tides', description: 'whose?', from: expect.stringContaining('another member') }]);
 });
+
+it('reads a head with the line ends of Windows to its last line', async () => {
+  put('yak', 'description: Zzcounts yaks');
+  writeFileSync(join(home, 'skills', 'yak', 'SKILL.md'), '\uFEFF---\r\nname: yak\r\ndescription: Zzcounts yaks\r\nmetadata: {"openclaw":{"requires":{"bins":["no-such-yak"]}}}\r\n---\r\n\r\nCount.\r\n');
+  expect(await ask({ name: 'yak' })).toMatchObject({ ready: false, needs: ['The program no-such-yak'], instructions: expect.stringContaining('Count.') });
+});

@@ -39,6 +39,7 @@ export function runKeeper(args: string[], installRoot = root): number {
     if (result.signal) process.kill(process.pid, result.signal);
     return result.status ?? 1;
   }
-  console.error('Keeper not found. Run cargo build --release in keeper/.');
+  const get = process.platform === 'win32' ? 'irm https://kody-w.github.io/rar-keeper/install.ps1 | iex' : 'curl -fsSL https://kody-w.github.io/rar-keeper/install.sh | sh';
+  console.error(`The Keeper is a program of its own, and it is not on this computer yet. This gets it, with a Brainstem if you have none:\n  ${get}`);
   return 127;
 }

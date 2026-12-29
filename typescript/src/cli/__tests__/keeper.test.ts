@@ -64,11 +64,11 @@ process.exitCode = 4;
     expect(result.stdout).toBe('[]\n');
   });
 
-  it('prints one build hint and exits 127 without an installed binary', () => {
+  it('says how to get it and exits 127 without an installed binary', () => {
     binary = join(home, 'missing');
     const result = runWithTemporaryRoot();
     expect(result.status).toBe(127);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toBe('Keeper not found. Run cargo build --release in keeper/.\n');
+    expect(result.stderr).toContain('not on this computer yet'); expect(result.stderr).toContain('rar-keeper/install.');
   });
 });

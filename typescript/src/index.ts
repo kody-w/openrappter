@@ -951,7 +951,6 @@ program
 
     if (options.daemon) {
       recordCrashes();
-      placeNames();
       keepGateway();
       const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
@@ -1249,6 +1248,7 @@ program.enablePositionalOptions();
 plainHelp(program);
 sayWhatIsMissing(program);
 refuseUnknownWords(program);
+placeNames();
 program.parseAsync(helpWords(args, program), { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;

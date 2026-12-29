@@ -228,9 +228,11 @@ const waits = [0, 30, 90, 240].map(minutes => minutes * 60_000);
 
 /** There was no way to the other side, so nothing can have arrived. Such a sending waits, and is no try. */
 function neverLeft(error: unknown): boolean {
-  const { code, cause, errors, message } = (error ?? {}) as { code?: unknown; cause?: unknown; errors?: unknown[]; message?: unknown };
+  const { code, syscall, cause, errors, message } = (error ?? {}) as { code?: unknown; syscall?: unknown; cause?: unknown; errors?: unknown[]; message?: unknown };
   if (Array.isArray(errors) && errors.length) return errors.every(neverLeft);
-  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'].includes(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
+  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'UND_ERR_CONNECT_TIMEOUT'].includes(String(code)) || (code === 'ETIMEDOUT' && syscall === 'connect') ||
+    // No safe line, so nothing was said on it: a hotel's login page, for one.
+    /^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
 }
 
 let draining = false;
@@ -283,11 +285,17 @@ export async function drainLater(
         console.error(`Deferred reply ${id} failed:`, error);
         // It waits for the AI, or for the way to that chat, however long that takes. The web chat knows an answer it has already.
         if (entry.answer ? channel === 'webchat' || neverLeft(error) : modelUnavailable(error)) continue;
-        const tries = (entries(path).find(row => row.id === id)?.tries ?? 0) + 1;
+        const row = entries(path).find(one => one.id === id), tries = (row?.tries ?? 0) + 1;
         if (tries <= waits.length) { update(path, id, { tries, next: Date.now() + waits[tries - 1] }); continue; }
         console.error(`Deferred reply ${id} is given up after ${tries} tries.`);
         // Who was promised an answer hears that there is none.
-        if (!entry.answer) { update(path, id, { answer: `I tried ${tries} times to answer this and could not: "${entry.text.slice(0, 200)}". Ask me again if you still need it.`, tries: undefined, next: undefined }); continue; }
+        if (!entry.answer) {
+          const used = [...new Set((row?.began ?? []).filter(line => line !== notAll).map(line => line.split(' ')[0]))].join(', ');
+          const said = `I tried ${tries} times to answer this and could not: "${entry.text.slice(0, 200)}". ${used ? `Before that I used ${used}, so look whether it is done before you ask me again.` : 'Ask me again if you still need it.'}`;
+          if (update(path, id, { answer: said, tries: undefined, next: undefined }) && used)
+            news.set(place(entry), [...news.get(place(entry)) ?? [], `You broke off while you answered the person, who hears of that. You had used: ${row!.began!.join('; ')}. Do not do that a second time.`].slice(-5));
+          continue;
+        }
         news.set(place(entry), [...news.get(place(entry)) ?? [], `Your answer to these words of the person could not be sent, or perhaps it was, and the person was not told of that: ${JSON.stringify(entry.text.slice(0, 200))}.`].slice(-5));
       }
       update(path, id);

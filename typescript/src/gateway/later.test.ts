@@ -447,6 +447,25 @@ describe('a later answer that cannot be sent', () => {
     expect(to.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it.each([[{ code: 'UND_ERR_CONNECT_TIMEOUT' }, 288], [{ code: 'ETIMEDOUT', syscall: 'connect' }, 288], [{ code: 'ERR_SSL_WRONG_VERSION_NUMBER' }, 288], [{ code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }, 288],
+    [{ code: 'ETIMEDOUT', syscall: 'read' }, 5], [{ code: 'ECONNRESET' }, 5]])('knows %j from a sending that can have arrived', async (cause, times) => {
+    const to = channels(async () => { throw Object.assign(new TypeError('fetch failed'), { cause }); });
+    saveForLater(mine);
+    await aDay({ getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true }, to);
+    expect(to.sendMessage).toHaveBeenCalledTimes(times);
+  });
+
+  it('says what it had done when it gives a question up, to the person and to the AI', async () => {
+    const chat = { ...mine, conversationId: '80', sessionId: 'telegram_80' }, to = channels(async () => {});
+    const getResponse = vi.fn().mockRejectedValue(Object.assign(new Error('something odd'), { ran: [{ tool: 'Message', args: { to: 'Alex' } }] }));
+    saveForLater(chat);
+    await aDay({ getResponse, isAvailable: async () => true }, to);
+    expect(to.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('Before that I used Message, so look whether it is done') }));
+    getResponse.mockResolvedValue({ content: 'Fine', agentLogs: [] });
+    await chatReply({ getResponse }, { ...chat, text: 'Try again' });
+    expect(getResponse.mock.calls.at(-1)![0]).toMatch(/You had used: [^]*Message \{"to":"Alex"\}[^]*Do not do that a second time\.\]\n\nTry again$/);
+  });
+
   it('is not held up by a clock that was set back', async () => {
     let calls = 0;
     const to = channels(async () => { if (++calls < 3) throw new Error('socket hang up'); }), assistant = { getResponse: vi.fn().mockResolvedValue({ content: 'Here it is', agentLogs: [] }), isAvailable: async () => true };

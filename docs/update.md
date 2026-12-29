@@ -126,9 +126,12 @@ The system can end an updater when memory is short, somebody can close its windo
   new ones in.
 - Before the gateway stops, the updater starts a small helper (`bin/finish-update.cjs`). It does nothing while the updater
   lives. When that is gone without a word, it frees the leases the updater held, waits for the old gateway to end and starts
-  the gateway again. It writes to `logs/finish-update.log`. A gateway you stop yourself stays stopped.
+  the gateway again. One that still runs the build from before is restarted, once no other worker has reserved it and no open
+  card needs it. It starts none beside one that is still coming up. It writes to `logs/finish-update.log`. A gateway you stop
+  yourself stays stopped. `--rollback` has the same helper.
 
-Not covered: a power cut in the instant between moving the old files away and the new ones in, when nothing is left to put them
+Not covered: a `--rollback` that dies between the checkout and the files, which `openrappter update` puts right only by taking
+the newest build again once there is a newer one; and a power cut in the instant between moving the old files away and the new ones in, when nothing is left to put them
 right. Then `typescript/dist` is missing, and the previous build lies in `typescript/dist.previous`; rename it.
 
 ## Not proven yet

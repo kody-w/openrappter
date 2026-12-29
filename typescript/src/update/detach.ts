@@ -7,7 +7,9 @@ const entry = fileURLToPath(new URL('../index.js', import.meta.url));
 
 /** The unit a command runs as under systemd. A name in `pass` goes on by name only, so no value shows in a process list. */
 export const unitArgs = (home: string, name: string, args: string[], pass: string[] = [], env = process.env, program = entry) => [
-  '--user', '--collect', '--quiet', `--unit=openrappter-${name}-${Date.now()}`, `--setenv=OPENRAPPTER_HOME=${home}`,
+  '--user', '--collect', '--quiet', `--unit=openrappter-${name}-${Date.now()}`,
+  ...(program === entry ? [] : ['--property=KillMode=process']), // What it starts, such as the gateway, stays when it ends.
+  `--setenv=OPENRAPPTER_HOME=${home}`,
   ...(env.OPENRAPPTER_PACK ? ['--setenv=OPENRAPPTER_PACK=1'] : []), `--setenv=PATH=${env.PATH ?? ''}`,
   ...pass.filter(key => env[key]).map(key => `--setenv=${key}`), process.execPath, program, ...args];
 

@@ -107,7 +107,9 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
     ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
   const now = await against(newest);
   const s = updateState(home);
-  s.checked = { at: Date.now(), ...now, newer: (await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${current}..${newest}`)).split('\n')
+  // Files of one build under the checkout of a newer one: only what holds that one too can be put in.
+  const past = current === head ? [] : [head];
+  s.checked = { at: Date.now(), ...now, newer: [...(await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${head}..${newest}`)).split('\n'), ...past]
     .filter(sha => sha && (!releases || releases.has(sha))) };
   if (now.behind) s.seen[newest] ??= Date.now();
   storeState(home, s);
@@ -115,6 +117,7 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   if (to !== undefined) {
     const named = /^[a-f0-9]{7,40}$/.test(to) ? await git(root, 'rev-parse', '--verify', '--quiet', `${to}^{commit}`).catch(() => '') : '';
     if (!named || (releases && !releases.has(named)) || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
+    if (past.length && !await succeeds(root, 'merge-base', '--is-ancestor', head, named)) throw new Error(`An update to build ${short(head)} was cut short here. Finish that first: openrappter update`);
     ({ target, behind, ahead } = await against(named));
     // This copy has that build already, or is past it. Only commits the channel does not have are its own.
     if (!behind) ahead = 0;
@@ -239,13 +242,13 @@ async function freeStage(root: string, stage: string, deps: Deps) {
 
 export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
   let done: Outcome | undefined;
-  const root = opts.root ?? installRoot(), earlier = updateState(home).moving;
-  try { return done = await attempt(home, deps, opts); }
+  const root = opts.root ?? installRoot(), earlier = updateState(home).moving, mine = { moving: false };
+  try { return done = await attempt(home, deps, opts, mine); }
   finally {
     // Whatever happened, the homeostasis step must not start this build again on stale notes.
     const s = updateState(home);
     delete s.running;
-    if (s.moving) { // The checkout did not move, or is back.
+    if (s.moving && mine.moving) { // The checkout did not move, or is back.
       const head = await git(root, 'rev-parse', 'HEAD').catch(() => '');
       if (head !== s.moving.to) { if (earlier && head === earlier.to) s.moving = earlier; else delete s.moving; }
     }
@@ -259,7 +262,7 @@ export async function update(home: string, deps: Deps, opts: { force?: boolean; 
   }
 }
 
-async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string }): Promise<Outcome> {
+async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string }, mine: { moving: boolean }): Promise<Outcome> {
   const root = opts.root ?? installRoot();
   const found = await check(home, root, opts.to);
   if (found.status === 'no-checkout') {
@@ -366,7 +369,11 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   let guarded: (() => void) | undefined;
   try {
     if (wasRunning) guarded = deps.guard?.();
-    storeState(home, { ...updateState(home), moving: { from, to, lock } });
+    // Whoever starts from these files while the checkout is ahead of them must not take itself for the new build.
+    if (existsSync(join(ts, 'dist')) && !stampOf(join(ts, 'dist'))) writeFileSync(join(ts, 'dist', '.build'), from);
+    const modules = updateState(home).moving?.modules;
+    mine.moving = true;
+    storeState(home, { ...updateState(home), moving: { from, to, lock, ...(modules ? { modules } : {}) } });
     // Leases and cards again, then keep any local work and fast-forward to exactly the commit that was built.
     let moved: string;
     try { moved = (await exec(process.execPath, [updater, root, '--to', to, ...flags], { env, windowsHide: true })).stdout; }
@@ -381,7 +388,12 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     const place = () => {
       for (const name of lock ? ['node_modules', 'dist'] : ['dist'] /* It says what it was built from, so it comes last. */) {
         if (placed.some(([live]) => live === join(ts, name))) continue;
-        swap(join(ts, name), join(stage, 'typescript', name), join(ts, `${name}.previous`));
+        // An update that was cut short had moved these already. Those it put aside are the ones that belong to `from`.
+        if (name === 'node_modules' && modules && existsSync(join(ts, 'node_modules.previous'))) {
+          rmSync(join(ts, name), { recursive: true, force: true });
+          renameSync(join(stage, 'typescript', name), join(ts, name));
+        } else swap(join(ts, name), join(stage, 'typescript', name), join(ts, `${name}.previous`));
+        if (name === 'node_modules') { const s = updateState(home); if (s.moving) storeState(home, { ...s, moving: { ...s.moving, modules: true } }); }
         placed.push([join(ts, name), join(ts, `${name}.previous`)]);
       }
     };
@@ -513,8 +525,12 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
   if (!takeLease('gateway', who, 20, 'returning to the previous build', opts.force)) {
     return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
   }
+  const guarded = await deps.running() ? deps.guard?.() : undefined;
   try { return await rollback(home, deps, 'the owner asked for the previous build', root); }
-  finally { releaseLease('gateway', who); }
+  finally {
+    guarded?.();
+    releaseLease('gateway', who);
+  }
 }
 
 /** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history.

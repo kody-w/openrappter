@@ -218,6 +218,8 @@ const trouble = {
   'update-builds': () => brokenOff(() => existsSync(join(install, '.update-stage/typescript/src')), 3000),
   /** Git names the new build already, and the old files still lie there. */
   'update-moves': () => brokenOff(sha => head() === sha),
+  /** The new files lie there, and the old gateway still runs. */
+  'update-placed': () => brokenOff(sha => stamp() === sha),
   /** The old gateway has ended, and the new one has not begun. */
   'update-restarts': () => brokenOff(sha => head() === sha && !existsSync(join(home, 'gateway-run.json'))),
 };
@@ -229,6 +231,7 @@ async function fullDisk(work) {
     await work();
   } finally { rmSync(ballast); }
 }
+const stamp = () => { try { return readFileSync(join(ts, 'dist/.build'), 'utf8').trim(); } catch { return ''; } };
 const head = () => { try { return readFileSync(join(install, '.git/refs/heads/main'), 'utf8').trim(); } catch { return ''; } };
 /** A newer build is out, and the update to it is killed at that moment. */
 async function brokenOff(now, wait = 0) {
@@ -249,7 +252,8 @@ async function brokenOff(now, wait = 0) {
   // The next try goes in, whatever was left lying about.
   const again = spawnSync(update[0], update[1], { ...update[2], encoding: 'utf8', timeout: 600_000 });
   await up();
-  const { build } = JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'));
+  let build;
+  for (const until = Date.now() + BACK; Date.now() < until && build !== sha.slice(0, 8); await sleep(1000)) try { ({ build } = JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'))); } catch { /* It restarts. */ }
   if (build !== sha.slice(0, 8)) throw new Error(`the build never goes in: it runs ${build} and not ${sha.slice(0, 8)}, and the update says: ${`${again.stdout}${again.stderr}`.trim().slice(-300)}`);
   await whole();
 }

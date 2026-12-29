@@ -472,6 +472,8 @@ export function registerGatewayCommand(program: Command): void {
         process.exitCode = 75;
         return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: openrappter needs list`);
       }
+      // Stopped by hand it stays stopped, also when an update was cut short just now.
+      if (!process.env.OPENRAPPTER_FINISHING) rmSync(join(homeDir(), 'update', 'guard'), { force: true });
       await stopGateway();
       if (action === 'restart') await startGateway();
       else console.log('Gateway stopped.');

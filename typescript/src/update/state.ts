@@ -52,7 +52,8 @@ const state = z.object({
   still: z.record(z.string(), z.object({ build: z.string(), at: z.number() })).default({}),
   /** The checkout names `to` from here on, or is about to, and the built files are still those of `from`. It goes when the
    * files are in place or everything is back. Still here with no updater at work, an update was cut short. */
-  moving: z.object({ from: sha, to: sha, lock: z.boolean() }).optional(),
+  moving: z.object({ from: sha, to: sha, lock: z.boolean(),
+    /** The dependencies are those of `to` already, and those of `from` are in node_modules.previous. */ modules: z.boolean().optional() }).optional(),
   running: z.object({ pid: z.number(), at: z.number(), to: sha }).optional(),
 });
 export type State = z.infer<typeof state>;

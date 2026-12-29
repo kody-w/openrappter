@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 90_000 });
 const script = fileURLToPath(new URL('../../bin/finish-update.cjs', import.meta.url));
 let dir: string, home: string, ts: string, port: number;
 
@@ -32,33 +32,87 @@ async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void) 
   await new Promise(done => setTimeout(done, 1500));
   expect(called()).toBe('');
   whileItLives(updater);
-  await ended;
-  updater.kill('SIGKILL');
+  return async () => { await ended; updater.kill('SIGKILL'); };
 }
+const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
+async function until(what: () => boolean) { while (!what()) await sleep(200); }
+/** Something that answers on the gateway's port. */
+async function answers() {
+  const gateway = createServer(socket => socket.end()).listen(port, '127.0.0.1');
+  await once(gateway, 'listening');
+  return gateway;
+}
+const kill = (updater: ReturnType<typeof spawn>) => { updater.kill('SIGKILL'); };
 
 it('starts the gateway when the updater died, and gives back what that had reserved', async () => {
   for (const [thing, who] of [['install', 'other'], ['gateway', 'updater']]) writeFileSync(join(home, 'leases', `${thing}.json`), JSON.stringify({ who }));
   renameSync(join(ts, 'dist'), join(ts, 'dist.previous')); // Cut short between the two moves.
-  await guard(updater => {
-    writeFileSync(join(home, 'leases/gateway.json'), JSON.stringify({ who: `update-${updater.pid}` }));
+  const over = await guard(updater => {
+    writeFileSync(join(home, 'leases/gateway.json'), JSON.stringify({ who: `update-${updater.pid}`, until: Date.now() + 1e6 }));
     updater.kill('SIGKILL');
   });
+  await until(() => !!called());
+  const gateway = await answers();
+  await over();
+  gateway.close();
   expect(called()).toBe('gateway start\n');
   expect([existsSync(join(home, 'leases/install.json')), existsSync(join(home, 'leases/gateway.json')), existsSync(join(home, 'update/guard'))]).toEqual([true, false, false]);
 });
 
 it('does nothing when the updater says it is done, or another one is at work', async () => {
-  await guard(() => rmSync(join(home, 'update/guard')));
+  await (await guard(() => rmSync(join(home, 'update/guard'))))();
   writeFileSync(join(home, 'update/guard'), 'mine');
-  await guard(updater => { writeFileSync(join(home, 'update/guard'), 'another'); updater.kill('SIGKILL'); });
+  await (await guard(updater => { writeFileSync(join(home, 'update/guard'), 'another'); updater.kill('SIGKILL'); }))();
   expect(called()).toBe('');
   expect(readFileSync(join(home, 'update/guard'), 'utf8')).toBe('another');
 });
 
 it('leaves a gateway alone that just runs on', async () => {
-  const gateway = createServer(socket => socket.end()).listen(port, '127.0.0.1');
-  await once(gateway, 'listening');
-  await guard(updater => updater.kill('SIGKILL'));
+  const gateway = await answers();
+  await (await guard(kill))();
   gateway.close();
   expect(called()).toBe('');
+});
+
+it('starts no second gateway beside one that is still coming up', async () => {
+  const coming = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', join(ts, 'dist/index.js'), '--daemon'], { stdio: 'ignore' });
+  const over = await guard(kill);
+  await sleep(18_000);
+  expect(called()).toBe('');
+  coming.kill('SIGKILL');
+  await until(() => !!called());
+  const gateway = await answers();
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway start\n');
+});
+
+it('restarts a gateway that runs the build from before, once nobody else has reserved it', async () => {
+  const lease = join(home, 'leases/gateway.json'), runs = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: 'a', port, build }));
+  writeFileSync(join(ts, 'dist/.build'), 'b'.repeat(40));
+  writeFileSync(lease, JSON.stringify({ who: 'somebody', until: Date.now() + 1e6 }));
+  runs('aaaaaaaa');
+  const gateway = await answers();
+  const over = await guard(kill);
+  await sleep(18_000);
+  expect(called()).toBe('');
+  rmSync(lease);
+  await until(() => !!called());
+  runs('bbbbbbbb');
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway restart\n');
+});
+
+it('puts the dependencies back that belong to the old files', async () => {
+  const to = 'b'.repeat(40), state = join(home, 'update/state.json');
+  for (const [at, what] of [['node_modules', 'new'], ['node_modules.previous', 'old']]) { mkdirSync(join(ts, at)); writeFileSync(join(ts, at, 'is'), what); }
+  writeFileSync(join(ts, 'dist/.build'), 'a'.repeat(40));
+  writeFileSync(state, JSON.stringify({ seen: { x: 1 }, moving: { from: 'a'.repeat(40), to, lock: true, modules: true } }));
+  const gateway = await answers();
+  await (await guard(kill))();
+  gateway.close();
+  expect(readFileSync(join(ts, 'node_modules/is'), 'utf8')).toBe('old');
+  expect(existsSync(join(ts, 'node_modules.previous'))).toBe(false);
+  expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ seen: { x: 1 }, moving: { from: 'a'.repeat(40), to, lock: true } });
 });

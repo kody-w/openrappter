@@ -20,11 +20,14 @@ export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[] };
+/** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
+const bare = (text: string) => text.replace(/\bhttps?:\/\/[^\s"'<>\\]+/gi, url => url.replace(/[?#].*$/, '?…').replace(/\/\/[^/@]*@/, '//').split('/')
+  .map((part, at) => at > 2 && part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part) && !/\.\w{2,5}$/.test(part) ? '…' : part).join('/'));
 /** What an AI that broke off had used, as lines for the one that is asked again. */
 const beganWith = (error: unknown) => ((error as { ran?: Step[] } | null)?.ran ?? []).map(({ tool, args, failed }) => {
-  const all = JSON.stringify(args), telling = (text: string) => secret.test(text) || keyLike.test(text);
+  const all = bare(JSON.stringify(args)), telling = (text: string) => secret.test(text) || keyLike.test(text);
   // A key does not belong into a file that waits for days. To whom, or where, still tells two messages apart.
-  const shown = telling(all) ? `${JSON.stringify(Object.fromEntries(['action', 'to', 'recipient', 'channel', 'conversationId', 'path', 'url', 'id', 'name'].flatMap(key => ['string', 'number'].includes(typeof args[key]) && !telling(`${args[key]}`) ? [[key, `${args[key]}`.slice(0, 100)]] : [])))} (the rest is left out here)` : all.slice(0, 500);
+  const shown = telling(all) ? `${JSON.stringify(Object.fromEntries(['action', 'to', 'recipient', 'channel', 'conversationId', 'path', 'url', 'id', 'name'].flatMap(key => ['string', 'number'].includes(typeof args[key]) && !telling(`${args[key]}`) ? [[key, bare(`${args[key]}`).slice(0, 100)]] : [])))} (the rest is left out here)` : all.slice(0, 500);
   return `${tool} ${shown}${failed ? ' (failed, perhaps half done)' : ''}`;
 });
 const mostBegan = 20, notAll = '(and more before these, not listed: look whether a thing is done before you do it)';
@@ -32,12 +35,6 @@ const keepBegan = (lines: string[]) => {
   const all = lines.filter(line => line !== notAll); // The same line twice was done twice.
   return [...(all.length > mostBegan || lines.includes(notAll) ? [notAll] : []), ...all.slice(-mostBegan)];
 };
-/** A second try at once, after `error`. What this one does before it breaks off too is noted on that error, for the try after it. */
-export async function tryAgain<T>(text: string, error: unknown, ask: (text: string) => Promise<T>): Promise<T> {
-  const of = (e: unknown) => (e as { ran?: Step[] } | null)?.ran ?? [];
-  try { return await ask(goesOn({ text, began: keepBegan(beganWith(error)) })); }
-  catch (next) { if (error instanceof Error && of(next).length) Object.assign(error, { ran: [...of(error), ...of(next)] }); throw next; }
-}
 /** Nobody watches when it is asked again: without this the same message could go out twice. */
 const goesOn = ({ text, began }: Pick<Entry, 'text' | 'began'>) => !began?.length ? text
   : `${text}\n\n[From OpenRappter, not from the person: you began on this before and broke off. You had used:\n${began.map(line => `- ${line}`).join('\n')}\nDo not send, write, change or start any of that a second time. Looking something up again is fine.]`;
@@ -75,15 +72,6 @@ function append(entry: Entry) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   appendFileSync(path, (before && !before.endsWith('\n') ? '\n' : '') + JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
-}
-
-/** Send a finished answer. Where only the sending fails, it is kept and goes out later as it is: the AI has done its work. */
-export async function sendOrKeep(question: Question, answer: string, send: (answer: string) => Promise<unknown>): Promise<boolean> {
-  try { await send(answer); return true; } catch (error) {
-    console.error(`An answer for ${question.channel} could not be sent, so it is kept and sent later:`, error);
-    append({ id: randomUUID(), at: new Date().toISOString(), ...question, answer });
-    return false;
-  }
 }
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain' | 'recollect'>>;

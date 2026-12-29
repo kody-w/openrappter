@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
-import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, putAside, saveForLater, sendOrKeep, tryAgain } from './later.js';
+import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, putAside, saveForLater } from './later.js';
 import { ModelClosedError } from '../providers/copilot.js';
 import { modelState } from './model-state.js';
 
@@ -395,30 +395,11 @@ it('writes no secret down, and says when the list is not whole', () => {
   expect(saved().began).toEqual(['Web {"action":"sign_in"} (the rest is left out here)']);
   saveForLater(other, Object.assign(new Error('fetch failed'), { ran: ['Alex', 'Bo'].map(to => ({ tool: 'Message', args: { to, text: 'The cookies are in the oven' } })) }));
   expect(saved().began).toEqual(['Message {"to":"Alex"} (the rest is left out here)', 'Message {"to":"Bo"} (the rest is left out here)']);
+  saveForLater(other, Object.assign(new Error('fetch failed'), { ran: ['https://a.example/shop/list?key=Zx81Qw', 'https://api.example/bot123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/send', 'https://a.example/reports/december-overview.html']
+    .map(url => ({ tool: 'Web', args: { url } })) }));
+  expect(saved().began).toEqual(['Web {"url":"https://a.example/shop/list?…"}', 'Web {"url":"https://api.example/…/send"}', 'Web {"url":"https://a.example/reports/december-overview.html"}']);
   saveForLater(other, Object.assign(new Error('fetch failed'), { ran: Array.from({ length: 24 }, (_, n) => ({ tool: 'Look', args: { n } })) }));
   expect(saved().began).toHaveLength(21);
   expect(saved().began![0]).toContain('not listed');
   expect(saved().began!.at(-1)).toBe('Look {"n":23}');
-});
-
-it('tells a second try at once, and keeps what that one did', async () => {
-  const error = Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Message', args: { to: 'Alex' } }] }), ask = vi.fn().mockRejectedValue(Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Shell', args: {} }] }));
-  await expect(tryAgain('Tell Alex', error, ask)).rejects.toThrow('401');
-  expect(ask.mock.calls[0][0]).toMatch(/^Tell Alex\n[^]*- Message/);
-  expect(error.ran.map(step => step.tool)).toEqual(['Message', 'Shell']);
-  await tryAgain('Tell Alex', new Error('HTTP 401'), async text => { expect(text).toBe('Tell Alex'); });
-});
-
-it('sends a finished answer later as it is, without asking the AI again, when only the sending failed', async () => {
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(await sendOrKeep(other, 'Sent to Alex.', async () => {})).toBe(true);
-  expect(existsSync(path)).toBe(false);
-  expect(await sendOrKeep(other, 'Sent to Alex.', async () => { throw new Error('HTTP 401'); })).toBe(false);
-  expect(error).toHaveBeenCalled();
-  const assistant = { getResponse: vi.fn(), isAvailable: vi.fn() };
-  const channels = { getStatusList: () => [{ id: 'telegram', type: 'telegram', connected: true }], sendMessage: vi.fn() } as unknown as Parameters<typeof drainLater>[1];
-  await drainLater(assistant, channels, { getConnections: () => [], deliverChat: vi.fn() } as unknown as Parameters<typeof drainLater>[2]);
-  expect(channels.sendMessage).toHaveBeenCalledWith({ channelId: 'telegram', conversationId: '78', content: 'Sent to Alex.' });
-  expect(assistant.getResponse).not.toHaveBeenCalled();
-  expect(readFileSync(path, 'utf8')).toBe('');
 });

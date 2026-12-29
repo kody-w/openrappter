@@ -2,9 +2,10 @@ import { join } from 'node:path';
 import { buildSettings } from '../builder/state.js';
 import { autostartInstalled } from '../cli/gateway.js';
 import { config, homeDir } from '../lan/peers.js';
-import { auto } from '../needs/stand-in.js';
+import { policy } from '../needs/stand-in.js';
 import { localSettings } from '../providers/local-settings.js';
-import { updateSettings } from '../update/state.js';
+import { approvalPolicy } from '../security/ask-first.js';
+import { hasCheckout, installFolder, updateSettings } from '../update/state.js';
 
 const hidden = '(set, not shown)';
 /** Fields whose words are shown. Everything else that is text is hidden: a list of what looks like a secret misses the next one. */
@@ -39,19 +40,51 @@ function shown(value: unknown, name: string, under = false): unknown {
 }
 
 export interface PlainSetting { name: string; now: string; change: string }
+
+function thinksWith(home: string) {
+  const local = localSettings(home);
+  if (!local) return 'GitHub Copilot, when you are signed in. There is no backup for when it is out';
+  const which = local.url.startsWith('pack:') ? 'the model another of your computers shares' : 'a model of your own';
+  return local.only ? `Only ${which}` : `GitHub Copilot, when you are signed in, and ${which} as backup`;
+}
+
+/** Who says yes: the owner's rule for their own tasks, and then whoever answers cards for them. */
+function whoAnswers(home: string) {
+  const own = { allowlist: '', full: 'What you ask for runs without a question, except publishing, deleting and your limits. ', deny: 'What you ask for is refused when it would need an OK. ' }[approvalPolicy()];
+  const stands = policy(home, process.env.OPENRAPPTER_NEEDS_DIR || join(home, 'needs'));
+  if (!stands) return own ? `${own}It asks you about the rest` : 'It asks you before what needs your OK';
+  if (!stands.auto) return `${own}${stands.builtin ? 'Your pack says yes to a few things that can be undone, such as a computer another one already knows' : 'The stand-in you set up answers some for you'}. It asks you about the rest`;
+  const { until, tasks } = stands.auto;
+  return `${own}Auto-approve is on ${until === null ? 'until you turn it off' : `until ${new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}: it says yes by itself to new versions, restarts and other things that can be undone${tasks ? ', and to tasks from your other computers' : ''}. It asks you about the rest`;
+}
+
+function newVersions(home: string) {
+  if (!hasCheckout(installFolder)) return 'This copy does not look for them by itself';
+  const { mode, onlyProven } = updateSettings(home);
+  if (mode === 'off') return 'It takes one only when you say so';
+  const when = onlyProven ? ', once another of your computers has run it well' : '';
+  return mode === 'auto' ? `It takes them by itself${when}, and goes back when one is worse` : `It asks before it takes one${when}`;
+}
+
 /** What somebody asks first, as it is now, also where nothing is set. What cannot be found out is left out, not guessed. */
 export function inWords(home: string): PlainSetting[] {
-  const all: PlainSetting[] = [], say = (name: string, now: () => string, change: string) => { try { all.push({ name, now: now(), change }); } catch { /* left out */ } };
-  say('What it thinks with', () => { const local = localSettings(home); return !local ? 'GitHub Copilot, with no backup for when it is out' : local.only ? 'Only a model of your own' : 'GitHub Copilot, and a model of your own as backup'; }, 'openrappter local setup');
-  say('Questions to you', () => {
-    const on = auto(process.env.OPENRAPPTER_NEEDS_DIR || join(home, 'needs'));
-    return !on ? 'It asks you before what needs your OK' : `It says yes by itself to what can be undone${on.until === null ? '' : `, until ${new Date(on.until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}`;
-  }, 'openrappter needs auto');
-  say('New versions', () => ({ ask: 'It asks you before it takes one', auto: 'It takes them by itself, and goes back when one is worse', off: 'It takes one only when you say so' })[updateSettings(home).mode], '"update": { "mode": "ask" }, "auto" or "off" in config.json');
-  if (home === homeDir()) say('Starts with the computer', () => autostartInstalled() ? 'Yes' : 'No', 'openrappter gateway autostart on, or off');
+  const all: PlainSetting[] = [];
+  const say = (name: string, now: () => string | undefined, change: string) => {
+    try { const text = now(); if (text) all.push({ name, now: text, change }); } catch { /* left out */ }
+  };
+  say('What it thinks with', () => thinksWith(home), process.env.OPENRAPPTER_LOCAL_URL?.trim() ? 'the variable OPENRAPPTER_LOCAL_URL, which goes before the commands' : 'openrappter local setup, local use or local off');
+  say('Questions to you', () => whoAnswers(home), 'openrappter needs auto on, or off; openrappter needs stand-in on, or off');
+  say('New versions', () => newVersions(home), '"update": { "mode": "ask" }, "auto" or "off" in config.json');
+  if (home === homeDir()) say('Starts with the computer', () => {
+    const set = autostartInstalled();
+    return set === null ? undefined : set ? 'OpenRappter is set to start when this computer does' : 'No, you start it yourself';
+  }, 'openrappter gateway autostart on, or off');
   say('Your other computers', () => config(home).lan.enabled ? 'It can be reached by those you paired' : 'Not connected', 'openrappter lan on, or off');
-  say('Its name in the pack', () => config(home).lan.name, 'openrappter callsign set Studio');
-  say('Repairs itself', () => ({ off: 'No, it only notes what goes wrong', pr: 'It writes repairs, and somebody else puts them in', merge: 'It writes repairs and puts in those that pass every check' })[buildSettings(home).mode], 'openrappter builder on, or off');
+  // Without one its name is the computer's, often somebody's own: not shown, as in the file below.
+  say('Its name in the pack', () => config(home).callsign ?? 'The name of this computer', 'openrappter callsign set Studio');
+  say('Repairs itself', () => ({ off: 'No, it only notes what goes wrong', pr: 'It writes repairs. Somebody else puts them in',
+    merge: 'It writes repairs, and puts in those that its merge rule allows. The rest wait for somebody' })[buildSettings(home).mode],
+  process.platform === 'win32' ? 'it runs on macOS and Linux only; turn it on on one of those' : 'openrappter builder on (writes repairs), on --merge (also puts them in), or off');
   return all;
 }
 

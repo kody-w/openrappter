@@ -1,8 +1,13 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GatewayServer } from '../server.js';
+import { inWords } from '../settings-view.js';
+
+// The program reads its home once, at its start; a test's home comes later. So the owner's rule is given here.
+const rule = vi.hoisted(() => ({ is: 'allowlist' }));
+vi.mock('../../security/ask-first.js', async original => ({ ...await original<object>(), approvalPolicy: () => rule.is }));
 
 const page = join(process.cwd(), 'ui/src');
 let home: string, server: GatewayServer;
@@ -50,13 +55,36 @@ it('shows what is set and known to be harmless, and lets no window change it', a
 
 it('says the main settings in words, also where nothing is set', async () => {
   const now = async () => Object.fromEntries(((await ask('config.get')).result.plain as { name: string; now: string }[]).map(one => [one.name, one.now]));
+  const says = (text: string) => expect.stringContaining(text);
   writeSettings({});
-  expect(await now()).toMatchObject({ 'Questions to you': 'It asks you before what needs your OK', 'New versions': expect.stringContaining('asks you'),
-    'Your other computers': 'Not connected', 'Repairs itself': expect.stringMatching(/^No/) });
+  expect(await now()).toMatchObject({ 'Questions to you': 'It asks you before what needs your OK', 'New versions': 'It asks before it takes one', 'What it thinks with': says('no backup'),
+    'Your other computers': 'Not connected', 'Its name in the pack': 'The name of this computer', 'Repairs itself': says('No, ') });
   writeSettings({ callsign: 'RAPPTER-9', lan: { enabled: true }, builder: { mode: 'merge' }, update: { mode: 'auto' } });
-  expect(await now()).toMatchObject({ 'Its name in the pack': 'RAPPTER-9', 'New versions': expect.stringContaining('by itself'), 'Your other computers': expect.stringContaining('paired'), 'Repairs itself': expect.stringContaining('every check') });
-  writeSettings({ builder: { mode: 'yes please' } }); // Not understood: off, as the program itself takes it.
-  expect(await now()).toMatchObject({ 'Repairs itself': expect.stringMatching(/^No/) });
+  expect(await now()).toMatchObject({ 'Its name in the pack': 'RAPPTER-9', 'New versions': says('by itself, and goes back'), 'Your other computers': says('paired'), 'Repairs itself': says('merge rule allows') });
+  // Not understood: as careful as the program itself takes it.
+  writeSettings({ builder: { mode: 'yes please' }, update: { mode: 'auto', onlyProven: true } });
+  expect(await now()).toMatchObject({ 'Repairs itself': says('No, '), 'New versions': says('once another of your computers') });
+});
+
+it('never says it asks the owner where something else says yes', async () => {
+  const questions = () => inWords(home).find(one => one.name === 'Questions to you')!.now;
+  const needs = join(home, 'needs');
+  vi.stubEnv('OPENRAPPTER_NEEDS_DIR', needs);
+  mkdirSync(needs, { recursive: true });
+  writeSettings({});
+  rule.is = 'full'; expect(questions()).toContain('runs without a question');
+  rule.is = 'deny'; expect(questions()).toContain('is refused');
+  rule.is = 'allowlist'; expect(questions()).toBe('It asks you before what needs your OK');
+  writeSettings({ needs: { standIn: { name: 'Helper', command: 'helper' } } });
+  chmodSync(join(home, 'config.json'), 0o600);
+  if (process.platform !== 'win32') expect(questions()).toMatch(/stand-in you set up/);
+  writeSettings({});
+  if (process.platform !== 'win32') {
+    writeFileSync(join(needs, 'auto-approve.json'), JSON.stringify({ until: null, tasks: true }), { mode: 0o600 });
+    expect(questions()).toMatch(/until you turn it off.*tasks from your other computers/);
+    writeFileSync(join(needs, 'stand-in.off'), '');
+    expect(questions()).toBe('It asks you before what needs your OK');
+  }
 });
 
 it('hides every other word, whatever it is called and wherever it lies', async () => {

@@ -21,7 +21,7 @@ export const MOST = 100;
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const month = MONTHS.map(m => m === 'may' ? m : `${m.slice(0, 3)}(?:${m.slice(3)})?`).join('|').replace('sep(?:tember)?', 'sep(?:t(?:ember)?)?');
-const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)) (?<bare2>\d{1,2})|at (?<bare>\d{1,2})(?: ?o'?clock)?)(?: in the (?<part3>morning|afternoon|evening))?`;
+const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)) (?:(?<bare2>\d{1,2})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
 const DAY = String.raw`(?:(?<near>today|tonight|tomorrow(?: (?<part>morning|afternoon|evening|night))?|this (?<now>morning|afternoon|evening))|(?:on |next |this )?(?<weekday>${DAYS.join('|')})(?: (?<part2>morning|afternoon|evening|night))?|(?:on )?(?:the )?(?:(?<m1>${month})\.? (?<d1>\d{1,2})(?:st|nd|rd|th)?|(?<d2>\d{1,2})(?:st|nd|rd|th)?(?: of)? (?<m2>${month})\b\.?)(?:,? (?<year>20\d{2}))?|(?:on )?(?<iso>20\d{2}-\d{2}-\d{2}))`;
 const SPAN = String.raw`in (?<count>\d{1,4}|an?|one|half an|a quarter of an|two|three|four|five|ten) ?(?<unit>minutes?|mins?|m|hours?(?<plus> and a half)?|hrs?|h|days?|d|weeks?|w)(?: from now)?`;
 /** Each group can stand in only one place of one pattern, so there is one pattern for each order. */
@@ -34,30 +34,31 @@ const PART: Record<string, number> = { morning: 9, afternoon: 15, evening: 19, n
 /** The time these words name, by this computer's clock. Undefined when they name none that exists; it can lie in the past. */
 function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefined {
   if (g.count) {
-    const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.bare2;
+    const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
     if (!n || (unit === 'd' || unit === 'w') && n < 1) return;
     if (timed) return unit === 'd' || unit === 'w' ? timeOf({ ...g, count: undefined, iso: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n * (unit === 'w' ? 7 : 1))), said: 'day' }, now) : undefined;
     // A day is the same time on another day, also when the clocks change in between.
     if (unit === 'd' || unit === 'w') return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n * (unit === 'w' ? 7 : 1), now.getHours(), now.getMinutes());
     return new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000));
   }
-  const part = g.part ?? g.part2 ?? g.part3 ?? g.now ?? (g.near === 'tonight' ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso;
+  const part = g.part ?? g.part2 ?? g.part3 ?? g.late ?? g.now ?? (g.near === 'tonight' ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso;
   let hour = part ? PART[part] : 9, minute = 0, open = false; // `open`: morning or evening was not said.
-  if (g.word) hour = g.word === 'noon' ? 12 : 24;
-  else if (g.half) {
-    hour = Number(g.hour); minute = Number(g.minute ?? 0);
+  if (g.past) { // "Quarter to nine": the minutes before it are less than none, which a Date takes.
+    const by = g.past.startsWith('half') ? 30 : g.past.includes('quarter') ? 15 : parseInt(g.past, 10);
+    if (by > 59 || Number(g.bare2 ?? 1) > 12 || Number(g.bare2 ?? 1) < 1) return;
+    minute = g.past.endsWith('to') ? -by : by;
+  }
+  if (g.word ?? g.word2) hour = (g.word ?? g.word2) === 'noon' ? 12 : 24;
+  else if (g.half ?? g.half2) {
+    hour = Number(g.hour ?? g.bare2); if (!g.past) minute = Number(g.minute ?? 0);
     if (hour < 1 || hour > 12) return;
-    hour = hour % 12 + (g.half[0] === 'p' ? 12 : 0);
+    hour = hour % 12 + ((g.half ?? g.half2)![0] === 'p' ? 12 : 0);
   } else if (g.hour24 ?? g.bare ?? g.bare2) {
     const said = (g.hour24 ?? g.bare ?? g.bare2)!;
-    hour = Number(said); minute = Number(g.minute24 ?? 0);
-    if (g.past) { // "Quarter to nine": the minutes before it are less than none, which a Date takes.
-      const by = g.past.startsWith('half') ? 30 : g.past.includes('quarter') ? 15 : parseInt(g.past, 10);
-      if (by > 59 || hour > 12) return;
-      minute = g.past.endsWith('to') ? -by : by;
-    }
+    hour = Number(said); if (!g.past) minute = Number(g.minute24 ?? 0);
     if (hour > 23) return;
     open = hour >= 1 && hour <= 12 && !said.startsWith('0') && (!g.iso || !!g.said);
+    if (open && part === 'evening' && hour === 12) return; // Noon or midnight?
     if (open && part) { hour = hour % 12 + (part === 'morning' ? 0 : 12); open = false; }
     else if (open && day && !(g.near === 'today') && hour < 7) { hour += 12; open = false; } // Nobody means three at night by "tomorrow at 3".
     else if (day && g.near !== 'today') open = false;
@@ -65,9 +66,9 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
   if (minute > 59) return;
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   // "Tonight at 1" and "Friday night at 12" are after that midnight. Said after midnight, tonight is now.
-  if ((g.part ?? g.part2 ?? (g.near === 'tonight' ? 'night' : '')) === 'night') {
-    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? g.bare2 ?? NaN), early = said === 12 ? !g.half || g.half[0] === 'a' : said < 6 && (!g.half || g.half[0] === 'a');
-    if (early) { hour = said % 12; if (g.near !== 'tonight' || now.getHours() >= 6) d++; }
+  if ((g.part ?? g.part2 ?? g.late ?? (g.near === 'tonight' ? 'night' : '')) === 'night') {
+    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? g.bare2 ?? NaN), half = g.half ?? g.half2, early = (said === 12 || said < 6) && (!half || half[0] === 'a');
+    if (early) { hour = said % 12; if (g.near !== 'tonight' && day || now.getHours() >= 6) d++; open = false; }
   }
   if (g.near?.startsWith('tomorrow')) d++;
   else if (g.weekday) d += (DAYS.indexOf(g.weekday) - now.getDay() + 7) % 7;
@@ -81,11 +82,10 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
     return at();
   }
   if (open) { // The next time the clock shows it.
-    const today = [at(0, hour % 12), at(0, hour % 12 + 12)].find(one => one > now);
-    return today ?? (day ? at() : at(1, hour % 12));
+    return [0, 12, ...(day ? [] : [24, 36])].map(more => at(0, hour % 12 + more)).find(one => one > now) ?? at();
   }
   if (g.weekday && at() <= now) return at(7);
-  if (!day && at() <= now) return at(1);
+  if (!day) return [at(-1), at(), at(1)].find(one => one > now);
   return at();
 }
 
@@ -116,7 +116,7 @@ export function isReminder(message: string): boolean {
 }
 
 const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
-const DANGLING = /\b(?:before|by|after|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
+const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
 const ANOTHER = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])`, 'i');
 
@@ -133,6 +133,7 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
   if (!what || !when) return;
   if (AGAIN.test(what)) return 'again';
+  if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';
   return { what, when };
 }

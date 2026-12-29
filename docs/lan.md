@@ -9,7 +9,7 @@ Paired machines can lend a carrier without reading the messages.
 
 ## Joining
 
-Use the [one-line installer](../README.md#add-a-machine-to-your-pack) or, with LAN
+Use the [one-line installer](../README.md#your-computers-as-a-pack) or, with LAN
 already on, run `openrappter join` on the new machine. Keep the member's gateway
 running and reachable. Discovery selects a single other advertisement. To skip
 Bonjour, use `openrappter join studio.local`, `openrappter join 192.168.1.20`

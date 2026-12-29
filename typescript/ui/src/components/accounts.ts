@@ -282,6 +282,7 @@ export class OpenRappterAccounts extends LitElement {
   @state() private error = '';
   /** The account that is about to be removed. A second click does it. */
   @state() private sure = '';
+  private asked = 0;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   connectedCallback() {
@@ -365,7 +366,8 @@ export class OpenRappterAccounts extends LitElement {
   }
 
   private async removeAccount(id: string) {
-    if (this.sure !== id) { this.sure = id; return; }
+    if (this.sure !== id) { this.sure = id; this.asked = Date.now(); return; }
+    if (Date.now() - this.asked < 500) return; // A double click is one click.
     this.sure = '';
     try {
       await gateway.call('auth.remove', { id });

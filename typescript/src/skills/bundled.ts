@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { loadConfig } from '../env.js';
 import { log } from '../lan/fold.js';
 import { readRegular } from '../lan/holding-files.js';
-import { activeVersion } from '../lan/holdings.js';
+import { activeVersion, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
 import { basename, join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -210,21 +210,29 @@ export type MySkill = BundledSkillInfo & { own: boolean; member: boolean };
 export async function mySkills(): Promise<MySkill[]> {
   const home = homeDir(), dir = join(home, 'skills'), config = await loadConfig(join(home, 'config.json'));
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const sent = new Set(log(home).filter(j => !j.restored).flatMap(j => j.files.map(f => f.path.split('/').slice(0, 2).join('/'))));
+  // Without a readable log nobody knows who sent what: then nothing counts as the owner's.
+  let sent: Set<string> | undefined;
+  try { sent = new Set(log(home).filter(j => !j.restored).flatMap(j => j.files.map(f => f.path.split('/').slice(0, 2).join('/')))); } catch { /* see above */ }
+  const isSent = (folder: string) => sent?.has(`skills/${folder}`) ?? true;
+  const chosen = new Set<string>();
   const good: string[] = [], bad: MySkill[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith('.') || !entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    const path = join(dir, entry.name, 'SKILL.md');
-    try {
-      if (activeVersion(home, 'skill', entry.name.replace(/@[a-f0-9]{12}$/, '')) !== entry.name || !existsSync(path)) continue;
-      if (entry.isDirectory() && readRegular(path, largest)) { good.push(entry.name); continue; }
-    } catch { continue; } // The version that was chosen is not there.
-    bad.push({ name: entry.name, description: '', metadata: null, eligibility: { eligible: 'blocked', blocked: true, missing: ['file:'] }, installInstructions: [], path, category: 'other', own: true, member: sent.has(`skills/${entry.name}`) });
+    const name = entry.name.replace(/@[a-f0-9]{12}$/, ''), path = join(dir, entry.name, 'SKILL.md');
+    let active = name, picked = false;
+    try { active = activeVersion(home, 'skill', name); picked = !!ownerPick(home, `skill:${name}`); } catch { /* The chosen version is gone: the one without a mark is still there. */ }
+    // Only the owner's own choice puts another version in the place of theirs.
+    if (!picked && active !== name && !isSent(name) && existsSync(join(dir, name, 'SKILL.md'))) active = name;
+    if (active !== entry.name || !existsSync(path)) continue;
+    if (picked) chosen.add(entry.name);
+    try { if (entry.isDirectory() && readRegular(path, largest)) { good.push(entry.name); continue; } } catch { /* listed as not readable */ }
+    bad.push({ name: entry.name, description: '', metadata: null, eligibility: { eligible: 'blocked', blocked: true, missing: ['file:'] }, installInstructions: [], path, category: 'other', own: true, member: isSent(entry.name) });
   }
   const [came, own] = await Promise.all([listBundledSkills(undefined, config), listBundledSkills(dir, config, good)]);
   const all = new Map<string, MySkill>();
-  const mine = own.map(s => ({ ...s, own: true, member: sent.has(`skills/${basename(dirname(s.path))}`) }));
-  for (const s of [...mine.filter(s => !s.member), ...bad, ...came.map(s => ({ ...s, own: false, member: false })), ...mine.filter(s => s.member)]) {
+  const mine = own.map(s => ({ ...s, own: true, member: isSent(basename(dirname(s.path))) }));
+  const first = (s: MySkill) => !s.member || chosen.has(basename(dirname(s.path)));
+  for (const s of [...mine.filter(first), ...bad.filter(first), ...came.map(s => ({ ...s, own: false, member: false })), ...mine, ...bad]) {
     if (!all.has(s.name.toLowerCase())) all.set(s.name.toLowerCase(), s);
   }
   return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));

@@ -44,8 +44,8 @@ function read(kind: Kind, path: string): { text: string; sha256: string } | unde
 
 function about(kind: Kind, path: string, text: string) {
   if (kind === 'agent') return { name: basename(path, '.py'), description: quoted(text, 'description'), category: quoted(text, 'category') };
-  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
-  return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
+  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
 
 const AT_ONCE = 16;

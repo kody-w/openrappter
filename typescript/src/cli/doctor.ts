@@ -3,7 +3,7 @@
  * System diagnostics and health checks for openrappter.
  *
  * Checks:
- *   - Node.js version (>= 18)
+ *   - Node.js version (>= 20)
  *   - npm/pnpm availability
  *   - Git installation
  *   - Python availability (for Python agents)
@@ -70,14 +70,14 @@ function colorStatus(status: CheckStatus): string {
 function checkNode(): CheckResult {
   const version = process.version;
   const major = parseInt(version.slice(1).split('.')[0], 10);
-  if (major >= 18) {
-    return { name: 'Node.js Version', status: 'pass', message: `${version} (>= 18 required)` };
+  if (major >= 20) {
+    return { name: 'Node.js Version', status: 'pass', message: `${version} (>= 20 required)` };
   }
   return {
     name: 'Node.js Version',
     status: 'fail',
     message: `${version} is too old`,
-    detail: 'Requires Node.js >= 18',
+    detail: 'Requires Node.js >= 20',
   };
 }
 

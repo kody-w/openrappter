@@ -2,7 +2,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR, ENV_FILE, changeEnv } from './env.js';
+import { HOME_DIR, ENV_FILE, changeEnv, loadEnv } from './env.js';
 import { AuthProfileStore } from './auth/profiles.js';
 import { localSettings } from './providers/local-settings.js';
 
@@ -63,8 +63,37 @@ export function saveGitHubToken(token: string, source: CachedGitHubToken['source
   } catch { return false; }
 }
 
+const signIns = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
+
+/**
+ * The account that was picked also answers after a restart. A copy in .env that was one of these accounts becomes this one.
+ * Another token there is somebody's own, for example for git, and stays.
+ */
+export async function useSignIn(token: string): Promise<void> {
+  const ours = new Set([loadCachedGitHubToken(), ...new AuthProfileStore().list('copilot').map(p => p.token)]);
+  saveGitHubToken(token, 'device_code');
+  // The installer writes COPILOT_GITHUB_TOKEN with what a sign-in gives (ghu_, gho_). One that somebody made themselves looks other.
+  const isOurs = (key: string, value: string) => ours.has(value) || key === 'COPILOT_GITHUB_TOKEN' && /^gh[uo]_/.test(value);
+  const kept = await loadEnv(), change = signIns.filter(key => kept[key] && kept[key] !== token && isOurs(key, kept[key]));
+  if (change.length) await changeEnv(Object.fromEntries(change.map(key => [key, token])));
+  for (const key of signIns) if (process.env[key] && (ours.has(process.env[key]!) || change.includes(key) && process.env[key] === kept[key])) process.env[key] = token;
+  const first = process.env.COPILOT_GITHUB_TOKEN ?? (change.includes('COPILOT_GITHUB_TOKEN') ? token : kept.COPILOT_GITHUB_TOKEN);
+  if (first && first !== token) {
+    console.warn('COPILOT_GITHUB_TOKEN is set to another sign-in. After a restart that one answers, not the account you picked. Take it out to change that.');
+  }
+}
+
+/** Take the saved copies of this one sign-in away. A sign-in of another account, or of another program, stays. */
+export async function forgetSignIn(token: string): Promise<void> {
+  if (loadCachedGitHubToken() === token) fs.rmSync(GITHUB_TOKEN_FILE, { force: true });
+  const kept = await loadEnv(), gone = signIns.filter(key => kept[key] === token);
+  if (gone.length) await changeEnv(Object.fromEntries(gone.map(key => [key, undefined])));
+  for (const key of signIns) if (process.env[key] === token) delete process.env[key];
+}
+
 export async function saveDeviceLogin(token: string): Promise<void> {
-  if (!saveGitHubToken(token, 'device_code')) throw new Error('Failed to save GitHub credentials');
+  try { await useSignIn(token); } catch { /* the .env copies stay best-effort, as below */ }
+  if (loadCachedGitHubToken() !== token) throw new Error('Failed to save GitHub credentials');
   // The token file is what sign-in needs; the profile (web UI) and .env copies stay best-effort, as before.
   try {
     new AuthProfileStore().add({

@@ -37,6 +37,7 @@ export class OpenRappterSessions extends LitElement {
   @state() private words = '';
   /** The one that is about to be deleted. A second click does it. */
   @state() private sure = '';
+  private asked = 0;
 
   private readonly load = async () => {
     try { this.chats = (await gateway.call<ChatSessionSummary[]>('chat.list') ?? []).filter(c => c.messageCount).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); this.error = ''; }
@@ -60,7 +61,8 @@ export class OpenRappterSessions extends LitElement {
   }
 
   private async forget(id: string) {
-    if (this.sure !== id) { this.sure = id; return; }
+    if (this.sure !== id) { this.sure = id; this.asked = Date.now(); return; }
+    if (Date.now() - this.asked < 500) return; // A double click is one click.
     this.sure = '';
     try { await gateway.call('chat.delete', { sessionId: id }); this.chats = this.chats.filter(c => c.id !== id); this.error = ''; }
     catch (e) { this.error = `It was not deleted: ${e instanceof Error ? e.message : String(e)}`; }
@@ -81,7 +83,7 @@ export class OpenRappterSessions extends LitElement {
       <ul>${found.map(c => html`
         <li>
           <button class="open" @click=${() => this.open(c.id)}><strong>${c.label ?? c.id}</strong><span>${this.when(c.updatedAt)} · ${c.messageCount} ${c.messageCount === 1 ? 'message' : 'messages'}</span></button>
-          <button class="small ${this.sure === c.id ? 'wrong' : ''}" aria-label=${`Delete ${c.label ?? c.id}`} @click=${() => this.forget(c.id)} @blur=${() => { if (this.sure === c.id) this.sure = ''; }}>${this.sure === c.id ? 'Delete for good?' : 'Delete'}</button>
+          <button class="small ${this.sure === c.id ? 'wrong' : ''}" aria-label=${`${this.sure === c.id ? 'Delete for good?' : 'Delete'} ${c.label ?? c.id}`} @click=${() => this.forget(c.id)} @blur=${() => { if (this.sure === c.id) this.sure = ''; }}>${this.sure === c.id ? 'Delete for good?' : 'Delete'}</button>
         </li>`)}</ul>
       ${found.length || this.error ? nothing : html`<p>${this.loading ? 'Looking…' : this.chats.length ? 'No chat begins like that.' : 'No chats yet. What you write under Chat is kept here.'}</p>`}
     `;

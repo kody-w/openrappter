@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpdateAgent } from '../agents/UpdateAgent.js';
-import { answer, listOpen, readAnswer } from '../needs/index.js';
+import { answer, create, listOpen, readAnswer } from '../needs/index.js';
 import { buildLines, builds, follow, type Follow } from './follow.js';
 import { says } from './says.js';
 import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
@@ -93,6 +93,18 @@ describe('self-update', () => {
     commit(install, 'mine.txt', 'local');
     expect(await check(home, install)).toMatchObject({ status: 'diverged', ahead: 1 });
     expect(await check(home, join(root, 'nowhere'))).toMatchObject({ status: 'no-checkout' });
+  });
+
+  it('takes away the notices of updates that failed before, once one works, and no question', async () => {
+    const put = (title: string, opts: string[], source: string) => create(title, opts, { class: 'other', source, gateway: false }, home);
+    await put('Update to build 1111 was undone here', ['Got it'], 'update');
+    await put('Go back to the build before?', ['Yes', 'No'], 'update'); await put('Something else', ['Got it'], 'lan');
+    commit(origin, 'typescript/src.txt', 'broken');
+    await update(home, deps(), { root: install }).catch(() => {});
+    expect(await listOpen(home)).toHaveLength(3);
+    commit(origin, 'typescript/src.txt', 'two');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated' });
+    expect((await listOpen(home)).map(card => card.title).sort()).toEqual(['Go back to the build before?', 'Something else']);
   });
 
   it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {

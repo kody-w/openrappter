@@ -152,7 +152,8 @@ it('lists past chats by what was said, newest first, and deletes only on the sec
   const button = page.querySelector<HTMLElement>('.small')!, deleted = () => call.mock.calls.filter(([m]) => m === 'chat.delete');
   button.click(); await new Promise(r => setTimeout(r, 10));
   expect(button.textContent).toBe('Delete for good?'); expect(deleted()).toEqual([]);
-  button.click(); await new Promise(r => setTimeout(r, 10));
+  button.click(); expect(deleted()).toEqual([]); // A double click is one click.
+  await new Promise(r => setTimeout(r, 510)); button.click(); await new Promise(r => setTimeout(r, 10));
   expect(deleted()).toEqual([['chat.delete', { sessionId: '2' }]]);
   expect(page.querySelectorAll('li')).toHaveLength(1);
 });
@@ -161,5 +162,5 @@ it('removes a GitHub account only on the second click', async () => {
   const { call, page } = await show('accounts', 'openrappter-accounts', { 'auth.profiles': [{ id: 'kim', provider: 'copilot', type: 'device-code', default: true, createdAt: '2026-12-01T00:00:00Z' }] });
   const button = page.querySelector<HTMLElement>('.btn-danger')!, removed = () => call.mock.calls.filter(([m]) => m === 'auth.remove').length;
   button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(0);
-  button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(1);
+  await new Promise(r => setTimeout(r, 510)); button.click(); await new Promise(r => setTimeout(r, 10)); expect(removed()).toBe(1);
 });

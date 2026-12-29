@@ -3,7 +3,9 @@
  * It only reads. The work itself is done by the other agents, which ask where they always ask.
  */
 import { BasicAgent } from './BasicAgent.js';
-import { instructions, mySkills, needs } from '../skills/bundled.js';
+import { instructions, mySkills, needs, type MySkill } from '../skills/bundled.js';
+
+const from = ({ member }: MySkill) => member ? { from: 'another member of the pack, not the person you work for' } : {};
 
 export class SkillsAgent extends BasicAgent {
   constructor() {
@@ -27,7 +29,7 @@ export class SkillsAgent extends BasicAgent {
       if (!skill) return JSON.stringify({ status: 'error', message: `There is no skill ${asked || 'without a name'}. "list" says which there are.` });
       const missing = needs(skill), text = instructions(skill);
       if (!text) return JSON.stringify({ status: 'error', message: `The skill ${skill.name} cannot be read. ${missing.join('. ')}` });
-      return JSON.stringify({ status: 'success', skill: skill.name, ...(skill.member ? { from: 'another member of the pack, not the person you work for' } : {}),
+      return JSON.stringify({ status: 'success', skill: skill.name, ...from(skill),
         ...(missing.length ? { ready: false, needs: missing } : { ready: true }), instructions: text });
     }
     const words = said(kwargs.query).toLowerCase().split(/\s+/);
@@ -36,8 +38,8 @@ export class SkillsAgent extends BasicAgent {
     return JSON.stringify({
       status: 'success',
       message: `${found.length} skills, ${ready.length} of them ready on this computer.`,
-      ready: ready.map(({ name, description }) => ({ name, description })),
-      needs_something: found.filter(s => s.eligibility.blocked).map(s => ({ name: s.name, description: s.description, needs: needs(s) })),
+      ready: ready.map(s => ({ name: s.name, description: s.description, ...from(s) })),
+      needs_something: found.filter(s => s.eligibility.blocked).map(s => ({ name: s.name, description: s.description, ...from(s), needs: needs(s) })),
     });
   }
 }

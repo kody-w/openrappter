@@ -72,7 +72,7 @@ class SkillParser:
         if not path.exists():
             return None
 
-        content = path.read_text(encoding='utf-8')
+        content = path.read_text(encoding='utf-8-sig')  # Some editors begin a file with a mark.
         return cls.parse_content(content, path)
 
     @classmethod

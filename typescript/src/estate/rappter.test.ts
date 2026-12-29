@@ -282,5 +282,7 @@ class Mail(BasicAgent):
     expect(did).toEqual([['remember', 'Leo is allergic to nuts'], ['recall', 'Leo']]);
     for (const kept of ['Memory forget Leo', 'Shell ls', 'Write me a poem']) expect(await say(kept), kept).toContain('I saved your question');
     expect(did.length).toBe(2);
+    const knows = { ...chat, recollect: async () => 'This is what I remember' };
+    expect(await chatReply(knows as never, { channel: 'webchat', conversationId: 'c', sessionId: 's2', text: 'Did you send it?' })).toMatch(/^This is what I remember\n\n[^]*I saved your question/);
   });
 });

@@ -56,6 +56,16 @@ it('finds a setting that a skill needs, and marks what another member sent', asy
   expect(await ask({ name: 'tides' })).toMatchObject({ from: expect.stringContaining('another member') });
 });
 
+it('keeps the skills that came with it when the log of what was sent is broken, or a sent one cannot be read', async () => {
+  put('github', 'description: sent', 'x'.repeat(250_000));
+  fold.mockReturnValue([{ id: '1', files: [{ path: 'skills/github/SKILL.md' }] }]);
+  expect((await ask({ name: 'github' })).instructions).toBeTruthy();
+  put('weather', 'description: whose?', 'Unknown weather.'); put('tides', 'description: whose?', 'Unknown tides.');
+  fold.mockImplementation(() => { throw new Error('Missing checkpoint journal'); });
+  expect((await ask({ name: 'weather' })).instructions).not.toContain('Unknown');
+  expect((await ask({ query: 'whose?' })).ready).toEqual([{ name: 'tides', description: 'whose?', from: expect.stringContaining('another member') }]);
+});
+
 it('reads a head with the line ends of Windows to its last line', async () => {
   put('yak', 'description: Zzcounts yaks');
   writeFileSync(join(home, 'skills', 'yak', 'SKILL.md'), '\uFEFF---\r\nname: yak\r\ndescription: Zzcounts yaks\r\nmetadata: {"openclaw":{"requires":{"bins":["no-such-yak"]}}}\r\n---\r\n\r\nCount.\r\n');

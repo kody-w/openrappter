@@ -5,15 +5,15 @@ import { HOME_DIR } from '../env.js';
 import type { Assistant } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
-import { ModelClosedError } from '../providers/copilot.js';
+import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
-/** Whether a reply is one of ours for a question that was put aside, and no answer. */
-export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
+/** Whether a reply is one of ours for a question that was put aside, and no answer. What the memory holds about it can stand before that. */
+export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This is what I remember about that:\n[^]*\n\n)?I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
@@ -49,7 +49,7 @@ export function saveForLater(question: Question, why?: unknown) {
   return reply;
 }
 
-type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain'>>;
+type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming' | 'plain' | 'recollect'>>;
 
 async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   try {
@@ -147,7 +147,10 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
-    return await assistant.plain?.(question.text).catch(() => undefined) ?? saveForLater(question, error);
+    const did = await assistant.plain?.(question.text).catch(() => undefined);
+    if (did) return did;
+    const known = await assistant.recollect?.(question.text).catch(() => undefined);
+    return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
     if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.

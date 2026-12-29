@@ -19,7 +19,7 @@ import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { call, unreachable } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
-import { create } from '../needs/index.js';
+import { create, expire, listOpen } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
 import { hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
@@ -424,6 +424,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     if (!why) {
       journal(home, { event: 'verified', from, to, pack: before.map(p => ({ id: p.id, out: p.out, in: p.in })) });
+      await settled(home, to).catch(() => {});
       const asked = before.filter(p => p.in === true).length;
       return { status: 'updated', from, to, message:
         `Updated ${short(from)} to ${short(to)}. The gateway answers` +
@@ -527,6 +528,13 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   const message = `Build ${short(to)} was put back to ${short(from)}: ${reason}. ${after}`;
   await deps.notify(`Update to build ${short(to)} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
+}
+
+/** Earlier updates that failed are news of yesterday once one worked. Nobody has to click them away. A question stays. */
+async function settled(home: string, to: string) {
+  for (const card of await listOpen(home)) {
+    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to build ')) await expire(card.id, `Build ${short(to)} works since.`, home);
+  }
 }
 
 // --- what the real machine does -------------------------------------------------------------------------------------

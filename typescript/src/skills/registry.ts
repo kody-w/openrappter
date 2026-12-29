@@ -436,7 +436,7 @@ export class SkillsRegistry {
   }
 
   private parseFrontmatter(content: string): Record<string, unknown> {
-    const match = content.match(/^---\n([\s\S]*?)\n---/);
+    const match = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/);
     if (!match) return {};
 
     try {

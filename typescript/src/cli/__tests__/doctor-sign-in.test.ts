@@ -31,11 +31,13 @@ describe('doctor on a machine where all is well', () => {
     writeFileSync(file, 'made-up-borrowed'); vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', file); vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '1');
     const { checkApiKeys } = await import('../doctor.js'), { noteClosed, noteOpen } = await import('../../providers/closed-note.js');
     expect(checkApiKeys()).toMatchObject({ status: 'pass', message: expect.stringContaining('Brainstem') });
-    noteClosed('somebody-else', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
-    noteClosed('made-up-borrowed', Date.now() - 1); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
-    noteClosed('made-up-borrowed', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'warn', message: expect.stringContaining('no more questions until') });
+    noteClosed('somebody-else', 'big', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
+    noteClosed('made-up-borrowed', 'big', Date.now() - 1); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
+    noteClosed('made-up-borrowed', 'big', Date.now() + 60_000); expect(checkApiKeys()).toMatchObject({ status: 'warn', message: expect.stringContaining('big takes no more questions until') });
     expect(readFileSync(join(home, 'model-closed.json'), 'utf8')).not.toContain('made-up');
-    noteOpen('made-up-borrowed'); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
+    writeFileSync(file, 'made-up-anew'); expect(checkApiKeys()).toMatchObject({ status: 'warn' }); // The Brainstem made it new: still the same account.
+    noteOpen('made-up-anew', 'small'); expect(checkApiKeys()).toMatchObject({ status: 'warn' });
+    noteOpen('made-up-anew', 'big'); expect(checkApiKeys()).toMatchObject({ status: 'pass' });
   });
 
   it('still counts an API key where no sign-in is saved', async () => {

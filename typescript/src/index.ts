@@ -11,7 +11,7 @@ import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, resolveGithubToken } from './copilot-check.js';
-import { closedUntil, when } from './providers/closed-note.js';
+import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
@@ -1045,6 +1045,7 @@ program
       { path: CONFIG_FILE, label: 'config.json' },
       { path: path.join(HOME_DIR, 'credentials', 'copilot-token.json'), label: 'cached Copilot token' },
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
+      { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
@@ -1088,7 +1089,7 @@ program
 
 // Status command
 async function statusCommand(): Promise<void> {
-  const signIn = await resolveGithubToken(), closed = closedUntil(signIn);
+  const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
   const agents = await registry.listAgents();
   const env = await loadEnv();
@@ -1101,7 +1102,7 @@ async function statusCommand(): Promise<void> {
   console.log(`  Home:     ${HOME_DIR}`);
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  Signed in, but it takes no more questions until ${when(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
   const local = localSettings();
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);

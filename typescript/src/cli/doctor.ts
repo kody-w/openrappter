@@ -21,7 +21,7 @@
  */
 
 import { readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
-import { closedUntil, when } from '../providers/closed-note.js';
+import { closedNow, saysClosed } from '../providers/closed-note.js';
 import { localSettings } from '../providers/local-settings.js';
 import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
@@ -158,9 +158,9 @@ export function checkApiKeys(): CheckResult {
 
   const configured = providers.filter((p) => process.env[p.key]);
   // The usual way in. Only whether one is saved: whether GitHub still takes it is not asked here.
-  const saved = loadCachedGitHubToken() ?? loadAuthProfileToken(), signIn = saved ?? readBorrowedBrainstemToken(), closed = closedUntil(signIn);
+  const saved = loadCachedGitHubToken() ?? loadAuthProfileToken(), signIn = saved ?? readBorrowedBrainstemToken(), closed = closedNow(signIn);
   if (closed && !localSettings()) {
-    return { name: 'API Keys', status: 'warn', message: `Signed in, but the AI service takes no more questions until ${when(closed)}`, detail: 'A model on your own computer can answer meanwhile: openrappter local setup' };
+    return { name: 'API Keys', status: 'warn', message: saysClosed(closed), detail: 'A model on your own computer can answer meanwhile: openrappter local setup' };
   }
   if (signIn) {
     return { name: 'API Keys', status: 'pass', message: saved ? 'Not needed: a GitHub sign-in is saved' : "Not needed: your Brainstem's GitHub sign-in is used", ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };

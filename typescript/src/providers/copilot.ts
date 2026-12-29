@@ -247,6 +247,7 @@ export class CopilotProvider implements LLMProvider {
    * Clears the cached Copilot API token so the next call re-exchanges.
    */
   setGithubToken(token: string): void {
+    if (token !== this.githubToken) this.closed.clear(); // The limits were the other account's.
     this.githubToken = token;
     this.resolvedToken = null;
     this.borrowed = token === readBorrowedBrainstemToken();
@@ -323,7 +324,7 @@ export class CopilotProvider implements LLMProvider {
     for (let attempt = 0; attempt <= RATE_LIMIT_MAX_RETRIES; attempt++) {
       const res = await (this.fetchImpl ?? fetch)(url, init);
 
-      if (res.ok) noteOpen(this.getGithubToken());
+      if (res.ok) noteOpen(this.getGithubToken(), model);
       if (res.status !== 429) return res;
 
       const named = parseRetryAfter(res.headers.get('Retry-After'));
@@ -331,7 +332,7 @@ export class CopilotProvider implements LLMProvider {
         await res.body?.cancel().catch(() => undefined);
         const end = Date.now() + named;
         this.closed.set(model, end);
-        noteClosed(this.getGithubToken(), end);
+        noteClosed(this.getGithubToken(), model, end);
         throw new ModelClosedError(end);
       }
 

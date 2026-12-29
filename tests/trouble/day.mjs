@@ -248,7 +248,9 @@ async function brokenOff(now, wait = 0) {
   if (over) throw new Error(`the update ended before it could be broken off, so this shows nothing: ${readFileSync(log, 'utf8').trim().slice(-400)}`);
   // Windows has no group to end at once. There the build it had started goes on for a while, as it does when the updater dies on somebody's PC.
   process.kill(windows ? child.pid : -child.pid, 'SIGKILL');
-  await whole();
+  // What the updater left is finished by bin/finish-update.cjs, which restarts a gateway that still runs the old build. A question
+  // it cuts off by that is asked once more, as the apps do.
+  await whole().catch(error => { if (!/the connection broke/.test(error.message)) throw error; return whole(); });
   // The next try goes in, whatever was left lying about.
   const again = spawnSync(update[0], update[1], { ...update[2], encoding: 'utf8', timeout: 600_000 });
   await up();

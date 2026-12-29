@@ -393,11 +393,14 @@ export function registerGatewayCommand(program: Command): void {
     .option('-p, --port <port>', 'Port number', process.env.OPENRAPPTER_PORT ?? '18790')
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
+    .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
+      const port = Number(options.port);
+      if (!/^\d+$/.test(options.port) || port > 65535) gateway.error(`${options.port} is no port. Use a number up to 65535, such as 18790.`);
+      if (!['loopback', 'all'].includes(options.bind)) gateway.error(`--bind is loopback (this computer only) or all, not ${options.bind}.`);
       recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');
       const { doorsEnabled } = await import('../gateway/doors.js');
-      const port = parseInt(options.port, 10);
       const token = options.token || process.env.OPENRAPPTER_TOKEN;
       const server = new GatewayServer({
         doors: await doorsEnabled(),

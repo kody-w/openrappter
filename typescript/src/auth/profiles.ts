@@ -148,3 +148,23 @@ export class AuthProfileStore {
     }
   }
 }
+
+/**
+ * Fetch the GitHub username for a given access token.
+ */
+export async function fetchGitHubUsername(token: string): Promise<string | undefined> {
+  try {
+    const res = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(8000), // The sign-in is done; its name is not worth a long wait.
+    });
+    if (!res.ok) return undefined;
+    const json = (await res.json()) as { login?: string };
+    return json.login;
+  } catch {
+    return undefined;
+  }
+}

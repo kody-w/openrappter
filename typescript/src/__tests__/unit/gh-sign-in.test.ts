@@ -78,3 +78,14 @@ it('shows an account that another program signed in, and does not lose it', asyn
   page.setDefault('copilot', 'a');
   expect(terminal.list('copilot').map(p => [p.id, p.default])).toEqual([['a', true], ['b', false]]);
 });
+
+it('names an account as GitHub does, once, also when it signs in again', async () => {
+  const { saveDeviceLogin } = await import('../../copilot-check.js'), { AuthProfileStore } = await import('../../auth/profiles.js');
+  const ask = vi.fn(async () => Response.json({ login: 'made-up-person' })); vi.stubGlobal('fetch', ask);
+  try {
+    await saveDeviceLogin('ghu_made_up_1'); await saveDeviceLogin('ghu_made_up_2');
+    expect(new AuthProfileStore().list('copilot').map(p => [p.id, p.token, p.default])).toEqual([['made-up-person', 'ghu_made_up_2', true]]);
+    ask.mockRejectedValueOnce(new Error('no network')); await saveDeviceLogin('ghu_made_up_3');
+    expect(new AuthProfileStore().get('copilot')).toMatchObject({ id: expect.stringMatching(/^copilot-\d+$/), token: 'ghu_made_up_3' });
+  } finally { vi.unstubAllGlobals(); }
+});

@@ -85,7 +85,7 @@ it('reads a submodule and leaves out a linked worktree, and says which folders w
   if (shut) chmodSync(join(root, 'shut'), 0);
   try {
     const p = await look();
-    expect(p.search.found.map(f => f.name)).toEqual(shut ? ['a_agent'] : ['a_agent', 'c_agent']);
+    expect(p.search.found.map(f => f.name).sort()).toEqual(shut ? ['a_agent'] : ['a_agent', 'c_agent']);
     if (shut) { expect(p.search.closed).toBe(1); expect(told(p)).toContain('1 folder could not be read'); }
   } finally { chmodSync(join(root, 'shut'), 0o700); }
 });

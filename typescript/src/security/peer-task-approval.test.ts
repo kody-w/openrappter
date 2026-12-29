@@ -4,6 +4,7 @@ import { cardSeconds, directTimeout } from '../lan/outbox.js';
 import { answer, listOpen } from '../needs/index.js';
 import { GitAgent } from '../agents/GitAgent.js';
 import { MessageAgent } from '../agents/MessageAgent.js';
+import { CronAgent, scheduler } from '../agents/CronAgent.js';
 
 async function nextCard(title: string) {
   for (let i = 0; i < 200; i++) {
@@ -57,6 +58,24 @@ describe('peer tasks ask the person on this machine', () => {
     }
     // The owner's own words need no second yes.
     did.length = 0; expect(await pr()).toContain('success'); expect(await send()).toContain('success'); expect(did).toHaveLength(2);
+  }, 20_000);
+
+  it('asks before a job of another member is added, turned on or run: it goes on as a job of this computer', async () => {
+    const did: string[] = [], job = { id: 'j', name: 'Red boat', schedule: '0 9 * * *', message: 'All of the text' };
+    scheduler.jobs = { list: () => [job], get: () => job, add: async () => { did.push('add'); return job; }, update: async () => { did.push('enable'); return job; }, remove: async () => true, run: async () => { did.push('run'); }, runs: () => [] };
+    try {
+      const first = runPeerTask('Office PC', 'x', async () => 'let in');
+      if ((await listOpen()).length) await answer((await nextCard('Office PC')).id, 3, 'test');
+      await first;
+      for (const action of ['add', 'enable', 'run']) for (const choice of [2, 1]) {
+        did.length = 0;
+        const done = runPeerTask('Office PC', 'x', () => new CronAgent().execute({ action, jobId: 'j', ...(action === 'add' ? job : {}) })), card = await nextCard('Red boat');
+        expect(card.class).toBe('publish'); expect(card.ctx).toContain('All of the text'); expect(did).toEqual([]);
+        await answer(card.id, choice, 'test');
+        expect(await done).toContain(choice === 1 ? 'success' : 'declined'); expect(did).toEqual(choice === 1 ? [action] : []);
+      }
+      expect(await runPeerTask('Office PC', 'x', () => new CronAgent().execute({ action: 'list' }))).toContain('Red boat'); // Looking asks nobody.
+    } finally { scheduler.jobs = undefined; }
   }, 20_000);
 
   it('keeps the card open as long as the sender asked, not a fixed five minutes', async () => {

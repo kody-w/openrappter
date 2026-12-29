@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CronService } from '../../cron/service.js';
 import { cronJobs, scheduleFrom } from '../cron-jobs.js';
+import { RUN } from '../run.js';
 import { GatewayServer } from '../server.js';
 import { CronAgent, scheduler } from '../../agents/CronAgent.js';
 
@@ -77,7 +78,12 @@ describe('jobs from the pages', () => {
     const ask = async (kw: Record<string, unknown>) => JSON.parse(await new CronAgent().perform(kw));
     const other = { action: 'list' };
     expect(await ask(other)).toMatchObject({ status: 'error', message: expect.stringContaining('openrappter gateway start') }); // It runs, but not for this home.
-    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port }));
+    // A run that crashed left its file behind, and another gateway has the port by now.
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port, run: 'an earlier one' }));
+    const asked = vi.spyOn(globalThis, 'fetch');
+    expect(await ask(other)).toMatchObject({ status: 'error', message: expect.stringContaining('openrappter gateway start') });
+    expect(asked.mock.calls.map(([to]) => String(to).replace(/.*:\d+/, ''))).toEqual(['/version']);
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: server.getStatus().port, run: RUN }));
     const { jobId, nextRun } = await ask({ action: 'add', name: 'Look', schedule: '0 9 * * *', message: 'Health look' });
     expect(new Date(nextRun).getHours()).toBe(9);
     expect(service.getJob(jobId)).toMatchObject({ message: 'Health look', agentId: 'Assistant' });

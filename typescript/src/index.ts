@@ -1019,7 +1019,7 @@ registerToolsCommand(program, async () => {
 // Reset command
 program
   .command('reset')
-  .description('Clear all credentials, config, and cached tokens for a fresh start')
+  .description('Delete sign-in, settings, memory and saved chats, and start fresh')
   .option('-y, --yes', 'Skip confirmation')
   .action(async (options) => {
     const filesToDelete = [

@@ -6,3 +6,6 @@
 ### Fixed
 
 - `openrappter tools run Cron` works from a terminal and for other AIs: it asks the background service of this computer. It only said that jobs run elsewhere. The answer to a new job says when it is next due.
+- A job that another member of the pack adds, turns on or runs here asks you first, as a message or a pull request does. It would go on as a job of this computer and ask nobody.
+- A chat picked under Past chats opens. It opened an empty one.
+- `openrappter reset` says beforehand, in its help too, that it deletes memory and saved chats.

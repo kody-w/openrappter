@@ -153,10 +153,14 @@ export class OpenRappterApp extends LitElement {
 
   /** Words another page puts into the chat box. */
   private draft = '';
+  /** The chat another page wants to have open. */
+  private session?: string;
 
-  private handleNavigation(e: CustomEvent<{ view: View; text?: string }>) {
-    const { view, text = '' } = e.detail;
+  private handleNavigation(e: CustomEvent<{ view: View; text?: string; sessionId?: string }>) {
+    const { view, text = '', sessionId } = e.detail;
     this.draft = text;
+    this.session = sessionId;
+    this.requestUpdate();
     if (view !== this.currentView) history.pushState(null, '', address(view));
     this.currentView = view;
   }
@@ -164,7 +168,7 @@ export class OpenRappterApp extends LitElement {
   private renderView() {
     switch (this.currentView) {
       case 'chat':
-        return html`<openrappter-chat .draft=${this.draft}></openrappter-chat>`;
+        return html`<openrappter-chat .draft=${this.draft} .open=${this.session}></openrappter-chat>`;
       case 'pack':
         return html`<openrappter-pack .connected=${this.connected}></openrappter-pack>`;
       case 'channels':

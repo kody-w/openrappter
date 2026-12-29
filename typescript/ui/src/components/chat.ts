@@ -912,6 +912,9 @@ export class OpenRappterChat extends LitElement {
     this.sessionsLoading = false;
   }
 
+  /** A chat that another page wants open. */
+  set open(id: string | undefined) { if (id) void this.switchSession(id); }
+
   private async switchSession(sessionId: string) {
     if (sessionId === this.sessionKey) return;
     this.sessionKey = sessionId;

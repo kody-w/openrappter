@@ -94,3 +94,12 @@ it('shows what an agent says of itself and hands its action to the chat box, uns
   expect(root.querySelector('openrappter-chat')!.shadowRoot!.querySelector('textarea')!.value).toBe('CleanUp look ');
   expect(call.mock.calls.map(([m]) => m)).not.toContain('chat.send');
 });
+
+it('opens the chat that was picked under Past chats', async () => {
+  const { call, root } = await open(true);
+  call.mockImplementation(async method => (method === 'chat.messages' ? [{ id: 'm', role: 'user', content: 'the red boat', timestamp: '2026-12-29T00:00:00Z' }] : []) as never);
+  root.querySelector('.view-container')!.dispatchEvent(new CustomEvent('navigate', { detail: { view: 'chat', sessionId: 's1' } }));
+  await new Promise(r => setTimeout(r, 30));
+  expect(call).toHaveBeenCalledWith('chat.messages', { sessionId: 's1', limit: 100 });
+  expect(root.querySelector('openrappter-chat')!.shadowRoot!.textContent).toContain('the red boat');
+});

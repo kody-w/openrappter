@@ -26,6 +26,7 @@ import type {
   ChatMessage,
   SendMessageRequest,
 } from './types.js';
+import { RUN } from './run.js';
 import { InvalidParams, RPC_ERROR, GatewayEvents } from './types.js';
 import type { CronJobs } from './cron-jobs.js';
 import { settingsStay, settingsView } from './settings-view.js';
@@ -462,7 +463,7 @@ export class GatewayServer {
     }
     if (req.url === '/version' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ version: VERSION }));
+      res.end(JSON.stringify({ version: VERSION, run: RUN }));
       return;
     }
     if (req.url === '/status' && req.method === 'GET') {

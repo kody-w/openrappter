@@ -51,6 +51,8 @@ openrappter tools run Memory recall query="red boat"
 | 2 | Wrong call, nothing was run; `use` in the answer says what is right |
 | 75 | It needs the owner's yes and there was none |
 
+In Windows PowerShell 5.1 quotes inside JSON get lost on the way. Write `action=status` instead of JSON there, or send the JSON through stdin: `'{"action":"status"}' | openrappter tools run Git -`.
+
 Some actions ask the owner first (`asks_owner_first` in the list). The command then waits for their answer, up to five minutes or what `--wait <seconds>` says. **Never answer such a question for them, and do not look for a way around it.** More: [docs/tools.md](https://github.com/kody-w/openrappter/blob/main/docs/tools.md).
 
 To ask OpenRappter's own model instead: `openrappter "tidy my downloads"`.
@@ -76,7 +78,9 @@ openrappter tools run Cron '{"action":"add","name":"Morning look","schedule":"0 
 openrappter tools run Cron list
 ```
 
-`message` is what the job does. One that names an agent and its action, such as `Health look`, runs without a model. One in free words waits until a model answers. Jobs run while OpenRappter is on in the background: `openrappter gateway autostart on`.
+Jobs belong to the background service, so turn that on first: `openrappter gateway autostart on`, then `openrappter gateway start`. The first makes it come back after every restart.
+
+`message` is what the job does. One that names an agent and its action, such as `Health look`, runs without a model. One in free words waits until a model answers.
 
 ## Give it a new ability
 
@@ -115,7 +119,7 @@ Do the work in code and leave the thinking to whoever calls it: then it also wor
 - `openrappter doctor` looks for what is missing and says what to do.
 - `openrappter gateway restart` starts the background part again. The page in the browser is http://127.0.0.1:18790.
 - No model, or out of credits: `openrappter local setup` puts one on this computer, and `openrappter local use RAPPTER-2` borrows one from the pack.
-- **Do not delete `~/.openrappter`.** It holds the person's memory, their agents, their jobs and the identity the other computers know. `openrappter reset` forgets sign-in and settings; run it only when the person asks for it.
+- **Do not delete `~/.openrappter`.** It holds the person's memory, their agents, their jobs and the identity the other computers know. `openrappter reset` deletes sign-in, settings, memory and saved chats for good. Run it only when the person asks for exactly that, and never with `--yes` on your own.
 
 ## More
 

@@ -46,7 +46,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     builder: 'Let it repair what it noticed',
     bench: 'Say what you work on, so that others see it',
     lease: 'Reserve something that only one may use at a time',
-    reset: 'Forget sign-in and settings, and start fresh',
+    reset: 'Delete sign-in, settings, memory and saved chats, and start fresh',
   }],
 ];
 

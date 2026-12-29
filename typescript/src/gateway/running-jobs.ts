@@ -9,12 +9,15 @@ type Answer = { result?: unknown; error?: { message?: string } };
 export function runningJobs(send: typeof fetch = fetch): { [K in keyof CronJobs]: (...args: Parameters<CronJobs[K]>) => Promise<Awaited<ReturnType<CronJobs[K]>>> } {
   const call = async (method: string, params: object = {}): Promise<any> => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const off = new Error('Jobs run in OpenRappter\'s background service, and it is not running. Start it with: openrappter gateway start');
-    let port: unknown;
+    let port: unknown, run: unknown;
     // Only the one that wrote this down in this home: another may listen on the usual port, with jobs of somebody else.
-    try { ({ port } = JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8')) as { port?: unknown }); } catch { throw off; }
+    try { ({ port, run } = JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8')) as { port?: unknown; run?: unknown }); } catch { throw off; }
     if (!Number.isInteger(port)) throw off;
+    // The file stays behind after a crash, and something else can have the port by now. It gets neither the token nor a job.
+    const there = await send(`http://127.0.0.1:${port as number}/version`, { signal: AbortSignal.timeout(5000), redirect: 'error' }).then(r => r.json() as Promise<{ run?: unknown }>).catch(() => undefined);
+    if (typeof run !== 'string' || there?.run !== run) throw off;
     const token = process.env.OPENRAPPTER_TOKEN;
-    const reply = await send(`http://127.0.0.1:${port as number}/`, { method: 'POST', signal: AbortSignal.timeout(15_000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    const reply = await send(`http://127.0.0.1:${port as number}/`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } })
       .catch((error: Error) => { throw error.name === 'TimeoutError' ? new Error('OpenRappter\'s background service did not answer in time. Look at the list before you try again.') : off; });
     if (reply.status === 401) throw new Error('OpenRappter\'s background service wants its token: set OPENRAPPTER_TOKEN');

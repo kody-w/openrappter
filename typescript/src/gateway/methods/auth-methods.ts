@@ -223,7 +223,7 @@ export function registerAuthMethods(
       if (was) onTokenUpdate?.(next ?? '');
       if (ok && gone?.token) await forgetSignIn(gone.token);
       if (was && next) await useSignIn(next);
-      if (was && !next) { const other = await resolveGithubToken(); if (other) onTokenUpdate?.(other); }
+      if (was && !next) onTokenUpdate?.(await resolveGithubToken() ?? ''); // Once more: a question in between could still have used the old one.
       return { ok };
     }
   );

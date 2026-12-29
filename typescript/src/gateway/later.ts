@@ -12,8 +12,8 @@ import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
-/** Whether a reply is one of ours for a question that was put aside, and no answer. */
-export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
+/** Whether a reply is one of ours for a question that was put aside, and no answer. What the memory holds about it can stand before that. */
+export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This is what I remember about that:\n[^]*\n\n)?I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;

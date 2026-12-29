@@ -61,7 +61,7 @@ const registry = new AgentRegistry(path.join(__dirname, 'agents'));
 
 async function getGhToken(): Promise<string | null> {
   try {
-    const { stdout } = await execAsync('gh auth token', { windowsHide: true });
+    const { stdout } = await execAsync('gh auth token', { windowsHide: true, timeout: 8000 });
     return stdout.trim() || null;
   } catch {
     return null;

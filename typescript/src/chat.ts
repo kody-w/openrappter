@@ -35,11 +35,12 @@ export async function getChatProvider(): Promise<import('./providers/copilot.js'
  * Run inline device code auth flow. Returns the new token on success, null on failure.
  */
 export async function inlineAuth(): Promise<string | null> {
+  // Beside the answer: in `x=$(raptr "hi")` nobody would see the code.
   try {
-    console.log(chalk.yellow('\nSign in with GitHub, so that it can think:\n'));
+    console.error(chalk.yellow('\nSign in with GitHub, so that it can think:\n'));
     const token = await deviceCodeLogin((code, url) => {
-      console.log(chalk.bold(`  Open: ${url}`));
-      console.log(chalk.bold(`  Code: ${code}\n`));
+      console.error(chalk.bold(`  Open: ${url}`));
+      console.error(chalk.bold(`  Code: ${code}\n`));
       // Try to open browser
       import('child_process').then(cp => {
         const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
@@ -49,7 +50,7 @@ export async function inlineAuth(): Promise<string | null> {
     // Persist the token
     await saveDeviceLogin(token);
     resetChatProvider();
-    console.log(chalk.green('  Authenticated successfully!\n'));
+    console.error(chalk.green('  Authenticated successfully!\n'));
     return token;
   } catch (err) {
     console.error(chalk.red(`  Authentication failed: ${(err as Error).message}\n`));

@@ -278,13 +278,21 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await install().catch(install).catch(install); // A connection can drop. What came is kept in the member's own cache.
     await member(ts, ['npm', 'run', 'build']);
     mkdirSync(join(dir, 'h'), { recursive: true });
-    writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
-    const began = Date.now();
-    await own('gateway', 'start').catch(() => undefined);
-    if (await answers(m, 3 * minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up');
+    let began = 0;
+    for (let again = false; ; again = true) {
+      writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
+      began = Date.now();
+      await own('gateway', 'start').catch(() => undefined);
+      if (await answers(m, Math.min(minute / 2, left())) === base.slice(0, 8) && await packSide(m)) break;
+      if (again || stop?.aborted) throw new Error('the gateway of main, or its side for the pack, did not come up');
+      // The ports were free when they were chosen. Another program can have taken one since, so once more, on others.
+      await own('gateway', 'stop').catch(() => undefined);
+      if (!endAll(dir)) throw new Error('the gateway of main came up only in part, and did not end');
+      m.port = await freePort(); m.lan = await freePort();
+      m.env.OPENRAPPTER_PORT = String(m.port);
+    }
     // The updater gives a start half a minute. Where main itself needs nearly that, a change would fail for the machine.
     if (Date.now() - began > 25_000) throw new Error('this machine is too slow just now: the gateway of main took too long to start');
-    if (!await packSide(m)) throw new Error('the side for the pack of main does not answer');
     const before = await sick();
 
     at = 'updating to the change';

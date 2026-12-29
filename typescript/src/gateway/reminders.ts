@@ -27,72 +27,74 @@ const SPAN = String.raw`in (?<count>\d{1,4}|an?|one|half an|a quarter of an|two|
 /** Each group can stand in only one place of one pattern, so there is one pattern for each order. */
 const WHEN = [SPAN, `${SPAN} ${TIME}`, `${DAY}(?:,? ${TIME})?`, `${TIME}(?:,? ${DAY})?`, String.raw`(?<iso>20\d{2}-\d{2}-\d{2})[T ](?<hour24>\d{2}):(?<minute24>\d{2})(?::\d{2})?`];
 
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const AMOUNT: Record<string, number> = { a: 1, an: 1, one: 1, 'half an': 0.5, 'a quarter of an': 0.25, two: 2, three: 3, four: 4, five: 5, ten: 10 };
 const PART: Record<string, number> = { morning: 9, afternoon: 15, evening: 19, night: 20 };
 
-/** The time these words name, by this computer's clock. Undefined when they name none that exists; it can lie in the past. */
+const NOON = 12 * 60, FULL = 24 * 60;
+/** The minutes after the midnight a day begins with; more than a day's when it is "at night" and past the next one. `next`: only what a clock face
+ * shows was said, so it is the next time it shows that. */
+function minutesOf(g: Record<string, string | undefined>, now: Date): { at: number; next?: boolean } | undefined {
+  const parts = [g.part ?? g.part2 ?? g.now, g.part3 ?? g.late].filter(p => !!p);
+  if (new Set(parts).size > 1) return; // "In the morning at 8 in the evening".
+  const tonight = g.near === 'tonight', part = parts[0] ?? (tonight ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso ?? g.count;
+  // After midnight, "tonight" is the night that goes on.
+  const after = (early: number) => (!day || tonight) && now.getHours() < 6 && early > now.getHours() * 60 + now.getMinutes() ? early : early + FULL;
+  const word = g.word ?? g.word2, said = g.hour ?? g.hour24 ?? g.bare ?? g.bare2, label = (g.half ?? g.half2)?.[0];
+  const by = !g.past ? Number(g.minute ?? g.minute24 ?? 0) : (g.past.startsWith('half') ? 30 : g.past.includes('quarter') ? 15 : parseInt(g.past, 10)) * (g.past.endsWith('to') ? -1 : 1);
+  if (Math.abs(by) > 59) return;
+  if (word) return { at: (word === 'noon' ? NOON : FULL) + by };
+  if (said === undefined) return { at: part ? PART[part] * 60 : 9 * 60 };
+  const hour = Number(said);
+  if (hour > 23 || (g.past || label) && (hour < 1 || hour > 12)) return;
+  if (!label && (hour > 12 || hour === 0 || said.startsWith('0') || !!g.iso && !!g.hour24 && !part)) { // As it is written.
+    const at = hour * 60 + by, early = at < 6 * 60;
+    if (part === 'morning' ? at >= NOON : part === 'night' ? !early && at < 17 * 60 : !!part && at < NOON) return;
+    return { at: part === 'night' && early ? after(at) : at };
+  }
+  const face = ((hour % 12) * 60 + by + NOON) % NOON, twelve = hour === 12 && by >= 0, early = face < 6 * 60;
+  if (label) {
+    const at = (hour % 12 + (label === 'p' ? 12 : 0)) * 60 + by, first = at >= 0 && at < NOON;
+    if (at < 0) return day ? undefined : { at }; // "Quarter to 12 am on Friday": the night before, or just before noon?
+    if (part === 'night') return first ? early ? { at: after(at) } : undefined : at < 17 * 60 ? undefined : { at };
+    return part && (part === 'morning') !== first ? undefined : { at };
+  }
+  if (tonight && (part === 'afternoon' || part === 'morning' && !early)) return;
+  if (part === 'morning') return twelve ? undefined : { at: tonight ? after(face) : face }; // "Tonight at 1 in the morning" is past midnight.
+  if (part === 'afternoon') return face < 7 * 60 ? { at: face + NOON } : undefined;
+  if (part === 'evening') return face < 5 * 60 ? undefined : { at: face + NOON };
+  if (part === 'night') return face >= 4 * 60 && face < 5 * 60 ? undefined : { at: face < 5 * 60 ? after(face) : face + NOON }; // "Tonight at 5" is before the night; at 4 it can be both.
+  if (!day || g.near === 'today') return { at: face, next: true };
+  return { at: face < 7 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
+}
+
+/** The time these words name, by this computer's clock. Undefined when they name none that exists or could mean two; it can lie in the past. */
 function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefined {
-  if (g.count) {
-    const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
-    if (!n || (unit === 'd' || unit === 'w') && n < 1) return;
-    if (timed) return unit === 'd' || unit === 'w' ? timeOf({ ...g, count: undefined, iso: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n * (unit === 'w' ? 7 : 1))), said: 'day' }, now) : undefined;
-    // A day is the same time on another day, also when the clocks change in between.
-    if (unit === 'd' || unit === 'w') return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n * (unit === 'w' ? 7 : 1), now.getHours(), now.getMinutes());
-    return new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000));
-  }
-  if (new Set([g.part ?? g.part2 ?? g.now, g.part3 ?? g.late].filter(Boolean)).size > 1) return; // "In the morning at 8 in the evening".
-  const part = g.part ?? g.part2 ?? g.part3 ?? g.late ?? g.now ?? (g.near === 'tonight' ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso;
-  let hour = part ? PART[part] : 9, minute = 0, open = false; // `open`: morning or evening was not said.
-  if (g.past) { // "Quarter to nine": the minutes before it are less than none, which a Date takes.
-    const by = g.past.startsWith('half') ? 30 : g.past.includes('quarter') ? 15 : parseInt(g.past, 10);
-    if (by > 59 || Number(g.bare2 ?? 1) > 12 || Number(g.bare2 ?? 1) < 1) return;
-    minute = g.past.endsWith('to') ? -by : by;
-  }
-  if (g.word ?? g.word2) hour = (g.word ?? g.word2) === 'noon' ? 12 : 24;
-  else if (g.half ?? g.half2) {
-    hour = Number(g.hour ?? g.bare2); if (!g.past) minute = Number(g.minute ?? 0);
-    if (hour < 1 || hour > 12) return;
-    if (part === 'morning' ? (g.half ?? g.half2)![0] === 'p' : (part === 'afternoon' || part === 'evening') && (g.half ?? g.half2)![0] === 'a') return; // "In the morning at 5 pm".
-    if (hour === 12 && part === 'evening' && g.past?.endsWith('to')) return;
-    if (hour === 12 && day && g.past?.endsWith('to') && (g.half ?? g.half2)![0] === 'a') return; // The night before that day, or just before noon?
-    hour = hour % 12 + ((g.half ?? g.half2)![0] === 'p' ? 12 : 0);
-  } else if (g.hour24 ?? g.bare ?? g.bare2) {
-    const said = (g.hour24 ?? g.bare ?? g.bare2)!;
-    hour = Number(said); if (!g.past) minute = Number(g.minute24 ?? 0);
-    if (hour > 23) return;
-    open = hour >= 1 && hour <= 12 && !said.startsWith('0') && (!g.iso || !!g.said);
-    const to12 = hour === 12 && !!g.past?.endsWith('to');
-    if (open && hour === 12 && (part === 'evening' || part === 'morning' && !to12)) return; // Noon or midnight?
-    if (open && part === 'morning' && to12) open = false; // Quarter to twelve in the morning is before noon.
-    else if (open && part) { hour = hour % 12 + (part === 'morning' ? 0 : 12); open = false; }
-    else if (open && day && !(g.near === 'today') && hour < 7) { hour += 12; open = false; } // Nobody means three at night by "tomorrow at 3".
-    else if (day && g.near !== 'today') open = false;
-  }
-  if (minute > 59) return;
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
-  // "Tonight at 1" and "Friday night at 12" are after that midnight. Said after midnight, tonight is now.
-  if (part === 'night') {
-    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? g.bare2 ?? NaN), half = g.half ?? g.half2, to = !!g.past?.endsWith('to'), early = (said === 12 || said < 6 || said === 6 && to && !!half) && (!half || half[0] === 'a');
-    if (early) { hour = said % 12; if (g.near !== 'tonight' && day || now.getHours() >= 6 || said === 12 && to) d++; open = false; }
+  if (g.count) {
+    const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], days = unit === 'd' || unit === 'w', timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
+    if (!n || days && n < 1 || !days && timed) return;
+    if (!days) return new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000));
+    d += n * (unit === 'w' ? 7 : 1);
+    // A day is the same time on another day, also when the clocks change in between.
+    if (!timed) return new Date(y, m, d, now.getHours(), now.getMinutes());
   }
+  const it = minutesOf(g, now);
+  if (!it) return;
   if (g.near?.startsWith('tomorrow')) d++;
   else if (g.weekday) d += (DAYS.indexOf(g.weekday) - now.getDay() + 7) % 7;
   else if (g.iso) [y, m, d] = [Number(g.iso.slice(0, 4)), Number(g.iso.slice(5, 7)) - 1, Number(g.iso.slice(8))];
   else if (g.m1 ?? g.m2) { m = MONTHS.findIndex(name => name.startsWith((g.m1 ?? g.m2)!.slice(0, 3))); d = Number(g.d1 ?? g.d2); if (g.year) y = Number(g.year); }
-  const at = (more = 0, h = hour) => new Date(y, m, d + more, h, minute);
+  const at = (days = 0, more = 0) => new Date(y, m, d + days, 0, it.at + more);
   if (g.iso || g.m1 || g.m2) {
     const right = new Date(y, m, d);
     if (right.getMonth() !== m || right.getDate() !== d) return; // 31 February.
     if (!g.iso && !g.year && at() <= now) y++;
     return at();
   }
-  if (open) { // The next time the clock shows it.
-    return [0, 12, ...(day ? [] : [24, 36])].map(more => at(0, hour % 12 + more)).find(one => one > now) ?? at();
-  }
-  if (g.weekday && at() <= now) return at(7);
-  if (!day) return [at(-1), at(), at(1)].find(one => one > now);
-  return at();
+  if (g.weekday) return at() <= now ? at(7) : at();
+  if (g.near === 'today') return it.next && at() <= now ? at(0, NOON) : at();
+  if (g.near || g.now || g.count) return at();
+  return [-1, 0, 1, 2].flatMap(days => it.next ? [at(days), at(days, NOON)] : [at(days)]).find(one => one > now);
 }
 
 /** "Pay Bob 12.50" and "version 2.10" hold no time: with a dot it is one only after "at", or with am or pm. */

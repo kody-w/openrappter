@@ -28,26 +28,38 @@ describe('the time in a sentence', () => {
     ['on January 5', '2027-1-5 9:00'], ['on 5 January at 10:30', '2027-1-5 10:30'], ['on the 3rd of March', '2027-3-3 9:00'], ['Dec 31st at 11 pm', '2026-12-31 23:00'], ['May 2, 2028', '2028-5-2 9:00'], ['2027-02-03', '2027-2-3 9:00'], ['2027-02-03 15:00', '2027-2-3 15:00'], ['2027-02-03T07:05', '2027-2-3 7:05'],
   ])('%s', (words, is) => expect(at(timeFrom(words, now))).toBe(is));
 
-  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10', 'in 2 hours at 9', 'at quarter to 25', 'at 12 in the evening', 'tomorrow morning at 12', 'tomorrow morning at 5 pm', 'Friday evening at 7 am', 'at quarter to 12 am tomorrow'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
+  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10', 'in 2 hours at 9', 'at quarter to 25', 'at 12 in the evening', 'tomorrow morning at 12', 'tomorrow morning at 5 pm', 'Friday evening at 7 am', 'at quarter to 12 am tomorrow', 'tonight at 4', 'tomorrow at 7 in the afternoon'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
 
   it.each([[23, 50, 'at quarter to 12', '2026-12-30 11:45'], [23, 50, 'at midnight', '2026-12-30 0:00'], [0, 10, 'at half past midnight', '2026-12-29 0:30'], [0, 10, 'at half past 12', '2026-12-29 0:30'], [0, 10, 'tonight at 1', '2026-12-29 1:00'], [1, 0, 'at 2 at night', '2026-12-29 2:00'],
     [12, 0, 'at noon', '2026-12-30 12:00'], [12, 40, 'at 12', '2026-12-30 0:00'], [9, 0, 'at 9', '2026-12-29 21:00']])('at %i:%i, "%s"', (h, m, words, is) => expect(at(timeFrom(words, new Date(2026, 11, 29, h, m)))).toBe(is));
 
   it('sets no time that the words do not say, whatever they are put together from', () => {
-    const wrong: string[] = [];
-    let read = 0;
-    const days = ['', 'today ', 'tomorrow ', 'tomorrow morning ', 'friday ', 'friday morning ', 'friday evening ', 'tonight ', 'tomorrow night '], pasts = { '': 0, 'half past ': 30, 'quarter past ': 15, 'quarter to ': -15 };
-    for (const clock of [[0, 10], [6, 50], [10, 30], [12, 0], [23, 50]]) for (const day of days) for (const [past, by] of Object.entries(pasts)) for (let n = 1; n <= 12; n++) for (const end of ['', ' am', ' pm', ' in the morning', ' in the evening', ' at night']) {
-      const from = new Date(2026, 11, 29, clock[0], clock[1]), words = `${day}at ${past}${n}${end}`, is = timeFrom(words, from);
+    const wrong: string[] = [], read = new Map<string, number>(), today = new Date(2026, 11, 29).getTime(), pasts = { '': 0, 'half past ': 30, 'quarter past ': 15, 'quarter to ': -15 };
+    const days: Record<string, number | undefined> = { '': undefined, 'today ': 0, 'tomorrow ': 1, 'tomorrow morning ': 1, 'friday ': 3, 'friday morning ': 3, 'friday evening ': 3, 'tonight ': 0, 'tomorrow night ': 1, 'on january 5 ': 7, '2027-01-05 ': 7, 'in 2 days ': 2 };
+    for (const [ch, cm] of [[0, 10], [6, 50], [10, 30], [12, 0], [23, 50]]) for (const [day, far] of Object.entries(days)) for (const [past, by] of Object.entries(pasts)) for (let n = 1; n <= 12; n++) for (const end of ['', ' am', ' pm', ' in the morning', ' in the afternoon', ' in the evening', ' at night']) {
+      const from = new Date(2026, 11, 29, ch, cm), words = `${day}at ${past}${n}${end}`, is = timeFrom(words, from);
       if (!is) continue;
-      read++;
-      const off = Math.round((new Date(is.getFullYear(), is.getMonth(), is.getDate()).getTime() - new Date(2026, 11, 29).getTime()) / 86_400_000), h = is.getHours(), late = /night/.test(words) && h < 6, noon = n === 12 && by < 0;
-      const right = (h * 60 + is.getMinutes()) % 720 === (n * 60 + by) % 720 && (day.startsWith('tomorrow') ? off === (late ? 2 : 1) : day.startsWith('friday') ? off === (late ? 4 : 3) : day ? off === 0 || late && off === 1 : is > from && off < 2)
-        && !(/morning/.test(words) && h > 11) && !(/evening/.test(words) && h < 12) && (noon || !(end === ' pm' && h < 12) && !(end === ' am' && h > 11));
-      if (!right) wrong.push(`${clock.join(':')} "${words}" ${at(is)}`);
+      read.set(day + end, (read.get(day + end) ?? 0) + 1);
+      const off = Math.round((new Date(is.getFullYear(), is.getMonth(), is.getDate()).getTime() - today) / 86_400_000), h = is.getHours(), late = /night/.test(words) && h < 6, ahead = is.getTime() - from.getTime();
+      const label = by < 0 && n === 12 ? { ' am': ' pm', ' pm': ' am' }[end] ?? end : end; // "Quarter to 12 pm" is before noon.
+      const problems = [
+        (h * 60 + is.getMinutes()) % 720 !== (n * 60 + by) % 720 && 'clock',
+        far === undefined && (ahead <= 0 || ahead > (end ? 24 : 12) * 3_600_000) && 'not the next',
+        far !== undefined && off !== far + (late && !(day === 'tonight ' && ch < 6) ? 1 : 0) && 'day',
+        / am|morning/.test(day + label) && h > 11 && !/tonight/.test(day) && 'not morning', / pm|afternoon|evening/.test(day + label) && h < 12 && 'not after noon',
+        /night/.test(words) && h >= 6 && h < 17 && 'not night',
+        far !== undefined && far > 0 && !end && !/morning|evening|night/.test(day) && (h < 7 && !(n === 7 && by < 0) || h > 18) && 'not by day',
+      ].filter(Boolean);
+      if (problems.length) wrong.push(`${ch}:${cm} "${words}" ${at(is)}: ${problems}`);
     }
-    expect(wrong.slice(0, 20)).toEqual([]); expect(read).toBeGreaterThan(8000);
+    expect(wrong.slice(0, 20)).toEqual([]);
+    // A form that is not understood any more would else go unnoticed. Those that say two things are asked back.
+    const two = /morning .*(?:pm|afternoon|evening|night)|evening .*(?:am|morning|afternoon|night)|(?:tonight|night) .*(?:afternoon|evening|morning)/;
+    for (const day of Object.keys(days)) for (const end of ['', ' am', ' pm', ' in the morning', ' in the afternoon', ' in the evening', ' at night']) if (!two.test(day + end)) expect([day + end, (read.get(day + end) ?? 0) > 100]).toEqual([day + end, true]);
   });
+
+  it.each([['on december 31 at quarter to 12 at night', '2026-12-31 23:45'], ['in 2 days at 12 at night', '2027-1-1 0:00'], ['on december 31 at 12 at night', '2027-1-1 0:00'], ['2027-01-05 at 3 in the afternoon', '2027-1-5 15:00'], ['2027-01-05 at 9 at night', '2027-1-5 21:00'], ['2027-01-05 15:00', '2027-1-5 15:00'],
+    ['tonight at 1 in the morning', '2026-12-30 1:00'], ['tomorrow at quarter to 12 pm', '2026-12-30 11:45'], ['tonight at 5', '2026-12-29 17:00'], ['tonight at 9', '2026-12-29 21:00'], ['tomorrow night at midnight', '2026-12-31 0:00'], ['Friday night', '2027-1-1 20:00']])('%s', (words, is) => expect(at(timeFrom(words, new Date(2026, 11, 29, 10, 30)))).toBe(is));
 
   it('keeps the time of day over a change of the clocks', () => expect(timeFrom('in 200 days', now)!.getHours()).toBe(14));
 

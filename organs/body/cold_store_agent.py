@@ -43,7 +43,10 @@ def answer(message, status="success", **more):
 
 
 def asks(title, detail, *about):
-    """Nothing is done before a yes. The code stands for exactly this: when anything of it changes, the yes no longer counts."""
+    """Nothing is done before a yes. The code stands for exactly this: when anything of it changes, the yes no longer counts.
+    Only OpenRappter shows a card and keeps the code from the model. Anywhere else the model could say yes for the person, so there it is a no."""
+    if os.environ.get("OPENRAPPTER_ASKS") != "1":
+        return None, answer(f"{title}\n{detail}\nNothing is done: here nobody can ask the person without the model being able to answer for them. OpenRappter can, with the same words after: openrappter --task", "error")
     code = hashlib.sha256(json.dumps(about, sort_keys=True).encode()).hexdigest()[:16]
     return code, answer(f"{title}\n{detail}\nNothing is done yet. Only when the person says yes: the same call again with approved set to {code}.",
                         "asks", title=title, detail=detail, approved=code)
@@ -541,7 +544,7 @@ class ColdStoreAgent(BasicAgent):
         if member():
             return answer(f"{len(found)} big folders nobody touched lately, {sum(s for s, _, _ in found) / GB:.1f} GB together. Which ones is for the owner to see." if found else "I found no big folder that is no longer used.")
         lines = [f"- {f.name}: {s / GB:.1f} GB, untouched for {days} days" for s, f, days in found]
-        return answer("\n".join(["Big folders nobody touched lately:" if lines else "I found no big folder that is no longer used.", *lines, *(["Store one with: ColdStore store <name>"] if lines else []), *([] if whole else ["I stopped looking after 40 seconds, so there may be more."])]))
+        return answer("\n".join(["Big folders nobody touched lately:" if lines else "I found no big folder that is no longer used.", *lines, *(["Store one with: ColdStore store <name>"] if lines and sys.platform != "win32" else []), *([] if whole else ["I stopped looking after 40 seconds, so there may be more."])]))
 
     def do_store(self, query, approved):
         if sys.platform == "win32":

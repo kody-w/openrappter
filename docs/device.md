@@ -36,7 +36,7 @@ paths are private, stay on this machine and go into no finding, message or pull 
 ## Keeping its body well
 
 The computer is the body a rappter lives on. Four small `agent.py` files look after it. Each has one job, needs no AI, and also
-runs in any Brainstem. Name one and say what to do:
+looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
 
 ```sh
 openrappter --task "Health look"                    # disk, load, memory, jobs that fail
@@ -48,7 +48,8 @@ openrappter --task "Health look" --on RAPPTER-3     # the same on another comput
 ```
 
 - **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
-  what the card names: when that changes, nothing is done. A model cannot give it.
+  what the card names (for caches: which ones, not their size to the byte): when that changes, nothing is done. A model cannot give
+  it. In a plain Brainstem it could, so there these three only look.
 - **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
   everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
   It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a

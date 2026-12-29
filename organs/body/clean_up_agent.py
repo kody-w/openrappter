@@ -30,7 +30,10 @@ def answer(message, status="success", **more):
 
 
 def asks(title, detail, *about):
-    """Nothing is done before a yes. The code stands for exactly this: when anything of it changes, the yes no longer counts."""
+    """Nothing is done before a yes. The code stands for exactly this: when anything of it changes, the yes no longer counts.
+    Only OpenRappter shows a card and keeps the code from the model. Anywhere else the model could say yes for the person, so there it is a no."""
+    if os.environ.get("OPENRAPPTER_ASKS") != "1":
+        return None, answer(f"{title}\n{detail}\nNothing is done: here nobody can ask the person without the model being able to answer for them. OpenRappter can, with the same words after: openrappter --task", "error")
     code = hashlib.sha256(json.dumps(about, sort_keys=True).encode()).hexdigest()[:16]
     return code, answer(f"{title}\n{detail}\nNothing is done yet. Only when the person says yes: the same call again with approved set to {code}.",
                         "asks", title=title, detail=detail, approved=code)

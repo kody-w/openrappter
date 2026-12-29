@@ -169,6 +169,9 @@ function authHeaderForGithubToken(token: string): string {
  * - Caches the result locally
  * - Extracts the API base URL from the token's `proxy-ep` field
  */
+/** On a network that takes the question and never answers, whoever is next would wait for minutes. */
+const LONGEST_WAIT_MS = 15_000;
+
 export async function resolveCopilotApiToken(params: {
   githubToken: string;
   cachePath?: string;
@@ -210,6 +213,7 @@ export async function resolveCopilotApiToken(params: {
       'Editor-Plugin-Version': 'copilot/1.0.0',
       'User-Agent': 'GitHubCopilotChat/0.22.2024',
     },
+    signal: AbortSignal.timeout(LONGEST_WAIT_MS),
   });
 
   if (!res.ok) {

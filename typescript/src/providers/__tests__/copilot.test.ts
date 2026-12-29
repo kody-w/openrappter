@@ -95,6 +95,7 @@ describe('copilot-token', () => {
       // Another account never answers with it, and neither does one that no longer works.
       const refused = vi.fn().mockResolvedValue({ ok: false, status: 401, text: async () => '' });
       await expect(resolveCopilotApiToken({ githubToken: 'ghu_other', cachePath, fetchImpl: refused as unknown as typeof fetch })).rejects.toThrow('401');
+      expect(refused.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal); // It never waits without end.
     });
 
     it('should fetch new token when cache is expired', async () => {

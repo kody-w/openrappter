@@ -26,7 +26,7 @@ import {
 } from './copilot-token.js';
 import { ModelClosedError } from './model-closed.js';
 import { noteClosed, noteOpen } from './closed-note.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
+import { ASK_CLOUD_AGAIN_MS, brokeOff, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
 import { localSettings } from './local-settings.js';
 
 export { ModelClosedError } from './model-closed.js';
@@ -425,9 +425,20 @@ export class CopilotProvider implements LLMProvider {
     }
   }
 
+  /** An answer that broke off on its way gave nobody anything yet, so it is asked for once more, and then of their own model. */
+  private async whole(messages: Message[], options?: ChatOptions): Promise<OpenAIChatResponse> {
+    for (let broken = 1; ; broken++) {
+      const res = await this.request(messages, options);
+      try { return (await res.json()) as OpenAIChatResponse; } catch (error) {
+        const other = !!this.local && !this.local.only;
+        if (options?.signal?.aborted || !brokeOff(error) || broken > (other ? 2 : 1)) throw error;
+        if (broken === 2) this.out = { why: 'its answer broke off', until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
+      }
+    }
+  }
+
   async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
-    const res = await this.request(messages, options);
-    const data = (await res.json()) as OpenAIChatResponse;
+    const data = await this.whole(messages, options);
     const choice = data.choices?.[0];
 
     if (!choice) {

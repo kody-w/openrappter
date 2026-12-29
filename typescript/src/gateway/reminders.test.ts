@@ -222,8 +222,10 @@ describe('a reminder', () => {
   });
 
   it('asks whether morning or evening, where both are likely', async () => {
-    for (const kwargs of [{ query: 'remind me tomorrow at 6:30 to get up' }, { query: 'remind me to get up on Friday at quarter to 7' }, { what: 'get up', when: 'tomorrow at 6' }, { query: 'remind me to get up at 6:30 tomorrow' }])
+    for (const kwargs of [{ query: 'remind me tomorrow at 6:30 to get up' }, { query: 'remind me to get up on Friday at quarter to 7' }, { what: 'get up', when: 'tomorrow at 6' }, { query: 'remind me to get up at 6:30 tomorrow' }, { query: 'remind me to get up at 6:30 on january 5' }, { what: 'get up', when: '6:30 on january 5' }])
       expect(await say({ action: 'set', ...kwargs })).toMatchObject({ status: 'error', message: expect.stringMatching(/^Morning or evening\? Nothing was set yet/) });
+    for (const [query, why] of [['remind me to get up every friday at 6:30', 'again and again'], ['remind me to be there by friday at 6', 'not sure which time'], ['remind me to get up on february 30 at 6', 'nothing was set']]) expect((await say({ action: 'set', query })).message).toMatch(new RegExp(`^(?!Morning).*${why}`, 'i'));
+    expect((await say({ action: 'set', what: 'x', when: 'this' })).message).toContain('did not understand when');
     expect((await say({ action: 'set', query: 'remind me tomorrow at 6:30 am to get up' })).message).toContain('tomorrow at 6:30 AM');
     expect((await say({ action: 'set', query: 'remind me at 6:30 to eat' })).message).toContain('today at 6:30 PM'); // The next time the clock shows it.
   });

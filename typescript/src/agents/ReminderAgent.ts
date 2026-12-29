@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, askedIn, dropReminder, halfOpen, reminderFrom, reminders, setReminder, spoken, taskOf, timeFrom } from '../gateway/reminders.js';
+import { MOST, OWN, askedIn, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeOrHalf } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -43,7 +43,8 @@ export class ReminderAgent extends BasicAgent {
       return say('success', { message: `I will not remind you of that: ${it.what}` });
     }
     if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
-    const it = what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : halfOpen(when) ? 'half' : { what, when: timeFrom(when) } : query ? reminderFrom(query) : undefined;
+    const time = what && when ? timeOrHalf(when) : undefined;
+    const it = what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined;
     if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
     if (it === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: at 6:30 am' });
     if (it === 'again') return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });

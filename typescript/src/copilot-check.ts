@@ -236,7 +236,7 @@ export async function resolveGithubToken(): Promise<string | null> {
       if (candidate.source === 'brainstem') {
         if (!borrowNoticeShown) console.error('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
-      } else if (candidate.source !== 'credentials') {
+      } else if (candidate.token !== cached) { // One that is there already keeps its source: a sign-in stays one.
         saveGitHubToken(candidate.token, candidate.source === 'gh-cli' ? 'gh_cli' : candidate.source === 'auth-profile' ? 'manual' : 'env');
       }
       return candidate.token;

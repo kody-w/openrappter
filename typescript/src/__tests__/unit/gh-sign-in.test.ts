@@ -64,6 +64,7 @@ it('lets a program that runs use a sign-in made meanwhile, once Copilot takes it
     vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_my_own'); saveGitHubToken('ghu_third', 'device_code');
     await quiet(); expect(now).toBe('ghu_second');
     writeFileSync(join(home, 'copy', '.env'), 'COPILOT_GITHUB_TOKEN=ghu_fourth\n'); saveGitHubToken('ghu_fourth', 'device_code'); // As the sign-in itself leaves it.
+    vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghu_fourth'); expect(await resolveGithubToken()).toBe('ghu_fourth'); // The next command finds it there first, and it is still a sign-in.
     await vi.waitFor(() => expect(now).toBe('ghu_fourth'), 5000);
   } finally { stop(); }
 });

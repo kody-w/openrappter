@@ -277,7 +277,7 @@ export function registerLanCommand(program: Command) {
       // Queue the Windows visit under the final call sign, not the pre-join hostname.
       if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
     });
-  program.command('lan <mode> [action] [id] [value]').description('LAN settings, pairing, outbox, carriers, route and channels')
+  program.command('lan [mode] [action] [id] [value]').description('LAN settings, pairing, outbox, carriers, route and channels')
     .option('--json', 'Print channel offers as JSON')
     .option('--file <path>', 'Negotiated channel to accept instead of stdin')
     .option('--cmd <command>', 'Watch negotiated channels from this command')
@@ -287,7 +287,7 @@ export function registerLanCommand(program: Command) {
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
     .option('--remote', 'Defer inbound firewall setup until join instead of prompting')
-    .action(async (mode: string, action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) => {
+    .action(async (mode = 'status', action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) => {
       if (mode === 'pair-code') return pairCode(undefined, undefined, options.notify);
       if (options.notify) throw new Error('Use lan pair-code --notify');
       if (mode === 'carriers') return carriers(action, id, value, options);
@@ -338,6 +338,7 @@ export function registerLanCommand(program: Command) {
       const { path, data, lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
+        if (!lan.enabled) console.log('To connect your computers: openrappter lan on');
         return;
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox|carriers|route|channels|accept-channel|watch-channels');

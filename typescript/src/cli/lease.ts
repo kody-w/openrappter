@@ -14,7 +14,7 @@ const folder = () => join(homeDir(), 'leases');
 const path = (thing: string) => join(folder(), `${name.parse(thing)}.json`);
 const reason = (l: Lease) => `${l.thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`;
 
-function held(thing: string) {
+export function held(thing: string) {
   let bytes: string;
   try { bytes = readFileSync(path(thing), 'utf8'); }
   catch (e) {

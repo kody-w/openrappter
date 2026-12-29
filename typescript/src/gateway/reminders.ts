@@ -41,6 +41,7 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
     if (unit === 'd' || unit === 'w') return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n * (unit === 'w' ? 7 : 1), now.getHours(), now.getMinutes());
     return new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000));
   }
+  if (new Set([g.part ?? g.part2 ?? g.now, g.part3 ?? g.late].filter(Boolean)).size > 1) return; // "In the morning at 8 in the evening".
   const part = g.part ?? g.part2 ?? g.part3 ?? g.late ?? g.now ?? (g.near === 'tonight' ? 'night' : undefined), day = g.near ?? g.weekday ?? g.m1 ?? g.m2 ?? g.iso;
   let hour = part ? PART[part] : 9, minute = 0, open = false; // `open`: morning or evening was not said.
   if (g.past) { // "Quarter to nine": the minutes before it are less than none, which a Date takes.
@@ -52,23 +53,28 @@ function timeOf(g: Record<string, string | undefined>, now: Date): Date | undefi
   else if (g.half ?? g.half2) {
     hour = Number(g.hour ?? g.bare2); if (!g.past) minute = Number(g.minute ?? 0);
     if (hour < 1 || hour > 12) return;
+    if (part === 'morning' ? (g.half ?? g.half2)![0] === 'p' : (part === 'afternoon' || part === 'evening') && (g.half ?? g.half2)![0] === 'a') return; // "In the morning at 5 pm".
+    if (hour === 12 && part === 'evening' && g.past?.endsWith('to')) return;
+    if (hour === 12 && day && g.past?.endsWith('to') && (g.half ?? g.half2)![0] === 'a') return; // The night before that day, or just before noon?
     hour = hour % 12 + ((g.half ?? g.half2)![0] === 'p' ? 12 : 0);
   } else if (g.hour24 ?? g.bare ?? g.bare2) {
     const said = (g.hour24 ?? g.bare ?? g.bare2)!;
     hour = Number(said); if (!g.past) minute = Number(g.minute24 ?? 0);
     if (hour > 23) return;
     open = hour >= 1 && hour <= 12 && !said.startsWith('0') && (!g.iso || !!g.said);
-    if (open && part === 'evening' && hour === 12) return; // Noon or midnight?
-    if (open && part) { hour = hour % 12 + (part === 'morning' ? 0 : 12); open = false; }
+    const to12 = hour === 12 && !!g.past?.endsWith('to');
+    if (open && hour === 12 && (part === 'evening' || part === 'morning' && !to12)) return; // Noon or midnight?
+    if (open && part === 'morning' && to12) open = false; // Quarter to twelve in the morning is before noon.
+    else if (open && part) { hour = hour % 12 + (part === 'morning' ? 0 : 12); open = false; }
     else if (open && day && !(g.near === 'today') && hour < 7) { hour += 12; open = false; } // Nobody means three at night by "tomorrow at 3".
     else if (day && g.near !== 'today') open = false;
   }
   if (minute > 59) return;
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   // "Tonight at 1" and "Friday night at 12" are after that midnight. Said after midnight, tonight is now.
-  if ((g.part ?? g.part2 ?? g.late ?? (g.near === 'tonight' ? 'night' : '')) === 'night') {
-    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? g.bare2 ?? NaN), half = g.half ?? g.half2, early = (said === 12 || said < 6) && (!half || half[0] === 'a');
-    if (early) { hour = said % 12; if (g.near !== 'tonight' && day || now.getHours() >= 6) d++; open = false; }
+  if (part === 'night') {
+    const said = Number(g.hour ?? g.hour24 ?? g.bare ?? g.bare2 ?? NaN), half = g.half ?? g.half2, to = !!g.past?.endsWith('to'), early = (said === 12 || said < 6 || said === 6 && to && !!half) && (!half || half[0] === 'a');
+    if (early) { hour = said % 12; if (g.near !== 'tonight' && day || now.getHours() >= 6 || said === 12 && to) d++; open = false; }
   }
   if (g.near?.startsWith('tomorrow')) d++;
   else if (g.weekday) d += (DAYS.indexOf(g.weekday) - now.getDay() + 7) % 7;

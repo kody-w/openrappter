@@ -23,15 +23,31 @@ describe('the time in a sentence', () => {
     ['tomorrow', '2026-12-30 9:00'], ['tomorrow at 9', '2026-12-30 9:00'], ['tomorrow at 3', '2026-12-30 15:00'], ['at 9 tomorrow', '2026-12-30 9:00'], ['tomorrow evening', '2026-12-30 19:00'], ['tomorrow evening at 8', '2026-12-30 20:00'], ['tomorrow morning at 6', '2026-12-30 6:00'], ['tonight', '2026-12-29 20:00'], ['tonight at 9', '2026-12-29 21:00'], ['this evening', '2026-12-29 19:00'], ['today at 5', '2026-12-29 17:00'], ['today at 9', '2026-12-29 21:00'], ['tonight at 12', '2026-12-30 0:00'], ['tonight at 1', '2026-12-30 1:00'], ['tonight at 12:30 am', '2026-12-30 0:30'], ['at 1 am tonight', '2026-12-30 1:00'], ['Friday night at 2', '2027-1-2 2:00'], ['tomorrow night at 11', '2026-12-30 23:00'], ['at 9.30 tomorrow', '2026-12-30 9:30'], ['2.10 pm', '2026-12-30 14:10'],
     ['in one hour', '2026-12-29 15:20'], ['in one minute', '2026-12-29 14:21'], ['in an hour and a half', '2026-12-29 15:50'], ['in 2 days at 9', '2026-12-31 9:00'], ['in a week at 3', '2027-1-5 15:00'], ['at 3 in the afternoon', '2026-12-29 15:00'], ['at 9 in the morning', '2026-12-30 9:00'], ['tomorrow at 8 in the evening', '2026-12-30 20:00'],
     ['at half past 9', '2026-12-29 21:30'], ['tomorrow at half past 9', '2026-12-30 9:30'], ['at quarter to 3', '2026-12-29 14:45'], ['at a quarter past 3', '2026-12-29 15:15'], ['at 5 to 9', '2026-12-29 20:55'], ['at quarter past 5 pm', '2026-12-29 17:15'], ['at half past noon', '2026-12-30 12:30'], ['at half past midnight', '2026-12-30 0:30'], ['at quarter to 1 pm tomorrow', '2026-12-30 12:45'], ['at 5 to midnight', '2026-12-29 23:55'], ['tonight at quarter to 12', '2026-12-29 23:45'],
-    ['at 9 at night', '2026-12-29 21:00'], ['at 12 at night', '2026-12-30 0:00'], ['at 1 at night', '2026-12-30 1:00'], ['at 11 at night tomorrow', '2026-12-30 23:00'],
+    ['tomorrow morning at quarter to 12', '2026-12-30 11:45'], ['at 5 to 12 in the morning', '2026-12-30 11:55'], ['Friday morning at quarter to 12', '2027-1-1 11:45'], ['at 9 at night', '2026-12-29 21:00'], ['at 12 at night', '2026-12-30 0:00'], ['at 1 at night', '2026-12-30 1:00'], ['at 11 at night tomorrow', '2026-12-30 23:00'],
     ['on Friday', '2027-1-1 9:00'], ['Friday at 3 pm', '2027-1-1 15:00'], ['next Monday at 10', '2027-1-4 10:00'], ['on tuesday at 1pm', '2027-1-5 13:00'], ['on tuesday at 6pm', '2026-12-29 18:00'],
     ['on January 5', '2027-1-5 9:00'], ['on 5 January at 10:30', '2027-1-5 10:30'], ['on the 3rd of March', '2027-3-3 9:00'], ['Dec 31st at 11 pm', '2026-12-31 23:00'], ['May 2, 2028', '2028-5-2 9:00'], ['2027-02-03', '2027-2-3 9:00'], ['2027-02-03 15:00', '2027-2-3 15:00'], ['2027-02-03T07:05', '2027-2-3 7:05'],
   ])('%s', (words, is) => expect(at(timeFrom(words, now))).toBe(is));
 
-  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10', 'in 2 hours at 9', 'at quarter to 25', 'at 12 in the evening'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
+  it.each(['', 'soon', 'at 25', 'at 9:75', 'at 13 pm', 'on February 30', '2027-02-30', 'in 0 minutes', 'in half an day', 'every day at 9', 'after lunch', '3', 'at 9 or 10', '12.50', '2.10', 'in 2 hours at 9', 'at quarter to 25', 'at 12 in the evening', 'tomorrow morning at 12', 'tomorrow morning at 5 pm', 'Friday evening at 7 am', 'at quarter to 12 am tomorrow'])('names none: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
 
   it.each([[23, 50, 'at quarter to 12', '2026-12-30 11:45'], [23, 50, 'at midnight', '2026-12-30 0:00'], [0, 10, 'at half past midnight', '2026-12-29 0:30'], [0, 10, 'at half past 12', '2026-12-29 0:30'], [0, 10, 'tonight at 1', '2026-12-29 1:00'], [1, 0, 'at 2 at night', '2026-12-29 2:00'],
     [12, 0, 'at noon', '2026-12-30 12:00'], [12, 40, 'at 12', '2026-12-30 0:00'], [9, 0, 'at 9', '2026-12-29 21:00']])('at %i:%i, "%s"', (h, m, words, is) => expect(at(timeFrom(words, new Date(2026, 11, 29, h, m)))).toBe(is));
+
+  it('sets no time that the words do not say, whatever they are put together from', () => {
+    const wrong: string[] = [];
+    let read = 0;
+    const days = ['', 'today ', 'tomorrow ', 'tomorrow morning ', 'friday ', 'friday morning ', 'friday evening ', 'tonight ', 'tomorrow night '], pasts = { '': 0, 'half past ': 30, 'quarter past ': 15, 'quarter to ': -15 };
+    for (const clock of [[0, 10], [6, 50], [10, 30], [12, 0], [23, 50]]) for (const day of days) for (const [past, by] of Object.entries(pasts)) for (let n = 1; n <= 12; n++) for (const end of ['', ' am', ' pm', ' in the morning', ' in the evening', ' at night']) {
+      const from = new Date(2026, 11, 29, clock[0], clock[1]), words = `${day}at ${past}${n}${end}`, is = timeFrom(words, from);
+      if (!is) continue;
+      read++;
+      const off = Math.round((new Date(is.getFullYear(), is.getMonth(), is.getDate()).getTime() - new Date(2026, 11, 29).getTime()) / 86_400_000), h = is.getHours(), late = /night/.test(words) && h < 6, noon = n === 12 && by < 0;
+      const right = (h * 60 + is.getMinutes()) % 720 === (n * 60 + by) % 720 && (day.startsWith('tomorrow') ? off === (late ? 2 : 1) : day.startsWith('friday') ? off === (late ? 4 : 3) : day ? off === 0 || late && off === 1 : is > from && off < 2)
+        && !(/morning/.test(words) && h > 11) && !(/evening/.test(words) && h < 12) && (noon || !(end === ' pm' && h < 12) && !(end === ' am' && h > 11));
+      if (!right) wrong.push(`${clock.join(':')} "${words}" ${at(is)}`);
+    }
+    expect(wrong.slice(0, 20)).toEqual([]); expect(read).toBeGreaterThan(8000);
+  });
 
   it('keeps the time of day over a change of the clocks', () => expect(timeFrom('in 200 days', now)!.getHours()).toBe(14));
 

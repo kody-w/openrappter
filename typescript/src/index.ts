@@ -46,7 +46,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { plainHelp, sayWhatIsMissing } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
-import { gatewayAlive, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -1113,10 +1113,12 @@ async function statusCommand(): Promise<void> {
   console.log(`  Home:     ${HOME_DIR}`);
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
+  const { running, lines } = await gatewayStatus();
+  console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
   console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
   const local = localSettings();
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
-  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
+  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
   console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {

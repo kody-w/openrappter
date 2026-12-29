@@ -1,9 +1,9 @@
 /**
  * Skills Registry
- * Manages skill discovery, installation, and loading from ClawHub
+ * The lock file that names the skills in a folder, and one skill with the version that counts here
  */
 
-import { readdir, readFile, writeFile, mkdir, rm } from 'fs/promises';
+import { readdir, readFile, writeFile, mkdir } from 'fs/promises';
 import { dirname, join } from 'path';
 import { HOME_DIR } from '../env.js';
 
@@ -65,19 +65,6 @@ export interface InstalledSkill {
   enabled: boolean;
 }
 
-export interface SkillSearchResult {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  author?: string;
-  downloads?: number;
-  rating?: number;
-}
-
-// Skills are public GitHub repos with skill.json + skill.md at their root
-const GITHUB_RAW = 'https://raw.githubusercontent.com';
-const GITHUB_API = 'https://api.github.com';
 const DEFAULT_SKILLS_DIR = join(HOME_DIR, 'skills');
 
 export class SkillsRegistry {
@@ -98,155 +85,6 @@ export class SkillsRegistry {
 
     // Load installed skills
     await this.loadInstalledSkills();
-  }
-
-  /**
-   * Search for skills on GitHub
-   * Searches public repos that contain a skill.json file
-   */
-  async search(query: string): Promise<SkillSearchResult[]> {
-    try {
-      const response = await fetch(
-        `${GITHUB_API}/search/repositories?q=${encodeURIComponent(query)}+topic:openrappter-skill&sort=stars&order=desc`,
-        { headers: { Accept: 'application/vnd.github.v3+json' } }
-      );
-
-      if (!response.ok) {
-        throw new Error(`Search failed: ${response.statusText}`);
-      }
-
-      const data = (await response.json()) as {
-        items: Array<{
-          full_name: string;
-          name: string;
-          description: string;
-          owner: { login: string };
-          stargazers_count: number;
-        }>;
-      };
-
-      return data.items.map((repo) => ({
-        id: repo.full_name,
-        name: repo.name,
-        version: 'latest',
-        description: repo.description ?? '',
-        author: repo.owner.login,
-        rating: repo.stargazers_count,
-      }));
-    } catch (error) {
-      console.error('Failed to search GitHub:', error);
-      return [];
-    }
-  }
-
-  /**
-   * Install a skill from a public GitHub repo
-   * @param skillId - GitHub repo in "owner/repo" format (e.g., "kody-w/rappterverse")
-   */
-  async install(skillId: string, version?: string): Promise<InstalledSkill | null> {
-    try {
-      const branch = version ?? 'main';
-
-      // Fetch skill.json from the repo
-      const skillJsonUrl = `${GITHUB_RAW}/${skillId}/${branch}/skill.json`;
-      const infoResponse = await fetch(skillJsonUrl);
-      if (!infoResponse.ok) {
-        throw new Error(`Skill not found: ${skillId} (no skill.json at ${skillJsonUrl})`);
-      }
-
-      const skillJson = (await infoResponse.json()) as {
-        name: string;
-        version?: string;
-        description: string;
-        author?: string;
-        tags?: string[];
-        homepage?: string;
-        repository?: string;
-      };
-
-      const manifest: SkillManifest = {
-        id: skillId,
-        name: skillJson.name,
-        version: skillJson.version ?? '1.0.0',
-        description: skillJson.description,
-        author: skillJson.author,
-        tags: skillJson.tags,
-        homepage: skillJson.homepage,
-        repository: skillJson.repository ?? skillId,
-      };
-
-      // Create skill directory (flatten owner/repo to owner--repo for filesystem)
-      const safeDirName = skillId.replace('/', '--');
-      const skillPath = join(this.skillsDir, safeDirName);
-      await mkdir(skillPath, { recursive: true });
-
-      // Save manifest
-      await writeFile(
-        join(skillPath, 'manifest.json'),
-        JSON.stringify(manifest, null, 2)
-      );
-
-      // Save the full skill.json
-      await writeFile(
-        join(skillPath, 'skill.json'),
-        JSON.stringify(skillJson, null, 2)
-      );
-
-      // Fetch and save skill.md if it exists
-      try {
-        const skillMdUrl = `${GITHUB_RAW}/${skillId}/${branch}/skill.md`;
-        const mdResponse = await fetch(skillMdUrl);
-        if (mdResponse.ok) {
-          const mdContent = await mdResponse.text();
-          await writeFile(join(skillPath, 'SKILL.md'), mdContent);
-        }
-      } catch {
-        // skill.md is optional
-      }
-
-      // Register installed skill
-      const installed: InstalledSkill = {
-        manifest,
-        path: skillPath,
-        installedAt: new Date().toISOString(),
-        enabled: true,
-      };
-
-      this.installed.set(skillId, installed);
-      await this.saveLockFile();
-
-      console.log(`Installed skill: ${manifest.name} v${manifest.version} from ${skillId}`);
-      return installed;
-    } catch (error) {
-      console.error(`Failed to install skill ${skillId}:`, error);
-      return null;
-    }
-  }
-
-  /**
-   * Uninstall a skill
-   */
-  async uninstall(skillId: string): Promise<boolean> {
-    const installed = this.installed.get(skillId);
-    if (!installed) {
-      return false;
-    }
-
-    try {
-      // Remove skill directory
-      await rm(installed.path, { recursive: true, force: true });
-
-      // Update registry
-      this.installed.delete(skillId);
-      this.loaded.delete(skillId);
-      await this.saveLockFile();
-
-      console.log(`Uninstalled skill: ${skillId}`);
-      return true;
-    } catch (error) {
-      console.error(`Failed to uninstall skill ${skillId}:`, error);
-      return false;
-    }
   }
 
   /**
@@ -300,72 +138,6 @@ export class SkillsRegistry {
       console.error(`Failed to load skill ${skillId}:`, error);
       return null;
     }
-  }
-
-  /**
-   * Enable a skill
-   */
-  async enableSkill(skillId: string): Promise<boolean> {
-    const installed = this.installed.get(skillId);
-    if (!installed) return false;
-
-    installed.enabled = true;
-    await this.saveLockFile();
-    return true;
-  }
-
-  /**
-   * Disable a skill
-   */
-  async disableSkill(skillId: string): Promise<boolean> {
-    const installed = this.installed.get(skillId);
-    if (!installed) return false;
-
-    installed.enabled = false;
-    await this.saveLockFile();
-    return true;
-  }
-
-  /**
-   * Get all installed skills
-   */
-  getInstalled(): InstalledSkill[] {
-    return Array.from(this.installed.values());
-  }
-
-  /**
-   * Get all enabled skills
-   */
-  getEnabled(): InstalledSkill[] {
-    return this.getInstalled().filter((s) => s.enabled);
-  }
-
-  /**
-   * Get a loaded skill
-   */
-  getSkill(skillId: string): Skill | undefined {
-    return this.loaded.get(skillId);
-  }
-
-  /**
-   * Get all loaded skills
-   */
-  getLoadedSkills(): Skill[] {
-    return Array.from(this.loaded.values());
-  }
-
-  /**
-   * Load all enabled skills
-   */
-  async loadEnabled(): Promise<Skill[]> {
-    const skills: Skill[] = [];
-    for (const installed of this.getEnabled()) {
-      const skill = await this.loadSkill(installed.manifest.id);
-      if (skill) {
-        skills.push(skill);
-      }
-    }
-    return skills;
   }
 
   // Private methods
@@ -477,8 +249,4 @@ export class SkillsRegistry {
       return {};
     }
   }
-}
-
-export function createSkillsRegistry(skillsDir?: string): SkillsRegistry {
-  return new SkillsRegistry(skillsDir);
 }

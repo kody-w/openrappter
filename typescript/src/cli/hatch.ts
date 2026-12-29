@@ -204,13 +204,14 @@ export async function runHatch(action: string, args: string[] = []) {
 
 export function registerHatchCommand(program: Command) {
   const hatch = program.command('hatch').description('Pair and exchange text with nearby Brainstems');
-  for (const action of ['install', 'up', 'down', 'status', 'invite']) {
-    hatch.command(action).action(() => runHatch(action));
+  for (const [action, what] of Object.entries({ install: 'Set it up on this computer', up: 'Start it, now and at every login', down: 'Stop it; messages and pairings stay',
+    status: 'Whether it runs, and with whom it is paired', invite: 'Write an invitation file for another computer' })) {
+    hatch.command(action).description(what).action(() => runHatch(action));
   }
-  hatch.command('pair <file>').action((file: string) => runHatch('pair', [file]));
-  hatch.command('send <peer> <text>').action((peer: string, text: string) => runHatch('send', [peer, text]));
-  hatch.command('history <peer>').action((peer: string) => runHatch('history', [peer]));
-  hatch.command('invite-to-pack <peer>').action((peer: string) => runHatch('invite-to-pack', [peer]));
+  hatch.command('pair <file>').description('Accept an invitation file').action((file: string) => runHatch('pair', [file]));
+  hatch.command('send <peer> <text>').description('Send a message').action((peer: string, text: string) => runHatch('send', [peer, text]));
+  hatch.command('history <peer>').description('The messages with one of them').action((peer: string) => runHatch('history', [peer]));
+  hatch.command('invite-to-pack <peer>').description('Ask one that is paired here to join your computers').action((peer: string) => runHatch('invite-to-pack', [peer]));
   hatch.command('approval <id> <title> <context> <expires>', { hidden: true })
     .action(async (id: string, title: string, ctx: string, expires: string) => {
       if (!await get(id)) await create(title, ['Join', 'Not now'], { id, class: 'invite', ctx, source: 'hatch', expires: Number(expires) });

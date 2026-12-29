@@ -267,8 +267,8 @@ export function registerLanCommand(program: Command) {
     console.log(`${lan.name} (${callsign ? data.callsignAuto === true ? 'auto' : 'manual' : 'not assigned'})`);
   }
   sign.action(showCallsign);
-  sign.command('set <name>').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
-  sign.command('auto').action(() => { setCallsign(homeDir()); showCallsign(); });
+  sign.command('set <name>').description('Give this computer a name of your choice').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
+  sign.command('auto').description('Let it take the next free name').action(() => { setCallsign(homeDir()); showCallsign(); });
   program.command('join [host]').description('Join a LAN pack with an approval card')
     .option('--pin <id>', 'Require this member certificate ID')
     .option('--fallback <hosts...>', 'Other addresses for the same pinned member')

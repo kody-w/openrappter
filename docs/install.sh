@@ -1858,7 +1858,7 @@ more_names() {
         there="$(type -P "$name" 2>/dev/null || true)"
         if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == openrappter ]]; then continue; fi
         # One of another copy of OpenRappter, further on in the PATH, is no other program.
-        if [[ "$(readlink "$there" 2>/dev/null || true)" == openrappter ]]; then there=""; fi
+        case "$(readlink "$there" 2>/dev/null || true)" in openrappter|*openrappter/bin/openrappter.mjs) there="" ;; esac
         if [[ -n "$there" || -e "$bin_dir/$name" || -L "$bin_dir/$name" ]]; then
             ui_warn "Another program is called $name already. Use openrappter instead; it is the same command."
         else

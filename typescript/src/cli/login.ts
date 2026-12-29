@@ -121,8 +121,7 @@ export function registerLoginCommand(program: Command): void {
         if (options.shareBrainstem || options.brainstemCode) throw new Error('--share-brainstem and --brainstem-code go with --remote');
         if (options.ifNeeded && await reuseLogin(false)) return;
         if (!process.stdin.isTTY) throw new Error('Nobody is at this terminal to sign in. From your phone: openrappter login --remote');
-        if (await (await import('../chat.js')).inlineAuth()) console.log('If its service runs, it uses this sign-in after: openrappter gateway restart');
-        else process.exitCode = 1;
+        if (!await (await import('../chat.js')).inlineAuth()) process.exitCode = 1;
         return;
       }
       if (!SUPPORTED_PROVIDERS.includes(provider.toLowerCase())) {

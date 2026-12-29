@@ -41,3 +41,20 @@ it('goes on without it when gh hangs', async () => {
   const start = Date.now(); expect(await resolveGithubToken()).toBeNull();
   expect(Date.now() - start).toBeLessThan(20_000);
 }, 40_000);
+
+it('lets a program that runs use a sign-in made meanwhile, unless another one goes first', async () => {
+  const { savedSince, saveGitHubToken, watchSignIn } = await import('../../copilot-check.js');
+  let now: string | undefined; const used: string[] = [];
+  const stop = watchSignIn(() => now, token => { now = token; used.push(token); }, 20);
+  try {
+    expect(await savedSince(now)).toBeUndefined();
+    saveGitHubToken('ghu_first', 'device_code');
+    await vi.waitFor(() => expect(used).toEqual(['ghu_first']), 5000);
+    expect(await savedSince(now)).toBeUndefined(); // The one it has already.
+    vi.stubEnv('COPILOT_GITHUB_TOKEN', 'ghp_my_own');
+    saveGitHubToken('ghu_second', 'device_code');
+    expect(await savedSince(now)).toBeUndefined();
+    writeFileSync(join(home, 'copy', '.env'), 'COPILOT_GITHUB_TOKEN=ghu_second\n'); // As the sign-in itself leaves it.
+    expect(await savedSince(now)).toBe('ghu_second');
+  } finally { stop(); }
+});

@@ -104,6 +104,21 @@ export async function saveDeviceLogin(token: string): Promise<void> {
   try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
 }
 
+/** The sign-in that was saved here since, by `openrappter login`, `onboard` or a phone. Undefined where another one goes first: after a restart that would answer too. */
+export async function savedSince(now: string | undefined): Promise<string | undefined> {
+  const token = loadCachedGitHubToken();
+  if (!token || token === now) return;
+  const first = (await loadEnv()).COPILOT_GITHUB_TOKEN ?? process.env.COPILOT_GITHUB_TOKEN;
+  return first && first !== token ? undefined : token;
+}
+
+/** A gateway that runs uses a new sign-in without a restart. */
+export function watchSignIn(now: () => string | undefined, use: (token: string) => void, interval = 2000): () => void {
+  const look = () => { void savedSince(now()).then(token => { if (token) use(token); }).catch(() => {}); };
+  fs.watchFile(GITHUB_TOKEN_FILE, { interval, persistent: false }, look);
+  return () => fs.unwatchFile(GITHUB_TOKEN_FILE, look);
+}
+
 /** Check if Copilot is available via direct token exchange (no CLI needed) */
 export async function hasCopilotAvailable(): Promise<boolean> {
   const token = await resolveGithubToken();

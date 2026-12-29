@@ -81,7 +81,9 @@ it('keeps "only my own model" and the sharing when that model fails and another 
   expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.
   expect(local).toMatchObject({ url: splash.url, only: true, share: true });
   const other = await go({ found: { pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
-  expect(other.local).toMatchObject({ url: member.url, only: true, share: false }); // Another one's model is not ours to share.
+  expect(other.local?.url).not.toBe(member.url); // Only their own: no question goes to another computer unasked.
+  const lent = await go({ found: { pack: [member] }, local: { url: 'pack:gone', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
+  expect(lent.local).toMatchObject({ url: member.url, only: true, share: false }); // They chose one of the pack. It is not ours to share.
 });
 
 it('names no backup that does not answer', async () => {

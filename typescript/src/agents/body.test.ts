@@ -144,6 +144,19 @@ posix('ColdStore leaves the folder when the copy is damaged, the repository is p
   expect(existsSync(file)).toBe(true);
 }, 60_000);
 
+posix('ColdStore never deletes a finished copy, and puts back a folder that was out of reach when it was ended', async () => {
+  put(join(home, 'one', 'a.txt'), 'one '.repeat(9000)); put(join(home, 'two', 'a.txt'), 'two '.repeat(9000));
+  await yes('ColdStore', { action: 'store', query: 'one' });
+  const [first] = readdirSync(join(home, 'gh', 'repo'));
+  unlinkSync(join(home, '.cold-store', 'receipts.jsonl')); // Lost.
+  await yes('ColdStore', { action: 'store', query: 'two' });
+  expect(readdirSync(join(home, 'gh', 'repo'))).toContain(first);
+  const gone = spawnSync('true').pid, aside = join(home, `.cold-store-${gone}-three`);
+  put(join(aside, 'a.txt'), 'three'); put(join(home, '.cold-store', 'aside.jsonl'), JSON.stringify({ tag: 't', pid: gone, aside, folder: join(home, 'three') }));
+  await ask('ColdStore', { action: 'list' });
+  expect(readFileSync(join(home, 'three', 'a.txt'), 'utf8')).toBe('three'); expect(existsSync(aside)).toBe(false);
+}, 60_000);
+
 posix('ColdStore holds what is in use, what looks like a key, Git work that is only here, and folders that are not for it', async () => {
   put(join(home, 'keys', '.env'), 'A=1'); put(join(home, 'text', 'notes.txt'), `ghp_${'a'.repeat(36)}`);
   mkdirSync(join(home, 'new')); writeFileSync(join(home, 'new', 'a'), 'a');

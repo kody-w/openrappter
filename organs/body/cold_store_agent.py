@@ -103,6 +103,12 @@ def add_note(name, note):
         os.fsync(f.fileno())
 
 
+def write_notes(name, left):
+    new = own(name + ".new")
+    new.write_text("".join(json.dumps(n, ensure_ascii=False) + "\n" for n in left), encoding="utf-8")
+    os.replace(new, own(name))
+
+
 def stored():
     return notes("receipts.jsonl")
 
@@ -357,6 +363,7 @@ def compare(repo, tag, pieces, sums, into=None):
 def to_trash(folder, files):
     """Out of reach first, then a last look: what was written after the comparison is in no copy."""
     aside = folder.with_name(f".cold-store-{os.getpid()}-{folder.name}")
+    add_note("aside.jsonl", {"tag": aside.name, "pid": os.getpid(), "aside": str(aside), "folder": str(folder)})  # Cut off here, it is put back next time.
     os.rename(folder, aside)
     try:
         if look_through(aside) != files:
@@ -365,6 +372,28 @@ def to_trash(folder, files):
     except BaseException:
         os.rename(aside, folder)
         raise
+
+
+def put_back():
+    """A folder that was out of reach for its last look when the program was ended goes back to its name."""
+    left = []
+    for note in notes("aside.jsonl"):
+        aside, folder = Path(note["aside"]), Path(note["folder"])
+        if not os.path.lexists(aside):
+            continue
+        try:
+            os.kill(note["pid"], 0)
+            alive = True
+        except ProcessLookupError:
+            alive = False
+        except OSError:
+            alive = True
+        if alive and note["pid"] != os.getpid() or os.path.lexists(folder):
+            left.append(note)
+        else:
+            os.rename(aside, folder)
+    if own("aside.jsonl").exists():
+        write_notes("aside.jsonl", left)
 
 
 def into_trash(aside, folder):
@@ -389,7 +418,7 @@ def forget_unfinished():
             except Held as e:
                 if "not found" not in str(e).lower():
                     left.append(note)
-    own("unfinished.jsonl").write_text("".join(json.dumps(n) + "\n" for n in left), encoding="utf-8")
+    write_notes("unfinished.jsonl", left)
 
 
 def store(folder, files, repo):
@@ -457,6 +486,8 @@ def store_alone(folder, files, repo):
         shutil.rmtree(room, ignore_errors=True)
     note = {"tag": tag, "repo": repo, "folder": str(folder), "bytes": sum(s for _, s, _ in files), "files": count(files), "pieces": out.names, "at": time.strftime("%Y-%m-%d")}
     add_note("receipts.jsonl", note)
+    # It is finished. Were it still in that list, a lost receipt would have the next store delete the only copy.
+    write_notes("unfinished.jsonl", [n for n in notes("unfinished.jsonl") if n["tag"] != tag])
     return note
 
 
@@ -495,6 +526,8 @@ class ColdStoreAgent(BasicAgent):
 
     def perform(self, action="look", query="", approved="", **kwargs):
         try:
+            if sys.platform != "win32":
+                put_back()
             return getattr(self, "do_" + (action if action in ("look", "store", "list", "restore") else "look"))(query or "", approved)
         except Exception as e:
             if member():

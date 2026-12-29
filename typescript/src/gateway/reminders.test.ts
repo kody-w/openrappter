@@ -45,7 +45,7 @@ describe('the time in a sentence', () => {
       const problems = [
         (h * 60 + is.getMinutes()) % 720 !== (n * 60 + by) % 720 && 'clock',
         far === undefined && (ahead <= 0 || ahead > (end ? 24 : 12) * 3_600_000) && 'not the next',
-        far !== undefined && off !== far + (late && !(day === 'tonight ' && ch < 6) ? 1 : 0) && 'day',
+        far !== undefined && off !== far + (late && !(day === 'tonight ' && ch < 6 && h * 60 + is.getMinutes() > ch * 60 + cm) ? 1 : 0) && 'day',
         / am|morning/.test(day + label) && h > 11 && !/tonight/.test(day) && 'not morning', / pm|afternoon|evening/.test(day + label) && h < 12 && 'not after noon',
         /night/.test(words) && h >= 6 && h < 17 && 'not night',
         far !== undefined && far > 0 && !end && !/morning|evening|night/.test(day) && (h < 7 && !(n === 7 && by < 0) || h > 18) && 'not by day',

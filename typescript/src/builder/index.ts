@@ -369,6 +369,11 @@ export function assistants(set: Settings, has = installed) {
 /** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
 export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
 
+/** What it says when its account has nothing left. Short, for the same reason. */
+export const nothingLeft = (out: string) => out.length < 600 && /monthly quota|quota (?:is )?(?:exceeded|used up)|exceeded your .*quota|out of (?:\w+ )?credits|usage limit|credit balance is too low|\bHTTP 402\b/i.test(out);
+/** Nobody can think now. That says nothing about the fault: it is no try, and it is built once somebody can again. */
+class NobodyThinks extends Error {}
+
 /** Whether gh failed because GitHub does not take its sign-in, or it has none: no rate limit, and no network that is down. Only
  * what gh itself wrote counts. The error's message also has the whole command in it, with the title of a pull request. */
 const signedOut = (error: unknown) => /\bHTTP 401\b|\bgh auth login\b/.test(String((error as { stderr?: unknown } | undefined)?.stderr ?? ''));
@@ -1041,8 +1046,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       remember(home, f, { outcome: 'building' });
       return { status: 'gave-up', message: `Could not look for its pull request: ${tail(error instanceof Error ? error.message : String(error), 300)}` };
     }
-    if (stopping && started) { const s = buildState(home); s.attempts[f.id].tries--; if (!opts.asked) s.runs.pop(); storeState(home, s); }
-    return stop(started && !stopping ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
+    const rests = stopping || error instanceof NobodyThinks;
+    if (rests && started) { const s = buildState(home); s.attempts[f.id].tries--; if (!opts.asked) s.runs.pop(); storeState(home, s); }
+    return stop(started && !rests ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
   }
   }, async clean => {
     // Free the branch for the next try, if it still holds this run's own commit.
@@ -1157,7 +1163,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
       return gaveUp(done.message);
     } catch (error) {
-      if (stopping) { const s = buildState(home); s.attempts[id].repairs = a.repairs ?? 0; if (started && !opts.asked) s.runs.pop(); storeState(home, s); }
+      if (stopping || error instanceof NobodyThinks) { const s = buildState(home); s.attempts[id].repairs = a.repairs ?? 0; if (started && !opts.asked) s.runs.pop(); storeState(home, s); }
       else if (!started && own) { // Only a draft can wait: a finished one with a failed check holds up new builds.
         const stalled = (a.stalled ?? 0) + 1;
         change({ stalled, ...(stalled <= 2 ? { repairs: a.repairs ?? 0 } : {}) });
@@ -1416,13 +1422,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     deps.log(round === 1 ? `${mend ? `Repairing #${mend.pr}` : 'Building'} ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
     let { answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report);
-    const other = !answer && notSignedIn(out) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
+    const other = !answer && (notSignedIn(out) || nothingLeft(out)) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
     if (other) {
-      deps.log(`${asked.writer[0]} is not signed in here; ${other.writer[0]} writes and reads`);
+      deps.log(`${asked.writer[0]} ${nothingLeft(out) ? 'has nothing left just now' : 'is not signed in here'}; ${other.writer[0]} writes and reads`);
       asked = other;
       ({ answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report));
     }
     if (!answer && held) { kept = undefined; break; }
+    if (!answer && nothingLeft(out)) throw new NobodyThinks(`the AI account of ${asked.writer[0]} has nothing left just now; it goes on when it has`);
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
@@ -1524,12 +1531,13 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       listed('These lines are new in tests that main has. Make sure that none of them keeps a test from running, or turns round what it checks:', added);
     deps.log('A second reader is reading it');
     let read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
-    if (!read.answer && notSignedIn(read.out) && !set.reader && asked.reader[0] !== asked.writer[0]) {
-      deps.log(`${asked.reader[0]} is not signed in here; ${asked.writer[0]} reads too, in a session of its own`);
+    if (!read.answer && (notSignedIn(read.out) || nothingLeft(read.out)) && !set.reader && asked.reader[0] !== asked.writer[0]) {
+      deps.log(`${asked.reader[0]} ${nothingLeft(read.out) ? 'has nothing left just now' : 'is not signed in here'}; ${asked.writer[0]} reads too, in a session of its own`);
       const only = assistants(set, name => name === asked.writer[0]);
       asked = { ...asked, reader: only?.reader ?? asked.reader, breaker: only?.breaker };
       read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     }
+    if (!read.answer && nothingLeft(read.out)) throw new NobodyThinks(`the AI account of ${asked.reader[0]} has nothing left just now, so nobody could read the change; it goes on when it has`);
     const weighed = read.answer && weigh(read.answer);
     problems = !weighed ? [noAnswer] : weighed.problems.length ? weighed.problems : weighed.ok ? [] : [noReason];
     kept = { tree, files, ran: result.ran, notes: weighed?.notes };

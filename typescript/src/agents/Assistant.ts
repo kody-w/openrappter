@@ -61,7 +61,12 @@ export interface AssistantConfig {
   workspaceDir?: string;
 }
 
+/** What an agent was asked to do for an answer. */
+export interface Step { tool: string; args: Record<string, unknown>; failed?: true }
+
 export interface AssistantResponse {
+  /** The same as data, to be done again (cron/automation.ts) */
+  steps?: Step[];
   /** The final text response from the LLM */
   content: string;
   /** Log of agent invocations during this turn */
@@ -96,6 +101,7 @@ export class Assistant {
   /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
   private readonly ran = new AsyncLocalStorage<string[]>();
   private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
+  private readonly stepsOf = new WeakMap<string[], Step[]>();
   /** Who answered it, by the same list. Null is the cloud. */
   private readonly answeredBy = new WeakMap<string[], { model: string; why?: string } | null>();
   /** For one call to the model: stopping it, and hearing who answered. */
@@ -225,7 +231,13 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return this.ran.run([], () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal)));
+    const mine: string[] = [], steps: Step[] = [];
+    this.stepsOf.set(mine, steps);
+    try { return { ...await this.ran.run(mine, () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal))), steps }; }
+    catch (error) {
+      if (error instanceof Error && steps.length) Object.assign(error, { ran: steps }); // Whoever tries again should know what is done already.
+      throw error;
+    }
   }
 
   private async respond(
@@ -644,10 +656,12 @@ const now = learn.getLoadedAgents();
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(ranLine(agentName, resultStr));
+      this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
       this.agentLogs.push(ranLine(agentName, errMsg));
+      this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: {}, failed: true });
       return toolResult(errMsg, 'error');
     }
   }

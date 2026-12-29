@@ -137,7 +137,8 @@ export class PythonAgent extends BasicAgent {
       // It asks anew when what it was about changed since: that yes was for something else.
       return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
     };
-    const ask = () => askFirst(`delete.${this.name}`, q.title as string, String(q.detail ?? ''), { session: this.session, request: q.approved as string, again: go });
+    const ask = (): ReturnType<typeof askFirst> => askFirst(`delete.${this.name}`, q.title as string, String(q.detail ?? ''), { session: this.session, request: q.approved as string,
+      again: async () => { const answer = await ask(); return answer === 'allowed' ? go() : blocked(answer, undefined, true); } }); // Through the card, so that one yes is used once.
     let said = await ask();
     if (said === 'pending' && staying) { staying(); while (said === 'pending') { await new Promise(r => setTimeout(r, 1000)); said = await ask(); } }
     if (said !== 'allowed') return blocked(said, undefined, !!waitsForCard.getStore());

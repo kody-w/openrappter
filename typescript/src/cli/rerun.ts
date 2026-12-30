@@ -65,7 +65,12 @@ export function registerRerunCommand(program: Command): void {
     .option('--with <url...>', 'Which OpenRappters or Brainstems to ask (default: this one)')
     .option('--json', 'Print JSON')
     .action(async (path: string, options: { with?: string[]; json?: boolean }) => {
-      const file = transcript.parse(JSON.parse(readFileSync(path, 'utf8')));
+      let file;
+      try { file = transcript.parse(JSON.parse(readFileSync(path, 'utf8'))); } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        throw new Error(code === 'ENOENT' ? `There is no file ${path}.` : code ? `${path} cannot be read (${code}).` : `${path} is no saved chat. A Brainstem saves one as brainstem.json.`);
+      }
+      if (!asked(file).length) throw new Error(`There is no question in ${path}.`);
       const on = options.with ?? [own()];
       // Beside each other, not one after the other: each is a program of its own.
       const runs = await Promise.all(on.map(at => rerun(file, at)));

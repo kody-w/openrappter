@@ -104,6 +104,13 @@ export function registerRappterMethods(
     },
   );
 
+  // What makes it its own (voice mode, voice, style): read, and with `set` change; null takes one back
+  server.registerMethod<{ rappterId: string; set?: Parameters<RappterManager['traits']>[1] }, { traits: ReturnType<RappterManager['traits']> }>(
+    'rappter.traits',
+    async ({ rappterId, set }) => ({ traits: getManager().traits(rappterId, set) }),
+    { requiresAuth: true },
+  );
+
   // ── Soul Templates ──
 
   // List available templates

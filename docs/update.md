@@ -3,9 +3,9 @@
 One command updates a machine, and a pack keeps itself on one build without anyone carrying it round.
 
 ```
-openrappter update            # take the newest build
-openrappter update --check    # only say whether one is out
-openrappter update --rollback # return to the build before the last update
+raptr update            # take the newest build
+raptr update --check    # only say whether one is out
+raptr update --rollback # return to the build before the last update
 ```
 
 ## What `update` does
@@ -44,7 +44,7 @@ It does what a careful person does by hand, in this order, and stops at the firs
 
 A build this machine cannot take for a reason of its own (the dependencies do not install, the database module does not
 open in the new build, the system refuses a file or folder, the files cannot be moved into place) is not held against the
-build, and the running one stays. The machine may try it again by itself after two hours, and `openrappter update` tries
+build, and the running one stays. The machine may try it again by itself after two hours, and `raptr update` tries
 it at once, without `--force`. A build that does not compile counts as a bad one. A build already found bad here stays
 bad when a try with `--force` fails for a reason of this machine.
 
@@ -52,7 +52,7 @@ The control panel (the web page on the gateway's port) is built into `typescript
 build. If this machine cannot build it, the page of before is kept and the update goes on; `npm run build:page` in
 `typescript/` builds it later.
 
-`openrappter update --to <commit>` takes that build instead of the newest one. It must be part of the channel, and a copy
+`raptr update --to <commit>` takes that build instead of the newest one. It must be part of the channel, and a copy
 never goes back this way (`--rollback` does that).
 
 Every step is written to `update/journal.jsonl` in the home folder with the exact commits.
@@ -74,7 +74,7 @@ is set once per machine in `config.json`:
 | --- | --- |
 | `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now / Always, once proven |
 | `auto` | the machine updates itself |
-| `off` | nothing; run `openrappter update` yourself |
+| `off` | nothing; run `raptr update` yourself |
 
 By itself a machine takes a build only with `minFreeGB` of memory free, 1 GB unless you say otherwise. A yes on a card does
 not wait for that.
@@ -83,7 +83,7 @@ Members take a build **one at a time**:
 
 - With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
   that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
-  off on at least one. `openrappter update` by hand goes at once, as always. When the member that goes first has taken
+  off on at least one. `raptr update` by hand goes at once, as always. When the member that goes first has taken
   nothing for three hours, the waiting line of the others names it, says since when, and gives its reason if it told one.
 - Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
@@ -100,7 +100,7 @@ So a bad build stops at the first machine, which undoes it by itself, and the re
 "Always, once proven" sets `mode` to `auto` and `onlyProven` to `true` on that machine, so one tap on the phone is enough. It is offered
 only while another member goes first, and a stand-in's answer never does it. Set both back in `config.json`.
 
-"Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
+"Not now" is remembered for that build; the next build asks again. `raptr doctor` shows where the machine
 stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`
 cannot open a database, and names the repair (`npm rebuild better-sqlite3 --ignore-scripts=false`: without
 the flag, npm's `ignore-scripts` setting makes a rebuild print success and build nothing).
@@ -113,7 +113,26 @@ the flag, npm's `ignore-scripts` setting makes a rebuild print success and build
   the pack, and goes on looking after itself. After three hours no member waits for it any more.
 - git, node and npm on the path, as the installer set them up.
 - A gateway run from source (`npm run dev`, a workbench) never updates itself, and tells the pack so in the same way.
-  `openrappter pack` on that machine does not know it, and still shows the machine itself as one that follows.
+  `raptr pack` on that machine does not know it, and still shows the machine itself as one that follows.
+
+## An update that is cut short
+
+The system can end an updater when memory is short, somebody can close its window, or the power goes.
+
+- While it builds, nothing has changed yet. The next update starts anew.
+- Before the checkout moves, the updater writes down in `update/state.json` from which build to which. The built files hold
+  the commit they were made from (`dist/.build`). When the two do not agree and no updater is at work, the files are
+  still the old ones: `raptr update --check` says so by naming the build that really runs, and the next update puts the
+  new ones in.
+- Before the gateway stops, the updater starts a small helper (`bin/finish-update.cjs`). It does nothing while the updater
+  lives. When that is gone without a word, it frees the leases the updater held, waits for the old gateway to end and starts
+  the gateway again. One that still runs the build from before is restarted, once no other worker has reserved it and no open
+  card needs it. It starts none beside one that is still coming up. It writes to `logs/finish-update.log`. A gateway you stop
+  yourself stays stopped. `--rollback` has the same helper.
+
+Not covered: a `--rollback` that dies between the checkout and the files, which `raptr update` puts right only by taking
+the newest build again once there is a newer one; and a power cut in the instant between moving the old files away and the new ones in, when nothing is left to put them
+right. Then `typescript/dist` is missing, and the previous build lies in `typescript/dist.previous`; rename it.
 
 ## Not proven yet
 

@@ -1,7 +1,7 @@
 /**
  * What the writer and the reader of an app of the owner's are told (apps.ts). The method is the Ouroboros deck's, the one in RAR,
  * shortened: its hand is meant for an AI that has a person beside it, and here nobody is. What a card asks of the person
- * (which copy, putting it in place, the way back) the owner does with `openrappter app take` and `back`.
+ * (which copy, putting it in place, the way back) the owner does with `raptr app take` and `back`.
  */
 import { scratch } from './index.js';
 

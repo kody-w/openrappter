@@ -5,19 +5,19 @@ assistant fix it, has a second one read the change, and opens a pull request. On
 the new build by itself ([updating](update.md)). That closes the loop.
 
 ```
-openrappter builder on            # start builds while idle; a person merges
-openrappter builder on --merge    # also merge what the merge rule allows
-openrappter builder on --pack     # also work on faults of paired members (see below)
-openrappter builder on --grow     # when nothing is broken, also take a step of growth (see below)
-openrappter builder on --apps     # when none of that waits, also improve your own apps (see below)
-openrappter builder off
-openrappter builder               # what it did, what is next, what it waits for
-openrappter builder run [id]      # build one finding now
-openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
-openrappter builder follow        # look at its open pull requests now
-openrappter builder repair [id]   # repair one whose checks failed on GitHub
-openrappter builder prove [number]   # does it now find the faults it once let through?
-openrappter builder repair <id or number> --read notes.md   # repair what an outside read of it found
+raptr builder on            # start builds while idle; a person merges
+raptr builder on --merge    # also merge what the merge rule allows
+raptr builder on --pack     # also work on faults of paired members (see below)
+raptr builder on --grow     # when nothing is broken, also take a step of growth (see below)
+raptr builder on --apps     # when none of that waits, also improve your own apps (see below)
+raptr builder off
+raptr builder               # what it did, what is next, what it waits for
+raptr builder run [id]      # build one finding now
+raptr builder run --local   # the same, but keep it here as <home>/build/result.patch
+raptr builder follow        # look at its open pull requests now
+raptr builder repair [id]   # repair one whose checks failed on GitHub
+raptr builder prove [number]   # does it now find the faults it once let through?
+raptr builder repair <id or number> --read notes.md   # repair what an outside read of it found
 ```
 
 Ctrl-C stops a build and frees what it held.
@@ -25,7 +25,7 @@ Ctrl-C stops a build and frees what it held.
 **Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
 pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
 It uses the sign-in `gh` keeps; a `GITHUB_TOKEN` in the environment, often one for Copilot only, counts where `gh` keeps none.
-When `gh` has lost its sign-in, `openrappter builder` and `openrappter doctor` say so from the second try in a row on,
+When `gh` has lost its sign-in, `raptr builder` and `raptr doctor` say so from the second try in a row on,
 until `gh` is signed in again.
 It runs on macOS and Linux; repairing needs git 2.38 or newer.
 
@@ -62,20 +62,20 @@ What it must not touch.
 - **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
 - **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.
-- `openrappter builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
-  `openrappter builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.
+- `raptr builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
+  `raptr builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.
 
 ## Your other apps
 
 A newer model finds what an older one missed. With `--apps` the builder also takes turns on apps you named with
-`openrappter app add <folder>`: one change with a test at a time, kept on a branch `ouroboros` in the app's own repository until
+`raptr app add <folder>`: one change with a test at a time, kept on a branch `ouroboros` in the app's own repository until
 you take it. [Your own apps](apps.md) says how a turn goes, what is thrown away, and how an app asks OpenRappter something.
 
 - **After everything of its own.** A repair, a fault or a step of growth that could start now goes first; one that has to wait,
   because `maxOpen` pull requests are open, does not hold an app up. A turn counts toward `perDay`.
-- **Off until you turn it on**, and `openrappter builder on` sets everything anew, so name `--apps` each time.
-  `openrappter app turn <name>` is one turn now, also while the builder is off.
-- What waits for you is in `openrappter builder`, and in the lines a member's check gives while the builder is on.
+- **Off until you turn it on**, and `raptr builder on` sets everything anew, so name `--apps` each time.
+  `raptr app turn <name>` is one turn now, also while the builder is off.
+- What waits for you is in `raptr builder`, and in the lines a member's check gives while the builder is on.
 
 ## One build
 
@@ -151,7 +151,7 @@ draft whose reader or trial gave no answer at all is not taken up: there is noth
 
 ## When somebody reads it and finds faults
 
-Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
+Checks and the builder's own reader miss things. `raptr builder repair <number> --read <file>` gives the writer the
 words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
 branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
 for by hand, on this machine. Comments on GitHub do not start it, because anybody can write those, until the owner names whose do:
@@ -173,14 +173,14 @@ because it changes the builder's own code, a person merges it.
 
 Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`;
 a step of growth with its whole text and file, so that the breaker is asked about the step as the build was), and
-one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
+one from this repository comes with every copy. `raptr builder prove [number]` gives them to the breaker again, on the
 main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
 a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says
 whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with the build it ran on. So a change to the builder
 can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
 and runs only when asked.
 
-`openrappter builder` also says how many of its latest pull requests in a row were merged as it first offered them, and which
+`raptr builder` also says how many of its latest pull requests in a row were merged as it first offered them, and which
 was the last that was not, and why. One counts against it when its reader still objected, its checks failed for good, an outside read
 had it repaired, somebody else changed it, it was closed, or the fault came back more than a day after the merge. When only GitHub took main in, it
 counts neither way: a conflict that a person settled there looks the same. Neither does one that went in as part of another pull request. Each machine counts its own, from this version on. The count is there
@@ -209,7 +209,7 @@ merge those yourself. To give your word once for more places, name them:
 { "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
 ```
 
-`openrappter builder on --merge --proven` lets it also merge a fix that **ran on a live member at exactly that commit and held at every
+`raptr builder on --merge --proven` lets it also merge a fix that **ran on a live member at exactly that commit and held at every
 step**, in the few places where such a run says enough (`tried` in `state.ts`). The updater and the gateway are not among them: a run shows
 that they work, not that they still refuse what they must. All of the list above still holds. A run that could not be made counts as none, and a commit that took in main since is
 another commit. It is off until you turn it on, and it never covers approvals, sign-in, pairing, the choice to update without asking,
@@ -233,7 +233,7 @@ what is left in it: what `main` had before that is not looked for.
 ```
 
 Runs you start yourself don't count toward `perDay`. Settings that aren't valid turn the builder off, and
-`openrappter builder` says so. A fault is tried three times at most.
+`raptr builder` says so. A fault is tried three times at most.
 
 `writer` and `reader` can name other programs, as a list of arguments with `{prompt}` where the prompt goes. `repo`
 names another repository (`owner/name`); by default it is the one this copy was installed from.

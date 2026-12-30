@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 import { JSDOM } from 'jsdom';
 
@@ -180,12 +180,14 @@ describe('Navigation consistency', () => {
         expect(href === './' || href === '#' || href === '').toBe(true);
       });
 
-      it('version badge shows v1.9.1', () => {
-        // New index has version in a span, old pages use .logo-badge
-        const badge = doc.querySelector('.logo-badge');
-        const navText = doc.querySelector('nav')?.textContent || '';
-        const hasVersion = badge?.textContent?.includes('v1.9.1') || navText.includes('v1.9.1');
-        expect(hasVersion).toBe(true);
+      it('says which OpenRappter it is about, and where the app is', () => {
+        expect(doc.body.textContent).toMatch(/version 3/);
+        expect(Array.from(doc.querySelectorAll('a')).some(a => a.getAttribute('href') === 'https://kody-w.github.io/openrappter/')).toBe(true);
+        expect(readDoc(file)).not.toContain('OpenRappter-Bar-1.8.0.dmg');
+      });
+
+      it('names no version beside its name, which nobody would keep up to date', () => {
+        expect(doc.querySelector('nav')?.textContent).not.toMatch(/v\d+\.\d/);
       });
     });
   }
@@ -214,9 +216,8 @@ describe('index.html content', () => {
     expect(found.length).toBeGreaterThanOrEqual(5);
   });
 
-  it('mentions 15+ channels', () => {
-    const body = doc.body.textContent!;
-    expect(body).toMatch(/15\+?\s*channel/i);
+  it('promises no more privacy than there is', () => {
+    expect(doc.body.textContent!).not.toMatch(/nothing leaves|never leaves|no data is sent|no accounts/i);
   });
 
   it('has comparison table', () => {
@@ -250,41 +251,16 @@ describe('docs.html content', () => {
     expect(doc.getElementById('agents')).not.toBeNull();
   });
 
-  it('agents section lists 10+ agents', () => {
-    const agentsSection = doc.getElementById('agents');
-    expect(agentsSection).not.toBeNull();
-    // Count h4 or strong elements that name agents
-    const body = agentsSection!.textContent!;
-    const agentNames = ['BasicAgent', 'ShellAgent', 'MemoryAgent', 'WebAgent',
-      'BrowserAgent', 'MessageAgent', 'TTSAgent', 'SessionsAgent',
-      'CronAgent', 'ImageAgent', 'OuroborosAgent'];
-    let found = 0;
-    for (const name of agentNames) {
-      if (body.includes(name)) found++;
-    }
-    expect(found).toBeGreaterThanOrEqual(10);
+  it('agents section lists 10+ agents, all of them there', () => {
+    const named = Array.from(doc.querySelectorAll('#agents td:nth-child(2)')).flatMap(td => td.textContent!.split(', '));
+    expect(named.length).toBeGreaterThanOrEqual(10);
+    const files = ['../typescript/src/agents', '../organs/body'].flatMap(dir => readdirSync(resolve(DOCS_DIR, dir))).map(f => f.replace(/_/g, '').toLowerCase());
+    for (const name of named) expect(files.some(f => [`${name}agent.ts`, `${name}agent.py`, `${name}.ts`].map(n => n.toLowerCase()).includes(f)), name).toBe(true);
   });
 
-  it('has providers section mentioning all 5', () => {
-    const section = doc.getElementById('providers');
-    expect(section).not.toBeNull();
-    const text = section!.textContent!;
-    expect(text).toContain('Copilot');
-    expect(text).toContain('Anthropic');
-    expect(text).toContain('OpenAI');
-    expect(text).toContain('Ollama');
-  });
-
-  it('has channels section mentioning 5+ platforms', () => {
-    const section = doc.getElementById('channels');
-    expect(section).not.toBeNull();
-    const text = section!.textContent!;
-    const platforms = ['Slack', 'Discord', 'Telegram', 'WhatsApp', 'Signal'];
-    let found = 0;
-    for (const p of platforms) {
-      if (text.includes(p)) found++;
-    }
-    expect(found).toBeGreaterThanOrEqual(5);
+  it('says what it can think with, and which apps it answers in', () => {
+    for (const one of ['Copilot', 'Ollama']) expect(doc.getElementById('providers')!.textContent).toContain(one);
+    for (const one of ['Telegram', 'Discord', 'Slack', 'iMessage']) expect(doc.getElementById('channels')!.textContent).toContain(one);
   });
 
   it('has multi-agent section', () => {
@@ -488,4 +464,29 @@ describe('JS validation', () => {
   it('has tab switching logic', () => {
     expect(js).toContain('switchTab');
   });
+});
+
+/* ── What the pages say is there ── */
+describe('docs and tutorial are true', () => {
+  const pages = ['docs.html', 'tutorial.html'];
+  const cli = readFileSync(resolve(DOCS_DIR, '../typescript/src/index.ts'), 'utf-8') + readdirSync(resolve(DOCS_DIR, '../typescript/src/cli')).filter(f => f.endsWith('.ts')).map(f => readFileSync(resolve(DOCS_DIR, '../typescript/src/cli', f), 'utf-8')).join('');
+  for (const page of pages) {
+    it(`${page} names only commands that exist`, () => {
+      const said = Array.from(parseHTML(page).querySelectorAll('pre, code, .terminal-command')).flatMap(e => [...e.textContent!.matchAll(/(?:^|\n)\s*(?:openrappter|raptr) ([a-z][a-z-]*)/g)].map(m => m[1]));
+      expect(said.length).toBeGreaterThan(3);
+      for (const name of new Set(said)) expect(cli, name).toMatch(new RegExp(`command\\(['"\`]${name}\\b`));
+    });
+
+    it(`${page} links only to files that exist`, () => {
+      const files = Array.from(parseHTML(page).querySelectorAll('a[href*="/blob/main/"]')).map(a => a.getAttribute('href')!.split('/blob/main/')[1].split('#')[0]);
+      for (const file of files) expect(existsSync(resolve(DOCS_DIR, '..', file)), file).toBe(true);
+    });
+
+    it(`${page} names only settings that the code reads`, () => {
+      const text = parseHTML(page).body.textContent!;
+      const code = cli + readFileSync(resolve(DOCS_DIR, '../typescript/src/env.ts'), 'utf-8');
+      for (const [name] of text.matchAll(/\b[A-Z]+_[A-Z_]+\b/g)) expect(code, name).toContain(name);
+      expect(text).not.toMatch(/config\.yaml|8765/);
+    });
+  }
 });

@@ -13,6 +13,7 @@ import { hotAgents, log } from '../lan/fold.js';
 import { activeVersion } from '../lan/holdings.js';
 import { pathToFileURL } from 'url';
 import { BasicAgent, grew } from './BasicAgent.js';
+import { layBody } from './body.js';
 import { takeInPython } from './python.js';
 import type { AgentInfo } from './types.js';
 
@@ -82,7 +83,10 @@ export class AgentRegistry {
     this.loaded = true;
     this.refreshFolded();
     this.builtin = builtinFound;
-    if (builtinFound) await takeInPython(this.agents);
+    if (builtinFound) {
+      try { layBody(homeDir()); } catch (error) { console.warn(`The agents that keep this computer well could not be laid down: ${(error as Error).message}`); }
+      await takeInPython(this.agents);
+    }
   }
 
   private refreshFolded() {

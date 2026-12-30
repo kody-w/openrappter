@@ -46,13 +46,13 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
   const paired = peers(home);
   if (!lan.enabled) {
     return paired.length ? [{ name: 'Pack', status: 'warn', message: `LAN is off; ${paired.length} paired machine(s) can't be reached`,
-      detail: 'Run: openrappter lan on' }] : [];
+      detail: 'Run: raptr lan on' }] : [];
   }
   const checks: PackCheck[] = [];
   const up = await listening(lan.port);
   checks.push(up ? { name: 'Pack listener', status: 'pass', message: `Listening on ${lan.port}${BUILD ? ` (build ${BUILD})` : ''}` }
     : { name: 'Pack listener', status: 'fail', message: `LAN is on but nothing listens on ${lan.port}`,
-      detail: 'Run: openrappter gateway start' });
+      detail: 'Run: raptr gateway start' });
   try {
     const health = JSON.parse(readFileSync(join(home, 'lan', 'health.json'), 'utf8')) as {
       at: number; worst?: { ms: number; section: string }; scan?: { at?: number; ms: number; failed?: string; ready: boolean } };
@@ -73,10 +73,10 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     const build = short(kept.checked.target);
     const tried = triedHere(kept, kept.checked.target);
     checks.push(tried ? { name: 'Update', status: 'warn', message: `build ${build} was tried and put back: ${tried.reason}`,
-      detail: `It is tried again ${again(tried)}, or now: openrappter update${tried.own ? '' : ' --force'}` }
+      detail: `It is tried again ${again(tried)}, or now: raptr update${tried.own ? '' : ' --force'}` }
       : kept.checked.behind && !kept.checked.ahead ? { name: 'Update', status: 'warn',
         message: `build ${build} is out (${kept.checked.behind} commit(s) newer, ${channel})`,
-        detail: mode === 'off' ? 'Run: openrappter update' : `This machine ${mode === 'auto' ? 'updates by itself' : 'asks you'} once the pack has proven it. Now: openrappter update` }
+        detail: mode === 'off' ? 'Run: raptr update' : `This machine ${mode === 'auto' ? 'updates by itself' : 'asks you'} once the pack has proven it. Now: raptr update` }
         : { name: 'Update', status: 'pass', message: `on the newest build it knows of (${channel}; updates ${mode === 'off' ? 'off' : mode === 'auto' ? 'by itself' : 'ask first'})` });
   }
   if (kept.checked?.behind && !kept.checked.ahead && onlyProven && mode !== 'off' && !triedHere(kept, kept.checked.target)) waiting = checks.at(-1);
@@ -128,15 +128,15 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     });
   }
   if (waiting && !mayProve) {
-    waiting.detail = `No paired machine says which build it runs, so none can prove one, and this machine ${mode === 'auto' ? 'takes none by itself' : 'does not ask'}. Now: openrappter update`;
+    waiting.detail = `No paired machine says which build it runs, so none can prove one, and this machine ${mode === 'auto' ? 'takes none by itself' : 'does not ask'}. Now: raptr update`;
   }
   for (const stranger of found.filter(p => !paired.some(peer => peer.id === p.id))) {
     checks.push({ name: `Pack: ${stranger.name}`, status: 'warn', message: `On the network at ${stranger.host}:${stranger.port} but not paired`,
-      detail: `Run: openrappter join ${stranger.host}:${stranger.port}` });
+      detail: `Run: raptr join ${stranger.host}:${stranger.port}` });
   }
   if (!paired.length && !found.length) {
     checks.push({ name: 'Pack', status: 'warn', message: 'LAN is on, but no paired or nearby machines',
-      detail: 'Run: openrappter join <host>' });
+      detail: 'Run: raptr join <host>' });
   }
   return checks;
 }

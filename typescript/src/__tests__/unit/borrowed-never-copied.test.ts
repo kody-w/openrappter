@@ -5,7 +5,7 @@ import path from 'path';
 
 // gh CLI unavailable; any token not starting with bad_ is accepted by Copilot.
 vi.mock('child_process', () => ({ exec: vi.fn((_c: string, cb: (e: Error) => void) => cb(new Error('no gh'))) }));
-vi.mock('../../providers/copilot-token.js', () => ({
+vi.mock('../../providers/copilot-token.js', () => ({ CopilotAccessDenied: class extends Error {},
   resolveCopilotApiToken: vi.fn(async ({ githubToken }: { githubToken: string }) => {
     if (githubToken.startsWith('bad_')) throw new Error('invalid token');
     return { token: 'copilot-session', expiresAt: Date.now() + 60_000 };

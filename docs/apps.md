@@ -5,13 +5,13 @@ OpenRappter's [builder](https://github.com/kody-w/openrappter/blob/main/docs/bui
 ## The builder improves an app
 
 ```
-openrappter app add <folder>    # name an app: the top folder of its git repository
-openrappter app turn <name>     # one turn now
-openrappter app                 # each app, its last turn and what waits
-openrappter app take <name>     # put what waits into your version
-openrappter app back <name>     # undo the last take
-openrappter app remove <name>
-openrappter builder on --apps   # turns also start by themselves
+raptr app add <folder>    # name an app: the top folder of its git repository
+raptr app turn <name>     # one turn now
+raptr app                 # each app, its last turn and what waits
+raptr app take <name>     # put what waits into your version
+raptr app back <name>     # undo the last take
+raptr app remove <name>
+raptr builder on --apps   # turns also start by themselves
 ```
 
 It works on no app you did not name, and it needs git 2.38 or newer, macOS or Linux, and `claude` or `copilot`.
@@ -58,7 +58,7 @@ before. Written down again, it is new.
 Two things keep an app from changing:
 
 - **A link in it that leads out of its folder.** Through it a turn on a copy would reach your own files, so none starts and
-  `openrappter app list` names the link.
+  `raptr app list` names the link.
 - **A check that runs a file of the app itself**, such as `["python3", "app.py", "--selftest"]`: what the check runs is never
   changed, so that file stays as it is. Put the tests in files of their own. Every file named in the command, or in the npm
   scripts, the Makefile and the shell scripts it reaches, counts as run, also when the builder does not know the program,
@@ -184,5 +184,5 @@ It lay in `typescript/src/plugins/` from February to December 2026. Nothing but 
 | Gateway methods and web routes (`registerGatewayMethod`, `registerHttpHandler`, `registerRoute`) | No, printed or kept in a list | Nothing; an app has a server of its own if it needs one |
 | Hooks and events (`registerHook`, `emitEvent`, `registerMiddleware`) | Only inside its tests | Nothing for apps; `fault` for what went wrong |
 | Settings and log (`getConfig`, `setConfig`, `getLogger`) | No, a copy in memory and the console | The app's own |
-| Install, enable, disable (`PluginManager`, `~/.openrappter/plugins/`) | No command or start-up code called it | `openrappter app add` and `remove` |
+| Install, enable, disable (`PluginManager`, `~/.openrappter/plugins/`) | No command or start-up code called it | `raptr app add` and `remove` |
 | Asking the owner | Not promised | `card` |

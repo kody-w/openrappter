@@ -33,7 +33,7 @@ export function registerTableCommand(program: Command): void {
   const direct = process.argv[2] === 'table';
   if (direct) program.enablePositionalOptions();
   program.command('table [args...]')
-    .description('Brainstems side by side: status, up, down, ask, race, route, clone')
+    .description('Brainstems side by side: status, up, down, ask, race, route, clone, voice, senses')
     .helpOption(false)
     .allowUnknownOption()
     .action((parsed: string[]) => {

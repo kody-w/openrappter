@@ -5,7 +5,7 @@ export interface FindResults {
   unreached: string[];
   waiting: number;
 }
-export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked', busy: 'Busy', slow: 'slow to answer' };
+export const gateLabel = { inbound: 'Online', 'pull-only': 'Checks in by itself', offline: 'Offline', busy: 'Busy', slow: 'slow to answer' };
 
 type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number> & { bench?: number };
 export function holds(c?: Counts) {

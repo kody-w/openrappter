@@ -2,8 +2,9 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR, ENV_FILE, loadEnv, saveEnv } from './env.js';
-import { AuthProfileStore } from './auth/profiles.js';
+import { HOME_DIR, ENV_FILE, changeEnv, loadEnv } from './env.js';
+import { AuthProfileStore, fetchGitHubUsername } from './auth/profiles.js';
+import { localSettings } from './providers/local-settings.js';
 
 const execAsync = promisify(exec);
 
@@ -27,6 +28,14 @@ export function loadCachedGitHubToken(): string | null {
     }
   } catch { /* no cached token */ }
   return null;
+}
+
+/** The token of the last sign-in here. One that was only found somewhere and kept is none. */
+function signedIn(): string | undefined {
+  try {
+    const { token, source } = JSON.parse(fs.readFileSync(GITHUB_TOKEN_FILE, 'utf-8')) as CachedGitHubToken;
+    return source === 'device_code' && token ? token : undefined;
+  } catch { return undefined; }
 }
 
 /** Load a token from auth-profiles.json (saved by device-code flow via auth.login RPC) */
@@ -62,15 +71,77 @@ export function saveGitHubToken(token: string, source: CachedGitHubToken['source
   } catch { return false; }
 }
 
+const signIns = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
+
+/**
+ * The account that was picked also answers after a restart. A copy in .env that was one of these accounts becomes this one.
+ * Another token there is somebody's own, for example for git, and stays.
+ */
+export async function useSignIn(token: string): Promise<void> {
+  const ours = new Set([loadCachedGitHubToken(), ...new AuthProfileStore().list('copilot').map(p => p.token)]);
+  saveGitHubToken(token, 'device_code');
+  // The installer writes COPILOT_GITHUB_TOKEN with what a sign-in gives (ghu_, gho_). One that somebody made themselves looks other.
+  const isOurs = (key: string, value: string) => ours.has(value) || key === 'COPILOT_GITHUB_TOKEN' && /^gh[uo]_/.test(value);
+  const kept = await loadEnv(), change = signIns.filter(key => kept[key] && kept[key] !== token && isOurs(key, kept[key]));
+  if (change.length) await changeEnv(Object.fromEntries(change.map(key => [key, token])));
+  for (const key of signIns) if (process.env[key] && (ours.has(process.env[key]!) || change.includes(key) && process.env[key] === kept[key])) process.env[key] = token;
+  const first = process.env.COPILOT_GITHUB_TOKEN ?? (change.includes('COPILOT_GITHUB_TOKEN') ? token : kept.COPILOT_GITHUB_TOKEN);
+  if (first && first !== token) {
+    console.warn('COPILOT_GITHUB_TOKEN is set to another sign-in. After a restart that one answers, not the account you picked. Take it out to change that.');
+  }
+}
+
+/** Take the saved copies of this one sign-in away. A sign-in of another account, or of another program, stays. */
+export async function forgetSignIn(token: string): Promise<void> {
+  if (loadCachedGitHubToken() === token) fs.rmSync(GITHUB_TOKEN_FILE, { force: true });
+  const kept = await loadEnv(), gone = signIns.filter(key => kept[key] === token);
+  if (gone.length) await changeEnv(Object.fromEntries(gone.map(key => [key, undefined])));
+  for (const key of signIns) if (process.env[key] === token) delete process.env[key];
+}
+
 export async function saveDeviceLogin(token: string): Promise<void> {
-  if (!saveGitHubToken(token, 'device_code')) throw new Error('Failed to save GitHub credentials');
+  try { await useSignIn(token); } catch { /* the .env copies stay best-effort, as below */ }
+  if (loadCachedGitHubToken() !== token) throw new Error('Failed to save GitHub credentials');
   // The token file is what sign-in needs; the profile (web UI) and .env copies stay best-effort, as before.
   try {
     new AuthProfileStore().add({
       id: `copilot-${Date.now()}`, provider: 'copilot', type: 'device-code', token, default: true,
     });
   } catch { /* non-fatal */ }
-  try { await saveEnv({ ...await loadEnv(), GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  // Somebody's own token there, for git, stays. The token file is asked before it anyway.
+  try { if (!(await loadEnv()).GITHUB_TOKEN) await changeEnv({ GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
+  // Last, because it can take a while: everything is saved by now, whatever happens meanwhile.
+  try {
+    const name = await fetchGitHubUsername(token);
+    if (name) new AuthProfileStore().nameByToken('copilot', token, name);
+  } catch { /* the number stays */ }
+}
+
+/**
+ * A gateway that runs uses a sign-in made meanwhile, by `raptr login`, `onboard` or a phone, without a restart. Only a real
+ * sign-in, not a token that some command found and kept, and only once Copilot takes it: the one in use may work, and this one not.
+ */
+export function watchSignIn(now: () => string | undefined, use: (token: string) => void, every = 2000, again = 60_000): () => void {
+  let known = signedIn(), open: string | undefined, left = 0, next = 0, busy = false;
+  const look = async () => {
+    const token = signedIn();
+    if (token !== known) { known = open = token; left = 5; next = 0; }
+    if (!open || open === now()) { open = undefined; return; }
+    if (Date.now() < next) return;
+    // Somebody's own goes first, as after a restart. The sign-in changes the one in .env a moment after its file, so this is looked at a few times.
+    const first = (await loadEnv()).COPILOT_GITHUB_TOKEN ?? process.env.COPILOT_GITHUB_TOKEN;
+    if (first && first !== open) { if (!--left) open = undefined; return; }
+    const { CopilotAccessDenied, resolveCopilotApiToken } = await import('./providers/copilot-token.js');
+    try { await resolveCopilotApiToken({ githubToken: open, skipCache: true }); } catch (error) {
+      if (error instanceof CopilotAccessDenied) open = undefined; else next = Date.now() + again; // Without a network nobody knows yet.
+      return;
+    }
+    if (signedIn() !== open) return;
+    use(open); open = undefined;
+  };
+  const timer = setInterval(() => { if (busy) return; busy = true; void look().catch(() => {}).finally(() => { busy = false; }); }, every);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /** Check if Copilot is available via direct token exchange (no CLI needed) */
@@ -93,13 +164,19 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * onboard/installer device code flow produces tokens with Copilot access,
  * while GH_TOKEN/GITHUB_TOKEN from gh CLI typically do not.
  */
+/** Not a token that merely lies around: that one has to show first that Copilot takes it. */
+const OWN_SIGN_IN = /^env(?:-file)?:COPILOT_|^credentials$|^auth-profile$|^brainstem$/;
 let borrowNoticeShown = false;
 /** Where the last token resolveGithubToken() returned came from ('brainstem' means borrowed: never save it). */
 let lastTokenSource: string | null = null;
 export function lastResolvedTokenSource(): string | null { return lastTokenSource; }
+/** Whether Copilot took it just now. False: nobody could ask, as without a network. */
+let lastTokenChecked = false;
+export const lastTokenWasChecked = () => lastTokenChecked;
 
 export async function resolveGithubToken(): Promise<string | null> {
   lastTokenSource = null;
+  lastTokenChecked = false;
   // Collect all candidate tokens in priority order, validate the first one that works
   const candidates: { token: string; source: string }[] = [];
 
@@ -147,9 +224,9 @@ export async function resolveGithubToken(): Promise<string | null> {
 
   // 7. gh CLI token (least preferred — usually different OAuth app)
   try {
-    const { stdout } = await execAsync('gh auth token', { windowsHide: true });
+    const { stdout } = await execAsync('gh auth token', { windowsHide: true, timeout: 8000, killSignal: 'SIGKILL' });
     if (stdout.trim()) candidates.push({ token: stdout.trim(), source: 'gh-cli' });
-  } catch { /* gh not available */ }
+  } catch { /* gh not available, or it hangs: every question waits for this */ }
 
   // Deduplicate by token value, preserving priority order
   const seen = new Set<string>();
@@ -160,22 +237,30 @@ export async function resolveGithubToken(): Promise<string | null> {
   });
 
   // Try each candidate — validate with Copilot API, return first that works
+  const { CopilotAccessDenied, resolveCopilotApiToken } = await import('./providers/copilot-token.js');
+  let unknown = false; // Whether one before this could not be asked about.
   for (const candidate of unique) {
     try {
-      const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
       await resolveCopilotApiToken({ githubToken: candidate.token });
       // This token works — sync it to all sources so they stay consistent.
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
       lastTokenSource = candidate.source;
+      lastTokenChecked = true;
       if (candidate.source === 'brainstem') {
-        if (!borrowNoticeShown) console.log('🦖 Using the global brainstem\'s Copilot sign-in');
+        if (!borrowNoticeShown) console.error('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
-      } else if (candidate.source !== 'credentials') {
-        saveGitHubToken(candidate.token, 'device_code');
+      } else if (candidate.token !== cached && !unknown) { // One that is there already keeps its source: a sign-in stays one.
+        saveGitHubToken(candidate.token, candidate.source === 'gh-cli' ? 'gh_cli' : candidate.source === 'auth-profile' ? 'manual' : 'env');
       }
       return candidate.token;
-    } catch {
-      // Token doesn't work with Copilot — try next
+    } catch (error) {
+      // Refused: the next one. Without a network nobody knows, so their own sign-in stays, and no other token is saved over it.
+      if (error instanceof CopilotAccessDenied) continue;
+      unknown = true;
+      if (OWN_SIGN_IN.test(candidate.source)) {
+        lastTokenSource = candidate.source;
+        return candidate.token;
+      }
     }
   }
 
@@ -193,24 +278,10 @@ export async function autoAuthIfNeeded(options?: {
   silent?: boolean;
 }): Promise<string | null> {
   const existing = await resolveGithubToken();
-  if (existing) {
-    // Validate the existing token actually works with Copilot
-    try {
-      const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
-      await resolveCopilotApiToken({ githubToken: existing });
-      // Token is valid — save it to the credentials file if not already there, unless it is the brainstem's:
-      // a borrowed sign-in is read fresh every time and never copied (the brainstem owns and refreshes it).
-      if (!loadCachedGitHubToken() && lastTokenSource !== 'brainstem') {
-        saveGitHubToken(existing, 'env');
-      }
-      return existing;
-    } catch {
-      // Token exists but doesn't work with Copilot — fall through to re-auth
-      if (!options?.silent) {
-        console.warn('🦖 Cached GitHub token rejected by Copilot API — re-authenticating…');
-      }
-    }
-  }
+  if (existing) return existing; // Copilot took it, or nobody could ask just now. Neither needs a new sign-in.
+
+  // With a model on the person's own machine nobody has to sign in; `raptr onboard` still offers it.
+  if (localSettings()) return null;
 
   // No TTY = can't do interactive auth
   if (!process.stdin.isTTY) {
@@ -244,7 +315,7 @@ export async function autoAuthIfNeeded(options?: {
   } catch (err) {
     if (!options?.silent) {
       console.warn(`🦖 Auth failed: ${(err as Error).message}`);
-      console.warn("🦖 Run 'openrappter onboard' for full setup.\n");
+      console.warn("🦖 Run 'raptr onboard' for full setup.\n");
     }
     return null;
   }

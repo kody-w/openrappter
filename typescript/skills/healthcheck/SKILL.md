@@ -33,5 +33,5 @@ curl -s http://localhost:18790/health
 
 ```bash
 # Full diagnostics
-openrappter doctor
+raptr doctor
 ```

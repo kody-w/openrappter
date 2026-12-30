@@ -27,13 +27,13 @@ export function registerAppCommand(program: Command): void {
     const set = buildSettings(home);
     await keepApps(home, [...set.apps, { name: found.name, folder: found.folder }]);
     console.log(`Added ${found.name} (${found.folder}). ${found.check ? `Its check: ${found.check.join(' ')}.` : 'It says no check, so its first turn writes one.'} Turns run its check and what the assistant writes as you, with no sandbox.`);
-    console.log(`One turn now: openrappter app turn ${slug(found.name)}${set.mode !== 'off' && set.appTurns ? '. The builder also takes turns by itself.' : '. By itself: openrappter builder on --apps'}`);
+    console.log(`One turn now: raptr app turn ${slug(found.name)}${set.mode !== 'off' && set.appTurns ? '. The builder also takes turns by itself.' : '. By itself: raptr builder on --apps'}`);
   });
   cmd.command('remove <name>').description('Forget an app. Nothing in its folder changes').action(async (name: string) => {
     const home = homeDir(), set = buildSettings(home);
     if (set.invalid) return refuse('The builder settings in config.json are not valid. Put them right first.');
     const app = findApp(set, name);
-    if (!app) return refuse(`No app is called ${name}. See: openrappter app list`);
+    if (!app) return refuse(`No app is called ${name}. See: raptr app list`);
     await keepApps(home, set.apps.filter(a => a !== app));
     const s = buildState(home);
     delete s.apps[slug(app.name)];
@@ -43,11 +43,11 @@ export function registerAppCommand(program: Command): void {
   cmd.command('list', { isDefault: true }).description('The apps you gave it, and what waits').action(async () => {
     const home = homeDir(), set = buildSettings(home);
     if (set.invalid) return refuse('The builder settings in config.json are not valid. Put them right first.');
-    if (!set.apps.length) return console.log('No app yet: openrappter app add <folder>');
+    if (!set.apps.length) return console.log('No app yet: raptr app add <folder>');
     const all = await lookAtApps(home);
     for (const l of all) console.log(`${l.slug}  ${l.folder}  ${last(l)}${l.memory?.why ? ` (${l.memory.why.replace(/\s+/g, ' ').slice(0, 160)})` : ''}`);
     for (const line of appLines(all)) console.log(line);
-    console.log(set.mode !== 'off' && set.appTurns ? `Turns start by themselves, with ${set.appModel}.` : `Turns start only when you say so, with ${set.appModel}. By itself: openrappter builder on --apps`);
+    console.log(set.mode !== 'off' && set.appTurns ? `Turns start by themselves, with ${set.appModel}.` : `Turns start only when you say so, with ${set.appModel}. By itself: raptr builder on --apps`);
   });
   cmd.command('turn <name>').description('One turn now (uses your coding assistant\'s plan)').action(async (name: string) => say(await turn(homeDir(), deps(), name, { asked: true })));
   cmd.command('take <name>').description('Put what waits into your version, run its check and install it. If that fails, all is as before').action(async (name: string) => say(await take(homeDir(), deps(), name)));

@@ -9,9 +9,9 @@ runs on. Schedulers, watchers, backup scripts and helpers pile up there over the
 notices when one stops.
 
 ```sh
-openrappter device          # which of them fail or hang
-openrappter device --all    # everything that runs here by itself
-openrappter device --json
+raptr device          # which of them fail or hang
+raptr device --all    # everything that runs here by itself
+raptr device --json
 ```
 
 | System | Where it looks | What it can tell |
@@ -32,6 +32,59 @@ Where the look did not get through, it says so: not seen is not well.
 
 A resting gateway looks once an hour. Under **Resting** it then says how many jobs need a hand, and not which: their names and
 paths are private, stay on this machine and go into no finding, message or pull request. Looking changes nothing.
+
+## Keeping its body well
+
+The computer is the body a rappter lives on. Four small `agent.py` files look after it. Each has one job, needs no AI, and also
+looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
+
+```sh
+raptr --task "Health look"                    # disk, load, memory, jobs that fail
+raptr --task "Jobs restart"                   # start what failed again
+raptr --task "CleanUp clear"                  # old download caches, from its own short list
+raptr --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
+raptr --task "ColdStore restore old-films"
+raptr --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
+```
+
+- **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
+  what the card names (for caches: which ones, not their size to the byte): when that changes, nothing is done. A model cannot give
+  it. In a plain Brainstem it could, so there these three only look.
+- **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
+  everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
+  It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a
+  password. No list of those is complete, so look at what the card names. Contents, links, dates and permissions come back;
+  Finder tags do not. A store has two hours: give it very big folders in parts. Not on Windows yet.
+- **Another computer of the pack** can ask for all of this. It hears how much and how many, never names or places.
+- **They are swappable.** They lie in `~/.openrappter/body/`. Change one, replace it or take it out, and the next question knows:
+  no restart. An update leaves a file you changed or removed alone.
+- **So is what came built in.** An `agent.py` in `~/.openrappter/agents/` whose metadata says `"replaces": "Shell"` and whose name is
+  `Shell` takes that agent's place. Take the file out and the built-in one is back.
+
+For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
+and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
+`"says": {"open the notice board": {"action": "open"}}` names sentences that mean exactly one thing. They then work without an AI too, and stand in
+the answer to `raptr "what can you do?"`. Each begins with "open", "show", "start", "play", "read", "check" or "close" and
+goes on with the agent's own name in words (`NoticeBoard`: "notice board"), and none with a word that something built in listens to ("memory", "weather",
+"timer") or with another agent's name beside its own is taken, so that no file gets a sentence that is meant for something else.
+
+## Scheduled jobs without an AI
+
+A job must not stop because an account has nothing left. So OpenRappter does each one in the first of these ways that works:
+
+1. **Its steps are named.** `Health look`, one step on each line: an agent, what it should do, and values only as `name="value"`.
+   Those agents do it, and no AI is asked, ever. With any other word in it, it is a job for an AI.
+2. **An AI does it:** the cloud model, or [a model of your own](local-model.md) when the cloud is out.
+3. **It is practiced.** When an AI took the very same steps twice running, with the same values, those steps are done again
+   without one. The answer says that nobody has read it. Jobs that changed an agent, or sent a message after looking at
+   something, are never repeated this way.
+4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
+   five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
+
+A step that needs your yes puts up its card, and the job goes on from there. When OpenRappter starts anew before you answered,
+that card no longer counts, and the job asks again at its next time. The steps lie in `~/.openrappter/cron-steps.json`,
+readable only by you. The self-builder follows the same rule: an account with nothing left is no failed try, and it uses the
+other assistant when that one can.
 
 ## Found code is memory
 

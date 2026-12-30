@@ -158,7 +158,7 @@ export const mayTurn = (set: Settings, s: State, own: boolean, now = Date.now())
 const changes = (n: number) => `${n} change${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
 /** What the owner has to know or do, one line for each app that has something. */
 export const appLines = (all: Look[]) => all.flatMap(l => l.problem ? [`App ${l.name}: ${l.problem}`] :
-  l.waiting ? [`App ${l.name}: ${changes(l.waiting)}${l.waiting >= maxWaiting ? ', and no more are made until you take or drop them' : ''}: openrappter app take ${l.slug}`] :
+  l.waiting ? [`App ${l.name}: ${changes(l.waiting)}${l.waiting >= maxWaiting ? ', and no more are made until you take or drop them' : ''}: raptr app take ${l.slug}`] :
     l.memory?.outcome === 'refused' && l.memory.refusals >= enough && !l.due ? [`App ${l.name}: two changes in a row were thrown away (${l.memory.why.slice(0, 200)})`] : []);
 
 export const findApp = (set: Settings, name: string) => set.apps.find(a => a.name === name) ?? set.apps.find(a => slug(a.name) === slug(name));
@@ -262,7 +262,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
   if (set.invalid) return no('The builder settings in config.json are not valid. Put them right first.');
   if (process.platform === 'win32') return no('The builder runs on macOS and Linux.');
   const app = findApp(set, name);
-  if (!app) return no(`No app is called ${name}. See: openrappter app list`);
+  if (!app) return no(`No app is called ${name}. See: raptr app list`);
   const team = crew(set);
   if (!team) return no('Not building: no coding assistant found (claude or copilot).');
   const id = slug(app.name), dir = join(folder(home), 'apps', id);
@@ -468,7 +468,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       await own('update-ref', '-m', `openrappter: ${title}`, ref, made, l.tip ?? '0'.repeat(made.length));
       remember(first ? 'check' : 'kept', title, made, { answered: [...new Set([...answered, ...over, ...fault ? [fault.id] : []])] });
       const waiting = Number(await own('rev-list', '--count', '--no-merges', `HEAD..${made}`));
-      return { status: 'kept', message: `${app.name}: kept: ${title}. ${changes(waiting)}: openrappter app take ${id}` };
+      return { status: 'kept', message: `${app.name}: kept: ${title}. ${changes(waiting)}: raptr app take ${id}` };
     } catch (error) {
       if (error instanceof Refused) {
         const patch = throwAway(dir, error.title, error.message, model, error.patch);
@@ -497,7 +497,7 @@ async function atHome(home: string, name: string, act: (l: Look, git: Git, app: 
   if (set.invalid) return no('The builder settings in config.json are not valid. Put them right first.');
   if (process.platform === 'win32') return no('The builder runs on macOS and Linux.');
   const app = findApp(set, name);
-  if (!app) return no(`No app is called ${name}. See: openrappter app list`);
+  if (!app) return no(`No app is called ${name}. See: raptr app list`);
   return atWork(home, set, `app ${slug(app.name)}`, async () => {
     const l = await look(home, set, buildState(home), app), git = ownGit(app.folder);
     if (l.problem && !l.copyOnly) return no(`${app.name}: ${l.problem}.`);
@@ -592,7 +592,7 @@ export const take = (home: string, deps: Deps, name: string) => atHome(home, nam
   Object.assign(s.apps[l.slug], { answered: [], faults: s.apps[l.slug].faults.filter(f => !answered.includes(f)),
     ...s.apps[l.slug].why === wentBack ? { outcome: 'kept', why: 'its owner took it after all' } : {} });
   storeState(home, s);
-  return { status: 'kept', message: `${app.name}: taken${installing ? ' and installed' : ''}:\n${what}\nNot as you like it? openrappter app back ${l.slug}` };
+  return { status: 'kept', message: `${app.name}: taken${installing ? ' and installed' : ''}:\n${what}\nNot as you like it? raptr app back ${l.slug}` };
 });
 
 /** Undo the last take, as long as nothing was built on it. */

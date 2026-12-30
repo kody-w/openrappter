@@ -32,7 +32,7 @@ export function registerBuilderCommand(program: Command): void {
     .option('--proven', 'With --merge: also what ran on a live throwaway member, in the places such a run tries')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
     .option('--grow', 'When nothing is broken, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
-    .option('--apps', 'When nothing of its own waits, also improve the other apps you gave it (openrappter app add <folder>). You take or drop each change')
+    .option('--apps', 'When nothing of its own waits, also improve the other apps you gave it (raptr app add <folder>). You take or drop each change')
     .action(async (opts: { merge?: boolean; proven?: boolean; pack?: boolean; grow?: boolean; apps?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;
@@ -41,10 +41,10 @@ export function registerBuilderCommand(program: Command): void {
       if (opts.proven && !opts.merge) { process.exitCode = 64; return console.error('--proven goes with --merge.'); }
       const before = buildSettings(homeDir()), grew = before.grow && !opts.grow;
       await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow, appTurns: !!opts.apps, mergeProven: !!opts.proven });
-      console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}${opts.apps ? before.apps.length ? ` It also improves ${before.apps.map(a => a.name).join(', ')}; you take or drop what it makes.` : ' You gave it no app yet: openrappter app add <folder>.' : before.appTurns ? ' It leaves your other apps alone now; --apps keeps them.' : ''}`);
+      console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}${opts.apps ? before.apps.length ? ` It also improves ${before.apps.map(a => a.name).join(', ')}; you take or drop what it makes.` : ' You gave it no app yet: raptr app add <folder>.' : before.appTurns ? ' It leaves your other apps alone now; --apps keeps them.' : ''}`);
     });
-  cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(async () => {
+  cmd.command('off').description('Turn it off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
+  cmd.command('status', { isDefault: true }).description('Whether it is on, and what it builds').action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
@@ -84,7 +84,7 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
     .option('--read <file>', 'Repair what somebody found who read and tried it: their words, as a text file (needs the finding or the pull request\'s number)')
     .action(async (id: string | undefined, opts: { read?: string }) => {
-      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: openrappter builder repair <finding or pull request number> --read <file>'); }
+      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: raptr builder repair <finding or pull request number> --read <file>'); }
       const read = opts.read && readFileSync(opts.read, 'utf8').trim();
       if (opts.read && !read) { process.exitCode = 64; return console.error(`${opts.read} is empty.`); }
       const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });
@@ -122,7 +122,7 @@ export function registerBuilderCommand(program: Command): void {
     const done = mended.status !== 'nothing' ? mended : app ? await turn(home, deps, app.name) : await build(home, deps);
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
-    const why = /no coding assistant found|gh is not signed in|gh could not tell/.test(done.message) ? done.message : blind;
+    const why = /no coding assistant found|gh is not signed in|gh could not tell|has nothing left just now/.test(done.message) ? done.message : blind;
     const s = buildState(home);
     s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
     storeState(home, s);

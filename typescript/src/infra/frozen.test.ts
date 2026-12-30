@@ -38,7 +38,7 @@ it('ends a process that never comes round again, and the next run says so once',
   endWhenFrozen(home);
   const list = findings(home);
   expect(list).toMatchObject([{ kind: 'stall', subject: 'frozen gateway', count: 1 }]);
-  if (process.platform !== 'win32') expect(list[0].detail).toContain('still ran: node');
+  if (process.platform !== 'win32') expect(list[0].detail).toMatch(/still ran: .*\bnode\b/);
 }, 60_000);
 
 it('leaves one alone that is only slow, however often, and does not keep it from ending', async () => {

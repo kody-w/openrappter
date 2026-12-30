@@ -1,0 +1,69 @@
+/**
+ * ReminderAgent - reminds a person once, at a time they name, in the chat where they asked. It needs no AI and no approval: nobody else hears of it.
+ */
+import { BasicAgent } from './BasicAgent.js';
+import type { AgentMetadata } from './types.js';
+import { forMember } from '../security/ask-first.js';
+import { scheduler } from './CronAgent.js';
+import { runningJobs } from '../gateway/running-jobs.js';
+import { MOST, OWN, askedIn, cancels, dropReminder, reminderFrom, reminders, setReminder, spoken, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+
+const example = 'For example: remind me tomorrow at 9 to call the bank';
+
+export class ReminderAgent extends BasicAgent {
+  constructor() {
+    const metadata: AgentMetadata = {
+      name: 'Reminder',
+      description: 'Remind the person once at a set time, in this chat. Actions: set (what, when), list, remove (id). For something that comes again and again, use Cron. Look at the clock with ThisComputer before you work out a date.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['set', 'list', 'remove'], description: 'What to do.' },
+          what: { type: 'string', description: "What to remind of (for 'set'), such as 'call the bank'." },
+          when: { type: 'string', description: "When (for 'set'), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm'." },
+          id: { type: 'string', description: "Which one (for 'remove'), as 'list' shows it." },
+        },
+        required: [],
+      },
+    };
+    super('Reminder', metadata);
+  }
+
+  async perform(kwargs: Record<string, unknown>): Promise<string> {
+    const { action = 'list', what, when, id, query } = kwargs as Record<string, string | undefined>;
+    const say = (status: 'success' | 'error', more: object) => JSON.stringify({ status, ...more });
+    // What a person wants to be reminded of is theirs. And a chat sees only its own; all of them only who sits at the command line.
+    if (forMember()) return say('error', { message: 'Reminders stay on their own computer: another member of the pack neither sees nor sets them.' });
+    const here = reminders(askedIn.getStore() ?? (scheduler.jobs ? OWN : undefined));
+    if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
+    if (action === 'remove') {
+      const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];
+      if (named && !meant.length) return say('error', { message: `There is no such ${named.kind}.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
+      if (meant.length > 1) return say('error', { message: `Which one? Nothing was taken away yet:\n${meant.map(one => `- ${spoken(new Date(one.due))}: ${one.what} (${one.id})`).join('\n')}\nSay: Reminder remove ${meant[0].id}` });
+      const it = meant[0] ?? here.find(one => one.id === id?.trim().toLowerCase());
+      if (!it) return say('error', { message: `${id ? `There is no reminder ${id}` : 'Which one?'}${here.length ? `. There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : '. None is set.'}` });
+      dropReminder(it.id);
+      return say('success', { message: `I will not remind you of that: ${it.what}` });
+    }
+    if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
+    const time = what && when ? timeOrHalf(when) : undefined;
+    const timer = !what && query ? timerFrom(query) : undefined;
+    if (timer === 'when') return say('error', { message: 'For how long, or for when? Nothing was set yet. Say it in one sentence: set a timer for 5 minutes' });
+    if (timer === 'short') return say('error', { message: 'I look at the clock only every few seconds, so a minute is the shortest. Nothing was set.' });
+    const it = timer ?? (what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined);
+    if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
+    if (it === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: at 6:30 am' });
+    if (it === 'again') return say('error', { message: 'I can remind you once, not again and again, so nothing was set. Something that comes again is a scheduled job: see Scheduled jobs on the web page.' });
+    const bare = query && !it ? taskOf(query) : undefined;
+    if (bare) return say('error', { message: `When? Nothing was set yet. Say it in one sentence: remind me tomorrow at 9 to ${bare}` });
+    if (!it?.when || !it.what.trim()) return say('error', { message: `I did not understand ${it ? 'when' : 'what or when'}, so nothing was set. ${example}` });
+    const now = Date.now(), at = it.when.getTime();
+    if (at <= now) return say('error', { message: `That time is over (${spoken(it.when)}), so nothing was set.` });
+    if (at > now + 5 * 366 * 86_400_000) return say('error', { message: 'That is more than five years away, so nothing was set.' });
+    if (here.length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
+    const kind = timer && typeof timer === 'object' ? timer.kind : undefined, kept = setReminder(it.what.trim(), it.when, query ?? it.what, kind);
+    // The running gateway says it. From another process: is there one?
+    const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);
+    return say('success', { message: `I will remind you ${spoken(it.when)}: ${kept.what}${kind === 'alarm' ? '\nIt is one message and no alarm clock. Do not count on it to wake you.' : ''}${process.platform === 'win32' && kept.channel === 'webchat' ? `\nWindows shows no notice of it. You find it on OpenRappter's web page, in the chat${kept.sessionId === OWN.sessionId ? ' "reminders"' : ' where you asked'}.` : ''}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: raptr gateway start' : ''}`, id: kept.id });
+  }
+}

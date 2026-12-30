@@ -21,7 +21,7 @@ class TestShellMetadata:
 
     def test_actions_enum(self, agent):
         actions = agent.metadata["parameters"]["properties"]["action"]["enum"]
-        assert set(actions) == {"bash", "read", "write", "list"}
+        assert set(actions) == {"bash", "read", "write", "list", "edit", "search"}
 
 
 # --- Bash execution ---

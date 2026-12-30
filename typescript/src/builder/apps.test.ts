@@ -99,7 +99,7 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
   it('writes a check first, then keeps a change, and leaves the owner\'s copy alone', async () => {
     const before = owners();
     writer(put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log('{"check":["node","--test"],"for":"Works out a tip"}')`);
-    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept', message: expect.stringContaining('1 change waits: openrappter app take tip-jar') });
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'kept', message: expect.stringContaining('1 change waits: raptr app take tip-jar') });
     expect(JSON.parse(git('show', 'ouroboros:openrappter.json'))).toEqual(own);
     expect(told('writer')).toContain('It has no check.');
     expect(buildState(home).runs).toHaveLength(1);
@@ -366,7 +366,7 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     for (let i = 0; i < 5; i++) git('-c', 'user.email=builder@openrappter.invalid', 'commit', '-qm', `${i}`, '--allow-empty');
     git('checkout', '-q', 'mine');
     expect(await one()).toMatchObject({ due: undefined, waiting: 5 });
-    expect(appLines([await one()])).toEqual(['App Tip Jar: 5 changes wait, and no more are made until you take or drop them: openrappter app take tip-jar']);
+    expect(appLines([await one()])).toEqual(['App Tip Jar: 5 changes wait, and no more are made until you take or drop them: raptr app take tip-jar']);
   });
 
   it('starts by itself only when the owner said so, a run is left and nothing of its own waits', async () => {
@@ -386,7 +386,7 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(start).toHaveBeenCalledTimes(1);
     expect(nextApp(await lookAtApps(home)).name).toBe('Tip Jar');
     await turn(home, deps, 'tip-jar');
-    expect(await tend()).toContain('App Tip Jar: 1 change waits: openrappter app take tip-jar');
+    expect(await tend()).toContain('App Tip Jar: 1 change waits: raptr app take tip-jar');
     configure({ mode: 'off', appTurns: true });
     expect(await tend()).toEqual([]);
   });
@@ -495,7 +495,7 @@ describe.skipIf(process.platform === 'win32')('take and back', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('openrappter app', () => {
+describe.skipIf(process.platform === 'win32')('raptr app', () => {
   const cli = async (...args: string[]) => {
     const said: string[] = [];
     vi.spyOn(console, 'log').mockImplementation(text => { said.push(String(text)); });

@@ -81,7 +81,7 @@ export class UpdateAgent extends BasicAgent {
     const message = found.status === 'current' ? `Already on the newest build (${short(found.current)}).`
       : !available ? `Build ${short(found.target)} is out; this copy has its own commits and stays as it is.`
         : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +
-          (before ? ` It was tried here and put back: ${before.reason}.` : ' Run: openrappter update');
+          (before ? ` It was tried here and put back: ${before.reason}.` : ' Run: raptr update');
     if (take) return JSON.stringify({ status: 'success', restart_needed: false, message });
     return JSON.stringify({
       status: available ? 'update_available' : found.status === 'current' ? 'up_to_date' : 'diverged',

@@ -213,7 +213,7 @@ export class OpenRappterApp extends LitElement {
           <h1>${TITLES[this.currentView]}</h1>
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
-            ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: openrappter gateway start'}
+            ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: raptr gateway start'}
           </div>
         </header>
 

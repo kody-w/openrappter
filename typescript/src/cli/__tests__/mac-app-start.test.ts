@@ -20,7 +20,7 @@ it('starts the gateway with the very words the Mac app uses, on the port it name
   const home = mkdtempSync(join(tmpdir(), 'mac-app-start-'));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, OPENRAPPTER_HOME: home, OPENRAPPTER_PACK: '1' };
   delete env.OPENRAPPTER_PORT;
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', ...JSON.parse(`[${words}]`), String(port)], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', ...JSON.parse(`[${words}]`), String(port)], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' });
   let said = '';
   child.stderr.on('data', data => { said += data; });
   const ended = new Promise(done => child.once('close', done));
@@ -31,8 +31,9 @@ it('starts the gateway with the very words the Mac app uses, on the port it name
     }, { timeout: 50_000, interval: 250 });
     expect(child.exitCode, said).toBeNull();
   } finally {
-    child.kill('SIGKILL');
+    // With what it started: its gh or python would go on, and write into the folder that is being removed.
+    try { if (process.platform === 'win32') child.kill('SIGKILL'); else process.kill(-child.pid!, 'SIGKILL'); } catch { /* It has ended. */ }
     await ended;
-    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 60_000);

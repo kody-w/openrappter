@@ -43,7 +43,7 @@ export class PeerError extends Error {
 // These answer with bytes the member first has to gather: git packs a repository for a fetch, and an inventory may
 // need a scan. Shorter than the 30-second check-in, so one slow transfer never overlaps the next.
 const transferTimeout = 20_000;
-const transfers = new Set(['peer.fetch', 'peer.holdings']);
+const transfers = new Set(['peer.fetch', 'peer.holdings', 'peer.estate']);
 
 export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string,
   timeout = transfers.has(method) ? transferTimeout : 5000) {
@@ -73,7 +73,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       let body = '';
       res.setEncoding('utf8').on('data', chunk => {
         body += chunk;
-        const cap = method.startsWith('peer.join') ? 2048 : method === 'peer.fetch' ? 7_500_000 : 4_000_000;
+        const cap = method.startsWith('peer.join') ? 2048 : ['peer.fetch', 'peer.estate'].includes(method) ? 7_500_000 : 4_000_000;
         if (body.length > cap) res.destroy(new Error('Peer reply too large'));
       });
       res.on('error', failed);
@@ -101,7 +101,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         }
         remoteId = id;
         if (bearer) req.setHeader('Authorization', `Bearer ${bearer}`);
-        if (['peer.holdings', 'peer.delivery', 'peer.fetch', 'peer.find'].includes(method)) req.setHeader('X-Absorb', method);
+        if (['peer.holdings', 'peer.delivery', 'peer.fetch', 'peer.find', 'peer.estate'].includes(method)) req.setHeader('X-Absorb', method);
         req.end(JSON.stringify({ method, params }));
       });
     });
@@ -204,7 +204,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
         declined: 'Join declined (Not now).',
         expired: 'Join expired without an answer.',
         busy: 'Member busy or join rate limit reached. Try again later.',
-        conflict: 'Call sign already taken. Choose another with openrappter callsign set.',
+        conflict: 'Call sign already taken. Choose another with raptr callsign set.',
       }[status.data.status]), { code: status.data.status });
     }
     const result = offer.extend({ assigned: automatic.optional() }).safeParse(reply.result);

@@ -9,9 +9,9 @@ runs on. Schedulers, watchers, backup scripts and helpers pile up there over the
 notices when one stops.
 
 ```sh
-openrappter device          # which of them fail or hang
-openrappter device --all    # everything that runs here by itself
-openrappter device --json
+raptr device          # which of them fail or hang
+raptr device --all    # everything that runs here by itself
+raptr device --json
 ```
 
 | System | Where it looks | What it can tell |
@@ -39,12 +39,12 @@ The computer is the body a rappter lives on. Four small `agent.py` files look af
 looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
 
 ```sh
-openrappter --task "Health look"                    # disk, load, memory, jobs that fail
-openrappter --task "Jobs restart"                   # start what failed again
-openrappter --task "CleanUp clear"                  # old download caches, from its own short list
-openrappter --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
-openrappter --task "ColdStore restore old-films"
-openrappter --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
+raptr --task "Health look"                    # disk, load, memory, jobs that fail
+raptr --task "Jobs restart"                   # start what failed again
+raptr --task "CleanUp clear"                  # old download caches, from its own short list
+raptr --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
+raptr --task "ColdStore restore old-films"
+raptr --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
 ```
 
 - **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
@@ -63,6 +63,10 @@ openrappter --task "Health look" --on RAPPTER-3     # the same on another comput
 
 For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
 and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
+`"says": {"open the notice board": {"action": "open"}}` names sentences that mean exactly one thing. They then work without an AI too, and stand in
+the answer to `raptr "what can you do?"`. Each begins with "open", "show", "start", "play", "read", "check" or "close" and
+goes on with the agent's own name in words (`NoticeBoard`: "notice board"), and none with a word that something built in listens to ("memory", "weather",
+"timer") or with another agent's name beside its own is taken, so that no file gets a sentence that is meant for something else.
 
 ## Scheduled jobs without an AI
 

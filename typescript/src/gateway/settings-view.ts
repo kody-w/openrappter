@@ -79,19 +79,19 @@ export function inWords(home: string): PlainSetting[] {
   const say = (name: string, now: () => string | undefined, change: string) => {
     try { const text = now(); if (text) all.push({ name, now: text, change }); } catch { /* left out */ }
   };
-  say('What it thinks with', () => thinksWith(home), process.env.OPENRAPPTER_LOCAL_URL?.trim() ? 'the variable OPENRAPPTER_LOCAL_URL, which goes before the commands' : 'openrappter local setup, local use or local off');
-  say('Questions to you', () => whoAnswers(home), 'openrappter needs auto on, or off; openrappter needs stand-in on, or off');
+  say('What it thinks with', () => thinksWith(home), process.env.OPENRAPPTER_LOCAL_URL?.trim() ? 'the variable OPENRAPPTER_LOCAL_URL, which goes before the commands' : 'raptr local setup, local use or local off');
+  say('Questions to you', () => whoAnswers(home), 'raptr needs auto on, or off; raptr needs stand-in on, or off');
   say('New versions', () => newVersions(home), '"update": { "mode": "ask" }, "auto" or "off" in config.json');
   if (home === homeDir()) say('Starts with the computer', () => {
     const set = autostartInstalled();
     return set === null ? undefined : set ? 'OpenRappter is set to start when this computer does' : 'No, you start it yourself';
-  }, 'openrappter gateway autostart on, or off');
-  say('Your other computers', () => config(home).lan.enabled ? 'It can be reached by those you paired' : 'Not connected', 'openrappter lan on, or off');
+  }, 'raptr gateway autostart on, or off');
+  say('Your other computers', () => config(home).lan.enabled ? 'It can be reached by those you paired' : 'Not connected', 'raptr lan on, or off');
   // Without one its name is the computer's, often somebody's own: not shown, as in the file below.
-  say('Its name in the pack', () => config(home).callsign ?? 'No call sign is set. It goes by a name that is not shown here', 'openrappter callsign set Studio');
+  say('Its name in the pack', () => config(home).callsign ?? 'No call sign is set. It goes by a name that is not shown here', 'raptr callsign set Studio');
   say('Repairs itself', () => buildSettings(home).mode !== 'off' && !enabled(home) ? resting : ({ off: 'No, it only notes what goes wrong', pr: 'It writes repairs. Somebody else puts them in',
     merge: 'It writes repairs, and puts in those that its merge rule allows. The rest wait for somebody' })[buildSettings(home).mode],
-  process.platform === 'win32' ? 'it runs on macOS and Linux only; turn it on on one of those' : 'openrappter builder on (writes repairs), on --merge (also puts them in), or off');
+  process.platform === 'win32' ? 'it runs on macOS and Linux only; turn it on on one of those' : 'raptr builder on (writes repairs), on --merge (also puts them in), or off');
   return all;
 }
 
@@ -109,5 +109,5 @@ export function settingsView(home?: string) {
  * would reach that too. Before, this wrote config.yaml, which nothing reads, or failed.
  */
 export function settingsStay(): never {
-  throw new Error('Settings are shown here, not changed. Use the openrappter commands, or edit config.json in the OpenRappter folder.');
+  throw new Error('Settings are shown here, not changed. Use the raptr commands, or edit config.json in the OpenRappter folder.');
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { chat, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { chat, displayResult, matchAndExecuteAgent, resetChatProvider, meant } from '../../chat.js';
 import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';
@@ -192,9 +192,9 @@ describe('matchAndExecuteAgent', () => {
 
   it('calls an agent by its name only where the message begins with it', async () => {
     for (const name of ['Web', 'Git', 'Update', 'Message']) agents.set(name, createMockAgent(name, 'does its work', name));
-    for (const words of ['How do I make my website load faster', 'What does legitimate mean', 'Give me an update on the history of Rome', 'Write a message to my landlord about the leak', 'Web-based tools explained', 'Compare education in Finland and Norway'])
+    for (const words of ['How do I make my website load faster', 'What does legitimate mean', 'Give me an update on the history of Rome', 'Write a message to my landlord about the leak', 'Web-based tools explained', 'Git is great', 'Web pages are slow', 'The web isn’t what it was', 'Compare education in Finland and Norway'])
       expect(await matchAndExecuteAgent(words, agents), words).toBeNull();
-    for (const [words, name] of [['git status', 'Git'], ['Please use the Web to look it up', 'Web'], ['ask Git: what changed?', 'Git'], ['Update', 'Update']])
+    for (const [words, name] of [['git status', 'Git'], ['Please use the Web to look it up', 'Web'], ['ask Git: what changed?', 'Git'], ['ask Git is it clean', 'Git'], ['Git log of this week', 'Git'], ['Git what has changed', 'Git'], ['Update', 'Update']])
       expect(await matchAndExecuteAgent(words, agents), words).toBe(name);
     agents.set('Weather', createMockAgent('Weather', 'does its work', 'Weather'));
     expect(await matchAndExecuteAgent('What is the weather in Paris?', agents)).toBe('Weather');
@@ -275,7 +275,7 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       expect(mockDeviceCodeLogin).not.toHaveBeenCalled();
       const parsed = JSON.parse(result);
-      expect(parsed.response).toContain('No GitHub token');
+      expect(parsed.response).toContain('raptr onboard');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
@@ -396,7 +396,30 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('openrappter onboard');
+      expect(parsed.response).toContain('raptr onboard');
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
+    }
+  });
+
+  it('greets with what works meanwhile, while the AI service is closed', async () => {
+    vi.doMock('../../env.js', () => ({
+      changeEnv: vi.fn(), loadEnv: vi.fn().mockResolvedValue({}),
+      HOME_DIR: '/tmp/.openrappter', CONFIG_FILE: '/tmp/.openrappter/config.json',
+      ENV_FILE: '/tmp/.openrappter/.env', ensureHomeDir: vi.fn(),
+    }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(),
+      hasCopilotAvailable: vi.fn().mockResolvedValue(true),
+      resolveGithubToken: vi.fn().mockResolvedValue('ghu_token'),
+    }));
+    const { ModelClosedError } = await import('../../providers/model-closed.js');
+    vi.doMock('../../providers/copilot.js', () => ({ ModelClosedError, CopilotProvider: class { async chat() { throw new ModelClosedError(Date.now() + 3_600_000); } } }));
+    const origIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      const { chat } = await import('../../chat.js');
+      expect(await chat('Hello!', mockRegistry)).toMatch(/^The AI service takes no more questions from this account until .*, so I cannot think things over[\s\S]*raptr tools$/);
+      expect(JSON.parse(await chat('hello, tell me a story', mockRegistry)).message).toContain('takes no more questions');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
@@ -462,5 +485,118 @@ describe('a job from the pack while no AI answers', () => {
     expect(cron.execute).toHaveBeenCalledWith({ action: 'list' });
     const outcomes = await form('pack', ['A', 'B'], ['Write me a poem'], async member => member === 'A' ? taskAnswer(await chat('Write me a poem', registry, '', true)) : 'Roses.');
     expect(outcomes.map(o => o.status)).toEqual(['failed', 'answered']); expect(outcomes[0].error).toContain('No AI answers there');
+  });
+});
+
+describe('plain sentences, with no AI asked', () => {
+  const agents = () => new Map(['Shell', 'Memory', 'Weather'].map(name => [name, createMockAgent(name, name)]));
+  const registry = (all: Map<string, BasicAgent>) => ({ getAllAgents: async () => all }) as unknown as Parameters<typeof chat>[1];
+
+  it.each(['remind me tomorrow at 9 to call the bank', 'remind me to run the backup', 'remind me when I get home to feed the cat', 'would you remind me daily to stretch', 'remind me'])('gives to the reminders and to nobody else: %s', async words => {
+    const all = agents().set('Reminder', createMockAgent('Reminder', 'Reminder'));
+    await chat(words, registry(all));
+    for (const [name, agent] of all) if (name !== 'Reminder') expect(agent.execute).not.toHaveBeenCalled();
+    expect(all.get('Reminder')!.execute).toHaveBeenCalledWith({ action: 'set', query: words });
+  });
+
+  it.each(['remind me what the code was', 'remind me again what the code was', 'remind me the wifi code', 'remind me if I paid rent', 'remind me, what was the code?', 'remind me how to open the safe', 'remind me when I have to pay rent', 'remind me when to take my pills', 'remind me when the shop used to open',
+    'remind me about the meeting in 2024', 'remind me about my lesson in English', 'remind me my flight number for tomorrow', 'remind me the name of the book I wanted to read later', 'remind me in which drawer the key is'])('still asks the memory: %s', async words => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
+  });
+
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
+  });
+
+  it('asks which place', async () => {
+    expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
+    const { withoutAi } = await import('../../chat.js'); // In the chat window it is no command.
+    expect(await withoutAi('weather', agents(), new Error('No GitHub token found'))).toBe('Which place? For example: weather in Paris, France');
+  });
+
+  it.each(['list the files in my downloads', 'show me my Downloads', "what's in my downloads folder?"])('lists the folder: %s', async words => {
+    const all = agents();
+    await chat(words, registry(all));
+    expect(all.get('Shell')!.execute).toHaveBeenCalledWith({ action: 'list', path: expect.stringMatching(/[\\/]Downloads$/) });
+  });
+
+  it.each([['what time is it?', 'It is Tuesday, December 29, 2026 at 5:00 AM (Europe/Paris).'], ["What's the date today?", 'It is Tuesday, December 29, 2026.'], ['what day is it', 'It is Tuesday, December 29, 2026.'],
+    ['How much space is left?', '31.5 GB of 245.1 GB are free on this computer.'], ['how much free space do I have on this Mac', '31.5 GB of 245.1 GB are free on this computer.']])('lets the computer answer: %s', async (words, answer) => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    vi.mocked(computer.execute).mockResolvedValue(JSON.stringify({ status: 'success', now: 'Tuesday, December 29, 2026 at 5:00 AM', time_zone: 'Europe/Paris', disk: { free_gb: 31.5, total_gb: 245.1 } }));
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBe(answer);
+  });
+
+  it.each(['what time is it in Tokyo?', 'what is time?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
+    expect(computer.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['It is noon', 'null', '{"status":"error","message":"no"}', '{"now":5,"disk":{"free_gb":"much"}}', new Error('broken')])('goes on when somebody\'s own agent of that name answers in another way: %s', async answer => {
+    const computer = createMockAgent('ThisComputer', 'ThisComputer');
+    if (answer instanceof Error) vi.mocked(computer.execute).mockRejectedValue(answer); else vi.mocked(computer.execute).mockResolvedValue(answer);
+    for (const words of ['what time is it', 'what day is it', 'how much space is left']) expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
+  });
+
+  it('shows JSON that an AI wrote as it is, also at a terminal', async () => {
+    const was = process.stdout.isTTY, log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    process.stdout.isTTY = true;
+    try {
+      await chat('hello', registry(agents())); // No agent did anything.
+      displayResult('{"name":"demo","private":true}');
+      expect(JSON.parse(String(log.mock.calls.at(-1)))).toEqual({ name: 'demo', private: true });
+      const all = agents();
+      vi.mocked(all.get('Weather')!.execute).mockResolvedValue('{"status":"success","sky":"clear"}');
+      await chat('weather in Oslo', registry(all));
+      displayResult('{"status":"success","sky":"clear"}');
+      expect(String(log.mock.calls.at(-1)).trim()).toBe('sky: clear');
+    } finally { process.stdout.isTTY = was; log.mockRestore(); }
+  });
+
+  it('does none of this for another member of the pack', async () => {
+    const all = agents();
+    await chat('list my downloads', registry(all), '', true).catch(() => undefined);
+    expect(all.get('Shell')!.execute).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'list' }));
+  });
+});
+
+describe('one sentence, with an AI that has its tools', () => {
+  const agents = () => new Map<string, never>(['Memory', 'Shell', 'Skills', 'ThisComputer', 'Estate', 'Message'].map(name => [name, {
+    name, metadata: { name, description: 'skills files computer messages memory', parameters: { type: 'object', properties: {}, required: [] } },
+    execute: vi.fn(async () => JSON.stringify({ status: 'success', message: `${name} ran` })),
+  } as never]));
+  const load = async (signedIn: boolean) => {
+    vi.resetModules();
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(signedIn), resolveGithubToken: vi.fn().mockResolvedValue(null) }));
+    vi.doMock('../../providers/local-model.js', async importOriginal => ({ ...await importOriginal<object>(), localSettings: () => undefined }));
+    return import('../../chat.js');
+  };
+  afterEach(() => { vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
+  const guessed = ['delete the old files on my desktop', 'how do I store potatoes?', 'what does the cat eat?', 'send my boss a message that I am ill', 'can you read file a.txt and fix the typo', 'explain the memory of this computer', 'save my marriage', 'store potatoes in the dark', 'cat food is cheap', 'run a marathon with me'];
+
+  it.each(guessed)('goes to the AI and calls no agent for a word in it: %s', async sentence => {
+    const { chat, unanswered } = await load(true), tools = agents(), think = vi.fn(async () => 'thought');
+    expect(await chat(sentence, { getAllAgents: async () => tools } as never, '', false, think)).toBe('thought');
+    expect(think).toHaveBeenCalledWith(sentence); expect(unanswered()).toBe(false);
+    for (const tool of tools.values()) expect((tool as { execute: unknown }).execute).not.toHaveBeenCalled();
+  });
+
+  it.each(guessed)('guesses nothing without an AI either: %s', async sentence => {
+    const { chat, unanswered } = await load(false), tools = agents(), think = vi.fn();
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try { expect(await chat(sentence, { getAllAgents: async () => tools } as never, '', false, think)).toContain('raptr onboard'); } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+    expect(think).not.toHaveBeenCalled(); expect(unanswered()).toBe(true);
+    for (const [name, tool] of tools) if (name !== 'Memory') expect((tool as { execute: unknown }).execute).not.toHaveBeenCalled();
+  });
+
+  it('does not begin again when the AI breaks off after it used a tool', async () => {
+    const { chat, unanswered } = await load(true), think = vi.fn(async () => { throw Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Message', args: {} }] }); });
+    expect(await chat('tell Sam I am late', { getAllAgents: async () => agents() } as never, '', false, think)).toContain('Before that the AI used Message');
+    expect(think).toHaveBeenCalledTimes(1); expect(unanswered()).toBe(true);
   });
 });

@@ -17,6 +17,10 @@ export type Found = {
   downloaded: boolean;
   /** The folder of the repo it is in, or else the second one below the home folder. */
   project: string;
+  /** The other computer it is on. `path` is then where its copy is here, once it was fetched. */
+  on?: string;
+  /** Its bytes were not fetched yet. */
+  missing?: true;
 };
 export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
 
@@ -72,7 +76,7 @@ function inRepo(dir: string): boolean {
 export async function search(root: string, { stop, skip = [], home = userInfo().homedir, waiting: unchosen = new Map() }: { stop?: AbortSignal; skip?: string[]; home?: string; /** Files that wait for the person's choice, and their hash. */ waiting?: Map<string, string> } = {}): Promise<Search> {
   const start = Date.now(), skipped = new Set(skip);
   const all: Found[] = [], secrets: string[] = [], sent: string[] = [];
-  let folders = 0, copies = 0, closed = 0;
+  let folders = 0, closed = 0;
   const project = projectIn(home);
   // Always from the person's home folder, wherever the search began.
   const loose = new Set([home, join(home, 'Downloads'), join(home, 'Desktop')].filter(dir => !inRepo(dir)));
@@ -86,7 +90,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push(path); continue; }
       if (!e.isFile()) continue; // Links lead to something that is found by itself.
       const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && dir !== root ? 'skill'
-        : /^(?!test_|basic_agent)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
+        : /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
       if (!kind) continue;
       try {
         const it = read(kind, path);
@@ -105,7 +109,11 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
     };
     next();
   });
-  const contents = new Set<string>();
-  for (const f of all) { const id = `${f.kind}:${f.sha256}`; if (contents.has(id)) copies++; else contents.add(id); }
-  return { home, found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
+  return together({ home, found: all, copies: 0, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted }, []);
+}
+
+/** A search and what was found elsewhere, with the copies counted over all of it. */
+export function together(s: Search, others: Found[]): Search {
+  const found = [...s.found, ...others].sort((a, b) => a.path.localeCompare(b.path)), contents = new Set(found.map(f => `${f.kind}:${f.sha256}`));
+  return { ...s, found, copies: found.length - contents.size };
 }

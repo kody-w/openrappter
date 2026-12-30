@@ -142,7 +142,7 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
 
   // --- Gateway Client ---
 
-  it('openrappter gateway has required methods', () => {
+  it('raptr gateway has required methods', () => {
     const gatewaySrc = readFile(path.join(uiRoot, 'services', 'gateway.ts'));
     const requiredMethods = [
       'connect',

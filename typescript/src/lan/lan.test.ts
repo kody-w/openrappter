@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomUUID, X509Certificate } from 'node:crypto';
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -713,7 +713,7 @@ describe('LAN peers', () => {
     // B is on the network but not paired: named, with the command to join it.
     const before = await packChecks(home, fake, 0);
     expect(before[0]).toMatchObject({ name: 'Pack listener', status: 'pass' });
-    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: openrappter join ${host}:${b.local.port}` });
+    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: raptr join ${host}:${b.local.port}` });
     await pair(a.local, target(), await show());
     // Paired, answering, advertising, same build: healthy.
     const healthy = await packChecks(home, fake, 0);
@@ -1136,6 +1136,45 @@ describe('LAN peers', () => {
     } finally { await c.stop(); }
   });
 
+  it('says once that a repository is too big to send, and goes on checking in', async () => {
+    const home = a.local.home;
+    const left = join(root, 'left'), right = join(root, 'right');
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const commit = (text: string) => { git(left, 'add', '.'); git(left, 'commit', '-qm', text); };
+    git(root, 'init', '-q', '-b', 'main', left);
+    git(left, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    put(left, 'file', 'base');
+    commit('base');
+    git(root, 'clone', '-q', left, right);
+    git(right, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+    writeFileSync(join(left, 'big'), randomBytes(cap + 1000));
+    commit('big');
+    put(home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
+    addRepo(home, left);
+    addRepo(b.local.home, right);
+    await pair(a.local, target(), await show());
+    const back = peers(b.local.home)[0];
+    await exchange(b.local, back, ['repo:demo']);
+    expect(wanted(b.local.home, back)).toMatchObject([{ kind: 'repo' }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    // Many Git calls in one process: on a busy machine it rightly says that it stalled.
+    const said = () => warn.mock.calls.flat().filter(line => !String(line).includes('stalled'));
+    expect(said()).toEqual([expect.stringContaining('too big to send to B: what is new in it is over 5 MB')]);
+    // What changed since is tried again.
+    git(left, 'reset', '-q', '--hard', 'HEAD~1');
+    put(left, 'file', 'small');
+    commit('small');
+    await freshHoldings(home);
+    await exchange(b.local, back, ['repo:demo']);
+    await a.checkIn();
+    expect(git(right, 'log', '--all', '--format=%s').split('\n')).toContain('small');
+    expect(said()).toHaveLength(1);
+  }, 60_000);
+
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
     const home = a.local.home;
     const left = join(root, 'left');
@@ -1327,6 +1366,19 @@ describe('LAN peers', () => {
     expect(unreachable(Object.assign(new Error('connect'), { code: 'ETIMEDOUT', syscall: 'connect' }))).toBe(true);
     expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
+
+  it('turns nothing on when what was typed is no address or no ID', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home); const file = join(a.local.home, 'config.json');
+    await saveConfig({ lan: { ...settings, enabled: false, port: a.local.port } }, file); const before = readFileSync(file, 'utf8');
+    const were = [process.stdin.isTTY, process.stdout.isTTY]; process.stdin.isTTY = process.stdout.isTTY = true;
+    try {
+      for (const [said, ...args] of [['Use join host', 'mac:99999'], ['Use join host', 'mac:0'], ['Use join host', 'a b'], ['no ID of a member', 'mac', '--pin', 'abc'], ['require a pin', 'mac', '--fallback', 'pc'], ['Use join host', 'mac', '--pin', a.local.id, '--fallback', 'pc:99999']]) {
+        const cli = new Command(); registerLanCommand(cli);
+        await expect(cli.parseAsync(['join', ...args], { from: 'user' })).rejects.toThrow(said);
+      }
+    } finally { [process.stdin.isTTY, process.stdout.isTTY] = were; }
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
 
   it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
@@ -2853,6 +2905,7 @@ process.exit(${code});
     let now = Date.now() + 180_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const news = vi.spyOn(console, 'log').mockImplementation(() => {});
     const ask = () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
     for (let i = 0; i < 640; i++) await ask();
     await expect(ask()).rejects.toMatchObject({ status: 429, retryAfter: '1' });
@@ -2868,8 +2921,8 @@ process.exit(${code});
     expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
-    expect(warnings).toHaveBeenCalledTimes(1);
-    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('busy'));
+    expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
+    expect(warnings).not.toHaveBeenCalled(); // A warning would become a finding here, for what is no fault of this machine.
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);

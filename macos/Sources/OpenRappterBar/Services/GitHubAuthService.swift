@@ -353,7 +353,7 @@ public final class GitHubAuthService {
 
         if !replaced {
             if lines.isEmpty {
-                lines.append("# openrappter environment — managed by `openrappter onboard`")
+                lines.append("# openrappter environment — managed by `raptr onboard`")
                 lines.append("")
             }
             lines.append("GITHUB_TOKEN=\"\(token)\"")

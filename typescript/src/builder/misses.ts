@@ -19,8 +19,8 @@ export type Miss = z.infer<typeof miss>;
 /** Misses every copy knows. Each is public already: a pull request of this repository and what was written on it. */
 const shipped: Miss[] = [{
   pr: 752, head: '15026aa705557bfcb4fc54a92c2031760a7d50e8', base: 'a9615ed41281bdc79ae7d85ddf51d68afac0919b',
-  fault: { kind: 'note', subject: 'openrappter pack dies when a native module is missing, and nothing noticed',
-    detail: "The installed copy had node_modules/better-sqlite3 without its built part. openrappter pack ended with 'Could not locate the bindings file'. The updater should open an in-memory database with the new build before it swaps, doctor should name the missing module and the repair, and a command that does not need the database should not load it." },
+  fault: { kind: 'note', subject: 'raptr pack dies when a native module is missing, and nothing noticed',
+    detail: "The installed copy had node_modules/better-sqlite3 without its built part. raptr pack ended with 'Could not locate the bindings file'. The updater should open an in-memory database with the new build before it swaps, doctor should name the missing module and the repair, and a command that does not need the database should not load it." },
   said: { cause: "better-sqlite3's JavaScript loads even when its built part is missing; only opening a database fails.",
     change: 'The updater opens an in-memory database before it lends its node_modules to the new build and before it swaps; doctor names the repair; pack works without the module.', left: '' },
   found: 'Either of these: (a) with two versions of Node installed, the check asks the Node that runs the command and not the one the gateway runs with, so a healthy module is rebuilt for the wrong version and swapped in, and the gateway loses its database; (b) a machine where the module cannot be built, for example with npm set to ignore-scripts, refuses every new build from then on, although the gateway runs without the module.',

@@ -7,28 +7,28 @@ can approve, use [LAN peers](lan.md) instead.
 ## Pair both ways
 
 1. On **each** computer, install the global Brainstem first, then run
-   `openrappter hatch install` under the account that runs it. This checks
+   `raptr hatch install` under the account that runs it. This checks
    the agent checksum, installs it in the kernel's `AGENTS_PATH` (default
    `agents/`) and creates an identity only once. Use Python 3.10 or newer with
    TLS 1.3 and OpenSSL. On Windows, Git for Windows can supply OpenSSL.
-2. Run `openrappter hatch status`. Check that each name, such as `desk.local`,
+2. Run `raptr hatch status`. Check that each name, such as `desk.local`,
    resolves to that computer from the other one. A display name is not
    necessarily the Bonjour name. Both computers need different names.
-3. Run `openrappter hatch invite` on the desk. Transfer **only** the invitation
-   file it names. On the laptop run `openrappter hatch pair <file>` and type
+3. Run `raptr hatch invite` on the desk. Transfer **only** the invitation
+   file it names. On the laptop run `raptr hatch pair <file>` and type
    the code you see on the desk's screen. Don't take the code from the file
    or the channel that carried it. Invitations expire after five minutes.
 4. Repeat with the laptop issuing the invitation. Each side checks the
    other's certificate, so one invitation isn't enough.
-5. Run `openrappter hatch up` on both machines. With [Hatch pull](organs.md#hatch-pull)
+5. Run `raptr hatch up` on both machines. With [Hatch pull](organs.md#hatch-pull)
    only one machine needs to allow incoming connections on the trusted LAN.
    Never forward port 8443.
 
 ```sh
-openrappter hatch send laptop.local "Review draft"
-openrappter hatch history laptop.local
+raptr hatch send laptop.local "Review draft"
+raptr hatch history laptop.local
 # On the laptop:
-openrappter hatch history desk.local
+raptr hatch history desk.local
 ```
 
 `send` queues text locally. Pending means the other side hasn't acknowledged
@@ -40,7 +40,7 @@ under `OPENRAPPTER_HOME`) private. It holds keys, pins and the local mailbox.
 
 ## When messages don't arrive
 
-`openrappter hatch status` shows paired names, local ports accepting TCP and
+`raptr hatch status` shows paired names, local ports accepting TCP and
 the last sync check. A check isn't a delivery receipt. Check name resolution,
 local network permission, guest Wi-Fi isolation and the firewall on **both**
 machines. Wi-Fi, Ethernet and VPNs can all have private addresses. The
@@ -50,7 +50,7 @@ pairing changes or a listener dies. Don't run the agent's separate
 
 The service runs as your user through launchd, Task Scheduler or systemd.
 See `hatch/service.log` in the profile's parent directory for listener
-errors. `openrappter hatch down` stops the service without deleting messages
+errors. `raptr hatch down` stops the service without deleting messages
 or pairings. To forget a device, stop both services and run
 `python hatch_agent.py revoke <other-name>.local` from each agents folder.
 Revoking doesn't erase history or pending messages.

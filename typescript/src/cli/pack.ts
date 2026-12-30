@@ -24,16 +24,16 @@ export function brief(pack: PackStatus, now = Date.now()): string[] {
     ...peers.map(p => [p.name, oses[p.os ?? ''] ?? p.os ?? '', p.status === 'offline' ? `${state.offline}, ${ago(p.lastSeen, now)}` : state[p.status]]),
   ], wide = [0, 1].map(i => Math.max(...rows.map(r => r[i].length)) + 2);
   const waits = [
-    ...(pack.gate ?? []).map(g => { const m = Math.max(0, Math.floor((now - g.firstSeen) / 60_000)); return `${g.name} wants to join, at the gate for ${Math.floor(m / 60)}h ${m % 60}m: openrappter needs list`; }),
-    ...pack.openCards ? [`${some(pack.openCards, 'question waits', 'questions wait')} for your answer: openrappter needs list`] : [],
-    ...pack.visits.length ? [`${some(pack.visits.length, 'step needs', 'steps need')} somebody at a computer: openrappter visit list`] : [],
+    ...(pack.gate ?? []).map(g => { const m = Math.max(0, Math.floor((now - g.firstSeen) / 60_000)); return `${g.name} wants to join, at the gate for ${Math.floor(m / 60)}h ${m % 60}m: raptr needs list`; }),
+    ...pack.openCards ? [`${some(pack.openCards, 'question waits', 'questions wait')} for your answer: raptr needs list`] : [],
+    ...pack.visits.length ? [`${some(pack.visits.length, 'step needs', 'steps need')} somebody at a computer: raptr visit list`] : [],
   ];
   return ['🦖 Your computers', '', ...rows.map(r => `  ${r[0].padEnd(wide[0])}${r[1].padEnd(wide[1])}${r[2]}`), '',
     ...waits.length ? [...waits.map(w => `  ${w}`), ''] : [],
     ...!peers.length ? ['  Only this one so far. To add another, run this there:', '',
       ...Object.entries(pack.hatchery).filter(([os]) => os !== 'Linux').flatMap(([os, command]) => [`  ${os.replace('macOS', 'Mac or Linux')}`, `  ${command}`, '']),
-      ...local.lan ? [] : ['  And here, once: openrappter lan on', '']] : [],
-    'Everything about them: openrappter pack --all'];
+      ...local.lan ? [] : ['  And here, once: raptr lan on', '']] : [],
+    'Everything about them: raptr pack --all'];
 }
 
 export function registerPackCommand(program: Command) {
@@ -124,6 +124,6 @@ export function registerPackCommand(program: Command) {
       result.hits.forEach(line);
       result.unreached.forEach(line);
       if (!result.hits.length) line('No matches in replies so far.');
-      line(`openrappter pack find --answers ${result.id}`);
+      line(`raptr pack find --answers ${result.id}`);
     });
 }

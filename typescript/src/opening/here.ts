@@ -13,6 +13,7 @@ import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '../local-setup.js';
 import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
+import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
@@ -62,9 +63,10 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     find: async () => {
       const set = localSettings();
       const [token, here, pack] = await quietly(() => Promise.all([set?.only ? null : within(12_000, resolveGithubToken(), null), within(5000, find(), []), within(5000, sharedModels(), [])]));
-      return { token, here, pack };
+      const closed = closedNow(token);
+      return { token, here, pack, ...(closed ? { closed: untilWhen(closed.until) } : {}) };
     },
-    local: () => localSettings(),
+    local: () => { const set = localSettings(); return set && { ...set, fixed: !!process.env.OPENRAPPTER_LOCAL_URL?.trim() }; },
     there: url => within(5000, quietly(async () => url.startsWith(PACK) ? (await sharedModels()).some(m => m.url === url)
       : (await fetch(`${url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(4000) })).status < 500), false),
     keepLocal: set => saveLocal({ only: false, ...set }),
@@ -79,10 +81,11 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       return download(model, say);
     },
     signIn: async show => {
-      const { deviceCodeLogin } = await import('../providers/copilot-auth.js'), { resolveCopilotApiToken } = await import('../providers/copilot-token.js');
+      const { deviceCodeLogin } = await import('../providers/copilot-auth.js'), { CopilotAccessDenied, resolveCopilotApiToken } = await import('../providers/copilot-token.js');
       let refresh: string | undefined;
       const token = await deviceCodeLogin((code, url) => show(code, url), { onRefreshToken: value => { refresh = value; } });
-      await resolveCopilotApiToken({ githubToken: token, skipCache: true });
+      // Only a refusal counts. On a bad line the code they just typed is not lost.
+      await resolveCopilotApiToken({ githubToken: token, skipCache: true }).catch(error => { if (error instanceof CopilotAccessDenied) throw error; });
       await saveDeviceLogin(token);
       if (process.env.OPENRAPPTER_ONBOARD_BRAINSTEM === 'true' && brainstemSharingEnabled()) shareWithBrainstem(token, refresh);
       return token;
@@ -102,6 +105,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
       if (token) assistant.setGithubToken(token);
       return said(await assistant.getResponse(question, undefined, FIRST_MEETING, 'opening'));
     }),
+    alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     running: () => gatewayRunning(),

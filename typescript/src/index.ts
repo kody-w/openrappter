@@ -2,6 +2,7 @@ import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
 import { exec, spawn } from 'child_process';
+import { setPriority } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -10,15 +11,15 @@ import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
 import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { autoAuthIfNeeded, resolveGithubToken, watchSignIn } from './copilot-check.js';
+import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
-import { readWords, refuseUnknownWords } from './words.js';
+import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
@@ -38,15 +39,17 @@ import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
+import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
-import { plainHelp } from './help.js';
+import { placeNames } from './names.js';
+import { plainHelp, sayWhatIsMissing } from './help.js';
 import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
-import { gatewayAlive, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -54,7 +57,7 @@ import { thisMachine } from './visits/index.js';
 const execAsync = promisify(exec);
 
 const EMOJI = '🦖';
-const NAME = 'openrappter';
+const NAME = 'raptr';
 
 // Initialize agent registry
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,11 +107,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Without a sign-in nothing can answer. With one, only an answer shows that it does: there may be no credits.
   if (!githubToken && !localSettings()) (await import('./gateway/model-state.js')).markModel(false);
   if (githubToken) {
-    log(`${EMOJI} Copilot token validated`);
+    log(lastTokenWasChecked() ? `${EMOJI} Copilot token validated` : `${EMOJI} Signed in to GitHub Copilot, but it cannot be reached just now`);
   } else if (localSettings()) {
     log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {
-    console.warn(`${EMOJI} No GitHub token found. Run 'openrappter onboard' to set up Copilot.`);
+    console.warn(`${EMOJI} No GitHub token found. Run 'raptr onboard' to set up Copilot.`);
   }
 
   const assistant = new Assistant(agents, {
@@ -319,7 +322,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await activeAssistant.getResponse(prompt, undefined, undefined, chatKey);
+        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';
@@ -560,6 +563,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
+  const reminds = () => void remind(assistant, channelRegistry, server).catch(error => console.error('Could not remind:', error));
+  reminds();
+  setInterval(reminds, 10_000).unref();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
@@ -568,6 +574,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const live = async () => {
     try {
       const home = homeDir();
+      (await import('./estate/over-brainstem.js')).recheck(home, true); // Those over the Brainstem have a history of their own.
       if (!identity(home)) {
         const token = owner ? undefined : await resolveGithubToken();
         owner ??= token ? await fetchGitHubUsername(token) : undefined;
@@ -588,6 +595,24 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
 
+  // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
+  let tending = false, traded = Date.now();
+  const tend = async () => {
+    if (tending) return;
+    tending = true;
+    try {
+      const { due, tradeAll } = await import('./estate/everywhere.js'), { config, localPeer } = await import('./lan/peers.js'), home = homeDir(), { lan } = config(home);
+      if (due(home)) await new Promise<void>(done => {
+        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, timeout: 20 * 60_000 });
+        if (child.pid) try { setPriority(child.pid, 10); } catch { /* It runs as the others do. */ }
+        child.once('error', () => done()).once('exit', () => done());
+      });
+      // Also when nothing is shared here yet: another computer may be asking, and may have no way in.
+      else if (lan.enabled && Date.now() - traded > 5 * 60_000) { traded = Date.now(); await tradeAll(await localPeer(home, lan)); }
+    } catch (error) { console.error('Could not look after the estate:', error instanceof Error ? error.message : error); } finally { tending = false; }
+  };
+  setInterval(() => void tend(), 20_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
   const { JobWaits } = await import('./cron/types.js');
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
@@ -599,8 +624,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       execute: async (agentId, message, job) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
-          const result = await automation.run(job, id => id === 'Assistant' || id === NAME);
-          const content = agentId === 'Assistant' || agentId === NAME ? result.split('|||VOICE|||')[0].trim() : result;
+          const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
+          const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
           console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
           return content;
         } catch (err) {
@@ -815,7 +840,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 // ═══════════════════════════════════════════════════════════════════════════════
 
 program
-  .name('openrappter')
+  .name('raptr')
   .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
   .version(VERSION);
 
@@ -823,8 +848,13 @@ program
 program
   .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
+  .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
+  .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('-m, --model <model>', 'Which model answers')
+  .option('-c, --continue', 'Go on with the last conversation of this folder')
+  .option('-r, --resume <id>', 'Go on with this conversation')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
-  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
+  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: raptr formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
@@ -882,13 +912,30 @@ program
       return;
     }
 
-    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
+    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
+
+    if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
+    if (options.print || options.continue || options.resume) {
+      const { Chat } = await import('./terminal/chats.js');
+      const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
+      if (options.resume && !before) throw new Error(`There is no conversation ${options.resume}. Those there are: raptr, then /resume`);
+      const said = words.join(' ');
+      if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
+      const { piped, printAnswer } = await import('./terminal/print.js');
+      const given = await piped();
+      if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
+      stay();
+      const { assistant, agents } = await thinker(true, false, true);
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
+      return;
+    }
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
       if (!agent) {
-        console.error(`Agent '${options.exec}' not found. Those there are: openrappter tools`);
+        console.error(`Agent '${options.exec}' not found. Those there are: raptr tools`);
         process.exitCode = 2;
         return;
       }
@@ -926,7 +973,7 @@ program
       if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
         const url = `http://127.0.0.1:${running}`;
         const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
-        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (openrappter gateway stop), then: openrappter gateway start. A copy from source needs npm run build:page first.`);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (raptr gateway stop), then: raptr gateway start. A copy from source needs npm run build:page first.`);
         console.log(`${EMOJI} ${url}`);
         openPage(url);
         return;
@@ -986,7 +1033,11 @@ program
       return;
     }
     if (message) {
-      const response = await chat(message, registry);
+      const response = await chat(message, registry, '', false, async task => {
+        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
+        const { answer } = await answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
+      });
       displayResult(response);
       if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
@@ -1019,6 +1070,7 @@ registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerLocalCommand(program);
 registerEstateCommand(program);
+registerRarsCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -1057,6 +1109,7 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
+      { path: path.join(HOME_DIR, 'memory-removed.json'), label: 'what a clean-up took out of the memory' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];
@@ -1094,8 +1147,8 @@ program
     }
 
     console.log(`\n${EMOJI} Reset complete (${deleted} files removed).`);
-    console.log('  If its service runs, it remembers until you say: openrappter gateway restart');
-    console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
+    console.log('  If its service runs, it remembers until you say: raptr gateway restart');
+    console.log(`  Run ${chalk.bold('raptr onboard')} to set up again.\n`);
   });
 
 // Status command
@@ -1113,11 +1166,13 @@ async function statusCommand(): Promise<void> {
   console.log(`  Home:     ${HOME_DIR}`);
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
+  const { running, lines } = await gatewayStatus();
+  console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
   const local = localSettings();
-  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
-  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
+  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
+  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
+  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);
@@ -1125,22 +1180,32 @@ async function statusCommand(): Promise<void> {
   console.log('');
 }
 
-// Interactive mode — direct-API chat with streaming (no gateway needed)
-async function interactiveMode(): Promise<void> {
+/** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
+/** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
+/** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
-  const githubToken = await autoAuthIfNeeded();
-
+  const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
-  const assistant = new Assistant(agents, {
+  const { place } = await import('./terminal/place.js');
+  return { agents, assistant: new Assistant(agents, {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-  });
+    maxToolRounds: 50,
+    place: () => place(),
+    ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
+  }) };
+}
 
+// Interactive mode — direct-API chat with streaming (no gateway needed)
+async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ assistant, emoji: EMOJI, name: NAME, version: VERSION });
+  await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+    commands: [...program.commands.map(command => command.name()), ...rarNames()] });
+  process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }
 
 // Bar command — launch macOS bar app or TUI bar
@@ -1240,8 +1305,14 @@ const execWords = args[0] === '--exec' && args.length > 2 && !args[2].startsWith
 // and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
 program.enablePositionalOptions();
 plainHelp(program);
+sayWhatIsMissing(program);
 refuseUnknownWords(program);
-program.parseAsync(args, { from: 'user' }).catch(error => {
+placeNames();
+const wrong = (error: unknown) => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
-});
+};
+// `raptr pi …` is another program: nothing of this one reads its words.
+let gone = false;
+try { gone = runRar(args); } catch (error) { gone = true; wrong(error); }
+if (!gone) program.parseAsync(helpWords(args, program), { from: 'user' }).catch(wrong);

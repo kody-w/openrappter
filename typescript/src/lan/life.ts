@@ -8,7 +8,7 @@ import { readRegular, secret } from './holding-files.js';
 const keep = 10;
 const most = 4096;
 // Words also count in a sentence. Then the shapes of well-known keys, and an address with its password in it.
-const keyLike = new RegExp([
+export const keyLike = new RegExp([
   String.raw`passw|passphrase|passcode|\b(?:pin|pwd|otp|2fa|cvv)\b|secret|token|api[_ -]?key|credential|authorization|cookie|one[- ]time|(?:login|verification|security) code`,
   String.raw`AKIA[0-9A-Z]{12}|AIza[\w-]{20}|xox[a-z]-[\w-]{8}|\beyJ[\w-]{8,}\.|://[^\s/@]*:[^\s/@]+@`].join('|'), 'i');
 const place = (home: string, name: string) => join(home, 'life', `${name}.jsonl`);

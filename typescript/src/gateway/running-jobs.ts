@@ -5,10 +5,10 @@ import type { CronJobs } from './cron-jobs.js';
 
 type Answer = { result?: unknown; error?: { message?: string } };
 
-/** The jobs of the gateway that runs for this home, asked from another process, such as `openrappter tools run Cron`. */
+/** The jobs of the gateway that runs for this home, asked from another process, such as `raptr tools run Cron`. */
 export function runningJobs(send: typeof fetch = fetch): { [K in keyof CronJobs]: (...args: Parameters<CronJobs[K]>) => Promise<Awaited<ReturnType<CronJobs[K]>>> } {
   const call = async (method: string, params: object = {}): Promise<any> => { // eslint-disable-line @typescript-eslint/no-explicit-any
-    const off = new Error('Jobs run in OpenRappter\'s background service, and it is not running. Start it with: openrappter gateway start');
+    const off = new Error('Jobs run in OpenRappter\'s background service, and it is not running. Start it with: raptr gateway start');
     let port: unknown, run: unknown;
     // Only the one that wrote this down in this home: another may listen on the usual port, with jobs of somebody else.
     try { ({ port, run } = JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8')) as { port?: unknown; run?: unknown }); } catch { throw off; }

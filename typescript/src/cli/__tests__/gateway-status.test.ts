@@ -7,6 +7,7 @@ import { Command } from 'commander';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gatewayStatus, registerGatewayCommand } from '../gateway.js';
 import { registerLeaseCommand } from '../lease.js';
+import { refuseUnknownWords } from '../../words.js';
 
 let home: string;
 const open: Server[] = [];
@@ -22,7 +23,7 @@ afterEach(() => { for (const server of open.splice(0)) { server.closeAllConnecti
 
 it('says whether it runs, and what to do when not', async () => {
   vi.stubEnv('OPENRAPPTER_PORT', String(await free()));
-  expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining('openrappter gateway start'), expect.stringContaining('Starts with the computer')] });
+  expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining('raptr gateway start'), expect.stringContaining('Starts with the computer')] });
   const other = await serve({ hello: 'from something else' });
   vi.stubEnv('OPENRAPPTER_PORT', String(other));
   expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining(`Another program uses its port, ${other}`), expect.anything()] });
@@ -66,5 +67,6 @@ it('gives no advice that would do harm: during an update, or beside the start fi
 it('starts nothing for a word it does not know', async () => {
   const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
   registerGatewayCommand(program);
-  await expect(program.parseAsync(['gateway', 'stat'], { from: 'user' })).rejects.toThrow('There is no "gateway stat". There are: ');
+  refuseUnknownWords(program);
+  await expect(program.parseAsync(['gateway', 'stat'], { from: 'user' })).rejects.toThrow('"stat" means nothing to raptr gateway');
 });

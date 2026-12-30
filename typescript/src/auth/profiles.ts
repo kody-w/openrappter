@@ -134,7 +134,7 @@ export class AuthProfileStore {
     this.save();
   }
 
-  /** Before each use: `openrappter login` writes here too while a gateway runs. */
+  /** Before each use: `raptr login` writes here too while a gateway runs. */
   load(): void {
     try {
       if (fs.existsSync(this.profilesPath)) {

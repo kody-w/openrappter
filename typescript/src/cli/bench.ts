@@ -10,8 +10,8 @@ function others(b: Bench) {
 }
 
 export function registerBenchCommand(program: Command) {
-  const bench = program.command('bench').description('Declare work alongside the pack');
-  bench.command('open').requiredOption('--who <worker>').requiredOption('--intent <text>').option('--repo <path>')
+  const bench = program.command('bench').description('Who is working on what, so that several helpers do not get in each other\'s way');
+  bench.command('open').description('Say what you start working on').requiredOption('--who <worker>').requiredOption('--intent <text>').option('--repo <path>')
     .action(({ who, intent, repo }) => {
       const b = declare(homeDir(), who, intent, repo);
       for (const other of others(b)) {
@@ -20,14 +20,16 @@ export function registerBenchCommand(program: Command) {
       }
       line(b.id);
     });
-  bench.command('beat <id>').action((id: string) => { updateBench(homeDir(), id); });
-  bench.command('close <id>').option('--note <text>').action((id: string, opts: { note?: string }) => {
+  bench.command('beat <id>').description('Say that you are still at it').action((id: string) => { updateBench(homeDir(), id); });
+  bench.command('close <id>').description('Say that you are done').option('--note <text>').action((id: string, opts: { note?: string }) => {
     const b = updateBench(homeDir(), id, opts);
     if (others(b).length) meanwhile(b).forEach(line);
     line(`Closed ${id}`);
   });
-  bench.command('list').option('--all', 'Include paired machines').action(({ all }) => {
-    for (const { bench } of packBenches(homeDir(), !!all)) {
+  bench.command('list').description('What is being worked on now').option('--all', 'Include paired machines').action(({ all }) => {
+    const open = packBenches(homeDir(), !!all);
+    if (!open.length) console.error(`${all ? 'Nobody' : 'Nobody on this computer'} has said that they are working on something.${all ? '' : ' For the others too: --all'}`); // Not on stdout, which scripts read.
+    for (const { bench } of open) {
       benchLines(bench).forEach(line);
       line(bench.id);
     }

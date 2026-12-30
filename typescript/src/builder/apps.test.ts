@@ -145,6 +145,8 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     ['what decides which tests run', () => writer(mends + newTest + put('package.json', '{"type":"commonjs"}') + says()), /changes what decides which tests run, .*: package\.json/],
     ['what the app says to leave alone', () => writer(mends + newTest + put('data/old.txt', 'x') + says()), /says to leave alone: data\/old\.txt/],
     ['private text', () => writer(mends + newTest + put('note.md', 'Ask Kitchen-Box') + says()), /private text: a name or address of this pack/],
+    ['private text after a new line', () => writer(mends + newTest + says({ wrong: 'It said\n/root/abc' })), /private text/],
+    ['a key in quotes', () => writer(mends + newTest + says({ change: `secret="${'a1B2'.repeat(10)}"` })), /private text/],
     ['nothing changed', () => writer(says()), /no file changed/],
     ['a reader who objects', () => reader(`console.log('{"ok":false,"problems":["tip.cjs: a refund is lost"]}')`), /a refund is lost/],
     ['a reader who says yes and objects', () => reader(`console.log('{"ok":true,"problems":["tip.cjs: a refund is lost"]}')`), /a refund is lost/],

@@ -396,7 +396,8 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       const alone = changed.filter(c => about.leaveAlone.some(p => under(c.path, p))), beside = changed.filter(c => c.kind !== 'A' || !isTest(c.path));
       const hidden = (await inWork('ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z')).split('\0')
         .filter(x => x && !/(^|\/)(node_modules|dist|build|target|coverage|__pycache__|\.pytest_cache|\.DS_Store|\.openrappter-build)(\/|$)|\.(pyc|log)$/.test(x));
-      const leak = privateWhere(home, [...addedLines(diff), ...changed.map(c => c.path), JSON.stringify(answer, null, 1)].join('\n'));
+      // As it is written, too: in JSON a new line or a quote before a name or a key hides it.
+      const leak = privateWhere(home, [...addedLines(diff), ...changed.map(c => c.path), JSON.stringify(answer, null, 1), ...Object.values(answer).flat().map(String)].join('\n'));
       const wrong = [
         !changed.length && !first && 'It said it changed something, but no file changed',
         changed.length > maxFiles && `It touches ${changed.length} files; at most ${maxFiles}`,

@@ -219,13 +219,16 @@ def programs(own, left):
                         raise ValueError("its %s is not there" % part)
             icon = str(about.get("icon") or "")  # A sign, or a picture of its own. One that does not go gives way to the first letter, and costs nothing else.
             drawn = re.search(r"\\.([a-z0-9]{3,4})$", icon.lower())
-            if drawn:
-                picture, icon = os.path.realpath(os.path.join(folder, icon)), ""
-                if drawn.group(1) in ("svg", "png") and picture.startswith(os.path.realpath(folder) + os.sep) and os.path.isfile(picture) and os.path.getsize(picture) <= 65536:
+            icon, picture = "" if drawn or icon.startswith("data:") else icon[:8], os.path.join(folder, icon)
+            try:
+                picture = os.path.realpath(picture)
+                if drawn and drawn.group(1) in ("svg", "png") and picture.startswith(os.path.realpath(folder) + os.sep) and os.path.isfile(picture) and os.path.getsize(picture) <= 65536:
                     with open(picture, "rb") as f:
                         icon = "data:image/%s;base64,%s" % ("svg+xml" if drawn.group(1) == "svg" else "png", base64.b64encode(f.read(65536)).decode())
+            except (OSError, ValueError):
+                pass
             words = lambda key: " ".join(re.sub("[\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]", "", str(about.get(key) or "")).split())  # Nothing turns the direction of what is read.
-            found[which] = {"id": which, "name": (words("name") or which)[:60], "summary": words("summary")[:300], "icon": icon if icon.startswith("data:") else icon[:8], "place": about.get("place") if type(about.get("place")) is int else 100, "try": words("try")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
+            found[which] = {"id": which, "name": (words("name") or which)[:60], "summary": words("summary")[:300], "icon": icon, "place": about.get("place") if type(about.get("place")) is int else 100, "try": words("try")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
                             "asks": [str(word).lower()[:40] for word in about.get("asks") or [] if str(word).strip()][:40] if isinstance(about.get("asks") or [], list) else [], **files}
         except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
@@ -245,10 +248,11 @@ def meant(apps, words):
         open_, shut = ("" if ord(c) >= 0x2e80 or not re.match(r"\\w", c) else edge for c, edge in ((word[0], r"(?<!\\w)"), (word[-1], r"(?!\\w)")))  # Chinese and Japanese put no spaces.
         return re.search(before + open_ + re.escape(word) + shut + after, said)
 
-    if not said:
+    if not said or re.match(r"(?:please )?(?:do not|don['’]t|never)\\b", said):
         return None
     able = {which: one for which, one in apps.items() if "agent" in one}
-    named = [which for which, one in able.items() if find(one["name"], r"^(?:please )?", r"(?=\\s*(?:[:,]|$))") or find(one["name"], r"(?<!\\w)(?:in|with|use|using|open|start|ask|tell) (?:the |my )?")]
+    named = [which for which, one in able.items() if find(one["name"], r"^(?:please )?", r"(?=\\s*(?:[:,]|$))") or find(one["name"], r"(?<!\\w)(?:in|with|use|using|open|start|ask|tell) (?:the |my )?")
+             or re.search(r"\\b(?:to|on|into|from) (?:the |my )?%s(?!\\w)" % re.escape(one["name"]), str(words)) and one["name"] != one["name"].lower()]  # "… to Notes", written like the name.
     if named:
         return named[0] if len(named) == 1 else None
     best = []
@@ -298,7 +302,7 @@ def computer(room):
     def perform(self, app="", input=None, **more):
         if not str(app or "").strip() and input:  # Nobody has to know which application does it. Plain words only: fields are for one that is named.
             words = input.get("ask") if isinstance(input, dict) and len(input) == 1 else input
-            app = meant(apps, words) or "" if isinstance(words, str) and not re.match(r"\\s*[\\[{]", words) else ""
+            app = meant(apps, words) or "" if isinstance(words, str) and not re.match(r"\\s*(?:[\\[{\\x60]|\\w+\\s*=)", words) else ""
             if not app:
                 return "It is not clear which application that is for. Name one in app. There are: %s." % ", ".join("%s (%s)" % (one["name"], one["summary"]) for one in apps.values())
             input = {"ask": words}
@@ -924,9 +928,9 @@ def screen():
                 asked = json.loads(self.rfile.read(int(size)))
                 if self.path == "/film":
                     return self.say(200, json.dumps(film(asked)))
-                given = asked["args"] if isinstance(asked.get("args") or {}, dict) and asked.get("args") else {}
+                given = asked.get("args") or {}
                 if asked.get("box") or not asked.get("app"):
-                    here = programs(own, {})
+                    here, given = programs(own, {}), given if isinstance(given, dict) else {}
                     asked["app"] = asked.get("app") or meant(here, str(given.get("ask") or ""))
                     if asked["app"] not in here:
                         return self.say(200, json.dumps({"error": "I am not sure which application that is for. Choose one below."}))

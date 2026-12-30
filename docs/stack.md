@@ -137,8 +137,8 @@ raptr story film              # what happened to all of them, as one history
   tool `Room`, one or all of them, one after the other, and each hears what was said there lately. Name the guid of Maker in Film, and you talk
   to just Maker, as it is in that room.
 - **It is the same AI, in another place.** One identity, and the guid says which place: `rappid:@you/maker:…:<guid>` (RAPP/1, section 6.1.1).
-  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of its agents, and not
-  with what it remembers at home. Three memories stay apart: what the room knows, what Maker knows in this room, and what Maker knows at home.
+  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of the code of its agents, and not
+  with what it remembers at home. Other files beside that code stay at home as well, because an agent may have written them; `raptr room` names them. Three memories stay apart: what the room knows, what Maker knows in this room, and what Maker knows at home.
   Nothing moves between them by itself. What it learns in the room stays in the room.
 - **What it may not do at home it may not do there.** Its limits and its character at home hold in each of its spaces, at once, also when you
   set them later. An AI with a limit that a Brainstem does not keep cannot be in a room there, and leaves the ones it is in.
@@ -148,8 +148,10 @@ raptr story film              # what happened to all of them, as one history
 - **All goes through the one `/chat`**, as in CommunityRAPP: the room asks its members as anybody would, with their guid. So what an AI is made
   of does not matter there, as long as it answers a transcript.
 
-Who is not there cannot answer: when a member was taken out, the room says so, and asks the others. It never asks the plain Brainstem in the
-member's place. One question to a room of three costs four answers of a model. The files can be copied to another Brainstem by hand, the room's
+Who is not there cannot answer: when a member was taken out, the room says so, and asks the others. It looks for the member
+before and after each question, so the plain Brainstem never answers in its name. (Taken out in the few milliseconds after the first look,
+the question itself still reaches the plain Brainstem.) One question to a room of three costs five answers of a model, because the room thinks
+before and after. A room in a room costs that again on every level. The files can be copied to another Brainstem by hand, the room's
 and its members' together, and the room works there.
 
 ## What each level owns

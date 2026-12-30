@@ -102,17 +102,24 @@ export const ownTraits = (home: string, id: string) => of(read(home), id);
 
 /** Whose space this is, when it is one in a room that several share (estate/rooms.ts). */
 function atHome(home: string, id: string): string | undefined {
-  const soul = join(home, 'souls', `${id}.json`);
-  if (!/^[\w-]+(\.[\w-]+)+$/.test(id) || !existsSync(soul)) return undefined;
-  const { of: one } = JSON.parse(readFileSync(soul, 'utf8')) as { of?: unknown };
+  if (!id.includes('.')) return undefined;
+  if (!existsSync(soulFile(home, id))) throw new Error('its file is gone, so nobody knows whose limits it has');
+  const { of: one } = JSON.parse(readFileSync(soulFile(home, id), 'utf8')) as { of?: unknown };
   return typeof one === 'string' && one !== id ? one : undefined;
+}
+const soulFile = (home: string, id: string) => join(home, 'souls', `${id}.json`);
+/** What it came with, as that is at home now and as it was when the space was made. Limits of both hold. */
+function bornAtHome(home: string, id: string, born?: Traits): Traits {
+  if (!existsSync(soulFile(home, id))) return { ...born };
+  const now = right((JSON.parse(readFileSync(soulFile(home, id), 'utf8')) as { traits?: unknown }).traits), limits = together(born?.limits, now.limits);
+  return { ...now, ...(Object.keys(limits).length ? { limits } : {}) };
 }
 /** What the owner set for this one, else its card, else what is set for all, else what it came with. Limits of all four hold together.
  * A space in a room is the same AI as at home: first what holds there, limits above all, and then what is set for the space. */
 export function traitsOf(home: string, id: string, born?: Traits): TraitsNow {
   let came: Traits = {};
   try {
-    const from = atHome(home, id), { shut, ...there }: TraitsNow = from ? traitsOf(home, from, born) : { ...born };
+    const from = atHome(home, id), { shut, brings: _its, ...there }: TraitsNow = from ? traitsOf(home, from, bornAtHome(home, from, born)) : { ...born }; // Its card comes along, and with it the senses.
     came = right(there);
     if (shut) throw new Error(shut);
     const all = read(home), mine = of(all, id), every = of(all, EVERYBODY), name = mine.card ?? every.card ?? came.card;

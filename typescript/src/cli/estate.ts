@@ -105,16 +105,16 @@ function registerOverBrainstem(program: Command): void {
     console.log(`${history ?? `Its history: raptr story ${id}`}\nTake it out again: raptr unload ${id}`);
   }));
   program.command('room [name] [rappters...]').description('A room that several rappters share, each with a space and a memory of its own; without a name: which there are').action(safe(async (id?: string, members: string[] = []) => {
-    const { loadAll, makeRoom } = await import('../estate/rooms.js'), { loaded, recheck, soulOf, within } = await over(), store = await souls(), said = recheck();
+    const { openRoom, staysHome } = await import('../estate/rooms.js'), { loaded, recheck, soulOf, within } = await over(), store = await souls(), said = recheck();
     if (said) console.log(said);
     if (!id) {
       const rooms = (await store.list()).filter(soul => soul.room && !soul.of);
       return console.log(rooms.length ? rooms.map(soul => `🚪 ${soul.id.padEnd(14)}${soul.description}`).join('\n') : 'There are no rooms yet. Make one: raptr room film maker shop');
     }
     if (members.length) {
-      const soul = makeRoom(id, members);
+      const { soul } = await openRoom(id, members), stay = staysHome(homeDir(), members);
       console.log(`${soul.name} is there: ${soul.description}`);
-      await loadAll(soul);
+      if (stay.length) console.log(`Only code comes into a room. These stay at home, because they may be what was written down there: ${stay.join(', ')}`);
       console.log('It is loaded over your Brainstem, with all that are in it. It counts from the next message.');
     }
     const soul = await store.load(id);

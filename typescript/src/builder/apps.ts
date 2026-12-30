@@ -458,7 +458,8 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
       if (read.answer.problems.length || !read.answer.ok) throw refuse(read.answer.problems.join('\n') || 'The second reader objected without saying why');
 
       const fault = 'fault' in answer ? open.find(f => f.id === answer.fault) : undefined;
-      const words = [title, ...'wrong' in answer ? [`Was: ${answer.wrong}`, `Now: ${answer.change}`] : [`Runs with: ${JSON.stringify(check)}`], ...fault ? [`The app had written it down itself: ${fault.what}`] : [],
+      const words = [title, ...'wrong' in answer ? [`Was: ${answer.wrong}`, `Now: ${answer.change}`] : [`Runs with: ${JSON.stringify(check)}`], // The app's own words can hold anything, and this goes where the owner pushes it.
+        ...fault ? [`The app had written it down itself${privateWhere(home, fault.what) ? '.' : `: ${fault.what}`}`] : [],
         `Tried: ${ran.join('; ')}.\nWritten by ${who} and read by ${read.who === who ? 'another session of it' : read.who}, both with ${model}, in a turn of the OpenRappter builder.`].join('\n\n');
       const made = await commit(clean, tree, base, words);
       await git('update-ref', 'refs/heads/result', made);

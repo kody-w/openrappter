@@ -123,6 +123,20 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect((await one()).due).toBe('again');
   });
 
+  it('puts the fault in the commit in the words of the app, unless they are private', async () => {
+    withCheck();
+    writer(mends + newTest + says({ fault: 'aaaaaaaaaaaa' }));
+    for (const [what, kept] of [['Splitting with nobody', ': Splitting with nobody\n'], ['The bill of jane.doe@gmail.com on Kitchen-Box', '.\n']]) {
+      fault('aaaaaaaaaaaa', what);
+      expect((await turn(home, deps, 'tip-jar')).status).toBe('kept');
+      const said = git('log', '-1', '--format=%B', 'ouroboros');
+      expect(said).toContain(`The app had written it down itself${kept}`);
+      expect(said).not.toMatch(/jane|Kitchen-Box/);
+      git('update-ref', '-d', 'refs/heads/ouroboros');
+      memory({ answered: [] });
+    }
+  });
+
   it.each<[string, () => void, RegExp]>([
     ['a test that was there changed', () => writer(mends + newTest + `fs.appendFileSync('test/tip.test.cjs','//');` + says()), /changes or removes a test that was there, .*: test\/tip\.test\.cjs/],
     ['no new test', () => writer(mends + says()), /There is no new test/],

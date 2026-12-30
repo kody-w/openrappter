@@ -31,7 +31,7 @@ It works on no app you did not name, and it needs git 2.38 or newer, macOS or Li
 }
 ```
 
-Only `name` has to be there. Commands are lists of arguments; there is no shell unless you name one. The check runs in a fresh
+Only `name` and `for` have to be there. Commands are lists of arguments; there is no shell unless you name one. The check runs in a fresh
 copy of what is committed, so an app with packages installs them in its check: `["sh", "-c", "npm ci && npm test"]`.
 Without `openrappter.json`, or without a check, the first turn writes only that: tests of what works today. They have to
 pass twice, fail when the app's files are empty, and run a test that is added later.

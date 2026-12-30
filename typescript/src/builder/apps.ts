@@ -193,7 +193,7 @@ const wrote = z.union([
   z.object({ changed: z.literal(false), reason: line(600), over: z.string().array().optional() }),
 ]);
 const wroteCheck = z.union([
-  z.object({ check: argv('check'), for: line(300).optional() }),
+  z.object({ check: argv('check'), for: line(300).transform(t => t.replace(/[\s\0]+/g, ' ').trim() || undefined).optional() }), // One line, or the file it goes into cannot be read again.
   z.object({ changed: z.literal(false), reason: line(600) }),
 ]);
 const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]) });

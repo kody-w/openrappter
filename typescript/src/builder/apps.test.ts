@@ -326,6 +326,14 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(branches()).toEqual(['refs/heads/mine']);
   });
 
+  it('can read again what it wrote down when the app is described in two lines', async () => {
+    writer(put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log(JSON.stringify({check:["node","--test"],for:"Works out\\na tip"}))`);
+    expect((await turn(home, deps, 'tip-jar')).status).toBe('kept');
+    expect(JSON.parse(git('show', 'ouroboros:openrappter.json')).for).toBe('Works out a tip');
+    writer(mends + newTest + says());
+    expect((await turn(home, deps, 'tip-jar')).status).toBe('kept');
+  });
+
   it('keeps no first check that changes the app as well', async () => {
     writer(mends + put('test/tip.test.cjs', test('tip', 'x.tip(100),10')) + `console.log('{"check":["node","--test"]}')`);
     expect(await turn(home, deps, 'tip-jar')).toMatchObject({ message: expect.stringContaining('only writes a check, and it touched tip.cjs') });

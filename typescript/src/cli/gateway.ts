@@ -44,6 +44,11 @@ function startupFile() {
     pack() ? 'OpenRappter Pack.vbs' : 'OpenRappter Gateway.vbs');
 }
 
+/** The Mac app keeps a start file of its own. A second one would start a second gateway. */
+const startedByApp = (home: string) => process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+/** Also yes when it is not known on this kind of computer. */
+export const startsWithComputer = () => startedByApp(homedir()) || autostartInstalled() !== false;
+
 export function autostartInstalled() {
   const platform = process.platform;
   if (platform === 'darwin' || platform === 'linux') {
@@ -478,8 +483,7 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
     program: `OpenRappter does not run. Another program uses its port, ${port}.`,
     nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: raptr gateway start',
   }[who];
-  // The Mac app keeps a start file of its own. A second one would start a second gateway.
-  const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+  const byApp = startedByApp(home);
   const installed = byApp || autostartInstalled();
   return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
 }

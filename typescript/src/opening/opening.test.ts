@@ -1,10 +1,10 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { Plan } from '../estate/build.js';
 import { FIRST, opening, short, talkers, type Found, type Hands, type Local, type Ui } from './opening.js';
 
 const splash = { name: 'Splash', url: 'http://127.0.0.1:8090/v1', models: ['x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS'] };
 const member = { name: 'RAPPTER-2', url: 'pack:RAPPTER-2', models: ['qwen4:35b'] };
-const empty = { rappters: [], older: [], tidy: [], search: {} } as unknown as Plan;
+const empty = { rappters: [], older: [], tidy: [], search: { whole: true } } as unknown as Plan;
 /** Goes through the opening with these answers. What is said and asked comes back as lines. */
 async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial<Found>; say?: (string | boolean | null)[]; hands?: Partial<Hands>; local?: Local }) {
   const lines: string[] = [], thought: { question: string; token: string | null; local?: Local }[] = [], did: string[] = [], left = [...say];
@@ -13,7 +13,7 @@ async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
   await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
-    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), kept: () => false, keep: () => { did.push('keep'); }, running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), kept: () => false, keep: () => { did.push('keep'); }, running: async () => true, comesBack: () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
 }
 
@@ -108,7 +108,7 @@ it('does not end with a model that just failed', async () => {
 it('asks once who else could think when somebody only presses Enter', async () => {
   const hands = { alone: async () => 'Fine.', think: async () => { throw new Error('HTTP 503'); } };
   const { asked, lines, local } = await go({ found: { token: 't' }, say: ['', '', 'model', false], hands });
-  expect(asked.map(a => a.slice(0, 24))).toEqual(['? What can I do for you? ', '? Anything else? Enter go', '? I need something to thi', '? Shall I look after the '].map(a => a.slice(0, 24))); expect(local?.model).toBe('qwen3:8b'); expect(lines.at(-1)).toContain('Talk to me');
+  expect(asked.map(a => a.slice(0, 24))).toEqual(['? What can I do for you? ', '? Anything else? Enter go', '? I need something to thi', '? Shall I do all that from now on?'].map(a => a.slice(0, 24))); expect(local?.model).toBe('qwen3:8b'); expect(lines.at(-1)).toContain('Talk to me');
   expect((await go({ found: { token: 't', closed: 'Dec 31', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { ...hands, there: async () => false } })).lines[0]).toContain('Until then I look for another one');
 });
 
@@ -130,17 +130,30 @@ it('one yes finds, sorts, keeps in order and stays on; a no does none of it', as
   const no = await go({ found: { token: 't' }, say: ['hi', '', false, false], hands }); expect(seen).toEqual([]); expect(no.did).toEqual(['done', 'done']); expect(no.lines.at(-1)).toContain('Talk to me');
   const yes = await go({ found: { token: 't' }, say: ['hi', '', true], hands }); expect(seen).toEqual(['look', 'build']); expect(yes.did).toEqual(['done', 'keep', 'stay', 'done']);
   expect(yes.lines).toContain('You have 2 agents and 1 skill here.'); expect(yes.lines.join('\n')).toContain('raptr estate undo'); expect(yes.asked).toHaveLength(3);
-  for (const said of ['stay on in the background', 'can then run', 'Your files stay']) expect(yes.asked[2]).toContain(said); // What the yes covers is in the question.
+for (const said of ['stay on in the background', 'can then run', 'Your files stay', 'computers you pair', 'remind you']) expect(yes.lines.join('\n').split('? Shall I do all')[0]).toContain(said); // What the yes covers is said before the question.
   const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: raptr onboard'); expect(out.did).toEqual([]);
 });
 
 it('does not ask again for what was said, and does not speak of staying on when it runs', async () => {
   const again = await go({ found: { token: 't' }, say: ['hi', ''], hands: { kept: () => true } }); expect(again.asked).toHaveLength(2); expect(again.did).not.toContain('keep');
-  expect((await go({ found: { token: 't' }, say: ['hi', '', false] })).asked[2]).not.toContain('background');
+  expect((await go({ found: { token: 't' }, say: ['hi', '', false] })).lines.join()).not.toContain('background');
+  const once = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { comesBack: () => false } }); expect(once.lines.join()).toContain('after a restart'); expect(once.did).toContain('stay');
 });
 
 it('keeps in order also when there is nothing yet, or looking or making fails', async () => {
   for (const hands of [{}, { look: async () => { throw new Error('slow'); } }, { look: async () => some, build: () => { throw new Error('busy'); } }]) expect((await go({ found: { token: 't' }, say: ['hi', '', true], hands })).did).toEqual(['done', 'keep', 'done']);
+});
+
+it('makes nothing from half a look', async () => {
+  const build = vi.fn(), { lines, did } = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { look: async () => ({ ...some, search: { whole: false } }) as unknown as Plan, build } });
+  expect(build).not.toHaveBeenCalled(); expect(lines.join()).toContain('I do it in the background'); expect(lines.join()).not.toContain('None yet'); expect(did).toContain('keep');
+});
+
+it('claims nothing that did not work, and goes on', async () => {
+  const off = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { keep: () => { throw new Error('disk full.'); }, running: async () => false } });
+  expect(off.lines.join()).toContain('disk full. Try'); expect(off.lines.join()).not.toContain('I keep your agents'); expect(off.did).toEqual(['done', 'stay', 'done']);
+  const alone = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { stayOn: async () => { throw new Error('no'); }, running: async () => false } });
+  expect(alone.lines.join()).toContain('As soon as I run in the background, I keep'); expect(alone.lines.join()).not.toContain('From now on');
 });
 
 it('stays on without the rest when only that is wanted', async () => {

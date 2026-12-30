@@ -40,12 +40,14 @@ export interface Hands {
   /** What agents can do of it by themselves when no AI answered. `done`: only what is over with that, no help and nothing from the memory. */
   alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
-  build(p: Plan): { names: string[]; first: string };
+  /** `first`: whom to ask first. Nobody when the person has removed them all. */
+  build(p: Plan): { names: string[]; first?: string };
   /** Does it keep the agents and skills here in order already? */
   kept(): boolean;
   keep(): void;
-  /** Is it running now, and does it come back after a restart? */
   running(): Promise<boolean>;
+  /** Does it start with the computer? Also yes when nobody can say. */
+  comesBack(): boolean;
   stayOn(): Promise<string | undefined>;
   done(): Promise<void>;
 }
@@ -59,6 +61,7 @@ export const talkers = (models: string[]) => models.filter(m => !notForTalk.test
 export const short = (model: string) => model.split('/').at(-1)!.replace(/:latest$/, '').replace(/[-_]?gguf(?::\S+)?$/i, '').replace(/[-_](?:uncensored|instruct|it|chat|q\d\w*)(?=[-_:]|$)/gi, '') || model;
 const from = (p: Place, pack: Place[]) => pack.includes(p) ? `from ${p.name}` : 'on this computer';
 
+const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\.+$/, '');
 const ONE_TRY = 60_000, ALL_TRIES = 150_000;
 /** A model that takes longer than this for its first answer is none to begin with. */
 async function soon<T>(ms: number, work: Promise<T>): Promise<T> {
@@ -205,33 +208,37 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
     if (!thinker) ui.say(ALONE);
   } else ui.say(ALONE);
 
-  // One yes for all of it: finding, sorting, keeping in order, and staying on, without which nothing is kept.
-  const on = await hands.running();
-  let stay: boolean | null = false;
+  // One yes for all of it: finding, sorting, keeping in order, and staying on, without which nothing is kept. All that it covers is said first.
+  const on = await hands.running() && hands.comesBack(), others = 'remind you and be reached from your other computers';
+  let stay: boolean | null = false, keeps = false;
   if (!hands.kept()) {
-    const care = await ui.yes(`Shall I look after the agents and skills on this computer? I find them, make rappters of copies, and ${on ? '' : 'stay on in the background, also after a restart, to '}sort in what is new, which can then run as part of a rappter. Your files stay where they are, and one command takes the rappters back.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`);
+    ui.say(['I can look after the agents and skills you have:', `- I find them on this computer and make rappters of copies. Your files stay where they are.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`,
+      '- What is new I sort in by myself, also from computers you pair with this one, once you say yes there. It can then run here as part of a rappter.',
+      ...on ? [] : [`- For that I stay on in the background, also after a restart. Then I can also ${others}.`]].join('\n'));
+    const care = await ui.yes('Shall I do all that from now on? You can stop it at any time.');
     if (care === null) return ui.bye(later);
     if (care) {
       stay = true;
       const l = ui.busy('Looking'), p = await hands.look().catch(() => null);
       const agents = p?.rappters.reduce((n, r) => n + r.agents.length, 0) ?? 0, skills = p?.rappters.reduce((n, r) => n + r.skills.length, 0) ?? 0;
-      if (!p) l.stop('I could not finish looking, and try again in the background.');
+      if (!p?.search.whole) l.stop('There is more to look through than I can in this moment. I do it in the background.'); // Nothing is made from half a look.
       else if (!agents && !skills) l.stop('None yet. Say "make an agent that…" and I write you one.');
       else {
         l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
-        try { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"`); }
-        catch (error) { ui.say(`I could not make rappters of them: ${error instanceof Error ? error.message : error}. Any time: raptr estate`); }
+        try { const { names, first } = hands.build(p); if (first) ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"`); }
+        catch (error) { ui.say(`I could not make rappters of them: ${why(error)}. Any time: raptr estate`); }
       }
-      hands.keep();
-      ui.say('From now on I keep them in order. Take the rappters back: raptr estate undo        Only stop: raptr estate keep off');
+      try { hands.keep(); keeps = true; } catch (error) { ui.say(`I could not write down that I keep them in order: ${why(error)}. Try: raptr estate keep on`); }
     }
   }
 
   // Last, so that it starts with everything that is there by now.
+  let stays = on;
   if (!on) {
-    stay ||= await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
-    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: raptr gateway start` : 'I stay on, also after a restart. To change that: raptr gateway autostart off'); }
+    stay ||= await ui.yes(`Shall I stay on in the background, also after a restart? Then I can ${others}.`);
+    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(why); stays = !wrong; s.stop(wrong ? `I could not stay on: ${wrong}. Try: raptr gateway start` : 'I stay on, also after a restart. To change that: raptr gateway autostart off'); }
   }
+  if (keeps) ui.say(`${stays ? 'From now on' : 'As soon as I run in the background,'} I keep your agents and skills in order. Take the last step back: raptr estate undo        Only stop: raptr estate keep off`);
   await hands.done();
   ui.bye(thinker ? 'Talk to me: raptr        More, when you want it: raptr onboard --more' : later);
 }

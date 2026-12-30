@@ -4,8 +4,8 @@ What a new person meets first, in a terminal: `raptr onboard`. The installer goe
 
 1. **It finds something to think with, by itself.** A GitHub sign-in that is there, then a model that runs on this computer, then one that your [pack](pack.md) lends. When there is a sign-in and a model, the model steps in whenever the cloud is out. Only when there is nothing does it ask: your GitHub account, a [model on this computer](local-model.md), or not now.
 2. **"What can I do for you?"** You say one thing, and it is done. Enter alone asks how this computer is doing. If one model does not answer, the same question goes to the next; you never type it twice.
-3. **What you have already.** With your yes it looks for the agents and skills on this computer, and with another yes it makes [rappters](estate.md) of them.
-4. **Shall I stay on?** With your yes it runs in the background and comes back after a restart.
+3. **What you have already.** It says what it would do with the agents and skills you have, and asks once. With your yes it finds them, makes [rappters](estate.md) of copies, sorts in what is new from then on, also from paired computers that allow it, and stays on in the background, also after a restart. `raptr estate undo` takes the last step back and stops the sorting; `raptr estate keep off` only stops it.
+4. **Shall I stay on?** Only when you said no to the third.
 
 Then it ends. Ctrl-C ends it anywhere, and `raptr onboard` goes on.
 

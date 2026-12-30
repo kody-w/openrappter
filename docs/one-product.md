@@ -50,7 +50,8 @@ carried over without the owner's word.
 ## The way there
 
 Each step works by itself, leaves both programs usable, and can be taken back. The next one starts when the proof of the last one holds.
-Copies that follow `main` get a step as soon as it is merged. So steps 3 to 6 stay behind a switch that is off, until step 7.
+Copies that follow `main` get a step as soon as it is merged. So steps 3 to 5 stay behind a switch that is off, until step 7. What is taken away in step 6 cannot be behind a switch:
+it is prepared and tried before, and merged only after the trial release has gone well.
 
 | | Step | Proven when |
 |---|---|---|
@@ -59,7 +60,7 @@ Copies that follow `main` get a step as soon as it is merged. So steps 3 to 6 st
 | 3 | **One mind.** The app finds the gateway by itself and asks it. [What the gateway has to learn for that](#what-the-window-needs-from-the-gateway) comes first. | a question in the window and the same one in the terminal reach the same assistant; every line of that list has a test |
 | 4 | **One memory, one card.** What the app holds is **copied** to the gateway. Its own files stay untouched. A card is shown in the window and answered there or on the phone. | "the spare key is with Sam", said in the window, is known in the terminal and on a second computer; an old home of each kind comes through without a loss |
 | 5 | **One install, one update.** One download brings the window, the gateway and Node.js. | [each kind of old copy](#how-an-old-copy-becomes-500) becomes the new one, and goes back when the new one is broken on purpose |
-| 6 | **No doubles.** The table above is carried out, one row for each change. | the same tests pass with that part gone, step 5's again too |
+| 6 | **No doubles.** The table above is carried out, one row for each change. | the same tests pass with that part gone, step 5's again too; it is merged between the trial and the release |
 | 7 | **5.0.0.** A trial release first, one day on one Mac and one Windows computer. Then the release, one page to download it, and one README. | nothing had to be mended by hand that day |
 
 ### What the window needs from the gateway
@@ -86,7 +87,7 @@ starts with the computer. Both programs already use the same names in `~/.openra
 | Copy | Today | So 5.0.0 |
 |---|---|---|
 | 4.x app on a Mac | sees the newest release once a day and offers it. The new one has two minutes to say that it is well, otherwise the old one comes back | has to say so itself, within two minutes, also at a first cold start. It brings the files under the names the old app asks for, signed |
-| 4.x program for the terminal on a Mac | is overwritten, without a copy to go back to | keeps the old one itself, on its first start |
+| 4.x program for the terminal on a Mac | is overwritten, without a copy to go back to | cannot keep the old one, which is gone by the time it starts. The way back is to fetch 4.27.0 again from its release; the note of the release says how |
 | 4.x on Windows and Linux | only prints that there is something newer | the page for the download says how; nobody is told by the program |
 | 3.x from the installer | builds beside, checks, goes back by itself | comes this way |
 | 3.x from npm | is told to run the installer again | the same |

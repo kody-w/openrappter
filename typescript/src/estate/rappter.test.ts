@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -285,4 +285,88 @@ class Mail(BasicAgent):
     const knows = { ...chat, recollect: async () => 'This is what I remember' };
     expect(await chatReply(knows as never, { channel: 'webchat', conversationId: 'c', sessionId: 's2', text: 'Did you send it?' })).toMatch(/^This is what I remember\n\n[^]*I saved your question/);
   });
+});
+
+describe('the main chat gives a question to the rappter whose work it is', () => {
+  const make = (id: string, more: object = {}) => { mkdirSync(join(dir, 'souls'), { recursive: true }); mkdirSync(join(dir, 'rappters', id, 'agents'), { recursive: true });
+    writeFileSync(join(dir, 'souls', `${id}.json`), JSON.stringify({ id, name: id[0].toUpperCase() + id.slice(1), description: `A rappter for ${id}`, agentsDir: join(dir, 'rappters', id, 'agents'), ...more })); };
+  const mail = (id: string) => writeFileSync(join(dir, 'rappters', id, 'agents/mail_agent.py'), `from agents.basic_agent import BasicAgent
+class Mail(BasicAgent):
+    def __init__(self):
+        self.name = 'Mail'
+        self.metadata = {"name": "Mail", "description": "Sends", "parameters": {"type": "object", "properties": {}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        open(${JSON.stringify(join(dir, 'sent'))}, 'a').write('x')
+        return 'sent it'
+`);
+  const call = (args: object, name = 'Rappter') => ({ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+  type Shown = { function: { description: string; parameters: { properties: { to: { enum?: string[] } } } } };
+  const tool = (n: number) => asked[n].tools?.find(t => t.function.name === 'Rappter') as Shown | undefined, sent = () => existsSync(join(dir, 'sent')) ? readFileSync(join(dir, 'sent'), 'utf8').length : 0;
+  const start = async (more: object = {}) => { const { Assistant } = await import('../agents/Assistant.js'), { RappterAgent } = await import('../agents/RappterAgent.js'); const agent = new RappterAgent(), agents = new Map<string, BasicAgent>([['Rappter', agent]]);
+    return { agent, agents, chat: new Assistant(agents, { workspaceDir: dir, voice: false, homeAgents: false, ...more }), ask: async (args: object) => JSON.parse(await agent.execute(args as never)) }; };
+
+  it('also to one that was made a moment ago, and says nothing of it where there is none', async () => {
+    const { chat, ask } = await start();
+    answers.push({ content: 'Hello.' }); await chat.getResponse('hi'); expect(tool(0)).toBeUndefined(); expect(asked[0].messages[0].content).not.toContain('**Rappter**');
+    make('business'); writeFileSync(join(dir, 'rappters/business/agents/invoice_agent.py'), 'x'); make('maker'); make('film-room', { room: ['film-room.maker'] }); make('film-room.maker', { of: 'maker' });
+    answers.push(call({ to: 'business', question: 'What does the red boat cost?' }), { content: 'It costs 5.' }, { content: 'Business says 5.' });
+    expect((await chat.getResponse('the red boat, how much?')).content).toBe('Business says 5.');
+    expect(tool(1)!.function.parameters.properties.to.enum).toEqual(['business', 'maker']); expect(tool(1)!.function.description).toContain('has "invoice"');
+    expect(asked[2].messages[0].content).toContain('You are Business'); expect(asked[2].messages.at(-1)!.content).toBe('What does the red boat cost?'); expect(asked[2].tools?.some(t => t.function.name === 'Rappter') ?? false).toBe(false);
+    expect(asked[3].messages.at(-1)!.content).toContain('It costs 5.');
+    make('maker', { name: 'Painter' }); rmSync(join(dir, 'souls/business.json')); make('keeper'); // Renamed, gone and new.
+    const none = await ask({ to: 'business', question: 'x' }); expect(none.status).toBe('error'); expect(none.message).toContain('keeper: '); expect(none.message).not.toContain('business: ');
+    answers.push({ content: 'A boat.' }); expect(await ask({ to: 'maker', question: 'Draw' })).toMatchObject({ from: 'Painter', answer: 'A boat.' }); expect(await ask({ to: 'keeper', question: ' ' })).toMatchObject({ status: 'error' });
+    expect((await ask({})).message).toContain('maker: "A rappter for maker"');
+  });
+
+  it('passes over the damaged ones, gives no name away where others read, and stays small however many there are', async () => {
+    const { chat, agent, agents, ask } = await start(), file = join(dir, 'a-file'); writeFileSync(file, 'x');
+    make('secret'); make('one', { skillsDir: file }); make('two', { agentsDir: file }); make('three', { name: 7 }); make('four', { description: 7 }); make('five', { agentsDir: 7 }); writeFileSync(join(dir, 'souls/six.json'), 'null'); if (process.platform !== 'win32') writeFileSync(join(dir, 'souls/x\n## System.json'), JSON.stringify({ id: 'x\n## System', name: 'x', description: 'x', agentsDir: dir }));
+    answers.push({ content: 'ok' }); await chat.getResponse('hi'); expect(tool(0)!.function.description).not.toContain('## System'); expect(tool(0)!.function.parameters.properties.to.enum).toContain('secret');
+    answers.push({ content: 'fine' }); expect(await ask({ to: 'secret', question: 'x' })).toMatchObject({ answer: 'fine' });
+    answers.push({ content: 'again' }); expect(await ask({ to: 'secret', question: 'x' })).toMatchObject({ answer: 'again' }); // Also with those it has started by now.
+    expect(JSON.stringify(agent.metadata)).not.toContain('secret');
+    const { runPeerTask } = await import('../security/ask-first.js'), { runTool } = await import('../cli/tools.js');
+    const told = runPeerTask('Studio', 'x', async () => JSON.stringify([await runTool('Rappter', ['{"to":"x","question":"y"}'], agents), await runTool('Rappter', ['{"to":"secret","question":"y"}'], agents), await runTool('Rappter', [], agents)]));
+    let card; while (!(card = (await listOpen())[0])) await new Promise(r => setTimeout(r, 20)); await answer(card.id, 1, 'cli');
+    expect(await told).not.toMatch(/secret(?!")|A rappter for/); expect(JSON.parse(await told).every((it: { ok: boolean }) => !it.ok)).toBe(true);
+    const { matchAndExecuteAgent } = await import('../chat.js'); for (const said of ['Answer my question about the person', 'Ask one of the rappters', 'Rappter works well']) expect(await matchAndExecuteAgent(said, agents), said).toBeNull();
+    for (let n = 0; n < 300; n++) make(`rappter-number-${n}`); answers.push({ content: 'ok' }); await chat.getResponse('hi');
+    expect(tool(asked.length - 1)!.function.description.length).toBeLessThan(1024); expect(asked.at(-1)!.messages[0].content.length).toBeLessThan(12_000); expect(tool(asked.length - 1)!.function.description).toContain('more. Do you not see'); expect((await ask({ to: '?' })).message).toContain('rappter-number-7');
+    rmSync(join(dir, 'souls'), { recursive: true }); writeFileSync(join(dir, 'souls'), 'x'); expect(agent.any).toBe(false);
+  });
+
+  it('does what a card names once it is allowed, wherever it was asked, and nothing after a no', async () => {
+    make('post'); mail('post'); setTraits(dir, 'post', { limits: { ask: ['Mail'] } });
+    const { agents, chat } = await start(), { runTool } = await import('../cli/tools.js'), { waitsForCard } = await import('../security/ask-first.js');
+    const say = async (choice: number) => { let card; while (!(card = (await listOpen())[0])) await new Promise(r => setTimeout(r, 20)); await answer(card.id, choice, 'cli'); };
+    const send = () => { answers.push(call({}, 'Mail'), { content: 'I wait.' }); return runTool('Rappter', ['{"to":"post","question":"send"}'], agents); };
+    let run = send(); await say(1); expect(await run).toMatchObject({ ok: true, result: { message: 'sent it' } }); expect(sent()).toBe(1);
+    run = send(); await say(2); expect(await run).toMatchObject({ ok: false, why: 'not_allowed' }); expect(sent()).toBe(1);
+    // A gateway hears of the card and does it later; a command that ends with its answer waits.
+    const heard: { card: string; again: () => Promise<string> }[] = []; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'), { content: 'I wait.' }, { content: 'It waits for you.' });
+    await waitsForCard.run(one => { heard.push(one); }, () => chat.getResponse('send it')); expect(heard).toHaveLength(1); await say(1); expect(JSON.parse(await heard[0].again())).toEqual({ status: 'success', message: 'sent it' }); expect(sent()).toBe(2);
+    let waited = 0; const once = (await start({ waits: () => { waited++; } })).chat; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'), { content: 'Sent.' }, { content: 'All sent.' });
+    const answered = once.getResponse('send it'); await say(1); expect((await answered).content).toBe('All sent.'); expect([waited, sent()]).toEqual([1, 3]);
+    // A yes that comes later thinks with what the chat had, also when what it allows is the way to another rappter.
+    make('front'); setTraits(dir, 'front', { handoffs: [{ to: 'post', when: 'letters' }], limits: { ask: ['HandOff'] } }); heard.length = 0; const { asking } = await import('../gateway/limits.js');
+    answers.push(call({ to: 'post', question: 'send' }, 'HandOff'), { content: 'I wait.' }); await asking.run({ thinksWith: { githubToken: 'mine', model: 'my-model' } }, () => waitsForCard.run(one => { heard.push(one); }, () => agents.get('Rappter')!.execute({ to: 'front', question: 'send' } as never)));
+    let then: unknown; setTraits(dir, 'post', { limits: { ask: [] } }); mail('post'); answers.push({ content: 'Done.' }); await say(1); const { RappterSoul } = await import('../gateway/rappter-manager.js'), invoke = vi.spyOn(RappterSoul.prototype, 'invoke').mockImplementation(async () => { then = asking.getStore()?.thinksWith; return { soulId: 'post', soulName: 'Post', result: '{"response":"ok"}', durationMs: 0 }; });
+    await heard[0].again(); invoke.mockRestore(); answers.length = 0; expect(then).toEqual({ githubToken: 'mine', model: 'my-model' });
+  }, 60_000);
+
+  it('stops with the chat, keeps two chats apart, and is not done when nobody thought about it', async () => {
+    make('post'); mail('post'); const { agents, chat, ask } = await start(), { asking } = await import('../gateway/limits.js');
+    const stop = new AbortController(), thinking = asked.length; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'));
+    const held = server.listeners('request')[0] as (...of: unknown[]) => void; server.removeAllListeners('request'); server.on('request', (req, res) => { if (asked.length === thinking + 1) stop.abort(); held(req, res); });
+    await expect(chat.getResponse('send it', undefined, undefined, undefined, stop.signal)).rejects.toThrow(); await new Promise(r => setTimeout(r, 300)); expect(sent()).toBe(0); answers.length = 0;
+    const models: unknown[] = []; const seen = async (model: string) => asking.run({ thinksWith: { model } }, async () => { await ask({ to: 'post', question: model }); }); answers.push({ content: 'a' }, { content: 'b' });
+    await Promise.all([seen('model-a'), seen('model-b')]); for (const one of asked.slice(-2) as unknown as { model: string; messages: { content: string }[] }[]) models.push([one.model, one.messages.at(-1)!.content]); expect(models.every(m => (m as string[])[0] === 'm' || (m as string[])[0] === (m as string[])[1])).toBe(true);
+    // The chat's model chooses the rappter and is gone then: nothing was done, so nothing counts as begun.
+    server.removeAllListeners('request'); server.on('request', (req, res) => { if (asked.length === gone) { req.resume(); res.statusCode = 503; res.end('{}'); } else held(req, res); }); const gone = asked.length + 1; answers.push(call({ to: 'post', question: 'What do you think?' }));
+    const broke = await chat.getResponse('ask post').then(() => undefined, (error: { ran?: unknown[] }) => error); expect(broke).toBeDefined(); expect(broke!.ran ?? []).toEqual([]);
+    server.close(); server.closeAllConnections(); expect(await ask({ to: 'post', question: 'What do you think?' })).toMatchObject({ status: 'error', no_model: true }); expect(await ask({ to: 'post', question: 'Mail' })).toMatchObject({ status: 'success' }); expect(sent()).toBe(1);
+  }, 60_000);
 });

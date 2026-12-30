@@ -23,7 +23,7 @@ import { SoulStore } from './soul-store.js';
 import { dirname } from 'node:path';
 import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
-import { asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
+import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
 import { howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
@@ -304,13 +304,13 @@ export class RappterSoul {
       try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
     } } }) as BasicAgent])));
     let answered: { content: string; agentLogs: string[] };
-    try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`); }
+    try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`, asking.getStore()?.signal); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
       const { text, tool, to } = did.length
         ? { text: `The AI stopped answering in the middle. This was done before that, and I do not do it again by myself:\n${did.map(d => `- ${d.tool}: ${readable(d.result)}`).join('\n')}`, tool: undefined, to: handOff?.to[0] }
         : await this.withoutModel(message, tools, ways, traits.basic, chain);
-      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : did.map(d => `[${d.tool}] ran before the model went away`) }) };
+      return { soulId: this.id, soulName: name, durationMs: Date.now() - start, result: JSON.stringify({ status: 'success', soul: this.id, response: text, without_model: true, ...(did.length ? { undone: 'rest' } : tool || to ? {} : { undone: 'all' }), ...(to ? { handed_to: [to] } : {}), senses: [], voice_mode: voice, ...(voice ? { voice_response: forSpeech(text), speaker } : {}), agentLogs: tool ? [`[${tool}] ran without a model`] : did.map(d => `[${d.tool}] ran before the model went away`) }) };
     }
     const { content, agentLogs } = answered;
     const { answer: response, parts } = split(content, ['|||VOICE|||', ...senses.map(s => s.delimiter)]), heard = parts.get('|||VOICE|||');
@@ -444,7 +444,8 @@ export class RappterSoul {
   private agentNames(): string[] {
     const dir = this.config.agentsDir;
     if (this.agents.size || !dir || !existsSync(dir)) return Array.from(this.agents.keys());
-    return readdirSync(dir).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).map(name => name.slice(0, -3)).sort();
+    let files: string[]; try { files = readdirSync(dir); } catch { return []; } // One that is damaged holds up no other.
+    return files.filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).map(name => name.slice(0, -3)).sort();
   }
 
   /** Get agent count */

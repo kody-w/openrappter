@@ -141,7 +141,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
       };
       if (result.status === 'success') await tell(isThere(result));
-      else if (!next.length && !/already exists/.test(result.message ?? '')) {
+      else if (!next.length && !/^Agent '[^']+' already exists at /.test(result.message ?? '')) {
         const again = /did not pass its trial/.test(result.message ?? '');
         await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
         // Not right yet: the next version is written at once, and a card of its own asks for it.

@@ -28,6 +28,9 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { asking } from '../gateway/limits.js';
+import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
+import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -59,6 +62,8 @@ export interface AssistantConfig {
   senses?: string[];
   /** Where the person is working, in words: the folder, and what its notes say. Read anew for every message */
   place?: () => Promise<string>;
+  /** Set where this chat ends with its answer: a rappter then waits for a card, and this says so. */
+  waits?: () => void;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -98,6 +103,9 @@ type Tagged = { [ofRun]?: symbol };
 
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
+
+/** Not one that is not right, nor the wish, which has a time of its own, nor a way to rappters where there are none. */
+const offered = (agent: BasicAgent) => !unfit(agent) && agent.metadata.name !== 'Wish' && !(agent instanceof RappterAgent && !agent.any);
 
 export class Assistant {
   private agents: Map<string, BasicAgent>;
@@ -139,7 +147,7 @@ export class Assistant {
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
       homeAgents: config?.homeAgents,
-      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place,
+      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place, waits: config?.waits,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -261,8 +269,7 @@ const now = learn.getLoadedAgents();
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    // Build tools from agent metadata
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     // Ensure workspace exists (idempotent, cheap after first call)
     await ensureWorkspace(this.workspaceDir);
@@ -302,12 +309,13 @@ const now = learn.getLoadedAgents();
 
     // Tool-call loop
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
 
       let response;
       try {
@@ -336,8 +344,9 @@ const now = learn.getLoadedAgents();
         // Execute each tool call
         for (const tc of response.tool_calls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -391,7 +400,7 @@ const now = learn.getLoadedAgents();
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
 
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     await ensureWorkspace(this.workspaceDir);
     const workspaceFiles = await loadWorkspaceFiles(this.workspaceDir);
@@ -419,12 +428,13 @@ const now = learn.getLoadedAgents();
     add(history, userMessage);
 
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
       history = this.compactHistory(history, key);
       if (rounds === 1) userMessage = history[history.length - 1];
 
@@ -500,8 +510,9 @@ const now = learn.getLoadedAgents();
 
         for (const tc of assembledToolCalls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         continue;
       }
@@ -653,8 +664,11 @@ const now = learn.getLoadedAgents();
     }
   }
 
+  /** Whether this is the call that gets other tools out, and no work itself. */
+  private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
+
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall): Promise<Message> {
+  private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
       role: 'tool',
       content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
@@ -663,6 +677,7 @@ const now = learn.getLoadedAgents();
       tool_result_fingerprint: fingerprintText(content),
     });
     const agentName = tc.function.name;
+    if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
@@ -682,7 +697,8 @@ const now = learn.getLoadedAgents();
 
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
-      const result = await agent.execute(params);
+      // A rappter thinks with what this chat thinks with, and stops with it.
+      const result = await (agent instanceof RappterAgent ? asking.run({ signal, thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.
@@ -692,7 +708,8 @@ const now = learn.getLoadedAgents();
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(ranLine(agentName, resultStr));
-      this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
+      // A rappter that no model answered did nothing, so there is nothing to do a second time.
+      if (!(agent instanceof RappterAgent && nobodyThought(resultStr))) this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: resultStr, failed: !!wrong || failed(result) });
       return toolResult(resultStr, 'success');
     } catch (err) {
@@ -705,14 +722,16 @@ const now = learn.getLoadedAgents();
   }
 
   /** Convert agent metadata into OpenAI-compatible tool definitions */
-  private buildTools(): Tool[] {
+  private buildTools(transcript: Message[]): Tool[] {
     this.takeInLearned();
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
     for (const [name, agent] of this.agents) {
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(agent => !unfit(agent) && agent.metadata.name !== 'Wish').map(asTool);
+    const all = [...this.agents.values()].filter(offered), now = needed(all, transcript);
+    // First: a service that takes only some of them leaves out the last.
+    return [...(now.length < all.length ? [openTool(opener(all))] : []), ...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent))];
   }
 
   /** Build the system prompt content */
@@ -720,9 +739,9 @@ const now = learn.getLoadedAgents();
     // A rappter of its own goes by its own name, not by the one the owner gave the main one.
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
-    const agentList = Array.from(this.agents.values())
-      .filter(a => !unfit(a) && a.metadata.name !== 'Wish')
-      .map((a) => `- **${a.metadata.name}**: ${a.metadata.description}`)
+    const all = [...this.agents.values()].filter(offered), many = all.length > FEW;
+    const agentList = (many ? `You can use every one of these. When one is not among your tools, call ${opener(all)} with its name first, and then use it. Never say that you do not have it.\n` : '') + all
+      .map((a) => many && !(a instanceof RappterAgent) ? inShort(a) : `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 
     const memoryBlock = memoryContext

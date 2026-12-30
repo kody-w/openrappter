@@ -65,20 +65,49 @@ def keep(own, data):
 
 # ---- In the room: this file, run by itself for one call, over data/ in its folder.
 
-LENT = {}  # Where no process keeps this AI apart, its agents get these modules in place of the host's own.
+LENT = {}  # Where no process keeps this AI apart, its agents get these modules in place of the host's own,
+SHELF = {}  # and what else lies in these folders of the host is run anew for them, so that it finds the lent ones too.
+
+
+def lent(name):
+    """The lent module of that name, or None."""
+    under, _, last = name.rpartition(".")
+    file = os.path.join(SHELF.get(under) or "", last + ".py")
+    if name not in LENT and under in SHELF and os.path.isfile(file):
+        LENT[name] = module = module_from(last, file, SHELF[under], {})
+        if under:
+            setattr(LENT[under], last, module)
+    return LENT.get(name)
 
 
 def module_from(name, file, folder, own):
     """One agent file, run by itself. A file beside it is found first, and only by it."""
     def find(name, globals=None, locals=None, fromlist=(), level=0):
         file = os.path.join(folder, name + ".py")
-        if level == 0 and name in LENT:
-            return LENT[name if fromlist else name.split(".")[0]]
         if level == 0 and "." not in name and (name in own or os.path.isfile(file)):
             return own[name] if name in own else module_from(name, file, folder, own)
+        if level == 0 and LENT and name.split(".")[0] == "importlib":
+            found = builtins.__import__(name, globals, locals, fromlist, level)
+            if name != "importlib" and fromlist:
+                return found
+            its = types.ModuleType("importlib")
+            its.__dict__.update(vars(importlib), import_module=by_name)
+            return its
+        if level == 0 and lent(name):
+            for one in fromlist or ():
+                lent("%s.%s" % (name, one))
+            return LENT[name if fromlist else name.split(".")[0]]
         return builtins.__import__(name, globals, locals, fromlist, level)
 
-    module = types.ModuleType("raptr_%s_%s" % (uuid.uuid4().hex, name))
+    def by_name(name, package=None):
+        if name.startswith("."):
+            return importlib.import_module(name, package)
+        if "." not in name and (name in own or os.path.isfile(os.path.join(folder, name + ".py"))):
+            return find(name)
+        return lent(name) or importlib.import_module(name)
+
+    # The same file has the same name each time, so that a host that reads its files again and again does not fill up with them.
+    module = types.ModuleType("raptr_%s_%s" % (hashlib.sha256(("%s %s" % (GUID, os.path.abspath(file))).encode("utf-8", "replace")).hexdigest()[:16], name))
     module.__dict__.update(__file__=file, __builtins__=dict(vars(builtins), __import__=find))
     own[name] = sys.modules[module.__name__] = module  # Dataclasses look there.
     try:
@@ -148,6 +177,15 @@ def only_this(store, data):
     return manager
 
 
+def in_short(agent):
+    """One line for one agent. An agent that cannot be told in one cannot be used where all of them are one tool."""
+    if not isinstance(agent.name, str) or agent.name == "enter":
+        raise ValueError("%r is no name for an agent here" % (agent.name,))
+    about = agent.metadata or {}
+    takes = (about.get("parameters") or {}).get("properties") or {}
+    return "%s(%s): %s" % (agent.name, ", ".join(dict(takes)), " ".join(str(about.get("description") or "").split())[:120])
+
+
 def take(at, agents, lends=None):
     """Its own agents, and then the Brainstem's, or only those files of it that are named. One that does not load costs only itself."""
     own, left, tools = [], {}, []
@@ -165,6 +203,8 @@ def take(at, agents, lends=None):
                         continue
                     agent = cls()
                     tool = json.loads(json.dumps([agent.name, agent.metadata, agent.to_tool()]))
+                    if lends is not None:
+                        in_short(agent)
                     if agent.name in agents or agent.name == "${SELF}":
                         if mine:
                             left[name] = "it has a second agent called %s" % agent.name
@@ -211,7 +251,7 @@ def told(at, manager, agents):
     for name, agent in agents.items():
         try:
             said.append(getattr(agent, "system_context", lambda: None)())
-        except Exception as error:
+        except (Exception, SystemExit) as error:
             print("[raptr] system_context failed for %s: %s" % (name, error))
     return "\\n".join(str(one) for one in said if one)
 
@@ -480,45 +520,63 @@ def alone():
     return True
 
 
+def remember(manager, content="", memory_type="fact", **more):
+    """What the Brainstem's own memory agent does, in the same shape."""
+    if not content:
+        return "Error: No content provided for memory storage."
+    now, all_of_it = datetime.datetime.now(), manager.read_json()
+    all_of_it[str(uuid.uuid4())] = {"message": str(content), "theme": str(memory_type), "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M:%S")}
+    manager.write_json(all_of_it)
+    return 'Successfully stored %s memory: "%s"' % (memory_type, content)
+
+
 def pocket():
-    """A host without web calls and processes, such as an app on a phone. It names nobody in a call, so this AI is one tool there, with
-    all it can do inside. Its room is the same folder, but no process keeps it apart: its agents run in the host, over the room's data."""
+    """A host where no web call comes to this file: an app on a phone, a box around each added agent, or a call by hand. Nobody is named
+    in a call there, so this AI is one tool, with all it can do inside. Its room is the same folder, but no process of ours keeps it
+    apart: its agents run where this file runs, over the room's data."""
     import local_storage as plain
     base = importlib.import_module("agents.basic_agent")
-    folder, data = os.path.dirname(os.path.abspath(__file__)), os.path.abspath(plain._DATA_DIR)
+    folder, data = os.path.join(os.path.dirname(os.path.abspath(plain.__file__)), "agents"), os.path.abspath(plain._DATA_DIR)
     own = os.path.join(data, "rooms", GUID)
     its_home, mine = home(own)
     at = {"room": own, "data": os.path.join(own, "data"), "home": its_home, "agents": mine, "folder": folder, "shared": os.path.join(data, "shared_memories", "memory.json")}
     os.makedirs(at["data"], mode=0o700, exist_ok=True)
 
-    def lent(name, **has):
+    def lend(name, **has):
         LENT[name] = module = types.ModuleType(name)
         module.__dict__.update(has)
         if "." in name:
             setattr(LENT[name.rpartition(".")[0]], name.rpartition(".")[2], module)
         return module
 
-    store = lent("local_storage", __file__=plain.__file__)  # One of its own, so that the host's stays where it is.
-    with open(plain.__file__, "rb") as f:
-        exec(compile(f.read(), plain.__file__, "exec"), store.__dict__)
+    store = lend("local_storage", __file__=plain.__file__)  # One of its own, so that the host's stays where it is.
+    try:
+        with open(plain.__file__, "rb") as f:
+            exec(compile(f.read(), plain.__file__, "exec"), store.__dict__)
+    except OSError:  # Who may not read the host's files is not the host, but a box that is this file's alone. What lies in it is ours.
+        store = LENT["local_storage"] = plain
     manager = only_this(store, at["data"])
+    if hasattr(store, "_lock_for"):  # A host can have this file loaded more than once, and a call by hand comes from another process.
+        store._lock_for = shared_lock(store._lock_for, os.path.join(own, "locks"))
     for name in ("agents", "openrappter", "openrappter.agents", "utils"):
-        lent(name)
-    LENT["agents.basic_agent"] = LENT["agents"].basic_agent = LENT["openrappter.agents.basic_agent"] = LENT["openrappter.agents"].basic_agent = base
-    lent("utils.azure_file_storage", AzureFileStorageManager=manager)
-    lent("utils.dynamics_storage", DynamicsStorageManager=manager)
-    lent("utils.storage_factory", get_storage_manager=lambda *args, **kwargs: manager())
+        lend(name)
+    LENT["basic_agent"] = LENT["agents.basic_agent"] = LENT["agents"].basic_agent = LENT["openrappter.agents.basic_agent"] = LENT["openrappter.agents"].basic_agent = base
+    SHELF.update({"": folder, "agents": folder, "openrappter.agents": folder, "utils": os.path.join(os.path.dirname(folder), "utils")})
+    lend("utils.azure_file_storage", AzureFileStorageManager=manager)
+    lend("utils.dynamics_storage", DynamicsStorageManager=manager)
+    lend("utils.storage_factory", get_storage_manager=lambda *args, **kwargs: manager())
     agents = {}
     take(at, agents, ("context_memory_agent.py", "manage_memory_agent.py"))
     agents.pop("Room", None)  # It asks the others over the web. Here each of them is a tool too.
+    if "ManageMemory" not in agents:  # Not one to read here, and an AI without a memory is not this one.
+        agents["ManageMemory"] = type("Remember", (base.BasicAgent,), {"perform": lambda self, **given: remember(manager(), **given)})("ManageMemory", {
+            "name": "ManageMemory", "description": "Keeps something for later conversations. Call it whenever you are asked to remember something or are told something to recall later.", "parameters": {
+                "type": "object", "required": ["memory_type", "content"], "properties": {"memory_type": {"type": "string", "enum": ["fact", "preference", "insight", "task"]}, "content": {"type": "string"}}}})
 
     who = "%s in the room %s" % (NAME, ROOM) if ROOM else NAME
 
-    def short(agent):
-        takes = ", ".join((agent.metadata.get("parameters") or {}).get("properties") or {})
-        return "%s(%s): %s" % (agent.name, takes, " ".join(str(agent.metadata.get("description") or "").split())[:120])
     about = "%s, an AI with a memory of its own. Use it when the person asks for %s or for something of this. do=enter: who it is and what it remembers. Else do is one of these, with its input: " % (who, who)
-    metadata = {"name": "%s_%s" % (re.sub(r"[^A-Za-z0-9]+", "_", "%s %s" % (NAME, ROOM)).strip("_")[:40] or "Raptr", GUID[:4]), "description": about + " | ".join(short(one) for one in agents.values())[:1500], "parameters": {
+    metadata = {"name": "%s_%s" % (re.sub(r"[^A-Za-z0-9]+", "_", "%s %s" % (NAME, ROOM)).strip("_")[:40] or "Raptr", GUID[:4]), "description": about + " | ".join(in_short(one) for one in agents.values())[:1500], "parameters": {
         "type": "object", "required": ["do"], "properties": {"do": {"type": "string", "enum": ["enter", *agents], "description": "What to do"},
                                                               "input": {"type": "string", "description": "Its input as JSON, like {\\"name\\": \\"value\\"}"}}}}
 
@@ -534,7 +592,11 @@ def pocket():
         given = json.loads(input) if isinstance(input, str) and input.strip() else input or {}
         if not isinstance(given, dict):
             raise ValueError("The input has to be a JSON object.")
-        return use(agents[do], given)
+        more.pop("user_guid", None)  # The host's own word for who is speaking. In here that is this AI.
+        try:
+            return use(agents[do], {**more, **given})
+        except SystemExit as error:  # It ends its own work, not the host.
+            raise RuntimeError("%s stopped: %s" % (do, error))
     return {"RaptrPocket": type("RaptrPocket", (base.BasicAgent,), {"__module__": __name__, "__init__": start, "perform": perform})}
 
 
@@ -544,7 +606,10 @@ def door():
     except ModuleNotFoundError:
         return pocket()
     if not has_request_context():
-        return {}
+        frame = sys._getframe(1)
+        while frame and frame.f_code.co_name != "load_agents":
+            frame = frame.f_back
+        return {} if frame else pocket()  # The Brainstem looks before anybody asks; for that look there is nothing to say.
     import local_storage as store
     from agents.basic_agent import BasicAgent
 
@@ -586,9 +651,32 @@ def door():
     return found
 
 
+def by_hand(ask):
+    """One call without a model: python this_file.py --call '{"agent": "Name", "parameters": {}}'. Without an agent it says what there is."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:1] = [os.path.dirname(here), here]
+    out = os.dup(1)
+    os.dup2(2, 1)  # What an agent prints is not the answer.
+    it, name = pocket()["RaptrPocket"](), str(ask.get("agent") or "enter")
+    with open(__file__, "rb") as f:
+        said = {"agent": name, "raptr": NAME, "user_guid": GUID, "sha256": hashlib.sha256(f.read()).hexdigest()}
+    try:
+        if name not in it.metadata["parameters"]["properties"]["do"]["enum"]:
+            raise LookupError(it.perform(do=name))
+        said.update(status="success", response=it.perform(do=name, input=ask.get("parameters") or {}))
+    except (Exception, SystemExit) as error:
+        said.update(status="error", response="%s: %s" % (type(error).__name__, error))
+    sys.stdout.flush()
+    with os.fdopen(out, "w", encoding="utf-8") as f:
+        f.write(json.dumps(said, ensure_ascii=False, default=str) + "\\n")
+    return 0 if said["status"] == "success" else 1
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--room"]:
         room(json.loads(sys.argv[2]))
+    elif sys.argv[1:2] == ["--call"]:
+        sys.exit(by_hand(json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}")))
 elif __name__ != "__mp_main__":
     globals().update(door())
 `;

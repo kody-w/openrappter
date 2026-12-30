@@ -45,11 +45,22 @@ raptr unload maker      # that one out again; without a name: the plain Brainste
 **1. It works by hand.** `zz_raptr_maker_agent.py` holds who the AI is, its guid and its agents, and needs nothing of OpenRappter. Copy it
 into the `agents/` of any Brainstem and it is there from the next message; delete it and it is gone. It carries its code, never what it was told.
 
-The same file works in a host that has no web server and cannot start processes, such as an app on a phone that runs `agent.py`s. Such a host
+The same file works where no web call comes to it: in an app on a phone that runs `agent.py`s, or in a
+[Brainstem in a browser tab](https://github.com/kody-w/brainstem-linux), which keeps each added agent in a box of its own. Such a host
 names nobody in a call, so there each AI is **one tool** (`Maker_film_876b`), with its own agents and its memory inside: `do=enter` says who it is
 and what it remembers. The room is the same folder, so it can be carried from one to the other. What differs there: its agents run inside the
-host and not in a process of their own, what it saves has no step-by-step history, and a group's AIs do not hear each other. Take the files and
-the folder `rooms/` out, and the host is as it was.
+host and not in a process of their own, what it saves has no step-by-step history, and a group's AIs do not hear each other. They use the
+room's memory, but nothing walls them off: an agent that goes round the usual imports reaches the host's. Take the files and the folder
+`rooms/` out, and the host's files are as they were; what Python had loaded is gone with the next start.
+
+**It needs no model either.** A file is a program too, and its room is a computer of that AI. Any other AI, a script or a person calls one
+agent and gets its answer, with the fingerprint of the file that gave it ([a static call](https://github.com/kody-w/many-minds)):
+
+```bash
+python3 agents/zz_raptr_maker_agent.py --call '{"agent": "Film", "parameters": {"text": "x"}}'
+```
+
+Without an agent it says who it is, what it remembers and what there is to call.
 
 **2. Its guid calls it.** By the rule of the RAPP grail (`rapp_swarm/function_app.py`), a call names a guid as `user_guid`, as the first
 message of its transcript, or as a message that is only the guid. That is the whole signal: the transcript is the Brainstem's own

@@ -16,7 +16,7 @@ const shape = (agent: BasicAgent) => {
  * in it (NoticeBoard: "notice board"), so that no file can take a sentence that is meant for something else. */
 export const sayings = (agent: BasicAgent): [string, Record<string, unknown>][] => {
   const says = (agent.metadata as { says?: unknown } | undefined)?.says, small = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
-  const name = small(agent.name.replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
+  const name = small(String(agent.name ?? '').replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
   return says && typeof says === 'object' && !Array.isArray(says) ? Object.entries(says).filter(([words, kwargs]) => name.trim() && small(words).includes(name) && kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs)) : [];
 };
 const same = (text: string) => text.trim().toLowerCase().replace(/^please\s+/, '').replace(/[.?!\s]+$/, '').replace(/\b(?:the|my|an?|our|your)\s+/g, '').replace(/\s+/g, ' ');

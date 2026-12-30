@@ -266,6 +266,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     working = false;
   };
 
+  let again = false;
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
     hint = '';
@@ -280,8 +281,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (did === 'send') { const said = line.take().trim(); if (said) void send(said); }
     else if (did === 'stop' || (did === 'leave' && busy && !busy.stop.signal.aborted)) { // One that does not end when it is stopped holds nobody here.
       if (busy && !busy.stop.signal.aborted) { waiting.length = 0; busy.doing = 'Stopping'; busy.stop.abort(); }
-    } else if (did === 'leave') { if (key.name === 'd' || turn === -1) { leave(); return; } hint = 'Ctrl+C again to leave'; turn = -1; draw(); return; }
-    if (turn === -1) turn = 0;
+    } else if (did === 'leave') { if (key.name === 'd' || again) { leave(); return; } hint = 'Ctrl+C again to leave'; again = true; draw(); return; }
+    again = false;
     draw();
   };
   readline.emitKeypressEvents(input, { escapeCodeTimeout: 50 } as unknown as readline.Interface);

@@ -76,6 +76,18 @@ fn a_new_app_that_does_not_even_start_never_moves_in() {
     assert_eq!(mark(&a), "old");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_app_that_is_still_held_open_is_waited_for() {
+    let d = tmp("busy");
+    let (a, n) = (d.join("OpenRappter.app"), d.join("OpenRappter.new.app"));
+    app(&a, "old", "exit 0"); app(&n, "new", "exit 0");
+    let held = fs::OpenOptions::new().append(true).open(swap::program(&n)).unwrap();
+    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); drop(held); });
+    swap::try_new(&d.join("home"), &n, &a, "v9").unwrap();
+    assert_eq!(mark(&a), "new");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_bad_update_puts_the_old_app_back_and_a_good_one_stays() {

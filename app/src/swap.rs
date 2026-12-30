@@ -72,9 +72,15 @@ pub fn clear(staged: &Path) { let _ = std::fs::remove_dir_all(staged); let _ = s
 
 /// Does the new app start at all? Asked before anything is moved.
 fn starts(app: &Path) -> Result<(), String> {
-    let mut c = Command::new(program(app)).arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-        .spawn().map_err(|_| "the new app does not start".to_string())?;
     let end = Instant::now() + Duration::from_secs(20);
+    let mut c = loop {
+        match Command::new(program(app)).arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+            Ok(c) => break c,
+            // It was written a moment ago, and a program that this one starts just then holds the file open for an instant.
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return Err("the new app does not start".into()),
+        }
+    };
     loop {
         match c.try_wait() { Ok(Some(s)) if s.success() => return Ok(()), Ok(Some(_)) | Err(_) => return Err("the new app does not start".into()), Ok(None) => {} }
         if Instant::now() > end { let _ = c.kill(); let _ = c.wait(); return Err("the new app does not start".into()); }

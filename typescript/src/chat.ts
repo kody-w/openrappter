@@ -6,7 +6,7 @@ import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copi
 import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, readable, recollect, reminded, remembered, sayings, typed } from './gateway/plain.js';
+import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -119,10 +119,14 @@ function inWindow(result: string): string {
 export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown, done = false, inChat = true): Promise<string | undefined> {
   if (!modelUnavailable(error)) return undefined;
   acted = false;
-  const named = typed(message.trim(), agents), told = (result: string) => { acted = !isError(result); return inWindow(result); };
-  if (named) return agents.get(named.tool)!.execute(named.kwargs).then(told, (e: unknown) => `${named.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
+  const told = (result: string) => { acted = !isError(result); return inWindow(result); };
+  const run = (it: { tool: string; kwargs: Record<string, unknown> }) => agents.get(it.tool)!.execute(it.kwargs).then(told, (e: unknown) => `${it.tool} did not work: ${e instanceof Error ? e.message : String(e)}`);
+  const named = typed(message.trim(), agents);
+  if (named) return run(named);
   const simple = await meant(message, agents) ?? await asked(message, agents);
   if (simple) return told(simple);
+  const said = own(message.trim(), agents);
+  if (said) return run(said);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
   return from(await recollect(message, agents));
@@ -139,15 +143,18 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const call = forMember ? fromPack(message) : undefined;
   if (call) return JSON.stringify(await runTool(call.tool, [call.json], agents));
   // "Cron list" names the tool and what to do: exactly that, and nothing guessed.
+  const run = async (it: { tool: string; kwargs: Record<string, unknown> }) => {
+    try { const result = await agents.get(it.tool)!.execute(it.kwargs); without = isError(result); return readable(result); }
+    catch (error) { return failed(`${it.tool} did not work: ${error instanceof Error ? error.message : String(error)}`); }
+  };
   const named = typed(message.trim(), agents);
-  if (named) {
-    try { const result = await agents.get(named.tool)!.execute(named.kwargs); without = isError(result); return readable(result); }
-    catch (error) { return failed(`${named.tool} did not work: ${error instanceof Error ? error.message : String(error)}`); }
-  }
+  if (named) return run(named);
   const simple = forMember ? undefined : await reminded(message, agents) ?? await meant(message, agents);
   if (simple) { found = true; without = isError(simple); return simple; }
   const did = forMember ? undefined : await asked(message, agents);
   if (did) return did;
+  const said = forMember ? undefined : own(message.trim(), agents);
+  if (said) return run(said);
   const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
   if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)), think);
   const result = await matchAndExecuteAgent(message, agents, sure);

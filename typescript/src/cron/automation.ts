@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Step } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { modelUnavailable } from '../gateway/later.js';
-import { command, exactly, readable } from '../gateway/plain.js';
+import { command, exactly, own, readable } from '../gateway/plain.js';
 import { nobodyThought } from '../agents/RappterAgent.js';
 import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
@@ -36,7 +36,7 @@ const words = (job: Pick<CronJob, 'agentId' | 'message'>) => createHash('sha256'
  * somebody who thinks: "Web search for news and sum it up" is no step. */
 export function named(message: string, agents: Agents): Step[] | undefined {
   const steps = message.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-    const it = exactly(line, agents);
+    const it = exactly(line, agents) ?? own(line, agents);
     return it && (it.kwargs.action !== undefined || !WRITES_CODE.includes(it.tool)) ? { tool: it.tool, args: it.kwargs } : undefined;
   });
   return steps.length && steps.every(s => !!s) ? steps : undefined;

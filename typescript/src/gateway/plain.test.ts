@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
-import { asked, plainChat, readable, recollect, remembered, sayings, typed } from './plain.js';
+import { asked, plainChat, readable, recollect, remembered, own, sayings, typed } from './plain.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
 const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
@@ -50,14 +50,29 @@ it("says what Memory found once, without what only programs need", () => {
   expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
 });
 
-it('takes the sentences an agent says for itself, when its name stands in them and nobody else says the same', () => {
+describe('the sentences an agent says for itself', () => {
   const board = (name: string, says: unknown) => ({ name, metadata: { name, says, parameters: { type: 'object', properties: { action: { type: 'string', enum: ['open', 'clear'] } }, required: ['action'] } } }) as unknown as BasicAgent;
-  const one = board('NoticeBoard', { 'open the notice board': { action: 'open' }, 'what time is it': { action: 'clear' }, 'clear the notice boards': { action: 'clear' }, 'notice board': 'open' });
-  const tools = new Map([['NoticeBoard', one]]);
-  expect(sayings(one).map(([words]) => words)).toEqual(['open the notice board']);
-  for (const line of ['open the notice board', 'Please open the  Notice Board.', 'open my notice board!']) expect(typed(line, tools), line).toEqual({ tool: 'NoticeBoard', kwargs: { action: 'open' } });
-  for (const line of ['what time is it', 'open the notice board and clear it', 'do not open the notice board']) expect(typed(line, tools), line).toBeUndefined();
-  for (const wrong of [undefined, null, 'x', ['open the notice board'], 7]) expect(sayings(board('NoticeBoard', wrong))).toEqual([]);
-  tools.set('Notice', board('Notice', { 'open the notice board': { action: 'open' } }));
-  expect(typed('open the notice board', tools)).toBeUndefined();
+  const open = { action: 'open' }, here = (...agents: BasicAgent[]) => new Map(agents.map(agent => [agent.name, agent]));
+
+  it('are taken when they begin with a word like "open" and go on with its name', () => {
+    const one = board('NoticeBoard', { 'open the notice board': open, 'open notice board': open, 'what time is it': open, 'clear the notice board': open, 'open the notice boards': open, 'open the\nnotice board': open, 'show the notice board': 'open' }), tools = here(one);
+    expect(sayings(one).map(([words]) => words)).toEqual(['open the notice board', 'open notice board']);
+    for (const line of ['open the notice board', 'Please open the  Notice Board.', 'open my notice board!']) expect(own(line, tools), line).toEqual({ tool: 'NoticeBoard', kwargs: open });
+    for (const line of ['what time is it', 'open the notice board and clear it', 'do not open the notice board']) expect(own(line, tools), line).toBeUndefined();
+    for (const wrong of [undefined, null, 'x', ['open the notice board'], 7]) expect(sayings(board('NoticeBoard', wrong))).toEqual([]);
+    expect(own('open the notice board', here(one, board('notice_board', { 'open the notice board': open })))).toBeUndefined(); // Two say it.
+  });
+
+  it('take nothing that is meant for something else, whatever the agent is called', () => {
+    for (const [name, line] of [['WhatTimeIsIt', 'what time is it?'], ['GitPush', 'Git push'], ['MemoryList', 'Memory list'], ['Timer', 'cancel my timer'], ['The', 'Git push'], ['Please', 'Git push'], ['Yes', 'yes'], ['Yes', 'yes please'], ['GoOn', 'go on'], ['Go', 'go on'], ['The', 'open the']])
+      expect(own(line, here(board(name, { [line]: open }))), name).toBeUndefined();
+    const git = { name: 'Open', metadata: { name: 'Open', parameters: { type: 'object', properties: { query: { type: 'string' } } } } } as unknown as BasicAgent;
+    expect(own('open git', here(git, board('Git', { 'open git': open })))).toBeUndefined(); // A command to another agent.
+  });
+
+  it('are compared quickly, however long a line is', () => {
+    const tools = here(board('NoticeBoard', { 'open the notice board': open, [`open the notice board${'?'.repeat(100_000)}x`]: open })), from = performance.now();
+    expect(own(`open${' '.repeat(100_000)}x`, tools)).toBeUndefined();
+    expect(performance.now() - from).toBeLessThan(500);
+  });
 });

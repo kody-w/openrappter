@@ -520,13 +520,12 @@ def alone():
     return True
 
 
-def remember(manager, content="", memory_type="fact", **more):
+def remember(manager, add, content="", memory_type="fact", **more):
     """What the Brainstem's own memory agent does, in the same shape."""
     if not content:
         return "Error: No content provided for memory storage."
-    now, all_of_it = datetime.datetime.now(), manager.read_json()
-    all_of_it[str(uuid.uuid4())] = {"message": str(content), "theme": str(memory_type), "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M:%S")}
-    manager.write_json(all_of_it)
+    now = datetime.datetime.now()
+    add(manager, {str(uuid.uuid4()): {"message": str(content), "theme": str(memory_type), "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M:%S")}})
     return 'Successfully stored %s memory: "%s"' % (memory_type, content)
 
 
@@ -552,9 +551,13 @@ def pocket():
     store = lend("local_storage", __file__=plain.__file__)  # One of its own, so that the host's stays where it is.
     try:
         with open(plain.__file__, "rb") as f:
-            exec(compile(f.read(), plain.__file__, "exec"), store.__dict__)
-    except OSError:  # Who may not read the host's files is not the host, but a box that is this file's alone. What lies in it is ours.
+            source = f.read()
+    except PermissionError:  # Who may not read the host's files is not the host, but a box that is this file's alone. What lies in it is ours.
         store = LENT["local_storage"] = plain
+    except OSError:  # The host's code lies in an archive.
+        source = plain.__loader__.get_source("local_storage")
+    if store is not plain:
+        exec(compile(source, plain.__file__, "exec"), store.__dict__)
     manager = only_this(store, at["data"])
     if hasattr(store, "_lock_for"):  # A host can have this file loaded more than once, and a call by hand comes from another process.
         store._lock_for = shared_lock(store._lock_for, os.path.join(own, "locks"))
@@ -568,8 +571,15 @@ def pocket():
     agents = {}
     take(at, agents, ("context_memory_agent.py", "manage_memory_agent.py"))
     agents.pop("Room", None)  # It asks the others over the web. Here each of them is a tool too.
+
+    def add(to, one):
+        """Read and written under one lock, so that two at once both count."""
+        if hasattr(to, "update_json"):
+            return to.update_json(lambda all_of_it: {**all_of_it, **one})
+        with shared_lock(lambda path: threading.RLock(), os.path.join(own, "locks"))("remember"):
+            to.write_json({**to.read_json(), **one})
     if "ManageMemory" not in agents:  # Not one to read here, and an AI without a memory is not this one.
-        agents["ManageMemory"] = type("Remember", (base.BasicAgent,), {"perform": lambda self, **given: remember(manager(), **given)})("ManageMemory", {
+        agents["ManageMemory"] = type("Remember", (base.BasicAgent,), {"perform": lambda self, **given: remember(manager(), add, **given)})("ManageMemory", {
             "name": "ManageMemory", "description": "Keeps something for later conversations. Call it whenever you are asked to remember something or are told something to recall later.", "parameters": {
                 "type": "object", "required": ["memory_type", "content"], "properties": {"memory_type": {"type": "string", "enum": ["fact", "preference", "insight", "task"]}, "content": {"type": "string"}}}})
 
@@ -601,10 +611,9 @@ def pocket():
 
 
 def door():
-    try:
-        from flask import after_this_request, has_request_context, request
-    except ModuleNotFoundError:
+    if not sys.modules.get("flask"):  # A Brainstem has it loaded. Loading it only to ask would take a slow computer minutes.
         return pocket()
+    from flask import after_this_request, has_request_context, request
     if not has_request_context():
         frame = sys._getframe(1)
         while frame and frame.f_code.co_name != "load_agents":
@@ -676,7 +685,11 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--room"]:
         room(json.loads(sys.argv[2]))
     elif sys.argv[1:2] == ["--call"]:
-        sys.exit(by_hand(json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}")))
+        try:
+            asked = dict(json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"))
+        except (TypeError, ValueError):
+            sys.exit("What to call is one JSON object, like {\\"agent\\": \\"Name\\", \\"parameters\\": {}}.")
+        sys.exit(by_hand(asked))
 elif __name__ != "__mp_main__":
     globals().update(door())
 `;

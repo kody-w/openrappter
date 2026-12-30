@@ -417,11 +417,25 @@ def go(n):
 threads = [threading.Thread(target=go, args=(n,)) for n in range(4)]; [t.start() for t in threads]; [t.join() for t in threads]
 print(sum("-" in name for name in kept()))`)).toBe(40);
   // A box that may not read the host's files: it still remembers.
-  expect(host(`store.__file__ = os.path.join(lib, "nowhere", "local_storage.py"); it = look(); it.perform(do="ManageMemory", input='{"content": "GREEN"}'); print(json.dumps(["GREEN" in it.perform(do="enter"), os.path.exists(os.path.join(data, "memory"))]))`)).toEqual([true, false]);
+  expect(host(`import builtins; plain_open = open
+def shut(file, *a, **k):
+    if file == store.__file__: raise PermissionError(file)
+    return plain_open(file, *a, **k)
+builtins.open = shut; it = look(); it.perform(do="ManageMemory", input='{"text": "GREEN"}'); print(json.dumps(["GREEN" in kept(), os.path.exists(os.path.join(data, "memory"))]))`)).toEqual([true, false]);
+  // A host whose code lies in an archive keeps its own memory, and without a memory agent of its own nothing is lost either.
+  expect(host(`import zipfile, importlib
+os.remove(lib + "/agents/manage_memory_agent.py"); z = os.path.join(lib, "host.zip")
+with zipfile.ZipFile(z, "w") as f: f.write(lib + "/local_storage.py", "local_storage.py")
+sys.path.insert(0, z); del sys.modules["local_storage"]; importlib.invalidate_caches(); import local_storage as zipped
+was = zipped._DATA_DIR = data; all = [look() for _ in range(4)]
+def go(n):
+    for i in range(10): all[n].perform(do="ManageMemory", input=json.dumps({"content": "in the archive"}))
+threads = [threading.Thread(target=go, args=(n,)) for n in range(4)]; [t.start() for t in threads]; [t.join() for t in threads]
+m = zipped.AzureFileStorageManager(); m.add("the host's"); print(json.dumps([".zip" in zipped.__file__, zipped._DATA_DIR == was, sum(one["message"] == "in the archive" for one in kept().values()), os.path.exists(os.path.join(data, "shared_memories", "memory.json"))]))`)).toEqual([true, true, 40, true]);
   // And without a host or a model: one file, one call.
   const call = (ask?: object) => { const run = spawnSync(command, [...args, door, '--call', ...(ask ? [JSON.stringify(ask)] : [])], { encoding: 'utf8' }); return [run.status, JSON.parse(run.stdout)] as const; };
   expect(call({ agent: 'Azure', parameters: { text: 'x' } })).toEqual([0, expect.objectContaining({ agent: 'Azure', raptr: 'Maker', status: 'success', sha256: createHash('sha256').update(it.bytes).digest('hex') })]);
-  expect(call()[1].response).toContain('GREEN'); expect(call({ agent: 'Nope' })).toEqual([1, expect.objectContaining({ status: 'error', response: expect.stringContaining('There are: enter') })]);
+  expect(call()[1].response).toContain('in the archive'); expect(call({ agent: 'Nope' })).toEqual([1, expect.objectContaining({ status: 'error', response: expect.stringContaining('There are: enter') })]);
 });
 it('only code comes into a room, and one that grows in vain is as it was', async () => {
   writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');

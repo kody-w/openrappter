@@ -55,7 +55,7 @@ function alone<T>(home: string, run: () => T): T {
 export interface Left { file: string; why: string }
 
 /** Throws when this rappter may not go over a Brainstem: only OpenRappter keeps such limits, and without them it could do what its owner said it may not. */
-function permitted(home: string, soul: RappterSoulConfig) {
+export function permitted(home: string, soul: RappterSoulConfig) {
   if (!isValidSoulId(soul.id)) throw new Error(`${soul.id} is no name for a rappter.`);
   const traits = traitsOf(home, soul.id, soul.traits), { limits = {} } = traits, name = traits.name ?? soul.name;
   if (traits.shut) throw new Error(`${name} cannot be loaded over a Brainstem. ${traits.shut}`);
@@ -120,7 +120,14 @@ function takeOut(home: string, folder: string, name: string, sha256: string | un
   rmSync(file); return [];
 }
 
-const soulOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig;
+export const soulOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig;
+/** What it is called to the owner: Maker at home and Maker in a room are two. */
+const called = (soul: RappterSoulConfig, name: string) => soul.of ? `${name} (${soul.id})` : name;
+/** This one, and when it is a room all that are in it. */
+export function within(home: string, id: string): string[] {
+  let room: string[] = []; try { room = soulOf(home, id).room ?? []; } catch { /* It is no rappter any more. */ }
+  return [id, ...room.flatMap(one => one.startsWith(`${id}.`) ? within(home, one) : [])];
+}
 function wordsOf(home: string, soul: RappterSoulConfig) { try { return layer(home, soul).words; } catch { return `${soul.name}. ${soul.description}`; } } // Also of one that may not be loaded.
 /** Its history can never hold up a load or an unload. -> why there is none, or nothing. */
 function remembers(home: string, soul: RappterSoulConfig, event?: string, at?: Date): string | undefined {
@@ -136,12 +143,12 @@ export function unload(home = homeDir(), id?: string, at = new Date()): { was: s
     try { now = loaded(home); } catch { spoiled = true; }
     if (id && spoiled) throw new Error('The note of what is loaded cannot be read. raptr unload, without a name, clears it all away.');
     if (id && !now?.raptrs[id]) throw new Error(`${id} is not loaded.`);
-    const out = Object.entries(now?.raptrs ?? {}).filter(([one]) => !id || one === id), folder = brainAgents(home), kept = out.flatMap(([one, it]) => takeOut(home, now!.folder, fileOf(one), it.sha256, at));
+    const ids = id ? within(home, id) : [], out = Object.entries(now?.raptrs ?? {}).filter(([one]) => !id || ids.includes(one)), folder = brainAgents(home), kept = out.flatMap(([one, it]) => takeOut(home, now!.folder, fileOf(one), it.sha256, at));
     // Whatever else is there by our name was left by a load that did not end, or was copied there by hand.
     if (!id && folder) for (const name of readdirSync(folder)) if (name.startsWith(RAPTR)) kept.push(aside(home, join(folder, name), name, at));
-    const compiled = folder && join(folder, '__pycache__'), ours = id ? fileOf(id).slice(0, -2) : RAPTR; // `x_agent.` cpython-312.pyc
-    if (compiled && existsSync(compiled)) for (const name of readdirSync(compiled)) if (name.startsWith(ours)) rmSync(join(compiled, name), { force: true });
-    const others = Object.fromEntries(Object.entries(now?.raptrs ?? {}).filter(([one]) => id && one !== id));
+    const compiled = folder && join(folder, '__pycache__'), ours = id ? ids.map(one => fileOf(one).slice(0, -2)) : [RAPTR]; // `x_agent.` cpython-312.pyc
+    if (compiled && existsSync(compiled)) for (const name of readdirSync(compiled)) if (ours.some(one => name.startsWith(one))) rmSync(join(compiled, name), { force: true });
+    const others = Object.fromEntries(Object.entries(now?.raptrs ?? {}).filter(([one]) => id && !ids.includes(one)));
     if (Object.keys(others).length) says(home, { ...now!, raptrs: others }); else rmSync(note(home), { force: true });
     for (const [one] of out) try { remembers(home, soulOf(home, one), 'was taken out of the Brainstem', at); } catch { /* It is no rappter any more. */ }
     return { was: out.map(([, it]) => it.name), kept };
@@ -167,7 +174,7 @@ async function put(soul: RappterSoulConfig, home: string, at: Date): Promise<Too
   if (twin) throw new Error(`${twin} is loaded, and its file has the same name. First: raptr unload ${twin}`);
   try { await get(`${url}/health?user_guid=${NOBODY}`); } catch (error) { throw new Error(`Nothing was loaded: your Brainstem does not answer at ${url} (${(error as Error).message}). While the gateway runs, it starts it again within a minute.`); }
   const was = before?.raptrs[soul.id], old = was && bytesOf(path), others = Object.entries(before?.raptrs ?? {}).filter(([one]) => one !== soul.id);
-  const next = (checked: boolean): Loaded => ({ folder, raptrs: { ...before?.raptrs, [soul.id]: { name, guid, at: at.toISOString(), sha256, checked } } });
+  const next = (checked: boolean): Loaded => ({ folder, raptrs: { ...before?.raptrs, [soul.id]: { name: called(soul, name), guid, at: at.toISOString(), sha256, checked } } });
   try {
     const base = await look(url, NOBODY);
     // Written down before it is done: after a power cut in between, the next look takes it out.
@@ -211,6 +218,7 @@ export function recheck(home = homeDir(), history = false): string | undefined {
     for (const [id, it] of Object.entries(now?.raptrs ?? {})) {
       const out = (why: string) => { unload(home, id); told.push(`${it.name} was taken out of your Brainstem: ${why}`); };
       if (existsSync(join(home, 'over-brainstem.lock'))) alone(home, () => undefined); // One that is at work looks for itself when it is done.
+      if (!loaded(home)?.raptrs[id]) continue; // It went with the room it was in.
       if (!it.checked) { out('loading it was cut short.'); continue; }
       let soul: RappterSoulConfig = { id, name: it.name, description: '', agentsDir: now!.folder }, known = false; // Its file can be gone; what its owner set for it still holds.
       try { soul = soulOf(home, id); known = true; } catch { /* as above */ }
@@ -218,7 +226,7 @@ export function recheck(home = homeDir(), history = false): string | undefined {
       if (!known) continue;
       alone(home, () => {
         const here = loaded(home), mine = here?.raptrs[id], path = join(now!.folder, fileOf(id)), { bytes, name } = layer(home, soul), there = bytesOf(path);
-        if (mine && there && hash(there) === mine.sha256 && !there.equals(bytes)) { save(path, bytes); says(home, { ...here!, raptrs: { ...here!.raptrs, [id]: { ...mine, name, sha256: hash(bytes) } } }); }
+        if (mine && there && hash(there) === mine.sha256 && !there.equals(bytes)) { save(path, bytes); says(home, { ...here!, raptrs: { ...here!.raptrs, [id]: { ...mine, name: called(soul, name), sha256: hash(bytes) } } }); }
         if (mine) tellsHome(home, soul, layerDir(home, soul));
         const none = history ? remembers(home, soul) : undefined; if (none?.startsWith('Its history was not')) told.push(none);
       });

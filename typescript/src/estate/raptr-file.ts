@@ -34,6 +34,7 @@ import threading
 import time
 import types
 import uuid
+import weakref
 
 GUID = ${JSON.stringify(it.guid)}
 NAME = ${JSON.stringify(it.name)}
@@ -130,6 +131,21 @@ def shared_lock(plain, folder):
 
 def room(at):
     """Answers the door for one call. What an agent prints goes to the Brainstem's log."""
+    import concurrent.futures.thread as pooled
+    jobs = weakref.WeakSet()  # What thread pools still have to do. A job that is taken back is simply gone.
+    if hasattr(pooled, "_WorkItem"):
+        made, ran = pooled._WorkItem.__init__, pooled._WorkItem.run
+
+        def make(job, *args, **kwargs):
+            made(job, *args, **kwargs)
+            jobs.add(job)
+
+        def go(job, *args, **kwargs):
+            try:
+                return ran(job, *args, **kwargs)
+            finally:
+                jobs.discard(job)
+        pooled._WorkItem.__init__, pooled._WorkItem.run = make, go
     ear, mouth = os.fdopen(os.dup(0), "r", encoding="utf-8"), os.fdopen(os.dup(1), "w", encoding="utf-8")
     nothing = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nothing, 0)
@@ -287,20 +303,18 @@ def room(at):
         mouth.write(json.dumps(said) + "\\n")
         mouth.flush()
     ended.append(time.monotonic())
-    # Threads and pools are waited for: a pool's thread is idle when it waits for its next job. A daemon does not say whether it still works,
+    # Threads and the jobs of pools are waited for. A daemon does not say whether it still works,
     # so it gets ten seconds. Looked at twice, for what is just being handed from one to the other.
     quiet = 0
     while quiet < 2:
-        pools, frames = getattr(sys.modules.get("concurrent.futures.thread"), "_threads_queues", {}), sys._current_frames()
 
         def works(thread):
-            if thread in pools:
-                frame = frames.get(thread.ident)
-                return not pools[thread].empty() or (frame is not None and frame.f_code.co_name != "_worker")
+            if thread in getattr(pooled, "_threads_queues", {}):
+                return False
             if thread.daemon:
                 return time.monotonic() - ended[0] <= 10
             return bool(getattr(thread, "pending_work_items", True))  # What a pool of processes still has to do.
-        quiet = 0 if any(works(thread) for thread in threading.enumerate() if thread not in mine) else quiet + 1
+        quiet = 0 if len(jobs) or any(works(thread) for thread in threading.enumerate() if thread not in mine) else quiet + 1
         time.sleep(.02)
 
 
@@ -387,7 +401,7 @@ class Room:
         self.lock, self.said = threading.Lock(), queue.Queue()
         os.makedirs(at["data"], mode=0o700, exist_ok=True)
         self.it = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--room", json.dumps(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=at["data"],
-                                   env=dict(os.environ, BRAINSTEM_HOME=at["data"], BRAINSTEM_MEMORY_PATH=os.path.join(at["data"], "memory.json"), PYTHONIOENCODING="utf-8"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   env=dict(os.environ, RAPTR_BRAINSTEM=at["at"], BRAINSTEM_HOME=at["data"], BRAINSTEM_MEMORY_PATH=os.path.join(at["data"], "memory.json"), PYTHONIOENCODING="utf-8"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for work in (self.hear, self.see):
             threading.Thread(target=work, daemon=True).start()
         try:
@@ -480,7 +494,8 @@ def door():
     try:
         own = os.path.join(rooms, GUID)
         its_home, agents = home(own)
-        call = Room({"room": own, "data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder,
+        port = request.environ.get("SERVER_PORT")  # Not the name in the call: that is whatever the caller says.
+        call = Room({"at": "http://127.0.0.1:%s" % port if port else "", "room": own, "data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder,
                         "brain": os.path.dirname(os.path.abspath(store.__file__)), "shared": os.path.join(data, "shared_memories", "memory.json")})
         after_this_request(lambda answer: (answer.call_on_close(call.end), answer)[1])
     except Exception as error:  # Never the plain Brainstem in its name: what it is told now would be told to everybody.

@@ -79,7 +79,9 @@ export function look(home: string, soul: RappterSoulConfig, words: string, event
   if (!identity(ai)) {
     const owner = /^rappid:@([^/]+)\//.exec(identity(home)?.rappid ?? '')?.[1];
     if (!owner) return 'Its history begins when OpenRappter is signed in to GitHub and its gateway has run: every entry names whose AI it is.';
-    beBorn(ai, owner, now, soul.id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-$/, '') || 'rappter');
+    const born = (id: string) => [homeOf(home, id), owner, now, id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-$/, '') || 'rappter'] as const;
+    // In a room it is the same one as at home, and its guid there says which instance.
+    beBorn(...born(soul.id), soul.of ? { rappid: beBorn(...born(soul.of)).rappid, instance: guidOf(ai) } : undefined);
   }
   const pending = join(ai, 'pending'), names = existsSync(pending) ? readdirSync(pending).filter(one => one.endsWith('.json')).sort() : []; // Before the look at the files, which then has all of it.
   const frames = story(ai), is = selfNow(ai, soul.agentsDir, memoryOf(home, soul.id), words), entries: { happened: string[]; is: Self; utc: string }[] = [], done: string[] = [];

@@ -85,23 +85,43 @@ function registerOverBrainstem(program: Command): void {
   const souls = async () => new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls'));
   const moved = (kept: string[]) => { if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`); };
   program.command('load [rappter]').description('Load a rappter over your Brainstem, beside those that are there; without a name: which there are').action(safe(async (id?: string) => {
-    const { load, loaded, recheck } = await over(), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
+    const { loaded, recheck } = await over(), { loadAll } = await import('../estate/rooms.js'), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
     if (said) console.log(said);
     if (!id) {
-      for (const soul of await store.list()) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(14)}${soul.description}${now[soul.id] ? `\n  ${''.padEnd(14)}${now[soul.id].guid}` : ''}`);
+      const all = await store.list(), wide = Math.max(14, ...all.map(soul => soul.id.length + 2));
+      for (const soul of all) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(wide)}${soul.description}${now[soul.id] ? `\n  ${''.padEnd(wide)}${now[soul.id].guid}` : ''}`);
       const many = Object.keys(now).length;
       return console.log(many ? `\n${many === 1 ? 'It answers whoever names its guid, and whoever names nobody.' : 'Each answers whoever names its guid. Who names nobody gets the plain Brainstem.'} Take one out: raptr unload <name>`
         : `\nNothing is loaded: this is the plain Brainstem. ${(await store.list()).length ? 'Load one: raptr load <name>' : 'Make rappters of the agents you have: raptr estate'}`);
     }
     const soul = await store.load(id);
     if (!soul) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
-    const { name, guid, took, left, kept, others, history } = await load(soul);
+    const { name, guid, took, left, kept, others, history } = await loadAll(soul);
     console.log(`${soul.emoji ?? '🦖'} ${name} is loaded over your Brainstem${others.length ? `, beside ${others.join(', ')}` : ''}. It counts from the next message, without a restart.`);
     if (took.length) console.log(`It brought: ${took.join(', ')}`);
     for (const { file, why } of left) console.log(`Left out: ${file} (${why})`);
     moved(kept);
     console.log(`Its guid: ${guid}\nSend that as the first message of a conversation, or as user_guid, and ${name} answers with what it remembers.${others.length ? ' Without a guid the plain Brainstem answers now, because more than one is loaded.' : ' While it is the only one, it also answers without.'}`);
     console.log(`${history ?? `Its history: raptr story ${id}`}\nTake it out again: raptr unload ${id}`);
+  }));
+  program.command('room [name] [rappters...]').description('A room that several rappters share, each with a space and a memory of its own; without a name: which there are').action(safe(async (id?: string, members: string[] = []) => {
+    const { openRoom, staysHome } = await import('../estate/rooms.js'), { loaded, recheck, soulOf, within } = await over(), store = await souls(), said = recheck();
+    if (said) console.log(said);
+    if (!id) {
+      const rooms = (await store.list()).filter(soul => soul.room && !soul.of);
+      return console.log(rooms.length ? rooms.map(soul => `🚪 ${soul.id.padEnd(14)}${soul.description}`).join('\n') : 'There are no rooms yet. Make one: raptr room film maker shop');
+    }
+    if (members.length) {
+      const { soul } = await openRoom(id, members), stay = staysHome(homeDir(), members);
+      console.log(`${soul.name} is there: ${soul.description}`);
+      if (stay.length) console.log(`Only code comes into a room. These stay at home, because they may be what was written down there: ${stay.join(', ')}`);
+      console.log('It is loaded over your Brainstem, with all that are in it. It counts from the next message.');
+    }
+    const soul = await store.load(id);
+    if (!soul?.room) throw new Error(soul ? `${id} is a rappter and no room.` : `There is no room called ${id}. Make it: raptr room ${id} <rappter> <rappter>`);
+    const { guidOf, homeOf } = await import('../estate/homes.js'), now = loaded()?.raptrs ?? {};
+    for (const one of within(homeDir(), id)) { const it = soulOf(homeDir(), one); console.log(`${now[one] ? '●' : '○'} ${(one === id ? id : `  ${one}`).padEnd(24)}${guidOf(homeOf(homeDir(), one))}  ${one === id ? 'the room' : it.room ? `${it.name}, a room in this one` : `${it.name} in this room`}`); }
+    console.log(`\nSend the first guid as the first message of a conversation, or as user_guid, and all of the room can answer. With another one you talk to just that one, as it is in this room.\n${now[id] ? `What happened here: raptr story ${id}\nTake it out: raptr unload ${id}` : `Load it: raptr load ${id}`}`);
   }));
   program.command('unload [rappter]').description('Take this rappter out, or all of them: the plain Brainstem again').action(safe(async (id?: string) => {
     const { was, kept } = (await over()).unload(undefined, id);

@@ -12,6 +12,32 @@ const shape = (agent: BasicAgent) => {
   return { properties, required, actions: (properties.action?.enum ?? []).filter((a): a is string => typeof a === 'string') };
 };
 
+const FILLER = new Set(['please', 'the', 'my', 'a', 'an', 'our', 'your']);
+/** A sentence as it is compared: small letters, no signs, and no "the" or "my" but at its end ("open plan a"). */
+const small = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((word, n, all) => !FILLER.has(word) || word !== 'please' && n === all.length - 1).join(' ');
+/** Signs that can change what is meant ("heater -5"). Only a mark at the end, an apostrophe and a hyphen inside a word are none. */
+const SIGNS = /[^\p{L}\p{N} .!?'’-]|[.!?](?=.*[\p{L}\p{N}])|(?<![\p{L}\p{N}])-|-(?![\p{L}\p{N}])/u;
+/** The sentences an agent says for itself: `"says": {"open the notice board": {"action": "open"}}` in its metadata. Each begins with one of these
+ * words and goes on with the agent's own name (NoticeBoard: "notice board"), so that no file can take a sentence that is meant for something else. */
+const BEGINS = ['open', 'show', 'start', 'play', 'read', 'check', 'close'];
+/** Words that something built in listens to, wherever they stand. A sentence with one of them is no agent file's own. */
+const BUILT_IN = / (?:remember|remind|store|save|memorize|recall|forget|memory|memories|run|execute|bash|ls|cat|command|(?:read|write) files?|list dir|weather|reminders?|timers?|alarms?|downloads|desktop|documents|time|date|day|today) /;
+const called = (agent: BasicAgent) => small(String(agent.name ?? '').slice(0, 80).replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
+export const sayings = (agent: BasicAgent): [string, Record<string, unknown>][] => {
+  const says = (agent.metadata as { says?: unknown } | undefined)?.says, name = called(agent);
+  if (!name || FILLER.has(name) || !says || typeof says !== 'object' || Array.isArray(says)) return [];
+  return Object.entries(says).slice(0, 20).filter(([words, kwargs]) => words.length <= 100 && !SIGNS.test(words) && !BUILT_IN.test(` ${small(words)} `) && BEGINS.some(begin => `${small(words)} `.startsWith(`${begin} ${name} `)) && kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs));
+};
+/** One of those sentences and nothing else. Ask this last: what is built in, and a command to an agent, comes first. */
+export function own(line: string, tools: Tools): Command | undefined {
+  if (line.length > 200 || SIGNS.test(line.trim()) || command(line, tools)) return;
+  const said = small(line), found = new Map<string, Command>();
+  // The name of another agent, beside its own or as its own, means that one.
+  const others = (agent: BasicAgent) => [...tools.values()].some(other => { const name = other === agent ? '' : called(other), mine = called(agent); return name && (name === mine || ` ${said.replace(mine, '|')} `.includes(` ${name} `)); });
+  for (const [tool, agent] of tools) for (const [words, kwargs] of sayings(agent)) if (small(words) === said && !others(agent)) found.set(JSON.stringify([tool, kwargs]), { tool, kwargs: { ...kwargs } });
+  return found.size === 1 ? [...found.values()][0] : undefined; // Two that say the same: then it does not mean exactly one thing.
+}
+
 /** "Price red boat", "run Memory recall nuts", "Price product="red boat"". Undefined when it does not begin with a tool. */
 export function command(text: string, tools: Tools): Command | undefined {
   const words = text.trim().replace(/^(?:please\s+)?(?:run|use|call)\s+/i, '');

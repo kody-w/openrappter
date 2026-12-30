@@ -269,6 +269,8 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
   const copies = ['work', 'try'].map(part => join(dir, part)), [work, attempt] = copies;
   const clear = () => { for (const copy of copies) rmSync(copy, { recursive: true, force: true }); };
   const model = set.appModel;
+  /** Whether the owner took their yes back while an unasked turn was at work. Then it leaves nothing. */
+  const off = () => { const now = buildSettings(home); return !opts.asked && (set.mode !== 'off' && now.mode === 'off' || set.appTurns && !now.appTurns); };
 
   return atWork(home, set, `app ${id}`, async clean => {
     const l = await look(home, set, buildState(home), app);
@@ -352,7 +354,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         for (let i = 0; ; i++) {
           const who = team[role][i];
           const { code, out } = await deps.run(dress(who, model, may).map(a => a.replace('{prompt}', () => prompt)), where, set.minutes * minute, true);
-          if (stopping) throw new Stopped('Stopped by hand');
+          if (stopping || off()) throw new Stopped(stopping ? 'Stopped by hand' : 'The builder was switched off');
           const answer = code === 0 ? lastJson(out, shape) : undefined;
           if (answer || !cannotNow(out) || i + 1 >= team[role].length) return { answer, out, who: program(who) };
           deps.log(`${program(who)} cannot answer now (${tail(out, 120)}); asking ${program(team[role][i + 1])}`);
@@ -478,7 +480,7 @@ export async function turn(home: string, deps: Deps, name: string, opts: { asked
         return { status: 'gave-up', message: `${app.name}: thrown away: ${error.title}. ${error.message}${patch ? `\nThe patch is in ${patch}` : ''}` };
       }
       const why = tail(String((error as { stderr?: string }).stderr || (error as Error).message), 500);
-      if (stopping) { if (!opts.asked) { const s = buildState(home); s.runs.pop(); storeState(home, s); } } else remember('stopped', why, l.start!);
+      if (stopping || off()) { if (!opts.asked) { const s = buildState(home); s.runs.pop(); storeState(home, s); } } else remember('stopped', why, l.start!);
       return { status: 'gave-up', message: `${app.name}: the turn did not finish: ${why}` };
     } finally { clear(); }
   });

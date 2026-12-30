@@ -9,6 +9,7 @@ import { registerAppCommand } from '../cli/app.js';
 import { registerBuilderCommand } from '../cli/builder.js';
 import { closeFinding, note } from '../findings/index.js';
 import { save } from '../lan/peers.js';
+import * as apps from './apps.js';
 import { appLines, back, dress, lookAtApps, mayTurn, nextApp, readManifest, take, turn } from './apps.js';
 import { buildSettings, buildState, run, storeState, type Deps, type State } from './index.js';
 import { tendAll } from './watch.js';
@@ -413,6 +414,35 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
     expect(await tend()).toContain('App Tip Jar: 1 change waits: raptr app take tip-jar');
     configure({ mode: 'off', appTurns: true });
     expect(await tend()).toEqual([]);
+  });
+
+  it.each<[string, object]>([['the builder', { mode: 'off', appTurns: true }], ['its turns on apps', { mode: 'pr', appTurns: false }]])('starts none when %s was switched off while it looked', async (_, then) => {
+    withCheck();
+    const program = new Command(), looked = await lookAtApps(home), took = vi.spyOn(apps, 'turn').mockResolvedValue({ status: 'kept', message: 'kept' });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    registerBuilderCommand(program);
+    vi.stubEnv('PATH', root); // Nobody is asked anything.
+    let next: object = { mode: 'pr', appTurns: true };
+    vi.spyOn(apps, 'lookAtApps').mockImplementation(async () => { configure(next); return looked; });
+    configure(next);
+    await program.parseAsync(['builder', 'tick'], { from: 'user' });
+    expect(took).toHaveBeenCalledTimes(1);
+    next = then;
+    await program.parseAsync(['builder', 'tick'], { from: 'user' });
+    expect(took).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['writer', 'reader'])('keeps nothing when it was switched off while the %s worked, unless its owner asked for the turn', async who => {
+    withCheck();
+    const on = { mode: 'pr', appTurns: true };
+    configure(on);
+    const text = readFileSync(join(home, 'config.json'), 'utf8').replace(/"mode": ?"pr"/, '"mode":"off"'), off = `fs.writeFileSync(${JSON.stringify(join(home, 'config.json'))},${JSON.stringify(text)});`;
+    if (who === 'writer') writer(off + mends + newTest + says()); else reader(off + approves);
+    expect(await turn(home, deps, 'tip-jar')).toMatchObject({ status: 'gave-up', message: expect.stringContaining('The builder was switched off') });
+    expect(branches()).toEqual(['refs/heads/mine']);
+    expect(buildState(home).runs).toEqual([]);
+    configure(on);
+    expect((await turn(home, deps, 'tip-jar', { asked: true })).status).toBe('kept');
   });
 
   it('is not held up by a fault that has to wait for a pull request to close', async () => {

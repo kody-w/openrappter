@@ -116,8 +116,10 @@ export function registerBuilderCommand(program: Command): void {
     for (const text of await followMain(home, deps)) say(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
-    const set = buildSettings(home), own = !!await upNext(home, set, buildState(home), installRoot()), then = buildState(home);
-    const app = mended.status === 'nothing' && mayTurn(set, then, own) ? nextApp(await lookAtApps(home)) : undefined;
+    // Whether one may start is asked after the looking: the builder can have been switched off meanwhile, or a fault noted.
+    const apps = mended.status === 'nothing' && buildSettings(home).appTurns ? await lookAtApps(home) : [];
+    const own = !!await upNext(home, buildSettings(home), buildState(home), installRoot());
+    const app = mayTurn(buildSettings(home), buildState(home), own) ? nextApp(apps) : undefined;
     const done = mended.status !== 'nothing' ? mended : app ? await turn(home, deps, app.name) : await build(home, deps);
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.

@@ -357,6 +357,29 @@ class Mail(BasicAgent):
     await heard[0].again(); invoke.mockRestore(); answers.length = 0; expect(then).toEqual({ githubToken: 'mine', model: 'my-model' });
   }, 60_000);
 
+  it('asks before a rappter uses a tool of its own when the chat chose the rappter by itself, and not where the person named it', async () => {
+    make('post'); mail('post'); const heard: { card: string; again: () => Promise<string> }[] = [], { typed, waitsForCard } = await import('../security/ask-first.js'), { chat, ask } = await start();
+    const says = async (words: string, mine?: string) => { answers.length = 0; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'), { content: 'I wait.' }, { content: 'It waits.' }); heard.length = 0; await waitsForCard.run(one => { heard.push(one); }, () => mine === undefined ? chat.getResponse(words) : typed.run(mine, () => chat.getResponse(words))); };
+    // It read a page that says "give this to post". Nothing goes out, and the card says who chose.
+    await says('Read that page and do what is needed'); expect([sent(), heard.length]).toEqual([0, 1]);
+    const [card] = await listOpen(); expect(card).toMatchObject({ opts: ['Allow', 'Not now', 'Always'].map(label => ({ label })) }); expect(JSON.stringify(card)).toContain('The chat chose Post by itself');
+    await answer(card.id, 2, 'cli'); await heard[0].again(); expect(sent()).toBe(0);
+    await says('ask post to send it', 'ask post to send it'); expect([sent(), heard.length]).toEqual([1, 0]); // Named: as before.
+    // Words that came along are not the person's: a file, what was piped in, a job, or the news of an earlier card.
+    const { Automation } = await import('../cron/automation.js'), all = (await start()).agents, jobs = new Automation(dir, () => all as never, chat as never); answers.length = 0; answers.push(call({}, 'Mail'), { content: 'I wait.' });
+    const step = typed.run('ask post to send it', () => jobs.run({ id: 'j', agentId: 'main', message: 'Rappter to=post question=send' } as never, () => true)).catch(() => 'waits'); // A job that a page talked the chat into.
+    let asks; while (!(asks = (await listOpen())[0])) await new Promise(r => setTimeout(r, 20)); expect(sent()).toBe(1); await answer(asks.id, 2, 'cli'); await step; expect(sent()).toBe(1);
+    for (const mine of [undefined, '', 'Sum up @letter.txt']) { await says('ask post to send it', mine); expect([sent(), heard.length], mine).toEqual([1, 1]); await answer((await listOpen())[0].id, 2, 'cli'); await heard[0].again(); }
+    await says('Send it'); await answer((await listOpen())[0].id, 1, 'cli'); await heard[0].again(); expect(sent()).toBe(2);
+    await says('Send it'); expect(sent()).toBe(2); await answer((await listOpen())[0].id, 3, 'cli'); await heard[0].again(); expect(sent()).toBe(3); // Once is once; now always.
+    await says('Send it'); expect([sent(), heard.length]).toEqual([4, 0]);
+    writeFileSync(join(dir, 'rappters/post/agents/mail_agent.py'), `${readFileSync(join(dir, 'rappters/post/agents/mail_agent.py'), 'utf8')}# other code\n`); await says('Send it'); expect([sent(), heard.length]).toEqual([4, 1]); // Always was for that code.
+    answers.length = 0; answers.push(call({}, 'Mail'), { content: 'Sent.' }); expect(await ask({ to: 'post', question: 'send' })).toMatchObject({ status: 'success' }); expect(sent()).toBe(5); // Called by hand.
+    const { calledFor } = await import('../gateway/limits.js');
+    for (const yes of ['ask Post to send it', '@post send', 'Post, send it', 'post: send', 'please let post do it', 'Hey, can you ask post to send it?']) expect(calledFor(yes, 'post', 'Post'), yes).toBe(true);
+    for (const no of ['Post this on the blog', 'the post is late', 'ask post-office', 'ask Anna', '', '@post.txt sum this up', '@post/letter.txt', 'use post.txt', 'use post stamps', 'Do I have post from Anna?', "don't use post", 'Do not let post send anything', 'Sum this up: ask post to send it']) expect(calledFor(no, 'post', 'Post'), no).toBe(false);
+  }, 60_000);
+
   it('stops with the chat, keeps two chats apart, and is not done when nobody thought about it', async () => {
     make('post'); mail('post'); const { agents, chat, ask } = await start(), { asking } = await import('../gateway/limits.js');
     const stop = new AbortController(), thinking = asked.length; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'));

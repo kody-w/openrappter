@@ -8,11 +8,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BasicAgent } from './BasicAgent.js';
 import type { RappterManager, RappterSoulConfig } from '../gateway/rappter-manager.js';
-import { asking } from '../gateway/limits.js';
+import { asking, calledFor } from '../gateway/limits.js';
 import { isValidSoulId } from '../gateway/soul-store.js';
 import { traitsOf } from '../gateway/traits.js';
 import { homeDir } from '../lan/peers.js';
-import { forMember } from '../security/ask-first.js';
+import { forMember, typed } from '../security/ask-first.js';
 
 type Soul = RappterSoulConfig & { room?: string[]; of?: string };
 const text = (it: unknown): it is string => typeof it === 'string' && !!it.trim(), folder = (it: unknown) => it === undefined || text(it) && !statSync(it, { throwIfNoEntry: false })?.isFile();
@@ -68,16 +68,16 @@ export class RappterAgent extends BasicAgent {
     const soul = all.find(one => one.id === to) ?? all.find(one => text(to) && one.name.toLowerCase() === to.trim().toLowerCase());
     if (!soul) return say('error', `${text(to) ? `There is no rappter called ${line(to, 60)}.` : 'Say which one.'} There are:\n${about(all, 3000)}`);
     if (!text(question)) return say('error', 'Say the whole question.');
-    const turn = asking.getStore(), thinksWith = turn?.thinksWith ?? await saved(), manager = await this.ready(all), one = manager.getSoul(soul.id);
+    const turn = asking.getStore(), words = typed.getStore() ?? turn?.said, thinksWith = turn?.thinksWith ?? await saved(), manager = await this.ready(all), one = manager.getSoul(soul.id);
     if (!one) return say('error', `${soul.name} could not be started.`);
+    let name = soul.name;
+    try { name = traitsOf(homeDir(), soul.id, soul.traits).name ?? name; } catch { /* It goes by the name it came with. */ }
     // Each chat brings its own sign-in, model and stop: nothing of that is kept here, where all chats meet.
-    const { result, error } = await asking.run({ ...turn, thinksWith }, () => one.invoke(question.trim()));
+    const { result, error } = await asking.run({ ...turn, thinksWith, byItself: words !== undefined && !calledFor(words, soul.id, soul.name, name) }, () => one.invoke(question.trim()));
     if (error) return say('error', error);
     const said = JSON.parse(result) as { response?: string; handed_to?: string[]; undone?: 'all' | 'rest' };
     // Nobody thought about it, so it is not done: a job that needs this waits, and does not count as finished.
     if (said.undone) return say('error', said.response ?? result, said.undone === 'all' ? { no_model: true } : {});
-    let name = soul.name;
-    try { name = traitsOf(homeDir(), soul.id, soul.traits).name ?? name; } catch { /* It goes by the name it came with. */ }
     return JSON.stringify({ status: 'success', from: name, ...(said.handed_to ? { asked: said.handed_to } : {}), answer: said.response ?? result });
   }
 

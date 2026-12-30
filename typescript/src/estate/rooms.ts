@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import { homeDir, save } from '../lan/peers.js';
 import { history, guidOf, homeOf } from './homes.js';
@@ -106,12 +106,12 @@ const reaches = (home: string, id: string, goal: string): boolean => id === goal
 const filesIn = (dir: string, at = ''): string[] => !existsSync(join(dir, at)) ? [] : readdirSync(join(dir, at), { withFileTypes: true }).flatMap(e => e.name === '__pycache__' ? [] : e.isDirectory() ? filesIn(dir, `${at}${e.name}/`) : e.isFile() || e.isSymbolicLink() && statSync(join(dir, at, e.name), { throwIfNoEntry: false })?.isFile() ? [`${at}${e.name}`] : []);
 const isCode = (name: string) => name.endsWith('.py');
 /** Only code comes into a room. What else lies beside it can be what the agent wrote down at home. */
-const codeIn = (dir: string) => filesIn(dir).filter(isCode);
+export const codeIn = (dir: string) => filesIn(dir).filter(isCode);
 /** What therefore stays at home of these, to be told. */
 export const staysHome = (home: string, members: string[]): string[] => members.flatMap(id => { const soul = soulOf(home, id);
   return soul.room ? staysHome(home, guests(home, soul)) : filesIn(soul.agentsDir ?? join(homeOf(home, id), 'agents')).filter(name => !isCode(name)).map(name => `${name} (${soul.name})`); });
 
-/** `bring`: the code that one of them has in this room, when that is not all it has at home. */
+/** `bring`, by its place in their home: the code that one of them has in this room, when that is not all it has at home. */
 type Bring = Map<string, Map<string, Buffer>>;
 /** Makes this room for them, or brings more of them into it. Who is in it already keeps its space as it is. */
 export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`, bring?: Bring): RappterSoulConfig {
@@ -140,7 +140,7 @@ function furnish(home: string, it: { id: string; name: string; of?: string }, me
     if (!there(home, id)) {
       mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
       const only = bring?.get(one);
-      if (only) for (const [name, bytes] of only) writeFileSync(join(agentsDir, name), bytes, { mode: 0o600 });
+      if (only) for (const [name, bytes] of only) { const to = join(homeOf(home, id), name); mkdirSync(dirname(to), { recursive: true, mode: 0o700 }); writeFileSync(to, bytes, { mode: 0o600 }); }
       else if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name), { dereference: true });
     }
     const { skillsDir: _skills, ...who } = guest;

@@ -197,6 +197,19 @@ it('does all of it as an agent without a model, and changes something only after
   } finally { vi.unstubAllEnvs(); }
 });
 
+it('a room for any folder name, with no more at hand than at home, by whom the person gave it to, and with what they put beside it', async () => {
+  for (const project of ['constructor', 'zoo']) {
+    put(`work/${project}/.git/HEAD`, 'x'); for (let n = 0; n < 5; n++) put(`work/${project}/${project}_odd${n}_agent.py`, agent(`${project}Odd${n}`, 'x')); put(`work/${project}/${project}_Mail_agent.py`, agent(`${project}Mail`, 'Sorts the e-mail'));
+  }
+  for (let n = 0; n < 30; n++) put(`work/zoo/video${n}_agent.py`, agent(`Video${n}`, 'Cuts a video'), n + 1);
+  const p = await look(), dirs = (id: string, at = 'agents') => { const dir = join(home, 'rappters', id, at); return existsSync(dir) ? readdirSync(dir).filter(n => n !== 'room_agent.py').sort() : []; };
+  build(home, { ...p, rooms: [] }); expect(dirs('maker')).toHaveLength(MOST_TOOLS);
+  mkdirSync(join(home, 'rappters/maker/agents/lib')); writeFileSync(join(home, 'rappters/maker/agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(home, 'rappters/maker/agents/mine_agent.py'), 'own'); // An own agent is no part of the project.
+  writeFileSync(join(home, 'rappters/maker/agents/zoo_mail_agent.py'), readFileSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'))); rmSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'));
+  expect(build(home, p).rooms.map(r => r.id).sort()).toEqual(['constructor-room', 'zoo-room']);
+  expect(dirs('zoo-room.maker').filter(n => n.endsWith('_agent.py'))).toHaveLength(MOST_TOOLS); expect(dirs('zoo-room.maker', 'more')).toHaveLength(7); expect(dirs('zoo-room.maker')).toContain('lib'); expect(dirs('zoo-room.maker')).not.toContain('mine_agent.py');
+  expect([...dirs('zoo-room.maker'), ...dirs('zoo-room.maker', 'more')]).toContain('zoo_Mail_agent.py'); expect(dirs('zoo-room.organizer')).toEqual([]); expect(dirs('constructor-room.organizer')).toEqual(['constructor_Mail_agent.py']);
+});
 it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
   const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);
   for (const [project, n] of [['film', 1], ['shop', 2]] as const) {

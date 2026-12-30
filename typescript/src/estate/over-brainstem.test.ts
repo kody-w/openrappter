@@ -235,6 +235,8 @@ r["film"] = [a["Film"].perform(name="x", do=1, given=2), call(user_guid=G)["Film
 def fails(f):
     try: f()
     except Exception as e: return str(e)
+until, its = time.time() + 60, os.path.join(DATA, "rooms", G, "data", "memory", G, "user_memory.json")
+while len(json.load(open(its))) < 13 and time.time() < until: time.sleep(.02)  # What it does in the background is saved, before the next one closes the room on it.
 r["bad"] = [fails(lambda: a["Bad"].perform(how="way")), fails(lambda: a["Bad"].perform(how="exit")), call(user_guid=G)["Film"].perform()[1]]
 many = [call(user_guid=G) for n in range(5)]; threads = [threading.Thread(target=lambda n: many[n]["Save"].perform(text="at once %d" % n), args=(n,)) for n in range(5)]; [t.start() for t in threads]; [t.join() for t in threads]
 r["session"] = [names(session_id="s", conversation_history=first), names(session_id="s"), names(session_id="s"), names(session_id="s", user_input="${NOBODY}"), names(session_id="s"), names(session_id="t", user_guid=G), names(session_id="t")]
@@ -342,6 +344,40 @@ print(json.dumps([r, heard, room.metadata["parameters"]["properties"]["to"]["enu
   expect(r[5]).toEqual({ status: 'success', room: 'Film', answers: [{ who: 'Maker', could_not_answer: 'Maker is not here right now' }, { who: 'Shop', said: 'answer 4' }] }); expect(r[6]).toMatchObject({ status: 'error' });
   expect(heard.map(one => one.user_guid)).toEqual([maker, shop, shop, shop, shop]); expect(heard[0].user_input).toBe('You are in the room Film, together with Shop.\n\nNow you are asked: hello');
   expect(heard[1].user_input).toContain('Maker: answer 1'); expect(heard[2].user_input).toMatch(/Maker: answer 1\nShop: answer 2\n\nNow you are asked: you$/);
+});
+it.skipIf(!python)('the same file in a host without web calls and processes, such as an app on a phone: one tool for each AI, over the same room', { timeout: 60_000 }, () => {
+  makeRoom('film', ['maker', 'shop'], home); const lib = join(user, 'phone'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  const agent = (name: string, body: string) => `from agents.basic_agent import BasicAgent\nfrom utils.azure_file_storage import AzureFileStorageManager\nclass One(BasicAgent):\n    def __init__(self):\n        self.name = "${name}"; self.metadata = {"name": "${name}", "description": "Does ${name}", "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "user_guid": {"type": "string"}}}}\n        super().__init__(self.name, self.metadata)\n    def perform(self, text="", user_guid=None):\n        ${body}\n`;
+  const save = 'm = AzureFileStorageManager(); m.set_memory_context(user_guid); d = m.read_json(); d[text] = {"message": text}; m.write_json(d); return "kept for " + str(user_guid)';
+  writeFileSync(join(lib, 'local_storage.py'), 'import json, os\n_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")\nclass AzureFileStorageManager:\n    def __init__(self, share_name=None): self.guid = None\n    def set_memory_context(self, guid=None): self.guid = guid\n    def _file(self): return os.path.join(_DATA_DIR, *(["memory", self.guid, "user_memory.json"] if self.guid else ["shared_memories", "memory.json"]))\n    def read_json(self): return json.load(open(self._file())) if os.path.exists(self._file()) else {}\n    def write_json(self, d):\n        os.makedirs(os.path.dirname(self._file()), exist_ok=True)\n        with open(self._file(), "w") as f: json.dump(d, f)\n');
+  writeFileSync(join(own, 'manage_memory_agent.py'), agent('ManageMemory', save)); writeFileSync(join(own, 'other_agent.py'), agent('Other', 'return "the host\'s"'));
+  writeFileSync(join(homeOf(home, 'maker'), 'agents/film_agent.py'), agent('Film', 'return "at home " + text')); writeFileSync(join(homeOf(home, 'film.maker'), 'agents/film_agent.py'), agent('Film', 'return "in the room " + text'));
+  for (const id of ['maker', 'film.maker', 'film']) { const it = layer(home, soulOf(home, id)); writeFileSync(join(own, it.file.split(/[\\/]/).pop()!), it.bytes); }
+  const guid = guidOf(homeOf(home, 'film.maker')), run = spawnSync(command, [...args, '-c', `import glob, importlib.util, json, os, subprocess, sys, types
+sys.modules["flask"] = None; lib, guid = sys.argv[1:]; sys.path.insert(0, lib)
+def no(*a, **k): raise PermissionError("no processes here")
+subprocess.Popen = no
+base, agents, utils, azure = types.ModuleType("agents.basic_agent"), types.ModuleType("agents"), types.ModuleType("utils"), types.ModuleType("utils.azure_file_storage")
+class BasicAgent:
+    def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata
+    def to_tool(self): return {"name": self.name}
+import local_storage as store
+base.BasicAgent, agents.basic_agent, azure.AzureFileStorageManager = BasicAgent, base, store.AzureFileStorageManager
+sys.modules.update({"agents": agents, "agents.basic_agent": base, "utils": utils, "utils.azure_file_storage": azure})
+def look():
+    found = {}
+    for file in sorted(glob.glob(lib + "/agents/*_agent.py")):
+        spec = importlib.util.spec_from_file_location(os.path.basename(file)[:-3], file); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        for cls in vars(m).values():
+            if isinstance(cls, type) and cls.__module__ == m.__name__ and hasattr(cls, "perform"): one = cls(); found[one.name] = one
+    return found
+was, all = store._DATA_DIR, look(); room = next(n for n in all if n.startswith("Maker_film_")); mine = next(n for n in all if n.startswith("Maker_") and n != room); do = all[room].perform
+said = [do(do="Film", input='{"text": "x"}'), all[mine].perform(do="Film"), do(do="ManageMemory", input='{"text": "BLUE", "user_guid": "somebody"}'), "BLUE" in do(do="enter"), "BLUE" in all[mine].perform(do="enter"), do(do="Other"), all["Other"].perform()]
+kept = os.path.exists(os.path.join(was, "rooms", guid, "data", "memory", guid, "user_memory.json")), os.path.exists(os.path.join(was, "memory")), store._DATA_DIR == was
+for file in glob.glob(lib + "/agents/zz_raptr_*"): os.remove(file)
+print(json.dumps([all[room].metadata["parameters"]["properties"]["do"]["enum"], "in the room film" in all[room].metadata["description"], said, kept, sorted(look())]))`, lib, guid], { encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+  expect(JSON.parse(run.stdout)).toEqual([['enter', 'Film', 'ManageMemory'], true, ['in the room x', 'at home ', `kept for ${guid}`, true, false, 'Maker has no Other. There are: enter, Film, ManageMemory.', "the host's"], [true, false, true], ['ManageMemory', 'Other']]);
 });
 it('only code comes into a room, and one that grows in vain is as it was', async () => {
   writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');

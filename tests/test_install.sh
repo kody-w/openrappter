@@ -922,6 +922,24 @@ assert_contains "$(app_plan)" "your files stay" "also while the app is running"
 kill "$app_job" 2>/dev/null || true
 mkdir "$app_home/.openrappter/source"; echo mine > "$app_home/.openrappter/source/file"
 assert_contains "$(app_plan || true)" "left untouched" "a folder where it would go is still left alone"
+rm -rf "$app_home/.openrappter/source"
+# The first try broke off after the copy came: it can be repeated while the app is open. What runs from the copy itself is still in the way.
+git init -q "$app_home/.openrappter/source"
+git -C "$app_home/.openrappter/source" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m first
+git -C "$app_home/.openrappter/source" update-ref refs/remotes/origin/main HEAD
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan)" "ours-and-clean" "a first try that broke off can be repeated while the app is open"
+(cd "$app_home/.openrappter/source" && exec sleep 20) & own_job=$!
+assert_contains "$(app_plan || true)" "Existing body left untouched" "but not under something that runs from it"
+kill "$app_job" "$own_job" 2>/dev/null || true
+# An old copy without its history, and somebody's project that only has folders with such names, are no such home.
+rm -rf "$app_home/.openrappter/source"; mkdir -p "$app_home/.openrappter/typescript"; echo '{}' > "$app_home/.openrappter/typescript/package.json"
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan || true)" "left untouched" "an old copy that is in use is not taken for the app's home"
+kill "$app_job" 2>/dev/null || true
+mkdir -p "$app_home/shop/controllers"; echo mine > "$app_home/shop/controllers/file"
+shop_plan() ( export HOME="$app_home/nobody" USERPROFILE="$app_home/nobody" PATH="$bin:$PATH"; INSTALL_DIR="$app_home/shop"; OPT_JOIN=false DRY_RUN=0; mkdir -p "$HOME"; body_plan 2>&1 )
+assert_contains "$(shop_plan || true)" "left untouched" "a project with a folder called controllers is left alone"
 rm -rf "$app_home"
 assert_contains "$(living_plan)" "ours-and-clean" "a clean tracked checkout is reusable"
 if [[ "$(uname -s)" == Darwin ]]; then

@@ -620,7 +620,18 @@ OPENRAPPTER_USE_GUM="${OPENRAPPTER_USE_GUM:-auto}"
 HELP=0
 
 REPO_URL="https://github.com/kody-w/openrappter.git"
-INSTALL_DIR="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
+# One folder has one name here: "$HOME/.openrappter/" and "." while standing in it are the same home, and are kept the same way.
+full_path() (
+    set -f
+    case "$1" in /*|[A-Za-z]:*) path="$1" ;; *) path="$PWD/$1" ;; esac
+    out=""
+    IFS=/
+    for part in $path; do
+        case "$part" in ''|.) ;; ..) out="${out%/*}" ;; [A-Za-z]:) out="$part" ;; *) out="$out/$part" ;; esac
+    done
+    printf '%s\n' "${out:-/}"
+)
+INSTALL_DIR="$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")"
 MIN_NODE=20
 MIN_PYTHON_MINOR=10
 BIN_NAME="openrappter"
@@ -737,7 +748,7 @@ parse_args() {
                 shift
                 ;;
             --dir)
-                INSTALL_DIR="$2"
+                INSTALL_DIR="$(full_path "$2")"
                 shift 2
                 ;;
             --help|-h)
@@ -2396,7 +2407,7 @@ install_via_git() {
     elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
         run_quiet_step "Installing alongside logs and private Node.js" init_in_place
         ui_success "Installed to $INSTALL_DIR"
-    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && "$INSTALL_DIR" == "${OPENRAPPTER_HOME:-$HOME/.openrappter}" ]]; then
+    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && "$INSTALL_DIR" == "$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")" ]]; then
         ui_info "Kept user settings at $INSTALL_DIR; installing beside them in source"
         INSTALL_DIR="$INSTALL_DIR/source"
         if [[ -d "$INSTALL_DIR" ]]; then

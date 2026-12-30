@@ -923,6 +923,17 @@ kill "$app_job" 2>/dev/null || true
 mkdir "$app_home/.openrappter/source"; echo mine > "$app_home/.openrappter/source/file"
 assert_contains "$(app_plan || true)" "left untouched" "a folder where it would go is still left alone"
 rm -rf "$app_home/.openrappter/source"
+# The same home under another spelling (Tab adds the slash), past the plan and as far as the copy: nothing of the app's is moved.
+echo hers > "$app_home/.openrappter/mind/notes"
+for spelled in "$app_home/.openrappter/" "$app_home//.openrappter/." "./.openrappter" "$app_home/x/../.openrappter"; do
+  (
+    export HOME="$app_home" USERPROFILE="$app_home" PATH="$bin:$PATH"; unset OPENRAPPTER_HOME; cd "$app_home"; parse_args --dir "$spelled" >/dev/null
+    run_quiet_step() { if [[ "$2 $3" == "git clone" ]]; then echo "$5" > "$HOME/copy-goes-to"; exit 0; fi; }
+    install_via_git >/dev/null 2>&1
+  ) || true
+  assert_eq "$(cat "$app_home/copy-goes-to" 2>/dev/null) $(cat "$app_home/.openrappter/mind/notes") $(find "$app_home" -maxdepth 1 -name '*.kept-*')" "$app_home/.openrappter/source hers " "$spelled is the app's own home, and stays"
+  rm -f "$app_home/copy-goes-to"
+done
 # The first try broke off after the copy came: it can be repeated while the app is open. What runs from the copy itself is still in the way.
 git init -q "$app_home/.openrappter/source"
 git -C "$app_home/.openrappter/source" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m first

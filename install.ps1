@@ -100,6 +100,9 @@ if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+# One folder has one name here: with a "\" at the end, or named from where one stands, it is the same home.
+$InstallDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+if ($InstallDir.Length -gt 3) { $InstallDir = $InstallDir.TrimEnd('\', '/') }
 $RequestedHome = $InstallDir
 $PackPort = $null
 # Git cannot clone over an existing npm user's settings.

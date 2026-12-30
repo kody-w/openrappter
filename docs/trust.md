@@ -2,30 +2,32 @@
 
 > You could leave at any time. That is why you can stay.
 
-Most AI products ask you to believe them. OpenRappter is built so that you do not have to: it is files beside a plain
-[Brainstem](stack.md), on your own computer, and every promise on this page is something you can check yourself in a minute.
-A promise that cannot be checked does not belong here.
+Most AI products ask you to believe them. OpenRappter is built so that you do not have to: your AIs are files on your own computer, and
+each promise on this page says how you can look for yourself. Where you cannot yet, it says that.
+
+What this page does not promise: that your questions stay on your computer. When you use a cloud model, what you ask it goes to that
+service. With [a model of your own](../README.md) it does not.
 
 **The short form, for anywhere the product is described:** *It is yours without us.*
 
 ## The promises
 
-*Seen* is what was tried by hand or by a test, as of 30 December 2026. *Open* is what is still in the way, and it is the list of what to
-build next. Work on the way to `main` is marked with its pull request. A row without anything open has been tried on somebody else's
-computer.
+*Seen* is what was tried by hand or by a test, as of 30 December 2026. *Open* is what is still in the way or not yet true, and it is the
+list of what to build next. Work on the way to `main` is marked with its pull request. "Loaded" means: put over a
+[Brainstem](stack.md), the plain program that all of this stands on, with `raptr load` or by copying a file.
 
-| What you can rely on | Check it yourself | Seen | Open |
+| What you can rely on | Look for yourself | Seen | Open |
 |---|---|---|---|
-| **1. You can take it away.** Take its files out and you have what you had before. | Copy an AI's file into `agents/`, talk to it, delete it, and compare the folder. | A plain Brainstem 0.6.16 had the same files, tools, instructions and answers as before. | The folder `rooms/` stays, because it holds what your AIs remember. Nothing tells you so when you take an AI out. |
-| **2. You can do without us.** Each AI is one file, each room is one folder, and both work without OpenRappter. | Copy the file to a computer that never had OpenRappter. | Works in a plain Brainstem. In the loader of a phone app and in a Brainstem in a browser tab: #1002. | Not tried on a real phone. In the browser tab it is slow. |
-| **3. Nothing of yours is changed.** What it finds is copied. Your own files stay where and as they are. | `raptr estate`, then look at the originals. `raptr estate undo` takes back what it made. | Tests compare the originals before and after. | An undo can leave an empty folder behind. |
-| **4. What is said in a room stays in that room.** | Tell one AI a word, ask the others for it. | Separate in the Brainstem, where each AI runs in a process of its own. | On a phone nothing walls an agent off that wants to go round it. |
-| **5. Nothing from another computer runs without your yes.** | Pair two computers and look at the card. | Code comes after a yes, and what may hold a password stays where it is. | One yes for everything that belongs together is not there yet. |
-| **6. It works without a model.** Work that needs no judgment is one call to one program, with the same answer every time. | `python3 agents/zz_raptr_…_agent.py --call` | One file, no sign-in, no network: #1002. | The chat itself still needs a model for this. |
-| **7. It carries only what this conversation needs.** Fewer tools means fewer mistakes, and less of yours in each request. | Look at which tools a request has. | An AI has other agents in another room: #1002. | The main chat sends all its tools each time, until the change for that is on `main`. |
-| **8. It tells you what ran, not only what it says.** | Ask for something and look at what was done. | Each call by hand answers with the fingerprint of the file that gave the answer: #1002. | The chat does not check yet that "saved" was followed by saving. |
-| **9. You can watch it work.** A room is a computer of its own, with programs that you and its AI use on the same screen. | Open the room and press the same buttons. | The programs and the bridge between a page and its agent exist in [RAPP](https://github.com/kody-w/RAPP). Pages in a frame and their agents were seen to share the same data. | OpenRappter does not open a room's screen yet. |
-| **10. You can try it before you trust it.** | Open a [Brainstem in a browser tab](https://github.com/kody-w/brainstem-linux). Close the tab and nothing is left on your computer but that tab's own storage. | Runs in a frame inside another page, without installing. | It does not have an OpenRappter to try in it. |
+| **1. You can take it away.** Take the files of a loaded AI out, and the Brainstem is as it was. | `raptr load` one, talk to it, `raptr unload` it. By hand: copy its file into the folder `agents`, and delete it. | A plain Brainstem 0.6.16 had the same files, tools, instructions and answers as before. | What your AIs remember stays, in the folder `rooms`. The file and the documentation say so, `raptr unload` too, but nothing does when you delete the file by hand. |
+| **2. You can do without us.** A loaded AI is one file and its room is one folder. Both work in a Brainstem without OpenRappter. | Copy the file to a computer with a Brainstem that never had OpenRappter. | Works in a plain Brainstem, in the part of a phone app that runs such files, and in a Brainstem in a browser tab. | It needs a Brainstem. Its written skills, what it hands to other AIs and OpenRappter's own tools do not come along; `raptr load` names what stays behind. Not tried on a real phone. |
+| **3. What it finds is copied, and nothing is moved without your yes.** | `raptr estate` shows first and asks before it makes anything. `raptr estate undo` takes back the last step. | Tests compare the originals before and after. | If you say yes to tidying up, loose copies are moved aside (not deleted). Undo goes back one step and can leave an empty folder. |
+| **4. What a loaded AI is told in its room stays in that room.** | Tell one a word, and ask the others for it. | Kept apart in the Brainstem, where each works in a process of its own, and by hand. | Inside OpenRappter's own chat your AIs still share one memory. And a room is no lock: a program that wants to can read elsewhere on your computer. |
+| **5. Nothing from another computer runs before you said yes.** | Pair two computers and look at the card. | Code comes after a yes. Files that may hold a password stay where they are. | Some yeses last: `raptr estate keep on` also takes in later agents from the computers you allowed, and "Allow for this session" holds until the restart. One yes for all that belongs together is not there yet. |
+| **6. Much of it works without a model.** Work that needs no judgment is one call to one program. | Say `remember that …` or name a tool, without a sign-in. | A loaded AI's tools ran with no sign-in and no network. | The chat does this only for some things. |
+| **7. It carries only what this conversation needs.** Less of yours in each request, and fewer wrong turns. | There is no way to see this in the app yet. | Each room has its own tools. | The main chat sends all its tools each time, until #1003 is on `main`. |
+| **8. It tells you what ran, not only what it says.** | In the terminal, `raptr` shows each tool as it runs. | A call by hand names the program it called. | The chat does not check yet that "saved" was followed by saving. A call by hand does not yet prove which version of the program answered. |
+| **9. You can watch it work.** A room is a computer of its own, with programs that you and its AI use on the same screen. | Not on `main` yet: #1007. | A sheet that the AI made was on the room's screen, and not on another room's. | It opens on that computer only, not on your phone. You cannot yet watch what was done while you were away. |
+| **10. You can try the ground it stands on.** | Open a [Brainstem in a browser tab](https://github.com/kody-w/brainstem-linux). Nothing is installed. | It ran in a frame inside another page, also with our files in it. | It is slow, and OpenRappter itself is not in it. |
 
 ## What breaks trust
 

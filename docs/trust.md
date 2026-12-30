@@ -6,7 +6,7 @@ Most AI products ask you to believe them. OpenRappter is built so that you do no
 each promise on this page says how you can look for yourself. Where you cannot yet, it says that.
 
 What this page does not promise: that your questions stay on your computer. When you use a cloud model, what you ask it goes to that
-service. With [a model of your own](../README.md) it does not.
+service. With [a model of your own](local-model.md) it does not.
 
 **The short form, for anywhere the product is described:** *It is yours without us.*
 

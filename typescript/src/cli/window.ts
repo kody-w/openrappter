@@ -35,7 +35,7 @@ function macApps() { try { accessSync('/Applications', constants.W_OK); return '
 export const here = (): Place => ({ platform: process.platform, home: HOME_DIR, version: VERSION, from: source(VERSION), run, fetch,
   apps: process.env.OPENRAPPTER_APPS_DIR || (process.platform === 'darwin' ? macApps() : join(HOME_DIR, 'window')) });
 
-const asset = (p: Place) => p.platform === 'darwin' ? 'OpenRappter-mac.dmg' : 'openrappter-windows-x64.zip';
+const asset = (p: Place) => p.platform === 'darwin' ? 'openrappter-window-mac.tar.gz' : 'openrappter-windows-x64.zip';
 export const windowPath = (p: Place) => join(p.apps, p.platform === 'darwin' ? 'OpenRappter.app' : 'openrappter.exe');
 const program = (p: Place, at = windowPath(p)) => p.platform === 'darwin' ? join(at, 'Contents', 'MacOS', 'openrappter') : at;
 
@@ -68,14 +68,12 @@ async function download(p: Place, to: string) {
 
 /** Unpack beside the place, so that taking the place is one rename. */
 async function unpack(p: Place, file: string, work: string): Promise<string> {
-  if (p.platform !== 'darwin') {
-    await p.run(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', file, '-C', work, 'openrappter.exe'], 120_000);
-    return join(work, 'openrappter.exe');
-  }
-  const mount = join(work, 'mount'), app = join(work, 'OpenRappter.app');
-  await p.run('hdiutil', ['attach', file, '-mountpoint', mount, '-nobrowse', '-readonly', '-quiet'], 120_000);
-  try { await p.run('ditto', [join(mount, 'OpenRappter.app'), app], 120_000); }
-  finally { await p.run('hdiutil', ['detach', mount, '-force', '-quiet'], 30_000).catch(() => undefined); }
+  // Windows has one that reads .zip too. By its full path: another `tar` can come first, and does not know C:.
+  const tar = p.platform === 'darwin' ? '/usr/bin/tar' : join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  const name = p.platform === 'darwin' ? 'OpenRappter.app' : 'openrappter.exe';
+  await p.run(tar, ['-xf', file, '-C', work, name], 120_000);
+  const app = join(work, name);
+  if (p.platform !== 'darwin') return app;
   if (await idOf(p, app) !== WINDOW_ID) throw new NoWindow('What came is another program, so nothing was installed.');
   // Whole and unchanged since it was signed. A trial build has a signature of its own making, which passes this too.
   await p.run('codesign', ['--verify', '--deep', '--strict', app], 120_000).catch(() => { throw new NoWindow('The signature of the window is not good, so nothing was installed.'); });

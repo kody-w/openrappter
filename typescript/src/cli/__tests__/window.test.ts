@@ -18,7 +18,7 @@ const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
 function place(platform: 'darwin' | 'win32', came: { version: string; id?: string; signed?: boolean; breaks?: boolean }): Place {
   const apps = join(base, 'apps');
   const publish = (name: string) => { served[name] ??= 'the window'; served[`${name}.sha256`] ??= `${createHash('sha256').update('the window').digest('hex')}  ${name}\n`; };
-  publish('OpenRappter-mac.dmg'); publish('openrappter-windows-x64.zip');
+  publish('openrappter-window-mac.tar.gz'); publish('openrappter-windows-x64.zip');
   const run: Place['run'] = async (file, args) => {
     ran.push(`${file.split(/[\\/]/).pop()} ${args[0] ?? ''}`.trim());
     if (args[0] === '--version') {
@@ -26,9 +26,7 @@ function place(platform: 'darwin' | 'win32', came: { version: string; id?: strin
       if (came.breaks && file.startsWith(windowPath(p))) throw new Error('does not start');
       return `openrappter ${says}\n`;
     }
-    if (file.endsWith('tar.exe')) writeFileSync(join(args[3], 'openrappter.exe'), came.version);
-    if (file === 'hdiutil' && args[0] === 'attach') { mac(join(args[3], 'OpenRappter.app'), came.version, came.id); }
-    if (file === 'ditto') mac(args[1], came.version, came.id);
+    if (args[0] === '-xf') { if (platform === 'darwin') mac(join(args[3], args[4]), came.version, came.id); else writeFileSync(join(args[3], args[4]), came.version); }
     if (file === 'plutil') return readFileSync(args[3], 'utf8');
     if (file === 'codesign' && came.signed === false) throw new Error('changed');
     return '';
@@ -65,7 +63,7 @@ for (const platform of ['darwin', 'win32'] as const) {
   it(`installs nothing that is not what was published (${platform})`, async () => {
     const p = place(platform, { version: '5.0.0' });
     old(p, '4.27.0');
-    const name = platform === 'darwin' ? 'OpenRappter-mac.dmg' : 'openrappter-windows-x64.zip';
+    const name = platform === 'darwin' ? 'openrappter-window-mac.tar.gz' : 'openrappter-windows-x64.zip';
     served[name] = 'something else';
     await expect(put(p)).rejects.toThrow('checksum');
     served[`${name}.sha256`] = '<html>';

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -468,6 +468,10 @@ it.skipIf(!python)('an application that is copied into a room is there for the A
     expect((await Promise.all([ask('apps', undefined, {}), ask('apps', undefined, { 'X-Room': 'no' }), ask('invoke', { app: 'list', args: { add: 'no' } }, {}), ask('page/no'), ask('agents')])).map(r => r.status)).toEqual([403, 403, 403, 404, 404]);
     // What the AI did can be looked at, and not what the person did on the screen; and what is recorded becomes one file that fetches nothing.
     expect(((await (await ask('apps')).json()) as { did: { app: string; result: string }[] }).did.map(d => [d.app, d.result])).toEqual([['tick', 'tock'], ['list', 'milk'], ['list', 'milk, é bread']]);
+    // A line that was cut off hides only itself, and a call from any folder waits at the same lock.
+    const room = dirname(maker.apps), locks = readdirSync(join(room, 'locks')); appendFileSync(join(room, 'did.jsonl'), '{"utc": "20\n[]\n{}\n');
+    spawnSync(command, [...args, maker.door, '--call', '-'], { cwd: lib, input: JSON.stringify({ agent: 'Computer', parameters: { app: 'tick' } }) }); expect(readdirSync(join(room, 'locks'))).toEqual(locks);
+    expect(((await (await ask('apps')).json()) as { did: { app: string }[] }).did.map(d => d.app)).toEqual(['tick', 'list', 'list', 'tick']);
     const film = await (await ask('film', { title: '</script><b>', names: { list: 'List' }, steps: [{ t: 0, app: 'list', h: ['<html><body>é</body></html>', '\ud83d'] }] })).json() as { file: string; page: string }, file = readFileSync(film.file, 'utf8');
     expect(dirname(film.file)).toBe(join(dirname(maker.apps), 'films')); expect(file).not.toContain('</script><b>'); expect(file.match(/<\w+[^>]*\s(?:src|href)=/g)).toBeNull(); expect([...new Set(file.match(/https?:\/\/[\w.]+/g))]).toEqual(['http://www.w3.org']);
     expect(JSON.parse(gunzipSync(Buffer.from(/id="data">([^<]+)</.exec(file)![1], 'base64')).toString())).toMatchObject({ who: 'Maker', title: '</script><b>', steps: [{ app: 'list' }] });

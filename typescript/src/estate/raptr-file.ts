@@ -227,7 +227,7 @@ def did(room, app, given, out):
     file = os.path.join(room, "did.jsonl")
     line = json.dumps({"utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23] + "Z", "app": app, "input": json.dumps(given, ensure_ascii=False, default=str)[:2000], "result": str(out)[:2000]}, ensure_ascii=False)
     try:
-        with shared_lock(lambda path: threading.RLock(), os.path.join(room, "locks"))("did"):
+        with shared_lock(lambda path: threading.RLock(), os.path.join(room, "locks"))(file):  # Its whole path: a bare name would be another lock in each folder that a call starts in.
             if os.path.exists(file) and os.path.getsize(file) > 2 * 1024 * 1024:
                 with open(file, "rb") as f:
                     lines = f.readlines()
@@ -676,7 +676,7 @@ def pocket():
         """Read and written under one lock, so that two at once both count."""
         if hasattr(to, "update_json"):
             return to.update_json(lambda all_of_it: {**all_of_it, **one})
-        with shared_lock(lambda path: threading.RLock(), os.path.join(own, "locks"))("remember"):
+        with shared_lock(lambda path: threading.RLock(), os.path.join(own, "locks"))(os.path.join(own, "remember")):
             to.write_json({**to.read_json(), **one})
     if "ManageMemory" not in agents:  # Not one to read here, and an AI without a memory is not this one.
         agents["ManageMemory"] = type("Remember", (base.BasicAgent,), {"perform": lambda self, **given: remember(manager(), add, **given)})("ManageMemory", {
@@ -797,10 +797,18 @@ def screen():
     own, key, tickets = os.path.join(os.path.abspath(store._DATA_DIR), "rooms", GUID), secrets.token_urlsafe(24), {}
     os.makedirs(os.path.join(own, "apps"), mode=0o700, exist_ok=True)
 
+    def noted(line):
+        """One line of what was done, or None for one that was cut off: it hides only itself."""
+        try:
+            one = json.loads(line)
+            return one if isinstance(one, dict) and all(isinstance(one.get(key), str) for key in ("utc", "app", "input", "result")) else None
+        except (ValueError, RecursionError):
+            return None
+
     def lately():
         try:
-            with open(os.path.join(own, "did.jsonl"), encoding="utf-8") as f:
-                return [json.loads(line) for line in f.readlines()[-50:]]
+            with open(os.path.join(own, "did.jsonl"), encoding="utf-8", errors="replace") as f:
+                return [one for one in map(noted, f.readlines()[-50:]) if one]
         except (OSError, ValueError):
             return []
 

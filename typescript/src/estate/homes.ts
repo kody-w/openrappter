@@ -27,9 +27,11 @@ export function guidOf(ai: string): string {
 /** The room of this guid: all that its agents keep is in there. */
 export const memoryOf = (home: string, id: string) => join(brainKernel(home), '.brainstem_data', 'rooms', guidOf(homeOf(home, id)), 'data');
 /** Tells its file in the Brainstem where it lives. It stands beside the memory and not in the file, which is made to be handed on. */
-export function tellsHome(home: string, soul: RappterSoulConfig, agents: string): void {
-  const own = homeOf(home, soul.id), file = join(brainKernel(home), '.brainstem_data', 'rooms', guidOf(own), 'home.json'), now = JSON.stringify({ home: own, agents });
-  if (!existsSync(file) || readFileSync(file, 'utf8') !== now) put(file, Buffer.from(now));
+export function tellsHome(home: string, soul: RappterSoulConfig, agents: string, back?: string): void {
+  const own = homeOf(home, soul.id), file = join(brainKernel(home), '.brainstem_data', 'rooms', guidOf(own), 'home.json'), there = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  let since = back; try { since ??= (JSON.parse(there) as { since?: string }).since; } catch { /* none, or spoiled */ }
+  const now = JSON.stringify({ home: own, agents, since });
+  if (there !== now) put(file, Buffer.from(now));
 }
 /** What there is of it now. Data by its path in its room. */
 export type Self = { soul: string; code: Record<string, string>; data: Record<string, string> };
@@ -54,7 +56,7 @@ function kept(ai: string, sha256: string): Buffer {
 
 function dataIn(dir: string, at = ''): string[] {
   if (!existsSync(join(dir, at))) return [];
-  return readdirSync(join(dir, at), { withFileTypes: true }).flatMap(one => one.isDirectory() ? dataIn(dir, `${at}${one.name}/`)
+  return readdirSync(join(dir, at), { withFileTypes: true }).filter(one => !/^(\.|__pycache__$|node_modules$)/.test(one.name)).flatMap(one => one.isDirectory() ? dataIn(dir, `${at}${one.name}/`)
     : one.isFile() && !/\.(tmp|lock)$/.test(one.name) ? [`${at}${one.name}`] : []);
 }
 function selfNow(ai: string, dir: string | undefined, memory: string, words: string): Self {
@@ -117,6 +119,7 @@ export function backTo(home: string, soul: RappterSoulConfig, words: string, seq
     for (const name of [...changed.map(([one]) => one), ...gone]) if (Object.hasOwn(is[kind], name)) kept(ai, is[kind][name]); // What is there now has to be kept before it goes.
     return [...changed.map(([name, sha256]) => ({ file: join(at, name), bytes: kept(ai, sha256) as Buffer | undefined })), ...gone.map(name => ({ file: join(at, name), bytes: undefined }))];
   });
+  tellsHome(home, soul, dir, now.toISOString()); // Its room starts anew: what its agents hold in memory is no longer true.
   for (const { file, bytes } of steps) if (bytes) put(file, bytes); else rmSync(file, { force: true });
   look(home, soul, words, `went back to entry ${seq}`, now);
   return left;

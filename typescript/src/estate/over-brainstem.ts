@@ -89,7 +89,7 @@ function place(home: string): { folder: string; url: string } {
 }
 
 const agentsSchema = z.object({ files: z.object({ filename: z.string(), agents: z.string().array() }).array() });
-const healthSchema = z.object({ quarantined: z.object({ file: z.string(), reason: z.string().nullish() }).array().default([]) });
+const healthSchema = z.object({ agents: z.string().array().optional(), quarantined: z.object({ file: z.string(), reason: z.string().nullish() }).array().default([]) });
 async function get(url: string) {
   const answer = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120_000) }); // It may be fetching a package that an agent needs.
   if (!answer.ok) throw new Error(`it answered ${answer.status}`);
@@ -97,9 +97,9 @@ async function get(url: string) {
 }
 /** What the Brainstem has for a call that names this guid. */
 async function look(url: string, guid: string) {
-  const { quarantined } = healthSchema.parse(await get(`${url}/health?user_guid=${guid}`)), { files } = agentsSchema.parse(await get(`${url}/agents?user_guid=${guid}`));
+  const { quarantined, agents } = healthSchema.parse(await get(`${url}/health?user_guid=${guid}`)), { files } = agentsSchema.parse(await get(`${url}/agents?user_guid=${guid}`));
   const refused = (name: string) => quarantined.filter(q => q.file === name).map(q => q.reason ?? 'refused');
-  return { files, refused, works: files.filter(f => f.agents.length && !refused(f.filename).length && !f.filename.startsWith(RAPTR)).map(f => f.filename) };
+  return { files, refused, all: agents, works: files.filter(f => f.agents.length && !refused(f.filename).length && !f.filename.startsWith(RAPTR)).map(f => f.filename) };
 }
 
 /** Moves a file out of the way and never loses it, also to another disk. */
@@ -175,10 +175,11 @@ async function put(soul: RappterSoulConfig, home: string, at: Date): Promise<Too
     // The one before is replaced in one step: a call in between still finds it.
     const kept = old && hash(old) === was!.sha256 ? [] : takeOut(home, folder, file, undefined, at);
     tellsHome(home, soul, layerDir(home, soul)); save(path, bytes);
-    const now = await look(url, guid), its = now.files.find(f => f.filename === file);
+    const now = await look(url, guid).catch((error: Error) => { throw new Error(`the Brainstem gave no answer for it (${error.message}). Its log says why`); }), its = now.files.find(f => f.filename === file);
     if (!its) throw new Error(`the Brainstem at ${url} reads its agents from another folder than ${folder}`);
     if (its.agents.includes(`${SELF}Closed`)) throw new Error('its room did not open. The log of the Brainstem says why');
     if (!its.agents.includes(SELF)) throw new Error(`the Brainstem did not take it: ${now.refused(file)[0] ?? 'it did not load'}`);
+    if (now.all && !now.all.includes(SELF)) throw new Error('this Brainstem answers in its place');
     const plain = await look(url, NOBODY), lost = base.works.filter(one => !now.works.includes(one) || !plain.works.includes(one));
     if (lost.length) throw new Error(`the Brainstem's own ${lost.join(', ')} stopped working beside it`);
     if (plain.files.some(f => f.filename === file && f.agents.some(one => !one.startsWith(`${SELF}_`)))) throw new Error('it answered a call that was not for it');

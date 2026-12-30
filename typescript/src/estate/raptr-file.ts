@@ -26,7 +26,6 @@ When it is the only raptr there, it also answers a call that names nobody. This 
 its own: .brainstem_data/rooms/<guid>/. Take the file away, and the Brainstem is as it was; the room stays. Written by OpenRappter.
 """
 import builtins
-import collections
 import datetime
 import glob
 import gzip
@@ -37,6 +36,7 @@ import json
 import os
 import queue
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -68,6 +68,14 @@ def keep(own, data):
     if not os.path.exists(file):
         put(file, gzip.compress(data) if small else b"")
     return sha256
+
+
+def end_group(number):
+    """Ends what a room's agents started and that still belongs to it."""
+    try:
+        os.killpg(number, signal.SIGTERM)
+    except (AttributeError, OSError):  # Windows has no such groups; or nobody is left.
+        pass
 
 
 # ---- The room: this file, run by itself. One process for one guid, over data/ in its folder.
@@ -123,7 +131,7 @@ def room(at):
 
     # In here there is only this guid, whatever an agent or the model asks for.
     store._DATA_DIR = at["data"]
-    plain_start, plain_context, plain_write = manager.__init__, manager.set_memory_context, store._atomic_write
+    plain_start, plain_context, plain_write = manager.__init__, manager.set_memory_context, getattr(store, "_atomic_write", None)
 
     def begin(self, *args, **kwargs):
         plain_start(self, *args, **kwargs)
@@ -142,10 +150,17 @@ def room(at):
         except Exception as error:  # It is saved; only its history misses this step.
             print("[raptr] this step is not in its history:", error)
 
-    manager.__init__, manager.set_memory_context, store._atomic_write = begin, lambda self, user_guid=None: plain_context(self, GUID), write
+    manager.__init__, manager.set_memory_context = begin, lambda self, user_guid=None: plain_context(self, GUID)
+    if plain_write:  # An older grail has none: there its history sees what was saved at the next look.
+        store._atomic_write = write
 
     calls, known, lock = {}, {"files": None, "modules": {}, "classes": {}, "left": {}}, threading.RLock()
-    state = {"last": time.monotonic(), "busy": 0, "door": os.path.abspath(__file__)}
+    state = {"last": time.monotonic(), "busy": 0, "door": os.path.abspath(__file__), "children": False}
+
+    def notice(event, _):
+        if event in ("subprocess.Popen", "os.fork", "os.posix_spawn"):
+            state["children"] = True
+    sys.addaudithook(notice)
 
     def files_in(folder):
         """What is there, without the doors: name by name, with its fingerprint."""
@@ -260,26 +275,41 @@ def room(at):
             mouth.write(json.dumps(said) + "\\n")
             mouth.flush()
 
+    def leave():
+        if hasattr(os, "getpgrp") and os.getpgrp() == os.getpid():
+            end_group(os.getpid())
+        os._exit(0)
+
+    def since():
+        """OpenRappter writes it anew when its owner goes back in its history: what is in memory here is then no longer true."""
+        try:
+            with open(at["note"], "rb") as f:
+                return f.read()
+        except OSError:
+            return b""
+
     def watch():
-        gone = 0
+        gone, note = 0, since()
         while True:
             time.sleep(1)
-            gone = 0 if os.path.exists(state["door"]) else gone + 1
-            quiet = not calls and time.monotonic() - state["last"] > 900 and threading.active_count() <= 2  # Nothing of an agent's goes on: only the ear and this one.
+            gone = 0 if os.path.exists(state["door"]) and since() == note else gone + 1
+            # Nothing of an agent's goes on: no call, no program, and no thread but the ear and this one.
+            quiet = not calls and not state["children"] and time.monotonic() - state["last"] > float(os.environ.get("RAPTR_QUIET", 900)) and threading.active_count() <= 2
             with speak:
-                if not state["busy"] and (gone > 2 or quiet):
-                    os._exit(0)
+                if not state["busy"] and not calls and (gone > 2 or quiet) or gone > 300:  # A call that is on its way gets its end, for five minutes.
+                    leave()
 
     threading.Thread(target=watch, daemon=True).start()
     for line in ear:
         ask = json.loads(line)
+        state["last"] = time.monotonic()
+        if ask["do"] == "end":
+            calls.pop(ask["call"], None)
+            continue
         with speak:
             state["busy"] += 1
-        state["last"] = time.monotonic()
-        for call in ask["ended"]:
-            calls.pop(call, None)
         threading.Thread(target=answer, args=(ask,), daemon=True).start()
-    os._exit(0)  # The Brainstem is gone.
+    leave()  # The Brainstem is gone.
 
 
 # ---- The door: this file, read by the Brainstem for each call.
@@ -309,7 +339,7 @@ def asked_for(request, rooms):
     try:
         with open(note, encoding="utf-8") as f:
             was = guid_in(f.read())
-    except OSError:
+    except (OSError, ValueError):
         pass
     if guid and guid != was and (was or guid == GUID):
         try:
@@ -326,7 +356,7 @@ def home(own):
             at = json.load(f)
         with open(os.path.join(at["home"], "guid"), encoding="utf-8") as f:
             if f.read().strip() == GUID:
-                return at["home"], at["agents"]
+                return at["home"], at["agents"], at.get("since")
     except (OSError, ValueError, KeyError, TypeError):
         pass
     folder, note = os.path.join(own, "agents"), os.path.join(own, "seed.json")
@@ -348,21 +378,26 @@ def home(own):
                 os.remove(file)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         put(note, json.dumps(seed).encode())
-    return own, folder
+    return own, folder, None
 
 
 class Closed(Exception):
     pass
 
 
+class Stop(BaseException):
+    """Ends the whole call. The Brainstem goes on past an ordinary error in a file, and would answer in this AI's name."""
+
+
 class Room:
-    """The room as the door sees it. It is kept between calls, and only what all versions of this file agree on is used of an older one."""
+    """The room as the door sees it, kept between calls."""
     def __init__(self, at):
-        self.code, self.at, self.lock, self.waiting, self.ended, self.count, self.closed = RAPTR_CODE, at, threading.Lock(), {}, collections.deque(), itertools.count(), False
+        self.code, self.at, self.out, self.waiting, self.count, self.closed = RAPTR_CODE, at, queue.SimpleQueue(), {}, itertools.count(), False
         os.makedirs(at["data"], mode=0o700, exist_ok=True)
-        self.it = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--room", json.dumps(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=at["data"],
+        self.it = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--room", json.dumps(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=at["data"], start_new_session=True,
                                    env=dict(os.environ, BRAINSTEM_HOME=at["data"], BRAINSTEM_MEMORY_PATH=os.path.join(at["data"], "memory.json"), PYTHONIOENCODING="utf-8"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        threading.Thread(target=self.hear, daemon=True).start()
+        for work in (self.hear, self.speak, self.see):
+            threading.Thread(target=work, daemon=True).start()
 
     def hear(self):
         try:
@@ -371,21 +406,33 @@ class Room:
                 self.waiting.pop(said["id"], queue.Queue()).put(said)
         except ValueError:  # Cut off in the middle of a word.
             self.it.kill()
+
+    def speak(self):
+        for said in iter(self.out.get, None):
+            try:
+                self.it.stdin.write((json.dumps(said, default=str) + "\\n").encode())
+                self.it.stdin.flush()
+            except (OSError, ValueError):
+                break
+        try:
+            self.it.stdin.close()
+        except OSError:
+            pass
+
+    def see(self):
+        """Waits for the process and not for the end of what it says: a program that an agent started can hold that open."""
+        self.it.wait()
+        end_group(self.it.pid)
+        time.sleep(.2)  # What it still said is heard first.
         self.closed = True
+        self.out.put(None)
         for box in list(self.waiting.values()):
             box.put(None)
-        self.it.wait()
 
     def ask(self, do, **what):
         number, box = next(self.count), queue.Queue()
         self.waiting[number] = box
-        try:
-            with self.lock:
-                ended = [self.ended.popleft() for _ in range(len(self.ended))]
-                self.it.stdin.write((json.dumps(dict(what, id=number, do=do, ended=ended), default=str) + "\\n").encode())
-                self.it.stdin.flush()
-        except (OSError, ValueError):
-            self.closed = True
+        self.out.put(dict(what, id=number, do=do))
         if self.closed:  # It may have closed just before this one was waiting. An answer that came comes first.
             box.put(None)
         said = box.get()
@@ -397,10 +444,11 @@ class Room:
         return said["out"]
 
     def close(self):
+        self.out.put(None)
         try:
-            self.it.stdin.close()
-        except OSError:
-            pass
+            self.it.wait(3)
+        except subprocess.TimeoutExpired:
+            self.it.kill()
         self.closed = True
 
 
@@ -412,8 +460,8 @@ class Call:
     def ask(self, do, **what):
         return self.room.ask(do, call=self.id, **what)
 
-    def __del__(self):
-        self.room.ended.append(self.id)
+    def end(self):
+        self.room.out.put({"do": "end", "call": self.id})
 
 
 def come_in(at):
@@ -448,7 +496,7 @@ def alone():
 
 
 def door():
-    from flask import has_request_context, request
+    from flask import after_this_request, has_request_context, request
     if not has_request_context():
         return {}
     import local_storage as store
@@ -472,12 +520,15 @@ def door():
         return {"RaptrHere": itself("${SELF}_" + GUID, NAME, NAME)} if listing else {}
     if not listing and not alone():
         print("[raptr] this Brainstem looks through its agents in a way that %s does not know, so it stays out." % NAME)
+        if guid or request.method == "POST":
+            raise Stop("This call is for %s, who cannot answer here." % NAME)
         return {}
     try:
         own = os.path.join(rooms, GUID)
-        its_home, agents = home(own)
-        call = come_in({"data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder,
+        its_home, agents, since = home(own)
+        call = come_in({"data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder, "since": since, "note": os.path.join(own, "home.json"),
                         "brain": os.path.dirname(os.path.abspath(store.__file__)), "shared": os.path.join(data, "shared_memories", "memory.json")})
+        after_this_request(lambda answer: (answer.call_on_close(call.end), answer)[1])
     except Exception as error:  # Never the plain Brainstem in its name: what it is told now would be told to everybody.
         why = "%s cannot answer: its room did not open (%s)." % (NAME, error)
         print("[raptr]", why)

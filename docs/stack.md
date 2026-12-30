@@ -76,10 +76,11 @@ the entire concept" ([RAPP constitution, article XIV](https://github.com/kody-w/
   after the answer, on a thread, a queue or a timer.
 - **It can keep what it wants there.** The folder it works in is `data/`; the Brainstem's storage helper, `BRAINSTEM_HOME` and
   `BRAINSTEM_MEMORY_PATH` point there. An agent that is given a `user_guid` gets the room's, not one that the model made up.
-- **It opens with the first call and stays open between calls**, so its helpers can go on. It closes when its file is taken out (within
-  seconds), with the Brainstem, or after 15 quiet minutes in which nothing of its own runs. A room that breaks costs the Brainstem and the
-  other rooms nothing: the next call opens it again.
-- **When a room cannot open, the call says so.** The plain Brainstem never answers in its place, because it would tell everybody what it heard.
+- **It opens with the first call and stays open between calls**, so its helpers can go on. It closes within
+  seconds when its file is taken out (a call that is on its way gets its end first, for up to five minutes), with the Brainstem, when you go
+  back in its history, or after 15 quiet minutes in which nothing of its own runs. What its agents started is ended with it, on Windows only
+  the room itself. A room that breaks costs the Brainstem and the other rooms nothing: the next call opens it again.
+- **When a room cannot open, the call says so.** The plain Brainstem does not answer in its place, because it would tell everybody what it heard.
 
 | What | Where |
 |---|---|
@@ -108,8 +109,10 @@ going back leaves it as it is. A long saved chat that is imported on a computer 
 time it is sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
 The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
 newer file put in its place brings its newer agents. The same file on two computers is one guid with two rooms that do not know of each other.
-The door knows how a Brainstem looks through its agents up to version 0.6.16. If one ever does it in another way, the door stays shut and
-says so in the log, and `raptr load` puts everything back.
+One entry of the history has room for the names of about 9,000 files; with more, no further entry is written, and that is said. Folders for
+caches (`__pycache__`, `node_modules`, names that begin with a dot) are not part of it.
+The door knows how a Brainstem looks through its agents, from 0.6.0 to 0.6.16. If one ever does it in another way, a call that names the
+guid gets no answer at all, the log says why, and `raptr load` puts everything back. A call that names nobody is then the plain Brainstem's.
 
 ## What each level owns
 

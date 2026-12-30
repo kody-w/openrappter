@@ -98,6 +98,8 @@ const it=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(ne
 const name=a=>Object.hasOwn(it.names,a||'')?String(it.names[a]):a||'',place=it.room?it.who+' in the room '+it.room:it.who;document.title=it.title||place;
 // Cut: waiting goes, a press and a sentence get their time.
 const cut=[{card:[it.title||'What was done in this room',place+'\n'+it.day],d:2600}],last=Object.create(null),frames=Object.create(null);let app,size=[1000,620],done=[];
+// A sentence comes with something to look at: when its page was not there yet, it waits for it.
+const had=new Set();for(let i=0;i<it.steps.length;i++){const s=it.steps[i];if(s.h)had.add(s.app);else if(s.say&&!had.has(s.app)){let j=it.steps.findIndex((o,n)=>n>i&&o.app===s.app&&o.h);if(j>0){const from=it.steps[j].t;while(it.steps[j+1]?.h&&it.steps[j+1].app===s.app&&it.steps[j+1].t-from<1500)j++;it.steps.splice(j,0,it.steps.splice(i,1)[0]);s.t=it.steps[j-1].t;had.add(s.app);i--}}}
 for(const [i,s] of it.steps.entries()){const next=it.steps[i+1],gap=next?next.t-s.t:900;if(s.h){const p=last[s.app]||'';last[s.app]=s.h.length===1?s.h[0]:p.slice(0,s.h[0])+s.h[2]+p.slice(p.length-s.h[1])}if(s.w)size=[s.w,s.z].map(v=>Math.min(Math.max(+v||600,50),8000));
 const one={app:s.app,html:last[s.app],size,mark:s.app!==app&&s.app};app=s.app;if(s.say){one.say=[s.say,s.got];one.d=Math.min(5200,1500+45*(s.say.length+(s.got||'').length));if(s.by)done.push(s.say.replace(it.who,'').replace(/^.*? in (?=[^:]*:)/,''))}else if(s.x!==undefined){one.x=s.x;one.y=s.y;one.d=Math.max(650,Math.min(1100,gap))}else one.d=Math.max(60,Math.min(450,gap));cut.push(one)}
 // What stands there with each: where one looks, the pointer, and a sentence that stays for a while.

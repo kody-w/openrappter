@@ -35,26 +35,29 @@ export async function askPack(home: string, local: LocalPeer | undefined, gather
   await gather(home, local, fixedHere(buildState(home)));
 }
 
-/** One pass. -> lines for the waiting list. */
-export function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot, apps: Look[] = []): string[] {
+/** One pass. -> lines for the waiting list. `ready` is asked right before it starts: looking takes a moment, in which a task can begin. */
+export async function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot, ready = () => true, apps: Look[] = []): Promise<string[]> {
   const set = buildSettings(home);
   if (set.invalid) return ['Check the builder settings in config.json; the builder is off until they are right'];
   if (set.mode === 'off' || !installed) return [];
-  const s = buildState(home);
-  const next = upNext(home, set, s, root(), now);
-  const wants = !mayStart(set, s, now) && !!next || openPulls(s).length > 0;
-  // An app of the owner's comes after all of that. A look at its pull requests does not hold it up: tick() does both.
-  const turns = !!nextApp(apps) && mayTurn(set, s, !!next, now);
+  let s = buildState(home);
+  const look = async () => {
+    const own = !mayStart(set, s, now) && !!await upNext(home, set, s, root(), now);
+    // An app of the owner's comes after all of that. A look at its pull requests does not hold it up: tick() does both.
+    return { wants: own || openPulls(s).length > 0, turns: !!nextApp(apps) && mayTurn(set, s, own, now) };
+  };
   // With nothing else to do it still looks at main now and then: what failed there is what it has to do next. Counted from when it is
   // first on, as a builder that starts has other things to do first.
   if (s.mainLooked === undefined) { s.mainLooked = now; storeState(home, s); }
-  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && (wants || turns || now - s.mainLooked >= 2 * 3_600_000)) {
+  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && (Object.values(await look()).some(Boolean) || now - s.mainLooked >= 2 * 3_600_000) && ready()) {
+    s = buildState(home); // A builder run by hand may have written meanwhile.
     s.started = now;
     storeState(home, s);
     start(home);
   }
+  const { wants, turns } = isStuck(s) ? await look() : { wants: false, turns: false };
   return [...(isStuck(s) && (wants || turns && /no coding assistant found/.test(s.stuck.why)) ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`), ...appLines(apps)];
 }
 /** The same, with a look at the owner's apps first. Git is asked beside everything else: a folder can keep it waiting. */
-export const tendAll = async (home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot) =>
-  tendBuilder(home, start, now, installed, root, installed && buildSettings(home).mode !== 'off' ? await lookAtApps(home, now) : []);
+export const tendAll = async (home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot, ready = () => true) =>
+  tendBuilder(home, start, now, installed, root, ready, installed && buildSettings(home).mode !== 'off' ? await lookAtApps(home, now) : []);

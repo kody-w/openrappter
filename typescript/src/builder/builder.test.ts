@@ -9,7 +9,7 @@ import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followMain, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps, type Ran } from './index.js';
-import { toRepair } from './state.js';
+import { failsOnMain, toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -205,10 +205,10 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     configure({ mode: 'pr' });
     expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
     const start = vi.fn();
-    tendBuilder(home, start, Date.now(), true);
+    await tendBuilder(home, start, Date.now(), true);
     expect(start).not.toHaveBeenCalled();
     configure({ mode: 'merge', faults: 'pack' });
-    tendBuilder(home, start, Date.now(), true);
+    await tendBuilder(home, start, Date.now(), true);
     expect(start).toHaveBeenCalledTimes(1);
     expect(await build(home, deps())).toMatchObject({ status: 'opened' });
     expect(git(bare, 'show', `build/${id}:src.js`)).toBe('fixed');
@@ -230,20 +230,20 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     };
     lies('growth/greet.md', step);
     lies('growth/vague.md', '# Be better\n\n## Why\n\n## Done when\nIt is.\n');
-    expect(steps(installed)).toMatchObject([{ job: { subject: 'It greets a new neighbour' } }, { file: 'growth/vague.md', wrong: 'it says nothing under "## Why" and "## Leave alone"' }]);
+    expect(await steps(installed)).toMatchObject([{ job: { subject: 'It greets a new neighbour' } }, { file: 'growth/vague.md', wrong: 'it says nothing under "## Why" and "## Leave alone"' }]);
     const start = vi.fn();
     const tend = () => tendBuilder(home, start, Date.now(), true, () => installed);
     configure({ mode: 'merge' });
-    tend();
+    await tend();
     expect(start).not.toHaveBeenCalled();
     expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
 
     configure({ mode: 'merge', grow: true });
     // A fault comes first.
     const fault = note(home, 'stall', 'gateway', 'It stalled')!;
-    expect(upNext(home, buildSettings(home), buildState(home), installed)?.id).toBe(fault.id);
+    expect((await upNext(home, buildSettings(home), buildState(home), installed))?.id).toBe(fault.id);
     closeFinding(home, fault.id, 'gone');
-    tend();
+    await tend();
     expect(start).toHaveBeenCalledTimes(1);
     writer(`if(task.includes('Take growth/greet.md away: what lies'))fs.rmSync('growth/greet.md');fs.writeFileSync('told.txt',task);` + fixes + says());
     expect(await build(home, deps())).toMatchObject({ status: 'opened' });
@@ -261,7 +261,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     // One at a time, and the one that waits does not stand in the way of a fault.
     lies('growth/later.md', step.replace('greets', 'visits'));
     configure({ mode: 'merge', grow: true, maxOpen: 1, perDay: 9 });
-    expect(upNext(home, buildSettings(home), buildState(home), installed)).toBeUndefined();
+    expect(await upNext(home, buildSettings(home), buildState(home), installed)).toBeUndefined();
     const second = note(home, 'stall', 'gateway', 'It stalled again')!;
     writer(fixes + says());
     expect(await build(home, deps())).toMatchObject({ status: 'opened' });
@@ -279,6 +279,51 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     if (process.env.KEEP_STATE) writeFileSync(process.env.KEEP_STATE, readFileSync(join(home, 'build/state.json')));
   });
 
+  it('gives growth its turn after three faults, though more are open', async () => {
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    mkdirSync(join(installed, 'growth'));
+    for (const name of ['A', 'B']) writeFileSync(join(installed, `growth/${name.toLowerCase()}.md`), `# ${name}\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n`);
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'steps');
+    configure({ mode: 'merge', grow: true });
+    const fault = note(home, 'stall', 'gateway', 'It stalled')!;
+    const s = buildState(home), begun = Date.now() - 100_000;
+    const did = (id: string, at: number, outcome: 'merged' | 'opened' | 'stopped' | 'gave-up', subject = id) => {
+      s.attempts[id] = { at: begun + at, tries: 1, outcome, subject, why: '', approved: false, files: [], based: 0 };
+    };
+    const first = () => { storeState(home, s); return upNext(home, buildSettings(home), s, installed); }; // It looks at what is stored once more after reading the steps.
+    did('one', 1, 'merged'); did('two', 2, 'gave-up'); did('never-began', 3, 'stopped');
+    expect((await first())?.id).toBe(fault.id);
+    did('three', 4, 'opened');
+    expect((await first())?.file).toBe('growth/a.md');
+    // Off, it stays with the faults.
+    configure({ mode: 'merge' });
+    expect((await first())?.id).toBe(fault.id);
+    configure({ mode: 'merge', grow: true });
+    // While main fails, nothing is merged: growth waits, also when that fault was seen less often than another.
+    note(home, 'stall', 'gateway', 'It stalled');
+    const red = note(home, 'test', failsOnMain('a.test.ts'), 'It fails')!;
+    expect((await first())?.id).toBe(fault.id);
+    // Tried once, it holds growth up no longer: what comes of it has its own road.
+    did(red.id, 5, 'gave-up', red.subject);
+    expect((await first())?.file).toBe('growth/a.md');
+    delete s.attempts[red.id];
+    closeFinding(home, red.id, 'gone');
+    // One at a time; after it, three faults have their turn again.
+    const step = (await first())!;
+    did(step.id, 5, 'opened', step.subject);
+    did('four', 6, 'merged'); did('five', 7, 'merged'); did('six', 8, 'merged');
+    expect((await first())?.id).toBe(fault.id);
+    s.attempts[step.id].outcome = 'merged';
+    expect((await first())?.file).toBe('growth/b.md');
+    s.attempts[step.id].at = begun + 9;
+    expect((await first())?.id).toBe(fault.id);
+    // With no step left it goes on mending.
+    delete s.attempts[step.id];
+    git(installed, 'rm', '-qr', 'growth'); git(installed, 'commit', '-qm', 'none left');
+    expect((await first())?.id).toBe(fault.id);
+  });
+
   it('leaves a step that was changed or taken back on main since this copy was installed', async () => {
     const installed = join(root, 'installed');
     git(root, 'clone', '-q', bare, installed);
@@ -292,7 +337,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     // The one behind it has its turn.
     writeFileSync(other, text);
     git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'another');
-    expect(upNext(home, buildSettings(home), buildState(home), installed)?.file).toBe('growth/other.md');
+    expect((await upNext(home, buildSettings(home), buildState(home), installed))?.file).toBe('growth/other.md');
   });
 
   it('opens a draft that says so when the reader still objects', async () => {
@@ -1299,34 +1344,34 @@ describe('what fails on main on GitHub', () => {
   it('is looked at every two hours by itself, also when there is nothing else to do', async () => {
     configure({ mode: 'pr' });
     const start = vi.fn(), hour = 3_600_000, now = Date.now();
-    tendBuilder(home, start, now, true);
-    tendBuilder(home, start, now + hour, true);
+    await tendBuilder(home, start, now, true);
+    await tendBuilder(home, start, now + hour, true);
     expect(start).not.toHaveBeenCalled();
-    tendBuilder(home, start, now + 2 * hour, true);
+    await tendBuilder(home, start, now + 2 * hour, true);
     expect(start).toHaveBeenCalledTimes(1);
     vi.useFakeTimers({ toFake: ['Date'], now: now + 2 * hour });
     try { await followMain(home, gh({ databaseId: 9, conclusion: 'success' }, [], {})); } finally { vi.useRealTimers(); }
-    tendBuilder(home, start, now + 3 * hour, true); // It has looked.
+    await tendBuilder(home, start, now + 3 * hour, true); // It has looked.
     expect(start).toHaveBeenCalledTimes(1);
-    tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
+    await tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
     expect(start).toHaveBeenCalledTimes(2);
     configure({ mode: 'off' });
-    tendBuilder(home, start, now + 9 * hour, true);
+    await tendBuilder(home, start, now + 9 * hour, true);
     expect(start).toHaveBeenCalledTimes(2);
   });
 
   it('waits two hours again also when it could not look', async () => {
     configure({ mode: 'pr' });
     const start = vi.fn(), hour = 3_600_000, now = Date.now();
-    tendBuilder(home, start, now - 2 * hour, true);
+    await tendBuilder(home, start, now - 2 * hour, true);
     const none: Deps = { ...deps(), gh: async () => { throw new Error('spawn gh ENOENT'); } };
     expect(await followMain(home, none)).toEqual([expect.stringContaining('spawn gh ENOENT')]);
     const out = { ...deps(), gh: async () => { throw Object.assign(new Error('Command failed'), { stderr: 'gh: Bad credentials (HTTP 401)' }); } };
     expect((await followMain(home, out))[0]).toMatch(/^main: could not look \(gh is not signed in to GitHub: /);
     expect(buildState(home).mainRun).toBeUndefined();
-    tendBuilder(home, start, now + hour, true);
+    await tendBuilder(home, start, now + hour, true);
     expect(start).not.toHaveBeenCalled();
-    tendBuilder(home, start, now + 2.1 * hour, true);
+    await tendBuilder(home, start, now + 2.1 * hour, true);
     expect(start).toHaveBeenCalledTimes(1);
   });
 
@@ -1339,18 +1384,18 @@ describe('what fails on main on GitHub', () => {
 });
 
 describe('deciding', () => {
-  it('is off until the owner turns it on, and keeps to its limits', () => {
+  it('is off until the owner turns it on, and keeps to its limits', async () => {
     save(join(home, 'config.json'), '{}');
     note(home, 'stall', 'gateway', 'It stalled');
     const start = vi.fn();
     expect(buildSettings(home).mode).toBe('off');
-    tendBuilder(home, start, Date.now(), true);
+    await tendBuilder(home, start, Date.now(), true);
     expect(start).not.toHaveBeenCalled();
     configure({ mode: 'pr' });
-    tendBuilder(home, start, Date.now(), false); // A workbench never builds by itself.
+    await tendBuilder(home, start, Date.now(), false); // A workbench never builds by itself.
     expect(start).not.toHaveBeenCalled();
-    tendBuilder(home, start, Date.now(), true);
-    tendBuilder(home, start, Date.now(), true);
+    await tendBuilder(home, start, Date.now(), true);
+    await tendBuilder(home, start, Date.now(), true);
     expect(start).toHaveBeenCalledTimes(1);
     const s = buildState(home);
     expect(mayStart(buildSettings(home), { ...s, runs: [Date.now(), Date.now()] })).toContain('2 builds');
@@ -1361,12 +1406,12 @@ describe('deciding', () => {
     configure({ mode: 'merge', perDay: 100 });
     const start = vi.fn();
     expect(buildSettings(home)).toMatchObject({ mode: 'off', invalid: true });
-    expect(tendBuilder(home, start, Date.now(), true)[0]).toContain('Check the builder settings');
+    expect((await tendBuilder(home, start, Date.now(), true))[0]).toContain('Check the builder settings');
     expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'refused' });
     configure({ mode: 'pr' });
     mkdirSync(join(home, 'build'));
     save(join(home, 'build/state.json'), '{"runs":');
-    expect(() => tendBuilder(home, start, Date.now(), true)).toThrow('cannot be read');
+    await expect(tendBuilder(home, start, Date.now(), true)).rejects.toThrow('cannot be read');
     expect(start).not.toHaveBeenCalled();
   });
 

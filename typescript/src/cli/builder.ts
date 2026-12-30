@@ -31,7 +31,7 @@ export function registerBuilderCommand(program: Command): void {
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
     .option('--proven', 'With --merge: also what ran on a live throwaway member, in the places such a run tries')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
-    .option('--grow', 'When nothing is broken, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
+    .option('--grow', 'When nothing is broken, and after every third fault, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
     .option('--apps', 'When nothing of its own waits, also improve the other apps you gave it (raptr app add <folder>). You take or drop each change')
     .action(async (opts: { merge?: boolean; proven?: boolean; pack?: boolean; grow?: boolean; apps?: boolean }) => {
       if (process.platform === 'win32') {
@@ -55,9 +55,9 @@ export function registerBuilderCommand(program: Command): void {
     }
     const { row, good, all, broke } = record(s);
     if (all) console.log(`In a row as it made them: ${row}. Of the last ${all}: ${good}.${broke ? ` Last that was not: #${broke.pr} (${broke.why}).` : ''}`);
-    const item = upNext(home, set, s, installRoot());
+    const item = await upNext(home, set, s, installRoot());
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
-    if (set.grow) for (const step of steps(installRoot())) if ('wrong' in step) console.log(`Not taken: ${step.file}: ${step.wrong}.`);
+    if (set.grow) for (const step of await steps(installRoot())) if ('wrong' in step) console.log(`Not taken: ${step.file}: ${step.wrong}.`);
     for (const line of appLines(apps)) console.log(line);
     const turns = !!nextApp(apps) && mayTurn(set, s, !!item);
     if (turns) console.log(`Next app: ${nextApp(apps).name}`);
@@ -116,8 +116,7 @@ export function registerBuilderCommand(program: Command): void {
     for (const text of await followMain(home, deps)) say(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
-    const set = buildSettings(home), then = buildState(home);
-    const own = !!upNext(home, set, then, installRoot());
+    const set = buildSettings(home), own = !!await upNext(home, set, buildState(home), installRoot()), then = buildState(home);
     const app = mended.status === 'nothing' && mayTurn(set, then, own) ? nextApp(await lookAtApps(home)) : undefined;
     const done = mended.status !== 'nothing' ? mended : app ? await turn(home, deps, app.name) : await build(home, deps);
     deps.log(done.message);

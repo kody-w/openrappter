@@ -176,7 +176,7 @@ async function pass(home: string, opts: Options) {
     let lines: string[];
     try {
       await askPack(home, local);
-      lines = await tendAll(home);
+      lines = await tendAll(home, undefined, undefined, undefined, undefined, ready);
     } catch { lines = ['Check the builder: raptr builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.

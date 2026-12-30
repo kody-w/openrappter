@@ -63,6 +63,16 @@ describe('the conversation in the terminal', () => {
     expect(Chat.open(home, process.cwd())).toBeUndefined();
   });
 
+  it('lets the person leave while something does not end that was stopped', async () => {
+    let left = false;
+    const { out } = await talk(async (type, seen) => {
+      await type('first\r');
+      for (let press = 0; press < 3; press++) { await type('\x03'); await new Promise(done => { setTimeout(done, 300); }); } // As slowly as a person does.
+      left = seen().includes('See you');
+    }, { getResponseStreaming: () => new Promise(() => {}) });
+    expect(left).toBe(true); expect(out).toContain('Ctrl+C again to leave'); expect(out).not.toContain('undefined');
+  }, 10_000);
+
   it('takes what is typed meanwhile one after the other', async () => {
     const order: string[] = [];
     await talk(async type => { await type('one\r'); await type('two\r'); await type('three\r'); await type(''); await type(''); await type(''); await type(''); },
@@ -75,6 +85,7 @@ describe('the conversation in the terminal', () => {
     const { out } = await talk(async (type, seen) => {
       await type('!!node -p "`secret-${1+1}`"\r'.replace(/`/g, process.platform === 'win32' ? '`' : '\\`').replace('$', process.platform === 'win32' ? '$' : '\\$')); await vi.waitFor(() => { expect(seen()).toContain('  secret-2'); }, 5000); await type('');
       await type('!node -p 40+2\r'); await vi.waitFor(() => { expect(seen()).toContain('  42'); }, 5000); await type(''); await type('what was that?\r'); await type('again\r');
+      await vi.waitFor(() => { expect(getResponseStreaming).toHaveBeenCalledTimes(2); }, 8000); // A slow shell ends later than it speaks.
     }, { getResponseStreaming });
     expect(out).toContain('You run this, not the AI');
     const [first, second] = getResponseStreaming.mock.calls.map(call => call[0]);

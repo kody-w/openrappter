@@ -469,7 +469,7 @@ it.skipIf(!python)('an application that is copied into a room is there for the A
     // What the AI did can be looked at, and not what the person did on the screen; and what is recorded becomes one file that fetches nothing.
     expect(((await (await ask('apps')).json()) as { did: { app: string; result: string }[] }).did.map(d => [d.app, d.result])).toEqual([['tick', 'tock'], ['list', 'milk'], ['list', 'milk, é bread']]);
     const film = await (await ask('film', { title: '</script><b>', names: { list: 'List' }, steps: [{ t: 0, app: 'list', h: ['<html><body>é</body></html>', '\ud83d'] }] })).json() as { file: string; page: string }, file = readFileSync(film.file, 'utf8');
-    expect(dirname(film.file)).toBe(join(dirname(maker.apps), 'films')); expect(file).not.toContain('</script><b>'); expect(file.match(/(?:src|href)=/g)).toBeNull();
+    expect(dirname(film.file)).toBe(join(dirname(maker.apps), 'films')); expect(file).not.toContain('</script><b>'); expect(file.match(/<\w+[^>]*\s(?:src|href)=/g)).toBeNull(); expect([...new Set(file.match(/https?:\/\/[\w.]+/g))]).toEqual(['http://www.w3.org']);
     expect(JSON.parse(gunzipSync(Buffer.from(/id="data">([^<]+)</.exec(file)![1], 'base64')).toString())).toMatchObject({ who: 'Maker', title: '</script><b>', steps: [{ app: 'list' }] });
     expect(await (await ask(film.page, undefined, {})).text()).toBe(file); expect((await ask('film', { steps: [] })).status).toBe(200); expect((await ask('film', { steps: [1] }, {})).status).toBe(403);
     rmSync(join(maker.apps, 'list'), { recursive: true }); app('late'); expect(((await (await ask('apps')).json()) as typeof shown).apps.map(a => a.id)).toEqual(['clock', 'late', 'tick']);

@@ -41,7 +41,10 @@ export function tendBuilder(home: string, start = startBuild, now = Date.now(), 
   if (set.mode === 'off' || !installed) return [];
   const s = buildState(home);
   const wants = () => !mayStart(set, s, now) && upNext(home, set, s, root(), now) || openPulls(s).length > 0;
-  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && wants()) {
+  // With nothing else to do it still looks at main now and then: what failed there is what it has to do next. Counted from when it is
+  // first on, as a builder that starts has other things to do first.
+  if (s.mainLooked === undefined) { s.mainLooked = now; storeState(home, s); }
+  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && (wants() || now - s.mainLooked >= 2 * 3_600_000)) {
     s.started = now;
     storeState(home, s);
     start(home);

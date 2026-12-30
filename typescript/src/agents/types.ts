@@ -21,6 +21,12 @@ export interface AgentParameters {
 }
 
 export interface AgentMetadata {
+  /** Of an agent file: actions that answer with a question and a code first. The owner is asked on a card, and only their yes sends the code. */
+  asks_first?: string[];
+  /** Of an agent file: how long it may take, when two minutes are not enough. */
+  takes_seconds?: number;
+  /** Of an agent file: the agent that came with OpenRappter whose place it takes, for as long as the file is there. */
+  replaces?: string;
   name: string;
   description: string;
   parameters: AgentParameters;

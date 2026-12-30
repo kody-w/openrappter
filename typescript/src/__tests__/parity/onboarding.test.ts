@@ -239,9 +239,9 @@ describe('Onboarding Wizard Parity', () => {
 
     it('should provide next steps guidance', () => {
       const nextSteps = [
-        'Start the gateway: openrappter gateway run',
+        'Start the gateway: raptr gateway run',
         'Send a test message: openrappter message send --message "Hello"',
-        'View status: openrappter status',
+        'View status: raptr status',
       ];
 
       expect(nextSteps.length).toBeGreaterThan(0);

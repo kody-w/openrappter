@@ -207,6 +207,6 @@ export const unwell = (jobs: Job[]) => jobs.filter(j => j.state === 'failing' ||
 export async function deviceNeeds(over: Partial<Deps> = {}): Promise<string[]> {
   const { jobs, unseen } = await look(over);
   const bad = unwell(jobs).length;
-  return [...bad ? [`${bad} background job${bad === 1 ? '' : 's'} on this device ${bad === 1 ? 'fails or hangs' : 'fail or hang'}: openrappter device`] : [],
-    ...unseen.length ? ['This device could not be looked at completely: openrappter device'] : []];
+  return [...bad ? [`${bad} background job${bad === 1 ? '' : 's'} on this device ${bad === 1 ? 'fails or hangs' : 'fail or hang'}: raptr device`] : [],
+    ...unseen.length ? ['This device could not be looked at completely: raptr device'] : []];
 }

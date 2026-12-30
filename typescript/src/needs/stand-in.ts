@@ -145,7 +145,7 @@ export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: 
   if (!state) return 'Auto-approve off';
   const until = `Auto-approve on ${lasts(state)}: fold, collapse, restart, tidy, update` +
     `${state.tasks ? ', tasks' : ''}, and joins from known machines. Everything else still asks you.`;
-  if (!auto(dir)) return `${until}\nHeld by "stand-in off": run openrappter needs stand-in on`;
+  if (!auto(dir)) return `${until}\nHeld by "stand-in off": run raptr needs stand-in on`;
   if (action !== 'on') return until;
   // Cards that were already waiting when the switch was turned on. A relayed copy is answered where it was issued.
   const active = policy(home, dir);
@@ -410,7 +410,7 @@ async function reportDay(home: string, dir: string, day: string, rows: (Decision
   }));
   const title = `The pack answered ${rows.length} card${rows.length === 1 ? '' : 's'} for you on ${day}`;
   const text = [title, ...lines.slice(0, 8), ...(lines.length > 8 ? [`and ${lines.length - 8} more`] : []),
-    'Undo one: openrappter needs stand-in undo <card>'].join('\n');
+    'Undo one: raptr needs stand-in undo <card>'].join('\n');
   const file = join(dir, `stand-in-pack-${day}.txt`);
   if (!claim(file, text + '\n')) return false;
   try {

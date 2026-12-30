@@ -54,6 +54,9 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
   kept as `<id>.note-….txt`. A file that is not whole counts as being written.
   One with a numbered choice closes the card for every reader, even when it lacks the time or `v` and so approves
   nothing for some of them: another program may already have acted on it.
+- **A no to a join:** when the owner changes the pack's yes into a no, the machine is unpaired, whichever program wrote the
+  answer: OpenRappter itself does it at once, and a running gateway within seconds when another one did, such as the Python
+  library. Without a gateway it happens when the next one starts. Pairing that machine by hand later lasts.
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.
@@ -63,8 +66,8 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 
 | Part | Where |
 |---|---|
-| Python library and CLI: `openrappter needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
-| Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `openrappter needs install-claude-hook` | `python/openrappter/needs.py` |
+| Python library and CLI: `raptr needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
+| Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `raptr needs install-claude-hook` | `python/openrappter/needs.py` |
 | iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card; `all` (or `approve all`, `all 2`) gives one choice to every open card that was texted, except cards that delete something | `python/openrappter/imessage/service.py` |
 | TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |
 
@@ -73,13 +76,13 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY`) to a command. Each new card still needing the owner runs it
 once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
 your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
-`openrappter needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
+`raptr needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
 On Windows a `.mjs`, `.cjs` or `.js` notifier is run by Node and a `.ps1` by PowerShell, within that machine's own script
 policy: where unsigned scripts are blocked, use a Node script. A `.cmd` or `.bat` file cannot be a notifier.
 Notifier stdout and nonnumeric replies passed to `needs answer` are kept as private
 `<id>.reply.txt` text, not treated as approval. Only a numbered answer selects an option.
 
-`openrappter needs list` shows open cards; `openrappter needs show <id>` prints one as JSON.
+`raptr needs list` shows open cards; `raptr needs show <id>` prints one as JSON.
 
 ## Relay to a phone through a paired machine
 
@@ -87,9 +90,9 @@ If the PC cannot text you but the Mac can, [pair them](lan.md), leave both TypeS
 enabled, and set up `needs.notify` on the Mac. On the PC:
 
 ```sh
-openrappter needs relay Studio  # the Mac's paired name
-openrappter needs relay         # setting and reachability: online, pull-only or offline
-openrappter needs relay off
+raptr needs relay Studio  # the Mac's paired name
+raptr needs relay         # setting and reachability: online, pull-only or offline
+raptr needs relay off
 ```
 
 The setting is `needs.relay` in `config.json`. The CLI also saves `needs.relayId` to pin the selection across

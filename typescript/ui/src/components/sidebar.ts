@@ -7,6 +7,9 @@ import { customElement, property } from 'lit/decorators.js';
 
 export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'accounts';
 
+/** Every page has an address, so that reload, Back and a bookmark bring it back. */
+export const address = (view: View) => view === 'chat' ? '/' : view === 'pack' ? '/pack' : `/#${view}`;
+
 interface NavItem {
   id: View;
   label: string;
@@ -78,6 +81,8 @@ export class OpenRappterSidebar extends LitElement {
       letter-spacing: 0.05em;
       padding: 0.5rem 0.75rem;
     }
+    summary { cursor: pointer; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     .nav-item {
       display: flex;
@@ -132,20 +137,24 @@ export class OpenRappterSidebar extends LitElement {
   @property({ type: String })
   currentView: View = 'chat';
 
+  @property({ type: String })
+  version = '';
+
+  /** The first five are what a day needs; the rest waits under More. */
   private navItems: NavItem[] = [
     { id: 'chat', label: 'Chat', icon: '💬' },
     { id: 'pack', label: 'Pack', icon: '🦕' },
-    { id: 'channels', label: 'Channels', icon: '📡' },
-    { id: 'sessions', label: 'Sessions', icon: '📋' },
     { id: 'agents', label: 'Agents', icon: '🤖' },
-    { id: 'skills', label: 'Skills', icon: '🧩' },
-    { id: 'cron', label: 'Cron Jobs', icon: '⏰' },
-    { id: 'showcase', label: 'Showcase', icon: '🎪' },
-    { id: 'accounts', label: 'Accounts', icon: '🔑' },
-    { id: 'config', label: 'Config', icon: '⚙️' },
-    { id: 'devices', label: 'Devices', icon: '💻' },
+    { id: 'cron', label: 'Scheduled jobs', icon: '⏰' },
     { id: 'presence', label: 'Health', icon: '🏥' },
+    { id: 'channels', label: 'Channels', icon: '📡' },
+    { id: 'skills', label: 'Skills', icon: '🧩' },
+    { id: 'sessions', label: 'Past chats', icon: '📋' },
+    { id: 'accounts', label: 'GitHub accounts', icon: '🔑' },
+    { id: 'config', label: 'Settings', icon: '⚙️' },
+    { id: 'devices', label: 'Connections', icon: '💻' },
     { id: 'logs', label: 'Logs', icon: '📜' },
+    { id: 'showcase', label: 'Showcase', icon: '🎪' },
     { id: 'debug', label: 'Debug', icon: '🔧' },
   ];
 
@@ -157,6 +166,16 @@ export class OpenRappterSidebar extends LitElement {
         composed: true,
       })
     );
+  }
+
+  private link({ id, label, icon }: NavItem) {
+    return html`<a href=${address(id)} aria-current=${this.currentView === id ? 'page' : 'false'}
+      class="nav-item ${this.currentView === id ? 'active' : ''}"
+      @click=${(event: MouseEvent) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return; // A new tab or window: the browser does that.
+        event.preventDefault();
+        this.handleClick(id);
+      }}><span class="nav-icon">${icon}</span><span class="nav-label">${label}</span></a>`;
   }
 
   render() {
@@ -171,43 +190,16 @@ export class OpenRappterSidebar extends LitElement {
       </div>
 
       <nav>
-        <div class="nav-section">
-          <div class="nav-section-title">Main</div>
-          ${this.navItems.slice(0, 9).map(
-            (item) => html`
-              <a href=${item.id === 'pack' ? '/pack' : '/'}
-                class="nav-item ${this.currentView === item.id ? 'active' : ''}"
-                @click=${(event: MouseEvent) => {
-                  event.preventDefault();
-                  this.handleClick(item.id);
-                }}
-              >
-                <span class="nav-icon">${item.icon}</span>
-                <span class="nav-label">${item.label}</span>
-              </a>
-            `
-          )}
-        </div>
-
-        <div class="nav-section">
-          <div class="nav-section-title">System</div>
-          ${this.navItems.slice(9).map(
-            (item) => html`
-              <div
-                class="nav-item ${this.currentView === item.id ? 'active' : ''}"
-                @click=${() => this.handleClick(item.id)}
-              >
-                <span class="nav-icon">${item.icon}</span>
-                <span class="nav-label">${item.label}</span>
-              </div>
-            `
-          )}
-        </div>
+        <div class="nav-section">${this.navItems.slice(0, 5).map(item => this.link(item))}</div>
+        <details class="nav-section" ?open=${this.navItems.findIndex(i => i.id === this.currentView) >= 5}>
+          <summary class="nav-section-title">More</summary>
+          ${this.navItems.slice(5).map(item => this.link(item))}
+        </details>
       </nav>
 
       <div class="footer">
         <a href="https://github.com/kody-w/openrappter" target="_blank">GitHub</a>
-        • v1.4.0
+        ${this.version ? `• v${this.version}` : ''}
       </div>
     `;
   }

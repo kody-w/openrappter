@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { steps, upNext } from '../builder/growth.js';
-import { build, buildSettings, buildState, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followMain, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, stillSignedOut, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings } from '../findings/pack.js';
 import { resources } from '../lan/homeostasis.js';
@@ -41,8 +41,8 @@ export function registerBuilderCommand(program: Command): void {
       await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow, mergeProven: !!opts.proven });
       console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}`);
     });
-  cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(async () => {
+  cmd.command('off').description('Turn it off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
+  cmd.command('status', { isDefault: true }).description('Whether it is on, and what it builds').action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
@@ -58,7 +58,7 @@ export function registerBuilderCommand(program: Command): void {
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
     const work = !!item || openPulls(s).length > 0;
-    if (set.mode !== 'off' && work && isStuck(s)) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    if (set.mode !== 'off' && work && isStuck(s) && await stillSignedOut(s) !== false) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
     // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
     if (set.mode === 'off' || !work || wait) return;
     const why = await cannotRest(home).catch(() => undefined); // What cannot be told is left out.
@@ -78,7 +78,7 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
     .option('--read <file>', 'Repair what somebody found who read and tried it: their words, as a text file (needs the finding or the pull request\'s number)')
     .action(async (id: string | undefined, opts: { read?: string }) => {
-      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: openrappter builder repair <finding or pull request number> --read <file>'); }
+      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: raptr builder repair <finding or pull request number> --read <file>'); }
       const read = opts.read && readFileSync(opts.read, 'utf8').trim();
       if (opts.read && !read) { process.exitCode = 64; return console.error(`${opts.read} is empty.`); }
       const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });
@@ -99,13 +99,21 @@ export function registerBuilderCommand(program: Command): void {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     let blind = '';
-    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; }
+    const say = (text: string) => {
+      deps.log(text);
+      if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.';
+      // From its start: further on there can be the subject of a fault, which says anything.
+      else if (/^(#\d+|main): could not look \(gh is not signed in/.test(text)) blind = 'gh is not signed in to GitHub. On this machine run: gh auth login.';
+    };
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) say(text);
+    // What fails on main is a finding too, or nobody but a person reading failed runs sees it.
+    for (const text of await followMain(home, deps)) say(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
-    const why = /no coding assistant found|gh is not signed in/.test(done.message) ? done.message : blind;
+    const why = /no coding assistant found|gh is not signed in|gh could not tell|has nothing left just now/.test(done.message) ? done.message : blind;
     const s = buildState(home);
     s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
     storeState(home, s);

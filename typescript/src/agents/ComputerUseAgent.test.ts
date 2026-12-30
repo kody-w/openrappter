@@ -10,13 +10,14 @@ class TestComputerUseAgent extends ComputerUseAgent {
   constructor() { super('full'); }
 
   readonly invocations: Invocation[] = [];
+  says = '';
 
   protected override async runFile(
     file: string,
     args: string[]
   ): Promise<{ stdout: string; stderr: string }> {
     this.invocations.push({ file, args });
-    return { stdout: '', stderr: '' };
+    return { stdout: file === '/usr/bin/cc' ? '' : this.says, stderr: '' };
   }
 }
 
@@ -108,5 +109,18 @@ describe('ComputerUseAgent process execution', () => {
       args: expect.arrayContaining(['-framework', 'ApplicationServices']),
     });
     expect(agent.invocations[1]?.args).toEqual([]);
+  });
+
+  it('says which window a click hit, and does not call a covered app a success', async () => {
+    const agent = new TestComputerUseAgent();
+    agent.says = 'hit\tTerminal';
+    expect(JSON.parse(await agent.perform({ action: 'click', x: 10, y: 20 }))).toMatchObject({ status: 'success', window: 'Terminal' });
+    agent.says = 'missed\tTerminal';
+    for (const action of ['click', 'double_click', 'right_click']) {
+      const result = JSON.parse(await agent.perform({ action, x: 10, y: 20, app: 'Google Chrome' }));
+      expect(result.status).toBe('error');
+      expect(result.message).toMatch(/Nothing was clicked: a window of Terminal/);
+      expect(agent.invocations.at(-1)?.args).toEqual(['Google Chrome']);
+    }
   });
 });

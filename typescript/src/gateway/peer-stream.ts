@@ -6,7 +6,7 @@
  * P2P via PeerJS client-side for lower latency between viewers.
  *
  * Flow:
- *   ZenScreen.onFrame(buf) → PeerStreamManager.push(buf) → gateway broadcast
+ *   the bar draws a frame → PeerStreamManager.push(buf) → gateway broadcast
  *   Browser connects via WS → subscribes to 'zen.frame' events → renders ANSI
  *
  * Sessions allow multiple zen screens (pong, future games) running in parallel.

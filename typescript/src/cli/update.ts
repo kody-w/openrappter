@@ -20,6 +20,7 @@ export function registerUpdateCommand(program: Command): void {
   program
     .command('update')
     .description('Update this copy: build beside the running one, swap, restart, check the pack, undo by itself if worse')
+    .allowExcessArguments(false) // `update status` is a question, not a yes.
     .option('--to <commit>', 'Take this build of the channel instead of the newest one')
     .option('--check', 'Only say whether a newer build is out')
     .option('--rollback', 'Return to the build before the last update')
@@ -48,7 +49,7 @@ export function registerUpdateCommand(program: Command): void {
         console.log(named && found.status === 'current' ? `This copy has build ${short(found.target)} already; it runs ${short(found.current)}.` : found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
           : found.status === 'diverged' ? `Build ${short(found.target)} is out; this copy has ${found.ahead} commit(s) of its own and stays as it is.`
             : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +
-              (tried ? ` It was tried here and put back: ${tried.reason}.` : ` Run: openrappter update${named}`));
+              (tried ? ` It was tried here and put back: ${tried.reason}.` : ` Run: raptr update${named}`));
         console.log(`Channel ${channel}; when a paired machine has run a new build safely this one ${
           mode === 'auto' ? 'updates by itself' : mode === 'ask' ? 'asks you first' : 'does nothing (updates are off)'}.`);
         return;

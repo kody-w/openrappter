@@ -129,6 +129,17 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     expect(await liveTrial(tree, base, dir, 45_000)).toMatchObject({ unsure: expect.stringContaining('never started') });
   });
 
+  it.each([
+    ['its own port', '/*DAEMON*/', 'process.exit(1)'],
+    ['the one of its side for the pack', '/*LAN*/', 'return'],
+  ])('starts the gateway of main again, on other ports, when another program took %s first', async (_, where, ends) => {
+    change(where, `if (!existsSync(join(home, 'taken'))) { writeFileSync(join(home, 'taken'), readFileSync(join(home, 'config.json'), 'utf8')); ${ends} }`);
+    git('commit', '-qam', 'its port is taken once');
+    writeFileSync(join(tree, 'new.txt'), 'new');
+    expect((await liveTrial(tree, git('rev-parse', 'HEAD'), dir, 70_000)).ran).toContain('main updated itself to the change, and its gateway answers');
+    expect(readFileSync(join(dir, 'h', 'taken'), 'utf8')).not.toBe(readFileSync(join(dir, 'h', 'config.json'), 'utf8'));
+  });
+
   it('says nothing about a change when its time is up', async () => {
     change('/*DOCTOR*/', 'await new Promise(done => setTimeout(done, 30_000)), ');
     expect(await liveTrial(tree, base, dir, 9_000)).toMatchObject({ unsure: expect.stringMatching(/^the time was up|^setting up/) });

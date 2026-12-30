@@ -33,6 +33,9 @@ const peerSession = new AsyncLocalStorage<ApprovalSession>();
 // "Allow for this session" on a peer's card lasts, for that peer only, until this gateway restarts.
 const peerSessions = new Map<string, ApprovalSession>();
 
+/** Is this done for another member of the pack? */
+export const forMember = () => !!peerSession.getStore();
+
 // `key` (the peer's pinned id) scopes "Allow for this session", so two peers sharing a display name never share grants;
 // the card shows only the readable name.
 // `waitSeconds` is how long the card stays answerable: the owner is assumed to be away, so the task's sender says how
@@ -47,29 +50,49 @@ export function runPeerTask(name: string, task: string, run: () => Promise<strin
   });
 }
 
+/** What waits for a card in a conversation: once it is answered, `again` does what was asked for, with that answer. */
+export interface Waiting { card: string; again: () => Promise<string> }
+/** What the person typed in this turn, and nothing that came along with it: no file, no page, no news of an earlier card. Unset where nobody typed. */
+export const typed = new AsyncLocalStorage<string>();
+/** Set around a turn of a conversation that can be answered later (gateway/later.ts). */
+export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
+/** Cards whose answer was used. Each counts once: whoever says "go on" and what goes on by itself must not both use it. */
+const used = new Set<string>();
+export const answerUsed = (card: string) => used.has(card);
+
 export async function askFirst(kind: string, title: string, detail: string, opts: {
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
   request?: string;
   waitSeconds?: number;
+  /** The third choice is then a yes for good, and this keeps it. */
+  always?: () => void;
+  /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
+  again?: () => Promise<string>;
 }): Promise<Decision> {
   const waitSeconds = opts.waitSeconds ?? 300;
   const policy = opts.approvalPolicy ?? approvalPolicy();
   const peer = peerSession.getStore();
   const session = peer ?? opts.session;
   if (policy === 'deny') return 'declined';
-  if ((!peer && policy === 'full') || session.allowed.has(kind)) return 'allowed';
+  // What others will see is asked for each time: no setting and no earlier yes covers the next one.
+  // Nor does one cover the next where the owner set a limit to be asked (gateway/limits.ts).
+  const everyTime = kind === 'publish' || kind.startsWith('limits.') || kind.startsWith('delete.');
+  if (!everyTime && ((!peer && policy === 'full') || session.allowed.has(kind))) return 'allowed';
 
   const key = JSON.stringify([kind, title, detail, opts.request]);
   let pending = session.pending.get(key);
   if (!pending) {
-    pending = create(title, ['Allow', 'Not now', 'Allow for this session'], {
-      class: kind === 'delete' ? 'delete' : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
+    pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', opts.always && !peer ? 'Always' : 'Allow for this session'], {
+      class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
     try {
       const card = await pending;
-      if (!peer) return 'pending';
+      if (!peer) {
+        if (opts.again) waitsForCard.getStore()?.({ card: card.id, again: opts.again });
+        return 'pending';
+      }
       if (!await wait(card.id, waitSeconds)) {
         session.pending.delete(key);
         return 'expired';
@@ -85,13 +108,27 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   // Only one concurrent retry can consume this answer.
   if (session.pending.get(key) !== pending) return 'declined';
   const open = card?.expires != null && card.expires > Date.now() / 1000;
-  if (open && !reply) return 'pending';
+  if (open && !reply) {
+    // Another conversation can wait for the same card.
+    if (!peer && opts.again) waitsForCard.getStore()?.({ card: id, again: opts.again });
+    return 'pending';
+  }
   session.pending.delete(key);
+  used.add(id);
   // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
   if (!open) return reply ? 'declined' : 'expired';
-  if (!reply || (reply.choice !== 1 && reply.choice !== 3)) return 'declined';
-  if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
+  if (!reply || (reply.choice !== 1 && (everyTime || reply.choice !== 3))) return 'declined';
+  if (reply.choice === 3 && opts.always && !peer) opts.always();
+  else if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
   return 'allowed';
+}
+
+/** Before something others will see is done for another member of the pack: its task may have been let in without a person, this is not.
+ * What it returns is the answer to give instead; undefined means go on. */
+export async function othersWillSee(title: string, detail: string): Promise<string | undefined> {
+  if (!forMember()) return;
+  const decision = await askFirst('publish', title, detail, { session: new ApprovalSession() });
+  return decision === 'allowed' ? undefined : blocked(decision);
 }
 
 /** Whether the card for this very request was allowed and nothing came of it yet. Only looks: `askFirst` still decides, and uses it up. */
@@ -107,16 +144,18 @@ export async function wasAllowed(session: ApprovalSession, kind: string, request
   return false;
 }
 
-export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300): string {
+export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300, goesOn = false): string {
   const minutes = Math.round(waitSeconds / 60);
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? 'Waiting for your OK on the card I just showed you.'
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
         ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",
     // Who reads this said "just say OK", and an OK in the chat is none: any program could type it.
-    ...(decision === 'pending' ? { next: 'Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in this chat does not. Tell the person exactly that, and to say so here once they pressed it. Then do the same again, in the same words.' } : {}),
+    ...(decision === 'pending' ? { next: 'Not done yet. Only Allow on the card counts, in the app or with `raptr needs`; an OK said in this chat does not. Tell the person exactly that, ' + (goesOn
+      ? 'and that it goes on by itself once they pressed it. Do not do it again yourself.'
+      : 'and to say so here once they pressed it. Then do the same again, in the same words.') } : {}),
   });
 }

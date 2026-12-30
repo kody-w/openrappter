@@ -43,7 +43,7 @@ npm test             # Run tests
 ```bash
 cd python
 pip install -e .     # Install in editable mode
-openrappter --status # Test
+raptr --status # Test
 ```
 
 ## Creating Agents

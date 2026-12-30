@@ -3,7 +3,7 @@
  * System diagnostics and health checks for openrappter.
  *
  * Checks:
- *   - Node.js version (>= 18)
+ *   - Node.js version (>= 20)
  *   - npm/pnpm availability
  *   - Git installation
  *   - Python availability (for Python agents)
@@ -14,13 +14,20 @@
  *   - Memory system status
  *   - Disk space
  *   - Gateway port availability
+ *   - Builder: only when it is on, has something to do and gh has lost its sign-in
  *   - Pack: LAN listener, each paired member answering and advertising, unpaired machines nearby
  *
  * Output: colored table of check results (pass/warn/fail)
  */
 
+import { readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
+import { closedNow, saysClosed } from '../providers/closed-note.js';
+import { localSettings } from '../providers/local-settings.js';
 import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
+import { upNext } from '../builder/growth.js';
+import { buildSettings, buildState, openPulls, stillSignedOut } from '../builder/index.js';
+import { installRoot } from '../update/index.js';
 import type { Command } from 'commander';
 import { execSync } from 'child_process';
 import { existsSync, statfsSync, statSync } from 'fs';
@@ -65,14 +72,14 @@ function colorStatus(status: CheckStatus): string {
 function checkNode(): CheckResult {
   const version = process.version;
   const major = parseInt(version.slice(1).split('.')[0], 10);
-  if (major >= 18) {
-    return { name: 'Node.js Version', status: 'pass', message: `${version} (>= 18 required)` };
+  if (major >= 20) {
+    return { name: 'Node.js Version', status: 'pass', message: `${version} (>= 20 required)` };
   }
   return {
     name: 'Node.js Version',
     status: 'fail',
     message: `${version} is too old`,
-    detail: 'Requires Node.js >= 18',
+    detail: 'Requires Node.js >= 20',
   };
 }
 
@@ -151,15 +158,20 @@ export function checkApiKeys(): CheckResult {
 
   const configured = providers.filter((p) => process.env[p.key]);
   // The usual way in. Only whether one is saved: whether GitHub still takes it is not asked here.
-  if (loadCachedGitHubToken() || loadAuthProfileToken()) {
-    return { name: 'API Keys', status: 'pass', message: 'Not needed: a GitHub sign-in is saved', ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
+  const saved = loadCachedGitHubToken() ?? loadAuthProfileToken(), signIn = saved ?? readBorrowedBrainstemToken(), closed = closedNow(signIn);
+  if (closed && !localSettings()) {
+    return { name: 'API Keys', status: 'warn', message: saysClosed(closed), detail: 'A model on your own computer can answer meanwhile: raptr local setup' };
   }
+  if (signIn) {
+    return { name: 'API Keys', status: 'pass', message: saved ? 'Not needed: a GitHub sign-in is saved' : "Not needed: your Brainstem's GitHub sign-in is used", ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
+  }
+  if (configured.length === 0 && localSettings()) return { name: 'API Keys', status: 'pass', message: 'Not needed: a local model is set (raptr local)' };
   if (configured.length === 0) {
     return {
       name: 'API Keys',
       status: 'warn',
       message: 'No sign-in is saved and no API key is set',
-      detail: 'Run openrappter onboard to sign in with GitHub, or set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
+      detail: 'Run raptr onboard to sign in with GitHub, or set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
     };
   }
   return {
@@ -168,6 +180,15 @@ export function checkApiKeys(): CheckResult {
     message: `${configured.length} provider(s) configured`,
     detail: configured.map((p) => p.name).join(', '),
   };
+}
+
+/** Only a lost sign-in of gh: the builder met it at its last tries, and it is still so now. Nothing while it is off or has nothing to do. */
+export async function checkBuilder(home = homeDir()): Promise<CheckResult | undefined> {
+  const set = buildSettings(home);
+  if (set.mode === 'off') return undefined;
+  const s = buildState(home);
+  if (!(openPulls(s).length || upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
+  return { name: 'Builder', status: 'warn', message: 'gh is not signed in to GitHub, so the builder cannot work', detail: 'On this machine run: gh auth login' };
 }
 
 export async function checkDatabase(install = fileURLToPath(new URL('../../', import.meta.url))): Promise<CheckResult> {
@@ -179,7 +200,7 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       message: 'The native module better-sqlite3 is missing or cannot open a database',
       // A rebuild only builds what is there. With nothing there it says that it worked.
       detail: existsSync(join(install, 'node_modules', 'better-sqlite3')) ? `In ${install} run: ${REBUILD}`
-        : 'The package is not there at all. Running the installer again puts it back now; else the next new build does, when openrappter update takes it.',
+        : 'The package is not there at all. Running the installer again puts it back now; else the next new build does, when raptr update takes it.',
     };
   }
   if (state === 'other-node') {
@@ -196,7 +217,7 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       name: 'SQLite Database',
       status: 'warn',
       message: 'The check of the native module better-sqlite3 did not finish',
-      detail: 'The machine may be busy. Run openrappter doctor again later.',
+      detail: 'The machine may be busy. Run raptr doctor again later.',
     };
   }
   const dbPath = join(HOME_DIR, 'openrappter.db');
@@ -230,9 +251,8 @@ function checkMemorySystem(): CheckResult {
   }
   return {
     name: 'Memory System',
-    status: 'warn',
-    message: 'Memory storage not initialized',
-    detail: 'Will be created on first use',
+    status: 'pass',
+    message: 'Nothing remembered yet',
   };
 }
 
@@ -322,6 +342,12 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checks.push(...await packChecks(HOME_DIR));
   } catch {
     checks.push({ name: 'Pack', status: 'warn', message: 'Could not check the pack' });
+  }
+  try {
+    const builder = await checkBuilder();
+    if (builder) checks.push(builder);
+  } catch {
+    checks.push({ name: 'Builder', status: 'warn', message: 'Could not check the builder' });
   }
   const older = olderBody(HOME_DIR);
   if (older) checks.unshift(

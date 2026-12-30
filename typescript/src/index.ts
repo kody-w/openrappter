@@ -1,23 +1,25 @@
 import { program } from 'commander';
-import { intro, outro, text, select, note, spinner, confirm, isCancel, log } from '@clack/prompts';
+import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
+import { setPriority } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
+import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken, saveGitHubToken } from './copilot-check.js';
-import { chat, displayResult } from './chat.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
+import { closedNow, saysClosed } from './providers/closed-note.js';
+import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
-import { readWords } from './words.js';
+import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
@@ -33,12 +35,21 @@ import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
 import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
+import { registerEstateCommand } from './cli/estate.js';
+import { registerOnboardCommand } from './cli/onboard.js';
+import { registerLocalCommand } from './cli/local.js';
+import { localSettings } from './providers/local-settings.js';
+import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
-import { registerLoginCommand, remoteLogin } from './cli/login.js';
-import { gatewayAutostart, keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { registerLoginCommand } from './cli/login.js';
+import { exactly } from './gateway/plain.js';
+import { placeNames } from './names.js';
+import { plainHelp, sayWhatIsMissing } from './help.js';
+import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
+import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -46,24 +57,11 @@ import { thisMachine } from './visits/index.js';
 const execAsync = promisify(exec);
 
 const EMOJI = '🦖';
-const NAME = 'openrappter';
+const NAME = 'raptr';
 
 // Initialize agent registry
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const registry = new AgentRegistry(path.join(__dirname, 'agents'));
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// ONBOARDING HELPERS
-// ═══════════════════════════════════════════════════════════════════════════════
-
-async function getGhToken(): Promise<string | null> {
-  try {
-    const { stdout } = await execAsync('gh auth token', { windowsHide: true });
-    return stdout.trim() || null;
-  } catch {
-    return null;
-  }
-}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // GATEWAY IN-PROCESS
@@ -84,7 +82,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const { SlackChannel } = await import('./channels/slack.js');
   const { CLIChannel } = await import('./channels/cli.js');
   const { IMessageProxyChannel } = await import('./channels/imessage-proxy.js');
-  const { listBundledSkills } = await import('./skills/bundled.js');
+  const { mySkills, needs } = await import('./skills/bundled.js');
+  const { keepRecent, recent } = await import('./logging/recent.js');
+  keepRecent();
 
   const port = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
   const token = process.env.OPENRAPPTER_TOKEN || undefined;
@@ -104,11 +104,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Auto-authenticate: try cached token first, then inline device code flow
   const githubToken = await autoAuthIfNeeded({ silent: opts?.silent });
-  (await import('./gateway/model-state.js')).markModel(!!githubToken);
+  // Without a sign-in nothing can answer. With one, only an answer shows that it does: there may be no credits.
+  if (!githubToken && !localSettings()) (await import('./gateway/model-state.js')).markModel(false);
   if (githubToken) {
-    log(`${EMOJI} Copilot token validated`);
+    log(lastTokenWasChecked() ? `${EMOJI} Copilot token validated` : `${EMOJI} Signed in to GitHub Copilot, but it cannot be reached just now`);
+  } else if (localSettings()) {
+    log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {
-    console.warn(`${EMOJI} No GitHub token found. Run 'openrappter onboard' to set up Copilot.`);
+    console.warn(`${EMOJI} No GitHub token found. Run 'raptr onboard' to set up Copilot.`);
   }
 
   const assistant = new Assistant(agents, {
@@ -123,6 +126,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const { RappterManager } = await import('./gateway/rappter-manager.js');
   const { SoulStore } = await import('./gateway/soul-store.js');
   const rappterManager = new RappterManager(agents, new SoulStore());
+  rappterManager.thinksWith = () => ({ githubToken: assistant.getGithubToken(), model: assistant.getModel() });
   await rappterManager.loadSoul({
     id: 'default',
     name: NAME,
@@ -146,7 +150,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const channelRegistry = new ChannelRegistry();
 
   // Register all supported channels (they show as Offline until configured/connected)
-  const telegram = new TelegramChannel({ token: process.env.TELEGRAM_BOT_TOKEN || '' });
+  // The file and not what was in the environment at the start of some earlier run: somebody may have been forgotten since.
+  const mayTalk = (await loadEnv()).TELEGRAM_ALLOWED_CHAT_IDS ?? process.env.TELEGRAM_ALLOWED_CHAT_IDS;
+  const telegram = new TelegramChannel({
+    token: process.env.TELEGRAM_BOT_TOKEN || '',
+    // As long as no list was ever kept: the person that job results go to was named by the owner. A group is more than one person.
+    allowedChatIds: (mayTalk ?? process.env.CRON_TELEGRAM_CHAT_ID?.match(/^\s*\d+\s*$/)?.[0] ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    remember: allowed => changeEnv({ TELEGRAM_ALLOWED_CHAT_IDS: allowed.join(',') }),
+  });
   channelRegistry.register(telegram);
   channelRegistry.register(new DiscordChannel({ botToken: process.env.DISCORD_BOT_TOKEN || '' }));
   channelRegistry.register(new SlackChannel('slack', 'slack', { botToken: process.env.SLACK_BOT_TOKEN || '', appToken: process.env.SLACK_APP_TOKEN || '' }));
@@ -311,7 +322,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await activeAssistant.getResponse(prompt, undefined, undefined, chatKey);
+        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';
@@ -412,17 +423,13 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             });
 
             // Save the new token everywhere
-            const { saveGitHubToken } = await import('./copilot-check.js');
-            saveGitHubToken(newToken, 'device_code');
-            const { loadEnv, saveEnv } = await import('./env.js');
-            const envData = await loadEnv();
-            envData.GITHUB_TOKEN = newToken;
-            envData.COPILOT_GITHUB_TOKEN = newToken;
-            await saveEnv(envData);
+            assistant.setGithubToken(newToken); // First: in use from here, whatever happens to the files.
+            const { saveDeviceLogin } = await import('./copilot-check.js');
+            await saveDeviceLogin(newToken); // On the Accounts page too, or the old account there comes back at the next start.
+            await changeEnv({ GITHUB_TOKEN: newToken, COPILOT_GITHUB_TOKEN: newToken });
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
-            assistant.setGithubToken(newToken);
             const retry = await assistant.getResponse(incoming.content, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`);
             await imessage.send(incoming.conversationId!, {
               channel: 'imessage',
@@ -460,7 +467,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       log(`${EMOJI} Telegram ← ${incoming.senderName}: ${incoming.content}`);
 
       let reply = await chatReply(assistant, {
-        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId,
+        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender,
       });
       // Strip |||VOICE||| delimiter — only send the formatted part
       const voiceIdx = reply.indexOf('|||VOICE|||');
@@ -485,12 +492,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Expose agents to UI
   server.setAgentList(() => {
-    const list: { id: string; type: string; description?: string }[] = [];
+    const list: { id: string; type: string; description?: string; parameters?: unknown; asks_first?: string[] }[] = [];
     for (const [id, agent] of agents) {
       list.push({
         id,
         type: agent.constructor?.name?.replace(/Agent$/, '').toLowerCase() ?? 'basic',
         description: agent.metadata?.description,
+        parameters: agent.metadata?.parameters,
+        asks_first: agent.metadata?.asks_first,
       });
     }
     return list;
@@ -499,20 +508,20 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
-    let agentLogs: string[] = [];
+    let agentLogs: string[] = [], model: string | undefined;
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, logs => { agentLogs = logs; },
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, (logs, by) => { agentLogs = logs; model = by; },
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
       agentLogs,
-      model: assistant.getModel(),
+      model: model ?? assistant.getModel(),
       finishReason: 'stop' as const,
     };
   });
@@ -522,16 +531,21 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   });
 
   // Wire auth profile token updates → live provider refresh (no restart needed)
-  server.setAuthTokenCallback((token) => {
+  const useToken = (token: string) => {
     assistant.setGithubToken(token);
-    log(`${EMOJI} Copilot token updated from profile store`);
+    resetChatProvider(); // What the pack asks goes through chat(), which keeps one of its own.
+    log(`${EMOJI} Another GitHub sign-in is used from now on`);
     void drain();
-  });
+  };
+  server.setAuthTokenCallback(useToken);
+  watchSignIn(() => assistant.getGithubToken(), useToken);
 
   // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
   const { CronService } = await import('./cron/service.js');
   const cronService = new CronService();
-  server.setCronService(await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json')));
+  const cronJobList = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
+  server.setCronService(cronJobList);
+  (await import('./agents/CronAgent.js')).scheduler.jobs = cronJobList; // The jobs the Cron agent makes are these, and run.
 
   await server.start();
 
@@ -541,13 +555,17 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   if (telegramToken) {
     try {
       await telegram.connect();
-      log(`${EMOJI} Telegram connected & polling (t.me/rappterbot)`);
+      log(`${EMOJI} Telegram connected${telegram.access().people ? '' : ', and nobody may talk to it yet: the Channels page has the link that lets you in'}`);
     } catch (err) {
       console.error(`${EMOJI} Telegram connect failed:`, err);
     }
   }
 
+  setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
+  const reminds = () => void remind(assistant, channelRegistry, server).catch(error => console.error('Could not remind:', error));
+  reminds();
+  setInterval(reminds, 10_000).unref();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
@@ -556,6 +574,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const live = async () => {
     try {
       const home = homeDir();
+      (await import('./estate/over-brainstem.js')).recheck(home, true); // Those over the Brainstem have a history of their own.
       if (!identity(home)) {
         const token = owner ? undefined : await resolveGithubToken();
         owner ??= token ? await fetchGitHubUsername(token) : undefined;
@@ -576,35 +595,42 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
 
+  // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
+  let tending = false, traded = Date.now();
+  const tend = async () => {
+    if (tending) return;
+    tending = true;
+    try {
+      const { due, tradeAll } = await import('./estate/everywhere.js'), { config, localPeer } = await import('./lan/peers.js'), home = homeDir(), { lan } = config(home);
+      if (due(home)) await new Promise<void>(done => {
+        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, timeout: 20 * 60_000 });
+        if (child.pid) try { setPriority(child.pid, 10); } catch { /* It runs as the others do. */ }
+        child.once('error', () => done()).once('exit', () => done());
+      });
+      // Also when nothing is shared here yet: another computer may be asking, and may have no way in.
+      else if (lan.enabled && Date.now() - traded > 5 * 60_000) { traded = Date.now(); await tradeAll(await localPeer(home, lan)); }
+    } catch (error) { console.error('Could not look after the estate:', error instanceof Error ? error.message : error); } finally { tending = false; }
+  };
+  setInterval(() => void tend(), 20_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
+  const { JobWaits } = await import('./cron/types.js');
+  const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
+  setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
+  cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
+  setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({
-      execute: async (agentId: string, message: string) => {
+      execute: async (agentId, message, job) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
-          // Use the main assistant for 'Assistant' agentId
-          if (agentId === 'Assistant' || agentId === NAME) {
-            // Each cron job gets its own conversation key to prevent
-            // poisoned history from one job breaking others
-            const cronKey = `cron_${agentId}_${Date.now()}`;
-            const resp = await assistant.getResponse(message, undefined, undefined, cronKey);
-            // Strip voice delimiter from cron output
-            let content = resp.content;
-            const voiceIdx = content.indexOf('|||VOICE|||');
-            if (voiceIdx !== -1) content = content.substring(0, voiceIdx).trim();
-            console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
-            return content;
-          }
-          const agent = agents.get(agentId);
-          if (!agent) {
-            console.log(`${EMOJI} Cron error: Agent not found: ${agentId}`);
-            return `Agent not found: ${agentId}`;
-          }
-          const result = await agent.execute({ query: message });
-          console.log(`${EMOJI} Cron done: agent=${agentId} result=${result.slice(0, 80)}`);
-          return result;
+          const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
+          const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
+          console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
+          return content;
         } catch (err) {
-          console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
+          if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
+          else console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
           throw err;
         }
       },
@@ -709,15 +735,23 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Register skills.list RPC method
   server.registerMethod('skills.list', async () => {
-    const skills = await listBundledSkills();
+    const skills = await mySkills();
     return skills.map(s => ({
+      id: s.name,
       name: s.name,
       description: s.description,
       category: s.category,
       enabled: s.eligibility.eligible === 'eligible',
-      version: '1.0.0',
+      installed: true,
+      needs: needs(s),
+      own: s.own,
+      member: s.member,
+      source: s.own ? 'local' : 'builtin',
     }));
   });
+
+  // What this process said lately. Whoever may call this may already run agents here.
+  server.registerMethod('logs.recent', async (params?: { after?: number }) => recent(typeof params?.after === 'number' ? params.after : 0));
 
   // ── Model switching RPC methods ──
   const { COPILOT_DEFAULT_MODELS, COPILOT_DEFAULT_MODEL } = await import('./providers/copilot.js');
@@ -739,9 +773,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
     // Persist to .env so it survives restarts
     try {
-      const env = await loadEnv();
-      env.OPENRAPPTER_MODEL = params.model;
-      await saveEnv(env);
+      await changeEnv({ OPENRAPPTER_MODEL: params.model });
     } catch { /* non-fatal — runtime switch still works */ }
 
     log(`${EMOJI} Model switched: ${oldModel} → ${params.model}`);
@@ -760,7 +792,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     // Try to discover models from the API if we have a valid token
     try {
       const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
-      const resolved = await resolveCopilotApiToken({ githubToken: githubToken ?? '' });
+      const resolved = await resolveCopilotApiToken({ githubToken: assistant.getGithubToken() || githubToken || '' });
       const res = await fetch(`${resolved.baseUrl}/v1/models`, {
         headers: { Authorization: `Bearer ${resolved.token}` },
       });
@@ -808,7 +840,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 // ═══════════════════════════════════════════════════════════════════════════════
 
 program
-  .name('openrappter')
+  .name('raptr')
   .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
   .version(VERSION);
 
@@ -816,17 +848,22 @@ program
 program
   .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
+  .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
+  .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('-m, --model <model>', 'Which model answers')
+  .option('-c, --continue', 'Go on with the last conversation of this folder')
+  .option('-r, --resume <id>', 'Go on with this conversation')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
-  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
+  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: raptr formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
-  .option('-e, --evolve <n>', 'Run N evolution ticks', parseInt)
   .option('-d, --daemon', 'Run as background daemon')
   .option('-s, --status', 'Show status')
   .option('-l, --list-agents', 'List available agents')
   .option('--exec <agent>', 'Execute a specific agent')
-  .option('--web', 'Open web UI in browser')
+  .option('--web', 'Open its page in the browser')
+  .option('--all', 'With --help: the options too')
   .action(async (words: string[], options) => {
     const { message, problem } = readWords(words, program.commands.map(command => command.name()),
       name => program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? []);
@@ -837,7 +874,9 @@ program
     }
     if (options.on !== undefined) {
       if (!options.task || !options.on) throw new Error('Use --task <task> --on <peer-name>');
-      displayResult(await remoteTask(options.on, options.task, options));
+      const answer = await remoteTask(options.on, options.task, options);
+      displayResult(answer);
+      if (isError(answer)) process.exitCode = 1;
       return;
     }
     await ensureHomeDir();
@@ -873,15 +912,45 @@ program
       return;
     }
 
+    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
+    if (options.task) stay();
+
+    if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
+    if (options.print || options.continue || options.resume) {
+      const { Chat } = await import('./terminal/chats.js');
+      const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
+      if (options.resume && !before) throw new Error(`There is no conversation ${options.resume}. Those there are: raptr, then /resume`);
+      const said = words.join(' ');
+      if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
+      const { piped, printAnswer } = await import('./terminal/print.js');
+      const given = await piped();
+      if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
+      stay();
+      const { assistant, agents } = await thinker(true, false, true);
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
+      return;
+    }
+
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
       if (!agent) {
-        console.log(`Agent '${options.exec}' not found`);
+        console.error(`Agent '${options.exec}' not found. Those there are: raptr tools`);
+        process.exitCode = 2;
         return;
       }
-      const query = message || '';
+      const query = message || execWords;
+      const tools = new Map([[agent.name, agent]]), named = exactly(`${agent.name} ${query}`, tools);
+      if (named || /^\s*\{/.test(query)) { // Exactly this, as an AI or a script gives it.
+        const done = await runTool(options.exec, [named ? JSON.stringify(named.kwargs) : query], tools, text => console.error(text));
+        displayResult(done.ok ? typeof done.result === 'string' ? done.result : JSON.stringify(done.result) : JSON.stringify({ message: done.error }));
+        process.exitCode = exitCode(done);
+        return;
+      }
+      stay();
       const result = await agent.execute({ query });
       displayResult(result);
+      if (isError(result)) process.exitCode = 1;
       return;
     }
 
@@ -891,18 +960,25 @@ program
       const response = await chat(options.task, registry);
       s.stop('Done');
       displayResult(response);
-      return;
-    }
-
-    if (options.evolve) {
-      console.log(`${EMOJI} Running ${options.evolve} evolution ticks...`);
-      for (let i = 1; i <= options.evolve; i++) {
-        console.log(`  [${i}] Tick completed`);
-      }
+      if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
     }
 
     if (options.web) {
+      const openPage = (url: string) => { // On its own: some openers stay until the browser is closed.
+        const [cmd, ...args] = process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url];
+        spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+      };
+      const running = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
+      if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
+        const url = `http://127.0.0.1:${running}`;
+        const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (raptr gateway stop), then: raptr gateway start. A copy from source needs npm run build:page first.`);
+        console.log(`${EMOJI} ${url}`);
+        openPage(url);
+        return;
+      }
+      if (await portHeld(running)) throw new Error(`Another program uses port ${running}. Stop that program, then try again.`);
       const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
         console.error('Web UI not built. Run: npm run build:page');
@@ -912,8 +988,7 @@ program
       const url = `http://127.0.0.1:${port}`;
       console.log(`${EMOJI} Web UI: ${url}`);
       console.log('Press Ctrl+C to stop\n');
-      const openCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-      execAsync(`${openCmd} ${url}`).catch(() => {});
+      openPage(url);
       return;
     }
 
@@ -958,11 +1033,22 @@ program
       return;
     }
     if (message) {
-      const response = await chat(message, registry);
+      const response = await chat(message, registry, '', false, async task => {
+        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
+        const { answer } = await answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
+      });
       displayResult(response);
+      if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
     }
 
+    // Somebody who is new gets the opening, not an empty prompt.
+    if (process.stdin.isTTY && process.stdout.isTTY && !fs.existsSync(CONFIG_FILE)) {
+      await (await import('./opening/here.js')).onboard(() => registry.getAllAgents());
+      if (!fs.existsSync(CONFIG_FILE)) await saveConfig({}); // Once. Who left it gets the conversation next time.
+      process.exit(0);
+    }
     // Interactive mode — drop straight into streaming chat
     await interactiveMode();
   });
@@ -982,6 +1068,9 @@ registerRerunCommand(program);
 registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
+registerLocalCommand(program);
+registerEstateCommand(program);
+registerRarsCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -998,526 +1087,29 @@ program
   .description('The shapes the pack can take for a job: pack, flock, swarm, hive')
   .action(() => listFormations());
 
-// Onboard command
-program
-  .command('onboard')
-  .description('Interactive setup wizard')
-  .option('--remote', 'Sign in to GitHub without the interactive wizard')
-  .action(async (options: { remote?: boolean }) => {
-    if (options.remote) return remoteLogin();
-    // Guard: onboard requires an interactive terminal for @clack/prompts
-    if (!process.stdin.isTTY) {
-      console.log(`${EMOJI} Onboard wizard requires an interactive terminal.`);
-      console.log(`Run 'openrappter onboard' directly in your terminal.`);
-      return;
-    }
-
-    intro(`${EMOJI} Welcome to ${NAME}!`);
-    log.info("Let's get you connected. This takes about 2 minutes.");
-
-    const env = await loadEnv();
-    const config = await loadConfig();
-
-    const isMac = process.platform === 'darwin';
-    const totalSteps = isMac ? 4 : 3;
-
-    // ── Step 1: GitHub Copilot (device code OAuth — no gh CLI required) ────
-    log.step(`Step 1 of ${totalSteps} — GitHub Copilot`);
-
-    let copilotReady = false;
-
-    // 1a. Check for existing token: env vars → gh CLI
-    let existingToken: string | null = env.GITHUB_TOKEN
-      ?? process.env.COPILOT_GITHUB_TOKEN
-      ?? process.env.GH_TOKEN
-      ?? process.env.GITHUB_TOKEN
-      ?? null;
-
-    if (!existingToken) {
-      const ghToken = await getGhToken();
-      if (ghToken) existingToken = ghToken;
-    }
-
-    if (existingToken) {
-      // Validate the existing token
-      const s = spinner();
-      s.start('Validating existing GitHub token…');
-      try {
-        const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
-        await resolveCopilotApiToken({ githubToken: existingToken });
-        env.GITHUB_TOKEN = existingToken;
-        copilotReady = true;
-        s.stop('Existing GitHub token validated — Copilot is ready!');
-      } catch {
-        s.stop('Existing token could not access Copilot API');
-        existingToken = null; // Fall through to device code flow
-      }
-    }
-
-    if (!copilotReady && process.env.OPENRAPPTER_ONBOARD_BRAINSTEM === 'true') {
-      copilotReady = await hasCopilotAvailable();
-      if (!copilotReady) log.info('Sign in once in your Brainstem at http://localhost:7071/login');
-    } else if (!copilotReady) {
-      // 1b. Offer device code login as the primary path
-      const action = await select({
-        message: 'How would you like to connect GitHub Copilot?',
-        options: [
-          { value: 'device', label: 'Log in with GitHub (recommended)', hint: 'opens browser, no gh CLI needed' },
-          { value: 'token', label: 'Paste a GitHub token manually' },
-          { value: 'skip', label: 'Skip for now' },
-        ],
-      });
-      if (isCancel(action)) { outro('Setup cancelled.'); process.exit(0); }
-
-      if (action === 'device') {
-        try {
-          const { deviceCodeLogin } = await import('./providers/copilot-auth.js');
-
-          const s = spinner();
-          s.start('Requesting device code from GitHub…');
-
-          const token = await deviceCodeLogin(
-            (code, url) => {
-              s.stop('Device code received');
-
-              // Copy code to clipboard on macOS so user can just paste
-              if (process.platform === 'darwin') {
-                execAsync(`echo -n "${code}" | pbcopy`).catch(() => {});
-              }
-
-              // Big, impossible-to-miss display
-              console.log('');
-              console.log(chalk.bgGreen.black.bold('  YOUR CODE  '));
-              console.log('');
-              console.log(chalk.bold.green(`    ${code}`));
-              console.log('');
-              console.log(chalk.dim(`  Copied to clipboard — paste it on the GitHub page.`));
-              console.log(chalk.dim(`  URL: ${url}`));
-              console.log('');
-
-              note(
-                `Code:  ${chalk.bold(code)}  (copied to clipboard)\nURL:   ${url}\n\nPaste the code on GitHub to authorize.`,
-                'GitHub Device Login'
-              );
-              // Try to open browser
-              const openCmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-              execAsync(`${openCmd} ${url}`).catch(() => {});
-            },
-          );
-
-          // Token received — save to credentials file + env
-          env.GITHUB_TOKEN = token;
-          saveGitHubToken(token, 'device_code');
-          copilotReady = true;
-          log.success('GitHub authorized — Copilot is ready!');
-        } catch (err) {
-          log.warn(`Device code login failed: ${(err as Error).message}`);
-          log.info('You can try pasting a token manually or skip for now.');
-
-          // Fallback: offer manual token paste
-          const manualToken = await text({
-            message: 'GitHub token (or press Enter to skip):',
-            placeholder: 'ghp_xxxxxxxxxxxx',
-            validate: (val) => {
-              if (!val) return undefined;
-              if (val.length < 10) return 'Token looks too short';
-              return undefined;
-            },
-          });
-          if (isCancel(manualToken)) { outro('Setup cancelled.'); process.exit(0); }
-
-          if (manualToken && typeof manualToken === 'string' && manualToken.length > 0) {
-            env.GITHUB_TOKEN = manualToken;
-            saveGitHubToken(manualToken, 'manual');
-            copilotReady = true;
-            log.success('Token saved.');
-          }
-        }
-      } else if (action === 'token') {
-        note(
-          'Paste a GitHub personal access token (classic or fine-grained).\n' +
-          'Get one at: https://github.com/settings/tokens',
-          'Manual Token'
-        );
-
-        const manualToken = await text({
-          message: 'GitHub token (or press Enter to skip):',
-          placeholder: 'ghp_xxxxxxxxxxxx',
-          validate: (val) => {
-            if (!val) return undefined;
-            if (val.length < 10) return 'Token looks too short';
-            return undefined;
-          },
-        });
-        if (isCancel(manualToken)) { outro('Setup cancelled.'); process.exit(0); }
-
-        if (manualToken && typeof manualToken === 'string' && manualToken.length > 0) {
-          env.GITHUB_TOKEN = manualToken;
-          saveGitHubToken(manualToken, 'manual');
-          copilotReady = true;
-          log.success('Token saved.');
-        } else {
-          log.info('Skipped — you can set GITHUB_TOKEN later.');
-        }
-      } else {
-        log.info('Skipped — run `openrappter onboard` anytime to connect Copilot.');
-      }
-    }
-
-    // ── Telegram: skipped by default (add later with `openrappter onboard --telegram`) ──
-    const telegramReady = false;
-
-    // ── iMessage channel (macOS only) ──
-    let imessageReady = false;
-    if (isMac) {
-      log.step(`Step 2 of ${totalSteps} — iMessage Channel`);
-      const setupIMessage = await confirm({
-        message: 'Enable iMessage channel? (AI responds to your texts via this Mac)',
-        initialValue: true,
-      });
-
-      if (!isCancel(setupIMessage) && setupIMessage) {
-        // Try to auto-detect iMessage addresses from chat.db
-        let detectedIds: string[] = [];
-        let selfEmail = '';
-        try {
-          const { stdout } = await execAsync(
-            `sqlite3 ~/Library/Messages/chat.db "SELECT DISTINCT chat_identifier FROM chat WHERE chat_identifier LIKE '%@%' OR chat_identifier LIKE '+%' ORDER BY ROWID DESC LIMIT 10"`,
-            { timeout: 5000 }
-          );
-          detectedIds = stdout.trim().split('\n').filter(Boolean);
-          if (detectedIds.length > 0) {
-            log.info('Found iMessage conversations:');
-            for (const id of detectedIds.slice(0, 5)) {
-              console.log(`    ${id}`);
-            }
-            // Prefer an @icloud.com or @me.com email as self ID
-            selfEmail = detectedIds.find(id => id.includes('@icloud.com') || id.includes('@me.com')) || detectedIds[0];
-          }
-        } catch {
-          log.warn('Could not read Messages database — grant Full Disk Access for auto-detection');
-          log.info('System Settings → Privacy & Security → Full Disk Access → add Terminal');
-        }
-
-        // Ask for the user's own iMessage ID (Apple ID email or phone)
-        const imsgId = await text({
-          message: 'Your iMessage ID (Apple ID email or phone number):',
-          initialValue: selfEmail,
-          placeholder: 'you@icloud.com',
-          validate: (val) => {
-            if (!val) return 'An iMessage ID is required — enter your Apple ID email or phone';
-            if (!val.includes('@') && !val.startsWith('+')) {
-              return 'Enter an email or phone number starting with +';
-            }
-            return undefined;
-          },
-        });
-
-        if (!isCancel(imsgId) && imsgId && typeof imsgId === 'string' && imsgId.length > 0) {
-          env.IMESSAGE_SELF_ID = imsgId;
-          imessageReady = true;
-          log.success(`iMessage self ID set to ${imsgId}`);
-
-          // Ask which contacts should trigger AI responses
-          // Pre-fill with detected phone numbers/contacts (excluding self)
-          const otherContacts = detectedIds
-            .filter(id => id !== imsgId && (id.startsWith('+') || !id.includes('@icloud.com')))
-            .slice(0, 3)
-            .join(', ');
-
-          const allowedContacts = await text({
-            message: 'Which contacts should the AI respond to? (comma-separated phones/emails):',
-            initialValue: otherContacts,
-            placeholder: '+15551234567, friend@icloud.com',
-          });
-          if (!isCancel(allowedContacts) && allowedContacts && typeof allowedContacts === 'string' && allowedContacts.trim().length > 0) {
-            env.IMESSAGE_ALLOWED_CONTACTS = allowedContacts.trim();
-            log.success(`AI will respond to: ${allowedContacts.trim()}`);
-          }
-
-          log.info('Contacts can send @ to start real-time chat, and @ again to stop.');
-        }
-      }
-    }
-
-    // ── Step N: Save & Verify ───────────────────────────────────────────────
-    log.step(`Step ${isMac ? 3 : 2} of ${totalSteps} — Saving configuration`);
-
-    // Bug 2 fix: wrap saves in try/catch with specific error messages
-    const savedKeys = Object.keys(env);
-    try {
-      await saveEnv(env);
-      log.success(`Saved ${ENV_FILE} (${savedKeys.join(', ')})`);
-    } catch (err) {
-      log.error(`Failed to save env file: ${(err as Error).message}`);
-      log.warn(`Keys that were not saved: ${savedKeys.join(', ')}`);
-    }
-
-    config.setupComplete = true;
-    config.copilotAvailable = copilotReady;
-    config.telegramConnected = telegramReady;
-    config.onboardedAt = new Date().toISOString();
-    try {
-      await saveConfig(config);
-      log.success(`Saved ${CONFIG_FILE}`);
-    } catch (err) {
-      log.error(`Failed to save config file: ${(err as Error).message}`);
-    }
-
-    // ── Summary ─────────────────────────────────────────────────────────────
-    const summaryLines = [
-      `Copilot:  ${copilotReady ? '✅ Connected' : '❌ Not configured'}`,
-      ...(isMac ? [`iMessage: ${imessageReady ? '✅ Connected' : '⬚  Not configured'}`] : []),
-      `Telegram: ${telegramReady ? '✅ Connected' : '⬚  Not configured'}`,
-      '',
-      `Config:   ${CONFIG_FILE}`,
-      `Env:      ${ENV_FILE}`,
-    ];
-    note(summaryLines.join('\n'), '📋 Setup Summary');
-
-    // ── Step N: Start daemon automatically ──────────────────────────────────
-    log.step(`Step ${totalSteps} of ${totalSteps} — Starting background daemon`);
-
-    let daemonStarted = false;
-    const daemonPort = parseInt(process.env.OPENRAPPTER_PORT ?? '18790', 10);
-
-    // Check if daemon is already running
-    let alreadyRunning = false;
-    try {
-      const net = await import('net');
-      alreadyRunning = await new Promise<boolean>((resolve) => {
-        const sock = net.createConnection({ host: '127.0.0.1', port: daemonPort }, () => {
-          sock.destroy();
-          resolve(true);
-        });
-        sock.on('error', () => resolve(false));
-        sock.setTimeout(1000, () => { sock.destroy(); resolve(false); });
-      });
-    } catch {
-      alreadyRunning = false;
-    }
-
-    if (alreadyRunning) {
-      log.success(`Daemon already running on port ${daemonPort}`);
-      daemonStarted = true;
-    } else {
-      // Start the daemon in a detached child process
-      const s = spinner();
-      s.start('Starting openrappter daemon…');
-      try {
-        const { spawn } = await import('child_process');
-        const nodeBin = process.execPath;
-        const indexPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
-
-        const child = spawn(nodeBin, [indexPath, '--daemon'], {
-          detached: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, ...env },
-        });
-
-        // Wait up to 8 seconds for the gateway to start
-        const started = await new Promise<boolean>((resolve) => {
-          let output = '';
-          const timeout = setTimeout(() => resolve(false), 8000);
-          child.stdout?.on('data', (data: Buffer) => {
-            output += data.toString();
-            if (output.includes('gateway running')) {
-              clearTimeout(timeout);
-              resolve(true);
-            }
-          });
-          child.on('error', () => { clearTimeout(timeout); resolve(false); });
-        });
-
-        child.unref();
-
-        if (started) {
-          daemonStarted = true;
-          s.stop('Daemon started — gateway running on ws://127.0.0.1:' + daemonPort);
-        } else {
-          s.stop('Daemon may still be starting — check with: openrappter --status');
-        }
-      } catch (err) {
-        s.stop(`Could not start daemon: ${(err as Error).message}`);
-      }
-    }
-
-    // Install launchd agent (macOS) so daemon survives reboots
-    if (process.env.OPENRAPPTER_PACK === '1') {
-      log.info(gatewayAutostart('status'));
-    } else if (process.platform === 'darwin') {
-      const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.openrappter.daemon.plist');
-      try {
-        const nodeBin = process.execPath;
-        const indexPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
-        const logPath = path.join(HOME_DIR, 'daemon.log');
-
-        const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.openrappter.daemon</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${nodeBin}</string>
-        <string>${indexPath}</string>
-        <string>--daemon</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>StandardOutPath</key>
-    <string>${logPath}</string>
-    <key>StandardErrorPath</key>
-    <string>${logPath}</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}</string>
-        <key>HOME</key>
-        <string>${os.homedir()}</string>
-    </dict>
-</dict>
-</plist>`;
-
-        fs.mkdirSync(path.dirname(plistPath), { recursive: true });
-        fs.writeFileSync(plistPath, plist);
-        // Load the plist (don't fail if already loaded)
-        execAsync(`launchctl load -w "${plistPath}" 2>/dev/null`).catch(() => {});
-        log.success('Auto-start installed — daemon will restart on login');
-      } catch {
-        log.info('Auto-start not installed — run `openrappter --daemon` manually after reboots');
-      }
-    } else if (process.platform === 'win32') {
-      log.info('Check sign-in startup with `openrappter gateway autostart status`');
-    } else {
-      log.info('Tip: Add `openrappter --daemon &` to your shell profile for auto-start');
-    }
-
-    // ── Set up daily tip cron job (onboarding drip) ──
-    try {
-      const cronFile = path.join(HOME_DIR, 'cron.json');
-      let cronJobs: Array<Record<string, unknown>> = [];
-      try {
-        cronJobs = JSON.parse(fs.readFileSync(cronFile, 'utf-8'));
-      } catch { /* no cron.json yet */ }
-
-      const hasTip = cronJobs.some(j => j.agentId === 'DailyTip');
-      if (!hasTip) {
-        cronJobs.push({
-          id: 'job_daily_tip',
-          name: 'daily-tip',
-          schedule: '0 9 * * *',
-          agentId: 'DailyTip',
-          message: 'Send today\'s onboarding tip',
-          enabled: true,
-          createdAt: new Date().toISOString(),
-        });
-        fs.writeFileSync(cronFile, JSON.stringify(cronJobs, null, 2));
-        log.success('Daily tips enabled — you\'ll get one tip per day at 9am for 30 days');
-      }
-
-      // Install terminal-notifier for clickable notifications (macOS)
-      if (process.platform === 'darwin') {
-        try {
-          await execAsync('which terminal-notifier');
-        } catch {
-          try {
-            await execAsync('which brew');
-            const s = spinner();
-            s.start('Installing clickable notifications (terminal-notifier)…');
-            await execAsync('brew install terminal-notifier');
-            s.stop('Clickable notifications ready — tips will open the app when clicked');
-          } catch {
-            // Homebrew not available or install failed — osascript fallback works fine
-          }
-        }
-      }
-    } catch {
-      // Non-critical — tips just won't be scheduled
-    }
-
-    // Send the first tip immediately as a welcome notification
-    try {
-      const tipAgent = (await registry.getAgent('DailyTip'));
-      if (tipAgent) {
-        await tipAgent.execute({ action: 'tip' });
-        log.success('Welcome notification sent — click it to open openrappter!');
-      }
-    } catch { /* non-critical */ }
-
-    // ── Hatch: Install & launch menubar app (macOS only) ─────────────────
-    let menubarInstalled = false;
-    if (process.platform === 'darwin') {
-      const hasApp = resolveAppPath();
-
-      if (!hasApp) {
-        const installBar = await confirm({
-          message: 'Install the OpenRappter menu bar app? (animated dino in your menu bar)',
-          initialValue: true,
-        });
-
-        if (!isCancel(installBar) && installBar) {
-          const s = spinner();
-          s.start('Hatching into your menu bar…');
-          try {
-            await installBarApp();
-            await execAsync(BAR_OPEN_COMMAND, { timeout: 5000 });
-
-            menubarInstalled = true;
-            s.stop('OpenRappter hatched into your menu bar! 🦖');
-          } catch (err) {
-            s.stop('Menu bar install failed — you can download it manually');
-            log.warn(`Error: ${(err as Error).message}`);
-            log.info('Download: https://github.com/kody-w/openrappter/releases/tag/v1.8.0-bar');
-          }
-        }
-      } else {
-        try {
-          if (!(await isBarRunning())) await execAsync(BAR_OPEN_COMMAND, { timeout: 5000 });
-          menubarInstalled = true;
-        } catch (err) {
-          log.warn(`Could not launch OpenRappter: ${(err as Error).message}`);
-        }
-      }
-    }
-
-    // ── Final Summary ───────────────────────────────────────────────────────
-    const finalLines = [
-      `Copilot:    ${copilotReady ? '✅ Ready' : '❌ Not configured'}`,
-      `Telegram:   ${telegramReady ? '✅ Connected' : '⬚  Skipped'}`,
-      `iMessage:   ${imessageReady ? '✅ Watching ' + (env.IMESSAGE_SELF_ID || '') : '⬚  Skipped'}`,
-      `Daemon:     ${daemonStarted ? '✅ Running on port ' + daemonPort : '⬚  Not started'}`,
-      `Cron Jobs:  ${daemonStarted ? '✅ Scheduled' : '⬚  Waiting for daemon'}`,
-      `Auto-start: ${process.platform === 'darwin' ? '✅ Installed (launchd)' : '⬚  Manual'}`,
-      ...(menubarInstalled ? [`Menu Bar:   ✅ OpenRappter running`] : []),
-      '',
-      `Chat:       openrappter "hello"`,
-      `Status:     openrappter --status`,
-      `Dashboard:  openrappter --web`,
-      ...(process.platform === 'darwin' && !menubarInstalled ? [`Menu Bar:   openrappter bar`] : []),
-      `Re-run:     openrappter onboard`,
-    ];
-    note(finalLines.join('\n'), `${EMOJI} Everything is running`);
-
-    outro(`${EMOJI} You're all set! openrappter is running in the background.`);
-  });
-
+registerOnboardCommand(program);
+registerToolsCommand(program, async () => {
+  for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ||= value;
+  return registry.getAllAgents();
+});
 
 // Reset command
 program
   .command('reset')
-  .description('Clear all credentials, config, and cached tokens for a fresh start')
+  .description('Delete sign-in, settings, memory and saved chats, and start fresh')
   .option('-y, --yes', 'Skip confirmation')
   .action(async (options) => {
     const filesToDelete = [
       { path: ENV_FILE, label: '.env (credentials)' },
       { path: CONFIG_FILE, label: 'config.json' },
+      { path: path.join(HOME_DIR, 'config.json5'), label: 'config.json5' },
+      { path: path.join(HOME_DIR, 'local-model.json'), label: 'choice of a local model (the model itself stays)' },
+      { path: path.join(HOME_DIR, 'auth-profiles.json'), label: 'accounts you signed in with' },
       { path: path.join(HOME_DIR, 'credentials', 'copilot-token.json'), label: 'cached Copilot token' },
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
+      { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
+      { path: path.join(HOME_DIR, 'memory-removed.json'), label: 'what a clean-up took out of the memory' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];
@@ -1555,12 +1147,13 @@ program
     }
 
     console.log(`\n${EMOJI} Reset complete (${deleted} files removed).`);
-    console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
+    console.log('  If its service runs, it remembers until you say: raptr gateway restart');
+    console.log(`  Run ${chalk.bold('raptr onboard')} to set up again.\n`);
   });
 
 // Status command
 async function statusCommand(): Promise<void> {
-  const copilotOk = await hasCopilotAvailable();
+  const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
   const agents = await registry.listAgents();
   const env = await loadEnv();
@@ -1573,9 +1166,13 @@ async function statusCommand(): Promise<void> {
   console.log(`  Home:     ${HOME_DIR}`);
   const older = olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  console.log(`  Copilot:  ${copilotOk ? chalk.green('✅ Available (direct API)') : chalk.yellow('❌ No GitHub token — run: openrappter onboard')}`);
-  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
+  const { running, lines } = await gatewayStatus();
+  console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
+  const local = localSettings();
+  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
+  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
+  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);
@@ -1583,22 +1180,32 @@ async function statusCommand(): Promise<void> {
   console.log('');
 }
 
-// Interactive mode — direct-API chat with streaming (no gateway needed)
-async function interactiveMode(): Promise<void> {
+/** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
+/** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
+/** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
-  const githubToken = await autoAuthIfNeeded();
-
+  const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
-  const assistant = new Assistant(agents, {
+  const { place } = await import('./terminal/place.js');
+  return { agents, assistant: new Assistant(agents, {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-  });
+    maxToolRounds: 50,
+    place: () => place(),
+    ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
+  }) };
+}
 
+// Interactive mode — direct-API chat with streaming (no gateway needed)
+async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ assistant, emoji: EMOJI, name: NAME, version: VERSION });
+  await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+    commands: [...program.commands.map(command => command.name()), ...rarNames()] });
+  process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }
 
 // Bar command — launch macOS bar app or TUI bar
@@ -1620,7 +1227,7 @@ program
 
 // Channel command — release channel switching (stable / experimental)
 const channelCmd = program
-  .command('channel')
+  .command('channel', { hidden: true })
   .description('Manage release channels (stable / experimental digital twin)');
 
 channelCmd
@@ -1691,7 +1298,21 @@ channelCmd
 const args = process.argv.slice(2);
 if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
 
-program.parseAsync(args, { from: 'user' }).catch(error => {
+// `--exec Git status` names what Git does, and is no `status` of the whole program.
+const execWords = args[0] === '--exec' && args.length > 2 && !args[2].startsWith('-') ? args.splice(2).join(' ') : '';
+
+// What stands behind a command is that command's alone. Otherwise the program took its own options from there, such as --status,
+// and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
+program.enablePositionalOptions();
+plainHelp(program);
+sayWhatIsMissing(program);
+refuseUnknownWords(program);
+placeNames();
+const wrong = (error: unknown) => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
-});
+};
+// `raptr pi …` is another program: nothing of this one reads its words.
+let gone = false;
+try { gone = runRar(args); } catch (error) { gone = true; wrong(error); }
+if (!gone) program.parseAsync(helpWords(args, program), { from: 'user' }).catch(wrong);

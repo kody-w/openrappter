@@ -19,11 +19,18 @@ export const automatic = identity.shape.name.regex(/^RAPPTER-[1-9]\d*$/);
 const waiting = z.object({ status: z.literal('waiting'), card: z.string().regex(/^join-[\w-]{43}$/), expires: z.number() });
 const attempt = z.object({ caller: identity.shape.id, notice: z.string().uuid(), token: offer.shape.token, expires: z.number() });
 
+/** The program we ran and that failed, such as git: it ran out of time (ETIMEDOUT) or printed too much (ENOBUFS). The same codes come from connections. */
+export const ownProgram = (error: unknown) => /^spawnSync (.+)/.exec((error as NodeJS.ErrnoException | null)?.syscall ?? '')?.[1];
+
 export function unreachable(error: unknown) {
+  if (ownProgram(error)) return false; // A fault here says nothing of the other machine.
   const code = (error as NodeJS.ErrnoException | null)?.code;
   return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH',
-    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
+    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE', 'ENOBUFS'].includes(code); // The last was seen on Windows of a machine that hung.
 }
+
+/** Something took the connection and then said nothing: most likely a stuck gateway or machine, but it has not proven who it is. */
+export const mute = (error: unknown) => (error as { mute?: boolean } | null)?.mute === true;
 
 export const slow = (error: unknown) => (error as { slow?: boolean } | null)?.slow === true;
 
@@ -36,13 +43,17 @@ export class PeerError extends Error {
 // These answer with bytes the member first has to gather: git packs a repository for a fetch, and an inventory may
 // need a scan. Shorter than the 30-second check-in, so one slow transfer never overlaps the next.
 const transferTimeout = 20_000;
-const transfers = new Set(['peer.fetch', 'peer.holdings']);
+const transfers = new Set(['peer.fetch', 'peer.holdings', 'peer.estate']);
 
 export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string,
   timeout = transfers.has(method) ? transferTimeout : 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
     // Connected and identified, then silent: the member is there but slow, not gone.
-    const failed = (error: Error) => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error);
+    const failed = (error: Error) => {
+      const timedOut = ['ETIMEDOUT', 'ABORT_ERR'].includes((error as NodeJS.ErrnoException).code ?? '');
+      reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true })
+        : taken && timedOut ? Object.assign(error, { mute: true }) : error);
+    };
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
@@ -62,7 +73,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       let body = '';
       res.setEncoding('utf8').on('data', chunk => {
         body += chunk;
-        const cap = method.startsWith('peer.join') ? 2048 : method === 'peer.fetch' ? 7_500_000 : 4_000_000;
+        const cap = method.startsWith('peer.join') ? 2048 : ['peer.fetch', 'peer.estate'].includes(method) ? 7_500_000 : 4_000_000;
         if (body.length > cap) res.destroy(new Error('Peer reply too large'));
       });
       res.on('error', failed);
@@ -72,6 +83,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       });
     });
     let remoteId: string;
+    let taken = false;
     // Don't spend the long approval/agent timeout trying to connect to a firewall.
     const connect = setTimeout(() => {
       req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' }));
@@ -80,6 +92,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     req.on('error', failed);
     req.on('socket', socket => {
       if (!(socket instanceof TLSSocket)) return req.destroy(new Error('TLS required'));
+      socket.once('connect', () => { taken = true; });
       socket.once('secureConnect', () => {
         clearTimeout(connect);
         const id = peerId(socket.getPeerCertificate().raw);
@@ -88,7 +101,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         }
         remoteId = id;
         if (bearer) req.setHeader('Authorization', `Bearer ${bearer}`);
-        if (['peer.holdings', 'peer.delivery', 'peer.fetch', 'peer.find'].includes(method)) req.setHeader('X-Absorb', method);
+        if (['peer.holdings', 'peer.delivery', 'peer.fetch', 'peer.find', 'peer.estate'].includes(method)) req.setHeader('X-Absorb', method);
         req.end(JSON.stringify({ method, params }));
       });
     });
@@ -191,7 +204,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
         declined: 'Join declined (Not now).',
         expired: 'Join expired without an answer.',
         busy: 'Member busy or join rate limit reached. Try again later.',
-        conflict: 'Call sign already taken. Choose another with openrappter callsign set.',
+        conflict: 'Call sign already taken. Choose another with raptr callsign set.',
       }[status.data.status]), { code: status.data.status });
     }
     const result = offer.extend({ assigned: automatic.optional() }).safeParse(reply.result);

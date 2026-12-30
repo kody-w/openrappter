@@ -114,11 +114,13 @@ Working today: a copy remembers which ability it was asked for and lacks, and of
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
 alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so.
+Once the card is approved it does what the card names
+and says so in the same conversation; it uses what it learned only when somebody asks.
 The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
 days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
 card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.
 Each copy has an identity of its own by [RAPP/1](canon.md), minted once, and writes its story: born, moved to a new build,
-learned something, wrote it anew, let go of it. `openrappter story` shows both. They stay in its home folder. A move takes them
+learned something, wrote it anew, let go of it. `raptr story` shows both. They stay in its home folder. A move takes them
 along; a second copy made of the same folder has to be born itself, so remove `rappid.json` and the folder `story` there. The name in it
 is that of the GitHub account it is signed in with at its birth, and stays.
 Not there yet: noticing that an older story was put back, which
@@ -138,6 +140,25 @@ store is copied beside the other today, never merged.
 6. **Spread it slowly.** One copy, then its neighbours. Each reports back.
 7. **Undo without asking** when a copy is worse than before, and write that down. It is the next finding.
 8. **Leave a trace.** The test, the reason and the mistake stay. The next builder knows only what was written down.
+
+## What hurts makes it stronger
+
+"We should look at the growth loop as basically the anti-fragile loop." (The owner, 23 December 2026.)
+
+Something robust takes a blow and is as it was. Something antifragile is better for the blow. A loop that only repairs is
+robust; one that adds features when nothing happened just gets bigger. So growth feeds on what hurt:
+
+- **Food.** A job the person asked for that failed or was slow, a fault a copy recorded, a change taken back, a check that went
+  red on `main`, or a fault that the nightly [day of trouble](homeostasis.md#a-day-of-trouble) found in a throwaway copy. A step of growth names
+  the event it answers. What the person asked for by name counts too.
+- **Gain.** Mending it is half. The step also leaves a test or guard that catches the whole kind, or takes away the part that
+  broke when nobody uses it. The same kind of fault twice means the first answer was too small.
+- **Less before more.** What is not there cannot break. Taking away is proposed on the same road as any change, and what
+  the person asked for by name is raised with them first.
+- **Small blows only.** A copy may be hurt, the genus not: throwaway data, one copy first, a way back. Nobody harms the
+  person's machines or work to have something to learn from.
+- **No blow, no growth.** "Nothing hurt, nothing added" is a good run. Little use gives little to learn from, so
+  the loop needs the person's real use more than it needs more builders.
 
 ## It improves the builder first
 

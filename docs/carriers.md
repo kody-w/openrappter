@@ -6,16 +6,16 @@ when available. Otherwise a carrier can move small, sealed messages between
 grant consent, transfer files or turn a relay into a trusted identity.
 
 ```sh
-openrappter lan carriers add imessage \
+raptr lan carriers add imessage \
   --send 'python3 -m openrappter.imessage carrier-send' \
   --read 'python3 -m openrappter.imessage carrier-read' \
   --to 'iMessage;-;<enrolled-owner-chat>'
-openrappter lan carriers list
-openrappter lan carriers status
-openrappter lan carriers test Studio
-openrappter lan route Studio
-openrappter pack
-openrappter lan carriers remove imessage
+raptr lan carriers list
+raptr lan carriers status
+raptr lan carriers test Studio
+raptr lan route Studio
+raptr pack
+raptr lan carriers remove imessage
 ```
 
 `test` explicitly tries the wide road, even on Wi-Fi. It times an authenticated
@@ -86,8 +86,8 @@ notifier shows the owner another machine's question. That relay sees the
 question. Carrier lending is separate and blind. On the lending machine:
 
 ```sh
-openrappter lan carriers lend PC on
-openrappter lan carriers lend PC off
+raptr lan carriers lend PC on
+raptr lan carriers lend PC off
 ```
 
 Lending defaults off, is bound to the pairing and is advertised at check-in.
@@ -125,10 +125,10 @@ malformed or unauthenticated lines are silently counted and ignored.
 ## Bring your own rendezvous
 
 ```sh
-openrappter lan channels --json
-openrappter lan accept-channel --file negotiated.json
-my-client offer | openrappter lan accept-channel
-openrappter lan watch-channels --cmd 'my-client watch'
+raptr lan channels --json
+raptr lan accept-channel --file negotiated.json
+my-client offer | raptr lan accept-channel
+raptr lan watch-channels --cmd 'my-client watch'
 ```
 
 `channels` prints a JSON array, one offer per non-loopback local IPv4

@@ -1,9 +1,9 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomUUID, X509Certificate } from 'node:crypto';
+import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createConnection, type Socket } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { members } from '../update/follow.js';
@@ -713,7 +713,7 @@ describe('LAN peers', () => {
     // B is on the network but not paired: named, with the command to join it.
     const before = await packChecks(home, fake, 0);
     expect(before[0]).toMatchObject({ name: 'Pack listener', status: 'pass' });
-    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: openrappter join ${host}:${b.local.port}` });
+    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: raptr join ${host}:${b.local.port}` });
     await pair(a.local, target(), await show());
     // Paired, answering, advertising, same build: healthy.
     const healthy = await packChecks(home, fake, 0);
@@ -725,12 +725,56 @@ describe('LAN peers', () => {
     const quiet = await packChecks(home, { ...fake, find: async () => [] }, 0);
     expect(quiet[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(quiet[1].message).toContain('not advertising on the network');
+    // On a later line of OpenRappter, which names no build: not older, and no help in proving one.
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port }, update: { mode: 'auto', onlyProven: true } }));
+    const out = 'f'.repeat(40);
+    put(home, 'update/state.json', JSON.stringify({ checked: { at: Date.now(), target: out, behind: 1, ahead: 0, newer: [out] } }));
+    const says = async (told: object) => {
+      const real = ServerResponse.prototype.end;
+      const other = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse, body?: unknown) {
+        return real.call(this, JSON.stringify({ ...JSON.parse(String(body)), build: undefined, ...told }), 'utf8');
+      });
+      const [, update, member] = await packChecks(home, fake, 0);
+      other.mockRestore();
+      return { update, member };
+    };
+    const later = await says({ version: '99.1.0' });
+    expect(later.member).toMatchObject({ name: 'Pack: B', status: 'pass', message: 'Answering; runs OpenRappter 99.1.0, a later line that names no build' });
+    expect(later.update).toMatchObject({ name: 'Update', status: 'warn' });
+    expect(later.update.detail).toContain('takes none by itself');
+    expect((await says({ version: '1.0.0' })).member).toMatchObject({ status: 'warn', message: expect.stringContaining('an older OpenRappter') });
+    expect((await says({ version: '99.1.0', build: 'abcdef12' })).update.detail).toContain('once the pack has proven it');
+    rmSync(join(home, 'update'), { recursive: true });
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    // Identified itself, then did not answer in time: slow, not gone.
+    const hold = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse) { return this; });
+    const late = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const control = new AbortController();
+      setTimeout(() => control.abort(), 1500);
+      return control.signal;
+    });
+    const busy = await packChecks(home, fake, 0);
+    late.mockRestore();
+    hold.mockRestore();
+    expect(busy[1]).toMatchObject({ name: 'Pack: B', status: 'warn', message: 'there, but too slow to answer' });
     // Gone: a warning, not a crash.
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await b.stop();
     const gone = await packChecks(home, fake, 0);
     expect(gone[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
     expect(gone[1].message).toContain('no answer');
+    // On, but stuck: its port still takes connections and nothing comes back. Not asleep, and not a firewall.
+    const held: Socket[] = [];
+    const stuck = createServer(socket => { held.push(socket.on('error', () => {})); }).listen(b.local.port, host);
+    await once(stuck, 'listening');
+    try {
+      const silent = await packChecks(home, fake, 0);
+      expect(silent[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
+      expect(silent[1].message).toContain('then says nothing');
+    } finally {
+      held.forEach(socket => socket.destroy());
+      stuck.close();
+    }
     // LAN off with a paired machine is worth saying; LAN off with none is not a pack at all.
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: a.local.port } }));
     expect(await packChecks(home, fake, 0)).toEqual([expect.objectContaining({ name: 'Pack', status: 'warn' })]);
@@ -1092,6 +1136,45 @@ describe('LAN peers', () => {
     } finally { await c.stop(); }
   });
 
+  it('says once that a repository is too big to send, and goes on checking in', async () => {
+    const home = a.local.home;
+    const left = join(root, 'left'), right = join(root, 'right');
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const commit = (text: string) => { git(left, 'add', '.'); git(left, 'commit', '-qm', text); };
+    git(root, 'init', '-q', '-b', 'main', left);
+    git(left, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    put(left, 'file', 'base');
+    commit('base');
+    git(root, 'clone', '-q', left, right);
+    git(right, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+    writeFileSync(join(left, 'big'), randomBytes(cap + 1000));
+    commit('big');
+    put(home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
+    addRepo(home, left);
+    addRepo(b.local.home, right);
+    await pair(a.local, target(), await show());
+    const back = peers(b.local.home)[0];
+    await exchange(b.local, back, ['repo:demo']);
+    expect(wanted(b.local.home, back)).toMatchObject([{ kind: 'repo' }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    // Many Git calls in one process: on a busy machine it rightly says that it stalled.
+    const said = () => warn.mock.calls.flat().filter(line => !String(line).includes('stalled'));
+    expect(said()).toEqual([expect.stringContaining('too big to send to B: what is new in it is over 5 MB')]);
+    // What changed since is tried again.
+    git(left, 'reset', '-q', '--hard', 'HEAD~1');
+    put(left, 'file', 'small');
+    commit('small');
+    await freshHoldings(home);
+    await exchange(b.local, back, ['repo:demo']);
+    await a.checkIn();
+    expect(git(right, 'log', '--all', '--format=%s').split('\n')).toContain('small');
+    expect(said()).toHaveLength(1);
+  }, 60_000);
+
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
     const home = a.local.home;
     const left = join(root, 'left');
@@ -1270,7 +1353,32 @@ describe('LAN peers', () => {
     await expect(waiting).rejects.toThrow('declined');
     // A read on a socket the other side already dropped is a lost connection to retry, not a crash.
     for (const code of ['ENOTCONN', 'EPIPE']) expect(unreachable(Object.assign(new Error('read'), { code }))).toBe(true);
+    // No room for a connection is no answer. The same word about a program that printed too much is a fault of ours.
+    expect(unreachable(Object.assign(new Error('connect'), { code: 'ENOBUFS', syscall: 'connect' }))).toBe(true);
+    let flooded: unknown;
+    try { execFileSync(process.execPath, ['-e', 'console.log("x".repeat(9999))'], { maxBuffer: 10, stdio: 'pipe' }); } catch (error) { flooded = error; }
+    expect(flooded).toMatchObject({ code: 'ENOBUFS' });
+    expect(unreachable(flooded)).toBe(false);
+    let late: unknown;
+    try { execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { timeout: 300, stdio: 'pipe' }); } catch (error) { late = error; }
+    expect(late).toMatchObject({ code: 'ETIMEDOUT' });
+    expect(unreachable(late)).toBe(false);
+    expect(unreachable(Object.assign(new Error('connect'), { code: 'ETIMEDOUT', syscall: 'connect' }))).toBe(true);
+    expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
+
+  it('turns nothing on when what was typed is no address or no ID', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home); const file = join(a.local.home, 'config.json');
+    await saveConfig({ lan: { ...settings, enabled: false, port: a.local.port } }, file); const before = readFileSync(file, 'utf8');
+    const were = [process.stdin.isTTY, process.stdout.isTTY]; process.stdin.isTTY = process.stdout.isTTY = true;
+    try {
+      for (const [said, ...args] of [['Use join host', 'mac:99999'], ['Use join host', 'mac:0'], ['Use join host', 'a b'], ['no ID of a member', 'mac', '--pin', 'abc'], ['require a pin', 'mac', '--fallback', 'pc'], ['Use join host', 'mac', '--pin', a.local.id, '--fallback', 'pc:99999']]) {
+        const cli = new Command(); registerLanCommand(cli);
+        await expect(cli.parseAsync(['join', ...args], { from: 'user' })).rejects.toThrow(said);
+      }
+    } finally { [process.stdin.isTTY, process.stdout.isTTY] = were; }
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
 
   it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
@@ -1851,7 +1959,7 @@ process.exit(${code});
     const tools = ['ffmpeg', 'blender', 'git', 'nvidia-smi', 'gpu'];
     expect(values.filter(v => !tools.includes(v) && !v.startsWith('net:'))).toEqual([
       process.platform, process.arch, 'node', 'render', 'studio', 'carrier:imessage', 'notify',
-      `os:${process.platform}`, 'runtime:node', 'runtime:python',
+      `os:${process.platform}`, 'runtime:node', 'runtime:python', 'tool-calls',
     ].sort());
     expect(values.filter(v => v.startsWith('net:'))).toEqual([expect.stringMatching(/^net:[a-f0-9]{12}$/)]);
     const own = holdings(home);
@@ -2119,9 +2227,9 @@ process.exit(${code});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const cli = new Command();
     registerPackCommand(cli);
-    await cli.parseAsync(['pack'], { from: 'user' });
+    await cli.parseAsync(['pack', '--all'], { from: 'user' });
     const output = log.mock.calls.flat().join('\n');
-    for (const label of ['Paddocks', 'Gates', 'B: Pull-only', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
+    for (const label of ['Paddocks', 'Gates', 'B: Checks in by itself', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
       expect(output).toContain(label);
     }
     expect(output.split('Hatchery')[0].split('\n').every(line => line.length <= 40)).toBe(true);
@@ -2797,6 +2905,7 @@ process.exit(${code});
     let now = Date.now() + 180_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const news = vi.spyOn(console, 'log').mockImplementation(() => {});
     const ask = () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
     for (let i = 0; i < 640; i++) await ask();
     await expect(ask()).rejects.toMatchObject({ status: 429, retryAfter: '1' });
@@ -2812,8 +2921,8 @@ process.exit(${code});
     expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
-    expect(warnings).toHaveBeenCalledTimes(1);
-    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('busy'));
+    expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
+    expect(warnings).not.toHaveBeenCalled(); // A warning would become a finding here, for what is no fault of this machine.
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);
@@ -2911,6 +3020,30 @@ process.exit(${code});
     await sign('auto');
     expect(thisMachine()).toBe('RAPPTER-2');
   });
+
+  it('says of a check-in that one of our own programs broke off that it failed here, once, and goes on', async () => {
+    await pair(a.local, target(), await show());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const requests = vi.spyOn(ClientRequest.prototype, 'end').mockImplementation(function (this: ClientRequest) {
+      return this.destroy(Object.assign(new Error('late'), { code: 'ETIMEDOUT', syscall: 'spawnSync git' }));
+    });
+    await a.checkIn();
+    await a.checkIn();
+    requests.mockRestore();
+    const said = warn.mock.calls.flat().filter(line => String(line).startsWith('LAN check-in') || String(line).includes('did not answer'));
+    expect(said).toEqual(['LAN check-in with B did not finish: git failed on this machine (ETIMEDOUT); retrying each check-in.']);
+  }, 30_000);
+
+  it('tells of a machine that sleeps without complaining, so that nobody is sent to mend this one', async () => {
+    await pair(a.local, target(), await show());
+    await b.stop();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    expect(log.mock.calls.flat().filter(line => String(line).includes('LAN peer B did not answer'))).toHaveLength(1);
+    expect(warn.mock.calls.flat()).toEqual([]);
+  }, 30_000);
 
   it('keeps a manual name on join and learns both names from one authenticated check-in', async () => {
     const home = a.local.home;

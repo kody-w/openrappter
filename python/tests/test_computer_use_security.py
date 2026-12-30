@@ -20,6 +20,18 @@ def test_computer_use_rejects_native_code_inputs(monkeypatch):
     assert calls == []
 
 
+def test_click_names_the_window_it_hit_and_refuses_a_covered_app(monkeypatch):
+    agent = ComputerUseAgent(approval_policy='full')
+    monkeypatch.setattr(agent, '_run_cg', lambda body, args=(): 'missed\tTerminal' if args else 'hit\tTerminal')
+
+    for action in ('click', 'double_click', 'right_click'):
+        hit = json.loads(agent.perform(action=action, x=1, y=2))
+        assert (hit['status'], hit['window']) == ('success', 'Terminal')
+        missed = json.loads(agent.perform(action=action, x=1, y=2, app='Google Chrome'))
+        assert missed['status'] == 'error'
+        assert 'Nothing was clicked: a window of Terminal' in missed['message']
+
+
 def test_computer_use_escapes_key_apple_script(monkeypatch):
     agent = ComputerUseAgent(approval_policy='full')
     calls = []

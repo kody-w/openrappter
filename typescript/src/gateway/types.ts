@@ -238,7 +238,7 @@ export interface HealthResponse {
     storage?: boolean;
     channels?: boolean;
     agents?: boolean;
-    copilot?: boolean;
+    copilot?: boolean | null;
   };
   /** The rest is what a Brainstem's /health has, so that whoever asks need not know which of the two it is. */
   model?: string;

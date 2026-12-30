@@ -1,283 +1,107 @@
 /**
- * Logs View Component
- * View system logs and debug output
+ * Logs: what the gateway said lately, as it says it. For finding out why something went wrong, and for passing that on.
  */
 
-import { LitElement, html, css } from 'lit';
-import { customElement, state, query } from 'lit/decorators.js';
+import { LitElement, html, css, nothing } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
-import { createLogsState, addLogEntry, clearLogs as clearLogsState, toggleLevel, getFilteredLogs, subscribeToLogs, type LogsState } from '../services/logs.js';
-import type { LogEntry } from '../types.js';
+
+interface Line { id: number; at: string; level: 'info' | 'warn' | 'error'; text: string }
 
 @customElement('openrappter-logs')
 export class OpenRappterLogs extends LitElement {
   static styles = css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
+    :host { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 1.5rem; }
+    p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
+    .bar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; font-size: 0.875rem; }
+    input[type=search] {
+      flex: 1; min-width: 10rem; box-sizing: border-box; padding: 0.5rem 0.75rem; font: inherit;
+      color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 0.375rem;
     }
-
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 1rem 1.5rem;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .header h2 {
-      font-size: 1.125rem;
-      font-weight: 600;
-    }
-
-    .header-actions {
-      display: flex;
-      gap: 0.75rem;
-      align-items: center;
-    }
-
-    .filter-group {
-      display: flex;
-      gap: 0.25rem;
-    }
-
-    .filter-btn {
-      padding: 0.375rem 0.75rem;
-      background: var(--bg-tertiary);
-      color: var(--text-secondary);
-      border: 1px solid var(--border);
-      border-radius: 0.25rem;
-      font-size: 0.75rem;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .filter-btn:hover {
-      background: var(--bg-secondary);
-    }
-
-    .filter-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: white;
-    }
-
     button {
-      padding: 0.5rem 1rem;
-      background: var(--accent);
-      color: white;
-      border: none;
-      border-radius: 0.375rem;
-      font-size: 0.875rem;
-      cursor: pointer;
+      font: inherit; padding: 0.5rem 0.875rem; cursor: pointer; border-radius: 0.375rem;
+      color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border);
     }
-
-    button:hover {
-      background: var(--accent-hover);
+    button:hover { border-color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .lines {
+      flex: 1; min-height: 12rem; overflow: auto; padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-primary);
+      font: 0.8125rem/1.5 'SF Mono', Menlo, Consolas, monospace;
     }
-
-    button.secondary {
-      background: var(--bg-tertiary);
-      color: var(--text-primary);
-      border: 1px solid var(--border);
-    }
-
-    .logs-container {
-      flex: 1;
-      overflow: auto;
-      padding: 0.5rem;
-      font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;
-      font-size: 0.8125rem;
-      line-height: 1.5;
-      background: #0d0d0d;
-    }
-
-    .log-entry {
-      display: flex;
-      padding: 0.25rem 0.5rem;
-      border-radius: 0.25rem;
-    }
-
-    .log-entry:hover {
-      background: rgba(255, 255, 255, 0.05);
-    }
-
-    .log-timestamp {
-      color: #666;
-      min-width: 90px;
-      flex-shrink: 0;
-    }
-
-    .log-level {
-      min-width: 50px;
-      flex-shrink: 0;
-      font-weight: 600;
-    }
-
-    .log-level.debug {
-      color: #888;
-    }
-
-    .log-level.info {
-      color: #3b82f6;
-    }
-
-    .log-level.warn {
-      color: #f59e0b;
-    }
-
-    .log-level.error {
-      color: #ef4444;
-    }
-
-    .log-source {
-      color: #a855f7;
-      min-width: 100px;
-      flex-shrink: 0;
-    }
-
-    .log-message {
-      color: #e0e0e0;
-      flex: 1;
-      word-break: break-word;
-    }
-
-    .log-data {
-      color: #666;
-      margin-left: 240px;
-      white-space: pre-wrap;
-    }
-
-    .empty-state {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100%;
-      color: var(--text-secondary);
-      gap: 0.5rem;
-    }
-
-    .auto-scroll {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.875rem;
-    }
-
-    .auto-scroll input {
-      width: 16px;
-      height: 16px;
-    }
+    .line { display: flex; gap: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    time { flex-shrink: 0; color: var(--text-secondary); }
+    .warn { color: var(--warning, #f59e0b); }
+    .error, .wrong { color: var(--error); }
   `;
 
-  @state()
-  private logsState: LogsState = createLogsState();
+  @state() private lines: Line[] = [];
+  @state() private words = '';
+  @state() private problems = false;
+  @state() private error = '';
+  @state() private copied = '';
+  private timer?: ReturnType<typeof setInterval>;
+  private asking = false;
+  private run = 0;
 
-  @state()
-  private autoScroll = true;
+  /** Started anew, the gateway counts from one again. */
+  private readonly again = () => { this.run++; this.asking = false; this.lines = []; void this.load(); };
 
-  @query('.logs-container')
-  private logsContainer!: HTMLDivElement;
+  private async load() {
+    if (this.asking) return;
+    this.asking = true;
+    const { run, lines: before } = this;
+    try {
+      const more = await gateway.call<Line[]>('logs.recent', { after: before.at(-1)?.id ?? 0 });
+      if (run !== this.run) return;
+      if (more.length) {
+        const box = this.renderRoot.querySelector('.lines'), atEnd = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        this.lines = [...before, ...more].slice(-1000);
+        // Whoever has scrolled up to read something stays there.
+        if (atEnd) { await this.updateComplete; const now = this.renderRoot.querySelector('.lines'); if (now) now.scrollTop = now.scrollHeight; }
+      }
+      this.error = '';
+    } catch (e) { if (run === this.run) this.error = `The log could not be read: ${e instanceof Error ? e.message : String(e)}`; }
+    if (run === this.run) this.asking = false;
+  }
 
   connectedCallback() {
     super.connectedCallback();
-    this.logsState.client = gateway;
-    subscribeToLogs(this.logsState);
-    // No mock data — real logs come from gateway events
+    gateway.on('connected', this.again);
+    this.timer = setInterval(() => { if (!document.hidden) void this.load(); }, 2000);
+    void this.load();
   }
 
-  private handleToggleLevel(level: string) {
-    toggleLevel(this.logsState, level);
-    this.requestUpdate();
+  disconnectedCallback() {
+    clearInterval(this.timer);
+    gateway.off('connected', this.again);
+    super.disconnectedCallback();
   }
 
-  private handleClearLogs() {
-    clearLogsState(this.logsState);
-    this.requestUpdate();
+  private shown() {
+    const words = this.words.trim().toLowerCase();
+    return this.lines.filter(l => (!this.problems || l.level !== 'info') && l.text.toLowerCase().includes(words));
   }
 
-  private formatTime(timestamp: string): string {
-    return new Date(timestamp).toLocaleTimeString('en-US', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-  }
-
-  private get filteredLogs(): LogEntry[] {
-    return getFilteredLogs(this.logsState);
+  private async copy() {
+    try { await navigator.clipboard.writeText(this.shown().map(l => `${l.at} ${l.level} ${l.text}`).join('\n')); this.copied = 'Copied'; }
+    catch { this.copied = 'Not copied: this browser does not allow it here'; }
+    setTimeout(() => { this.copied = ''; }, 3000);
   }
 
   render() {
+    const shown = this.shown();
     return html`
-      <div class="header">
-        <h2>System Logs</h2>
-        <div class="header-actions">
-          <div class="filter-group">
-            <button
-              class="filter-btn ${this.logsState.levelFilter.has('debug') ? 'active' : ''}"
-              @click=${() => this.handleToggleLevel('debug')}
-            >
-              Debug
-            </button>
-            <button
-              class="filter-btn ${this.logsState.levelFilter.has('info') ? 'active' : ''}"
-              @click=${() => this.handleToggleLevel('info')}
-            >
-              Info
-            </button>
-            <button
-              class="filter-btn ${this.logsState.levelFilter.has('warn') ? 'active' : ''}"
-              @click=${() => this.handleToggleLevel('warn')}
-            >
-              Warn
-            </button>
-            <button
-              class="filter-btn ${this.logsState.levelFilter.has('error') ? 'active' : ''}"
-              @click=${() => this.handleToggleLevel('error')}
-            >
-              Error
-            </button>
-          </div>
-
-          <label class="auto-scroll">
-            <input
-              type="checkbox"
-              ?checked=${this.autoScroll}
-              @change=${(e: Event) => {
-                this.autoScroll = (e.target as HTMLInputElement).checked;
-              }}
-            />
-            Auto-scroll
-          </label>
-
-          <button class="secondary" @click=${this.handleClearLogs}>Clear</button>
-        </div>
+      <p>What OpenRappter said since it started, up to the last 500 lines. Passwords and tokens it can recognize are left out, but names and messages can be in it: look before you pass it on.</p>
+      ${this.error ? html`<p role="alert" class="wrong">${this.error}</p>` : nothing}
+      <div class="bar">
+        <input type="search" aria-label="Search the log" placeholder="Search" .value=${this.words} @input=${(e: Event) => { this.words = (e.target as HTMLInputElement).value; }}>
+        <label><input type="checkbox" .checked=${this.problems} @change=${(e: Event) => { this.problems = (e.target as HTMLInputElement).checked; }}> Only problems</label>
+        <button ?disabled=${!shown.length} @click=${() => this.copy()}>Copy</button>
+        <span role="status">${this.copied}</span>
       </div>
-
-      <div class="logs-container">
-        ${this.filteredLogs.length === 0
-          ? html`
-              <div class="empty-state">
-                <span>No logs to display</span>
-              </div>
-            `
-          : this.filteredLogs.map(
-              (log) => html`
-                <div class="log-entry">
-                  <span class="log-timestamp">${this.formatTime(log.timestamp)}</span>
-                  <span class="log-level ${log.level}">${log.level.toUpperCase()}</span>
-                  <span class="log-source">[${log.source}]</span>
-                  <span class="log-message">${log.message}</span>
-                </div>
-                ${log.data
-                  ? html`<div class="log-data">${JSON.stringify(log.data, null, 2)}</div>`
-                  : ''}
-              `
-            )}
+      <div class="lines" tabindex="0" aria-label="Log lines">
+        ${shown.length ? shown.map(l => html`<div class="line ${l.level}"><time datetime=${l.at}>${new Date(l.at).toLocaleTimeString()}</time><span>${l.text}</span></div>`)
+          : html`<p>${this.lines.length ? this.problems && !this.words ? 'No problems since it started.' : 'No line has these words.' : 'Nothing said yet.'}</p>`}
       </div>
     `;
   }

@@ -8,14 +8,17 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
+import { installedPath } from '../lan/holding-files.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
+import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
+import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
 import type { AgentMetadata } from './types.js';
 
@@ -71,7 +74,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
     });
     const out: Buffer[] = [];
     let size = 0, said = '', settled = false;
@@ -111,14 +114,39 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
   });
 }
 
+let staying: (() => void) | undefined;
+/** A command in a terminal can wait for the answer on a card. Nobody would ask again after it ended. */
+export const stayForCards = (told: () => void) => { staying = told; };
+
 export class PythonAgent extends BasicAgent {
   constructor(metadata: AgentMetadata, readonly file: string, readonly sha256: string, private readonly tells: boolean) {
     super(metadata.name, metadata);
   }
 
+  private readonly session = new ApprovalSession();
   async perform({ _context, ...args }: Record<string, unknown>): Promise<string> {
-    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context: _context },
-      seconds('OPENRAPPTER_AGENT_SECONDS', 120));
+    const { asks_first, takes_seconds } = this.metadata, asks = Array.isArray(asks_first);
+    if (asks) delete args.approved; // A model cannot say yes for its owner.
+    const first = await this.once(args, _context, takes_seconds);
+    if (!asks) return first;
+    let q: { status?: unknown; title?: unknown; detail?: unknown; approved?: unknown };
+    try { q = JSON.parse(first) as typeof q; } catch { return first; }
+    if (q?.status !== 'asks' || typeof q.title !== 'string' || typeof q.approved !== 'string') return first;
+    const go = async () => {
+      const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds);
+      // It asks anew when what it was about changed since: that yes was for something else.
+      return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
+    };
+    const ask = (): ReturnType<typeof askFirst> => askFirst(`delete.${this.name}`, q.title as string, String(q.detail ?? ''), { session: this.session, request: q.approved as string,
+      again: async () => { const answer = await ask(); return answer === 'allowed' ? go() : blocked(answer, undefined, true); } }); // Through the card, so that one yes is used once.
+    let said = await ask();
+    if (said === 'pending' && staying) { staying(); while (said === 'pending') { await new Promise(r => setTimeout(r, 1000)); said = await ask(); } }
+    if (said !== 'allowed') return blocked(said, undefined, !!waitsForCard.getStore());
+    return go();
+  }
+  private async once(args: Record<string, unknown>, context: unknown, longer?: number): Promise<string> {
+    const usual = seconds('OPENRAPPTER_AGENT_SECONDS', 120), most = typeof longer === 'number' && longer > 0 ? Math.max(usual, Math.min(longer, 7200) * 1000) : usual;
+    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most);
     if (error) throw new Error(error);
     return result ?? 'Agent completed successfully';
   }
@@ -135,6 +163,8 @@ export class PythonAgent extends BasicAgent {
 interface Looked { sha256: string; at: number; agents: PythonAgent[]; wrong: string[] }
 const looked = new Map<string, Looked>();
 const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();
+/** What came with OpenRappter and has its place taken by a file, to come back when that file goes. */
+const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
@@ -189,6 +219,17 @@ function chosenHere(home: string, id: string) {
   return last?.action === 'collapse' && last.status === 'selected' && last.winner === active ? active : undefined;
 }
 
+/** Agent files that another computer put beside a Brainstem's own, by place and hash, as long as nobody here chose them. */
+export function unchosen(home: string): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const j of log(home)) if (!j.restored) for (const { path, hash } of j.files) {
+    const name = /^brainstem\/([^/@]+\.py)(?:@[a-f0-9]{12}\/[^/]+)?$/.exec(path)?.[1];
+    if (!name || chosenHere(home, `brainstem-agent:${name}`) === hash) continue;
+    try { files.set(realpathSync(installedPath(home, path)), hash); } catch { /* The Brainstem or the file is gone. */ }
+  }
+  return files;
+}
+
 /** The agent files that the owner put here, or chose. One that came from another computer waits for that choice. */
 function files(home: string): string[] {
   const folder = join(home, 'agents');
@@ -212,23 +253,37 @@ function files(home: string): string[] {
   return [...found].sort();
 }
 
+function bodyFiles(home: string): string[] {
+  const dir = bodyDir(home);
+  try { return readdirSync(dir).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && lstatSync(join(dir, name)).isFile()).sort().map(name => join(dir, name)); } catch { return []; }
+}
+
 /** Bring the agent files as they are now into these agents. A name that is taken stays with who has it. */
 export async function takeInPython(agents: Map<string, BasicAgent>): Promise<void> {
-  const mine = placed.get(agents) ?? new Set<PythonAgent>();
-  const paths = files(homeDir());
+  const mine = placed.get(agents) ?? new Set<PythonAgent>(), hidden = under.get(agents) ?? new Map<string, BasicAgent>();
+  under.set(agents, hidden);
+  // A file of the person's own folder goes before one of the body that has the same name.
+  const body = bodyFiles(homeDir()), paths = [...files(homeDir()), ...body];
   if (!paths.length && !mine.size) return;
   placed.set(agents, mine);
   const all = await Promise.all(paths.map(async file => {
     try { return await look(file); }
     catch (error) { return { agents: [], wrong: [error instanceof Error ? error.message : String(error)] }; }
   }));
-  for (const file of looked.keys()) if (!paths.includes(file)) looked.delete(file);
+  const own = join(homeDir(), 'agents');
+  for (const file of looked.keys()) if (dirname(file) === own && !paths.includes(file)) looked.delete(file); // A rappter's folder is its own.
   for (const file of setAside.keys()) if (!existsSync(file)) setAside.delete(file);
   const now = new Map<string, PythonAgent>();
   all.forEach(({ agents: found, wrong }, n) => {
     const why = [...wrong];
     for (const agent of found) {
+      if (now.has(agent.name) && body.includes(paths[n])) continue;
       const has = now.get(agent.name) ?? agents.get(agent.name);
+      if (has && !now.has(agent.name) && (hidden.has(agent.name) || !mine.has(has as PythonAgent))) {
+        if (agent.metadata.replaces !== agent.name) { why.push(`there is already an agent called ${agent.name}`); continue; }
+        if (!hidden.has(agent.name)) hidden.set(agent.name, has);
+        now.set(agent.name, agent); continue;
+      }
       if (has && !mine.has(has as PythonAgent) || now.has(agent.name)) why.push(`there is already an agent called ${agent.name}`);
       else now.set(agent.name, agent);
     }
@@ -237,8 +292,31 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
   for (const agent of mine) if (now.get(agent.name) !== agent) {
     if (agents.get(agent.name) === agent) agents.delete(agent.name);
     mine.delete(agent);
+    const back = hidden.get(agent.name);
+    if (back && !now.has(agent.name)) { agents.set(agent.name, back); hidden.delete(agent.name); }
   }
   for (const [name, agent] of now) { agents.set(name, agent); mine.add(agent); }
+}
+
+/** The agents in a rappter's own folder, as its files are now. One that cannot be used is named and left out. */
+export async function agentsIn(folder: string): Promise<Map<string, BasicAgent>> {
+  const agents = new Map<string, BasicAgent>();
+  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py').sort() : [];
+  const paths = names.map(name => join(folder, name)).filter(file => lstatSync(file).isFile());
+  if (paths.length) mkdirSync(homeDir(), { recursive: true, mode: 0o700 }); // They start there, and on a new computer it is not there yet.
+  const waiting = [...paths], found = new Map<string, Looked>();
+  // Each is read by a Python of its own; a few at a time leave the computer to its owner.
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let file = waiting.shift(); file; file = waiting.shift()) {
+      try { found.set(file, await look(file)); } catch (error) { aside(file, error instanceof Error ? error.message : String(error)); }
+    }
+  }));
+  for (const file of paths) {
+    const { agents: here = [], wrong = [] } = found.get(file) ?? {}, why = [...wrong];
+    for (const agent of here) if (agents.has(agent.name)) why.push(`there is already an agent called ${agent.name}`); else agents.set(agent.name, agent);
+    if (why.length) aside(file, why.join('; '));
+  }
+  return agents;
 }
 
 /** What the agent files want known for this answer. */

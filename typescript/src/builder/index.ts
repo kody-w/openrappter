@@ -12,13 +12,14 @@ import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
+import { redact } from '../findings/complaints.js';
 import { closeFinding, findings, note, settle } from '../findings/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
-  toRepair, type Attempt, type Job as Work, type Settings } from './state.js';
+import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, isStuck, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
+  toRepair, failsOnMain, isFailOnMain, type Attempt, type Job as Work, type Settings, type State } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -38,13 +39,14 @@ export interface Checked { ran: string[]; failed?: string;
   alone?: string[] }
 /** A test that fails beside the others and passes alone is a fault of its own, whatever was being built. Not when the change
  * touches it: then it may be the change. Once all pass together, each is let
- * go: different ones fail each time, so one that passed while another failed proves nothing. */
+ * go: different ones fail each time, so one that passed while another failed proves nothing. What failed on GitHub is let go there:
+ * it may fail on another system only. */
 export function noteShaky(home: string, alone: string[], changed: string[]) {
   const subject = (file: string) => `${file} fails beside the others and passes alone`;
   for (const file of alone.filter(f => !changed.includes(`typescript/${f}`))) {
     note(home, 'test', subject(file), 'Seen while building something else. The machine may be the cause when it is busy or a system permission hangs; a time limit in the test that a busy machine cannot keep is a fault of the test.');
   }
-  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test') settle(home, 'test', item.subject, 'passed with all the others');
+  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test' && !isFailOnMain(item)) settle(home, 'test', item.subject, 'passed with all the others');
 }
 /** Runs a command twice in the typescript folder of an untouched main. No answers when that could not be done. */
 type OnMain = (argv: string[]) => Promise<Ran[]>;
@@ -97,7 +99,8 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     dog?.on('error', () => undefined);
     dog?.stdin.on('error', () => undefined);
     // The program waits until its watchdog knows it: were we killed in between, nobody would end it. If we are, `read` finds nothing and it never starts.
-    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    // At a lower priority, which all it starts takes over: the owner's gateway runs here too, and a trial may keep every core busy.
+    const child = group ? spawn('/bin/sh', ['-c', 'read go && exec nice -n 10 "$0" "$@" </dev/null', ...argv], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
       : spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdin?.on('error', () => undefined);
     let out = '';
@@ -234,14 +237,17 @@ let kept: { of: string; env: Promise<NodeJS.ProcessEnv> } | undefined;
  * not push, and gh takes such a token over the sign-in it keeps itself. So the person's own sign-in comes first, and a
  * token from the environment only where gh keeps none.
  */
-export function signedIn(): Promise<NodeJS.ProcessEnv> {
+export function signedIn(ms = minute): Promise<NodeJS.ProcessEnv> {
   const { GH_TOKEN, GITHUB_TOKEN, PATH } = process.env;
   if (!GH_TOKEN && !GITHUB_TOKEN) return Promise.resolve(process.env);
   const of = JSON.stringify([GH_TOKEN, GITHUB_TOKEN, PATH]);
   if (kept?.of !== of) {
     const own: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: '1' };
     delete own.GH_TOKEN; delete own.GITHUB_TOKEN;
-    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: minute, env: own }).then(() => own, () => process.env) };
+    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: ms, env: own }).then(() => own, error => {
+      if ((error as { killed?: boolean }).killed) kept = undefined; // No answer in time is none: ask again next time.
+      return process.env;
+    }) };
   }
   return kept.env;
 }
@@ -363,6 +369,25 @@ export function assistants(set: Settings, has = installed) {
 /** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
 export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
 
+/** What it says when its account has nothing left. Short, for the same reason. */
+export const nothingLeft = (out: string) => out.length < 600 && /monthly quota|quota (?:is )?(?:exceeded|used up)|exceeded your .*quota|out of (?:\w+ )?credits|usage limit|credit balance is too low|\bHTTP 402\b/i.test(out);
+/** Nobody can think now. That says nothing about the fault: it is no try, and it is built once somebody can again. */
+class NobodyThinks extends Error {}
+
+/** Whether gh failed because GitHub does not take its sign-in, or it has none: no rate limit, and no network that is down. Only
+ * what gh itself wrote counts. The error's message also has the whole command in it, with the title of a pull request. */
+const signedOut = (error: unknown) => /\bHTTP 401\b|\bgh auth login\b/.test(String((error as { stderr?: unknown } | undefined)?.stderr ?? ''));
+/** Whether the sign-in is still lost that the last tries by itself met. gh is asked now: the note stays until the next try, and
+ * where this machine never rests there is none. No answer when they met something else, or when gh cannot tell. */
+export async function stillSignedOut(s: State): Promise<boolean | undefined> {
+  if (!isStuck(s) || !/gh is not signed in (to GitHub|with .*it says no answer)/s.test(s.stuck.why)) return undefined;
+  // Ten seconds for all of it: which sign-in counts is a question to gh too, and a locked keychain can keep it waiting.
+  const until = Date.now() + 10_000, env = await signedIn(10_000), left = until - Date.now();
+  if (left <= 0) return undefined;
+  return exec('gh', ['api', 'user'], { timeout: left, env: { ...env, GH_PROMPT_DISABLED: '1' } })
+    .then(() => false, error => signedOut(error) || undefined);
+}
+
 /** The last JSON object in an answer that fits. Assistants put words, or a code fence, round it. */
 export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
   const end = text.lastIndexOf('}') + 1;
@@ -458,9 +483,11 @@ export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').r
   .replace(/\[\s*(skip\s+ci|ci\s+skip|no\s+ci|skip\s+actions|actions\s+skip)\s*\]/gi, '($1)').replace(/\bskip-checks(?=\s*:)/gi, 'skip checks')
   .replace(/\bGH-(?=\d)/gi, 'GH-\u200b').replace(/\/(issues|pull)\/(?=\d)/gi, '/$1/\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
 
+/** A failed job's log as the program wrote it: without GitHub's columns and colours. */
+const logRows = (log: string) => log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, '').trimEnd()); // gh writes a colour as ^[[31m.
 /** The part of a failed job's log that says what failed: from GitHub's lines, without its columns, colours and clean-up. */
 export function whatFailed(log: string, max = 6000): string {
-  const rows = log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, '').trimEnd()); // gh writes a colour as ^[[31m.
+  const rows = logRows(log);
   const end = rows.findIndex(row => /^Post job cleanup\.|^##\[error\]Process completed/.test(row));
   const body = end < 0 ? rows : rows.slice(0, end);
   // vitest, pytest, tsc and eslint each say it in their own way; without any of them, the end of the log has to do.
@@ -600,6 +627,8 @@ unless it is the fault the change was to fix.\n` : ''}${there && `\nWhat was fou
 
 Do not commit, push or open anything on GitHub, contact any program already running here (an OpenRappter may be, on
 ports 18790 and 18791: use stand-ins for every network step), or touch files outside this folder.
+This machine is in use. Stand in for a busy one with delays, or with at most one endless program for each core and for
+under a minute. Never fill its memory or its disk, and end everything you start.
 Report what you saw happen in a run, or what is certain from the code, and say which of the two it is. A thing that is as it
 was before the change is not a defect of the change. No style remarks. Finding nothing after trying is a good answer; an
 answer without a run is none.
@@ -928,8 +957,12 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   try {
     let merged: string[] = [];
     if (!opts.local) {
-      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission')
-        .catch(error => `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`);
+      let unsure = false;
+      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(error => {
+        unsure = !signedOut(error);
+        return `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`;
+      });
+      if (unsure) return refused(`gh could not tell whether it may push to ${repo} (${right})`);
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo} (it says ${right || 'nothing'})`);
       // Another builder may use its own branch names; the finding's id is what they share.
       const other = z.object({ number: z.int(), headRefName: z.string().default(''), isCrossRepository: z.boolean().default(false) }).array()
@@ -1013,8 +1046,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       remember(home, f, { outcome: 'building' });
       return { status: 'gave-up', message: `Could not look for its pull request: ${tail(error instanceof Error ? error.message : String(error), 300)}` };
     }
-    if (stopping && started) { const s = buildState(home); s.attempts[f.id].tries--; if (!opts.asked) s.runs.pop(); storeState(home, s); }
-    return stop(started && !stopping ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
+    const rests = stopping || error instanceof NobodyThinks;
+    if (rests && started) { const s = buildState(home); s.attempts[f.id].tries--; if (!opts.asked) s.runs.pop(); storeState(home, s); }
+    return stop(started && !rests ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
   }
   }, async clean => {
     // Free the branch for the next try, if it still holds this run's own commit.
@@ -1123,13 +1157,13 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
         // Not about a change that itself came from such a miss: one would call for the next for ever.
-        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. raptr builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
       return gaveUp(done.message);
     } catch (error) {
-      if (stopping) { const s = buildState(home); s.attempts[id].repairs = a.repairs ?? 0; if (started && !opts.asked) s.runs.pop(); storeState(home, s); }
+      if (stopping || error instanceof NobodyThinks) { const s = buildState(home); s.attempts[id].repairs = a.repairs ?? 0; if (started && !opts.asked) s.runs.pop(); storeState(home, s); }
       else if (!started && own) { // Only a draft can wait: a finished one with a failed check holds up new builds.
         const stalled = (a.stalled ?? 0) + 1;
         change({ stalled, ...(stalled <= 2 ? { repairs: a.repairs ?? 0 } : {}) });
@@ -1197,7 +1231,8 @@ function trialsIn(copy: string): string[] {
 /**
  * A session that tries to break what is in `dir`, in a copy of its own: nothing it does or leaves running can get into what was
  * read and checked. Asked twice at most. Its word that it tried is not enough: once, every command it gave was refused, and it
- * answered that all was well.
+ * answered that all was well. Why an attempt does not count goes to the log of this machine: a spent account, a refused
+ * command and a trial that does not run look the same in the pull request.
  */
 async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: string, text: string, until: number) {
   try {
@@ -1214,6 +1249,9 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
       // That all is well counts only from one that tried: the tests it left are run once more, and must be tests.
       const left = trialsIn(copy).filter(file => !before.includes(file)).map(file => file.split('\0')[0]);
       if (answer?.tried.length && left.length && await deps.trials(copy, left, Math.min(10 * minute, Math.max(minute, until - Date.now())))) return answer;
+      const why = code !== 0 ? `it ended with ${code ?? 'no code'}` : !answer ? 'it gave no answer in the form asked for' : !answer.tried.length ? 'it named nothing it tried'
+        : !left.length ? 'it left no test' : 'the tests it left do not run';
+      deps.log(`Attempt ${time + 1} to break it does not count: ${why}. Its last words: ${redact(tail(out)).replace(/\s+/g, ' ').slice(-400) || 'none'}`);
     }
   } finally { clearTrials(home); }
 }
@@ -1384,13 +1422,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     deps.log(round === 1 ? `${mend ? `Repairing #${mend.pr}` : 'Building'} ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
     let { answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report);
-    const other = !answer && notSignedIn(out) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
+    const other = !answer && (notSignedIn(out) || nothingLeft(out)) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
     if (other) {
-      deps.log(`${asked.writer[0]} is not signed in here; ${other.writer[0]} writes and reads`);
+      deps.log(`${asked.writer[0]} ${nothingLeft(out) ? 'has nothing left just now' : 'is not signed in here'}; ${other.writer[0]} writes and reads`);
       asked = other;
       ({ answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report));
     }
     if (!answer && held) { kept = undefined; break; }
+    if (!answer && nothingLeft(out)) throw new NobodyThinks(`the AI account of ${asked.writer[0]} has nothing left just now; it goes on when it has`);
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
@@ -1492,12 +1531,13 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       listed('These lines are new in tests that main has. Make sure that none of them keeps a test from running, or turns round what it checks:', added);
     deps.log('A second reader is reading it');
     let read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
-    if (!read.answer && notSignedIn(read.out) && !set.reader && asked.reader[0] !== asked.writer[0]) {
-      deps.log(`${asked.reader[0]} is not signed in here; ${asked.writer[0]} reads too, in a session of its own`);
+    if (!read.answer && (notSignedIn(read.out) || nothingLeft(read.out)) && !set.reader && asked.reader[0] !== asked.writer[0]) {
+      deps.log(`${asked.reader[0]} ${nothingLeft(read.out) ? 'has nothing left just now' : 'is not signed in here'}; ${asked.writer[0]} reads too, in a session of its own`);
       const only = assistants(set, name => name === asked.writer[0]);
       asked = { ...asked, reader: only?.reader ?? asked.reader, breaker: only?.breaker };
       read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     }
+    if (!read.answer && nothingLeft(read.out)) throw new NobodyThinks(`the AI account of ${asked.reader[0]} has nothing left just now, so nobody could read the change; it goes on when it has`);
     const weighed = read.answer && weigh(read.answer);
     problems = !weighed ? [noAnswer] : weighed.problems.length ? weighed.problems : weighed.ok ? [] : [noReason];
     kept = { tree, files, ran: result.ran, notes: weighed?.notes };
@@ -1561,7 +1601,7 @@ ${plain(said.change)}
     `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${f.step ? ' A person merges this, or a session that did not write it: it is a step of growth, and the builder never merges one.' : ''}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}${notes}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : mend.own ? 'It was a draft first, because its own reader or trial still held something against it. That is put right' : mend.conflict ? 'Settled with main, which had changed the same places' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
-Built by \`openrappter builder\` (docs/builder.md).
+Built by \`raptr builder\` (docs/builder.md).
 `;
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };
@@ -1747,7 +1787,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${own} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}${a.pr === own ? '' : ` in #${a.pr}`}`);
-    } catch (error) { lines.push(`#${a.pr}: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
+    } catch (error) { lines.push(`#${a.pr}: could not look (${signedOut(error) ? 'gh is not signed in to GitHub: ' : ''}${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
     const s = buildState(home);
     // A repair can finish while this waits for GitHub. What it wrote is newer than what was looked at here.
     if (JSON.stringify(s.attempts[id]) !== was) continue;
@@ -1760,4 +1800,46 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   s.followed = Date.now();
   storeState(home, s);
   return lines;
+}
+
+const mainJobs = z.object({ jobs: z.object({ databaseId: z.number(), name: z.string(), conclusion: z.string().nullish(),
+  steps: z.object({ conclusion: z.string().nullish() }).array().nullish() }).array() });
+/**
+ * The latest finished CI run of main: each test file that failed in it is a finding of kind test, with the tests and the checks.
+ * A job that was cancelled, or failed before a step ran (it never got a runner), is no test that failed. All green settles them.
+ */
+export async function followMain(home: string, deps: Deps): Promise<string[]> {
+  // Looking counts also when it fails, or a copy that cannot reach GitHub would start a tick every half hour for good.
+  const begun = buildState(home); begun.mainLooked = Date.now(); storeState(home, begun);
+  const repo = await sourceRepo(buildSettings(home));
+  if (!repo) return [];
+  try {
+    const [run] = z.object({ databaseId: z.number(), conclusion: z.string().nullish() }).array().parse(JSON.parse(await deps.gh('run', 'list', '-R', repo,
+      '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--status', 'completed', '--limit', '1', '--json', 'databaseId,conclusion')));
+    const id = run && String(run.databaseId);
+    const lines: string[] = [];
+    const looked = () => { const s = buildState(home); if (id) s.mainRun = id; storeState(home, s); return lines; };
+    if (!run || buildState(home).mainRun === id) return looked();
+    if (run.conclusion === 'success') {
+      for (const item of findings(home)) if (isFailOnMain(item)) settle(home, 'test', item.subject, `all passed on main in run ${id}`);
+    } else if (run.conclusion === 'failure') {
+      const files = new Map<string, { tests: Set<string>; checks: Set<string> }>();
+      const { jobs } = mainJobs.parse(JSON.parse(await deps.gh('run', 'view', id, '-R', repo, '--json', 'jobs')));
+      for (const job of jobs.filter(j => j.conclusion === 'failure' && j.steps?.some(step => step.conclusion === 'failure'))) {
+        for (const test of failedTests(logRows(await deps.gh('run', 'view', '--job', String(job.databaseId), '-R', repo, '--log-failed')).join('\n'))) {
+          const file = test.split(' > ')[0].replace(/\s.*$/, '');
+          const at = files.get(file) ?? { tests: new Set(), checks: new Set() };
+          at.tests.add(test); at.checks.add(job.name);
+          files.set(file, at);
+        }
+      }
+      for (const [file, { tests, checks }] of files) {
+        if (privateIn(home, file) || privateIn(home, [...checks].join())) continue;
+        const named = [...tests].filter(test => !privateIn(home, test));
+        note(home, 'test', failsOnMain(file), `Failed in the check ${[...checks].join(', ')} of CI run ${id} on main${named.length ? `: ${named.join('; ')}` : ''}`);
+        lines.push(`main: ${failsOnMain(file)}`);
+      }
+    }
+    return looked();
+  } catch (error) { return [`main: could not look (${signedOut(error) ? 'gh is not signed in to GitHub: ' : ''}${tail(error instanceof Error ? error.message : 'unknown error', 160)})`]; }
 }

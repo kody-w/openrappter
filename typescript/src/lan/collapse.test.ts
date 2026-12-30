@@ -243,18 +243,20 @@ it.each([1, 2, 3])('asks once and applies answer %i only to the proposed hashes'
   expect(await listOpen(home)).toEqual([]);
 });
 
-it('keeps one decision across 100 identical collapses and does not move the originals', async () => {
+// Each collapse judges every version afresh in the sandbox. The journal compares a new entry with the last one only, so the
+// second collapse already takes the path every later one takes; a hundred of them only made a busy machine miss the limit.
+it('keeps one decision across repeated identical collapses and does not move the originals', async () => {
   put(mine, true);
   put(other);
   configure({ auto: 'fold' });
   await collapse(home, name);
   const first = journal();
-  for (let n = 1; n < 100; n++) await collapse(home, name);
+  for (let n = 1; n < 5; n++) await collapse(home, name);
   expect(journal()).toEqual(first);
   expect(active()).toBe(join(side(other), name));
   expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
   expect(log(home)).toHaveLength(0);
-}, 60000);
+});
 
 it('fetches verified peer bytes for judging only and rechecks the pairing on approval', async () => {
   vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // The owner answers here.

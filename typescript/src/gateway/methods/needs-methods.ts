@@ -1,3 +1,5 @@
+import { heedRefusals } from '../../lan/gate.js';
+import { homeDir } from '../../lan/peers.js';
 import { answer, create, dispatchExternal, listOpen, markGateway, type Card, type CreateOptions, type Option } from '../../needs/index.js';
 
 interface MethodRegistrar {
@@ -25,6 +27,7 @@ export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() 
   let stopped = false;
   let polling = false;
   let reported = 0;
+  let trouble = '';
   async function poll() {
     if (polling) return;
     polling = true;
@@ -34,6 +37,11 @@ export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() 
         reported = Date.now();
         void import('../../needs/stand-in.js').then(m => m.reportEarlier()).catch(() => []);
       }
+      // Before the cards: a pairing list that cannot be read must not hold them up.
+      await heedRefusals(homeDir()).then(() => { trouble = ''; }, error => {
+        if (trouble !== String(error)) console.warn('Could not look for a changed answer to a join:', error);
+        trouble = String(error);
+      });
       const cards = await listOpen();
       const ids = new Set(cards.map(card => `${card.id}:${card.created}`));
       if (!stopped && previous) {

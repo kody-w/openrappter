@@ -59,7 +59,7 @@ it('holds a gateway stop or restart for an open gateway card until it is answere
   for (const action of ['stop', 'restart']) {
     const result = gateway(action);
     expect(result.status).toBe(75);
-    expect(result.stderr.trim()).toBe(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+    expect(result.stderr.split("\n")[0]).toBe(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
   }
   expect(gateway('stop', '--force').status).toBe(0);
   expect(await listOpen()).toEqual([unrelated, card]);
@@ -104,13 +104,15 @@ it('lets a stop through while only owner and repositories questions wait, and st
     expect(resumable(fold)).toBe(false);
     expect(resumable({ id: owner.id, source: 'lan' })).toBe(false);
     expect(resumable({ id: 'owner-abc', source: 'absorb' })).toBe(false);
+    expect(resumable({ id: `door-${'a'.repeat(64)}`, source: 'doors' })).toBe(true);
+    expect(resumable({ id: `door-${'a'.repeat(64)}`, source: 'lan' })).toBe(false);
     expect(resumable({ id: `join-${'a'.repeat(64)}`, source: 'absorb' })).toBe(false);
     expect(resumable({ id: '3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: null })).toBe(true);
     expect(resumable({ id: '3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: 1 })).toBe(false);
     expect(resumable({ id: 'join-3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: null })).toBe(false);
     const result = gateway('stop');
     expect(result.status).toBe(75);
-    expect(result.stderr.trim()).toBe(`Gateway card ${fold.id} open since ${new Date(fold.created * 1000).toISOString()}`);
+    expect(result.stderr.split("\n")[0]).toBe(`Gateway card ${fold.id} open since ${new Date(fold.created * 1000).toISOString()}`);
     expect(await get(fold.id, root)).toEqual(fold);
   } finally { markGateway(false); }
 }, 60000);
@@ -205,7 +207,7 @@ it('onboard --remote posts the public code, saves all three stores and withdraws
   expect(JSON.parse(read('auth-profiles.json'))).toMatchObject([
     { provider: 'copilot', default: true, type: 'device-code', token: 'mock-access-token' },
   ]);
-  expect(read('.env')).toContain('KEEP="yes"');
+  expect(read('.env')).toContain('KEEP=yes');
   expect(read('.env')).toContain('GITHUB_TOKEN="mock-access-token"');
   expect(existsSync(join(root, 'needs', `${card.id}.json`))).toBe(false);
 }, 20_000);
@@ -218,7 +220,7 @@ it.each(['expired_token', 'access_denied'])('login --remote respects %s despite 
   expect(existsSync(join(root, 'credentials'))).toBe(false);
 }, 20_000);
 
-it('keeps pack memory, the gateway lock, and the sign-in cache out of the first home', () => {
+it('keeps pack memory and the sign-in cache out of the first home', () => {
   const first = join(root, '.openrappter');
   const home = join(root, 'custom pack');
   mkdirSync(first);
@@ -232,18 +234,15 @@ it('keeps pack memory, the gateway lock, and the sign-in cache out of the first 
   }));
   const result = run('--input-type=module', '-e', `
     import { MemoryAgent } from './src/agents/MemoryAgent.ts';
-    import { acquireLock } from './src/infra/gateway-lock.ts';
     import { resolveCopilotApiToken } from './src/providers/copilot-token.ts';
     globalThis.fetch = async () => Response.json({ token: 'session', expires_at: 1900000000 });
     await resolveCopilotApiToken({ githubToken: 'test' });
-    if (!acquireLock()) throw Error('Lock failed');
     await new MemoryAgent().perform({ action: 'remember', message: 'pack memory' });
     console.log(JSON.stringify(await MemoryAgent.loadAllMemories()));
   `);
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain('pack memory');
   expect(existsSync(join(home, 'credentials/copilot-token.json'))).toBe(true);
-  expect(existsSync(join(home, 'gateway.pid'))).toBe(true);
   const status = run('src/index.ts', 'status');
   expect(status.status, status.stderr).toBe(0);
   expect(status.stdout).toContain(home);

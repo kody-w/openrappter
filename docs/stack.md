@@ -161,7 +161,25 @@ python3 zz_raptr_maker_agent.py --screen        # the same without OpenRappter
   internet in the page itself does not work here.
 - **The screen is on this computer only**, at an address with a key that is new each time, and only while the command runs. It ends when the AI is taken out.
 - A frame holds the page and not the agent.py: that is a program with your rights, like any agent. Copy only those you trust.
+- **You can look in while it works, and keep a film of it.** The screen names what the AI does there and shows it. *Record* keeps what is done
+  on the screen, by you or by an AI that uses it, as one HTML file in the room's folder `films/`. It plays by itself in any browser, with a
+  pointer, captions and chapters, fetches nothing and runs nothing of the applications. It shows what was on the screen, so look at it before you
+  give it to somebody. An AI that drives the screen can add a caption with `raptr.say('…')` and a title with `raptr.title = '…'`.
+- **What the AI did there is noted**, one line each, in `did.jsonl` in the room's folder.
 - What an application keeps lies in the room's folder when it saves beside itself, as those for a Brainstem do. It is not in the AI's history yet.
+
+### An application from scratch
+
+An AI has no need to click through somebody else's program, or to take it apart. What it needs of it can be made new, small and its own, as three
+files in `apps/<id>/`. That is quicker to use, too: a call is a function and no search for a button. Make it from what it has to do, not from
+another's code, pictures, name or look.
+
+- `manifest.json`: `{"schema": "rapp-application/1.0", "id": "<id>", "name": "…", "summary": "…", "ui": "ui/index.html", "agent": "<id>_agent.py"}`
+- `<id>_agent.py`: an agent.py as everywhere here. It does the work and keeps the data, beside itself.
+- `ui/index.html`: one page with everything in it. It asks with
+  `parent.postMessage({type: 'rapp:invoke', id: '1', args: {…}}, '*')` and hears `{type: 'rapp:invoke:result', id: '1', result}`.
+
+An application can be a computer itself: its agent.py may load others from its own folder, as this room does with it.
 
 ## A room for several
 

@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { agentPython } from '../agents/python.js';
@@ -457,11 +458,17 @@ it.skipIf(!python)('an application that is copied into a room is there for the A
     const [at, key] = said.split(/\s/)[0].split('#'), ask = (path: string, body?: object, headers: Record<string, string> = { 'X-Room': key }) => fetch(new URL(path, at), { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
     const shown = await (await ask('apps')).json() as { apps: { id: string; name: string; page: string }[]; left: object; folder: string };
     expect([shown.apps.map(a => [a.id, a.name]), Object.keys(shown.left).sort(), shown.folder]).toEqual([[['clock', 'clock'], ['list', 'List']], ['apps/outside', 'apps/wrong'], maker.apps]);
-    const page = await ask(shown.apps[1].page, undefined, {}); expect([await page.text(), page.headers.get('content-security-policy')]).toEqual(['<p>list</p>', expect.stringMatching(/^sandbox allow-scripts allow-forms; default-src 'none'/)]);
+    const page = await ask(shown.apps[1].page, undefined, {}); expect([await page.text(), page.headers.get('content-security-policy')]).toEqual([expect.stringMatching(/^<script>.*<\/script><p>list<\/p>$/s), expect.stringMatching(/^sandbox allow-scripts allow-forms; default-src 'none'/)]);
     expect((await (await fetch(at)).text()).includes(key)).toBe(false); // Who only knows the address learns nothing.
     expect(await (await ask('invoke', { app: 'list', args: { add: 'x'.repeat(200_000) } })).json()).toEqual({ result: `milk, é bread, ${'x'.repeat(200_000)}` }); // The same list, and longer than a command may be.
     expect(await (await ask('invoke', { app: 'list', args: { add: 'stop' } })).json()).toHaveProperty('error');
     expect((await Promise.all([ask('apps', undefined, {}), ask('apps', undefined, { 'X-Room': 'no' }), ask('invoke', { app: 'list', args: { add: 'no' } }, {}), ask('page/no'), ask('agents')])).map(r => r.status)).toEqual([403, 403, 403, 404, 404]);
+    // What the AI did can be looked at, and not what the person did on the screen; and what is recorded becomes one file that fetches nothing.
+    expect(((await (await ask('apps')).json()) as { did: { app: string; result: string }[] }).did.map(d => [d.app, d.result])).toEqual([['list', 'milk'], ['list', 'milk, é bread']]);
+    const film = await (await ask('film', { title: '</script><b>', names: { list: 'List' }, steps: [{ t: 0, app: 'list', h: ['<html><body>é</body></html>'] }] })).json() as { file: string; page: string }, file = readFileSync(film.file, 'utf8');
+    expect(dirname(film.file)).toBe(join(dirname(maker.apps), 'films')); expect(file).not.toContain('</script><b>'); expect(file.match(/(?:src|href)=/g)).toBeNull();
+    expect(JSON.parse(gunzipSync(Buffer.from(/id="data">([^<]+)</.exec(file)![1], 'base64')).toString())).toMatchObject({ who: 'Maker', title: '</script><b>', steps: [{ app: 'list' }] });
+    expect(await (await ask(film.page, undefined, {})).text()).toBe(file); expect((await ask('film', { steps: [] })).status).toBe(200); expect((await ask('film', { steps: [1] }, {})).status).toBe(403);
     rmSync(join(maker.apps, 'list'), { recursive: true }); app('late'); expect(((await (await ask('apps')).json()) as typeof shown).apps.map(a => a.id)).toEqual(['clock', 'late']);
     const ended = new Promise(done => run.once('exit', done)); rmSync(maker.door); await ended; // The AI is taken out: its screen is closed too.
   } finally { run.kill(); }

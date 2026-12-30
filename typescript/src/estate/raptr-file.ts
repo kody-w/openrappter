@@ -248,9 +248,11 @@ def meant(apps, words):
         open_, shut = ("" if ord(c) >= 0x2e80 or not re.match(r"\\w", c) else edge for c, edge in ((word[0], r"(?<!\\w)"), (word[-1], r"(?!\\w)")))  # Chinese and Japanese put no spaces.
         return re.search(before + open_ + re.escape(word) + shut + after, said)
 
-    if not said or re.match(r"(?:please )?(?:do not|don['’]t|never)\\b", said):
+    if not said or re.match(r"(?:please )?(?:do not|don['’]t|never)\\b(?! forget\\b)", said):
         return None
-    able = {which: one for which, one in apps.items() if "agent" in one}
+    ruled = r"(?<!\\w)(?:(?:do not|don['’]?t|never)(?: ever| want to| want you to)? (?:use|open|start|ask|with)|not with|without(?: using| opening)?|instead of|except|avoid|neither) (?:the |my )?(?:[^,.;:]{1,40} n?or (?:the |my )?)?"
+    first = r"^(?:please )?(?:(?:in|with|use|open|start|ask|tell) (?:the |my )?)?"
+    able = {which: one for which, one in apps.items() if "agent" in one and (find(one["name"], first) or not find(one["name"], ruled))}  # "…, but do not use Paint". What the sentence begins with stays.
     named = [which for which, one in able.items() if find(one["name"], r"^(?:please )?", r"(?=\\s*(?:[:,]|$))") or find(one["name"], r"(?<!\\w)(?:in|with|use|using|open|start|ask|tell) (?:the |my )?")
              or re.search(r"\\b(?:to|on|into|from) (?:the |my )?%s(?!\\w)" % re.escape(one["name"]), str(words)) and one["name"] != one["name"].lower()]  # "… to Notes", written like the name.
     if named:

@@ -72,6 +72,8 @@ describe('the sentences an agent says for itself', () => {
     const real = { ...git, name: 'Git' } as unknown as BasicAgent;
     expect(own('show the git status', here(real, board('TheGit', { 'show the git status': open })))).toBeUndefined();
     expect(own('open notice board with git', here(real, board('NoticeBoard', { 'open notice board with git': open })))).toBeUndefined();
+    for (const line of ['open notice board with youtube', 'open notice board with you tube']) expect(own(line, here(board('YouTube', {}), board('NoticeBoard', { [line]: open }))), line).toBeUndefined();
+    expect(own('open notice board', here(board('Noticeboard', {}), board('NoticeBoard', { 'open notice board': open })))).toBeUndefined();
     expect(own('show the git status', here(real, board('GitStatus', { 'show the git status': open })))).toBeDefined(); // Its own name says more.
     for (const line of ['start heater -5', 'start heater 5 / 2', 'start heater. 5']) expect(own(line, here(board('Heater', { 'start heater 5': open }))), line).toBeUndefined();
   });

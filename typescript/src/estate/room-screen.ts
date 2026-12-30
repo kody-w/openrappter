@@ -19,7 +19,7 @@ const ask=async(at,body)=>{const r=await fetch(at,{method:body?'POST':'GET',head
 const show=()=>{for(const [id,it] of open){it.button.setAttribute('aria-pressed',id===now);it.button.hidden=!it.frame;if(it.frame)it.frame.hidden=id!==now}say.hidden=!!now;home.setAttribute('aria-pressed',!now)};
 home.onclick=()=>{now=undefined;show()};
 const watch=it=>it.frame&&it.frame.contentWindow.postMessage({type:'raptr:watch',on:!!film},'*');
-const offer=it=>{const b=el('button','Show it');b.onclick=()=>{load(it);foot.textContent=''};foot.append(' You had begun something here. ',b)};
+const offer=it=>{const b=el('button','Show it');b.onclick=()=>{load(it);foot.textContent=''};foot.append(' You had begun something in '+it.button.textContent+'. ',b)};
 const load=it=>{it.touched=it.old=false;it.last=undefined;it.frame.src=it.page};
 const enter=id=>{const it=open.get(id);if(!it)return;if(!it.frame){const f=it.frame=document.createElement('iframe');f.title=it.button.textContent;f.setAttribute('sandbox','allow-scripts allow-forms');f.referrerPolicy='no-referrer';f.onload=()=>watch(it);main.append(f);load(it)}else if(film)it.last=undefined,watch(it);now=id;show();if(it.old&&!foot.textContent)offer(it);it.button.scrollIntoView({block:'nearest',inline:'nearest'})};
 // Only what changed since the last picture of this page goes into the film.

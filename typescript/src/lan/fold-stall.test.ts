@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // The gateway answers nobody while Git runs in a fold, so what counts is how often it is started.
-const ran = vi.hoisted(() => ({ git: 0 }));
+const ran = vi.hoisted(() => ({ git: 0, said: '' }));
 vi.mock('node:child_process', async original => {
   const real = await original<typeof import('node:child_process')>();
-  return { ...real, execFileSync: (...args: Parameters<typeof real.execFileSync>) => { ran.git++; return real.execFileSync(...args); } };
+  return { ...real, execFileSync: (...args: Parameters<typeof real.execFileSync>) => { ran.git++; const said = real.execFileSync(...args); if (args[1]?.includes('for-each-ref')) ran.said += String(said); return said; } };
 });
 
 const { checkpoint, install, restore } = await import('./fold.js');
@@ -47,6 +47,7 @@ async function takeAndUndo(from: string) {
   const taking = ran.git;
   const refs = absorbed();
   ran.git = 0;
+  ran.said = '';
   restore(mine, j.id);
   return { taking, undoing: ran.git, refs };
 }
@@ -60,6 +61,14 @@ it('starts Git no more often for a repository with many branches than for one wi
   expect(many.refs).toHaveLength(14);
   expect([many.taking, many.undoing]).toEqual([one.taking, one.undoing]);
   expect(absorbed()).toEqual([]);
+}, 60_000);
+
+it('asks only for the branches it takes back, not for all that other folds left', async () => {
+  for (const n of [1, 2, 3]) git(left, 'update-ref', `refs/absorbed/other/${n}`, 'HEAD');
+  await takeAndUndo('B');
+  expect(ran.said).toContain('refs/absorbed/');
+  expect(ran.said).not.toContain('refs/absorbed/other/');
+  expect(absorbed()).toHaveLength(3);
 }, 60_000);
 
 it('still refuses one branch of another history among good ones', async () => {

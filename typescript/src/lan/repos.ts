@@ -367,11 +367,14 @@ export function bundle(home: string, source: string, repo: Repo, have: string[],
   });
 }
 
-/** Whether all of these are there, with one Git for each checkout: undoing a failed fold asks this in the gateway. */
+/** Whether all of these are there, asking Git once for up to 100 of a checkout: undoing a failed fold asks this in the gateway. Only for these: other folds may have left any number. */
 export function refExists(home: string, ...refs: Ref[]) {
   return [...new Set(refs.map(r => r.checkout))].every(id => {
-    const there = git(directory(home, id), 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/absorbed').split('\n');
-    return refs.every(r => r.checkout !== id || there.includes(`${r.tip} ${r.ref}`));
+    const asked = refs.filter(r => r.checkout === id), there = new Set<string>();
+    for (let i = 0; i < asked.length; i += 100) {
+      for (const line of git(directory(home, id), 'for-each-ref', '--format=%(objectname) %(refname)', ...asked.slice(i, i + 100).map(r => r.ref)).split('\n')) there.add(line);
+    }
+    return asked.every(r => there.has(`${r.tip} ${r.ref}`));
   });
 }
 

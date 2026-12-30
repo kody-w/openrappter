@@ -37,6 +37,7 @@ import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { vouch } from './vouch.js';
 import { lendModel, modelRequestBytes } from './model.js';
+import { receiveTrade, tradeRequest } from '../estate/everywhere.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -407,7 +408,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     let cap = 65_536;
     if (transfer) {
       if (!sender) return deny();
-      if (transfer === 'peer.delivery') cap = 7_500_000;
+      if (transfer === 'peer.delivery' || transfer === 'peer.estate') cap = 7_500_000;
       else if (transfer === 'peer.holdings' || transfer === 'peer.find') cap = 1_000_000;
       else if (transfer === 'peer.model') cap = modelRequestBytes;
       else if (transfer !== 'peer.fetch') return deny();
@@ -508,6 +509,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
       catch { return deny(); }
+    }
+    if (method === 'peer.estate') {
+      const input = tradeRequest.safeParse(params);
+      return input.success ? reply(await receiveTrade(home, peer, input.data)) : deny();
     }
     if (method === 'peer.vouch') {
       const input = z.object({ id: z.string().regex(/^[\w-]{43}$/) }).safeParse(params);

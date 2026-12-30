@@ -8,6 +8,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { agentPython } from '../agents/python.js';
 import { setTraits, traitsOf } from '../gateway/traits.js';
 import { beBorn, identity } from '../story/index.js';
+import { build, plan, undo } from './build.js';
+import { search } from './find.js';
 import { guidOf, history, homeOf, memoryOf } from './homes.js';
 import { goBack, layer, load, loaded, permitted, recheck, soulOf, unload } from './over-brainstem.js';
 import { loadAll, makeRoom, openRoom, staysHome, together } from './rooms.js';
@@ -146,7 +148,9 @@ _locks = {}
 def _lock_for(path): return _locks.setdefault(path, threading.RLock())
 def _atomic_write(path, write_fn):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f: write_fn(f)
+    part = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())  # As the grail: beside it and then in its place, so a call that is cut off leaves no half file.
+    with open(part, "w") as f: write_fn(f)
+    os.replace(part, path)
 class AzureFileStorageManager:
     def __init__(self, share_name=None): self.current_guid = None
     def set_memory_context(self, user_guid=None): self.current_guid = user_guid
@@ -349,7 +353,9 @@ it('only code comes into a room, and one that grows in vain is as it was', async
   await expect(openRoom('film', ['duo'], home)).rejects.toThrow('The room is as it was. The room could not be loaded anew.');
   expect(JSON.stringify(soulOf(home, 'film'))).toBe(was); expect(readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8')).toBe(room); expect(existsSync(homeOf(home, 'film.duo'))).toBe(false);
   expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film.shop', 'film_duo']);
+  unload(home, 'film.shop'); await expect(openRoom('film', ['duo'], home)).rejects.toThrow('as it was'); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film_duo']);
   unload(home, 'film'); await loadAll(soulOf(home, 'film'), home); // And it can be loaded again.
+  writeFileSync(join(home, 'souls/zoo.maker.json'), JSON.stringify(soul('zoo.maker'))); expect(() => makeRoom('zoo', ['maker', 'shop'], home)).toThrow('Give the room another name'); expect(soulOf(home, 'zoo.maker').of).toBeUndefined();
 });
 it('a card with senses of its own comes along, and no limit is lost when a file is changed or gone', () => {
   makeRoom('film', ['maker', 'shop'], home); mkdirSync(join(home, 'cards'), { recursive: true });
@@ -360,4 +366,11 @@ it('a card with senses of its own comes along, and no limit is lost when a file 
   expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Mail'] }); expect(() => permitted(home, soulOf(home, 'film.maker'))).toThrow('without Mail');
   rmSync(file); expect(() => makeRoom('film', ['shop'], home)).toThrow('no rappter of yours any more');
   rmSync(join(home, 'souls/film.maker.json')); expect(traitsOf(home, 'film.maker')).toMatchObject({ limits: { without: ['all'] }, shut: expect.stringContaining('whose limits') });
+});
+it('a build that is taken back takes what is loaded out too, and a room that was used is there again with the next one', async () => {
+  for (const [name, what] of [['mail', 'Sorts the mail'], ['video', 'Cuts a film'], ['invoice', 'Writes an invoice']]) { mkdirSync(join(user, 'work/film'), { recursive: true }); writeFileSync(join(user, `work/film/${name}_agent.py`), `${named(name)}        self.metadata = {"name": self.name, "description": "${what}"}\n`); }
+  const make = async (n: number) => build(home, plan(await search(join(user, 'work'), { home: user })), new Date(n));
+  expect((await make(1)).rooms.map(r => r.id)).toEqual(['film-room']); const { guid } = await loadAll(soulOf(home, 'film-room'), home); expect(there().length).toBeGreaterThan(3);
+  expect(undo(home, new Date(2)).rooms).toEqual(['film-room']); expect(there()).toEqual(['weather_agent.py']); expect(loaded(home)).toBeUndefined();
+  await make(3); expect((await loadAll(soulOf(home, 'film-room'), home)).guid).toBe(guid);
 });

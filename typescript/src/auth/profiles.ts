@@ -31,6 +31,7 @@ export class AuthProfileStore {
   }
 
   add(profile: Omit<AuthProfile, 'createdAt'>): AuthProfile {
+    this.load();
     const newProfile: AuthProfile = {
       ...profile,
       createdAt: new Date().toISOString(),
@@ -59,6 +60,7 @@ export class AuthProfileStore {
   }
 
   get(provider: string, id?: string): AuthProfile | undefined {
+    this.load();
     if (id) {
       return this.profiles.find((p) => p.provider === provider && p.id === id);
     }
@@ -67,6 +69,7 @@ export class AuthProfileStore {
   }
 
   list(provider?: string): AuthProfile[] {
+    this.load();
     if (provider) {
       return this.profiles.filter((p) => p.provider === provider);
     }
@@ -74,6 +77,7 @@ export class AuthProfileStore {
   }
 
   setDefault(provider: string, id: string): boolean {
+    this.load();
     const profile = this.profiles.find(
       (p) => p.provider === provider && p.id === id
     );
@@ -95,6 +99,7 @@ export class AuthProfileStore {
   }
 
   remove(provider: string, id: string): boolean {
+    this.load();
     const index = this.profiles.findIndex(
       (p) => p.provider === provider && p.id === id
     );
@@ -117,6 +122,19 @@ export class AuthProfileStore {
     return true;
   }
 
+  /** Names the line of a sign-in, when GitHub has told whose it is. One line for each name, the newest; which one is the default stays. */
+  nameByToken(provider: string, token: string, name: string): void {
+    this.load();
+    const mine = this.profiles.filter((p) => p.provider === provider && (p.token === token || p.id === name));
+    if (!mine.some((p) => p.token === token)) return; // Removed or replaced meanwhile.
+    const newest = mine[mine.length - 1]; // By place, not by date: a clock can be wrong, and new lines go last.
+    newest.default = mine.some((p) => p.default);
+    newest.id = name;
+    this.profiles = this.profiles.filter((p) => p === newest || !mine.includes(p));
+    this.save();
+  }
+
+  /** Before each use: `raptr login` writes here too while a gateway runs. */
   load(): void {
     try {
       if (fs.existsSync(this.profilesPath)) {
@@ -126,8 +144,7 @@ export class AuthProfileStore {
         this.profiles = [];
       }
     } catch (error) {
-      console.error('Failed to load auth profiles:', error);
-      this.profiles = [];
+      console.error('Failed to load auth profiles:', error); // What was read before stays: a file half written is no empty one.
     }
   }
 
@@ -141,5 +158,25 @@ export class AuthProfileStore {
     } catch (error) {
       console.error('Failed to save auth profiles:', error);
     }
+  }
+}
+
+/**
+ * Fetch the GitHub username for a given access token.
+ */
+export async function fetchGitHubUsername(token: string): Promise<string | undefined> {
+  try {
+    const res = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(8000), // The sign-in is done; its name is not worth a long wait.
+    });
+    if (!res.ok) return undefined;
+    const json = (await res.json()) as { login?: string };
+    return json.login;
+  } catch {
+    return undefined;
   }
 }

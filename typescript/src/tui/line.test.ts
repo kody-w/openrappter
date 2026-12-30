@@ -1,0 +1,68 @@
+import { expect, it } from 'vitest';
+import { Line } from './line.js';
+import { calm, clean, cut, Screen, tame, width, wrap } from './screen.js';
+import { renderMarkdown } from './markdown.js';
+
+const type = (line: Line, text: string) => { for (const letter of text) line.key(letter, { name: letter }); };
+
+it('edits as other shells do', () => {
+  const line = new Line();
+  type(line, 'one two three');
+  line.key(undefined, { name: 'w', ctrl: true }); expect(line.value).toBe('one two ');
+  line.key(undefined, { name: 'a', ctrl: true }); type(line, '>'); expect(line.value).toBe('>one two ');
+  line.key(undefined, { name: 'e', ctrl: true }); line.key(undefined, { name: 'y', ctrl: true }); expect(line.value).toBe('>one two three');
+  line.key(undefined, { name: 'left', meta: true }); line.key(undefined, { name: 'k', ctrl: true }); expect(line.value).toBe('>one two ');
+  line.value = 'a👩‍👩‍👧b'; line.key(undefined, { name: 'left' }); line.key(undefined, { name: 'backspace' }); expect(line.value).toBe('ab');
+});
+
+it('goes through what was sent, and back to what was begun', () => {
+  const line = new Line();
+  for (const text of ['one', 'two', 'two']) { line.value = text; line.take(); }
+  type(line, 'dra');
+  const up = () => line.key(undefined, { name: 'up' }), down = () => line.key(undefined, { name: 'down' });
+  up(); expect(line.value).toBe('two'); up(); up(); expect(line.value).toBe('one'); down(); down(); expect(line.value).toBe('dra');
+  line.value = 'long one\nx\nlong two'; up(); up(); type(line, '!'); expect(line.value).toBe('l!ong one\nx\nlong two');
+});
+
+it('sends at Enter, but not in a paste, after a backslash or with Alt', () => {
+  const line = new Line();
+  line.key(undefined, { name: 'paste-start' });
+  for (const [typed, key] of [['a', { name: 'a', sequence: 'a' }], ['\r', { name: 'return', sequence: '\r' }], ['b', { name: 'b', sequence: 'b' }]] as const) expect(line.key(typed, key)).toBeUndefined();
+  line.key(undefined, { name: 'paste-end' }); expect(line.value).toBe('a\nb');
+  type(line, '\\'); expect(line.key('\r', { name: 'return' })).toBe('redraw'); expect(line.value).toBe('a\nb\n');
+  line.key('\r', { name: 'return', meta: true }); expect(line.value).toBe('a\nb\n\n');
+  expect(line.key('\r', { name: 'return' })).toBe('send');
+  expect(line.key('\x07', { name: 'g', ctrl: true })).toBeUndefined();
+});
+
+it('says where the cursor is, also in wide letters and long lines, and keeps it in sight', () => {
+  const line = new Line();
+  line.value = '日本語'; expect(line.view(20, 5)).toEqual({ lines: ['日本語'], at: [0, 6] });
+  line.value = 'x'.repeat(20); expect(line.view(20, 5)).toEqual({ lines: ['x'.repeat(20), ''], at: [1, 0] });
+  line.value = 'a b c d e f'; expect(line.view(4, 9).lines.join('')).toBe('a b c d e f');
+  line.value = Array.from({ length: 30 }, (_, at) => `l${at}`).join('\n'); expect(line.view(20, 5)).toEqual({ lines: ['l25', 'l26', 'l27', 'l28', 'l29'], at: [4, 3] });
+});
+
+it('breaks and cuts text to the width that is there', () => {
+  expect(wrap('one two three', 8)).toEqual(['one two', 'three']);
+  expect(wrap('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
+  expect(wrap('\x1b[1mone two\x1b[22m three', 8).map(width)).toEqual([7, 5]);
+  for (const line of wrap('日本語 is wide 🦖🦖🦖🦖🦖', 7)) expect(width(line)).toBeLessThanOrEqual(7);
+  expect(cut('one two three', 8)).toBe('one two…'); expect(cut('short', 8)).toBe('short');
+  expect(clean('a\x1b[31mb\tc\x07\r\nd')).toBe('ab  c\nd'); expect(clean('\x1b[31mred\x07 and more')).toBe('red and more');
+  expect(tame('\x1b]0;title\x07a\x1b]52;c;aGk=\x1b\\b\x1b[2J\x1b[Hc\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\x1bc\td\re\x9b31mf')).toBe('abclink\tdef');
+  expect(calm('\x1b[1mbold\x1b[22m\x1b]0;t\x07\x1b[2J \x1b\x1b[0m[2Jx')).toBe('\x1b[1mbold\x1b[22m \x1b[0m[2Jx');
+  expect(tame('never closed: \x1b]0;lost\nthe next line stays')).toBe('never closed: \nthe next line stays');
+});
+
+it('draws the lines below anew, and leaves what stands above', () => {
+  let out = '';
+  const screen = new Screen({ write: text => { out += text; }, columns: 40, rows: 10 });
+  screen.show({ lines: ['a', 'b', 'c'], at: [1, 2] }); expect(out).toContain('a\nb\nc\x1b[1A\r\x1b[2C');
+  out = ''; screen.print('said'); expect(out).toContain('\x1b[1A\r\x1b[Jsaid\na\nb\nc');
+  out = ''; screen.clear(); expect(out).toBe('\x1b[1A\r\x1b[J');
+});
+
+it('shows a block of code as it is', () => {
+  expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
+});

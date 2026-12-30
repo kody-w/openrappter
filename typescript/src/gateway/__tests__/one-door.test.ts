@@ -28,7 +28,7 @@ it('answers with what a Brainstem answers with', async () => {
   expect(await post({ user_input: 'hi', session_id: 's1' })).toEqual({ response: 'hi!', session_id: 's1', agent_logs: '[Weather] {"now":51}\n[Shell] ok',
     voice_mode: true, voice_response: 'said', model: 'model-b', requested_model: 'model-a' });
   expect(await (await fetch(`${at}/health`)).json()).toMatchObject({ status: 'ok', version: expect.any(String), model: 'model-a', voice_mode: false, agents: ['Weather', 'Shell'] });
-  expect(await (await fetch(`${at}/version`)).json()).toEqual({ version: expect.any(String) });
+  expect(await (await fetch(`${at}/version`)).json()).toEqual({ version: expect.any(String), run: expect.any(String) });
 });
 
 it('does not tell a stranger what it can do', async () => {

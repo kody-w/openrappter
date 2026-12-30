@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## The Goal
 
 An adaptive digital organism that builds itself, on the bones the owner laid down. Before starting or merging anything, ask
-whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision). Most of it
+whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision). What it is for, and what must hold: [the product](docs/product.md). Most of it
 was designed before: read [what the owner has already laid down](docs/canon.md) before designing anything.
 
 ## Development Philosophy
@@ -15,7 +15,7 @@ Make a plan, write test cases, build the application, run those tests until the 
 ## Remote-First Design
 
 Assume the owner is away from every machine (see `docs/remote-first.md`). Consent and sign-in reach the phone; nothing
-waits silently on a local screen; a step that truly needs hands is queued with `openrappter visit add` and batched for
+waits silently on a local screen; a step that truly needs hands is queued with `raptr visit add` and batched for
 the owner's next short window at that machine. Prefer outbound connections and pull over inbound listeners.
 
 ## The Human Is the Bottleneck
@@ -343,13 +343,10 @@ All demos are deterministic (mock agents, no LLM calls). Each demo runner create
 
 ## Architecture: Skills (ClawHub)
 
-Skills are `SKILL.md` files stored in `~/.openrappter/skills/`. Skills get wrapped as `ClawHubSkillAgent` instances (extending `BasicAgent`).
+Skills are `SKILL.md` files stored in `~/.openrappter/skills/`.
 
-- `ClawHubClient` handles search/install/load via `npx clawhub@latest`
-- Skills can include executable `scripts/` directories (Python or shell)
-- Lock file at `~/.openrappter/skills/.clawhub/lock.json`
-- TypeScript: `src/clawhub.ts`, `src/skills/registry.ts`
-- Python: `openrappter/clawhub.py`
+- TypeScript lists and reads them, with those that come with it: `src/agents/SkillsAgent.ts`, `src/skills/bundled.ts`, `src/clawhub.ts` (reads one file)
+- Python: `openrappter/clawhub.py`. `ClawHubClient` searches and installs via `npx clawhub@latest` (lock file at `~/.openrappter/skills/.clawhub/lock.json`) and wraps skills as `ClawHubSkillAgent`; their `scripts/` can run
 
 ## Architecture: Other Key Systems
 
@@ -374,7 +371,6 @@ TypeScript and Python implementations are designed to mirror each other. When mo
 - `typescript/src/agents/GitAgent.ts` ↔ `python/openrappter/agents/git_agent.py`
 - `typescript/src/agents/CodeReviewAgent.ts` ↔ `python/openrappter/agents/code_review_agent.py`
 - `typescript/src/agents/WebAgent.ts` ↔ `python/openrappter/agents/web_agent.py`
-- `typescript/src/clawhub.ts` ↔ `python/openrappter/clawhub.py`
 
 Parity tests: `typescript/src/__tests__/parity/` and `python/tests/` (broadcast, router, subagent, pipeline, git_agent, code_review, web_agent).
 

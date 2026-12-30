@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
-import { call, unreachable } from './client.js';
+import { call, ownProgram, unreachable } from './client.js';
 import { checkpoint, install, log, restore } from './fold.js';
 import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
 import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
-import { cap, comparison, decideOwners, discoverRepos, isBundleOf, permissions, sameRepo } from './repos.js';
+import { cap, comparison, decideOwners, discoverRepos, hash, isBundleOf, permissions, sameRepo } from './repos.js';
 import { config, peers, save, type LocalPeer, type Peer } from './peers.js';
 import { isTending, store } from './rest-store.js';
 import { folding, inTurn, type Kind } from './turns.js';
@@ -435,11 +435,23 @@ export async function exchange(local: LocalPeer, peer: Peer, only?: string[], of
 }
 
 export const requestItems = z.object({ id: z.string().uuid(), items: z.union([memoryRequest, reference]).array().max(8) });
+/** What was over the limit for one transfer, with the commits the other had then. It asks again at every check-in. */
+const tooBig = new Set<string>();
 export async function sendItems(local: LocalPeer, peer: Peer, request: z.infer<typeof requestItems>) {
   let size = 0;
   const payloads = [];
   for (const i of request.items) {
-    const payload = await release(local.home, peer, i);
+    // A repository comes alone in its request (wanted), so nothing else waits on this answer.
+    const asked = hash(JSON.stringify([local.home, peer.id, i]));
+    if (tooBig.has(asked)) return;
+    let payload;
+    try { payload = await release(local.home, peer, i); }
+    catch (error) {
+      if (i.kind !== 'repo' || !ownProgram(error) || (error as NodeJS.ErrnoException).code !== 'ENOBUFS') throw error;
+      tooBig.add(asked);
+      console.warn(`${i.name} is too big to send to ${peer.name}: what is new in it is over ${cap / 1024 ** 2} MB. It stays here until one of the two copies changes.`);
+      return;
+    }
     size += JSON.stringify(payload).length;
     if (size > 7_500_000) throw new Error('Transfer too large');
     payloads.push(payload);

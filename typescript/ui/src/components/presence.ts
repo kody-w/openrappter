@@ -1,6 +1,5 @@
 /**
- * Presence / Health View Component
- * Gateway status, health checks, and connected instances.
+ * Health: is everything working on this computer, and if not, what to do about it.
  */
 
 import { LitElement, html, css, nothing } from 'lit';
@@ -8,270 +7,80 @@ import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 import type { GatewayStatus, HealthResponse } from '../types.js';
 
+type Said = [name: string, good: string, bad: string, view?: string];
+/** What the gateway checks, in the order a person would ask. `null` is not known yet; `busy` is no fault and not shown. */
+const CHECKS: Record<string, Said> = {
+  gateway: ['OpenRappter itself', 'Running', 'It is not taking connections. The log says why.'],
+  copilot: ['AI model', 'It answered the last time it was asked', 'It cannot answer right now. Scheduled jobs and agents go on without it, and questions you ask are kept for later.', 'chat'],
+  storage: ['Room on the disk', 'Enough', 'Almost full, or the folder ~/.openrappter cannot be written. In the chat, say: CleanUp'],
+  channels: ['Channels', 'Nothing wrong', 'One that you set up could not connect', 'channels'],
+  agents: ['Agents', 'Loaded', 'They could not be loaded. The log says why.', 'logs'],
+};
+
 @customElement('openrappter-presence')
 export class OpenRappterPresence extends LitElement {
   static styles = css`
-    :host {
-      display: block;
-      padding: 1.5rem 2rem;
+    :host { display: block; padding: 1.5rem; max-width: 48rem; }
+    h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.25rem; }
+    p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
+    ul { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-secondary); }
+    li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.75rem 1rem; line-height: 1.5; }
+    li + li { border-top: 1px solid var(--border); }
+    li strong { width: 1.5rem; text-align: center; }
+    li div { flex: 1; }
+    li span { display: block; color: var(--text-secondary); font-size: 0.875rem; }
+    button {
+      font: inherit; font-size: 0.8125rem; padding: 0.375rem 0.75rem; cursor: pointer; border-radius: 0.375rem;
+      color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border);
     }
-
-    .page-header { margin-bottom: 1.25rem; }
-    .page-header h2 { font-size: 1.25rem; font-weight: 600; margin-bottom: 0.25rem; }
-    .page-header p { font-size: 0.875rem; color: var(--text-secondary); }
-
-    .overall-banner {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      padding: 1rem 1.25rem;
-      border-radius: 0.5rem;
-      margin-bottom: 1.25rem;
-    }
-
-    .overall-banner.ok {
-      background: rgba(16, 185, 129, 0.1);
-      border: 1px solid rgba(16, 185, 129, 0.3);
-    }
-
-    .overall-banner.degraded {
-      background: rgba(245, 158, 11, 0.1);
-      border: 1px solid rgba(245, 158, 11, 0.3);
-    }
-
-    .overall-banner.error {
-      background: rgba(239, 68, 68, 0.1);
-      border: 1px solid rgba(239, 68, 68, 0.3);
-    }
-
-    .overall-icon { font-size: 2rem; }
-
-    .overall-text h3 {
-      font-size: 1.125rem;
-      font-weight: 700;
-      text-transform: uppercase;
-    }
-
-    .overall-banner.ok .overall-text h3 { color: var(--accent); }
-    .overall-banner.degraded .overall-text h3 { color: var(--warning); }
-    .overall-banner.error .overall-text h3 { color: var(--error); }
-
-    .overall-text p {
-      font-size: 0.8125rem;
-      color: var(--text-secondary);
-      margin-top: 0.125rem;
-    }
-
-    .cards-row {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 1rem;
-      margin-bottom: 1.5rem;
-    }
-
-    .card {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      padding: 1.25rem;
-    }
-
-    .card-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 1rem;
-    }
-
-    .card-title {
-      font-weight: 600;
-      font-size: 1rem;
-    }
-
-    .btn {
-      padding: 0.375rem 0.75rem;
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      background: var(--bg-tertiary);
-      color: var(--text-primary);
-      font-size: 0.75rem;
-      cursor: pointer;
-    }
-
-    .btn:hover { background: var(--border); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    .stat-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.75rem;
-    }
-
-    .stat-item {
-      padding: 0.75rem;
-      background: var(--bg-primary);
-      border-radius: 0.375rem;
-    }
-
-    .stat-label {
-      font-size: 0.6875rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-secondary);
-      margin-bottom: 0.25rem;
-    }
-
-    .stat-value {
-      font-size: 1.25rem;
-      font-weight: 700;
-      font-family: 'SF Mono', monospace;
-    }
-
-    .checks-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0.375rem;
-    }
-
-    .check-item {
-      display: flex;
-      align-items: center;
-      gap: 0.625rem;
-      padding: 0.5rem 0.625rem;
-      background: var(--bg-primary);
-      border-radius: 0.375rem;
-      font-size: 0.875rem;
-    }
-
-    .check-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-
-    .check-dot.ok { background: var(--accent); }
-    .check-dot.error { background: var(--error); }
-    .check-dot.unknown { background: var(--text-secondary); }
-
-    .check-name { flex: 1; text-transform: capitalize; }
-    .check-status { font-size: 0.75rem; color: var(--text-secondary); }
-
-    .empty-state {
-      text-align: center;
-      padding: 3rem;
-      color: var(--text-secondary);
-    }
+    button:hover { border-color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wrong { color: var(--error); }
   `;
 
   @state() private status: GatewayStatus | null = null;
   @state() private health: HealthResponse | null = null;
-  @state() private loading = true;
+  @state() private error = '';
+  private timer?: ReturnType<typeof setInterval>;
+
+  private readonly load = async () => {
+    try {
+      [this.status, this.health] = await Promise.all([gateway.call<GatewayStatus>('status'), gateway.call<HealthResponse>('health')]);
+      this.error = '';
+    } catch (e) { this.error = `OpenRappter does not answer: ${e instanceof Error ? e.message : String(e)}`; }
+  };
 
   connectedCallback() {
     super.connectedCallback();
-    this.refresh();
+    gateway.on('connected', this.load);
+    this.timer = setInterval(() => { if (!document.hidden) void this.load(); }, 10_000);
+    void this.load();
   }
 
-  private async refresh() {
-    this.loading = true;
-    try {
-      const [s, h] = await Promise.allSettled([
-        gateway.call<GatewayStatus>('status'),
-        gateway.call<HealthResponse>('health'),
-      ]);
-      this.status = s.status === 'fulfilled' ? s.value : null;
-      this.health = h.status === 'fulfilled' ? h.value : null;
-    } catch { /* ignore */ }
-    this.loading = false;
+  disconnectedCallback() {
+    clearInterval(this.timer);
+    gateway.off('connected', this.load);
+    super.disconnectedCallback();
   }
 
-  private formatUptime(seconds: number): string {
-    const d = Math.floor(seconds / 86400);
-    const h = Math.floor((seconds % 86400) / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    if (d > 0) return `${d}d ${h}h`;
-    if (h > 0) return `${h}h ${m}m`;
-    return `${m}m`;
+  private go(view: string) {
+    this.dispatchEvent(new CustomEvent('navigate', { detail: { view }, bubbles: true, composed: true }));
   }
 
   render() {
-    if (this.loading) return html`<div class="empty-state">Loading system status…</div>`;
-
-    const overallStatus = this.health?.status ?? 'ok';
-    const statusIcons: Record<string, string> = { ok: '✅', degraded: '⚠️', error: '❌' };
-
+    const checks = (this.health?.checks ?? {}) as Record<string, unknown>;
+    const wrong = Object.keys(CHECKS).filter(name => checks[name] === false).length;
     return html`
-      <div class="page-header">
-        <h2>System Health</h2>
-        <p>Gateway status, health checks, and diagnostics.</p>
-      </div>
-
-      ${this.health
-        ? html`
-            <div class="overall-banner ${overallStatus}">
-              <span class="overall-icon">${statusIcons[overallStatus] ?? '❓'}</span>
-              <div class="overall-text">
-                <h3>${overallStatus}</h3>
-                <p>Last checked ${new Date(this.health.timestamp).toLocaleTimeString()}</p>
-              </div>
-            </div>
-          `
-        : nothing}
-
-      <div class="cards-row">
-        ${this.status
-          ? html`
-              <div class="card">
-                <div class="card-header">
-                  <span class="card-title">Gateway Status</span>
-                  <button class="btn" ?disabled=${this.loading} @click=${() => this.refresh()}>
-                    Refresh
-                  </button>
-                </div>
-                <div class="stat-grid">
-                  <div class="stat-item">
-                    <div class="stat-label">Port</div>
-                    <div class="stat-value">${this.status.port}</div>
-                  </div>
-                  <div class="stat-item">
-                    <div class="stat-label">Connections</div>
-                    <div class="stat-value">${this.status.connections}</div>
-                  </div>
-                  <div class="stat-item">
-                    <div class="stat-label">Uptime</div>
-                    <div class="stat-value">${this.formatUptime(this.status.uptime)}</div>
-                  </div>
-                  <div class="stat-item">
-                    <div class="stat-label">Version</div>
-                    <div class="stat-value">${this.status.version ?? '1.4.0'}</div>
-                  </div>
-                </div>
-              </div>
-            `
-          : nothing}
-
-        ${this.health
-          ? html`
-              <div class="card">
-                <div class="card-header">
-                  <span class="card-title">Health Checks</span>
-                </div>
-                <div class="checks-list">
-                  ${Object.entries(this.health.checks).map(
-                    ([name, ok]) => html`
-                      <div class="check-item">
-                        <span class="check-dot ${ok === true ? 'ok' : ok === false ? 'error' : 'unknown'}"></span>
-                        <span class="check-name">${name}</span>
-                        <span class="check-status">${ok === true ? 'Pass' : ok === false ? 'Fail' : 'Unknown'}</span>
-                      </div>
-                    `,
-                  )}
-                </div>
-              </div>
-            `
-          : nothing}
-      </div>
+      <h2>${this.error ? 'No answer' : !this.health ? 'Looking…' : wrong ? wrong === 1 ? 'One thing needs a look' : `${wrong} things need a look` : 'Everything is working'}</h2>
+      ${this.error ? html`<p role="alert" class="wrong">${this.error}</p>` : this.health ? html`
+        <p>Looked at ${new Date(this.health.timestamp).toLocaleTimeString()}. This is about OpenRappter. For the computer itself, <button @click=${() => this.dispatchEvent(new CustomEvent('navigate', { detail: { view: 'chat', text: 'Health' }, bubbles: true, composed: true }))}>ask the Health agent</button></p>
+        <ul>${Object.entries(CHECKS).filter(([name]) => name in checks).map(([name, [title, good, bad, view]]) => html`
+          <li>
+            <strong aria-hidden="true">${checks[name] === false ? '⚠️' : checks[name] === true ? '✅' : '•'}</strong>
+            <div>${title}<span class=${checks[name] === false ? 'wrong' : ''}>${checks[name] === false ? bad : checks[name] === true ? good : 'Not asked anything yet since the start'}</span></div>
+            ${checks[name] === false && view ? html`<button @click=${() => this.go(view)}>Open</button>` : nothing}
+          </li>`)}</ul>` : nothing}
+      ${this.status ? html`<p>Version ${this.status.version ?? 'not known'} · port ${this.status.port} · ${this.status.connections} open ${this.status.connections === 1 ? 'connection' : 'connections'}</p>` : nothing}
     `;
   }
 }

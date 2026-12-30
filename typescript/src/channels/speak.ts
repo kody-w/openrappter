@@ -10,8 +10,13 @@ async function say(text: string, options: string[]) {
   await saying;
 }
 
-/** Say it aloud on this Mac. Where it cannot, it stays silent. */
-export const speakAloud = (text: string) => say(text, []).catch(() => {});
+/** Say it aloud on this Mac, in this voice when it is there. Where it cannot, it stays silent. */
+export const speakAloud = (text: string, voice?: string) => (voice ? say(text, ['-v', voice]).catch(() => say(text, [])) : say(text, [])).catch(() => {});
+
+/** What of an answer can be heard: no code, no addresses, no marks. */
+export const forSpeech = (text: string) => text
+  .replace(/```[\s\S]*?```/g, '').replace(/`[^`]+`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[#*_~>]/g, '')
+  .replace(/https?:\/\/\S+/g, '').trim().replace(/\n+/g, '. ').slice(0, 500);
 
 /** Play a sound file with whatever this system has. The name is an argument. */
 export async function play(file: string): Promise<void> {

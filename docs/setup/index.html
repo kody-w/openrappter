@@ -92,7 +92,7 @@ ls ~/.local/bin/openrappter ~/.openrappter/typescript/dist/index.js</pre>
     <p>Run the installer in the background and keep reading its output:</p>
 <pre>curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --no-prompt --no-onboard</pre>
     <p>When it prints <code>enter the code XXXX-XXXX</code> (also in <code>~/.openrappter/logs/brainstem-installer.log</code>), tell the person: <em>"Open github.com/login/device and type this code: XXXX-XXXX."</em> Wait until they say they did it. The installer waits up to 10 minutes.</p>
-    <p>If it says the Brainstem could not be installed (usually Python 3.11 is missing), explain it in one sentence and offer the choice: install Python 3.11 from <a href="https://www.python.org/downloads/">python.org</a> (needs their admin password) and run the installer again, or carry on with OpenRappter's own sign-in by running <code>openrappter onboard</code> together.</p>
+    <p>If it says the Brainstem could not be installed (usually Python 3.11 is missing), explain it in one sentence and offer the choice: install Python 3.11 from <a href="https://www.python.org/downloads/">python.org</a> (needs their admin password) and run the installer again, or carry on with OpenRappter's own sign-in by running <code>raptr onboard</code> together.</p>
 
     <h3>3. Make the command available</h3>
 <pre>export PATH="$HOME/.local/bin:$PATH"</pre>
@@ -103,7 +103,7 @@ ls ~/.local/bin/openrappter ~/.openrappter/typescript/dist/index.js</pre>
     <p>If it is not signed in, sign in for them, never send them to a Terminal: if the Brainstem is running, use its sign-in (<code>curl -s -X POST http://localhost:7071/login</code> returns a code; relay it, wait for their yes, then check <code>curl -s http://localhost:7071/login/status</code>). Otherwise run <code>~/.local/bin/openrappter onboard</code> yourself in the background, relay the code it prints, and wait. Then run this check again.</p>
 
     <h3>5. Offer to help</h3>
-    <p>Ask: <em>"Do you want OpenRappter to help set up this computer?"</em> If yes, start with <code>openrappter "What can you help me set up on this computer?"</code> and go through what it suggests together, one thing at a time, asking before each change.</p>
+    <p>Ask: <em>"Do you want OpenRappter to help set up this computer?"</em> If yes, start with <code>raptr "What can you help me set up on this computer?"</code> and go through what it suggests together, one thing at a time, asking before each change.</p>
   </details>
 </section>
 </div>

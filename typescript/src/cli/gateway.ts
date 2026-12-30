@@ -1,9 +1,10 @@
 import { connect } from 'node:net';
+import { RUN } from '../gateway/run.js';
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -17,7 +18,7 @@ import { addVisit } from '../visits/index.js';
 import { endWhenFrozen } from '../infra/frozen.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
-import { allowGateway } from './lease.js';
+import { allowGateway, held } from './lease.js';
 import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
@@ -158,7 +159,7 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
     return `Gateway autostart ${installed ? 'on' : 'off'}: ${file}`;
   } catch (error) {
     if (!['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    const visit = addVisit(`Allow access to the user Startup folder and retry openrappter gateway autostart ${mode}`,
+    const visit = addVisit(`Allow access to the user Startup folder and retry raptr gateway autostart ${mode}`,
       { why: 'Windows blocked gateway autostart configuration' });
     throw new Error(`Startup folder access denied. Queued visit ${visit.id} on ${visit.machine}.`);
   }
@@ -170,6 +171,19 @@ function lanReady() {
     const socket = createConnection(socketPath(homeDir()));
     const finish = (ready: boolean) => { socket.destroy(); resolve(ready); };
     socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1000, () => finish(false));
+  });
+}
+
+/**
+ * Whether the gateway, known to be up, runs without its LAN listener although LAN is on, as when another program (the Mac
+ * app) holds the port. A restart cannot mend that. One that is only slow to answer has it.
+ */
+export function lanMissing(home: string) {
+  if (!config(home).lan.enabled) return false;
+  return new Promise<boolean>(resolve => {
+    const socket = createConnection(socketPath(home));
+    const finish = (missing: boolean) => { socket.destroy(); resolve(missing); };
+    socket.once('connect', () => finish(false)).once('error', () => finish(true)).setTimeout(1000, () => finish(false));
   });
 }
 
@@ -230,60 +244,107 @@ export function crashNote(error: unknown, own = here) {
 }
 
 // Address this run, never a possibly recycled PID from another worker.
-export function watchGatewayStop(port: number) {
+/** `jobs`: this gateway runs scheduled jobs, so other processes may bring it some. */
+export function watchGatewayStop(port: number, jobs = true) {
   const home = homeDir();
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const file = join(home, 'gateway-run.json');
-  const id = randomUUID();
+  const id = RUN; // What /version answers too, so a stop finds this run also when it could not be written down.
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
-  save(file, run);
-  watchFile(request, { interval: 200, persistent: false }, current => {
-    if (current.isFile()) process.emit('SIGINT');
-  });
+  const run = JSON.stringify({ id, ...(jobs ? { run: RUN } : {}), port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
+  const note = () => {
+    try { save(file, run); return true; } catch (error) {
+      if (!['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      rmSync(file, { force: true }); // It names a run that is over. Removing works on a full disk too.
+      return false;
+    }
+  };
+  if (!note()) {
+    console.warn('The disk is full. OpenRappter runs, and writes down that it does as soon as there is room.');
+    const again = setInterval(() => { try { if (note()) clearInterval(again); } catch { /* The next time. */ } }, 5000);
+    again.unref();
+  }
+  const noted = () => { try { return readFileSync(file, 'utf8') === run; } catch { return false; } };
+  // Looked at, not watched: a watch says nothing of a request that lies there already, as one made while this was still starting.
+  const listening = setInterval(() => {
+    if (!existsSync(request)) return;
+    clearInterval(listening);
+    // Without a note, whoever asks sees by this that it is the right one. With one the request stays, as `finish-update.cjs` reads it.
+    // Windows may still hold the file, and the stop counts all the same.
+    if (!noted()) try { rmSync(request, { force: true }); } catch { /* It goes when this ends. */ }
+    process.emit('SIGINT');
+  }, 200);
+  listening.unref();
   process.once('exit', () => {
     rmSync(request, { force: true });
     if (existsSync(file) && readFileSync(file, 'utf8') === run) rmSync(file);
   });
 }
 
-export async function stopGateway() {
+export async function stopGateway(taken = TAKEN_LIMIT) {
   endKeeping();
   const file = join(homeDir(), 'gateway-run.json');
-  if (!existsSync(file)) {
-    if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
-    return;
-  }
-  const { id, port } = JSON.parse(readFileSync(file, 'utf8'));
-  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !Number.isInteger(port)) throw new Error('Invalid gateway run');
+  const noted = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown; port?: unknown; run?: unknown } : undefined;
+  if (noted && (!isRun(noted.id) || !Number.isInteger(noted.port))) throw new Error('Invalid gateway run');
+  const port = noted ? noted.port as number : Number(process.env.OPENRAPPTER_PORT?.trim() || 18790);
   if (!await gatewayAlive(port)) return;
-  if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
-    // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
-    const unit = unixFile(process.platform);
-    if (readFileSync(unit, 'utf8') === unitContents(process.platform)) {
-      const domain = `gui/${process.getuid?.()}`;
-      let loaded = true;
-      try { run('launchctl', ['print', `${domain}/${label()}`]); } catch { loaded = false; }
-      if (loaded) run('launchctl', ['bootout', domain, unit]);
-    }
+  // A gateway that started on a full disk could not write down its run. It says which one it is, and takes a stop that lies in its own home.
+  // Another home's gateway never looks here, so it is left running.
+  let running = await runAt(port);
+  for (let i = 0; !noted && !running && i < 3; i++) { await sleep(1000); running = await runAt(port); }
+  const unnoted = running !== undefined && (!noted || typeof noted.run === 'string' && noted.run !== running);
+  const foreign = () => new Error('Gateway not managed by this home; left running.');
+  if (!noted && !unnoted) {
+    if (!await gatewayAlive(port)) return; // It ended meanwhile.
+    throw foreign();
   }
-  if (!await gatewayAlive(port)) return;
+  const id = unnoted ? running! : noted!.id as string;
   const request = join(homeDir(), `stop-${id}.json`);
-  save(request, 'true');
+  const ask = () => writeFileSync(request, '', { mode: 0o600 }); // Empty, so that it can be asked on a full disk too.
   // The run is over when its file is gone, or names a new run because a supervisor already started the next one.
-  const over = () => {
+  const over = async () => {
+    if (unnoted) { const now = await runAt(port); return now ? now !== id : !await portHeld(port); }
     try { return JSON.parse(readFileSync(file, 'utf8')).id !== id; }
     catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   };
   try {
+    if (unnoted) { // First whether it is this home's at all: until then this home's own service is left alone too.
+      ask();
+      for (const until = Date.now() + taken; existsSync(request) && !await over(); await sleep(200)) if (Date.now() > until) throw foreign();
+    }
+    unloadService();
+    if (!unnoted) {
+      if (!await gatewayAlive(port)) return;
+      ask();
+    }
     const deadline = Date.now() + STOP_LIMIT;
-    while (!over() && Date.now() < deadline) await sleep(200);
-    if (!over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
+    while (!await over() && Date.now() < deadline) await sleep(200);
+    if (!await over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/** On a Mac a KeepAlive job must be unloaded, not just stopped. Its login file stays installed. */
+function unloadService() {
+  if (process.platform !== 'darwin' || !existsSync(unixFile(process.platform))) return;
+  const unit = unixFile(process.platform);
+  if (readFileSync(unit, 'utf8') !== unitContents(process.platform)) return;
+  const domain = `gui/${process.getuid?.()}`;
+  try { run('launchctl', ['print', `${domain}/${label()}`]); } catch { return; }
+  run('launchctl', ['bootout', domain, unit]);
 }
 
 /** A frozen gateway on a busy machine was seen silent for 165 s; it reads the request when it comes back. */
 const STOP_LIMIT = 180_000;
+/** So long a gateway may take to see that it is asked, before it is taken for another home's. */
+const TAKEN_LIMIT = 60_000;
+const isRun = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
+/** The run of the gateway that answers there. Undefined when it says none. */
+const runAt = async (port: number): Promise<string | undefined> => {
+  try {
+    const { run } = await (await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000), redirect: 'error' })).json() as { run?: unknown };
+    return isRun(run) ? run : undefined;
+  } catch { return undefined; }
+};
 
 /**
  * Is a gateway there, even one too busy to answer? The system accepts connections for a frozen process, so a held
@@ -300,7 +361,7 @@ export async function gatewayAlive(port: number, wait = 3000): Promise<boolean> 
  * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
  * gateway back by itself; starting a second copy beside it would fight over the port.
  */
-const portHeld = (port: number) => new Promise<boolean>(resolve => {
+export const portHeld = (port: number) => new Promise<boolean>(resolve => {
   const socket = connect({ host: '127.0.0.1', port });
   const done = (held: boolean) => { socket.destroy(); resolve(held); };
   socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
@@ -315,7 +376,8 @@ function gatewayProcesses(): number[] {
   } catch { return []; }
 }
 
-export async function restartGateway() {
+/** `withoutLan`: its LAN listener was missing before, so it is not waited for. */
+export async function restartGateway(withoutLan = false) {
   const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
   // While a gateway is there, any other process beside it was left behind and is not the next one coming up. With
   // none there, a process that already exists may still be starting, so it counts.
@@ -332,14 +394,15 @@ export async function restartGateway() {
       await sleep(500);
     }
   }
-  await startGateway(true);
+  await startGateway(true, withoutLan);
 }
 
-export async function startGateway(quiet = false) {
+export async function startGateway(quiet = false, withoutLan = false) {
+  let again: (() => void) | undefined;
   if (!await gatewayRunning()) {
     const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore',
-        env: { ...process.env, OPENRAPPTER_KEEPER: 'ask' } });
+        env: { ...process.env, OPENRAPPTER_KEEPER: 'ask', OPENRAPPTER_FINISHING: undefined } });
       await once(child, 'spawn');
       child.unref();
     };
@@ -354,20 +417,71 @@ export async function startGateway(quiet = false) {
         catch { await detached(); } // No login session or no agent: run it directly.
       }
     } else {
-      // No user systemd (WSL without systemd, root with a custom HOME): run it directly.
-      try { run('systemctl', ['--user', 'start', basename(unixFile(process.platform))]); }
-      catch { await detached(); }
+      const unit = basename(unixFile(process.platform)), start = () => run('systemctl', ['--user', 'start', unit]);
+      // The old one says it has ended a moment before it is gone. Until then systemd takes it for running, starts nothing,
+      // and then lets it rest, as it ended well: so once more when that is what happened.
+      try {
+        start();
+        again = () => {
+          if (execFileSync('systemctl', ['--user', 'show', '-p', 'ActiveState', '--value', unit], { encoding: 'utf8', timeout: 15_000 }).trim() !== 'inactive') return;
+          again = undefined;
+          start();
+        };
+      } catch { await detached(); } // No user systemd (WSL without systemd, root with a custom HOME): run it directly.
     }
   }
   const deadline = Date.now() + 30_000;
   do {
-    if (await gatewayRunning() && await lanReady()) {
-      if (!quiet) console.log('Gateway ready.');
-      return;
+    if (await gatewayRunning()) {
+      again = undefined; // It came up. When it ends after this, somebody stopped it.
+      if (withoutLan || await lanReady()) {
+        if (!quiet) console.log('Gateway ready.');
+        return;
+      }
     }
     await sleep(250);
+    try { again?.(); } catch { again = undefined; }
   } while (Date.now() < deadline);
   throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
+}
+
+/** What has the port: this home's gateway, another one's, something that says nothing, another program, or nobody. */
+async function whoAnswers(port: number, run?: string): Promise<'ours' | 'other home' | 'silent' | 'program' | 'nobody'> {
+  const ask = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(3000) })).json() as Promise<{ checks?: { gateway?: boolean }; run?: string } | null>;
+  try {
+    if ((await ask('/health'))?.checks?.gateway !== true) return 'program';
+    const its = run && (await ask('/version').catch(() => null))?.run;
+    return its && its !== run ? 'other home' : 'ours';
+  } catch (error) {
+    if (!await portHeld(port)) return 'nobody';
+    return (error as Error).name === 'TimeoutError' ? 'silent' : 'program';
+  }
+}
+
+/** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing. */
+export async function gatewayStatus(home = homedir()): Promise<{ running: boolean; lines: string[] }> {
+  let noted: { port: number; run?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
+  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
+  const word = (process.env.OPENRAPPTER_PORT ?? '').trim() || '18790', set = Number(word);
+  if (!/^\d+$/.test(word) || set > 65535) return { running: false, lines: [`OPENRAPPTER_PORT is ${word}, and that is no port. Use a number up to 65535, such as 18790.`] };
+  let port = set, who = await whoAnswers(set, noted?.run);
+  if (noted && noted.port !== set) {
+    const there = await whoAnswers(noted.port, noted.run);
+    if (there === 'ours' || there === 'silent' && who === 'nobody') { port = noted.port; who = there; }
+  }
+  let lease: ReturnType<typeof held>;
+  try { lease = held('gateway'); } catch { /* unreadable: then nobody can say */ }
+  const says = {
+    ours: `OpenRappter runs: http://127.0.0.1:${port}`,
+    'other home': `An OpenRappter runs on port ${port}, but from another folder than ${homeDir()}.`,
+    silent: `Something has port ${port} and does not answer. It may be OpenRappter, very busy or stuck: raptr doctor`,
+    program: `OpenRappter does not run. Another program uses its port, ${port}.`,
+    nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: raptr gateway start',
+  }[who];
+  // The Mac app keeps a start file of its own. A second one would start a second gateway.
+  const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+  const installed = byApp || autostartInstalled();
+  return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
 }
 
 export function registerGatewayCommand(program: Command): void {
@@ -377,16 +491,20 @@ export function registerGatewayCommand(program: Command): void {
     .option('-p, --port <port>', 'Port number', process.env.OPENRAPPTER_PORT ?? '18790')
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
+    .enablePositionalOptions() // Or `gateway start --port 1` took this --port, ignored it and said the gateway was ready.
     .action(async (options) => {
+      const asked = options.port.trim() || '18790', port = Number(asked); // `set OPENRAPPTER_PORT=1 && …` leaves a space, an empty one is none.
+      if (!/^\d+$/.test(asked) || port > 65535) gateway.error(`${asked} is no port. Use a number up to 65535, such as 18790.`);
+      const word = options.bind.trim(), bind = ['loopback', '127.0.0.1', 'localhost'].includes(word) ? 'loopback' : ['all', '0.0.0.0'].includes(word) ? 'all' : undefined;
+      if (!bind) gateway.error(`--bind is loopback (this computer only) or all, not ${options.bind}.`);
       recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');
       const { doorsEnabled } = await import('../gateway/doors.js');
-      const port = parseInt(options.port, 10);
       const token = options.token || process.env.OPENRAPPTER_TOKEN;
       const server = new GatewayServer({
         doors: await doorsEnabled(),
         port,
-        bind: options.bind as 'loopback' | 'all',
+        bind,
         auth: token ? { mode: 'token', tokens: [token] } : { mode: 'none' },
       });
       process.on('SIGINT', async () => {
@@ -394,7 +512,7 @@ export function registerGatewayCommand(program: Command): void {
         process.exit(0);
       });
       await server.start();
-      watchGatewayStop(server.getStatus().port);
+      watchGatewayStop(server.getStatus().port, false);
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
   gateway.command('autostart <mode>')
@@ -405,18 +523,29 @@ export function registerGatewayCommand(program: Command): void {
       console.log(gatewayAutostart(mode));
     });
   for (const action of ['stop', 'restart']) {
-    gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
+    gateway.command(action).description(action === 'stop' ? 'Stop it' : 'Stop it and start it again').option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
       // A card that is resumed from files alone does not need this process (repos.ts).
       const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
-        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}\nIt waits for your answer, which a restart would lose. Answer it first: raptr needs list`);
       }
+      // Stopped by hand it stays stopped, also when an update was cut short just now.
+      const finishing = process.env.OPENRAPPTER_FINISHING;
+      delete process.env.OPENRAPPTER_FINISHING; // Not for the gateway this starts.
+      // A service that is not ours brings it back itself, and is waited for.
+      if (finishing && action === 'restart') return restartGateway(await lanMissing(homeDir()));
+      if (!finishing) rmSync(join(homeDir(), 'update', 'guard'), { force: true });
       await stopGateway();
       if (action === 'restart') await startGateway();
       else console.log('Gateway stopped.');
     });
   }
+  gateway.command('status').description('Whether it runs, and whether it starts with the computer').action(async () => {
+    const { running, lines } = await gatewayStatus();
+    console.log(lines.join('\n'));
+    if (!running) process.exitCode = 1;
+  });
   gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(() => startGateway());
 }

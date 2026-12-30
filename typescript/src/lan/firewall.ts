@@ -37,7 +37,7 @@ export async function offerFirewall(port: number, requested = false, exec = run,
     console.warn('Could not check Windows Firewall.');
   }
   if (remote) {
-    const visit = addVisit('Run openrappter lan on --firewall on a trusted Private network and approve Windows Firewall',
+    const visit = addVisit('Run raptr lan on --firewall on a trusted Private network and approve Windows Firewall',
       { why: `Allow incoming LAN connections on port ${port}; tasks can use outbound pull meanwhile` });
     console.log(`Using outbound pull. Windows Firewall visit ${visit.id} queued.`);
     return;
@@ -46,7 +46,7 @@ export async function offerFirewall(port: number, requested = false, exec = run,
   const yes = requested || (process.stdin.isTTY && process.stdout.isTTY &&
     await confirm({ message: 'Add this Windows Firewall rule now?', initialValue: false }) === true);
   if (!yes) {
-    console.log('To add it later, run openrappter lan on --firewall.');
+    console.log('To add it later, run raptr lan on --firewall.');
     return;
   }
   // Start-Process joins arguments into one string. Preserve literal paths across both shells.

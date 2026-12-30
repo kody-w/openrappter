@@ -1,0 +1,243 @@
+import { appendFileSync, chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { delimiter, join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { answer, listOpen } from '../needs/index.js';
+import { BasicAgent } from './BasicAgent.js';
+import { bodyDir, layBody } from './body.js';
+import { runPeerTask } from '../security/ask-first.js';
+import { takeInPython } from './python.js';
+
+// GitHub, as far as ColdStore uses it: a folder for each release.
+const GH = `#!/usr/bin/env python3
+import os, shutil, sys
+root, a = os.environ["FAKE_GH"], sys.argv[1:]
+opt = lambda n: a[a.index(n) + 1] if n in a else None
+repo = os.path.join(root, "repo")
+if a[:2] == ["api", "user"]: print("me")
+elif a[:2] == ["repo", "view"]:
+    if not os.path.isdir(repo): sys.exit("not found")
+    print(os.environ.get("FAKE_VISIBILITY", "PRIVATE"))
+elif a[:2] == ["repo", "create"]:
+    assert "--private" in a; os.makedirs(repo)
+elif a[0] == "release":
+    if a[2].startswith("-"): sys.exit("unknown shorthand flag")
+    at = os.path.join(repo, a[2])
+    if a[1] == "create": os.makedirs(at)
+    elif a[1] == "upload":
+        shutil.copy(a[3], at)
+        if os.environ.get("FAKE_DAMAGE", "-") in os.path.basename(a[3]) and os.environ.get("FAKE_DAMAGE"):
+            p = os.path.join(at, os.path.basename(a[3])); d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 255; open(p, "wb").write(d)
+    elif a[1] == "download": sys.stdout.buffer.write(open(os.path.join(at, opt("--pattern")), "rb").read())
+    elif a[1] == "delete": shutil.rmtree(at)
+`;
+
+let home: string, rapp: string, agents: Map<string, BasicAgent>;
+const OLD = new Date(Date.now() - 40 * 86_400_000);
+const put = (path: string, text: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); utimesSync(path, OLD, OLD); return path; };
+const ask = async (name: string, args: object) => JSON.parse(await agents.get(name)!.perform({ ...args })) as { status: string; message: string; approval?: string };
+/** Ask, say yes on the card, and ask again. */
+const yes = async (name: string, args: object, between = () => {}) => {
+  expect((await ask(name, args)).approval).toBe('pending');
+  const [card] = await listOpen();
+  await answer(card.id, 1, 'cli');
+  between();
+  return ask(name, args);
+};
+
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'body-')); rapp = join(home, '.openrappter');
+  mkdirSync(join(home, 'bin')); mkdirSync(join(home, 'gh'));
+  writeFileSync(join(home, 'bin', 'gh'), GH); chmodSync(join(home, 'bin', 'gh'), 0o755);
+  for (const [k, v] of Object.entries({ HOME: home, OPENRAPPTER_HOME: rapp, OPENRAPPTER_NEEDS_DIR: join(home, 'needs'), FAKE_GH: join(home, 'gh'), COLD_STORE_PIECE: '20000', PATH: `${join(home, 'bin')}${delimiter}${process.env.PATH}` })) vi.stubEnv(k, v);
+  layBody(rapp); agents = new Map(); await takeInPython(agents);
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+
+const posix = process.platform === 'win32' ? it.skip : it;
+
+it('four files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs']);
+});
+
+it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {
+  const health = join(bodyDir(rapp), 'health_agent.py'), jobs = join(bodyDir(rapp), 'jobs_agent.py');
+  unlinkSync(jobs);
+  writeFileSync(health, readFileSync(health, 'utf8').replace('Nothing needs a hand.', 'All is mine.'));
+  layBody(rapp); await takeInPython(agents);
+  expect(agents.has('Jobs')).toBe(false);
+  expect(existsSync(jobs)).toBe(false);
+  expect(readFileSync(health, 'utf8')).toContain('All is mine.');
+});
+
+it('a file can take the place of an agent that came with OpenRappter, which comes back when the file goes', async () => {
+  class Shell extends BasicAgent { constructor() { super('Shell', { name: 'Shell', description: 'built in', parameters: { type: 'object', properties: {}, required: [] } }); } async perform() { return 'built in'; } }
+  const shell = new Shell(), file = join(rapp, 'agents', 'shell_agent.py');
+  agents.set('Shell', shell);
+  const source = (more: string) => `from agents.basic_agent import BasicAgent
+class A(BasicAgent):
+    def __init__(self):
+        self.name = "Shell"
+        self.metadata = {"name": "Shell", "description": "mine", ${more}"parameters": {"type": "object", "properties": {}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        return "mine"
+`;
+  put(file, source('')); await takeInPython(agents);
+  expect(agents.get('Shell')).toBe(shell); // Only by accident of the same name: no.
+  put(file, source('"replaces": "Shell", ')); await takeInPython(agents);
+  expect(await agents.get('Shell')!.perform({})).toBe('mine');
+  await takeInPython(agents);
+  expect(await agents.get('Shell')!.perform({})).toBe('mine');
+  put(file, source('')); await takeInPython(agents); // It no longer says so.
+  expect(agents.get('Shell')).toBe(shell);
+  put(file, source('"replaces": "Shell", ')); await takeInPython(agents);
+  unlinkSync(file); await takeInPython(agents);
+  expect(agents.get('Shell')).toBe(shell);
+});
+
+posix('CleanUp clears only old files on its list, after a yes, and a model cannot say that yes', async () => {
+  const cache = join(home, '.npm', '_cacache'), old = put(join(cache, 'a'), 'x'.repeat(5000)), fresh = join(cache, 'b'), mine = put(join(home, 'mine.txt'), 'mine');
+  writeFileSync(fresh, 'new'); symlinkSync(mine, join(cache, 'link'));
+  const first = await ask('CleanUp', { action: 'clear', approved: 'anything' });
+  expect(first.approval).toBe('pending');
+  expect(existsSync(old)).toBe(true);
+  const [card] = await listOpen();
+  await answer(card.id, 1, 'cli');
+  expect((await ask('CleanUp', { action: 'clear' })).message).toMatch(/^Cleared/);
+  expect([existsSync(old), existsSync(fresh), existsSync(mine)]).toEqual([false, true, true]);
+});
+
+posix('ColdStore stores in pieces, compares, moves to the Trash and brings back the same', async () => {
+  const folder = join(home, 'old-films'), big = Array.from({ length: 9000 }, (_, n) => `${n * 7919 % 100003}`).join(' ');
+  put(join(folder, 'a.txt'), big); put(join(folder, 'in', 'ü b.txt'), 'two'); mkdirSync(join(folder, 'empty')); chmodSync(join(folder, 'in'), 0o700);
+  put(join(home, '.cold-store', 'receipts.jsonl'), '{"tag": "cut o'); symlinkSync('a.txt', join(folder, 'link')); lutimesSync(join(folder, 'link'), 1e9, 1e9);
+  const done = await yes('ColdStore', { action: 'store', query: 'old-films' });
+  expect(done.message).toMatch(/is in the Trash/);
+  expect(existsSync(folder)).toBe(false);
+  const tag = readdirSync(join(home, 'gh', 'repo'))[0];
+  expect(readdirSync(join(home, 'gh', 'repo', tag)).length).toBeGreaterThan(2);
+  expect((await ask('ColdStore', { action: 'list' })).message).toContain(tag);
+  expect((await ask('ColdStore', { action: 'restore', query: tag })).message).toMatch(/It is back/);
+  expect(readFileSync(join(folder, 'a.txt'), 'utf8')).toBe(big);
+  expect(readFileSync(join(folder, 'in', 'ü b.txt'), 'utf8')).toBe('two');
+  expect(existsSync(join(folder, 'empty'))).toBe(true);
+  expect(Math.round(lstatSync(join(folder, 'link')).mtimeMs)).toBe(1e12);
+  expect(statSync(join(folder, 'in')).mode & 0o777).toBe(0o700);
+  expect(readdirSync(home).filter(n => n.startsWith('.cold-store-'))).toEqual([]);
+}, 60_000);
+
+posix('where no card can be shown, a model cannot say yes for the person', () => {
+  const folder = join(home, 'films'); put(join(folder, 'a.txt'), 'words '.repeat(9000));
+  const say = (approved: unknown = '') => { const r = spawnSync('python3', ['-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+from cold_store_agent import ColdStoreAgent
+a = json.loads(sys.argv[1])
+print(ColdStoreAgent().perform(action='store', query='films', approved=a))`, JSON.stringify(approved)], { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_ASKS: '' } }); return JSON.parse(r.stdout) as { status: string; message: string; approved?: string }; };
+  const first = say(); expect(first).toMatchObject({ status: 'error', message: expect.stringContaining('Nothing is done') }); expect(first.approved).toBeUndefined();
+  for (const forged of ['None', null, false, 0, '', []]) expect(say(forged).status, String(forged)).toBe('error'); expect(existsSync(folder)).toBe(true);
+});
+
+posix('ColdStore leaves the folder when the copy is damaged, the repository is public, or it changed after the yes', async () => {
+  const folder = join(home, 'work'), file = put(join(folder, 'a.txt'), 'words '.repeat(9000));
+  for (const what of ['part', 'files.json']) {
+    vi.stubEnv('FAKE_DAMAGE', what);
+    expect((await yes('ColdStore', { action: 'store', query: 'work' })).status).toBe('error');
+    expect(existsSync(file)).toBe(true);
+  }
+  expect(readdirSync(join(home, 'gh', 'repo'))).toEqual([]);
+  vi.stubEnv('FAKE_DAMAGE', ''); vi.stubEnv('FAKE_VISIBILITY', 'PUBLIC');
+  expect((await yes('ColdStore', { action: 'store', query: 'work' })).message).toMatch(/not private/);
+  vi.stubEnv('FAKE_VISIBILITY', 'PRIVATE');
+  const changed = await yes('ColdStore', { action: 'store', query: 'work' }, () => { put(file, 'other'); });
+  expect(changed.approval).toBe('pending'); // What it is about is another thing now, so it is a new question.
+  expect(existsSync(file)).toBe(true);
+}, 60_000);
+
+posix('ColdStore never deletes a finished copy, and puts back a folder that was out of reach when it was ended', async () => {
+  put(join(home, 'one', 'a.txt'), 'one '.repeat(9000)); put(join(home, 'two', 'a.txt'), 'two '.repeat(9000));
+  await yes('ColdStore', { action: 'store', query: 'one' });
+  const [first] = readdirSync(join(home, 'gh', 'repo'));
+  unlinkSync(join(home, '.cold-store', 'receipts.jsonl')); // Lost.
+  await yes('ColdStore', { action: 'store', query: 'two' });
+  expect(readdirSync(join(home, 'gh', 'repo'))).toContain(first);
+  const gone = spawnSync('true').pid, aside = join(home, `.cold-store-${gone}-three`);
+  put(join(aside, 'a.txt'), 'three'); put(join(home, '.cold-store', 'aside.jsonl'), JSON.stringify({ tag: 't', pid: gone, aside, folder: join(home, 'three') }));
+  if (process.getuid?.()) { // Root can write anywhere.
+    const shut = join(home, 'shut'), there = join(shut, `.cold-store-${gone}-four`); put(join(there, 'a.txt'), 'four');
+    appendFileSync(join(home, '.cold-store', 'aside.jsonl'), `\n${JSON.stringify({ tag: 'f', pid: gone, aside: there, folder: join(shut, 'four') })}`); chmodSync(shut, 0o500);
+    expect((await ask('ColdStore', { action: 'list' })).status).toBe('success'); chmodSync(shut, 0o700);
+    await ask('ColdStore', { action: 'list' }); expect(existsSync(join(shut, 'four', 'a.txt'))).toBe(true);
+  }
+  await ask('ColdStore', { action: 'list' });
+  expect(readFileSync(join(home, 'three', 'a.txt'), 'utf8')).toBe('three'); expect(existsSync(aside)).toBe(false);
+}, 60_000);
+
+posix('ColdStore holds what is in use, what looks like a key, Git work that is only here, and folders that are not for it', async () => {
+  put(join(home, 'keys', '.env'), 'A=1'); put(join(home, 'text', 'notes.txt'), `ghp_${'a'.repeat(36)}`);
+  mkdirSync(join(home, 'new')); writeFileSync(join(home, 'new', 'a'), 'a');
+  put(join(home, 'repo', '.git', 'HEAD'), 'broken');
+  const why = async (query: string) => (await ask('ColdStore', { action: 'store', query })).message;
+  expect(await why('keys')).toMatch(/password or a key/);
+  expect(await why('new')).toMatch(/in use/);
+  expect(await why('repo')).toMatch(/Git cannot say/);
+  mkdirSync(join(home, 'Documents')); mkdirSync(join(home, 'Library', 'Old'), { recursive: true });
+  for (const q of ['Documents', 'documents', 'library/Old', '.npm', '/etc', '..', '.', 'keys/..']) expect(await why(q)).toMatch(/There is no folder|inside your home|belongs to/);
+  expect((await yes('ColdStore', { action: 'store', query: 'text' })).message).toMatch(/looks like a key/);
+  expect(existsSync(join(home, 'text', 'notes.txt'))).toBe(true);
+}, 60_000);
+
+it('an update that was cut off goes on, and a note nobody can read brings nothing back', () => {
+  const health = join(bodyDir(rapp), 'health_agent.py'), note = join(bodyDir(rapp), 'laid.json'), from = join(home, 'next');
+  mkdirSync(from); writeFileSync(join(from, 'health_agent.py'), 'two'); writeFileSync(health, 'two'); // Written, but not noted.
+  layBody(rapp, from);
+  writeFileSync(join(from, 'health_agent.py'), 'three'); layBody(rapp, from);
+  expect(readFileSync(health, 'utf8')).toBe('three');
+  writeFileSync(note, '{'); unlinkSync(health); layBody(rapp, from);
+  expect(existsSync(health)).toBe(false);
+});
+
+posix('ColdStore holds keys by name and by content, wherever they are, and lets a presentation pass', async () => {
+  const hold: [string, string][] = [['.netrc', 'x'], ['production.env', 'x'], ['secrets/a.txt', 'x'], ['api_token.txt', 'x'],
+    ['a/.npmrc', `//r/:_authToken=npm_${'a'.repeat(36)}`], ['b.txt', `aws_secret_access_key = ${'b'.repeat(40)}`], ['c.txt', `sk_live_${'c'.repeat(24)}`]];
+  for (const [n, [name, text]] of hold.entries()) {
+    put(join(home, `held${n}`, name), text);
+    const first = await ask('ColdStore', { action: 'store', query: `held${n}` });
+    const said = first.approval === 'pending' ? await yes('ColdStore', { action: 'store', query: `held${n}` }) : first;
+    expect(said.message, name).toMatch(/key/);
+    expect(existsSync(join(home, `held${n}`, name))).toBe(true);
+  }
+  expect(existsSync(join(home, 'gh', 'repo'))).toBe(false); // Nothing of it left the computer.
+  put(join(home, 'фото', 'Pitch.key'), 'PK\x03\x04 slides'); put(join(home, 'фото', 'tokenizer.json'), '{}');
+  expect((await yes('ColdStore', { action: 'store', query: 'фото' })).message).toMatch(/is in the Trash/);
+}, 60_000);
+
+posix('ColdStore holds a repository that others hang on, or whose work is only here', async () => {
+  const git = (cwd: string, ...a: string[]) => { const r = spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@a', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); };
+  const age = (dir: string) => { for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) if (e.isFile()) utimesSync(join(e.parentPath, e.name), OLD, OLD); };
+  const origin = join(home, 'origin.git'), work = join(home, 'work');
+  writeFileSync(join(home, '.gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n'); // Git tidying in the background takes files away while they are aged here.
+  git(home, 'init', '-q', '--bare', origin); git(home, 'init', '-q', work); put(join(work, 'a'), 'a');
+  git(work, 'add', '.'); git(work, 'commit', '-qm', 'a'); git(work, 'remote', 'add', 'origin', origin); git(work, 'push', '-q', 'origin', 'HEAD');
+  const why = async (q: string) => { age(join(home, q)); return (await ask('ColdStore', { action: 'store', query: q })).message; };
+  expect(await why('origin.git')).toMatch(/bare/);
+  expect(await why('work')).toMatch(/Waiting for your OK/);
+  git(work, 'worktree', 'add', '-q', join(home, 'side'));
+  expect(await why('work')).toMatch(/linked worktrees/);
+  git(work, 'worktree', 'remove', join(home, 'side')); git(work, 'checkout', '-q', '--detach'); git(work, 'commit', '-q', '--allow-empty', '-m', 'only here');
+  expect(await why('work')).toMatch(/not pushed/);
+}, 60_000);
+
+posix('another computer of the pack hears how much, never what or where', async () => {
+  put(join(home, 'private-letters', 'a.txt'), 'a'); put(join(home, 'odd', 'my-token.txt'), 'x');
+  put(join(home, '.cold-store', 'receipts.jsonl'), JSON.stringify({ tag: 'old-diary-1', folder: join(home, 'old-diary'), repo: 'me/x', bytes: 5, files: 1, pieces: [], at: '2026-01-01' }));
+  const asPeer = async (args: object) => {
+    const said = runPeerTask('P', JSON.stringify(args), () => agents.get('ColdStore')!.perform({ ...args }), 'p', 20);
+    await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
+    return said;
+  };
+  for (const args of [{ action: 'look' }, { action: 'list' }, { action: 'store', query: 'odd' }, { action: 'store', query: 'nope' }]) {
+    const said = await asPeer(args);
+    expect(said).not.toMatch(/diary|letters|token/); expect(said).not.toContain(home);
+  }
+}, 60_000);

@@ -363,7 +363,7 @@ export class OpenRappterShowcase extends LitElement {
     return html`
       <div class="page-header">
         <h2>Agent Orchestration Showcase</h2>
-        <p>10 Power Prompts demos — run agent orchestration patterns directly in the browser.</p>
+        <p>Small demonstrations of how agents work together. They use made-up data, need no AI and change nothing.</p>
       </div>
 
       <div class="toolbar">

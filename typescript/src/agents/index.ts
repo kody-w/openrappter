@@ -13,6 +13,7 @@ export * from './types.js';
 
 // Tool agents
 export { BrowserAgent } from './BrowserAgent.js';
+export { YouTubeAgent } from './YouTubeAgent.js';
 export { WebAgent } from './WebAgent.js';
 export { MessageAgent } from './MessageAgent.js';
 export { TTSAgent } from './TTSAgent.js';

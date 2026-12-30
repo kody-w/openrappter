@@ -415,9 +415,10 @@ for (const needs of cardFolders) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
-    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+    // `raptr update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
       if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
         /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
     }
@@ -479,7 +480,7 @@ if (!fs.existsSync(join(dir, '.git'))) {
   if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
   git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
     ...(upstream ? [] : ['origin', 'main'])]);
-  // `openrappter update` names the exact commit it built and checked.
+  // `raptr update` names the exact commit it built and checked.
   const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
   if (head === next) console.log('Already up to date');
   else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
@@ -499,6 +500,18 @@ if (!fs.existsSync(join(dir, '.git'))) {
     $update | & node - $Directory $REPO_URL @flags | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -eq 75) { exit 75 }
     if ($LASTEXITCODE -ne 0) { throw "Could not update the installation" }
+}
+
+# The same command by its other names: `raptr` is the one people are told. What is there already and not ours stays.
+function Add-OtherNames([string]$binDir) {
+    $line = '@"%~dp0openrappter.cmd" %*'
+    foreach ($other in 'raptr', 'airaptr') {
+        $file = Join-Path $binDir "$other.cmd"
+        $there = Get-Command $other -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $file) { continue }
+        if ($there) { Write-Warn "Another program is called $other already. Use openrappter instead; it is the same command."; continue }
+        $line | Set-Content -LiteralPath $file -Encoding ASCII
+    }
 }
 
 function Install-ViaGit {
@@ -561,6 +574,7 @@ set "OPENRAPPTER_PORT=$PackPort"
         if (-not (Test-Path $aliasPath) -and -not (Get-Command openrappter -ErrorAction SilentlyContinue) -and
             -not (Test-Path "$env:USERPROFILE\.openrappter\bin\openrappter.cmd")) {
             [IO.File]::Copy($launcherPath, $aliasPath)
+            Add-OtherNames $binDir
             $script:PackAlias = $aliasPath
         }
         return
@@ -582,6 +596,7 @@ node "$distIndex" %*
         }
     }
     $launcherText | Set-Content -Path $launcherPath -Encoding ASCII
+    Add-OtherNames $binDir
 
     # Add bin dir to user PATH if not already there
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -765,7 +780,7 @@ function Setup-CopilotSdk {
 
     # Device code flow (interactive only)
     if ($NoPrompt) {
-        Write-Warn "No valid token found. Run 'openrappter onboard' to authenticate for Copilot."
+        Write-Warn "No valid token found. Run 'raptr onboard' to authenticate for Copilot."
         return
     }
 
@@ -783,7 +798,7 @@ function Setup-CopilotSdk {
         return
     }
 
-    Write-Warn "Could not obtain a Copilot token. Run 'openrappter onboard' later to retry."
+    Write-Warn "Could not obtain a Copilot token. Run 'raptr onboard' later to retry."
 }
 
 # ── Gateway brainstem management ─────────────────────────────────────────────
@@ -820,7 +835,7 @@ function Start-GatewayBrainstem {
 
     $openrappterBin = Get-Command openrappter -ErrorAction SilentlyContinue
     if (-not $openrappterBin) {
-        Write-Warn "openrappter not on PATH -- skipping gateway start. Restart your terminal and run: openrappter gateway"
+        Write-Warn "openrappter not on PATH -- skipping gateway start. Restart your terminal and run: raptr gateway"
         return
     }
 
@@ -841,7 +856,7 @@ function Start-GatewayBrainstem {
         Write-Success "Gateway brainstem started (PID $($proc.Id), port 18790)"
     } catch {
         Write-Warn "Could not start gateway: $_"
-        Write-Info "Start manually with: openrappter gateway"
+        Write-Info "Start manually with: raptr gateway"
     }
 }
 
@@ -948,7 +963,7 @@ if (-not $source.Contains('$needsAuth = $true')) { throw "Unexpected Brainstem s
 }
 
 function Invoke-JoinStep {
-    if ($DryRun) { Write-Output "openrappter $args"; return }
+    if ($DryRun) { Write-Output "raptr $args"; return }
     $step = "$args"
     & node $entry @args | ForEach-Object {
         if ($_ -match '^Joined (.+?) as ') { Write-Success "Joined the pack via $($Matches[1])" }
@@ -1057,7 +1072,7 @@ function inspect(root) {
   const living = commits || changes || stashes || running || uncertain;
   console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
   if (!living) return;
-  if (joining !== 'true') throw Error('Existing body left untouched. To update it: openrappter update. Use --join for a second body.');
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: raptr update. Use --join for a second body.');
   if (dry === '1') return { summary };
   const store = path.join(home, 'hive-safekeeping');
   if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
@@ -1263,7 +1278,14 @@ function Main {
     }
 
     # ── Copilot SDK setup ──
-    if (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
+    # The opening (raptr onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a
+    # model by itself, so nothing about that is asked before it.
+    $setUp = Join-Path $HOME_DIR "config.json"
+    $opens = -not $isUpgrade -and -not $NoOnboard -and -not $NoPrompt -and -not $compact -and -not [Console]::IsInputRedirected -and
+        -not ((Test-Path $setUp) -and (Select-String -Path $setUp -Pattern '"setupComplete": *true' -Quiet))
+    if ($opens) {
+        Write-Info "Almost there"
+    } elseif (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
         ($compact -or (Test-Path "$env:USERPROFILE\.brainstem\src\rapp_brainstem\brainstem.py"))) {
         $entry = Join-Path $InstallDir "typescript\dist\index.js"
         $loginArgs = @('login', '--remote', '--if-needed')
@@ -1296,13 +1318,13 @@ function Main {
             & openrappter gateway autostart on
             if ($LASTEXITCODE -ne 0) { throw "Autostart command failed" }
         } catch {
-            Write-Warn "Gateway autostart not configured. Retry with: openrappter gateway autostart on"
+            Write-Warn "Gateway autostart not configured. Retry with: raptr gateway autostart on"
         }
         try {
             & openrappter --status 2>$null | Out-Null
         } catch {}
     } else {
-        Write-Warn "Launcher not on PATH. After restarting your terminal, run: openrappter gateway autostart on"
+        Write-Warn "Launcher not on PATH. After restarting your terminal, run: raptr gateway autostart on"
     }
 
     if ($compact) {
@@ -1339,32 +1361,29 @@ function Main {
     Write-Host "  $msg" -ForegroundColor DarkGray
     Write-Host ""
 
-    # ── What's next ──
-    Write-Host "  What's next" -ForegroundColor Green
-    Write-Host "  ===========" -ForegroundColor DarkGray
-    Write-Kv "Setup wizard" "openrappter onboard"
-    Write-Kv "Check status" "openrappter --status"
-    Write-Kv "List agents"  "openrappter --list-agents"
-    Write-Kv "Chat"         'openrappter "hello"'
-    Write-Kv "Start gateway" "openrappter --daemon"
-    if ($Method -eq "git") {
-        Write-Kv "Install dir" $InstallDir
-        Write-Kv "Update"      "Run this installer again with -Method git"
-    } else {
-        Write-Kv "Method"      "npm global"
-        Write-Kv "Update"      "npm update -g openrappter"
-    }
-    Write-Host ""
-
-    # Auto-run onboard wizard
-    if (-not $NoOnboard -and $openrappterBin) {
-        Write-Info "Running setup wizard..."
-        Write-Host ""
-        try {
-            & openrappter onboard
-        } catch {
-            Write-Info "Setup wizard skipped. Run 'openrappter onboard' to complete setup."
+    if (-not $opens) {
+        # ── What's next ──
+        Write-Host "  What's next" -ForegroundColor Green
+        Write-Host "  ===========" -ForegroundColor DarkGray
+        Write-Kv "Begin" "raptr onboard"
+        Write-Kv "Check status" "raptr --status"
+        Write-Kv "List agents"  "raptr --list-agents"
+        Write-Kv "Chat"         'raptr "hello"'
+        Write-Kv "Start gateway" "raptr --daemon"
+        if ($Method -eq "git") {
+            Write-Kv "Install dir" $InstallDir
+            Write-Kv "Update"      "Run this installer again with -Method git"
+        } else {
+            Write-Kv "Method"      "npm global"
+            Write-Kv "Update"      "npm update -g openrappter"
         }
+        Write-Host ""
+    } elseif ($openrappterBin) {
+        $began = $false
+        try { & openrappter onboard; $began = $LASTEXITCODE -eq 0 } catch { }
+        if (-not $began) { Write-Info "Begin any time: raptr onboard" }
+    } else {
+        Write-Info "Begin in a new window: raptr onboard"
     }
 
     # Footer

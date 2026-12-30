@@ -3,17 +3,26 @@
  */
 
 import type { BaseChannel } from './base.js';
+import { TelegramChannel } from './telegram.js';
 
 export interface ChannelStatusInfo {
   id: string;
   type: string;
   connected: boolean;
-  configured: boolean;
+  configured: boolean; failed?: boolean;
   running: boolean;
   lastActivity?: string;
   lastConnectedAt?: string;
   lastError?: string;
   messageCount: number;
+  /** Who may talk to it, where that is kept. */
+  access?: { link?: string; people: number };
+}
+
+/** Is all there that it needs? One that names no fields says so itself, or needs nothing. */
+function ready(ch: BaseChannel): boolean {
+  const config = ch.getConfig();
+  return typeof config.configured === 'boolean' ? config.configured : ch.getConfigFields().every(f => !f.required || !!config[f.key]);
 }
 
 export class ChannelRegistry {
@@ -71,16 +80,22 @@ export class ChannelRegistry {
     return { ok: ch.connected, error: ch.connected ? undefined : 'Not connected' };
   }
 
-  configureChannel(type: string, config: Record<string, unknown>): void {
+  async configureChannel(type: string, config: Record<string, unknown>): Promise<void> {
     const ch = this.findByType(type);
     if (!ch) throw new Error(`Channel ${type} not registered`);
-    ch.setConfig(config);
+    await ch.setConfig(config);
   }
 
   getChannelConfig(type: string): { config: Record<string, unknown>; fields: { key: string; label: string; type: string; required: boolean }[] } {
     const ch = this.findByType(type);
     if (!ch) throw new Error(`Channel ${type} not registered`);
     return { config: ch.getConfig(), fields: ch.getConfigFields() };
+  }
+
+  /** May this person still give work there? What was asked before is answered later, and somebody can have been taken off the list since. */
+  hears({ channel, conversationId, from }: { channel: string; conversationId: string; from?: string }): boolean {
+    const ch = this.findByType(channel);
+    return !(ch instanceof TelegramChannel) || ch.hears(conversationId, from);
   }
 
   async sendMessage(request: { channelId: string; conversationId: string; content: string }): Promise<void> {
@@ -99,11 +114,13 @@ export class ChannelRegistry {
         id: info.name,
         type: info.type,
         connected: info.status === 'connected',
-        configured: true,
+        ...(info.status === 'error' && ready(ch) ? { failed: true } : {}),
+        configured: ready(ch),
         running: info.status === 'connected' || info.status === 'connecting',
         lastActivity: info.connectedAt,
         lastConnectedAt: info.connectedAt,
         messageCount: info.messageCount,
+        ...(ch instanceof TelegramChannel ? { access: ch.access() } : {}),
       };
     });
   }

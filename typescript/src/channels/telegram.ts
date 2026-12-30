@@ -10,11 +10,15 @@ import type { OutgoingMessage, IncomingMessage, Attachment } from './types.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { randomBytes } from 'crypto';
 
 
 export interface TelegramConfig {
   token: string;
+  /** Who may talk to it, by Telegram's number for that person or chat. With nobody in it, nobody may. */
   allowedChatIds?: string[];
+  /** Keeps the list, so that it is the same after a restart. */
+  remember?: (allowed: string[]) => void | Promise<void>;
   webhookUrl?: string;
   pollingInterval?: number;
 }
@@ -27,7 +31,11 @@ export class TelegramChannel extends BaseChannel {
   private pollingTimer: ReturnType<typeof setInterval> | null = null;
   private offset = 0;
   private isPolling = false;
+  private run = 0;
   private botInfo: { id: number; username: string } | null = null;
+  /** What the owner's link carries. Whoever sends it is let in, once: then there is a new one. */
+  private code = randomBytes(18).toString('base64url');
+  private told = new Set<string>();
 
   constructor(config: TelegramConfig) {
     super('telegram', 'telegram');
@@ -37,22 +45,74 @@ export class TelegramChannel extends BaseChannel {
   override getConfigFields() {
     return [
       { key: 'token', label: 'Bot Token', type: 'password' as const, required: true },
-      { key: 'webhookUrl', label: 'Webhook URL', type: 'text' as const, required: false },
-      { key: 'pollingInterval', label: 'Polling Interval (ms)', type: 'text' as const, required: false },
+      { key: 'allowedChatIds', label: 'Who may talk to it: their Telegram numbers, with commas', type: 'text' as const, required: false },
     ];
   }
 
+  /** The page's field is a text; a token shown with dots in it is not one. */
+  override async setConfig({ token, allowedChatIds }: Record<string, unknown>): Promise<void> {
+    const next = typeof token === 'string' && !token.includes('•') ? token.trim() : '';
+    if (next && next !== this.config.token) {
+      // Another bot: it counts its messages anew, and has to be connected.
+      await this.disconnect();
+      this.config.token = next; this.offset = 0; this.botInfo = null; this.told.clear();
+    }
+    if (allowedChatIds !== undefined) {
+      const list = (Array.isArray(allowedChatIds) ? allowedChatIds.map(String) : String(allowedChatIds).split(',')).map(s => s.trim()).filter(Boolean);
+      this.config.allowedChatIds = list;
+      this.code = randomBytes(18).toString('base64url');
+      await this.config.remember?.([...list]);
+    }
+  }
+
+  hears(chat: string, from?: string): boolean {
+    const allowed = this.config.allowedChatIds ?? [];
+    return allowed.includes(chat) || (from !== undefined && allowed.includes(from));
+  }
+
+  override getConfig(): Record<string, unknown> {
+    const { remember: _keeps, ...config } = super.getConfig();
+    return config;
+  }
+
+  /** For the owner's eyes: the link that lets whoever opens it talk to this assistant, and how many may already. */
+  access(): { link?: string; people: number } {
+    return { people: this.config.allowedChatIds?.length ?? 0, ...(this.status === 'connected' && this.botInfo ? { link: `https://t.me/${this.botInfo.username}?start=${this.code}` } : {}) };
+  }
+
+  /** Anybody on Telegram can find a bot and write to it, and this one can do things on its owner's computer. */
+  private async lets(chat: Record<string, unknown> | undefined, from: Record<string, unknown> | undefined, text: unknown): Promise<boolean> {
+    const id = String(chat?.id), allowed = this.config.allowedChatIds ??= [];
+    if (chat?.id === undefined) return false;
+    if (chat.type === 'private' && text === `/start ${this.code}`) {
+      this.code = randomBytes(18).toString('base64url');
+      if (!allowed.includes(id)) allowed.push(id);
+      await this.config.remember?.([...allowed]);
+      await this.callApi('sendMessage', { chat_id: id, text: 'Hello! I know you now. What can I do for you?' });
+      return false; // The link was the message. There is nothing in it to answer.
+    }
+    // In a group, one who may talk to it still may, and the others there may not.
+    if (this.hears(id, from?.id === undefined ? undefined : String(from.id))) return true;
+    if (chat.type === 'private' && !this.told.has(id) && this.told.size < 1000) {
+      this.told.add(id);
+      await this.callApi('sendMessage', { chat_id: id, text: 'This assistant is private. If it is yours, open its Channels page on your computer and use the link under Telegram.' });
+    }
+    return false;
+  }
+
   async connect(): Promise<void> {
+    const run = this.newRun(); // Twice would ask Telegram twice for the same messages.
     if (!this.config.token || !this.config.token.match(/^\d+:.+$/)) {
       this.status = 'error';
-      throw new Error('Telegram bot token not configured. Go to Channels → Telegram → Configure to set it.');
+      throw new Error('Telegram has no token yet. @BotFather in Telegram gives you one; it looks like 123456:ABC…');
     }
 
     this.status = 'connecting';
 
     try {
-      const me = await this.callApi('getMe');
-      if (!me.ok) throw new Error('Invalid Telegram bot token');
+      const me = await this.callApi('getMe').catch((error: Error) => { throw /: 40[14] /.test(error.message) ? new Error('Telegram does not know this token. Copy it again from @BotFather') : error; });
+      if (!me.ok) throw new Error('Telegram does not know this token');
+      if (run !== this.run) return; // Disconnected meanwhile, or connected anew.
 
       const result = me.result as Record<string, unknown>;
       this.botInfo = {
@@ -74,19 +134,24 @@ export class TelegramChannel extends BaseChannel {
         await this.callApi('setWebhook', { url: this.config.webhookUrl });
       } else {
         await this.callApi('deleteWebhook');
+        if (run !== this.run) return;
         this.startPolling();
       }
 
       this.status = 'connected';
       this.connectedAt = new Date().toISOString();
     } catch (err) {
+      if (run !== this.run) return;
       this.status = 'error';
       throw err;
     }
   }
 
+  /** What still waits for an answer of an earlier run is nobody's any more. */
+  private newRun() { this.stopPolling(); this.isPolling = false; return ++this.run; }
+
   async disconnect(): Promise<void> {
-    this.stopPolling();
+    this.newRun();
     this.status = 'disconnected';
   }
 
@@ -126,16 +191,18 @@ export class TelegramChannel extends BaseChannel {
           payload.reply_to_message_id = msg.replyTo;
         }
 
+        const part = (error: unknown) => i || msg.attachments?.length ? new Error(`Only a part was sent: ${(error as Error).message}`) : error;
         try {
           await this.callApi('sendMessage', payload);
-        } catch {
-          // Fallback to plain text if MarkdownV2 parsing fails
+        } catch (error) {
+          // Plain text only where Telegram refused the formatting. After any other error the message can have arrived.
+          if (!/^Telegram API sendMessage: 400\b/.test((error as Error).message)) throw part(error);
           payload.text = msg.content.slice(
             i * MAX_MESSAGE_LENGTH,
             (i + 1) * MAX_MESSAGE_LENGTH,
           ) || chunks[i];
           delete payload.parse_mode;
-          await this.callApi('sendMessage', payload);
+          await this.callApi('sendMessage', payload).catch(again => { throw part(again); });
         }
       }
     }
@@ -239,17 +306,14 @@ export class TelegramChannel extends BaseChannel {
     }
   }
 
-  handleWebhookUpdate(update: Record<string, unknown>): void {
+  async handleWebhookUpdate(update: Record<string, unknown>): Promise<void> {
     const msg = update.message as Record<string, unknown> | undefined;
     if (!msg) return;
 
     const chat = msg.chat as Record<string, unknown>;
     const from = msg.from as Record<string, unknown>;
 
-    if (this.config.allowedChatIds?.length) {
-      const chatId = String(chat?.id);
-      if (!this.config.allowedChatIds.includes(chatId)) return;
-    }
+    try { if (!await this.lets(chat, from, msg.text)) return; } catch (error) { console.error('Telegram:', (error as Error).message); return; }
 
     // Extract text from various message types
     const text = String(
@@ -317,6 +381,7 @@ export class TelegramChannel extends BaseChannel {
   }
 
   private startPolling(): void {
+    this.stopPolling(); // Two that connected at once would leave one behind.
     const interval = this.config.pollingInterval ?? 1000;
     this.pollingTimer = setInterval(() => {
       this.pollUpdates().catch(() => {});
@@ -333,6 +398,7 @@ export class TelegramChannel extends BaseChannel {
   private async pollUpdates(): Promise<void> {
     if (this.isPolling) return; // prevent overlapping polls
     this.isPolling = true;
+    const { run } = this;
     try {
       const result = await this.callApi('getUpdates', {
         offset: this.offset,
@@ -342,14 +408,15 @@ export class TelegramChannel extends BaseChannel {
 
       if (result.ok && Array.isArray(result.result)) {
         for (const update of result.result) {
+          if (run !== this.run) return;
           this.offset = (update.update_id as number) + 1;
-          this.handleWebhookUpdate(update);
+          await this.handleWebhookUpdate(update);
         }
       }
     } catch {
       // Polling errors are non-fatal
     } finally {
-      this.isPolling = false;
+      if (run === this.run) this.isPolling = false;
     }
   }
 

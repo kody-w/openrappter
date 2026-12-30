@@ -43,6 +43,10 @@ class ComputerUseAgent(BasicAgent):
                         "type": "string",
                         "description": "Text to type, key combo to press, or app name to open",
                     },
+                    "app": {
+                        "type": "string",
+                        "description": "App the click is meant for. If another window covers that point, nothing is clicked.",
+                    },
                     "direction": {
                         "type": "string",
                         "enum": ["up", "down", "left", "right"],
@@ -104,9 +108,11 @@ class ComputerUseAgent(BasicAgent):
                 'move': 'move the mouse', 'type': 'type text',
             }
             title = f"OpenRappter wants to {labels.get(action, action.replace('_', ' '))}."
-            fields = ('x', 'y', 'end_x', 'end_y', 'direction', 'amount', 'text')
+            fields = ('x', 'y', 'end_x', 'end_y', 'direction', 'amount', 'text', 'app')
+            if 'click' not in action or not kwargs.get('app'):
+                kwargs.pop('app', None)
             request = [kwargs.get(k) for k in fields]
-            x, y, end_x, end_y, direction, amount, text = request
+            x, y, end_x, end_y, direction, amount, text, app = request
             detail = ''
             if action == 'screenshot':
                 detail = "Screenshots may include private information."
@@ -117,7 +123,7 @@ class ComputerUseAgent(BasicAgent):
             elif action == 'drag':
                 detail = f"From ({x}, {y}) to ({end_x}, {end_y})"
             elif 'click' in action or action == 'move':
-                detail = f"At ({x}, {y})"
+                detail = f"At ({x}, {y})" + (f" in {app}" if app else "")
             elif text:
                 detail = json.dumps(text)
             decision = self._approvals.ask_first(
@@ -184,7 +190,7 @@ class ComputerUseAgent(BasicAgent):
         x, y = kwargs.get('x'), kwargs.get('y')
         if not self._valid_native_integers(x, y):
             return json.dumps({"status": "error", "message": "x and y must be finite integers"})
-        self._run_cg(f"""
+        window, missed = self._click_cg(x, y, kwargs.get('app'), f"""
             CGEventRef click = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake({x}, {y}), kCGMouseButtonLeft);
             CGEventPost(kCGHIDEventTap, click);
             usleep(100000);
@@ -192,13 +198,15 @@ class ComputerUseAgent(BasicAgent):
             CGEventPost(kCGHIDEventTap, click);
             CFRelease(click);
         """)
-        return json.dumps({"status": "success", "action": "click", "x": x, "y": y})
+        if missed:
+            return missed
+        return json.dumps({"status": "success", "action": "click", "x": x, "y": y, "window": window})
 
     def _double_click(self, **kwargs):
         x, y = kwargs.get('x'), kwargs.get('y')
         if not self._valid_native_integers(x, y):
             return json.dumps({"status": "error", "message": "x and y must be finite integers"})
-        self._run_cg(f"""
+        window, missed = self._click_cg(x, y, kwargs.get('app'), f"""
             CGEventRef click1 = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake({x}, {y}), kCGMouseButtonLeft);
             CGEventSetIntegerValueField(click1, kCGMouseEventClickState, 2);
             CGEventPost(kCGHIDEventTap, click1);
@@ -208,13 +216,15 @@ class ComputerUseAgent(BasicAgent):
             CGEventPost(kCGHIDEventTap, click1);
             CFRelease(click1);
         """)
-        return json.dumps({"status": "success", "action": "double_click", "x": x, "y": y})
+        if missed:
+            return missed
+        return json.dumps({"status": "success", "action": "double_click", "x": x, "y": y, "window": window})
 
     def _right_click(self, **kwargs):
         x, y = kwargs.get('x'), kwargs.get('y')
         if not self._valid_native_integers(x, y):
             return json.dumps({"status": "error", "message": "x and y must be finite integers"})
-        self._run_cg(f"""
+        window, missed = self._click_cg(x, y, kwargs.get('app'), f"""
             CGEventRef click = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointMake({x}, {y}), kCGMouseButtonRight);
             CGEventPost(kCGHIDEventTap, click);
             usleep(100000);
@@ -222,7 +232,9 @@ class ComputerUseAgent(BasicAgent):
             CGEventPost(kCGHIDEventTap, click);
             CFRelease(click);
         """)
-        return json.dumps({"status": "success", "action": "right_click", "x": x, "y": y})
+        if missed:
+            return missed
+        return json.dumps({"status": "success", "action": "right_click", "x": x, "y": y, "window": window})
 
     def _type_text(self, **kwargs):
         text = kwargs.get('text', '')
@@ -345,10 +357,22 @@ class ComputerUseAgent(BasicAgent):
         if not app_name:
             return json.dumps({"status": "error", "message": "app name required"})
         escaped = self._escape_apple_script_string(app_name)
-        subprocess.run([
-            'osascript', '-e',
-            f'tell application "{escaped}" to activate',
-        ], check=True)
+        # Two copies of an app can run, one of them without a window anyone sees; bring up the one that has a window.
+        subprocess.run(['osascript', '-e', f'''
+        set wanted to "{escaped}"
+        tell application wanted to activate
+        try
+            tell application "System Events"
+                repeat with p in (every process whose name is wanted)
+                    if (count windows of p) > 0 then
+                        set frontmost of p to true
+                        perform action "AXRaise" of window 1 of p
+                        exit repeat
+                    end if
+                end repeat
+            end tell
+        end try
+        '''], check=True)
         return json.dumps({"status": "success", "action": "activate_app", "app": app_name})
 
     def _list_windows(self, **kwargs):
@@ -529,12 +553,58 @@ print('\\n'.join(texts))
             "query": description, "elements": elements, "count": len(elements),
         })
 
-    def _run_cg(self, body):
-        """Compile and run a CoreGraphics C snippet."""
+    def _click_cg(self, x, y, app, body):
+        """Click; returns (window owner hit, None), or (None, error) when `app` is not on top at that point."""
+        said = self._run_cg(f"""
+            const char *want = argc > 1 ? argv[1] : "";
+            char on[512] = "";
+            /* Whose thing would take the click: 0 when macOS does not say. */
+            pid_t takes = 0;
+            AXUIElementRef screen = AXUIElementCreateSystemWide(), under = NULL;
+            AXUIElementSetMessagingTimeout(screen, 2);
+            if (AXUIElementCopyElementAtPosition(screen, {x}, {y}, &under) == kAXErrorSuccess && under) AXUIElementGetPid(under, &takes);
+            CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+            for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {{
+              CFDictionaryRef w = CFArrayGetValueAtIndex(all, i);
+              CFDictionaryRef bounds = CFDictionaryGetValue(w, kCGWindowBounds);
+              CFNumberRef number = CFDictionaryGetValue(w, kCGWindowLayer);
+              CFNumberRef process = CFDictionaryGetValue(w, kCGWindowOwnerPID);
+              CFStringRef name = CFDictionaryGetValue(w, kCGWindowOwnerName);
+              CGRect r; int layer = 0, pid = 0; char owner[512] = "";
+              if (!bounds || !name || !CGRectMakeWithDictionaryRepresentation(bounds, &r) || !CGRectContainsPoint(r, CGPointMake({x}, {y}))) continue;
+              if (number) CFNumberGetValue(number, kCFNumberIntType, &layer);
+              if (process) CFNumberGetValue(process, kCFNumberIntType, &pid);
+              CFStringGetCString(name, owner, sizeof owner, kCFStringEncodingUTF8);
+              /* Above layer 0 are menus, alerts and banners, which take the click, and see-through overlays, which do not. */
+              if (layer != 0 && (takes ? pid != takes : !strcmp(owner, "Dock") || !strcmp(owner, "Window Server"))) continue;
+              strcpy(on, owner);
+              break;
+            }}
+            if (*want && strcasecmp(on, want)) {{ printf("missed\\t%s", on); return 0; }}
+            {body}
+            printf("hit\\t%s", on);
+        """, [str(app)] if app else [])
+        state, _, window = (said or '').partition('\t')
+        if state != 'missed':
+            return window or None, None
+        there = f'a window of {window}' if window else 'no window'
+        return None, json.dumps({
+            "status": "error",
+            "message": (
+                f"Nothing was clicked: {there} is at ({x}, {y}), not {app}. Bring {app} to the front "
+                "with activate_app, take a new screenshot and try again."
+            ),
+        })
+
+    def _run_cg(self, body, args=()):
+        """Compile and run a CoreGraphics C snippet; returns what it printed."""
         src = f"""
 #include <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
 #include <unistd.h>
-int main() {{
+int main(int argc, char **argv) {{
   {body}
   return 0;
 }}
@@ -550,7 +620,7 @@ int main() {{
                 check=True,
                 capture_output=True,
             )
-            subprocess.run([bin_path], check=True, capture_output=True)
+            return subprocess.run([bin_path, *args], check=True, capture_output=True, text=True).stdout
         finally:
             for p in (src_path, bin_path):
                 try:

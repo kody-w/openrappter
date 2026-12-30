@@ -70,6 +70,10 @@ export class ComputerUseAgent extends BasicAgent {
             type: 'string',
             description: 'Text to type, key combo to press, or app name to open',
           },
+          app: {
+            type: 'string',
+            description: 'App the click is meant for. If another window covers that point, nothing is clicked.',
+          },
           direction: {
             type: 'string',
             enum: ['up', 'down', 'left', 'right'],
@@ -111,6 +115,7 @@ export class ComputerUseAgent extends BasicAgent {
       }
       kwargs = { ...kwargs };
       const { x, y, end_x, end_y, direction, amount, text } = kwargs;
+      const app = action.includes('click') && kwargs.app ? String(kwargs.app) : undefined;
       const labels: Record<string, string> = {
         screenshot: 'take screenshots during this session',
         get_frontmost: 'see which window is active',
@@ -126,11 +131,11 @@ export class ComputerUseAgent extends BasicAgent {
       else if (action === 'type') { const t = String(text ?? ''); detail = `Type: "${t.length > 200 ? t.slice(0, 200) + '…' : t}"`; }
       else if (action === 'scroll') detail = `${direction || 'down'} by ${amount ?? 5}`;
       else if (action === 'drag') detail = `From (${x}, ${y}) to (${end_x}, ${end_y})`;
-      else if (action.includes('click') || action === 'move') detail = `At (${x}, ${y})`;
+      else if (action.includes('click') || action === 'move') detail = `At (${x}, ${y})${app ? ` in ${app}` : ''}`;
       else if (text) detail = JSON.stringify(text);
       const decision = await askFirst(action, title, detail, {
         session: this.approvals, approvalPolicy: this.policy,
-        request: JSON.stringify([x, y, end_x, end_y, direction, amount, text]),
+        request: JSON.stringify([x, y, end_x, end_y, direction, amount, text, app]),
       });
       if (decision !== 'allowed') return blocked(decision);
 
@@ -138,11 +143,11 @@ export class ComputerUseAgent extends BasicAgent {
         case 'screenshot':
           return await this.takeScreenshot();
         case 'click':
-          return await this.click(kwargs.x as number, kwargs.y as number);
+          return await this.click(kwargs.x as number, kwargs.y as number, app);
         case 'double_click':
-          return await this.doubleClick(kwargs.x as number, kwargs.y as number);
+          return await this.doubleClick(kwargs.x as number, kwargs.y as number, app);
         case 'right_click':
-          return await this.rightClick(kwargs.x as number, kwargs.y as number);
+          return await this.rightClick(kwargs.x as number, kwargs.y as number, app);
         case 'type':
           return await this.typeText(kwargs.text as string);
         case 'key':
@@ -228,14 +233,14 @@ export class ComputerUseAgent extends BasicAgent {
     });
   }
 
-  private async click(x: number, y: number): Promise<string> {
+  private async click(x: number, y: number, app?: string): Promise<string> {
     if (!isSafeNativeInteger(x) || !isSafeNativeInteger(y)) {
       return JSON.stringify({
         status: 'error',
         message: 'x and y must be finite integers within the supported coordinate range',
       });
     }
-    await this.runCG(`
+    const hit = await this.clickCG(x, y, app, `
       CGEventRef click = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(${x}, ${y}), kCGMouseButtonLeft);
       CGEventPost(kCGHIDEventTap, click);
       usleep(100000);
@@ -243,23 +248,25 @@ export class ComputerUseAgent extends BasicAgent {
       CGEventPost(kCGHIDEventTap, click);
       CFRelease(click);
     `);
+    if (hit.missed) return hit.missed;
     return JSON.stringify({
       status: 'success',
       action: 'click',
       x,
       y,
+      window: hit.window,
       data_slush: { source_agent: 'ComputerUse', clicked: { x, y } },
     });
   }
 
-  private async doubleClick(x: number, y: number): Promise<string> {
+  private async doubleClick(x: number, y: number, app?: string): Promise<string> {
     if (!isSafeNativeInteger(x) || !isSafeNativeInteger(y)) {
       return JSON.stringify({
         status: 'error',
         message: 'x and y must be finite integers within the supported coordinate range',
       });
     }
-    await this.runCG(`
+    const hit = await this.clickCG(x, y, app, `
       CGEventRef click1 = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(${x}, ${y}), kCGMouseButtonLeft);
       CGEventSetIntegerValueField(click1, kCGMouseEventClickState, 2);
       CGEventPost(kCGHIDEventTap, click1);
@@ -269,22 +276,24 @@ export class ComputerUseAgent extends BasicAgent {
       CGEventPost(kCGHIDEventTap, click1);
       CFRelease(click1);
     `);
+    if (hit.missed) return hit.missed;
     return JSON.stringify({
       status: 'success',
       action: 'double_click',
       x,
       y,
+      window: hit.window,
     });
   }
 
-  private async rightClick(x: number, y: number): Promise<string> {
+  private async rightClick(x: number, y: number, app?: string): Promise<string> {
     if (!isSafeNativeInteger(x) || !isSafeNativeInteger(y)) {
       return JSON.stringify({
         status: 'error',
         message: 'x and y must be finite integers within the supported coordinate range',
       });
     }
-    await this.runCG(`
+    const hit = await this.clickCG(x, y, app, `
       CGEventRef click = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, CGPointMake(${x}, ${y}), kCGMouseButtonRight);
       CGEventPost(kCGHIDEventTap, click);
       usleep(100000);
@@ -292,11 +301,13 @@ export class ComputerUseAgent extends BasicAgent {
       CGEventPost(kCGHIDEventTap, click);
       CFRelease(click);
     `);
+    if (hit.missed) return hit.missed;
     return JSON.stringify({
       status: 'success',
       action: 'right_click',
       x,
       y,
+      window: hit.window,
     });
   }
 
@@ -486,9 +497,22 @@ export class ComputerUseAgent extends BasicAgent {
       return JSON.stringify({ status: 'error', message: 'app name required for activate_app' });
     }
     const escaped = escapeAppleScriptString(appName);
+    // Two copies of an app can run, one of them without a window anyone sees; bring up the one that has a window.
     await this.runFile('/usr/bin/osascript', [
       '-e',
-      `tell application "${escaped}" to activate`,
+      `set wanted to "${escaped}"
+      tell application wanted to activate
+      try
+        tell application "System Events"
+          repeat with p in (every process whose name is wanted)
+            if (count windows of p) > 0 then
+              set frontmost of p to true
+              perform action "AXRaise" of window 1 of p
+              exit repeat
+            end if
+          end repeat
+        end tell
+      end try`,
     ]);
     return JSON.stringify({
       status: 'success',
@@ -729,14 +753,56 @@ print('\\n'.join(texts))
     });
   }
 
+  /** Clicks, and says whose window the click landed on. With `app`, clicks only if that app's window is on top there. */
+  private async clickCG(x: number, y: number, app: string | undefined, body: string): Promise<{ window?: string; missed?: string }> {
+    const said = await this.runCG(`
+      const char *want = argc > 1 ? argv[1] : "";
+      char on[512] = "";
+      /* Whose thing would take the click: 0 when macOS does not say. */
+      pid_t takes = 0;
+      AXUIElementRef screen = AXUIElementCreateSystemWide(), under = NULL;
+      AXUIElementSetMessagingTimeout(screen, 2);
+      if (AXUIElementCopyElementAtPosition(screen, ${x}, ${y}, &under) == kAXErrorSuccess && under) AXUIElementGetPid(under, &takes);
+      CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+      for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
+        CFDictionaryRef w = CFArrayGetValueAtIndex(all, i);
+        CFDictionaryRef bounds = CFDictionaryGetValue(w, kCGWindowBounds);
+        CFNumberRef number = CFDictionaryGetValue(w, kCGWindowLayer);
+        CFNumberRef process = CFDictionaryGetValue(w, kCGWindowOwnerPID);
+        CFStringRef name = CFDictionaryGetValue(w, kCGWindowOwnerName);
+        CGRect r; int layer = 0, pid = 0; char owner[512] = "";
+        if (!bounds || !name || !CGRectMakeWithDictionaryRepresentation(bounds, &r) || !CGRectContainsPoint(r, CGPointMake(${x}, ${y}))) continue;
+        if (number) CFNumberGetValue(number, kCFNumberIntType, &layer);
+        if (process) CFNumberGetValue(process, kCFNumberIntType, &pid);
+        CFStringGetCString(name, owner, sizeof owner, kCFStringEncodingUTF8);
+        /* Above layer 0 are menus, alerts and banners, which take the click, and see-through overlays, which do not. */
+        if (layer != 0 && (takes ? pid != takes : !strcmp(owner, "Dock") || !strcmp(owner, "Window Server"))) continue;
+        strcpy(on, owner);
+        break;
+      }
+      if (*want && strcasecmp(on, want)) { printf("missed\\t%s", on); return 0; }
+      ${body}
+      printf("hit\\t%s", on);
+    `, app ? [app] : []);
+    const [state, window] = said.split('\t');
+    if (state !== 'missed') return { window: window || undefined };
+    return { missed: JSON.stringify({
+      status: 'error',
+      message: `Nothing was clicked: ${window ? `a window of ${window}` : 'no window'} is at (${x}, ${y}), not ${app}. Bring ${app} to the front with activate_app, take a new screenshot and try again.`,
+    }) };
+  }
+
   /**
    * Compile and run a CoreGraphics C snippet for low-level mouse/keyboard control.
    */
-  private async runCG(body: string): Promise<void> {
+  private async runCG(body: string, args: string[] = []): Promise<string> {
     const src = `
 #include <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
+#include <strings.h>
+#include <string.h>
 #include <unistd.h>
-int main() {
+int main(int argc, char **argv) {
   ${body}
   return 0;
 }
@@ -752,7 +818,7 @@ int main() {
         binPath,
         srcPath,
       ]);
-      await this.runFile(binPath, []);
+      return (await this.runFile(binPath, args)).stdout;
     } finally {
       try {
         unlinkSync(srcPath);

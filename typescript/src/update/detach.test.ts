@@ -11,4 +11,6 @@ it('runs a command as a unit of its own, and hands on sign-ins by name, never by
   expect(args.join(' ')).not.toContain('hidden-value');
   // The updater asks for nothing more than it always had.
   expect(unitArgs('/h', 'update', ['update'], [], { PATH: '/bin' }).filter(a => a.startsWith('--setenv'))).toEqual(['--setenv=OPENRAPPTER_HOME=/h', '--setenv=PATH=/bin']);
+  // What a helper of ours starts stays when that ends.
+  expect(unitArgs('/h', 'helper', ['x'], [], { PATH: '/bin' }, '/bin/helper.cjs')).toEqual(expect.arrayContaining(['--property=KillMode=process', '/bin/helper.cjs', 'x']));
 });

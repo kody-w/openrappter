@@ -2,6 +2,7 @@
  * Cron service - manages scheduled jobs
  */
 
+import { JobWaits } from './types.js';
 import type {
   CronJob,
   CronJobCreate,
@@ -209,7 +210,7 @@ export class CronService {
     try {
       let result: string;
       if (this.executor) {
-        result = await this.executor.execute(job.agentId, job.message);
+        result = await this.executor.execute(job.agentId, job.message, job);
       } else {
         result = `Executed: ${job.message}`;
       }
@@ -226,6 +227,11 @@ export class CronService {
       this.emit({ type: 'job:executed', jobId: id, timestamp: logEntry.completedAt, data: { result } });
       return result;
     } catch (err) {
+      if (err instanceof JobWaits) {
+        Object.assign(logEntry, { status: 'waiting', result: err.message, completedAt: new Date().toISOString() });
+        this.emit({ type: 'job:waiting', jobId: id, timestamp: logEntry.completedAt!, data: { result: err.message } });
+        return null;
+      }
       logEntry.status = 'error';
       logEntry.error = err instanceof Error ? err.message : String(err);
       logEntry.completedAt = new Date().toISOString();
@@ -294,14 +300,30 @@ export class CronService {
     this.timers.set(job.id, timer);
   }
 
+  /** When it is next due by this computer's clock. Undefined for one that never comes, such as 31 February or the hours 22-6. */
+  nextRun(schedule: string, from = new Date()): Date | undefined {
+    const [minute, hour, ...date] = resolveSchedule(schedule).split(' ').filter(p => p);
+    const which = (pattern: string, count: number) => [...Array(count).keys()].filter(n => this.fieldMatches(pattern, n));
+    const hours = which(hour, 24), minutes = which(minute, 60);
+    if (!hours.length || !minutes.length) return undefined;
+    for (let days = 0; days < 1500; days++) {
+      const [y, m, d] = [from.getFullYear(), from.getMonth(), from.getDate() + days];
+      if (!this.cronMatches(`* * ${date.join(' ')}`, new Date(y, m, d, 12))) continue;
+      for (const h of hours) for (const min of minutes) {
+        const at = new Date(y, m, d, h, min);
+        if (at > from && at.getHours() === h) return at; // Another hour: the one that is left out when the clocks go forward.
+      }
+    }
+    return undefined;
+  }
+
   /** Check if a cron expression matches the current time (minute-level precision) */
-  private cronMatches(schedule: string): boolean {
+  private cronMatches(schedule: string, now = new Date()): boolean {
     if (typeof schedule !== 'string') return false;
     const resolved = resolveSchedule(schedule);
     const parts = resolved.split(' ').filter(p => p);
     if (parts.length !== 5) return false;
 
-    const now = new Date();
     const fields = [
       now.getMinutes(),   // 0-59
       now.getHours(),     // 0-23
@@ -311,7 +333,8 @@ export class CronService {
     ];
 
     for (let i = 0; i < 5; i++) {
-      if (!this.fieldMatches(parts[i], fields[i])) return false;
+      // Sunday is 0 and 7.
+      if (!this.fieldMatches(parts[i], fields[i]) && !(i === 4 && fields[4] === 0 && this.fieldMatches(parts[4], 7))) return false;
     }
     return true;
   }

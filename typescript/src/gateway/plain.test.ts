@@ -1,0 +1,86 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BasicAgent } from '../agents/BasicAgent.js';
+import { MemoryAgent } from '../agents/MemoryAgent.js';
+import { asked, plainChat, readable, recollect, remembered, own, sayings, typed } from './plain.js';
+
+let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
+const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'plain-'));
+  memory = Object.assign(new MemoryAgent(), { memoryDir: dir, memoryFile: join(dir, 'memory.json') });
+  agents = new Map([['Memory', memory]]);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+it('answers a question from memory without an AI, and only when the memory is about all of it', async () => {
+  expect(await asked('remember that the spare key is with Sam', agents)).toContain('Remembered: "the spare key is with Sam"');
+  await tell({ action: 'remember', message: 'dinner time is seven' });
+  expect(await recollect('where is the spare key?', agents)).toBe('This is what I remember about that:\n- the spare key is with Sam');
+  for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
+  expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
+  expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
+});
+
+it('says what it remembers, and forgets one thing at a time', async () => {
+  for (const message of ['that the spare key is with Sam', 'Sam likes tea', 'the kitchen light is broken']) await tell({ action: 'remember', message: `remember ${message}` });
+  expect((await tell({ action: 'recall', query: 'spare key' })).message).toBe('I remember: "the spare key is with Sam"');
+  expect((await tell({ action: 'list' })).message).toContain('• Sam likes tea');
+  const several = await tell({ action: 'forget', query: 'forget Sam' });
+  expect(several.message).toContain('I forgot none yet'); expect(several.matches).toHaveLength(2);
+  expect((await tell({ action: 'forget', query: 'forget it' })).status).toBe('info'); // "it" is in "kitchen", and means nothing here.
+  expect((await tell({ action: 'list' })).count).toBe(3);
+  expect((await tell({ action: 'forget', query: 'forget Sam likes tea' })).message).toBe('Forgotten: "Sam likes tea"');
+  await tell({ action: 'remember', message: "Leo doesn't like coffee" });
+  expect((await tell({ query: 'forget Leo likes coffee' })).status).toBe('info');
+  expect((await tell({ action: 'forget', query: 'Leo like coffee' })).message).toContain('I forgot none yet');
+  expect((await tell({ query: "forget Leo doesn't like coffee." })).message).toContain('Forgotten');
+  await tell({ action: 'remember', message: 'Sam plays the cello' });
+  expect((await tell({ action: 'forget', query: 'Sam', all: true })).deleted).toHaveLength(2);
+  expect((await tell({ action: 'list' })).count).toBe(1);
+});
+
+it("says what Memory found once, without what only programs need", () => {
+  expect(readable(JSON.stringify({ status: 'success', message: 'I remember: "milk is out"', matches: [{ key: 'mem_1', message: 'milk is out', relevance: 1 }], words: 1 }))).toBe('I remember: "milk is out"');
+  expect(readable(JSON.stringify({ status: 'success', message: 'Remembered: "milk is out"', theme: 'general', key: 'mem_1' }))).toBe('Remembered: "milk is out"');
+  // What is not said yet stays, also under the same names.
+  expect(readable(JSON.stringify({ message: 'Two songs', count: 2, theme: 'blue', key: 'C minor' }))).toBe('Two songs\ncount: 2\ntheme: blue\nkey: C minor');
+  expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
+});
+
+describe('the sentences an agent says for itself', () => {
+  const board = (name: string, says: unknown) => ({ name, metadata: { name, says, parameters: { type: 'object', properties: { action: { type: 'string', enum: ['open', 'clear'] } }, required: ['action'] } } }) as unknown as BasicAgent;
+  const open = { action: 'open' }, here = (...agents: BasicAgent[]) => new Map(agents.map(agent => [agent.name, agent]));
+
+  it('are taken when they begin with a word like "open" and go on with its name', () => {
+    const one = board('NoticeBoard', { 'open the notice board': open, 'open notice board': open, 'what time is it': open, 'clear the notice board': open, 'open the notice boards': open, 'open the\nnotice board': open, 'show the notice board': 'open' }), tools = here(one);
+    expect(sayings(one).map(([words]) => words)).toEqual(['open the notice board', 'open notice board']);
+    for (const line of ['open the notice board', 'Please open the  Notice Board.', 'open my notice board!']) expect(own(line, tools), line).toEqual({ tool: 'NoticeBoard', kwargs: open });
+    for (const line of ['what time is it', 'open the notice board and clear it', 'do not open the notice board']) expect(own(line, tools), line).toBeUndefined();
+    for (const wrong of [undefined, null, 'x', ['open the notice board'], 7]) expect(sayings(board('NoticeBoard', wrong))).toEqual([]);
+    expect(own('open the notice board', here(one, board('notice_board', { 'open the notice board': open })))).toBeUndefined(); // Two say it.
+  });
+
+  it('take nothing that is meant for something else, whatever the agent is called', () => {
+    for (const [name, line] of [['WhatTimeIsIt', 'what time is it?'], ['GitPush', 'Git push'], ['MemoryList', 'Memory list'], ['Timer', 'cancel my timer'], ['The', 'Git push'], ['Please', 'Git push'], ['Yes', 'yes'], ['Yes', 'yes please'], ['GoOn', 'go on'], ['Go', 'go on'], ['The', 'open the'], ['Downloads', 'show my downloads'], ['Reminders', 'show my reminders'],
+      ['MyMemory', 'show my memory'], ['File', 'read file notes'], ['TheWeather', 'check the weather in Paris'], ['Time', 'show the time']])
+      expect(own(line, here(board(name, { [line]: open }))), name).toBeUndefined();
+    const git = { name: 'Open', metadata: { name: 'Open', parameters: { type: 'object', properties: { query: { type: 'string' } } } } } as unknown as BasicAgent;
+    expect(own('open git', here(git, board('Git', { 'open git': open })))).toBeUndefined(); // A command to another agent.
+    const real = { ...git, name: 'Git' } as unknown as BasicAgent;
+    expect(own('show the git status', here(real, board('TheGit', { 'show the git status': open })))).toBeUndefined();
+    expect(own('open notice board with git', here(real, board('NoticeBoard', { 'open notice board with git': open })))).toBeUndefined();
+    for (const line of ['open notice board with youtube', 'open notice board with you tube']) expect(own(line, here(board('YouTube', {}), board('NoticeBoard', { [line]: open }))), line).toBeUndefined();
+    expect(own('open notice board', here(board('Noticeboard', {}), board('NoticeBoard', { 'open notice board': open })))).toBeUndefined();
+    expect(own('show the git status', here(real, board('GitStatus', { 'show the git status': open })))).toBeDefined(); // Its own name says more.
+    for (const line of ['start heater -5', 'start heater 5 / 2', 'start heater. 5']) expect(own(line, here(board('Heater', { 'start heater 5': open }))), line).toBeUndefined();
+  });
+
+  it('are compared quickly, however long a line is', () => {
+    const tools = here(board('NoticeBoard', { 'open the notice board': open, [`open the notice board${'?'.repeat(100_000)}x`]: open })), from = performance.now();
+    expect(own(`open${' '.repeat(100_000)}x`, tools)).toBeUndefined();
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+});

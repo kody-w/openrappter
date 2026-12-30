@@ -9,7 +9,7 @@ import { WebAgent } from '../../agents/WebAgent.js';
 import { MessageAgent } from '../../agents/MessageAgent.js';
 import { TTSAgent } from '../../agents/TTSAgent.js';
 import { SessionsAgent } from '../../agents/SessionsAgent.js';
-import { CronAgent } from '../../agents/CronAgent.js';
+import { CronAgent, scheduler } from '../../agents/CronAgent.js';
 import { ImageAgent } from '../../agents/ImageAgent.js';
 
 describe('Tool Agents Parity', () => {
@@ -216,6 +216,16 @@ describe('Tool Agents Parity', () => {
   });
 
   describe('CronAgent', () => {
+    it('lists when only its name was said, and never as an answer to something else', async () => {
+      const job = { id: 'j1', name: 'nightly backup', enabled: true, schedule: '0 3 * * *', message: 'x' };
+      scheduler.jobs = { list: () => [job] } as never;
+      try {
+        const agent = new CronAgent(), ask = async (kwargs: object) => JSON.parse(await agent.perform(kwargs as Record<string, unknown>)).status;
+        for (const said of [{}, { query: 'Cron' }]) expect(await ask(said)).toBe('success');
+        for (const said of [{ query: 'Cron remove nightly backup' }, { jobId: 'j1' }, { name: 'a', schedule: '* * * * *', message: 'b' }]) expect(await ask(said)).toBe('error');
+      } finally { scheduler.jobs = undefined; }
+    });
+
     it('should have name property', () => {
       const agent = new CronAgent();
       expect(agent.name).toBe('Cron');

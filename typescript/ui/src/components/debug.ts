@@ -28,7 +28,7 @@ export class OpenRappterDebug extends LitElement {
 
     .cards-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
       gap: 1.5rem;
     }
 
@@ -283,13 +283,8 @@ export class OpenRappterDebug extends LitElement {
     try {
       const result = await gateway.call<Record<string, unknown>>('health');
       if (result && typeof result === 'object') {
-        this.healthResults = Object.entries(result).map(([name, val]) => {
-          if (typeof val === 'object' && val !== null) {
-            const v = val as Record<string, unknown>;
-            return { name, pass: v.status === 'ok' || v.pass === true, detail: v.message as string | undefined };
-          }
-          return { name, pass: !!val };
-        });
+        const { status, checks = {} } = result as { status?: string; checks?: Record<string, unknown> };
+        this.healthResults = [{ name: 'gateway', pass: status === 'ok' }, ...Object.entries(checks).filter(([name]) => name !== 'gateway' && name !== 'busy').map(([name, ok]) => ({ name, pass: ok !== false, ...(ok === null ? { detail: 'not known yet' } : {}) }))];
       } else {
         this.healthResults = [{ name: 'health', pass: true, detail: JSON.stringify(result) }];
       }

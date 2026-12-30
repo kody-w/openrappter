@@ -25,7 +25,7 @@ const BUILT_IN = / (?:remember|remind|store|save|memorize|recall|forget|memory|m
 const called = (agent: BasicAgent) => small(String(agent.name ?? '').slice(0, 80).replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
 const joined = (words: string) => words.replace(/ /g, '');
 /** Whether a name stands among these words, also when it is written in several: "you tube" is YouTube. */
-const beside = (said: string, name: string) => { const words = said.split(' '); return words.some((_word, from) => words.slice(from, from + 8).some((_word, n) => words.slice(from, from + n + 1).join('') === name)); };
+const beside = (said: string, name: string) => { const words = said.split(' '); return words.some((_word, from) => { let one = ''; for (let n = from; n < words.length && one.length < name.length; n++) one += words[n]; return one === name; }); };
 export const sayings = (agent: BasicAgent): [string, Record<string, unknown>][] => {
   const says = (agent.metadata as { says?: unknown } | undefined)?.says, name = called(agent);
   if (!name || FILLER.has(name) || !says || typeof says !== 'object' || Array.isArray(says)) return [];

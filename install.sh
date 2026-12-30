@@ -1720,8 +1720,10 @@ ensure_path() {
 
     fi
     if ! path_has_dir "$PATH" "$bin_dir"; then
-        if [[ "${PATH%%:*}" == "$(the_home)/node/bin" ]]; then
-            export PATH="$(the_home)/node/bin:$bin_dir:${PATH#*:}"
+        local own_node
+        own_node="$(the_home)/node/bin"
+        if [[ "${PATH%%:*}" == "$own_node" ]]; then
+            export PATH="$own_node:$bin_dir:${PATH#*:}"
         else
             export PATH="$bin_dir:$PATH"
         fi

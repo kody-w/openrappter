@@ -64,10 +64,16 @@ describe('the sentences an agent says for itself', () => {
   });
 
   it('take nothing that is meant for something else, whatever the agent is called', () => {
-    for (const [name, line] of [['WhatTimeIsIt', 'what time is it?'], ['GitPush', 'Git push'], ['MemoryList', 'Memory list'], ['Timer', 'cancel my timer'], ['The', 'Git push'], ['Please', 'Git push'], ['Yes', 'yes'], ['Yes', 'yes please'], ['GoOn', 'go on'], ['Go', 'go on'], ['The', 'open the']])
+    for (const [name, line] of [['WhatTimeIsIt', 'what time is it?'], ['GitPush', 'Git push'], ['MemoryList', 'Memory list'], ['Timer', 'cancel my timer'], ['The', 'Git push'], ['Please', 'Git push'], ['Yes', 'yes'], ['Yes', 'yes please'], ['GoOn', 'go on'], ['Go', 'go on'], ['The', 'open the'], ['Downloads', 'show my downloads'], ['Reminders', 'show my reminders'],
+      ['MyMemory', 'show my memory'], ['File', 'read file notes'], ['TheWeather', 'check the weather in Paris'], ['Time', 'show the time']])
       expect(own(line, here(board(name, { [line]: open }))), name).toBeUndefined();
     const git = { name: 'Open', metadata: { name: 'Open', parameters: { type: 'object', properties: { query: { type: 'string' } } } } } as unknown as BasicAgent;
     expect(own('open git', here(git, board('Git', { 'open git': open })))).toBeUndefined(); // A command to another agent.
+    const real = { ...git, name: 'Git' } as unknown as BasicAgent;
+    expect(own('show the git status', here(real, board('TheGit', { 'show the git status': open })))).toBeUndefined();
+    expect(own('open notice board with git', here(real, board('NoticeBoard', { 'open notice board with git': open })))).toBeUndefined();
+    expect(own('show the git status', here(real, board('GitStatus', { 'show the git status': open })))).toBeDefined(); // Its own name says more.
+    for (const line of ['start heater -5', 'start heater 5 / 2', 'start heater. 5']) expect(own(line, here(board('Heater', { 'start heater 5': open }))), line).toBeUndefined();
   });
 
   it('are compared quickly, however long a line is', () => {

@@ -851,7 +851,7 @@ def screen():
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:
                         page = f.read()
-                        at = re.match(rb"(?:\\xef\\xbb\\xbf)?(?:\\s|<!--.*?-->)*<!doctype[^>]*>", page, re.I | re.S)  # What comes after goes into the head by itself.
+                        at = re.match(rb"(?:\\xef\\xbb\\xbf)?(?:\\s|<!--(?:(?!-->).)*-->)*<!doctype[^>]*>", page, re.I | re.S)  # What comes after goes into the head by itself.
                         at = at.end() if at else 0
                         return self.say(200, page[:at] + WATCHES.encode("utf-8") + page[at:], "text/html", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'")
             if self.path[6:] in films:

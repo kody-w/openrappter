@@ -8,7 +8,7 @@ import { command, exactly, readable } from '../gateway/plain.js';
 import { nobodyThought } from '../agents/RappterAgent.js';
 import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
-import { waitsForCard, type Waiting } from '../security/ask-first.js';
+import { typed, waitsForCard, type Waiting } from '../security/ask-first.js';
 import type { CronService } from './service.js';
 import { JobWaits, type CronJob } from './types.js';
 
@@ -139,7 +139,7 @@ export class Automation {
     let thought = '';
     try {
       return await this.withCards(job, async () => {
-        const { content, steps: took = [] } = await this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`);
+        const { content, steps: took = [] } = await typed.run('', () => this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`));
         if (!content.trim() && !took.length) throw new Error('Empty model response');
         this.learn(job, took); over();
         return thought = content;

@@ -322,7 +322,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await activeAssistant.getResponse(prompt, undefined, undefined, chatKey);
+        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';

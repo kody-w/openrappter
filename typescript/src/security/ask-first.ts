@@ -52,6 +52,8 @@ export function runPeerTask(name: string, task: string, run: () => Promise<strin
 
 /** What waits for a card in a conversation: once it is answered, `again` does what was asked for, with that answer. */
 export interface Waiting { card: string; again: () => Promise<string> }
+/** What the person typed in this turn, and nothing that came along with it: no file, no page, no news of an earlier card. Unset where nobody typed. */
+export const typed = new AsyncLocalStorage<string>();
 /** Set around a turn of a conversation that can be answered later (gateway/later.ts). */
 export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
 /** Cards whose answer was used. Each counts once: whoever says "go on" and what goes on by itself must not both use it. */

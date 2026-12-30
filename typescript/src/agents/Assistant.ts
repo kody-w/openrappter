@@ -28,6 +28,7 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
@@ -343,7 +344,7 @@ const now = learn.getLoadedAgents();
         // Execute each tool call
         for (const tc of response.tool_calls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc, signal, message));
+          add(history, await this.executeToolCall(tc, signal));
         }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
@@ -507,7 +508,7 @@ const now = learn.getLoadedAgents();
 
         for (const tc of assembledToolCalls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc, signal, message));
+          add(history, await this.executeToolCall(tc, signal));
         }
 
         continue;
@@ -661,7 +662,7 @@ const now = learn.getLoadedAgents();
   }
 
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall, signal?: AbortSignal, said?: string): Promise<Message> {
+  private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
       role: 'tool',
       content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
@@ -690,7 +691,7 @@ const now = learn.getLoadedAgents();
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
       // A rappter thinks with what this chat thinks with, and stops with it.
-      const result = await (agent instanceof RappterAgent ? asking.run({ signal, said, thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
+      const result = await (agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

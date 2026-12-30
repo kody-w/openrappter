@@ -11,7 +11,7 @@ import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
 import { OWN, askedIn, handOver } from './reminders.js';
 import { get, readAnswer } from '../needs/index.js';
-import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
+import { answerUsed, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
@@ -170,7 +170,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   turns.add(turn);
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
-    const go = () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran));
+    const go = () => typed.run(once ? '' : question.text, () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran)));
     return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
@@ -281,7 +281,7 @@ export async function drainLater(
           if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; });
+          entry.answer = await typed.run(entry.text, () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; }));
           if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined, next: undefined })) continue;
         }
         if (!connected()) continue;

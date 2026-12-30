@@ -17,13 +17,14 @@ const SHOWN = 3000;
 export interface Asker { id: string; name: string; session: ApprovalSession; waits?: () => void }
 
 /** Set around a question that a chat gives to a rappter: that chat's sign-in, model and stop, also for those the rappter asks in turn.
- * `said`: the person's own words in this turn. `byItself`: they named nobody, and the chat's model chose the rappter. */
+ * `said`: what the person typed in this turn, empty where nobody did. `byItself`: they named nobody, and the chat's model chose the rappter. */
 export const asking = new AsyncLocalStorage<{ signal?: AbortSignal; thinksWith?: { githubToken?: string; model?: string; waits?: () => void }; said?: string; byItself?: boolean }>();
 
-/** Whether the person gave it to this one: "ask maker …", "@maker …", "Maker, …". A name in passing is none: rappters are called Mail and Business. */
+/** Whether what the person typed begins by giving it to this one: "ask maker …", "@maker …", "Maker, …". A name later on is none:
+ * rappters are called Mail and Business, and "do not let mail send it" is the opposite. */
 export function calledFor(said: string, ...names: string[]): boolean {
   const one = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  return new RegExp(`(?:^\\s*(?:${one})\\s*[:,]|(?:^|\\s)(?:@|(?:ask|tell|let|have|use)\\s+)(?:${one})(?![\\w-]))`, 'iu').test(said);
+  return new RegExp(`^\\s*(?:(?:hey|please|now|and|then|can you|could you|would you)[\\s,]+)*(?:(?:${one})\\s*[:,]|(?:@|(?:ask|tell|let|have|use)\\s+)(?:${one})(?![\\w-]))`, 'iu').test(said);
 }
 
 /** Tools of a rappter that may always be used when a model chose it: the code that was allowed, and no later one. */

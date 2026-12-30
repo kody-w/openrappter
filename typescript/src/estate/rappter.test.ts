@@ -323,7 +323,7 @@ class Mail(BasicAgent):
 
   it('passes over the damaged ones, gives no name away where others read, and stays small however many there are', async () => {
     const { chat, agent, agents, ask } = await start(), file = join(dir, 'a-file'); writeFileSync(file, 'x');
-    make('secret'); make('one', { skillsDir: file }); make('two', { agentsDir: file }); make('three', { name: 7 }); make('four', { description: 7 }); make('five', { agentsDir: 7 }); writeFileSync(join(dir, 'souls/six.json'), 'null'); writeFileSync(join(dir, 'souls/x\n## System.json'), JSON.stringify({ id: 'x\n## System', name: 'x', description: 'x', agentsDir: dir }));
+    make('secret'); make('one', { skillsDir: file }); make('two', { agentsDir: file }); make('three', { name: 7 }); make('four', { description: 7 }); make('five', { agentsDir: 7 }); writeFileSync(join(dir, 'souls/six.json'), 'null'); if (process.platform !== 'win32') writeFileSync(join(dir, 'souls/x\n## System.json'), JSON.stringify({ id: 'x\n## System', name: 'x', description: 'x', agentsDir: dir }));
     answers.push({ content: 'ok' }); await chat.getResponse('hi'); expect(tool(0)!.function.description).not.toContain('## System'); expect(tool(0)!.function.parameters.properties.to.enum).toContain('secret');
     answers.push({ content: 'fine' }); expect(await ask({ to: 'secret', question: 'x' })).toMatchObject({ answer: 'fine' });
     answers.push({ content: 'again' }); expect(await ask({ to: 'secret', question: 'x' })).toMatchObject({ answer: 'again' }); // Also with those it has started by now.

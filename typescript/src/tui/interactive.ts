@@ -266,9 +266,10 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     working = false;
   };
 
-  let again = false;
+  const LEAVE = 'Ctrl+C again to leave';
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
+    const again = hint === LEAVE; // Only while it stands there.
     hint = '';
     if (menu.length && !key.ctrl && !key.meta) {
       if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? menu.length - 1 : 1)) % menu.length; draw(); return; }
@@ -281,8 +282,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (did === 'send') { const said = line.take().trim(); if (said) void send(said); }
     else if (did === 'stop' || (did === 'leave' && busy && !busy.stop.signal.aborted)) { // One that does not end when it is stopped holds nobody here.
       if (busy && !busy.stop.signal.aborted) { waiting.length = 0; busy.doing = 'Stopping'; busy.stop.abort(); }
-    } else if (did === 'leave') { if (key.name === 'd' || again) { leave(); return; } hint = 'Ctrl+C again to leave'; again = true; draw(); return; }
-    again = false;
+    } else if (did === 'leave') { if (key.name === 'd' || again) { leave(); return; } hint = LEAVE; draw(); return; }
     draw();
   };
   readline.emitKeypressEvents(input, { escapeCodeTimeout: 50 } as unknown as readline.Interface);

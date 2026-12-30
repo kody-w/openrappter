@@ -1367,6 +1367,19 @@ describe('LAN peers', () => {
     expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
 
+  it('turns nothing on when what was typed is no address or no ID', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home); const file = join(a.local.home, 'config.json');
+    await saveConfig({ lan: { ...settings, enabled: false, port: a.local.port } }, file); const before = readFileSync(file, 'utf8');
+    const were = [process.stdin.isTTY, process.stdout.isTTY]; process.stdin.isTTY = process.stdout.isTTY = true;
+    try {
+      for (const [said, ...args] of [['Use join host', 'mac:99999'], ['Use join host', 'mac:0'], ['Use join host', 'a b'], ['no ID of a member', 'mac', '--pin', 'abc'], ['require a pin', 'mac', '--fallback', 'pc'], ['Use join host', 'mac', '--pin', a.local.id, '--fallback', 'pc:99999']]) {
+        const cli = new Command(); registerLanCommand(cli);
+        await expect(cli.parseAsync(['join', ...args], { from: 'user' })).rejects.toThrow(said);
+      }
+    } finally { [process.stdin.isTTY, process.stdout.isTTY] = were; }
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
   it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
     await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));

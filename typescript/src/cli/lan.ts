@@ -189,19 +189,19 @@ async function pairCode(name?: string, code?: string, notify = false) {
 export const joinLooks = [3000, 5000, 8000];
 
 async function join(host?: string, pin?: string, fallback: string[] = []) {
-  if (host && ![host, ...fallback].every(value => /^[\w.-]+(?::\d{1,5})?$/.test(value))) throw new Error('Use join host[:port]');
-  await wanted();
-  const local = await localPeer(homeDir(), enabled());
+  // What was typed is checked first: a slip of the finger turns nothing on.
   if (pin !== undefined) {
-    identity.shape.id.parse(pin);
+    if (!identity.shape.id.safeParse(pin).success) throw new Error('That is no ID of a member. A computer that knows it shows its ID with raptr peers.');
     if (!host) throw new Error('A pinned join requires a host.');
   } else if (fallback.length) throw new Error('Fallback addresses require a pin.');
-  if (host) {
-    const [target, ...others] = [...new Set([host, ...fallback])].map(value => {
-      const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(value);
-      if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
-      return { host: match[1], port: Number(match[2] ?? defaultPort), id: pin };
-    });
+  const [target, ...others] = host ? [...new Set([host, ...fallback])].map(value => {
+    const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(value);
+    if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
+    return { host: match[1], port: Number(match[2] ?? defaultPort), id: pin };
+  }) : [];
+  await wanted();
+  const local = await localPeer(homeDir(), enabled());
+  if (target) {
     console.log(await joinPack(local, target, others));
     return;
   }

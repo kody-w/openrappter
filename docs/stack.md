@@ -25,7 +25,7 @@ raptr unload maker      # that one out again; without a name: the plain Brainste
 ```
 
 - **It only adds.** Each AI is one file of its own in the Brainstem's `agents/`, which the Brainstem reads anew for every message.
-  `brainstem.py`, `soul.md` and every file that was there stay byte for byte. Of two agents with one name, the Brainstem's own stays.
+  `brainstem.py`, `soul.md` and every file that was there stay byte for byte, and nothing in the running Brainstem is changed either.
 - **It is checked at once.** The Brainstem is asked what it took. If it did not take it, or an agent of its own stopped working, or it
   answers a call that is not for it, everything is put back.
 - **It comes out whole**, also while the Brainstem is down.
@@ -56,29 +56,42 @@ message of its transcript, or as a message that is only the guid. That is the wh
 | nobody | the only raptr there, or the plain Brainstem when there are several or none |
 | another guid, or the grail's own word for nobody (`c0p110t0-…`) | the plain Brainstem |
 
-**3. Its code and its data are its memory**, and nobody else's. See the next section.
+**3. Its guid is a room.** See the next section. **4. Its code and its data are its memory**, and nobody else's.
 
 A guid says who is meant. It is no password: whoever may talk to the Brainstem may name any guid.
 
-## The home of an AI
+## Every guid is a room
 
-> Data and code hotload over the brainstem is the memory of that specific ai. It's not for the OpenRappter's memory, it's for the ai
-> building on it.
+> Think of every guid as being a virtual room for that ai where it can have whatever it wants.
 >
 > The owner, 29 December 2026
 
+The rule is older than this page: "A swarm is a directory. Changing swarm = changing which directory the brainstem is pointed at. That is
+the entire concept" ([RAPP constitution, article XIV](https://github.com/kody-w/RAPP/blob/main/CONSTITUTION.md)).
+
+- **A room is a folder**, `rooms/<guid>/` in the Brainstem's storage (`.brainstem_data/`), **and a process** that runs in it. The AI's one
+  file is only the door: the Brainstem reads it for each call, and a call that names the guid goes in.
+- **In there is all that the call needs**: the AI's agents and, for this call, the Brainstem's own agents too. Of two with one name, the AI's
+  counts. So nobody has to work out whose work something is: whatever is saved, started or left running in a room belongs to its guid, also
+  after the answer, on a thread, a queue or a timer.
+- **It can keep what it wants there.** The folder it works in is `data/`; the Brainstem's storage helper, `BRAINSTEM_HOME` and
+  `BRAINSTEM_MEMORY_PATH` point there. An agent that is given a `user_guid` gets the room's, not one that the model made up.
+- **It opens with the first call and stays open between calls**, so its helpers can go on. It closes when its file is taken out (within
+  seconds), with the Brainstem, or after 15 quiet minutes in which nothing of its own runs. A room that breaks costs the Brainstem and the
+  other rooms nothing: the next call opens it again.
+- **When a room cannot open, the call says so.** The plain Brainstem never answers in its place, because it would tell everybody what it heard.
+
 | What | Where |
 |---|---|
-| its data: what it was told and what it stored | where the grail keeps it: `memory/<guid>/` in the Brainstem's storage |
-| its code, read anew for every call | `~/.openrappter/rappters/<name>/agents/`; copied by hand to a computer without it: `raptrs/<guid>/agents/` in the Brainstem's storage |
+| its data: what it was told and what it stored | `rooms/<guid>/data/`; what the grail's memory agents keep, by the grail's own path in there: `memory/<guid>/user_memory.json` |
+| its code, looked at for every call | `~/.openrappter/rappters/<name>/agents/`; copied by hand to a computer without it: `rooms/<guid>/agents/` |
 | its guid | `guid` in its home, made once |
 | its history: a chain of RAPP/1 frames, one for each thing it learned or remembered | `story/` and `rappid.json` in its home |
 | the bytes to every frame, so any entry can be brought back | `kept/` in its home |
 
 - **Presence is ability; what was stored stays** ([Thought Contracts](https://kody-w.github.io/thought-contracts/paper.html)). In its
-  own calls the AI knows the Brainstem's shared memory and its own, as in the RAPP grail, and the Brainstem's memory agents write to its own.
-  The file sets the guid for them, not the model, to the end of the call, on threads they start, and also when an agent does not ask for it.
-  Files that they save by name go to `memory/<guid>/files/`. No other AI is shown its memory, and the plain Brainstem is not either.
+  own calls the AI is told the Brainstem's shared memory and its own, as in the RAPP grail, and it writes to its own. No other AI is shown
+  its memory, and the plain Brainstem is not either.
 - **The chain is its identity and its clock** ([Frame Chains](https://kody-w.github.io/frame-chains/paper.html)). Each frame names the one
   before by its hash, and a chain that does not hold is told and never mended. It holds up neither a load nor an unload.
 - **Undoing is one more frame, never an edit** ([Living Holograms](https://kody-w.github.io/living-holograms/paper.html)).
@@ -88,21 +101,15 @@ raptr story maker                  # its whole history
 raptr story maker --back-to 12     # its code and data as they were at entry 12; what came after stays in its history
 ```
 
-Limits: an agent that writes to a file of its own choice, and not through the Brainstem's storage helper, is outside of this. What it
-stores in a named share (`share_name`) is its own, but not in its history. A file over 20 MB is named in the history but not kept, and going
-back leaves it as it is. A long saved chat that is imported on a computer where it was never held has lost its first message by the time it is
-sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
+Limits: a room keeps the AIs' things apart; it is no lock. An AI's code has the rights of whoever runs the Brainstem, and can write to a
+place elsewhere if it names one; that is outside its room and its history. When a file of its code or of the Brainstem's agents changes, all
+of them are read anew, and what the older code left running goes on beside it. A file over 20 MB is named in the history but not kept, and
+going back leaves it as it is. A long saved chat that is imported on a computer where it was never held has lost its first message by the
+time it is sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
 The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
-newer file put in its place brings its newer agents. The same
-file on two computers is one guid with two memories that do not know of each other.
-
-The Brainstem's storage helper, and Python's threads and thread pools, are wrapped in memory, never on disk, until the Brainstem starts
-again. For a call that names no raptr they do what they always did. The Brainstem's own agents have two gaps, because a thread does not say
-whose work it does: what a lasting helper of theirs does after the answer went out, or on a thread or an event loop that ran before, counts as
-the plain Brainstem's; and a thread that one of their files starts in a call stays with that AI. A thread pool has neither gap.
-
-**Synapse** stands beside this and is not a layer of it: it holds many Brainstem homes at one address, and a chat names its home
-with a `user_guid` too. Use it when two callers must not be able to reach each other's memory.
+newer file put in its place brings its newer agents. The same file on two computers is one guid with two rooms that do not know of each other.
+The door knows how a Brainstem looks through its agents up to version 0.6.16. If one ever does it in another way, the door stays shut and
+says so in the log, and `raptr load` puts everything back.
 
 ## What each level owns
 
@@ -148,6 +155,13 @@ The code is `typescript/src/agents/python.ts` and `python-host.ts`.
 
 ## Not there yet
 
+- **Rooms for more than one.** The owner, 29 December 2026: "multiple ais can have group rooms where they collaborate through one guid", and
+  in it each has "their own space with their own specific guid just like it were its own guid just by itself". So there will be one kind of
+  thing: a group is a room whose members have rooms of their own, side by side and not inside each other, all behind the one `/chat`, as in
+  CommunityRAPP. Each member writes its own history, and the group reads them merged in RAPP/1's order (section 7.4), so no chain ever forks.
+- **Any AI, whatever it runs on.** The same day: "RAPP into brainstem transcripts whatever any other ai needs for them to participate side by
+  side with any other ai using this same pattern regardless of ai stack". A transcript is text and a guid, so all that an AI has to do is
+  read one and send one. Between people a guid is not enough: there a member has to sign (section 8).
 - **The gateway still thinks with its own engine** and not through the Brainstem below it, so a rappter that you load is met at the
   Brainstem's own page and `/chat`, not yet in `raptr`. The aim is one: a conversation in OpenRappter goes down to the Brainstem with the
   rappter over it, and the engine here answers only when no Brainstem does.

@@ -9,8 +9,8 @@ import { hash } from '../lan/repos.js';
 import { beBorn, identity, story, tell, type Frame } from '../story/index.js';
 
 /**
- * The home of one AI: `rappters/<id>`. Its code is in `agents/`, and what it remembers is where the grail keeps it, in the Brainstem's
- * `memory/<guid>/`: together they are its memory, and nobody else's. Its history is a chain of frames (`story/`): each entry holds the
+ * The home of one AI: `rappters/<id>`. Its code is in `agents/`, and what it remembers is in its room beside the grail's own memory, in
+ * the Brainstem's `rooms/<guid>/data/`: together they are its memory, and nobody else's. Its history is a chain of frames (`story/`): each entry holds the
  * whole of it at that moment, as fingerprints, and `kept/` holds the bytes to every one. So nothing it was is ever lost, and going back
  * is one more entry, never an edit. OpenRappter only loads it, unloads it and writes this down. After
  * https://kody-w.github.io/frame-chains/paper.html and https://kody-w.github.io/living-holograms/paper.html.
@@ -24,14 +24,14 @@ export function guidOf(ai: string): string {
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(guid)) throw new Error(`${join(ai, 'guid')} holds no guid. It is left as it is.`);
   return guid;
 }
-/** Where the grail keeps what this guid was told. */
-export const memoryOf = (home: string, id: string) => join(brainKernel(home), '.brainstem_data', 'memory', guidOf(homeOf(home, id)));
+/** The room of this guid: all that its agents keep is in there. */
+export const memoryOf = (home: string, id: string) => join(brainKernel(home), '.brainstem_data', 'rooms', guidOf(homeOf(home, id)), 'data');
 /** Tells its file in the Brainstem where it lives. It stands beside the memory and not in the file, which is made to be handed on. */
 export function tellsHome(home: string, soul: RappterSoulConfig, agents: string): void {
-  const own = homeOf(home, soul.id), file = join(brainKernel(home), '.brainstem_data', 'raptrs', guidOf(own), 'home.json'), now = JSON.stringify({ home: own, agents });
+  const own = homeOf(home, soul.id), file = join(brainKernel(home), '.brainstem_data', 'rooms', guidOf(own), 'home.json'), now = JSON.stringify({ home: own, agents });
   if (!existsSync(file) || readFileSync(file, 'utf8') !== now) put(file, Buffer.from(now));
 }
-/** What there is of it now. Data by its path in its memory folder. */
+/** What there is of it now. Data by its path in its room. */
 export type Self = { soul: string; code: Record<string, string>; data: Record<string, string> };
 const most = 20 * 1024 * 1024;
 const put = (file: string, bytes: Buffer) => { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); save(file, bytes); };
@@ -64,8 +64,9 @@ function selfNow(ai: string, dir: string | undefined, memory: string, words: str
 }
 function between(was: Self | undefined, is: Self): string[] {
   if (!was) return ['born'];
-  const told = (kind: 'code' | 'data', first: string, again: string, gone: string) => [...Object.keys(is[kind]).filter(name => was[kind][name] !== is[kind][name]).map(name => `${Object.hasOwn(was[kind], name) ? again : first} ${name}`),
-    ...Object.keys(was[kind]).filter(name => !Object.hasOwn(is[kind], name)).map(name => `${gone} ${name}`)];
+  const plain = (one: string) => one.replace(/^memory\/[0-9a-f-]{36}\//, ''); // In its own room every memory is its own.
+  const told = (kind: 'code' | 'data', first: string, again: string, gone: string) => [...Object.keys(is[kind]).filter(name => was[kind][name] !== is[kind][name]).map(name => `${Object.hasOwn(was[kind], name) ? again : first} ${plain(name)}`),
+    ...Object.keys(was[kind]).filter(name => !Object.hasOwn(is[kind], name)).map(name => `${gone} ${plain(name)}`)];
   return [...(was.soul !== is.soul ? ['its soul changed'] : []), ...told('code', 'learned', 'learned more in', 'let go of'), ...told('data', 'remembered in', 'remembered in', 'forgot')];
 }
 

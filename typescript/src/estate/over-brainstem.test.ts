@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { agentPython } from '../agents/python.js';
 import { setTraits } from '../gateway/traits.js';
@@ -43,7 +43,7 @@ afterEach(async () => { await new Promise(done => server.close(done)); rmSync(us
 
 const soul = (id: string, more = {}) => ({ id, name: id === 'maker' ? 'Maker' : 'Shop', description: 'Makes "films"\nand more.', agentsDir: join(home, 'rappters', id, 'agents'), ...more });
 const there = () => readdirSync(agents).sort(), MAKER = 'zz_raptr_maker_agent.py', SHOP = 'zz_raptr_shop_agent.py', mine = (...at: string[]) => join(homeOf(home, 'maker'), ...at);
-const memory = () => join(memoryOf(home, 'maker'), 'user_memory.json'), told = (text: string) => { mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), text); };
+const memory = () => join(memoryOf(home, 'maker'), 'memory', guidOf(mine()), 'user_memory.json'), told = (text: string) => { mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), text); };
 const happened = () => history(home, 'maker').map(one => one.payload.happened);
 
 it('puts one file for each AI over the Brainstem, side by side, and leaves the plain Brainstem', async () => {
@@ -57,9 +57,6 @@ it('its guid stays for good, and its file names no folder of the person', async 
   const first = layer(home, soul('maker')), text = first.bytes.toString(); expect(layer(home, soul('maker')).guid).toBe(first.guid); expect(layer(home, soul('shop')).guid).not.toBe(first.guid);
   expect(text).toContain(first.guid); expect(line(text, 'NAME')).toBe('Maker'); expect(line(text, 'SOUL')).toContain('You are Maker. Makes "films"\nand more.');
   writeFileSync(mine('guid'), 'x'); expect(() => layer(home, soul('maker'))).toThrow('holds no guid');
-});
-it("the Brainstem's own agent stays when one of its has the same name", async () => {
-  writeFileSync(mine('agents/weather_agent.py'), named('Weather')); expect(await load(soul('maker'), home)).toMatchObject({ took: ['Film'], left: [{ file: 'Weather', why: 'the Brainstem has one of that name, and its own stays' }] });
 });
 it('puts back what was there when the Brainstem does not take it', async () => {
   await load(soul('maker'), home); const before = there(), note = loaded(home), bytes = readFileSync(join(agents, MAKER)); setTraits(home, 'maker', { style: 'short' }); recheck(home); const fresh = readFileSync(join(agents, MAKER)); expect(fresh.equals(bytes)).toBe(false);
@@ -137,105 +134,111 @@ it('no history, or a broken one, holds up neither load nor unload', async () => 
 });
 
 const python = agentPython();
-it.skipIf(!python)('its file by itself, in Python: the call names the guid, and its memory is where the grail keeps it', () => {
-  // The names of the grail that the file uses, in its layout, and a stand-in for Flask. A new environ is a new call.
-  const lib = join(user, 'lib'), data = join(user, 'data'), file = join(user, 'agents', MAKER), other = join(user, 'agents', SHOP), [command, ...args] = python!; mkdirSync(join(lib, 'agents'), { recursive: true }); mkdirSync(dirname(file));
-  writeFileSync(join(lib, 'agents/basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): pass\n    def perform(self, **kwargs): pass\n'); writeFileSync(join(lib, 'helper.py'), 'import threading, queue\nfrom concurrent.futures import ThreadPoolExecutor\nimport local_storage as s\nword, STORE, POOL, jobs = "wrong helper", s.AzureFileStorageManager(), ThreadPoolExecutor(1), queue.Queue()\ndef work():\n    while True: jobs.get()()\nWORKER = threading.Thread(target=work, daemon=True)\n');
-  writeFileSync(join(lib, 'flask.py'), 'class R: pass\nrequest = R()\nrequest.method, request.args, request.path, request.environ = "POST", {}, "/chat", None\nrequest.get_json = lambda **k: request.body\ndef has_request_context(): return request.environ is not None and __import__("threading").current_thread() is __import__("threading").main_thread()\ndef after_this_request(f): f(request)\nrequest.call_on_close = lambda f: request.ends.append(f)\nrequest.ends = []\n');
+it.skipIf(!python)('its file by itself, in Python: a call that names the guid goes into its room, and nothing done there reaches anybody else', { timeout: 60_000 }, () => {
+  // The names of the grail that the file uses, in its layout, both ways in which a grail looks through its folder, and a stand-in for Flask. A new environ is a new call.
+  const lib = join(user, 'brain'), data = join(lib, '.brainstem_data'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): pass\n    def perform(self, **kwargs): pass\n    def system_context(self): return None\n    def to_tool(self): return {"name": self.name}\n');
+  writeFileSync(join(lib, 'flask.py'), 'class R: pass\nrequest = R()\nrequest.method, request.args, request.path, request.environ = "POST", {}, "/chat", None\nrequest.get_json = lambda **k: request.body\ndef has_request_context(): return request.environ is not None\n');
   writeFileSync(join(lib, 'local_storage.py'), `import json, os
-_DATA_DIR = ${JSON.stringify(data)}
-def _safe_join(*parts): return os.path.join(_DATA_DIR, *parts)
+_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")
 def _atomic_write(path, write_fn):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f: write_fn(f)
 class AzureFileStorageManager:
-    def __init__(self, share_name=None): self.current_guid, self.storage_root, self.shared_memory_path = None, "", "shared_memories"; self.current_memory_path = "shared_memories"
+    def __init__(self, share_name=None): self.current_guid = None
     def set_memory_context(self, user_guid=None): self.current_guid = user_guid
-    def _scoped_path(self, file_path=""): return _safe_join(self.storage_root, file_path)
-    def _file_path(self): return _safe_join("memory", self.current_guid, "user_memory.json") if self.current_guid else _safe_join("shared_memories", "memory.json")
-    def read_json(self, file_path=None):
-        path = self._scoped_path(file_path) if file_path else self._file_path()
+    def _file_path(self): return os.path.join(_DATA_DIR, "memory", self.current_guid, "user_memory.json") if self.current_guid else os.path.join(_DATA_DIR, "shared_memories", "memory.json")
+    def read_json(self):
+        path = self._file_path()
         return json.load(open(path)) if os.path.exists(path) else {}
-    def write_json(self, d, file_path=None): _atomic_write(self._scoped_path(file_path) if file_path else self._file_path(), lambda f: json.dump(d, f))
-    def write_file(self, file_path, text): _atomic_write(self._scoped_path(file_path), lambda f: f.write(text))
-    def read_file(self, file_path): return open(self._scoped_path(file_path)).read()
+    def write_json(self, d): _atomic_write(self._file_path(), lambda f: json.dump(d, f))
+    def write_file(self, file_path, text): _atomic_write(os.path.join(_DATA_DIR, file_path), lambda f: f.write(text))
 `);
-  writeFileSync(mine('agents/helper.py'), 'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass One:\n    word: str\nword = One("helped").word'); writeFileSync(mine('agents/film_agent.py'), `import helper\n${named('Film')}    def perform(self):\n        import helper as again\n        return again.word\n`); writeFileSync(mine('agents/far_agent.py'), 'import surely_not_there');
-  const { bytes, guid } = layer(home, soul('maker')), shop = layer(home, soul('shop')); expect(bytes.toString()).not.toContain(user); writeFileSync(file, bytes); writeFileSync(other, shop.bytes);
-  mkdirSync(join(data, 'raptrs', guid), { recursive: true }); writeFileSync(join(data, 'raptrs', guid, 'home.json'), JSON.stringify({ home: mine(), agents: mine('agents') })); // As a load tells it; Shop is there by hand only.
-  const run = spawnSync(command, [...args, '-c', `import sys, json, os, importlib.util, threading, glob
-sys.path.insert(0, sys.argv[1]); A, B, G, H, DATA = sys.argv[2:7]
-import flask, helper, local_storage as s
-early = s.AzureFileStorageManager()
-def end():
-    for f in flask.request.ends: f()
-    flask.request.ends = []
-def call(path="/chat", **body):
-    end()
-    flask.request.body, flask.request.environ, flask.request.path = dict({"user_input": "x"}, **body), {}, path; out = {}
-    for f in (A, B):
-        if not os.path.exists(f): continue
-        spec = importlib.util.spec_from_file_location("m", f); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        for k in dir(m):
-            c = getattr(m, k)
-            if isinstance(c, type) and c.__module__ == "m" and hasattr(c, "perform") and k != "BasicAgent":
-                a = c(); out[a.name] = a
-    return out
-def save(text, guid=None, m=None, set=True):
-    m = m or s.AzureFileStorageManager()
-    if set: m.set_memory_context(guid)
-    d = m.read_json(); d[text] = {"message": text}; m.write_json(d)
-def threaded(*a, **k):
-    t = threading.Thread(target=save, args=a, kwargs=k); t.start(); t.join()
-first = [{"role": "user", "content": " GUID: " + G.upper()}]
-r = {"named": [sorted(call(user_guid=G)), sorted(call(conversation_history=first)), sorted(call(user_input=H))], "plain": [sorted(call()), sorted(call(user_guid="${NOBODY}")), sorted(call(user_guid="somebody"))]}
-save("common")
-r["helper"] = [call(user_guid=G)["Film"].perform(), helper.word, len([p for p in sys.path if "rappters" in p])]
-r["shared"] = "common" in call(user_guid=G)["Raptr"].system_context(); save("mine", "made-up"); save("not said whose", set=False); save("made before", m=early, set=False); threaded("on a thread"); threaded("on a thread, not said", set=False); s.AzureFileStorageManager().write_file("notes.txt", "x")
-r["session"] = [sorted(call(session_id="s", conversation_history=first)), sorted(call(session_id="s"))]
-r["session"] += [sorted(call(session_id="s")), sorted(call(session_id="s", user_input="${NOBODY}")), sorted(call(session_id="s")), sorted(call(session_id="t", user_guid=G)), sorted(call(session_id="t"))]
-def lasting(text):  # What outlives a call: a storage object, a pool and a worker of a helper that Python keeps.
-    save(text + " store", m=helper.STORE, set=False); helper.POOL.submit(save, text + " pool").result()
-    if not helper.WORKER.ident: helper.WORKER.start()
-    done = threading.Event(); helper.jobs.put(lambda: (save(text + " worker"), done.set())); done.wait(5)
-call(user_guid=G)["Raptr"].system_context(); lasting("G"); call(); lasting("P"); call(user_guid=H)["Raptr"].system_context(); helper.POOL.submit(save, "H pool").result(); save("H store", m=helper.STORE, set=False)
-call(user_guid=G); r["paths"] = []
-for path in ("../../%s/user_memory.json" % H, "../user_memory.json", "../../../shared_memories/memory.json", os.path.join(DATA, "shared_memories", "memory.json")):
-    try: s.AzureFileStorageManager().read_file(path); r["paths"].append(path)
-    except ValueError: pass
-env = {"save": save, "s": s, "threading": threading, "__name__": "raptr_x"}; exec("""import time
+  // An agent of the Brainstem's own that works in the background in every way there is, also for many calls and handed over by nothing but a list.
+  writeFileSync(join(own, 'helper.py'), `import asyncio, queue, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing.pool import ThreadPool
-def work():
-    with ThreadPoolExecutor(1) as p: p.submit(int).add_done_callback(lambda f: save("callback"))
-    pool = ThreadPool(1); pool.map(save, ["mapped"]); pool.apply_async(int, callback=lambda n: save("pool callback")).wait(); time.sleep(.1)
-    x = s.AzureFileStorageManager(); d = x.read_json(); first, second = ThreadPoolExecutor(1), ThreadPool(1)  # The save itself, handed over.
-    threading.Timer(.3, x.write_json, (dict(d, timer={}),)).start(); first.submit(time.sleep, .5); second.apply_async(time.sleep, (.7,))
-    a = first.submit(x.write_json, dict(d, timer={}, submit={})); b = second.apply_async(x.write_json, (dict(d, timer={}, submit={}, apply={}),))
-    c = pool.apply_async(lambda: (b.get(5), save("after the answer")))
-    return lambda: (a.result(5), c.get(5))
-""", env); kept_on = s.AzureFileStorageManager(); call(); before = s.AzureFileStorageManager().read_json(); call(user_guid=G); after = env["work"](); call(); after(); r["shared stays"] = s.AzureFileStorageManager().read_json() == before
-done = threading.Event(); helper.POOL.submit(int).add_done_callback(fn=lambda f: done.set()); done.wait(5)
-r["plain again"] = [helper.POOL.submit(lambda **k: sorted(k), state=1, run=2, plain=3, self=4).result(), kept_on.current_guid, kept_on.current_memory_path]
-call(user_guid=G); late = threading.Event()  # Its own agent goes on after the answer.
-exec("def later(): late.wait(5); save('late')", env := {"late": late, "save": save, "__name__": "raptr_x"}); t = threading.Thread(target=env["later"]); t.start(); call(); late.set(); t.join()
-call(user_guid=H); save("hers")
-r["knows"] = [w in call(user_guid=G)["Raptr"].system_context() for w in ("mine", "hers", "You are Maker")]
-notes = os.path.join(DATA, "raptrs", "sessions"); os.rename(notes, notes + "x"); open(notes, "w").close(); r["no note"] = sorted(call(session_id="n", conversation_history=first)); os.remove(notes); os.rename(notes + "x", notes)
-r["import"] = sorted(call("/agents/import", user_guid=G)) == sorted(["Raptr_" + G, "Raptr_" + H]); save("plain at import")
-text = open(B).read(); open(B, "w").write(text.replace('\\\\"Price\\\\"', '\\\\"Cheaper\\\\"')); r["newer"] = sorted(call(user_guid=H))
-os.remove(B); r["only"] = sorted(call()); os.remove(A); save("taken out meanwhile"); call(); save("plain")
-json.dump([1, 2], open(os.path.join(DATA, "memory", H, "user_memory.json"), "w")); open(B, "w").write(text); r["spoiled"] = "You are Shop" in call()["Raptr"].system_context()
-end(); r["left"] = [n for n in sys.modules if n.startswith("raptr_")]
-print(json.dumps(r))`, lib, file, other, guid, shop.guid, data], { encoding: 'utf8', env: { ...process.env, HOME: user, USERPROFILE: user } });
-  expect(run.stderr).toBe(''); const all = ['Film', 'Raptr'];
-  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [all, all, ['Price', 'Raptr']], plain: [[], [], []], shared: true, helper: ['helped', 'wrong helper', 0], session: [all, all, all, [], [], all, []], knows: [true, false, true], paths: [], 'shared stays': true, 'plain again': [['plain', 'run', 'self', 'state'], null, 'shared_memories'], 'no note': all, left: [], import: true, newer: ['Cheaper', 'Raptr'], only: all, spoiled: true });
-  const kept = (path: string) => Object.keys(JSON.parse(readFileSync(join(data, path), 'utf8')) as object);
-  expect(kept('shared_memories/memory.json')).toEqual(['common', 'P store', 'P pool', 'P worker', 'plain at import', 'plain']); expect(readdirSync(data).sort()).toEqual(['memory', 'raptrs', 'shared_memories']);
-  expect(kept(`memory/${guid}/user_memory.json`)).toEqual(['mine', 'not said whose', 'made before', 'on a thread', 'on a thread, not said', 'G store', 'G pool', 'G worker', 'callback', 'mapped', 'pool callback', 'timer', 'submit', 'apply', 'after the answer', 'late', 'taken out meanwhile']); expect(readFileSync(join(data, `memory/${guid}/files/notes.txt`), 'utf8')).toBe('x');
-  expect(readdirSync(mine('pending'))).toHaveLength(18); expect(JSON.parse(readFileSync(mine('left-out.json'), 'utf8'))).toEqual({ 'far_agent.py': 'it needs surely_not_there, which is not here' });
+from utils.azure_file_storage import AzureFileStorageManager
+word, STORE, lock, jobs, todo, loop, pool = "wrong helper", AzureFileStorageManager(), threading.Lock(), queue.Queue(), [], asyncio.new_event_loop(), ThreadPoolExecutor(1)
+def save(text, guid=None, m=None):
+    with lock:
+        m = m or AzureFileStorageManager(); m.set_memory_context(guid); d = m.read_json(); d[text] = {"message": text}; m.write_json(d)
+def queued():
+    while True: jobs.get()()
+def listed():
+    while True:
+        time.sleep(.02)
+        while todo: todo.pop()()
+def again(text, left=2):
+    save(text + str(left))
+    if left: threading.Timer(.05, again, (text, left - 1)).start()
+async def job(text): await asyncio.sleep(.05); save(text)
+for run in (queued, listed, loop.run_forever): threading.Thread(target=run, daemon=True).start()
+def all(text):
+    save(text); save(text + " made-up guid", "made-up"); save(text + " lasting store", m=STORE); jobs.put(lambda: save(text + " queue")); todo.append(lambda: save(text + " list")); again(text + " timer")
+    asyncio.run_coroutine_threadsafe(job(text + " loop"), loop); pool.submit(save, text + " pool").add_done_callback(lambda f: save(text + " callback")); ThreadPool(1).apply_async(save, (text + " other pool",))
+    threading.Thread(target=asyncio.run, args=(job(text + " asyncio"),)).start(); AzureFileStorageManager().write_file("notes.txt", text)
+`);
+  writeFileSync(join(own, 'save_agent.py'), 'import helper, sys, time\nfrom agents.basic_agent import BasicAgent\nclass Save(BasicAgent):\n    def __init__(self): self.name, self.metadata = "Save", {"parameters": {"properties": {"user_guid": {}}}}\n    def perform(self, text, user_guid=None):\n        print("said out loud"); helper.all(text); time.sleep(.4); return user_guid\nclass Bad(BasicAgent):\n    def __init__(self): self.name, self.metadata = "Bad", {}\n    def perform(self, how=""):\n        if how == "exit": __import__("os")._exit(3)\n        raise ValueError("no " + how)\n');
+  writeFileSync(mine('agents/helper.py'), 'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass One:\n    word: str\nword, told = One("helped").word, []'); writeFileSync(mine('agents/film_agent.py'), `import helper, os\n${named('Film')}        self.metadata = {}\n    def perform(self, **kwargs):\n        import helper as again\n        again.told.append(1)\n        return [again.word, len(again.told), os.getcwd(), kwargs]\n`); writeFileSync(mine('agents/far_agent.py'), 'import surely_not_there'); writeFileSync(join(home, 'rappters/shop/agents/price_agent.py'), `${named('Price')}        self.metadata = {}\n`);
+  const { bytes, guid } = layer(home, soul('maker')), shop = layer(home, soul('shop')), file = join(own, MAKER), other = join(own, SHOP); expect(bytes.toString()).not.toContain(user); writeFileSync(file, bytes); writeFileSync(other, shop.bytes);
+  mkdirSync(join(data, 'rooms', guid), { recursive: true }); writeFileSync(join(data, 'rooms', guid, 'home.json'), JSON.stringify({ home: mine(), agents: mine('agents') })); // As a load tells it; Shop is there by hand only.
+  const run = spawnSync(command, [...args, '-c', `import sys, json, os, importlib.util, glob, time, types, threading
+sys.path[:0] = [sys.argv[1], os.path.join(sys.argv[1], "agents")]; A, B, G, H = sys.argv[2:6]; DATA = os.path.join(sys.argv[1], ".brainstem_data")
+import flask, local_storage as s
+sys.modules["utils"] = types.ModuleType("utils"); sys.modules["utils.azure_file_storage"] = s
+def one(f):
+    spec = importlib.util.spec_from_file_location("m", f); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return {a.name: a for a in [c() for c in vars(m).values() if isinstance(c, type) and c.__module__ == "m" and hasattr(c, "perform")]}
+def newer():
+    def load_agents():
+        agents = {}; files = sorted(glob.glob(os.path.join(sys.argv[1], "agents", "*_agent.py")))
+        for f in files:
+            if "basic" not in f:
+                for n, a in one(f).items(): agents.setdefault(n, a)
+        return agents
+    return load_agents()
+def older():
+    def load_agents():
+        agents = {}; files = sorted(glob.glob(os.path.join(sys.argv[1], "agents", "*_agent.py")), reverse=True)
+        for f in files:
+            if "basic" not in f: agents.update(one(f))
+        return agents
+    return load_agents()
+def call(path="/chat", look=newer, **body):
+    flask.request.body, flask.request.environ, flask.request.path = dict({"user_input": "x"}, **body), {}, path
+    return look()
+names = lambda *a, **k: [n for n in sorted(call(*a, **k)) if n not in ("Save", "Bad")]
+first = [{"role": "user", "content": " GUID: " + G.upper()}]
+r = {"named": [sorted(call(user_guid=G)), sorted(call(user_guid=G, look=older)), names(conversation_history=first), names(user_input=H)], "plain": [names(), names(look=older), names(user_guid="${NOBODY}"), names(user_guid="somebody")]}
+plain = call()["Save"]; plain.perform("P"); a = call(user_guid=G); r["guid"] = a["Save"].perform(text="G", user_guid="made-up") == G; call(user_guid=H, look=older)["Save"].perform(text="H"); plain.perform("P again")
+r["film"] = [a["Film"].perform(name="x", do=1, given=2), call(user_guid=G)["Film"].perform()[1]]
+def fails(f):
+    try: f()
+    except Exception as e: return str(e)
+r["bad"] = [fails(lambda: a["Bad"].perform(how="way")), fails(lambda: a["Bad"].perform(how="exit")), call(user_guid=G)["Film"].perform()[1]]
+threads = [threading.Thread(target=lambda n: a["Save"].perform(text="at once %d" % n), args=(n,)) for n in range(5)]; a = call(user_guid=G); [t.start() for t in threads]; [t.join() for t in threads]
+r["session"] = [names(session_id="s", conversation_history=first), names(session_id="s"), names(session_id="s"), names(session_id="s", user_input="${NOBODY}"), names(session_id="s"), names(session_id="t", user_guid=G), names(session_id="t")]
+knows = lambda g: [w in call(user_guid=g)["Raptr"].system_context() for w in ('"G queue"', '"H queue"', '"P queue"', "You are Maker")]; r["knows"] = [knows(G), knows(H)]
+notes = os.path.join(DATA, "rooms", "sessions"); os.rename(notes, notes + "x"); open(notes, "w").close(); r["no note"] = names(session_id="n", conversation_history=first); os.remove(notes); os.rename(notes + "x", notes)
+flask.request.path = "/agents/import"; r["listed"] = [sorted(one(A)) == ["Raptr_" + G]]; flask.request.path = "/agents"; flask.request.body = {"user_guid": G}; r["listed"].append(sorted(one(A)))
+text = open(B).read(); open(B, "w").write(text.replace('\\\\"Price\\\\"', '\\\\"Cheaper\\\\"')); r["newer"] = names(user_guid=H)
+def unknown():
+    flask.request.environ = {}; return one(A)
+r["unknown way"] = sorted(call(look=unknown, user_guid=G))
+room = sys.modules["raptr_rooms"].__dict__[G]; os.remove(B); r["only"] = names(); a = call(); os.remove(A); room.it.wait(20); r["taken out"] = [fails(lambda: a["Film"].perform()), names()]
+open(B, "w").write(text); json.dump([1, 2], open(os.path.join(DATA, "rooms", H, "data", "memory", H, "user_memory.json"), "w")); r["spoiled"] = "You are Shop" in call()["Raptr"].system_context()
+sys.modules["raptr_rooms"].__dict__[H].close(); kept = sys.executable; sys.executable = "/nowhere"; r["no room"] = sorted(call(user_guid=H)); sys.executable = kept
+print(json.dumps(r))`, lib, file, other, guid, shop.guid], { encoding: 'utf8', env: { ...process.env, HOME: user, USERPROFILE: user } });
+  expect(run.status, run.stderr).toBe(0); const all = ['Film', 'Raptr'], tools = ['Bad', 'Film', 'Raptr', 'Save'], room = join(data, 'rooms', guid);
+  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [tools, tools, all, ['Price', 'Raptr']], plain: [[], [], [], []], guid: true, film: [['helped', 1, join(room, 'data'), { name: 'x', do: 1, given: 2 }], 2], bad: ['ValueError: no way', "Maker's room was closed.", 1],
+    session: [all, all, all, [], [], all, []], knows: [[true, false, true, true], [false, true, true, false]], 'no note': all, listed: [true, all], newer: ['Cheaper', 'Raptr'], 'unknown way': [], only: all, 'taken out': ["Maker's room was closed.", []], spoiled: true, 'no room': ['RaptrClosed'] });
+  const kept = (path: string) => Object.keys(JSON.parse(readFileSync(join(data, path), 'utf8')) as object).sort(), of = (...who: string[]) => who.flatMap(one => ['', ' made-up guid', ' lasting store', ' queue', ' list', ' timer2', ' timer1', ' timer0', ' loop', ' pool', ' callback', ' other pool', ' asyncio'].map(way => `${one}${way}`)).sort();
+  expect([...kept('shared_memories/memory.json'), ...kept('memory/made-up/user_memory.json')].sort()).toEqual(of('P', 'P again')); expect(readFileSync(join(data, 'notes.txt'), 'utf8')).toBe('P again'); expect(readdirSync(data).sort()).toEqual(['memory', 'notes.txt', 'rooms', 'shared_memories']);
+  const saved = kept(`rooms/${guid}/data/memory/${guid}/user_memory.json`); expect(saved).toEqual(of('G', 'at once 0', 'at once 1', 'at once 2', 'at once 3', 'at once 4')); expect(readdirSync(join(room, 'data')).sort()).toEqual(['memory', 'notes.txt']);
+  expect(readdirSync(mine('pending'))).toHaveLength(saved.length + 6); expect(JSON.parse(readFileSync(mine('left-out.json'), 'utf8'))).toEqual({ 'far_agent.py': 'it needs surely_not_there, which is not here' });
   // Each save is a frame of its own, though nobody looked in between.
-  beBorn(home, 'somebody'); mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), readFileSync(join(data, `memory/${guid}/user_memory.json`))); recheck(home); goBack(soul('maker'), 1, home);
+  beBorn(home, 'somebody'); mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), readFileSync(join(room, 'data/memory', guid, 'user_memory.json'))); recheck(home); goBack(soul('maker'), 1, home);
   expect(happened().slice(0, 2)).toEqual([['born'], ['remembered in user_memory.json']]);
 });
 it('a copy that was put there by hand is held to its limits too', async () => {

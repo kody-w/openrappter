@@ -17,7 +17,7 @@ import { NOBODY, RAPTR, raptrFile, SELF } from './raptr-file.js';
  * and each call names one by its guid. The same rule as grail-layers: what is put over the Brainstem only adds, is checked at once, and
  * when it fails the plain Brainstem is what is left. The file is made from the AI's home (homes.ts), so taking it out loses nothing.
  */
-const fileOf = (id: string) => `${RAPTR}${id.replace(/\W/g, '_')}_agent.py`; // Last in the folder: of two agents with one name the Brainstem keeps the first, its own.
+const fileOf = (id: string) => `${RAPTR}${id.replace(/\W/g, '_')}_agent.py`; // Last in the folder: by then the Brainstem has fetched the packages that its own agents need.
 const loadedSchema = z.object({ folder: z.string(), raptrs: z.record(z.string(), z.object({ name: z.string(), guid: z.string(), at: z.string(), sha256: z.string(), /** Set once the Brainstem said that it took it. */ checked: z.boolean() })) });
 export type Loaded = z.infer<typeof loadedSchema>;
 const note = (home: string) => join(home, 'over-brainstem.json');
@@ -177,16 +177,16 @@ async function put(soul: RappterSoulConfig, home: string, at: Date): Promise<Too
     tellsHome(home, soul, layerDir(home, soul)); save(path, bytes);
     const now = await look(url, guid), its = now.files.find(f => f.filename === file);
     if (!its) throw new Error(`the Brainstem at ${url} reads its agents from another folder than ${folder}`);
+    if (its.agents.includes(`${SELF}Closed`)) throw new Error('its room did not open. The log of the Brainstem says why');
     if (!its.agents.includes(SELF)) throw new Error(`the Brainstem did not take it: ${now.refused(file)[0] ?? 'it did not load'}`);
     const plain = await look(url, NOBODY), lost = base.works.filter(one => !now.works.includes(one) || !plain.works.includes(one));
     if (lost.length) throw new Error(`the Brainstem's own ${lost.join(', ')} stopped working beside it`);
     if (plain.files.some(f => f.filename === file && f.agents.some(one => !one.startsWith(`${SELF}_`)))) throw new Error('it answered a call that was not for it');
-    const doubles = now.refused(file).map(why => /agent name '([^']+)'/.exec(why)?.[1] ?? why);
     let out: Record<string, string> = {}; try { out = z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(join(homeOf(home, soul.id), 'left-out.json'), 'utf8'))); } catch { /* none */ }
     permitted(home, soul); // Its owner may have set a limit meanwhile.
     says(home, next(true));
-    return { name, guid, took: its.agents.filter(one => one !== SELF && !doubles.includes(one)), kept, others: others.map(([, it]) => it.name),
-      left: [...Object.entries(out).map(([one, why]) => ({ file: one, why })), ...doubles.map(one => ({ file: one, why: 'the Brainstem has one of that name, and its own stays' })), ...left], history: remembers(home, soul, 'was loaded over the Brainstem', at) };
+    return { name, guid, took: its.agents.filter(one => one !== SELF), kept, others: others.map(([, it]) => it.name),
+      left: [...Object.entries(out).map(([one, why]) => ({ file: one, why })), ...now.refused(file).map(why => ({ file: 'one of its agents', why })), ...left], history: remembers(home, soul, 'was loaded over the Brainstem', at) };
   } catch (error) {
     try {
       if (!old || !bytesOf(path)?.equals(old)) takeOut(home, folder, file, sha256, at); // Changed by somebody meanwhile: aside, not lost.

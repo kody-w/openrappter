@@ -5,6 +5,7 @@ import type { Step } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { modelUnavailable } from '../gateway/later.js';
 import { command, exactly, readable } from '../gateway/plain.js';
+import { nobodyThought } from '../agents/RappterAgent.js';
 import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
 import { waitsForCard, type Waiting } from '../security/ask-first.js';
@@ -44,7 +45,6 @@ export function named(message: string, agents: Agents): Step[] | undefined {
 /** "I put up a card" is told like an error, and is none. */
 const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
 
-const noModel = (result: string) => { try { return (JSON.parse(result) as { no_model?: unknown }).no_model === true; } catch { return false; } };
 export class Automation {
   private readonly file: string;
   private catching = false;
@@ -106,7 +106,7 @@ export class Automation {
     if (!agent) throw new Error([...said, `There is no agent ${tool} here any more.`].join('\n\n'));
     return this.withCards(job, () => agent.execute({ ...args }), result => {
       const now = [...said, many ? `${tool}: ${readable(result)}` : readable(result)];
-      if (failed(result) && !said.length && !began && noModel(result)) this.waitForAI(job); // Nothing is done yet, and it needs somebody who thinks.
+      if (failed(result) && !said.length && !began && nobodyThought(result)) this.waitForAI(job); // Nothing is done yet, and it needs somebody who thinks.
       if (failed(result)) throw new Error(now.join('\n\n'));
       return this.take(job, rest, now, many);
     }, said);

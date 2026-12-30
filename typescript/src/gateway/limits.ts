@@ -21,10 +21,11 @@ export async function permit(who: Asker, tool: string, kwargs: Record<string, un
   const words = JSON.stringify(kwargs, null, 1), more = words.length - SHOWN;
   // Shown in part and pinned as a whole: a yes counts for exactly these.
   const detail = `${tool}: ${words.slice(0, SHOWN)}${more > 0 ? `\n(${more} more characters are not shown here)` : ''}`;
+  const turn = asking.getStore(); // A later yes thinks with the same sign-in, and that chat's stop is over by then.
   const ask = () => askFirst(`limits.${who.id}.${tool}`, `May ${who.name} use ${tool}?`, detail,
     // "Never ask me" is for the main chat. Who set this limit wants to be asked.
     { session: who.session, approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist', request: createHash('sha256').update(words).digest('hex'),
-      again: act && !who.waits ? async () => await permit(who, tool, kwargs, act) ?? done(await act()) : undefined });
+      again: act && !who.waits ? () => asking.run({ ...turn, signal: undefined }, async () => await permit(who, tool, kwargs, act) ?? done(await act())) : undefined });
   let said = await ask();
   if (said === 'pending' && who.waits) { who.waits(); while (said === 'pending') { await sleep(1000, undefined, { signal: asking.getStore()?.signal }); said = await ask(); } }
   return said === 'allowed' ? undefined : blocked(said, undefined, !!act && !who.waits && !!waitsForCard.getStore());

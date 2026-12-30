@@ -444,7 +444,8 @@ export class RappterSoul {
   private agentNames(): string[] {
     const dir = this.config.agentsDir;
     if (this.agents.size || !dir || !existsSync(dir)) return Array.from(this.agents.keys());
-    return readdirSync(dir).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).map(name => name.slice(0, -3)).sort();
+    let files: string[]; try { files = readdirSync(dir); } catch { return []; } // One that is damaged holds up no other.
+    return files.filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).map(name => name.slice(0, -3)).sort();
   }
 
   /** Get agent count */

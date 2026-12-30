@@ -115,7 +115,7 @@ export class Automation {
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
     this.running.add(job.id); this.removed.delete(job.id);
-    try { return await this.once(job, main); } finally { this.running.delete(job.id); }
+    try { return await typed.run('', () => this.once(job, main)); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
   }
   private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     const over = () => this.change(k => { delete k.waiting[job.id]; });
@@ -139,7 +139,7 @@ export class Automation {
     let thought = '';
     try {
       return await this.withCards(job, async () => {
-        const { content, steps: took = [] } = await typed.run('', () => this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`));
+        const { content, steps: took = [] } = await this.assistant.getResponse(job.message, undefined, undefined, `cron_${job.agentId}_${Date.now()}`);
         if (!content.trim() && !took.length) throw new Error('Empty model response');
         this.learn(job, took); over();
         return thought = content;

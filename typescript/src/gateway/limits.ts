@@ -24,7 +24,7 @@ export const asking = new AsyncLocalStorage<{ signal?: AbortSignal; thinksWith?:
  * rappters are called Mail and Business, and "do not let mail send it" is the opposite. */
 export function calledFor(said: string, ...names: string[]): boolean {
   const one = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  return new RegExp(`^\\s*(?:(?:hey|please|now|and|then|can you|could you|would you)[\\s,]+)*(?:(?:${one})\\s*[:,]|(?:@|(?:ask|tell|let|have|use)\\s+)(?:${one})(?![\\w-]))`, 'iu').test(said);
+  return new RegExp(`^\\s*(?:(?:hey|please|now|and|then|can you|could you|would you)[\\s,]+)*(?:(?:${one})\\s*[:,]|(?:@|(?:ask|tell|let|have)\\s+)(?:${one})(?=[\\s,:!?]|$)|use\\s+(?:${one})\\s+(?:to|for)\\s)`, 'iu').test(said);
 }
 
 /** Tools of a rappter that may always be used when a model chose it: the code that was allowed, and no later one. */

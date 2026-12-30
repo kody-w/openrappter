@@ -150,6 +150,17 @@ function registerOverBrainstem(program: Command): void {
     for (const one of within(homeDir(), id)) { const it = soulOf(homeDir(), one); console.log(`${now[one] ? '●' : '○'} ${(one === id ? id : `  ${one}`).padEnd(24)}${guidOf(homeOf(homeDir(), one))}  ${one === id ? 'the room' : it.room ? `${it.name}, a room in this one` : `${it.name} in this room`}`); }
     console.log(`\nSend the first guid as the first message of a conversation, or as user_guid, and all of the room can answer. With another one you talk to just that one, as it is in this room.\n${now[id] ? `What happened here: raptr story ${id}\nTake it out: raptr unload ${id}` : `Load it: raptr load ${id}`}`);
   }));
+  program.command('screen <rappter>').description("Open the computer of this rappter's room: the applications you put there, for you and for it").action(safe(async (id: string) => {
+    const { loaded } = await over(), soul = await (await souls()).load(id), { agentPython } = await import('../agents/python.js'), python = agentPython();
+    if (!soul) throw new Error(`There is no rappter called ${id}.`);
+    if (!python) throw new Error('Python 3 is not on this computer.');
+    if (!loaded()?.raptrs[id]) await (await import('../estate/rooms.js')).loadAll(soul);
+    const { folder, raptrs } = loaded()!, { spawn } = await import('node:child_process');
+    // It is the file's own screen, the same as without OpenRappter.
+    const it = spawn(python[0], [...python.slice(1), join(folder, raptrs[id].at), '--screen'], { stdio: 'inherit' });
+    process.once('SIGINT', () => {}); // That goes to both. This one ends when the screen has.
+    process.exitCode = await new Promise<number>((done, no) => { it.once('error', no); it.once('exit', code => done(code ?? 0)); });
+  }));
   program.command('unload [rappter]').description('Take this rappter out, or all of them: the plain Brainstem again').action(safe(async (id?: string) => {
     const { was, kept } = (await over()).unload(undefined, id);
     console.log(was.length ? `${was.join(', ')} ${was.length > 1 ? 'are' : 'is'} out. What ${was.length > 1 ? 'each' : 'it'} learned and remembers is kept, and there again the next time.` : kept.length ? 'What was loaded is out.' : 'Nothing is loaded: this is the plain Brainstem.');

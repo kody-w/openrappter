@@ -134,6 +134,35 @@ The door knows how a Brainstem looks through its agents, from 0.6.0 to 0.6.16. I
 guid gets no answer at all, the log says why, and `raptr load` puts everything back. That is also so for a call that names nobody, when the AI is the only one there: `raptr unload`
 gives you the plain Brainstem again.
 
+## Every room has a computer
+
+> Rooms can have their own Rapple computer in an iframe they can use specific to that room.
+>
+> The owner, 30 December 2026
+
+Copy an application into the room's folder `rooms/<guid>/apps/`, and it is there: from the next message for the AI, and at once on the room's
+screen for you. Both use the same one with the same data. Take the folder away, and it is gone. Nothing is installed.
+
+```sh
+raptr screen maker                              # opens it, and loads maker first when it is not
+python3 zz_raptr_maker_agent.py --screen        # the same without OpenRappter
+```
+
+| What you copy | What it is |
+|---|---|
+| `apps/<id>/` with a `manifest.json` (`rapp-application/1.0`) | an application as it lies in the RAPP store: a page (`ui`), an agent.py (`agent`), or both |
+| `apps/<id>.html` | a page by itself |
+
+- **However many there are, they are one tool.** The AI sees `Computer` with their names, and hears what one of them takes when it asks.
+  A room without applications has no such tool.
+- **They come as files, from wherever you have them**: a stick, a private repository, another room. OpenRappter ships none and knows none by name.
+- **On the screen each page is in a frame of its own** that can reach neither the internet, nor your other pages, nor another application.
+  It can do one thing: ask its own agent.py, by the messages of the RAPP standard (`rapp:invoke`, `rapp:get_cartridge`). What needs the
+  internet in the page itself does not work here.
+- **The screen is on this computer only**, at an address with a key that is new each time, and only while the command runs. It ends when the AI is taken out.
+- A frame holds the page and not the agent.py: that is a program with your rights, like any agent. Copy only those you trust.
+- What an application keeps lies in the room's folder when it saves beside itself, as those for a Brainstem do. It is not in the AI's history yet.
+
 ## A room for several
 
 > Multiple AIs can have group rooms where they collaborate through one guid. And in that group room they can have their own space with their
@@ -215,6 +244,8 @@ The code is `typescript/src/agents/python.ts` and `python-host.ts`.
 
 ## Not there yet
 
+- **The room's screen on your phone.** It opens on the computer where the room is, not yet in the chat app from afar.
+- **One computer for all in a group.** Each AI has the applications of its own space; the group's own are used by asking the group.
 - **A room across several computers.** All that are in a room are asked at the Brainstem of one computer. Between computers, and above all
   between people, a guid is not enough: there each entry has to be signed (RAPP/1, sections 8 and 10), and the owner says who belongs.
 - **Any AI, whatever it runs on.** The same day: "RAPP into brainstem transcripts whatever any other ai needs for them to participate side by

@@ -88,3 +88,10 @@ jobs:
       - run: cargo build --locked --release --bin openrappter
       - name: Every line of the menu does something, chosen with real keys
         run: bash scripts/try-menu.sh target/release/openrappter
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: typescript
+      - name: raptr window fetches it, and it runs in the place of an older one
+        run: bash scripts/try-window.sh

@@ -64,7 +64,7 @@ it('asks once on the other computer, then takes what is missing here, sorts it a
   expect(readFileSync(join(home('desk'), 'estate', 'from', `${studio.local.id}.json`), 'utf8')).not.toContain(root.replaceAll('\\', '\\\\'));
   expect(told(p)).toContain('2 of them: 2 from Studio'); expect(places(p).find(x => x.name === 'mail_agent')!.path).toBe('on Studio, in work/film');
 
-  expect(p.rooms).toEqual([{ id: 'film-room', name: 'Film', members: ['business', 'maker', 'organizer'] }]);
+  expect(p.rooms).toMatchObject([{ id: 'film-room', name: 'Film', members: ['business', 'maker', 'organizer'] }]);
   const made = build(home('desk'), p);
   expect(made.rooms).toEqual([{ id: 'film-room', name: 'Film' }]);
   const space = join(home('desk'), 'rappters', 'film-room.organizer', 'agents', 'mail_agent.py');

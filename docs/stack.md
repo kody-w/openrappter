@@ -137,7 +137,7 @@ raptr story film              # what happened to all of them, as one history
   tool `Room`, one or all of them, one after the other, and each hears what was said there lately. Name the guid of Maker in Film, and you talk
   to just Maker, as it is in that room.
 - **It is the same AI, in another place.** One identity, and the guid says which place: `rappid:@you/maker:…:<guid>` (RAPP/1, section 6.1.1).
-  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of the code of its agents, and not
+  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of the code of its agents (in a room that `raptr estate` made: of those that the project uses), and not
   with what it remembers at home. Other files beside that code stay at home as well, because an agent may have written them; `raptr room` names them. Three memories stay apart: what the room knows, what Maker knows in this room, and what Maker knows at home.
   Nothing moves between them by itself. What it learns in the room stays in the room.
 - **What it may not do at home it may not do there.** Its limits and its character at home hold in each of its spaces, at once, also when you

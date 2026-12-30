@@ -35,7 +35,7 @@ function calledAfter(project: string) {
 }
 
 export type Rappter = { id: string; name: string; emoji: string; what: string; agents: Found[]; skills: Found[] };
-export type Plan = { rappters: Rappter[]; /** Projects whose parts are with several rappters: a room for each. */ rooms: { id: string; name: string; members: string[] }[]; /** Another computer has a newer version of one that is here. */ newer: Found[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
+export type Plan = { rappters: Rappter[]; /** Projects whose parts are with several rappters: a room for each. */ rooms: { id: string; name: string; members: string[]; /** The project's own agents, in the version that lies there, by who has them. */ brings: Record<string, Found[]> }[]; /** Another computer has a newer version of one that is here. */ newer: Found[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
 
 /** What is not in Downloads goes first: a download is nearly always the newest, and would take the place of the person's own. Then the newest. */
 /** What is on this computer goes before what another one has: a newer one there is named and never takes the place of the person's own by itself. */
@@ -52,7 +52,7 @@ export function plan(s: Search, all = false): Plan {
   }
   const kept = new Set([...best.values()].map(f => `${f.kind}:${f.sha256}`));
   const rappters = new Map<string, Rappter>();
-  const left = new Map<string, number>(), projects = new Map<string, { name: string; count: number; members: Set<string> }>();
+  const left = new Map<string, number>(), projects = new Map<string, { name: string; parts: Set<string>; members: Set<string> }>(), whose = new Map<string, string>();
   // One project can lie on several computers, each time in another folder, so it is known by what it is called.
   const projectOf = (f: Found) => f.downloaded || f.loose || !f.project || f.project === s.home ? undefined : calledAfter(f.project);
   const mayOwn = (f: Found) => f.kind === 'agent' && themeOf(f) === rest ? projectOf(f) : undefined;
@@ -62,14 +62,26 @@ export function plan(s: Search, all = false): Plan {
     const { id, name, emoji, what } = own ? { ...own, emoji: '🧩', what: `what belongs to ${own.name}` } : themeOf(f);
     const r = rappters.get(id) ?? { id, name, emoji, what, agents: [], skills: [] };
     r[f.kind === 'agent' ? 'agents' : 'skills'].push(f);
-    rappters.set(id, r);
-    const project = projectOf(f);
-    if (project) { const it = projects.get(project.id) ?? { name: project.name, count: 0, members: new Set<string>() }; it.count++; it.members.add(id); projects.set(project.id, it); }
+    rappters.set(id, r); whose.set(same(f), id);
+  }
+  // What a project uses is part of it, also where a rappter at home has another version of that.
+  for (const f of s.found) {
+    const project = f.missing && !all ? undefined : projectOf(f), who = whose.get(same(f));
+    if (!project || !who) continue;
+    const it = projects.get(project.id) ?? { name: project.name, parts: new Set<string>(), members: new Set<string>() };
+    it.parts.add(same(f)); it.members.add(who); projects.set(project.id, it);
   }
   for (const r of rappters.values()) for (const l of [r.agents, r.skills]) l.sort((a, b) => b.changed - a.changed);
+  // At home a rappter has one of each name. In the room of a project it has what that project uses, also where that is another version.
+  const brings = (id: string) => {
+    const mine = new Map<string, Found>(), out: Record<string, Found[]> = {};
+    for (const f of s.found) { const has = mine.get(same(f)); if (f.kind === 'agent' && !f.missing && whose.has(same(f)) && projectOf(f)?.id === id && (!has || before(f, has))) mine.set(same(f), f); }
+    for (const f of mine.values()) (out[whose.get(same(f))!] ??= []).push(f);
+    return out;
+  };
   return {
-    rooms: [...projects].filter(([, p]) => p.count >= OWN_ROOM && p.members.size > 1).sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1)).slice(0, MOST_ROOMS)
-      .map(([id, p]) => ({ id: `${id}-room`, name: p.name, members: [...p.members].sort() })),
+    rooms: [...projects].filter(([, p]) => p.parts.size >= OWN_ROOM && p.members.size > 1).sort((a, b) => b[1].parts.size - a[1].parts.size || (a[0] < b[0] ? -1 : 1)).slice(0, MOST_ROOMS)
+      .map(([id, p]) => ({ id: `${id}-room`, name: p.name, members: [...p.members].sort(), brings: brings(id) })),
     newer: [...best.values()].filter(f => !f.on).flatMap(f => s.found.filter(o => o.on && !o.downloaded && same(o) === same(f) && o.changed > f.changed && !kept.has(`${o.kind}:${o.sha256}`))),
     rappters: [...rappters.values()].sort((a, b) => b.agents.length + b.skills.length - a.agents.length - a.skills.length),
     older: s.found.filter(f => !kept.has(`${f.kind}:${f.sha256}`)),
@@ -211,10 +223,20 @@ function roomsFor(home: string, p: Plan, real: (id: string) => string | undefine
     note(home, entry, { do: 'made', path: join(home, 'souls', `${id}.json`), sha256: '', room: id });
     carry(away, home, ['rappters', 'souls'], partOf(id)); done.push({ id, name: soul.name });
   }
-  for (const { id, name, members } of p.rooms) {
+  const read = (path: string) => { try { return readFileSync(path); } catch { return undefined; } };
+  /** What is at home as well comes from there, as the person left it; what they took out of a rappter is in no room either. */
+  const bytesFor = (who: string, f: Found) => {
+    const here = ['agents', 'more'].map(at => read(join(home, 'rappters', who, at, `${f.name}.py`))).find(it => it);
+    if (!here) return undefined;
+    const best = p.rappters.some(r => r.agents.some(one => one.path === f.path && one.sha256 === f.sha256)), own = best ? undefined : read(f.path);
+    return own && hash(own) === f.sha256 ? own : here;
+  };
+  for (const { id, name, members, brings } of p.rooms) {
     if (byItself && before.has(id)) continue; // It was made once. If it is not there, the person removed it.
     if (existsSync(join(home, 'souls', `${id}.json`)) || existsSync(join(home, 'rappters', id))) continue;
-    try { makeRoom(id, members.map(real).filter(m => m !== undefined), home, name); } catch { continue; } // One of them may not go over the Brainstem, or has a limit that no room can keep.
+    // Nobody has more loaded there than this room needs, and who only has skills in the project needs no agents.
+    const bring = new Map(members.flatMap(one => { const who = real(one); return who ? [[who, new Map((brings[one] ?? []).flatMap(f => { const bytes = bytesFor(who, f); return bytes ? [[`${f.name}.py`, bytes] as const] : []; }))] as const] : []; }));
+    try { makeRoom(id, members.map(real).filter(m => m !== undefined), home, name, bring); } catch { continue; } // One of them may not go over the Brainstem, or has a limit that no room can keep.
     for (const one of within(home, id)) for (const path of [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]) entry.steps.push({ do: 'made', path, sha256: print(path)!, room: id });
     write(home, [...entries(home).filter(e => e.at !== entry.at), entry]);
     done.push({ id, name });

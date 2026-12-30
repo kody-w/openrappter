@@ -111,8 +111,10 @@ const codeIn = (dir: string) => filesIn(dir).filter(isCode);
 export const staysHome = (home: string, members: string[]): string[] => members.flatMap(id => { const soul = soulOf(home, id);
   return soul.room ? staysHome(home, guests(home, soul)) : filesIn(soul.agentsDir ?? join(homeOf(home, id), 'agents')).filter(name => !isCode(name)).map(name => `${name} (${soul.name})`); });
 
+/** `bring`: the code that one of them has in this room, when that is not all it has at home. */
+type Bring = Map<string, Map<string, Buffer>>;
 /** Makes this room for them, or brings more of them into it. Who is in it already keeps its space as it is. */
-export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`): RappterSoulConfig {
+export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`, bring?: Bring): RappterSoulConfig {
   if (!NAME.test(id)) throw new Error('The name of a room is one word of letters, digits, - and _.');
   const old = there(home, id) ? soulOf(home, id) : undefined;
   if (old && !old.room) throw new Error(`${id} is one of your rappters. Give the room another name.`);
@@ -128,16 +130,18 @@ export function makeRoom(id: string, members: string[], home = homeDir(), name =
   for (const one of all) if (!there(home, one)) throw new Error(`${one} is in this room and is no rappter of yours any more, so the room cannot be made anew.`);
   for (const one of all) if (there(home, `${id}.${one}`) && soulOf(home, `${id}.${one}`).of !== one) throw new Error(`You have a rappter called ${id}.${one}, which would be the space of ${one} here. Give the room another name.`);
   all.forEach(check);
-  return furnish(home, { id, name: old?.name ?? name }, all);
+  return furnish(home, { id, name: old?.name ?? name }, all, bring);
 }
-function furnish(home: string, it: { id: string; name: string; of?: string }, members: string[]): RappterSoulConfig {
+function furnish(home: string, it: { id: string; name: string; of?: string }, members: string[], bring?: Bring): RappterSoulConfig {
   const names = members.map(one => soulOf(home, one).name), spaces = members.map((one, at) => {
     const guest = soulOf(home, one), id = `${it.id}.${one}`, others = names.filter((_, n) => n !== at).join(', ');
     if (guest.room) return furnish(home, { id, name: guest.name, of: one }, guests(home, guest));
     const agentsDir = join(homeOf(home, id), 'agents'), from = guest.agentsDir ?? join(homeOf(home, one), 'agents');
     if (!there(home, id)) {
       mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
-      if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name), { dereference: true });
+      const only = bring?.get(one);
+      if (only) for (const [name, bytes] of only) writeFileSync(join(agentsDir, name), bytes, { mode: 0o600 });
+      else if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name), { dereference: true });
     }
     const { skillsDir: _skills, ...who } = guest;
     return keep(home, { ...who, id, of: one, agentsDir, systemPrompt: [guest.systemPrompt, `You are in the room ${it.name}, together with ${others}. What you remember here belongs to this room; what you know from elsewhere is not here, so say so when it is missing.`].filter(Boolean).join('\n\n') });

@@ -5,6 +5,8 @@
  * its own, with this AI's agents and the Brainstem's, so whatever any of them saves or starts is this AI's, without anybody having to say
  * whose; and when the call and its work are done, the process is gone and the data is what stays. A call that names nobody goes in when it is the only raptr there. For all others the Brainstem is as it was.
  */
+import { FILM, SCREEN, WATCHES } from './room-screen.js';
+
 export const RAPTR = 'zz_raptr_';
 /** "Nobody": the grail's own word for a call that goes to the plain Brainstem. */
 export const NOBODY = 'c0p110t0-aaaa-bbbb-cccc-123456789abc';
@@ -214,10 +216,26 @@ def programs(own, left):
                     files[part] = file = os.path.realpath(os.path.join(folder, str(about[part])))
                     if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
                         raise ValueError("its %s is not there" % part)
-            found[which] = {"name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], **files}
+            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], **files}
         except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
     return found
+
+
+def did(room, app, given, out):
+    """One line for each thing the AI did on this room's computer, so that the person can look in. The older half goes when it is long."""
+    file = os.path.join(room, "did.jsonl")
+    line = json.dumps({"utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:23] + "Z", "app": app, "input": json.dumps(given, ensure_ascii=False, default=str)[:2000], "result": str(out)[:2000]}, ensure_ascii=False)
+    try:
+        with shared_lock(lambda path: threading.RLock(), os.path.join(room, "locks"))("did"):
+            if os.path.exists(file) and os.path.getsize(file) > 2 * 1024 * 1024:
+                with open(file, "rb") as f:
+                    lines = f.readlines()
+                put(file, b"".join(lines[len(lines) // 2:]))
+            with open(file, "a", encoding="utf-8", errors="replace", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+                f.write(line + "\\n")
+    except (OSError, ValueError) as error:  # It is done all the same.
+        print("[raptr] what was done is not noted:", error)
 
 
 def computer(room):
@@ -236,7 +254,7 @@ def computer(room):
         self.name, self.metadata = about["name"], about
         base.BasicAgent.__init__(self, self.name, about)
 
-    def perform(self, app="", input=None, from_page=False, **more):
+    def perform(self, app="", input=None, **more):
         one = apps.get(app) or next((each for each in apps.values() if each["name"].lower() == str(app).strip().lower()), None)
         if not one:
             return "There is no %s here. There are: %s." % (app or "application without a name", ", ".join(apps))
@@ -253,7 +271,13 @@ def computer(room):
             raise ValueError("The input has to be a JSON object with: %s." % ", ".join(takes))
         more.pop("user_guid", None)
         given = {**more, **given}
-        return use(agent, given) if given or not takes or from_page else "%s: %s It takes: %s" % (one["name"], (agent.metadata or {}).get("description") or one["summary"], json.dumps(takes, ensure_ascii=False))
+        from_page = os.environ.get("RAPTR_SCREEN") == "1"  # Set by this room's screen: the person did it, and has no need to hear of it.
+        if given or not takes or from_page:
+            out = use(agent, given)
+            if not from_page:
+                did(room, one["id"], given, out)
+            return out
+        return "%s: %s It takes: %s" % (one["name"], (agent.metadata or {}).get("description") or one["summary"], json.dumps(takes, ensure_ascii=False))
     return type("Computer", (base.BasicAgent,), {"__init__": start, "perform": perform})(), left
 
 
@@ -757,38 +781,40 @@ def by_hand(ask):
 
 # ---- The screen: this file, run by hand, shows the person the applications in this room. Only on this computer, and only while it runs.
 
-SCREEN = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title></title>
-<style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template-rows:auto 1fr;font:15px system-ui;background:#f4f3ef;color:#222}
-nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid #d8d5cb}nav b{margin-right:8px}
-button{font:inherit;color:inherit;border:1px solid #c9c5b8;border-radius:8px;background:#fff;padding:5px 11px;cursor:pointer}button[aria-pressed=true]{background:#2b5d4b;border-color:#2b5d4b;color:#fff}
-main{position:relative}iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}[hidden]{display:none}p{max-width:36em;margin:12vh auto;padding:0 16px;line-height:1.5}code{overflow-wrap:anywhere}
-@media(prefers-color-scheme:dark){body{background:#1f1f1d;color:#eee}nav{border-color:#444}button{background:#2c2c29;border-color:#555}}</style>
-<nav><b></b></nav><main><p id="say"></p></main><script>
-const key=location.hash.slice(1),nav=document.querySelector('nav'),main=document.querySelector('main'),say=document.getElementById('say'),open=new Map();let now;
-const ask=async(at,body)=>{const r=await fetch(at,{method:body?'POST':'GET',headers:{'X-Room':key,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json()};
-const show=()=>{for(const [id,it] of open){it.button.setAttribute('aria-pressed',id===now);if(it.frame)it.frame.hidden=id!==now}say.hidden=!!now};
-const enter=(id,page)=>{const it=open.get(id);if(!it.frame){const f=it.frame=document.createElement('iframe');f.title=it.button.textContent;f.setAttribute('sandbox','allow-scripts allow-forms');f.referrerPolicy='no-referrer';f.src=page;main.append(f)}now=id;show()};
-async function look(){let all;try{all=await ask('/apps')}catch(e){say.textContent=open.size?'This screen was closed. Open it anew.':'This address is not complete. Open the one that was shown to you.';now=undefined;return show()}
-document.title=all.name;nav.firstChild.textContent=all.name;const there=new Map(all.apps.map(a=>[a.id,a]));
-for(const [id,it] of open)if(!there.has(id)){it.button.remove();it.frame?.remove();open.delete(id);if(now===id)now=undefined}
-for(const a of all.apps)if(!open.has(a.id)){const b=document.createElement('button');b.textContent=a.name;b.title=a.summary;b.onclick=()=>enter(a.id,a.page);nav.append(b);open.set(a.id,{button:b})}
-if(!now){say.replaceChildren(all.apps.length?'Choose an application above. Copy more of them into this folder, and they appear here: ':'There is no application in this room yet. Copy one into this folder, and it appears here: ');const c=document.createElement('code');c.textContent=all.folder;say.append(c);
-for(const [n,why] of Object.entries(all.left)){const d=document.createElement('div');d.textContent=n+' is not used: '+why;say.append(d)}}show();setTimeout(look,2000)}
-addEventListener('message',async e=>{const [id,it]=[...open].find(([,it])=>it.frame&&it.frame.contentWindow===e.source)||[],d=e.data;if(!it||!d||typeof d!=='object')return;const back=m=>e.source.postMessage(m,'*');
-if(d.type==='rapp:get_cartridge')back({type:'rapp:cartridge',schema:'rapp-cartridge/1.0',rapp_id:id,rapp:{id},context:{tether:{active:true},user:null,env:'room',workspace:{available:false}}});
-else if(d.type==='rapp:invoke'){try{back({type:'rapp:invoke:result',id:d.id,ok:true,...await ask('/invoke',{app:id,args:d.args})})}catch(x){back({type:'rapp:invoke:result',id:d.id,ok:false,error:String(x.message||x)})}}
-else if(d.type==='rapp:close'){it.frame.remove();it.frame=undefined;if(now===id)now=undefined;show()}});
-look()</script>"""
+SCREEN = ${JSON.stringify(SCREEN)}
+WATCHES = ${JSON.stringify(WATCHES)}
+FILM = ${JSON.stringify(FILM)}
 
 
 def screen():
+    import base64
     import hmac
     import http.server
     import secrets
     import webbrowser
     import local_storage as store
+    films = {}
     own, key, tickets = os.path.join(os.path.abspath(store._DATA_DIR), "rooms", GUID), secrets.token_urlsafe(24), {}
     os.makedirs(os.path.join(own, "apps"), mode=0o700, exist_ok=True)
+
+    def lately():
+        try:
+            with open(os.path.join(own, "did.jsonl"), encoding="utf-8") as f:
+                return [json.loads(line) for line in f.readlines()[-50:]]
+        except (OSError, ValueError):
+            return []
+
+    def film(it):
+        """One file that plays by itself, anywhere: what was on the screen, and nothing that runs of the applications."""
+        steps = it["steps"]
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("Nothing was recorded.")
+        name = datetime.datetime.now().strftime("%Y-%m-%d %H.%M.%S") + ".html"
+        about = {"who": NAME, "room": ROOM, "title": str(it.get("title") or "")[:120], "day": datetime.date.today().isoformat(), "names": it.get("names") or {}, "steps": steps}
+        packed = base64.b64encode(gzip.compress(json.dumps(about).encode())).decode()
+        put(os.path.join(own, "films", name), FILM.replace("@FILM@", packed).encode("utf-8"))
+        films[secrets.token_urlsafe(16)] = name
+        return {"file": os.path.join(own, "films", name), "page": "/film/" + list(films)[-1]}
 
     class Here(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -806,7 +832,7 @@ def screen():
             """Only this address, and for all but the bare page only who has the key: any page in the person's browser can send a call here."""
             if self.headers.get("Host") != "127.0.0.1:%d" % port:
                 return False
-            return self.command == "GET" and (self.path == "/" or self.path.startswith("/page/")) or hmac.compare_digest(self.headers.get("X-Room", "").encode(), key.encode())
+            return self.command == "GET" and (self.path == "/" or self.path.startswith(("/page/", "/film/"))) or hmac.compare_digest(self.headers.get("X-Room", "").encode(), key.encode())
 
         def do_GET(self):
             left = {}
@@ -819,22 +845,30 @@ def screen():
             if self.path == "/apps":
                 for which in apps:
                     tickets.setdefault(which, secrets.token_urlsafe(16))
-                return self.say(200, json.dumps({"name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left,
+                return self.say(200, json.dumps({"who": NAME, "name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left, "did": lately(),
                                                  "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "page": "/page/" + tickets[which]} for which, one in apps.items() if "ui" in one]}))
             for which, ticket in tickets.items():  # The page's own address says nothing that opens anything else.
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:
-                        return self.say(200, f.read(), "text/html", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'")
+                        page = f.read()
+                        at = re.match(rb"(?:\\xef\\xbb\\xbf)?(?:\\s|<!--(?:(?!-->).)*-->)*<!doctype[^>]*>", page, re.I | re.S)  # What comes after goes into the head by itself.
+                        at = at.end() if at else 0
+                        return self.say(200, page[:at] + WATCHES.encode("utf-8") + page[at:], "text/html", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'")
+            if self.path[6:] in films:
+                with open(os.path.join(own, "films", films[self.path[6:]]), "rb") as f:
+                    return self.say(200, f.read(), "text/html", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'self'; base-uri 'none'; form-action 'none'")
             self.say(404, "It is not here.", "text/plain")
 
         def do_POST(self):
             size = self.headers.get("Content-Length") or ""
-            if not self.known() or self.path != "/invoke" or not size.isdigit() or int(size) > 32 * 1024 * 1024:
+            if not self.known() or self.path not in ("/invoke", "/film") or not size.isdigit() or int(size) > 64 * 1024 * 1024:
                 self.close_connection = True
                 return self.say(403, "Not here.", "text/plain")
             try:
                 asked = json.loads(self.rfile.read(int(size)))
-                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}, "from_page": True}}).encode(), stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if self.path == "/film":
+                    return self.say(200, json.dumps(film(asked)))
+                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 said = json.loads(ran.stdout)
             except (KeyError, TypeError, ValueError, RecursionError):
                 said = {"status": "error", "response": "It gave no answer."}

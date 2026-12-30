@@ -349,7 +349,9 @@ it('only code comes into a room, and one that grows in vain is as it was', async
   await expect(openRoom('film', ['duo'], home)).rejects.toThrow('The room is as it was. The room could not be loaded anew.');
   expect(JSON.stringify(soulOf(home, 'film'))).toBe(was); expect(readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8')).toBe(room); expect(existsSync(homeOf(home, 'film.duo'))).toBe(false);
   expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film.shop', 'film_duo']);
+  unload(home, 'film.shop'); await expect(openRoom('film', ['duo'], home)).rejects.toThrow('as it was'); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film_duo']);
   unload(home, 'film'); await loadAll(soulOf(home, 'film'), home); // And it can be loaded again.
+  writeFileSync(join(home, 'souls/zoo.maker.json'), JSON.stringify(soul('zoo.maker'))); expect(() => makeRoom('zoo', ['maker', 'shop'], home)).toThrow('Give the room another name'); expect(soulOf(home, 'zoo.maker').of).toBeUndefined();
 });
 it('a card with senses of its own comes along, and no limit is lost when a file is changed or gone', () => {
   makeRoom('film', ['maker', 'shop'], home); mkdirSync(join(home, 'cards'), { recursive: true });

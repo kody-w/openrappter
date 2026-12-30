@@ -182,7 +182,9 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
 
 /** Where a room lies that was used or changed when its build was taken back. */
 const putAway = (home: string, id: string) => join(home, 'estate', 'rooms', id);
-const asideHas = (home: string, id: string) => ['souls', 'rappters'].some(folder => existsSync(join(putAway(home, id), folder)) && readdirSync(join(putAway(home, id), folder)).length > 0);
+/** What of a room lies aside, and only that: a file manager leaves files of its own. */
+const partsAside = (home: string, id: string) => ['souls', 'rappters'].flatMap(folder => existsSync(join(putAway(home, id), folder)) ? readdirSync(join(putAway(home, id), folder)).filter(name => partOf(id)(name)).map(name => join(folder, name)) : []);
+const partOf = (id: string) => (name: string) => { const one = name.replace(/\.json$/, ''); return one === id || one.startsWith(`${id}.`); };
 const soulIn = (home: string, id: string) => { try { return JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig; } catch { return undefined; } };
 /** A room and all that is its own, also when half of it is put aside. */
 function inRoom(home: string, room: string, id = room): string[] {
@@ -205,9 +207,9 @@ function roomsFor(home: string, p: Plan, real: (id: string) => string | undefine
   const aside = join(home, 'estate', 'rooms');
   for (const id of existsSync(aside) ? readdirSync(aside) : []) {
     const away = putAway(home, id), soul = soulIn(away, id) ?? soulIn(home, id);
-    if (!asideHas(home, id) || !soul || soulIn(away, id) && existsSync(join(home, 'souls', `${id}.json`))) continue; // The person has another one of that name by now.
+    if (!partsAside(home, id).some(part => !existsSync(join(home, part))) || !soul || soulIn(away, id) && existsSync(join(home, 'souls', `${id}.json`))) continue; // The person has another one of that name by now.
     note(home, entry, { do: 'made', path: join(home, 'souls', `${id}.json`), sha256: '', room: id });
-    carry(away, home, ['rappters', 'souls']); done.push({ id, name: soul.name });
+    carry(away, home, ['rappters', 'souls'], partOf(id)); done.push({ id, name: soul.name });
   }
   for (const { id, name, members } of p.rooms) {
     if (byItself && before.has(id)) continue; // It was made once. If it is not there, the person removed it.
@@ -265,7 +267,10 @@ function undoAlone(home: string, now: Date): Undone {
     const ids = new Set([...inRoom(home, id), ...steps.filter(s => dirname(s.path) === join(home, 'souls')).map(s => basename(s.path, '.json'))]);
     const there = [...ids].flatMap(one => [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]).filter(path => lstatSync(path, { throwIfNoEntry: false }));
     // One that is partly aside already: an earlier undo or build was cut off. It goes on from there.
-    if (!asideHas(home, id) && there.every(path => print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
+    const parts = partsAside(home, id);
+    if (!parts.some(part => !existsSync(join(home, part))) && there.every(path => print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
+    // An older one that lies there makes room, and is not lost.
+    for (const part of parts) if (existsSync(join(home, part))) { const to = join(home, 'estate', 'aside', now.toISOString().replace(/[:.]/g, '-'), 'rooms', id, part); mkdirSync(dirname(to), { recursive: true, mode: 0o700 }); renameSync(join(putAway(home, id), part), to); }
     carry(home, putAway(home, id), ['souls', 'rappters'], name => ids.has(name.replace(/\.json$/, ''))); rooms.push(id);
   }
   for (const s of [...last.steps].reverse()) {

@@ -5,7 +5,7 @@ import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
-import { chosen, choose, due, forget, round, wake } from '../estate/everywhere.js';
+import { chosen, choose, due, forget, round, share, wake } from '../estate/everywhere.js';
 import { where, writeMap } from '../estate/map.js';
 import { config, homeDir, localPeer, peers } from '../lan/peers.js';
 
@@ -184,9 +184,9 @@ export function registerEstateCommand(program: Command): void {
     console.log(what ? `Took back the last ${what}: ${many(back, 'file')}.${kept.length ? ` Left alone, because they changed since:\n${kept.map(f => `  ${f}`).join('\n')}` : ''}` : 'There is nothing to take back.');
   }));
   cmd.command('keep <on|off>').description('Sort in by itself what is new, here and on your other computers').action(safe((value: string) => { keep(onOff(value)); if (value === 'on') console.log(KEEP); }));
-  cmd.command('share <on|off>').description('Let your paired computers see and copy the agents and skills on this one').action(safe((value: string) => {
+  cmd.command('share <on|off>').description('Let your paired computers see and copy the agents and skills on this one').action(safe(async (value: string) => {
     const on = onOff(value);
-    choose(homeDir(), { share: on ? 'all' : undefined, with: [], not: on ? [] : peers(homeDir()).map(p => p.id) });
+    await share(homeDir(), on);
     console.log(on ? 'Your paired computers can see and copy the agents and skills here, without those that may hold a password. Stop: raptr estate share off' : 'Nobody sees them now. What was copied before stays where it is.');
   }));
   cmd.command('refresh', { hidden: true }).description('What the gateway does for keep and share').action(safe(async () => {

@@ -15,7 +15,7 @@ import { call, PeerError, unreachable } from '../lan/client.js';
 import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
 import { config, identity as pin, peers, save, type LocalPeer, type Peer } from '../lan/peers.js';
 import { hash, originLookup, ownerOf, permissions } from '../lan/repos.js';
-import { create, get, readAnswer } from '../needs/index.js';
+import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { identity } from '../story/index.js';
 import { BUSY, plan, type Plan } from './build.js';
 import { together, type Found, type Search } from './find.js';
@@ -153,11 +153,18 @@ async function mayI(home: string, peer: Peer): Promise<boolean> {
   return false;
 }
 const cardFor = (peer: Peer) => `estate-${hash(JSON.stringify([peer.id, peer.paired_at]))}`;
+/** What the person says here goes before every card there is, also before one that was answered and not read yet. */
+export async function share(home: string, on: boolean): Promise<void> {
+  const all = peers(home);
+  choose(home, { share: on ? 'all' : undefined, with: [], not: on ? [] : all.map(p => p.id), heard: [...new Set([...chosen(home).heard, ...all.map(cardFor)])] });
+  for (const peer of all) if (await get(cardFor(peer), home)) await withdraw(cardFor(peer), home).catch(() => {}); // It asks nothing any more.
+}
 /** The answer on this computer's card, once, and before anything is shown: a yes for all on another card does not go over a no on this one. */
 async function hear(home: string, peer: Peer) {
-  const id = cardFor(peer), { with: some, not, heard } = chosen(home);
+  const id = cardFor(peer);
+  if (chosen(home).heard.includes(id)) return;
+  const said = await readAnswer(id, home), { with: some, not, heard } = chosen(home); // Read after the wait: other answers may have come in between.
   if (heard.includes(id)) return;
-  const said = await readAnswer(id, home);
   if (said && !said.standIn) choose(home, { heard: [...heard, id], ...(said.choice === 1 ? { share: 'all' } : said.choice === 2 ? { with: [...some, pairing(peer)] } : { not: [...not, peer.id] }) });
   return said;
 }

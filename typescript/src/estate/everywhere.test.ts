@@ -12,8 +12,8 @@ import { hash } from '../lan/repos.js';
 import { homeOf } from './homes.js';
 import { openRoom } from './rooms.js';
 import { answer, listOpen } from '../needs/index.js';
-import { build, plan, undo } from './build.js';
-import { choose, chosen, due, everywhere, gather, pairing, receiveTrade, round, wake, takeStock, trade, tradeRequest } from './everywhere.js';
+import { build, entries, plan, undo } from './build.js';
+import { choose, chosen, due, everywhere, gather, pairing, receiveTrade, round, share, wake, takeStock, trade, tradeRequest } from './everywhere.js';
 import { search } from './find.js';
 import { places } from './map.js';
 
@@ -204,4 +204,25 @@ it('takes back twenty builds and not more', async () => {
   for (let n = 1; n <= 23; n++) { put('desk', 'a/mail_agent.py', agent('Mail', `Sorts the mail ${n}`), n); build(home('desk'), plan(await look('desk')), new Date(n)); }
   let back = 0; while (undo(home('desk'), new Date(100)).what) back++; expect(back).toBe(20);
   expect(readFileSync(join(home('desk'), 'rappters/organizer/agents/mail_agent.py'), 'utf8')).toContain('mail 3"');
+});
+
+it('reads several answers at once without losing a no, and what is said on the computer goes before an answer that was not read yet', async () => {
+  const h = home('studio'), more = ['x', 'y', 'z'].map((c, n) => ({ id: c.repeat(43), name: `P${n}`, port: 65003, host, token_for_them_to_use: String(n + 3).repeat(64), token_we_use: String(n + 6).repeat(64), paired_at: 'now' }));
+  for (const p of more) updatePeer(h, p.id, p); put('studio', 'a/mail_agent.py', agent('Mail', 'Sorts the mail')); takeStock(h, await look('studio'));
+  const ask = (asks: boolean) => Promise.all(more.map(p => receiveTrade(h, p, tradeRequest.parse({ asks })))).then(all => all.map(a => a.open));
+  expect(await ask(true)).toEqual([false, false, false]);
+  for (const card of await listOpen()) await answer(card.id, card.title.includes('P0') ? 1 : 3, 'cli');
+  expect((await ask(false)).slice(1)).toEqual([false, false]); expect(await ask(false)).toEqual([true, false, false]); expect(chosen(h).not).toHaveLength(2);
+  const late = { ...more[0], id: 'w'.repeat(43), name: 'Late', token_for_them_to_use: 'a1'.repeat(32), token_we_use: 'b1'.repeat(32) }; updatePeer(h, late.id, late);
+  choose(h, { share: undefined }); await receiveTrade(h, late, tradeRequest.parse({ asks: true })); const [card] = await listOpen(); await answer(card.id, 1, 'cli'); await share(h, false); expect(await listOpen()).toEqual([]);
+  expect((await receiveTrade(h, late, tradeRequest.parse({ asks: true }))).open).toBe(false); expect(chosen(h).share).toBeUndefined();
+});
+
+it('something left where a room was put aside makes no new build, and nothing of it is lost', async () => {
+  for (const [name, what] of [['mail', 'Sorts the mail'], ['video', 'Cuts a film'], ['invoice', 'Writes an invoice']]) put('desk', `work/film/${name}_agent.py`, agent(name, what));
+  const h = home('desk'), make = async (n: number) => build(h, plan(await look('desk')), new Date(n)), count = () => entries(h).length, aside = join(h, 'estate/rooms/film-room/rappters'), guid = join(h, 'rappters/film-room.maker/guid');
+  await make(1); writeFileSync(join(h, 'rappters/film-room.maker/note'), 'used'); undo(h, new Date(2)); writeFileSync(join(aside, '.DS_Store'), 'x'); await make(3); expect(existsSync(guid)).toBe(true);
+  mkdirSync(join(aside, 'film-room.maker')); writeFileSync(join(aside, 'film-room.maker/guid'), 'older'); const was = count(); await make(4); await make(5); expect(count()).toBe(was);
+  undo(h, new Date(6)); expect(existsSync(join(h, 'rappters/film-room.maker'))).toBe(false); expect(readFileSync(join(h, 'estate/aside/1970-01-01T00-00-00-006Z/rooms/film-room/rappters/film-room.maker/guid'), 'utf8')).toBe('older');
+  await make(7); expect(readFileSync(join(h, 'rappters/film-room.maker/note'), 'utf8')).toBe('used');
 });

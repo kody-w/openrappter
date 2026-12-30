@@ -1,0 +1,185 @@
+{
+  "command": "openrappter mcp",
+  "contract": "openrappter-mcp",
+  "methods": [
+    "initialize",
+    "ping",
+    "tools/list",
+    "tools/call"
+  ],
+  "server": {
+    "instructions_start": "Your AI lives on.",
+    "name": "openrappter"
+  },
+  "tool_result": "content[0].text is the plain-words answer; structuredContent holds the data; isError on failure",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Ask the person's Brainstem something and get its answer. When to use: the user wants their own AI (with their agents and memory) to answer.",
+      "inputSchema": {
+        "properties": {
+          "message": {
+            "description": "what to ask, in plain words",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "keep talking in the same conversation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "chat"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": true
+      },
+      "description": "What's waiting for the person: each decision card is one sentence plus its buttons. When to use: at the start of a chat, or when the user asks what needs them.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "needs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Press one button on a waiting decision card for the person. When to use: the user told you which answer they want.",
+      "inputSchema": {
+        "properties": {
+          "id": {
+            "description": "the decision card id from needs",
+            "type": "string"
+          },
+          "label": {
+            "description": "the button's label, exactly as shown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "name": "answer"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Whether the person's Brainstem and keeper are running, in plain lines. When to use: something seems down.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": true
+      },
+      "description": "The person's rappter as RAR cards: each deck and its cards (name, seed, seven words). When to use: the user asks what their AI has, or which deck is in use.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "cards"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Put one of the person's decks to use: its cards become the agents their rappter uses now (undo any time). When to use: the user picks a deck.",
+      "inputSchema": {
+        "properties": {
+          "deck": {
+            "description": "the deck's name, as shown by cards",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deck"
+        ],
+        "type": "object"
+      },
+      "name": "deck_use"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Summon a RAR card into the person's rappter by its seed, its seven words, or its card link. When to use: the user gives you a card's words or scans its QR.",
+      "inputSchema": {
+        "properties": {
+          "card": {
+            "description": "a seed, seven words, or a card link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card"
+        ],
+        "type": "object"
+      },
+      "name": "summon"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": true
+      },
+      "description": "The other AIs on this computer that can take a task. When to use: before handoff.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "ais"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Hand a task to another AI on this computer and return its answer. When to use: the user asks for a job that AI is better at.",
+      "inputSchema": {
+        "properties": {
+          "ai": {
+            "description": "copilot, claude, codex or gemini",
+            "type": "string"
+          },
+          "task": {
+            "description": "the task in plain words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ai",
+          "task"
+        ],
+        "type": "object"
+      },
+      "name": "handoff"
+    }
+  ],
+  "transport": "stdio, JSON-RPC 2.0, one message per line",
+  "version": 1
+}

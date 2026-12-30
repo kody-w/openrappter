@@ -1,0 +1,6 @@
+{
+ "name": "switch",
+ "line": "Picks who answers you. It falls back to a helper on this computer when free help runs out.",
+ "status": "staging",
+ "public": true
+}

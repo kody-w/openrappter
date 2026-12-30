@@ -1,0 +1,55 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "launch",
+ "name": "Launch Pack",
+ "for": "people with a project to launch who have only had a chat bot write hype for them",
+ "promise": "Drop in your README: a phased launch plan and channel drafts with every claim marked verified or unverified against your own evidence.",
+ "rooms": [
+  {
+   "role": "strategist",
+   "title": "Strategist",
+   "soul": "souls/strategist.md",
+   "agents": [
+    "strategist_agent.py"
+   ]
+  },
+  {
+   "role": "copy",
+   "title": "Channel Planner",
+   "soul": "souls/copy.md",
+   "agents": [
+    "channel_planner_agent.py"
+   ]
+  },
+  {
+   "role": "checker",
+   "title": "Fact Checker",
+   "soul": "souls/checker.md",
+   "agents": [
+    "fact_checker_agent.py"
+   ]
+  },
+  {
+   "role": "scheduler",
+   "title": "Scheduler",
+   "soul": "souls/scheduler.md",
+   "agents": [
+    "scheduler_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "checker",
+  "how": "sources",
+  "what": "Your evidence (.md, .txt): README, docs, changelog, benchmark results, user numbers. Claims can only be verified against these."
+ },
+ "first_run": {
+  "steps": [
+   "Drop in your README: the Strategist returns a phased plan with gates and risks.",
+   "The Channel Planner drafts Show HN, Product Hunt, X and Reddit posts; the Fact Checker marks every claim verified or unverified against your evidence.",
+   "The Scheduler builds the run of show and holds any post with an unverified claim."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 60
+ }
+}

@@ -1,0 +1,9 @@
+{
+  "command": "summon",
+  "data": {
+    "error": "Those words aren't a card's seven words (RAPP's card code isn't on this computer yet and RarKeeper is offline)."
+  },
+  "exit": 2,
+  "ok": false,
+  "schema": "rar-keeper/1"
+}

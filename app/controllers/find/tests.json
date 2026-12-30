@@ -1,0 +1,10 @@
+[
+ {
+  "ask": {
+   "action": "scan"
+  },
+  "expect": {
+   "ok": true
+  }
+ }
+]

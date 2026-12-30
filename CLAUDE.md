@@ -68,6 +68,7 @@ OpenRappter is a local-first AI agent framework with parallel implementations in
 
 - `typescript/` — TypeScript/Node.js package (v1.9.1, ES modules, Node >=20)
 - `python/` — Python package (mirrors TypeScript agent architecture)
+- `app/` — the desktop app in Rust, on its way to becoming the window of [one product](docs/one-product.md); its tests: `cd app && cargo test --locked`
 - `openclaw/` — Competitor repo copy (reference only, ignore submodule drift)
 
 ## Build & Test Commands

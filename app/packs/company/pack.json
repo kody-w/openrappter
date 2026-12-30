@@ -1,0 +1,71 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "company",
+ "name": "Company Pack",
+ "tagline": "Turn any idea into an AI company.",
+ "egg": "Every unicorn starts as an egg 🦖🥚",
+ "for": "people with an idea who have only ever had a single chat bot to help",
+ "promise": "Pitch one sentence: get a working prototype (tests verified), a phased launch plan and a claims sheet with every claim verified or unverified.",
+ "rooms": [
+  {
+   "role": "founder",
+   "title": "Founder",
+   "soul": "souls/founder.md",
+   "agents": [
+    "founder_agent.py",
+    "memory_keeper_agent.py"
+   ]
+  },
+  {
+   "role": "builder",
+   "title": "Builder",
+   "soul": "souls/builder.md",
+   "agents": [
+    "prototyper_agent.py",
+    "builder_agent.py"
+   ]
+  },
+  {
+   "role": "checker",
+   "title": "Checker",
+   "soul": "souls/checker.md",
+   "agents": [
+    "checker_agent.py",
+    "fact_checker_agent.py"
+   ]
+  },
+  {
+   "role": "launcher",
+   "title": "Launcher",
+   "soul": "souls/launcher.md",
+   "agents": [
+    "strategist_agent.py",
+    "channel_planner_agent.py",
+    "scheduler_agent.py"
+   ]
+  },
+  {
+   "role": "ops",
+   "title": "Ops",
+   "soul": "souls/ops.md",
+   "agents": [
+    "planner_agent.py",
+    "reminder_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "founder",
+  "how": "memory_keeper",
+  "what": "Your notes about the idea (.md, .txt, .json): customers you talked to, numbers you have. The Founder answers from them."
+ },
+ "first_run": {
+  "steps": [
+   "Hatch: the Founder turns your one sentence into an idea sheet and lists what it would have to ask you.",
+   "The Builder writes a prototype that runs (app, tests, README); the Checker runs the tests itself: verified or not verified.",
+   "The Launcher makes a phased plan and launch drafts from the prototype's README; the Checker marks every claim verified or unverified; Ops puts each phase on the calendar."
+  ],
+  "wow_step": 3,
+  "budget_seconds": 600
+ }
+}

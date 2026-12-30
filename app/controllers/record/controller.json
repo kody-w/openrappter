@@ -1,0 +1,6 @@
+{
+ "name": "record",
+ "line": "Keeps every run, lesson and version, so you can replay any of them.",
+ "status": "staging",
+ "public": true
+}

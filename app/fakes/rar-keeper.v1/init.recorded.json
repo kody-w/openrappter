@@ -1,0 +1,21 @@
+{
+  "command": "init",
+  "data": {
+    "connected": [],
+    "filed": 0,
+    "in_rar": 1,
+    "steps": [
+      {
+        "made": "~/.rar-keeper/home-rar",
+        "step": "home-rar"
+      },
+      {
+        "said": "All set. Nothing new to file.",
+        "step": "file"
+      }
+    ]
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

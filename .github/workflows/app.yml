@@ -1,0 +1,41 @@
+name: App
+
+# The desktop app (docs/one-product.md). A Mac has its turn once a night, in mac-proof.yml.
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app.yml']
+  pull_request:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: App (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --no-fail-fast
+      - name: The built-in controllers' own tests, each in an empty home
+        if: runner.os == 'Linux'
+        run: |
+          for t in controllers/{find,tidy,record,switch,teach}/test_*.py; do
+            H=$(mktemp -d)
+            (cd "$(dirname "$t")" && HOME=$H PYTHONDONTWRITEBYTECODE=1 python3 "$(basename "$t")") || { echo "FAILED $t"; exit 1; }
+          done

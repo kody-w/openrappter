@@ -169,7 +169,8 @@ function roomsFor(home: string, p: Plan, real: (id: string) => string | undefine
   for (const { id, name, members } of p.rooms) {
     if (existsSync(join(home, 'souls', `${id}.json`)) || existsSync(join(home, 'rappters', id))) continue;
     try { makeRoom(id, members.map(real).filter(m => m !== undefined), home, name); } catch { continue; } // One of them may not go over the Brainstem, or has a limit that no room can keep.
-    for (const one of within(home, id)) for (const path of [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]) note(home, entry, { do: 'made', path, sha256: print(path)!, room: true });
+    for (const one of within(home, id)) for (const path of [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]) entry.steps.push({ do: 'made', path, sha256: print(path)!, room: true });
+    write(home, [...entries(home).filter(e => e.at !== entry.at), entry]);
     done.push({ id, name });
   }
   return done;

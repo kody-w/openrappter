@@ -1,6 +1,6 @@
 # The agents you already have
 
-Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. One command finds them and makes a set of rappters from them.
+Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. One command finds them, on this computer and on the [paired ones](lan.md), and makes a set of rappters and rooms from them.
 
     raptr estate                 search, show, and ask before each step
     raptr estate --all           the same, naming every file
@@ -13,9 +13,21 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
     raptr estate tidy            move loose copies aside
     raptr estate map             one page that says where each one is
     raptr estate undo            take the last step back
+    raptr estate keep on         from now on what is new is sorted in by itself
+    raptr estate share on        let your paired computers see and copy what is here
     raptr estate log             what was made and moved
 
 **The search changes nothing.** It reads `*_agent.py` files that hold an agent, and `SKILL.md` files. It leaves out what builds, tests, backups and installed apps made, linked worktrees, and every file that may hold a password or a key (it names those with `--all`).
+
+**All your computers count.** `raptr estate` also asks the computers this one is paired with. Each asks you once, on a card that reaches your phone: *Let Desk copy the agents and skills on Studio?* After a yes it shows names, what each one does, the last two folders of its project and a SHA-256, never a full path. Only what is missing is fetched. It works when just one of the two can reach the other, and with a computer that is away its last list counts. What stays there: files that may hold a password or a key, and files in repositories of others (yours are those of your GitHub name, and of owners you allowed for [Absorb](absorb.md)). No computer is the master: each comes to its own set, so losing one takes nothing from the others.
+
+- Where this computer has its own version, that one is taken, and a newer one elsewhere is named.
+- What came from another computer is text that nothing runs until you make rappters from it. The question says how many come from where; `--all` names each.
+- Only computers paired with this one directly are asked, not those behind them. Of a skill only its `SKILL.md` comes along.
+
+**It keeps itself in order, when you say so.** `raptr estate keep on` is one yes for all that follows: the gateway looks again every six hours, trades with the other computers every five minutes, and sorts in what is new. That can then run as part of a rappter, also when it comes from another computer that shows its own, so turn it on only among computers you trust. `raptr estate log` says what it did, `raptr estate undo` takes it back and turns it off.
+
+**Projects become rooms.** When three or more files of one project went to several rappters, they get [a room](stack.md#a-room-for-several) named after the project, such as `film-room` with Maker, Business and Organizer, at most twelve, the largest projects first. `raptr load film-room` brings it over your Brainstem. A room that is there stays as it is; new agents reach the rappters at home and not the room.
 
 **The rappters are copies.** The newest version of each name that is not in Downloads goes to `~/.openrappter/rappters/<name>`, sorted by what it is for: Builder, Maker, Business, Researcher, Organizer, Keeper and Helper. The sorting goes by the category, the name and the description of a file, so some will land in a neighbour's folder; move a file and it counts from the next question. When five or more agents of one project fit none of these, that project becomes a rappter of its own, named after its folder. Build again and a newer version takes the place of the older copy, unless you changed that copy; where you already have a rappter called Maker, the new one is Maker 2. A file in Downloads is taken only when you have none of that name elsewhere, and a newer one there is named. An agent that another computer of your pack sent waits until you choose it. At most 24 agents of a rappter are at hand, the newest; the others are in its `more` folder.
 

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import { homeDir, save } from '../lan/peers.js';
@@ -76,11 +76,14 @@ class RoomAgent(BasicAgent):
                 f.write(json.dumps({"utc": now, "guid": m["guid"], "asked": say, **answers[-1]}) + "\\n")
         return json.dumps({"status": "success" if any("said" in one for one in answers) else "error", "room": ROOM, "answers": answers})
 
+    def here(self, at, m):
+        with WEB.open("%s/agents?user_guid=%s" % (at, m["guid"]), timeout=120) as answer:
+            return any("Raptr" in one.get("agents", []) for one in json.load(answer).get("files", []))
+
     def ask(self, at, m, say, before):
         # Without its door the plain Brainstem would answer in its name, and tell everybody what it heard.
-        with WEB.open("%s/agents?user_guid=%s" % (at, m["guid"]), timeout=120) as answer:
-            if not any("Raptr" in one.get("agents", []) for one in json.load(answer).get("files", [])):
-                raise RuntimeError("%s is not here right now" % m["name"])
+        if not self.here(at, m):
+            raise RuntimeError("%s is not here right now" % m["name"])
         others = ", ".join(one["name"] for one in MEMBERS if one is not m)
         words = "You are in the room %s%s." % (ROOM, ", together with " + others if others else "")
         if before:
@@ -88,6 +91,8 @@ class RoomAgent(BasicAgent):
         call = urllib.request.Request(at + "/chat", json.dumps({"user_input": words + "\\n\\nNow you are asked: " + say, "user_guid": m["guid"]}).encode(), {"Content-Type": "application/json"})
         with WEB.open(call, timeout=900) as answer:
             said = json.load(answer).get("response")
+        if not self.here(at, m):  # Taken out in between: then this was not its answer.
+            raise RuntimeError("%s is not here right now" % m["name"])
         if not isinstance(said, str) or not said.strip():
             raise RuntimeError("%s gave no answer" % m["name"])
         return said
@@ -97,6 +102,14 @@ const there = (home: string, id: string) => existsSync(join(home, 'souls', `${id
 /** The AIs that a room is made for, as they are at home. */
 const guests = (home: string, soul: RappterSoulConfig) => (soul.room ?? []).map(id => soulOf(home, id).of ?? id);
 const reaches = (home: string, id: string, goal: string): boolean => id === goal || there(home, id) && guests(home, soulOf(home, id)).some(one => reaches(home, one, goal));
+
+const filesIn = (dir: string, at = ''): string[] => !existsSync(join(dir, at)) ? [] : readdirSync(join(dir, at), { withFileTypes: true }).flatMap(e => e.name === '__pycache__' ? [] : e.isDirectory() ? filesIn(dir, `${at}${e.name}/`) : e.isFile() ? [`${at}${e.name}`] : []);
+const isCode = (name: string) => name.endsWith('.py');
+/** Only code comes into a room. What else lies beside it can be what the agent wrote down at home. */
+const codeIn = (dir: string) => filesIn(dir).filter(isCode);
+/** What therefore stays at home of these, to be told. */
+export const staysHome = (home: string, members: string[]): string[] => members.flatMap(id => { const soul = soulOf(home, id);
+  return soul.room ? staysHome(home, guests(home, soul)) : filesIn(soul.agentsDir ?? join(homeOf(home, id), 'agents')).filter(name => !isCode(name)).map(name => `${name} (${soul.name})`); });
 
 /** Makes this room for them, or brings more of them into it. Who is in it already keeps its space as it is. */
 export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`): RappterSoulConfig {
@@ -112,6 +125,7 @@ export function makeRoom(id: string, members: string[], home = homeDir(), name =
   if (all.length < 2) throw new Error('A room is for at least two: raptr room <name> <rappter> <rappter>');
   // Before anything is made: whoever may not go over the Brainstem cannot be in a room there.
   const check = (one: string): void => { const soul = soulOf(home, one); permitted(home, soul); guests(home, soul).forEach(check); };
+  for (const one of all) if (!there(home, one)) throw new Error(`${one} is in this room and is no rappter of yours any more, so the room cannot be made anew.`);
   all.forEach(check);
   return furnish(home, { id, name: old?.name ?? name }, all);
 }
@@ -122,7 +136,7 @@ function furnish(home: string, it: { id: string; name: string; of?: string }, me
     const agentsDir = join(homeOf(home, id), 'agents'), from = guest.agentsDir ?? join(homeOf(home, one), 'agents');
     if (!there(home, id)) {
       mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
-      if (existsSync(from)) for (const name of readdirSync(from)) if (name !== '__pycache__') cpSync(join(from, name), join(agentsDir, name), { recursive: true });
+      if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name));
     }
     const { skillsDir: _skills, ...who } = guest;
     return keep(home, { ...who, id, of: one, agentsDir, systemPrompt: [guest.systemPrompt, `You are in the room ${it.name}, together with ${others}. What you remember here belongs to this room; what you know from elsewhere is not here, so say so when it is missing.`].filter(Boolean).join('\n\n') });
@@ -141,9 +155,22 @@ export async function loadAll(soul: RappterSoulConfig, home = homeDir()): Promis
   let took: Took | undefined;
   try { for (const id of all.reverse()) took = await load(id === soul.id ? soul : soulOf(home, id), home); } catch (error) {
     for (const id of all) if (!before.includes(id) && loaded(home)?.raptrs[id]) unload(home, id);
-    throw all.length > 1 ? new Error(`Nobody of the room was loaded. ${(error as Error).message}`) : error;
+    throw all.length > 1 ? new Error(`${all.some(id => before.includes(id)) ? 'The room could not be loaded anew.' : 'Nobody of the room was loaded.'} ${(error as Error).message}`) : error;
   }
   return took!;
+}
+
+/** Makes a room, or brings more into it, and loads it. When that fails, all is as it was before. */
+export async function openRoom(id: string, members: string[], home = homeDir()): Promise<{ soul: RappterSoulConfig; took: Took }> {
+  const mine = () => existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter(f => f === `${id}.json` || f.startsWith(`${id}.`) && f.endsWith('.json')).map(f => f.slice(0, -5)) : [];
+  const files = (one: string) => [join(home, 'souls', `${one}.json`), join(homeOf(home, one), 'agents', 'room_agent.py')], old = new Map(mine().flatMap(files).filter(f => existsSync(f)).map(f => [f, readFileSync(f)]));
+  const before = new Set(mine()), homes = new Set(existsSync(join(home, 'rappters')) ? readdirSync(join(home, 'rappters')) : []), was = !!loaded(home)?.raptrs[id];
+  try { const soul = makeRoom(id, members, home); return { soul, took: await loadAll(soul, home) }; } catch (error) {
+    for (const one of mine()) if (!before.has(one)) { if (loaded(home)?.raptrs[one]) unload(home, one); rmSync(join(home, 'souls', `${one}.json`)); if (!homes.has(one)) rmSync(homeOf(home, one), { recursive: true, force: true }); }
+    for (const [file, bytes] of old) save(file, bytes);
+    if (was) await loadAll(soulOf(home, id), home);
+    throw new Error(`${before.size ? 'The room is as it was. ' : ''}${(error as Error).message}`);
+  }
 }
 
 /** The histories of a room and of all that are in it, as one: by time, then by hash (RAPP/1 §7.4). Each stays its own chain. */

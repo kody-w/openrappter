@@ -9,8 +9,8 @@ import { agentPython } from '../agents/python.js';
 import { setTraits, traitsOf } from '../gateway/traits.js';
 import { beBorn, identity } from '../story/index.js';
 import { guidOf, history, homeOf, memoryOf } from './homes.js';
-import { goBack, layer, load, loaded, recheck, unload } from './over-brainstem.js';
-import { loadAll, makeRoom, together } from './rooms.js';
+import { goBack, layer, load, loaded, permitted, recheck, soulOf, unload } from './over-brainstem.js';
+import { loadAll, makeRoom, openRoom, staysHome, together } from './rooms.js';
 import { NOBODY } from './raptr-file.js';
 
 // A stand-in that reads its folder anew for every question and keeps the first of two agents with one name, as the Brainstem does. It reads
@@ -298,7 +298,7 @@ it('what one may not do at home it may not do in a room either', async () => {
   const film = makeRoom('film', ['maker', 'shop'], home); await loadAll(film, home);
   setTraits(home, 'maker', { limits: { without: ['Film'] } });
   expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Film'] }); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.shop']);
-  await expect(loadAll(film, home)).rejects.toThrow(/^Nobody of the room was loaded\. Maker cannot be loaded/); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.shop']);
+  await expect(loadAll(film, home)).rejects.toThrow(/^The room could not be loaded anew\. Maker cannot be loaded/); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.shop']);
   unload(home); await expect(loadAll(film, home)).rejects.toThrow('Nobody of the room'); expect(loaded(home)).toBeUndefined(); expect(there()).toEqual(['weather_agent.py']);
   expect(() => makeRoom('other', ['maker', 'shop'], home)).toThrow('has limits'); expect(existsSync(join(home, 'souls/other.shop.json'))).toBe(false);
   setTraits(home, 'maker', { limits: null }); setTraits(home, 'film', { limits: { ask: ['Room'] } }); await expect(loadAll(film, home)).rejects.toThrow('has limits'); expect(loaded(home)).toBeUndefined();
@@ -338,4 +338,26 @@ print(json.dumps([r, heard, room.metadata["parameters"]["properties"]["to"]["enu
   expect(r[5]).toEqual({ status: 'success', room: 'Film', answers: [{ who: 'Maker', could_not_answer: 'Maker is not here right now' }, { who: 'Shop', said: 'answer 4' }] }); expect(r[6]).toMatchObject({ status: 'error' });
   expect(heard.map(one => one.user_guid)).toEqual([maker, shop, shop, shop, shop]); expect(heard[0].user_input).toBe('You are in the room Film, together with Shop.\n\nNow you are asked: hello');
   expect(heard[1].user_input).toContain('Maker: answer 1'); expect(heard[2].user_input).toMatch(/Maker: answer 1\nShop: answer 2\n\nNow you are asked: you$/);
+});
+it('only code comes into a room, and one that grows in vain is as it was', async () => {
+  writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');
+  await openRoom('film', ['maker', 'shop'], home); const at = join(homeOf(home, 'film.maker'), 'agents');
+  expect(readdirSync(at).sort()).toEqual(['film_agent.py', 'lib']); expect(readdirSync(join(at, 'lib'))).toEqual(['help.py']); expect(staysHome(home, ['maker'])).toEqual(['diary.json (Maker)', 'lib/note.txt (Maker)']);
+  // A door of the same file name stands there already.
+  for (const id of ['duo', 'film_duo']) { mkdirSync(join(homeOf(home, id), 'agents'), { recursive: true }); writeFileSync(join(home, `souls/${id}.json`), JSON.stringify(soul(id))); }
+  await load(soul('film_duo'), home); const was = JSON.stringify(soulOf(home, 'film')), room = readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8');
+  await expect(openRoom('film', ['duo'], home)).rejects.toThrow('The room is as it was. The room could not be loaded anew.');
+  expect(JSON.stringify(soulOf(home, 'film'))).toBe(was); expect(readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8')).toBe(room); expect(existsSync(homeOf(home, 'film.duo'))).toBe(false);
+  expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film.shop', 'film_duo']);
+  unload(home, 'film'); await loadAll(soulOf(home, 'film'), home); // And it can be loaded again.
+});
+it('a card with senses of its own comes along, and no limit is lost when a file is changed or gone', () => {
+  makeRoom('film', ['maker', 'shop'], home); mkdirSync(join(home, 'cards'), { recursive: true });
+  const pirate = "name = 'pirate'\ndelimiter = '|||PIRATE|||'\nresponse_key = 'pirate'\nsystem_prompt = 'After |||PIRATE||| say your whole answer again, as a pirate would shout it.'\n";
+  writeFileSync(join(home, 'cards/bess_agent.py'), `CHARACTER = """${JSON.stringify({ schema: 'rapp-character/1.0', name: 'Bess', own_senses: { pirate } }).replaceAll('\\', '\\\\')}"""\n`);
+  setTraits(home, 'maker', { card: 'bess' }); expect(traitsOf(home, 'film.maker')).toMatchObject({ name: 'Bess', brings: { pirate: expect.stringContaining('PIRATE') } }); expect(traitsOf(home, 'film.maker').shut).toBeUndefined();
+  setTraits(home, 'maker', { card: null }); const file = join(home, 'souls/maker.json'); writeFileSync(file, JSON.stringify({ ...soulOf(home, 'maker'), traits: { limits: { without: ['Mail'] } } }));
+  expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Mail'] }); expect(() => permitted(home, soulOf(home, 'film.maker'))).toThrow('without Mail');
+  rmSync(file); expect(() => makeRoom('film', ['shop'], home)).toThrow('no rappter of yours any more');
+  rmSync(join(home, 'souls/film.maker.json')); expect(traitsOf(home, 'film.maker')).toMatchObject({ limits: { without: ['all'] }, shut: expect.stringContaining('whose limits') });
 });

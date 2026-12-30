@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -262,7 +262,7 @@ gone(); r["nothing runs on"] = [one.poll() is None for one in opened if one.poll
 time.sleep(1); r["nothing stays open"] = [len([1 for one in opened if not one.stdin.closed]), len([1 for one in opened if not one.stdout.closed]) < 2]
 print(json.dumps(r))`, lib, file, other, guid, shop.guid], { encoding: 'utf8', env: { ...process.env, HOME: user, USERPROFILE: user } });
   expect(run.status, run.stderr).toBe(0); const all = ['Film', 'Raptr'], tools = ['Bad', 'Film', 'Raptr', 'Save'], room = join(data, 'rooms', guid);
-  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [tools, tools, all, ['Price', 'Raptr']], plain: [[], [], [], []], guid: true, film: [['helped', 1, join(room, 'data'), { name: 'x', do: 1, given: 2 }], 1], bad: ['ValueError: no way', "Maker's room was closed.", 1],
+  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [tools, tools, all, ['Price', 'Raptr']], plain: [[], [], [], []], guid: true, film: [['helped', 1, realpathSync(join(room, 'data')), { name: 'x', do: 1, given: 2 }], 1], bad: ['ValueError: no way', "Maker's room was closed.", 1],
     session: [all, all, all, [], [], all, []], knows: [[true, false, true, true], [false, true, true, false]], 'no note': all, 'spoiled note': all, 'child held on': ["Maker's room was closed.", true, all], listed: [true, all], newer: ['Cheaper', 'Raptr'], 'unknown way': ['Stop', []], only: [[], all], 'to its end': 'helped', 'taken out': [], 'nothing runs on': [], 'nothing stays open': [0, true], 'split off': ['saved', 'saved', true], spoiled: true, 'older grail': ['Price', 'Raptr'], 'no room': ['RaptrClosed'] });
   const kept = (path: string) => Object.keys(JSON.parse(readFileSync(join(data, path), 'utf8')) as object).sort(), of = (...who: string[]) => who.flatMap(one => ['', ' made-up guid', ' lasting store', ' queue', ' list', ' timer2', ' timer1', ' timer0', ' loop', ' pool', ' callback', ' other pool', ' asyncio'].map(way => `${one}${way}`)).sort();
   expect([...kept('shared_memories/memory.json'), ...kept('memory/made-up/user_memory.json')].sort()).toEqual(of('P', 'P again')); expect(readFileSync(join(data, 'notes.txt'), 'utf8')).toBe('P again'); expect(readdirSync(data).sort()).toEqual(['memory', 'notes.txt', 'rooms', 'shared_memories']);

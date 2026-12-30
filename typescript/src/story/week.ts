@@ -72,7 +72,11 @@ const kept = (home: string): Kept | undefined => {
 };
 const keep = (home: string, it: Kept) => { mkdirSync(home, { recursive: true, mode: 0o700 }); writeFileSync(`${file(home)}.new`, JSON.stringify(it), { mode: 0o600 }); renameSync(`${file(home)}.new`, file(home)); };
 export const weekly = (home: string) => { const it = kept(home); return !!it && it.off !== true; };
-export function setWeekly(home: string, on: boolean): void { const { off: _, ...rest } = kept(home) ?? {}; keep(home, on ? rest : { ...rest, off: true }); }
+/** On again starts a new week, so that no note comes about all the time it was off. */
+export function setWeekly(home: string, on: boolean): void {
+  const it = kept(home);
+  if (!on) keep(home, { ...it, off: true }); else if (!it || it.off) keep(home, { last: new Date().toISOString() });
+}
 
 /** Not looked at again before this, whatever went wrong: `remind()` comes by every few seconds. */
 let rest = 0;
@@ -86,7 +90,8 @@ export async function noteDue(home: string, now = new Date(), asks?: Asks): Prom
   rest = at + HOUR;
   if (first) { keep(home, { last: now.toISOString() }); return; }
   const { text, worth } = await week(home, now, asks, last);
-  if (!weekly(home)) return; // Turned off meanwhile.
+  const still = kept(home);
+  if (!still || still.off || still.last !== it.last) return; // Turned off meanwhile, or another one told it.
   keep(home, { last: now.toISOString() }); // Before it is sent: one that is lost is better than one that comes again and again.
   return worth ? `${text}\n\nThis comes once a week. To stop it, say: no weekly note` : undefined;
 }

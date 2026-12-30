@@ -85,11 +85,19 @@ it('sends one note a week, the first after a week, by day, and only with news', 
   expect(Date.parse(JSON.parse(readFileSync(join(home, 'week.json'), 'utf8')).last)).toBe(now.getTime() + 7 * 86_400_000);
 });
 
+it('is not sent when another one told it meanwhile', async () => {
+  await noteDue(home, new Date(2040, 0, 1, 12, 0), none);
+  const told = { ...none, cards: async () => { put('week.json', JSON.stringify({ last: new Date(2040, 0, 9, 11, 59).toISOString() })); return [{ title: 'x' }]; } };
+  expect(await noteDue(home, new Date(2040, 0, 9, 12, 0), told)).toBeUndefined();
+});
+
 it('stays off once it was turned off, also when its file cannot be read', async () => {
   const waits = { ...none, cards: async () => [{ title: 'x' }] };
   await noteDue(home, ago(8), waits); setWeekly(home, false);
   expect(weekly(home)).toBe(false); expect(await noteDue(home, now, waits)).toBeUndefined();
-  setWeekly(home, true); expect(await noteDue(home, now, waits)).toContain('1 question waits');
+  setWeekly(home, true); expect(Date.now() - Date.parse(JSON.parse(readFileSync(join(home, 'week.json'), 'utf8')).last)).toBeLessThan(60_000);
+  const on = readFileSync(join(home, 'week.json'), 'utf8'); setWeekly(home, true); expect(readFileSync(join(home, 'week.json'), 'utf8')).toBe(on);
+  expect(await noteDue(home, new Date(2100, 0, 1, 12, 0), waits)).toContain('1 question waits');
   put('week.json', '{'); expect(await noteDue(home, now, waits)).toBeUndefined(); expect(readFileSync(join(home, 'week.json'), 'utf8')).toBe('{');
 });
 

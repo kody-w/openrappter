@@ -7,6 +7,7 @@ import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { unchosen } from './python.js';
 import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
+import { chosen, choose, everywhere } from '../estate/everywhere.js';
 import { search } from '../estate/find.js';
 import { writeMap } from '../estate/map.js';
 import { homeDir } from '../lan/peers.js';
@@ -28,10 +29,12 @@ export class EstateAgent extends BasicAgent {
   async perform({ action = 'look' }: Record<string, unknown>): Promise<string> {
     const home = homeDir(), say = (message: string, more: object = {}) => JSON.stringify({ status: 'success', message, ...more });
     if (action === 'undo') return this.asked('undo', 'Take back what Estate did last?', 'Files that changed since stay as they are.', async () => {
-      const { what, back, kept } = undo(home);
-      return say(what ? `Took back the last ${what}: ${back} files.${kept.length ? ` ${kept.length} changed since and were left alone.` : ''}` : 'There is nothing to take back.');
+      const { what, back, kept, rooms } = undo(home), off = !!what && chosen(home).keep;
+      if (off) choose(home, { keep: false }); // Or it would do the same again.
+      return say(what ? `Took back the last ${what}: ${back} files.${kept.length ? ` ${kept.length} changed since and were left alone.` : ''}${rooms ? ` ${rooms.length} rooms that were used are kept for the next build.` : ''}${off ? ' It no longer keeps itself in order.' : ''}` : 'There is nothing to take back.');
     });
-    const p = plan(await search(this.root, { home: this.root, stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) }));
+    const s = await search(this.root, { home: this.root, stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
+    const p = plan(s.whole ? everywhere(home, s) : s); // With what the other computers gave before. It asks them for nothing now.
     const sum = this.summary(p);
     if (action === 'look') return say(sum);
     if (action === 'map') { const { file, count } = writeMap(home, p); return say(forMember() ? `The map there is up to date: ${count} agents and skills.` : `${sum}\n\nWhere each of the ${count} is: ${file}`); }
@@ -57,6 +60,7 @@ export class EstateAgent extends BasicAgent {
     const s = p.search, unique = p.rappters.reduce((n, r) => n + r.agents.length + r.skills.length, 0);
     return [`${s.found.length} agents and skills, ${s.copies} of them exact copies and ${p.older.length} other versions: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
       ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${r.agents.length} agents, ${r.skills.length} skills`)),
+      ...(p.rappters.some(r => [...r.agents, ...r.skills].some(f => f.on)) ? [`${p.rappters.flatMap(r => [...r.agents, ...r.skills]).filter(f => f.on).length} of them came from your other computers. As part of a rappter they can run here.`] : []),
       ...(s.private.length ? [`${s.private.length} may hold a password or a key and are left out.`] : [])].join('\n');
   }
   private async asked(what: string, title: string, detail: string, go: () => Promise<string>): Promise<string> {

@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import { homeDir, save } from '../lan/peers.js';
@@ -103,7 +103,7 @@ const there = (home: string, id: string) => existsSync(join(home, 'souls', `${id
 const guests = (home: string, soul: RappterSoulConfig) => (soul.room ?? []).map(id => soulOf(home, id).of ?? id);
 const reaches = (home: string, id: string, goal: string): boolean => id === goal || there(home, id) && guests(home, soulOf(home, id)).some(one => reaches(home, one, goal));
 
-const filesIn = (dir: string, at = ''): string[] => !existsSync(join(dir, at)) ? [] : readdirSync(join(dir, at), { withFileTypes: true }).flatMap(e => e.name === '__pycache__' ? [] : e.isDirectory() ? filesIn(dir, `${at}${e.name}/`) : e.isFile() ? [`${at}${e.name}`] : []);
+const filesIn = (dir: string, at = ''): string[] => !existsSync(join(dir, at)) ? [] : readdirSync(join(dir, at), { withFileTypes: true }).flatMap(e => e.name === '__pycache__' ? [] : e.isDirectory() ? filesIn(dir, `${at}${e.name}/`) : e.isFile() || e.isSymbolicLink() && statSync(join(dir, at, e.name), { throwIfNoEntry: false })?.isFile() ? [`${at}${e.name}`] : []);
 const isCode = (name: string) => name.endsWith('.py');
 /** Only code comes into a room. What else lies beside it can be what the agent wrote down at home. */
 const codeIn = (dir: string) => filesIn(dir).filter(isCode);
@@ -112,7 +112,7 @@ export const staysHome = (home: string, members: string[]): string[] => members.
   return soul.room ? staysHome(home, guests(home, soul)) : filesIn(soul.agentsDir ?? join(homeOf(home, id), 'agents')).filter(name => !isCode(name)).map(name => `${name} (${soul.name})`); });
 
 /** Makes this room for them, or brings more of them into it. Who is in it already keeps its space as it is. */
-export function makeRoom(id: string, members: string[], home = homeDir()): RappterSoulConfig {
+export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`): RappterSoulConfig {
   if (!NAME.test(id)) throw new Error('The name of a room is one word of letters, digits, - and _.');
   const old = there(home, id) ? soulOf(home, id) : undefined;
   if (old && !old.room) throw new Error(`${id} is one of your rappters. Give the room another name.`);
@@ -126,8 +126,9 @@ export function makeRoom(id: string, members: string[], home = homeDir()): Rappt
   // Before anything is made: whoever may not go over the Brainstem cannot be in a room there.
   const check = (one: string): void => { const soul = soulOf(home, one); permitted(home, soul); guests(home, soul).forEach(check); };
   for (const one of all) if (!there(home, one)) throw new Error(`${one} is in this room and is no rappter of yours any more, so the room cannot be made anew.`);
+  for (const one of all) if (there(home, `${id}.${one}`) && soulOf(home, `${id}.${one}`).of !== one) throw new Error(`You have a rappter called ${id}.${one}, which would be the space of ${one} here. Give the room another name.`);
   all.forEach(check);
-  return furnish(home, { id, name: old?.name ?? `${id[0].toUpperCase()}${id.slice(1)}` }, all);
+  return furnish(home, { id, name: old?.name ?? name }, all);
 }
 function furnish(home: string, it: { id: string; name: string; of?: string }, members: string[]): RappterSoulConfig {
   const names = members.map(one => soulOf(home, one).name), spaces = members.map((one, at) => {
@@ -136,7 +137,7 @@ function furnish(home: string, it: { id: string; name: string; of?: string }, me
     const agentsDir = join(homeOf(home, id), 'agents'), from = guest.agentsDir ?? join(homeOf(home, one), 'agents');
     if (!there(home, id)) {
       mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
-      if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name));
+      if (existsSync(from)) for (const name of codeIn(from)) cpSync(join(from, name), join(agentsDir, name), { dereference: true });
     }
     const { skillsDir: _skills, ...who } = guest;
     return keep(home, { ...who, id, of: one, agentsDir, systemPrompt: [guest.systemPrompt, `You are in the room ${it.name}, together with ${others}. What you remember here belongs to this room; what you know from elsewhere is not here, so say so when it is missing.`].filter(Boolean).join('\n\n') });
@@ -164,11 +165,11 @@ export async function loadAll(soul: RappterSoulConfig, home = homeDir()): Promis
 export async function openRoom(id: string, members: string[], home = homeDir()): Promise<{ soul: RappterSoulConfig; took: Took }> {
   const mine = () => existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter(f => f === `${id}.json` || f.startsWith(`${id}.`) && f.endsWith('.json')).map(f => f.slice(0, -5)) : [];
   const files = (one: string) => [join(home, 'souls', `${one}.json`), join(homeOf(home, one), 'agents', 'room_agent.py')], old = new Map(mine().flatMap(files).filter(f => existsSync(f)).map(f => [f, readFileSync(f)]));
-  const before = new Set(mine()), homes = new Set(existsSync(join(home, 'rappters')) ? readdirSync(join(home, 'rappters')) : []), was = !!loaded(home)?.raptrs[id];
+  const before = new Set(mine()), homes = new Set(existsSync(join(home, 'rappters')) ? readdirSync(join(home, 'rappters')) : []), was = Object.keys(loaded(home)?.raptrs ?? {});
   try { const soul = makeRoom(id, members, home); return { soul, took: await loadAll(soul, home) }; } catch (error) {
     for (const one of mine()) if (!before.has(one)) { if (loaded(home)?.raptrs[one]) unload(home, one); rmSync(join(home, 'souls', `${one}.json`)); if (!homes.has(one)) rmSync(homeOf(home, one), { recursive: true, force: true }); }
     for (const [file, bytes] of old) save(file, bytes);
-    if (was) await loadAll(soulOf(home, id), home);
+    if (was.includes(id)) { await loadAll(soulOf(home, id), home); for (const one of within(home, id)) if (!was.includes(one) && loaded(home)?.raptrs[one]) unload(home, one); }
     throw new Error(`${before.size ? 'The room is as it was. ' : ''}${(error as Error).message}`);
   }
 }

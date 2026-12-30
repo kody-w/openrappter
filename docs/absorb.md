@@ -26,6 +26,8 @@ to check all pairings. A pull-only peer may show its last check-in.
 The remote task still uses Studio's own approval and agent matching.
 The remote chat prompt mentions this lookup, not peer-supplied text.
 
+The agents and skills that lie all over a computer, outside `~/.openrappter`, are found and shared by [the estate](estate.md) instead.
+
 ## Safekept bodies
 
 When `--join` finds a [living checkout](hive-protocol.md#3-arriving-at-a-machine), the new pack home

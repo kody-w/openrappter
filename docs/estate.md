@@ -1,6 +1,6 @@
 # The agents you already have
 
-Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. One command finds them and makes a set of rappters from them.
+Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. One command finds them, on this computer and on the [paired ones](lan.md), and makes a set of rappters and rooms from them.
 
     raptr estate                 search, show, and ask before each step
     raptr estate --all           the same, naming every file
@@ -13,11 +13,25 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
     raptr estate tidy            move loose copies aside
     raptr estate map             one page that says where each one is
     raptr estate undo            take the last step back
+    raptr estate keep on         from now on what is new is sorted in by itself
+    raptr estate share on        let your paired computers see and copy what is here
     raptr estate log             what was made and moved
 
 **The search changes nothing.** It reads `*_agent.py` files that hold an agent, and `SKILL.md` files. It leaves out what builds, tests, backups and installed apps made, linked worktrees, and every file that may hold a password or a key (it names those with `--all`).
 
-**The rappters are copies.** The newest version of each name that is not in Downloads goes to `~/.openrappter/rappters/<name>`, sorted by what it is for: Builder, Maker, Business, Researcher, Organizer, Keeper and Helper. The sorting goes by the category, the name and the description of a file, so some will land in a neighbour's folder; move a file and it counts from the next question. When five or more agents of one project fit none of these, that project becomes a rappter of its own, named after its folder. Build again and a newer version takes the place of the older copy, unless you changed that copy; where you already have a rappter called Maker, the new one is Maker 2. A file in Downloads is taken only when you have none of that name elsewhere, and a newer one there is named. An agent that another computer of your pack sent waits until you choose it. At most 24 agents of a rappter are at hand, the newest; the others are in its `more` folder.
+**All your computers count.** `raptr estate` also asks the computers this one is paired with. Each asks you once, and again only when the two are paired anew after a yes, on a card that reaches your phone: *Let Desk copy the agents and skills on Studio?* After a yes it shows names, what each one does, the last two folders of its project and a SHA-256, never a full path. Only what is missing is fetched. It works when just one of the two can reach the other, and with a computer that is away its last list counts. What stays there: files that may hold a password or a key, files in repositories of others (yours are those of your name on github.com, and of owners you allowed for [Absorb](absorb.md)), and files in a repository whose owner cannot be told. A repository without a remote counts as yours. No computer is the master: each comes to its own set, so losing one takes nothing from the others.
+
+- Where this computer has its own version, that one is taken, and a newer one elsewhere is named.
+- What came from another computer is text that nothing runs until you make rappters from it. The question says how many come from where; `--all` names each.
+- When the newest version is on a computer that is away, the best one that another computer can give is taken until then. At most 200 MB from other computers lies here at once.
+- A search that ran out of time counts only what is here, and says so.
+- Only computers paired with this one directly are asked, not those behind them. Of a skill only its `SKILL.md` comes along.
+
+**It keeps itself in order, when you say so.** `raptr estate keep on` is one yes for all that follows: the gateway looks again every six hours, trades with the other computers every five minutes, and sorts in what is new. A search that did not come to its end changes nothing, and what failed is tried again after an hour. What you took out of a rappter, and rappters and rooms you removed, stay out. That can then run as part of a rappter, also when it comes from another computer that shows its own, so turn it on only among computers you trust. `raptr estate log` says what it did, `raptr estate undo` takes back the last step and turns it off; the last 20 builds can be taken back, one after the other, and older ones stay.
+
+**Projects become rooms.** When three or more files of one project went to several rappters, they get [a room](stack.md#a-room-for-several) named after the project, such as `film-room` with Maker, Business and Organizer, at most twelve, the largest projects first. `raptr load film-room` brings it over your Brainstem. A room that is there stays as it is; new agents reach the rappters at home and not the room. When you take back the build that made a room you have used or changed, the whole room is put aside in `estate/rooms`, with what was said in it, and the next build brings it back as it was.
+
+**The rappters are copies.** The newest version of each name that is not in Downloads goes to `~/.openrappter/rappters/<name>`, sorted by what it is for: Builder, Maker, Business, Researcher, Organizer, Keeper and Helper. The sorting goes by the category, the name and the description of a file, so some will land in a neighbour's folder; move a file and it counts from the next question. What you moved or deleted there stays so when you build again; a whole rappter you removed is made again only when you build yourself. When five or more agents of one project fit none of these, that project becomes a rappter of its own, named after its folder. Build again and a newer version takes the place of the older copy, unless you changed that copy; where you already have a rappter called Maker, the new one is Maker 2. A file in Downloads is taken only when you have none of that name elsewhere, and a newer one there is named. An agent that another computer of your pack sent waits until you choose it. At most 24 agents of a rappter are at hand, the newest; the others are in its `more` folder.
 
 **A rappter thinks before it acts.** It reads your question with the model and calls the agents it needs. None runs because it was found. It uses the sign-in and the model of your main chat. It does start the Python of its own agents to read what they are, so make rappters from files you trust. The gateway knows new rappters after its next start; `estate ask` knows them at once.
 
@@ -80,6 +94,6 @@ A card holds the name, the persona, voice, senses (with your own ones inside), s
 
 **A map of the mess.** `raptr estate map` writes `~/.openrappter/estate/MAP.md`: every agent and skill once, by rappter, with the file that counts, the very same copies and the other versions. `map.json` beside it is for programs. It names private places, so it stays on your computer. Copies inside projects and other AIs are not moved: those programs would miss them.
 
-**No AI is needed for any of this,** and the main chat, a [scheduled job](device.md) or whoever leads the pack can ask for it: `Estate look`, `Estate map`, `Estate build`, `Estate tidy`, `Estate undo`. The last three put up a card first. Another computer of the pack hears how many there are, never names or places. The card itself does name them, so if you let another computer show your cards, it shows them there too.
+**No AI is needed for any of this,** and the main chat, a [scheduled job](device.md) or whoever leads the pack can ask for it: `Estate look`, `Estate map`, `Estate build`, `Estate tidy`, `Estate undo`. The last three put up a card first. They count what your other computers gave before and ask them for nothing. Another computer of the pack hears how many there are, never names or places. The card itself does name them, so if you let another computer show your cards, it shows them there too.
 
 **Tidying is small on purpose.** Only an agent file lying straight in Downloads, on the Desktop or in the home folder is moved, not one in a folder there, only when a rappter has the very same file, and never from a repo or a backup. It goes to `~/.openrappter/estate/aside`; nothing is deleted. `undo` puts it back and leaves alone what you changed since.

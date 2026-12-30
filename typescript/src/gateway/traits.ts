@@ -100,11 +100,21 @@ export function readCharacter(source: string): { traits: Traits; description: st
 /** Only what the owner set for this one (or for all). */
 export const ownTraits = (home: string, id: string) => of(read(home), id);
 
-/** What the owner set for this one, else its card, else what is set for all, else what it came with. Limits of all four hold together. */
+/** Whose space this is, when it is one in a room that several share (estate/rooms.ts). */
+function atHome(home: string, id: string): string | undefined {
+  const soul = join(home, 'souls', `${id}.json`);
+  if (!/^[\w-]+(\.[\w-]+)+$/.test(id) || !existsSync(soul)) return undefined;
+  const { of: one } = JSON.parse(readFileSync(soul, 'utf8')) as { of?: unknown };
+  return typeof one === 'string' && one !== id ? one : undefined;
+}
+/** What the owner set for this one, else its card, else what is set for all, else what it came with. Limits of all four hold together.
+ * A space in a room is the same AI as at home: first what holds there, limits above all, and then what is set for the space. */
 export function traitsOf(home: string, id: string, born?: Traits): TraitsNow {
   let came: Traits = {};
   try {
-    came = right(born);
+    const from = atHome(home, id), { shut, ...there }: TraitsNow = from ? traitsOf(home, from, born) : { ...born };
+    came = right(there);
+    if (shut) throw new Error(shut);
     const all = read(home), mine = of(all, id), every = of(all, EVERYBODY), name = mine.card ?? every.card ?? came.card;
     const worn = name ? readCharacter(readFileSync(cardFile(home, name), 'utf8')) : undefined, card = worn?.traits ?? {}, brings = Object.keys(worn?.senses ?? {}).length ? { brings: worn!.senses } : {};
     const limits = together(came.limits, every.limits, card.limits, mine.limits), { limits: _all, ...now }: Traits = { ...came, ...every, ...card, ...mine };

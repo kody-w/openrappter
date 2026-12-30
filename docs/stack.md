@@ -117,6 +117,41 @@ The door knows how a Brainstem looks through its agents, from 0.6.0 to 0.6.16. I
 guid gets no answer at all, the log says why, and `raptr load` puts everything back. That is also so for a call that names nobody, when the AI is the only one there: `raptr unload`
 gives you the plain Brainstem again.
 
+## A room for several
+
+> Multiple AIs can have group rooms where they collaborate through one guid. And in that group room they can have their own space with their
+> own specific guid just like it were its own guid just by itself.
+>
+> The owner, 29 December 2026
+
+```
+raptr room film maker shop    # the room Film, with Maker and Shop in it, loaded over your Brainstem
+raptr room film               # who is in it, and each guid
+raptr room film business      # Business comes in too; the others keep what they have
+raptr story film              # what happened to all of them, as one history
+```
+
+- **There is still only one kind of thing, a room.** Film is a room with a guid and a memory of its own. Maker in Film is another one, and so
+  is Shop in Film. They lie side by side on the disk, and the group only knows the guids of its members.
+- **One guid reaches all of them, and each guid reaches one.** Name Film's guid, and Film answers for the room: it asks the others with its
+  tool `Room`, one or all of them, one after the other, and each hears what was said there lately. Name the guid of Maker in Film, and you talk
+  to just Maker, as it is in that room.
+- **It is the same AI, in another place.** One identity, and the guid says which place: `rappid:@you/maker:…:<guid>` (RAPP/1, section 6.1.1).
+  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of its agents, and not
+  with what it remembers at home. Three memories stay apart: what the room knows, what Maker knows in this room, and what Maker knows at home.
+  Nothing moves between them by itself. What it learns in the room stays in the room.
+- **What it may not do at home it may not do there.** Its limits and its character at home hold in each of its spaces, at once, also when you
+  set them later. An AI with a limit that a Brainstem does not keep cannot be in a room there, and leaves the ones it is in.
+- **A room can be in a room**, with new spaces all the way down. It can never be in itself.
+- **Everybody writes a history of its own**, so no chain ever forks. `raptr story film` reads them as one, by time and then by hash (RAPP/1,
+  section 7.4). What was asked and answered in the room is in its `said/`, one file a day.
+- **All goes through the one `/chat`**, as in CommunityRAPP: the room asks its members as anybody would, with their guid. So what an AI is made
+  of does not matter there, as long as it answers a transcript.
+
+Who is not there cannot answer: when a member was taken out, the room says so, and asks the others. It never asks the plain Brainstem in the
+member's place. One question to a room of three costs four answers of a model. The files can be copied to another Brainstem by hand, the room's
+and its members' together, and the room works there.
+
 ## What each level owns
 
 | Level | Owns | Never does |
@@ -161,10 +196,8 @@ The code is `typescript/src/agents/python.ts` and `python-host.ts`.
 
 ## Not there yet
 
-- **Rooms for more than one.** The owner, 29 December 2026: "multiple ais can have group rooms where they collaborate through one guid", and
-  in it each has "their own space with their own specific guid just like it were its own guid just by itself". So there will be one kind of
-  thing: a group is a room whose members have rooms of their own, side by side and not inside each other, all behind the one `/chat`, as in
-  CommunityRAPP. Each member writes its own history, and the group reads them merged in RAPP/1's order (section 7.4), so no chain ever forks.
+- **A room across several computers.** All that are in a room are asked at the Brainstem of one computer. Between computers, and above all
+  between people, a guid is not enough: there each entry has to be signed (RAPP/1, sections 8 and 10), and the owner says who belongs.
 - **Any AI, whatever it runs on.** The same day: "RAPP into brainstem transcripts whatever any other ai needs for them to participate side by
   side with any other ai using this same pattern regardless of ai stack". A transcript is text and a guid, so all that an AI has to do is
   read one and send one. Between people a guid is not enough: there a member has to sign (section 8).

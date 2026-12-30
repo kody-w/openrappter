@@ -14,7 +14,9 @@ export interface Frame {
   spec: 'rapp/1'; kind: string; stream_id: string; seq: number; utc: string; payload: { [key: string]: Json };
   payload_hash: string; frame_hash: string; prev: string | null; prev_wave: null; sig: null;
 }
-export interface Identity { rappid: string; grown_from: null; born: string }
+export interface Identity { rappid: string; grown_from: null; born: string; /** One of several places where this same one lives, such as a room. */ instance?: string }
+/** The stream its story is: its biography, or the memory of this one instance of it (RAPP/1, section 6.1.1). So one AI in two places is one identity and never one chain with two ends. */
+export const streamOf = (who: Identity) => who.instance ? `${who.rappid}:${who.instance}` : who.rappid;
 /** What there is of it now, as far as its story goes: names and fingerprints, never the words of the person. */
 export interface Being { build: string; learned: Record<string, string> }
 
@@ -74,17 +76,18 @@ export function identity(home: string): Identity | undefined {
   if (text === undefined) return undefined;
   const known = parsed(text, idFile(home));
   if (!isObject(known) || typeof known.rappid !== 'string' || !rappid.test(known.rappid)) throw new Error(`${idFile(home)} has no rappid of RAPP/1. It is left as it is.`);
+  if (known.instance !== undefined && !(typeof known.instance === 'string' && known.instance.length <= 64 && label.test(known.instance))) throw new Error(`${idFile(home)} names an instance that RAPP/1 has no place for. It is left as it is.`);
   return known as unknown as Identity;
 }
 
 /** Once, at the first start with a known owner. Whoever comes second gets the one that is there. */
-export function beBorn(home: string, owner: string, now = new Date(), slug?: string): Identity {
+export function beBorn(home: string, owner: string, now = new Date(), slug?: string, same?: { rappid: string; instance: string }): Identity {
   const known = identity(home);
   if (known) return known;
   // Whose story would it be? Every entry of it names who was born before.
   if (entries(home).length) throw new Error(`${storyDir(home)} has a story, and ${idFile(home)}, which says whose it is, is not there. Nobody is born beside it.`);
   // It does not come from an egg, and says so instead of making a parent up (section 9.4).
-  putOnce(idFile(home), JSON.stringify({ rappid: mint(owner, undefined, slug), grown_from: null, born: now.toISOString() } satisfies Identity, null, 2) + '\n');
+  putOnce(idFile(home), JSON.stringify({ ...same ?? { rappid: mint(owner, undefined, slug) }, grown_from: null, born: now.toISOString() } satisfies Identity, null, 2) + '\n');
   return identity(home)!;
 }
 
@@ -99,7 +102,7 @@ function entries(home: string): string[] {
 /** One entry, checked as section 7.5 asks: by itself, and against the one before when that is given. */
 function frameAt(home: string, who: Identity, seq: number, last?: Frame): Frame {
   const file = join(storyDir(home), nameOf(seq)), frame = parsed(read(file) ?? '', file) as unknown as Frame;
-  const right = isObject(frame) && isObject(frame.payload) && frame.spec === 'rapp/1' && frame.stream_id === who.rappid && frame.seq === seq &&
+  const right = isObject(frame) && isObject(frame.payload) && frame.spec === 'rapp/1' && frame.stream_id === streamOf(who) && frame.seq === seq &&
     frame.prev_wave === null && frame.sig === null && Object.keys(frame).length === 11 && (seq > 0 ? typeof frame.prev === 'string' : frame.prev === null) &&
     (!last || frame.prev === last.payload_hash && frame.utc >= last.utc) &&
     frame.payload_hash === hash('particle', canonical(frame.payload)) && frame.frame_hash === waveOf(frame);
@@ -145,7 +148,7 @@ export function tell(home: string, told: Frame[], entries: { payload: Frame['pay
   for (const { payload, utc } of entries) {
     const last: Frame | undefined = written.at(-1) ?? told.at(-1), seq = told.length + written.length;
     const frame: Frame = {
-      spec: 'rapp/1', kind: 'body.pulse', stream_id: who.rappid, seq, utc: last && last.utc > utc ? last.utc : utc, payload,
+      spec: 'rapp/1', kind: who.instance ? 'memory.save' : 'body.pulse', stream_id: streamOf(who), seq, utc: last && last.utc > utc ? last.utc : utc, payload,
       payload_hash: hash('particle', canonical(payload)), frame_hash: '', prev: last?.payload_hash ?? null, prev_wave: null, sig: null,
     };
     frame.frame_hash = waveOf(frame);

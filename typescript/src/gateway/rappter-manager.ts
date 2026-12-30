@@ -53,6 +53,10 @@ export interface RappterSoulConfig {
   systemPrompt?: string;
   /** What it comes with. What the owner sets (traits.json) goes before it. */
   traits?: Traits;
+  /** A room that several share: the spaces of those in it (estate/rooms.ts) */
+  room?: string[];
+  /** A space in a room: whose it is. What its owner may not let that one do holds here too. */
+  of?: string;
 }
 
 export interface RappterSoulStatus {

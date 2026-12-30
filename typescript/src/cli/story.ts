@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 import type { Command } from 'commander';
+import { together } from '../estate/rooms.js';
 import { homeOf } from '../estate/homes.js';
 import { goBack, recheck } from '../estate/over-brainstem.js';
 import { SoulStore } from '../gateway/soul-store.js';
 import { homeDir } from '../lan/peers.js';
-import { identity, story } from '../story/index.js';
+import { identity, story, streamOf } from '../story/index.js';
 
 export function registerStoryCommand(program: Command): void {
   program
@@ -25,11 +26,12 @@ export function registerStoryCommand(program: Command): void {
         }
         if (soul) recheck(undefined, true);
         const home = soul ? homeOf(homeDir(), soul.id) : homeDir(), who = identity(home), told = story(home);
-        if (options.json) return told.forEach(frame => console.log(JSON.stringify(frame)));
+        const all = soul?.room ? together(homeDir(), soul.id) : told.map(frame => ({ who: '', frame }));
+        if (options.json) return all.forEach(({ frame }) => console.log(JSON.stringify(frame)));
         if (!who && soul) return console.log(`${soul.name} has no history yet. It begins when it is loaded: raptr load ${id}`);
         if (!who) return console.log('Not born yet: that happens when its gateway runs and is signed in to GitHub, with an account name of letters, digits and single hyphens.');
-        console.log(`${who.rappid}\n`);
-        for (const { utc, payload, seq } of told) console.log(`${soul ? `${String(seq).padStart(4)}  ` : ''}${utc.slice(0, 16).replace('T', ' ')}  ${(payload.happened as string[]).join(', ')}`);
+        console.log(`${streamOf(who)}\n`);
+        for (const { who: one, frame: { utc, payload, seq } } of all) console.log(`${soul?.room ? `${(one || soul.id).padEnd(16)}` : ''}${soul ? `${String(seq).padStart(4)}  ` : ''}${utc.slice(0, 16).replace('T', ' ')}  ${(payload.happened as string[]).join(', ')}`);
       } catch (error) {
         console.error(error instanceof Error ? error.message : error);
         process.exitCode = 1;

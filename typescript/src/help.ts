@@ -22,6 +22,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     tools: 'Use its agents as plain tools, also with no model: JSON in and out',
     estate: 'Find the agents and skills you have, and make rappters of them',
     load: 'Load one of your rappters over your Brainstem',
+    room: 'A room that several rappters share, each with a memory of its own',
     unload: 'Take it out: the plain Brainstem again',
     keeper: 'File agents and manage your Brainstem',
     deck: 'Load a set of agents into your Brainstem',

@@ -73,6 +73,16 @@ describe('the conversation in the terminal', () => {
     expect(left).toBe(true); expect(out).toContain('Ctrl+C again to leave'); expect(out).not.toContain('undefined');
   }, 10_000);
 
+  it('leaves only while the hint for it stands there', async () => {
+    let end = () => {}, left = true;
+    await talk(async (type, seen) => {
+      await type('first\r'); await type('\x03'); await type('second\r'); await type('\x03'); expect(seen()).toContain('Ctrl+C again to leave');
+      end(); await vi.waitFor(() => { expect(seen()).toContain('the second answer'); }, 5000); await type(''); await type('\x03');
+      left = seen().includes('See you');
+    }, { getResponseStreaming: async (asked: string) => { if (asked === 'second') return answer('the second answer'); await new Promise<void>(done => { end = done; }); return answer('late'); } });
+    expect(left).toBe(false);
+  }, 10_000);
+
   it('takes what is typed meanwhile one after the other', async () => {
     const order: string[] = [];
     await talk(async type => { await type('one\r'); await type('two\r'); await type('three\r'); await type(''); await type(''); await type(''); await type(''); },

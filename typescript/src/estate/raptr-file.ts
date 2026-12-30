@@ -232,9 +232,9 @@ def did(room, app, given, out):
                 with open(file, "rb") as f:
                     lines = f.readlines()
                 put(file, b"".join(lines[len(lines) // 2:]))
-            with open(file, "a", encoding="utf-8") as f:
+            with open(file, "a", encoding="utf-8", errors="replace", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                 f.write(line + "\\n")
-    except OSError as error:
+    except (OSError, ValueError) as error:  # It is done all the same.
         print("[raptr] what was done is not noted:", error)
 
 
@@ -254,7 +254,7 @@ def computer(room):
         self.name, self.metadata = about["name"], about
         base.BasicAgent.__init__(self, self.name, about)
 
-    def perform(self, app="", input=None, from_page=False, **more):
+    def perform(self, app="", input=None, **more):
         one = apps.get(app) or next((each for each in apps.values() if each["name"].lower() == str(app).strip().lower()), None)
         if not one:
             return "There is no %s here. There are: %s." % (app or "application without a name", ", ".join(apps))
@@ -271,9 +271,10 @@ def computer(room):
             raise ValueError("The input has to be a JSON object with: %s." % ", ".join(takes))
         more.pop("user_guid", None)
         given = {**more, **given}
+        from_page = os.environ.get("RAPTR_SCREEN") == "1"  # Set by this room's screen: the person did it, and has no need to hear of it.
         if given or not takes or from_page:
             out = use(agent, given)
-            if not from_page:  # What the person does on the screen is no news to them.
+            if not from_page:
                 did(room, one["id"], given, out)
             return out
         return "%s: %s It takes: %s" % (one["name"], (agent.metadata or {}).get("description") or one["summary"], json.dumps(takes, ensure_ascii=False))
@@ -810,7 +811,7 @@ def screen():
             raise ValueError("Nothing was recorded.")
         name = datetime.datetime.now().strftime("%Y-%m-%d %H.%M.%S") + ".html"
         about = {"who": NAME, "room": ROOM, "title": str(it.get("title") or "")[:120], "day": datetime.date.today().isoformat(), "names": it.get("names") or {}, "steps": steps}
-        packed = base64.b64encode(gzip.compress(json.dumps(about, ensure_ascii=False).encode("utf-8"))).decode()
+        packed = base64.b64encode(gzip.compress(json.dumps(about).encode())).decode()
         put(os.path.join(own, "films", name), FILM.replace("@FILM@", packed).encode("utf-8"))
         films[secrets.token_urlsafe(16)] = name
         return {"file": os.path.join(own, "films", name), "page": "/film/" + list(films)[-1]}
@@ -850,7 +851,7 @@ def screen():
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:
                         page = f.read()
-                        at = re.search(rb"<head[^>]*>", page, re.I) or re.match(rb"\\s*<!doctype[^>]*>", page, re.I)
+                        at = re.match(rb"(?:\\xef\\xbb\\xbf)?(?:\\s|<!--.*?-->)*<!doctype[^>]*>", page, re.I | re.S)  # What comes after goes into the head by itself.
                         at = at.end() if at else 0
                         return self.say(200, page[:at] + WATCHES.encode("utf-8") + page[at:], "text/html", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'")
             if self.path[6:] in films:
@@ -867,7 +868,7 @@ def screen():
                 asked = json.loads(self.rfile.read(int(size)))
                 if self.path == "/film":
                     return self.say(200, json.dumps(film(asked)))
-                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}, "from_page": True}}).encode(), stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 said = json.loads(ran.stdout)
             except (KeyError, TypeError, ValueError, RecursionError):
                 said = {"status": "error", "response": "It gave no answer."}

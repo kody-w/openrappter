@@ -166,8 +166,10 @@ python3 zz_raptr_maker_agent.py --screen        # the same without OpenRappter
 - A frame holds the page and not the agent.py: that is a program with your rights, like any agent. Copy only applications that you trust.
 - **You can look in while it works, and keep a film of it.** The screen names what the AI does there and shows it. *Record* keeps what is done
   on the screen, by you or by an AI that uses it, as one HTML file in the room's folder `films/`. It plays by itself in any browser, with a
-  pointer, captions and chapters, fetches nothing and runs nothing of the applications. It shows what was on the screen, so look at it before you
-  give it to somebody. An AI that drives the screen can add a caption with `raptr.say('…')` and a title with `raptr.title = '…'`.
+  pointer, captions and chapters, fetches nothing and runs nothing of the applications. Look at it before you
+  give it to somebody: it shows what was on the screen. Hidden fields, hidden parts and passwords are left out, but the file can still hold a
+  little that is not seen, such as the names a page gives its parts. A drawing that changes nothing else in its page comes in with the next change;
+  parts that a page closes off (shadow DOM) are missing. A very long film stops by itself and is kept. An AI that drives the screen can add a caption with `raptr.say('…')` and a title with `raptr.title = '…'`.
 - **What the AI did there is noted**, one line each, in `did.jsonl` in the room's folder.
 - What an application keeps lies in the room's folder when it saves beside itself, as those for a Brainstem do. It is not in the AI's history yet.
 

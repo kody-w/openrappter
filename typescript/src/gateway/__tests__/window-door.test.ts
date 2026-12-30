@@ -77,9 +77,32 @@ it('signs in the way a Brainstem does', async () => {
   expect((await post('/login/poll')).body).toEqual({ status: 'pending' });
   state = { status: 'success', username: 'someone' };
   expect((await post('/login/poll')).body).toEqual({ status: 'ok' });
-  expect((await post('/login/poll')).body).toMatchObject({ status: 'expired' });
+  expect((await post('/login/poll')).body).toEqual({ status: 'ok' }); // A second window that waited too.
   server.registerMethod('auth.login', async () => { throw new Error('GitHub is away'); });
   expect((await post('/login')).body).toEqual({ error: 'GitHub is away' });
+});
+
+it('shows two windows the same code, and both hear that it worked', async () => {
+  let codes = 0, state = 'pending';
+  server.registerMethod('auth.login', async () => { codes++; return { userCode: `AB-${codes}`, verificationUri: 'https://github.com/login/device', deviceCode: `d${codes}` }; });
+  server.registerMethod('auth.poll', async ({ deviceCode }: { deviceCode: string }) => ({ status: deviceCode === 'd1' ? state : 'expired' }));
+  const both = await Promise.all([post('/login'), post('/login')]);
+  expect([...both, await post('/login')].map(one => one.body.user_code)).toEqual(['AB-1', 'AB-1', 'AB-1']);
+  state = 'success';
+  expect((await post('/login/poll')).body).toEqual({ status: 'ok' });
+  expect((await post('/login/poll')).body).toEqual({ status: 'ok' });
+  expect((await post('/login')).body.user_code).toBe('AB-2'); // The next one is new.
+});
+
+it('answers whoever sends something else as a key, as before', async () => {
+  server.setAgentHandler(async request => ({ sessionId: request.sessionId!, content: 'yes' }));
+  for (const key of [7, 'x'.repeat(201), '', { a: 1 }, null]) expect(await post('/chat', { user_input: 'x', idempotency_key: key })).toMatchObject({ status: 200 });
+});
+
+it('keeps the mark of a question, not the question', async () => {
+  const once = new Once();
+  await once.ask('k', 'a very long question', async () => ({ status: 200, answer: {} }));
+  expect(JSON.stringify([...(once as unknown as { all: Map<string, object> }).all])).not.toContain('very long');
 });
 
 it('lets nobody without the password sign in or call off', async () => {

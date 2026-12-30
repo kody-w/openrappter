@@ -37,3 +37,12 @@ def test_leaves_nothing_out_silently(tmp_path, text):
     (tmp_path / "x.md").write_text(text, encoding="utf-8")
     with pytest.raises(SystemExit):
         changes.gather(tmp_path)
+
+
+def test_the_release_page_says_the_words_above_the_first_heading():
+    log = "# C\n\n## [Unreleased]\n\n## [3.10.0] - 2027-01-01\n\nNew words.\n\n### Added\n\n- a\n\n## [3.1.0] - 2026-01-01\n\n### Fixed\n\n- b\n"
+    assert changes.notes(log, "3.10.0") == "New words."
+    assert changes.notes(log, "3.1.0") == "### Fixed\n\n- b"
+    for version in ("3.10", "9.9.9"):
+        with pytest.raises(SystemExit):
+            changes.notes(log, version)

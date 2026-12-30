@@ -97,21 +97,21 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   let label = 'main';
   /** On `stable` only a release is a build, not each commit between two of them. */
   let releases: Set<string> | undefined;
+  let newest = '';
+  await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
   if (channel === 'stable') {
     const refs = (await git(root, 'ls-remote', '--tags', 'origin', 'v*')).split('\n');
     const tags = refs
       .map(line => /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(line))
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]) || Number(b[4]) - Number(a[4]));
-    if (!tags.length) throw new Error('No release is published yet; use the main channel');
-    label = tags[0][1];
     // An annotated tag is listed twice: as itself, and with ^{} as the commit it stands for. Both do no harm here.
+    const commitOf = (tag: string) => (refs.find(line => line.endsWith(`refs/tags/${tag}^{}`)) ?? refs.find(line => line.endsWith(`refs/tags/${tag}`))!).split('\t')[0];
+    // The app has its releases in the same repository, with higher numbers. What is not part of main is another program.
+    for (const [, tag] of tags) if (await succeeds(root, 'merge-base', '--is-ancestor', commitOf(tag), 'FETCH_HEAD')) { label = tag; newest = commitOf(tag); break; }
+    if (!newest) throw new Error('No release is published yet; use the main channel');
     releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
-    await git(root, 'fetch', '--no-tags', ...deepen, 'origin', `refs/tags/${label}`);
-  } else {
-    await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
-  }
-  const newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  } else newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
   const against = async (target: string) => ({ target, behind: Number(await git(root, 'rev-list', '--count', `${current}..${target}`)),
     ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
   const now = await against(newest);

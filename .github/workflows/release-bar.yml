@@ -58,3 +58,4 @@ jobs:
             ```
           files: macos/dist/OpenRappter-${{ steps.version.outputs.version }}.dmg
           fail_on_unmatched_files: true
+          make_latest: 'false' # That is the app's (4.x).

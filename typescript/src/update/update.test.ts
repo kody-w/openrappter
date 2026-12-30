@@ -690,6 +690,16 @@ describe('self-update', () => {
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: two });
   });
 
+  it('leaves out the releases of the app, which lie in the same repository with higher numbers', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { channel: 'stable' } }));
+    const foreign = sh(origin, 'commit-tree', sh(origin, 'write-tree'), '-m', 'another program');
+    sh(origin, 'tag', 'v4.48.0', foreign);
+    await expect(check(home, install)).rejects.toThrow('No release is published yet');
+    const one = commit(origin, 'typescript/src.txt', 'release one'); sh(origin, 'tag', '-am', 'one', 'v3.10.0');
+    commit(origin, 'typescript/src.txt', 'after');
+    expect(await check(home, install)).toMatchObject({ status: 'behind', target: one, behind: 1, ahead: 0, label: 'v3.10.0' });
+  });
+
   it('takes a named build that a shallow checkout does not have yet', async () => {
     const to = commit(origin, 'typescript/src.txt', 'two');
     commit(origin, 'typescript/src.txt', 'three');

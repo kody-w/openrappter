@@ -2,7 +2,7 @@
 
 **You install OpenRappter once and then use it. It keeps everything your AIs are made of in order, on all your computers, and the right one answers when you ask.**
 
-That is its whole job. This page says what the job is and how we know that it is done. A change that does not bring one of the lines below closer waits.
+That is its whole job. This page says what the job is and how we know that it is done. New work that does not bring one of the lines below closer waits. What [Growth](growth.md) puts first stays first: something that is broken is mended before anything new is built.
 
 ## Whom it is for
 
@@ -22,13 +22,13 @@ Each line is tried on a computer with a real mess on it, not argued. *Today* is 
 | | It holds when | Today |
 |---|---|---|
 | **1. Just ask** | A question in the chat, in the terminal or on the phone goes to the AI that has the tools for it, without a name or a command. | No. The main chat answers with its own tools. One of your rappters answers only when it is named or loaded. |
-| **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | No. Searching is a command, making the rappters is a yes, and loading one is a command. |
-| **3. In every AI** | Claude Code, Copilot and the others have the same sorted set, each only what helps it, and nobody copied anything. | Partly. `raptr tools` gives them what OpenRappter can do, after a step by hand in each. |
-| **4. It follows use** | What helps is at hand, what never runs steps back, and nothing is deleted. | No. It sorts by name and description, and the newest are at hand. |
+| **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | Partly. `raptr onboard` asks whether it may look, and then whether to make rappters of what it found. Afterwards looking again and loading one are commands, and a new computer is not asked. |
+| **3. In every AI** | Claude Code, Copilot and the others have the same sorted set, each only what helps it, and nobody copied anything. | Partly. `raptr tools` gives them what OpenRappter can do, after a step by hand in each. Keeper, installed separately, connects itself to several of them. |
+| **4. It follows use** | What helps is at hand, what never runs steps back, and nothing is deleted. | No. It sorts by what a part is for and by project, and the newest are at hand. |
 | **5. All of it** | Memories, instruction files, connections and old chats count too. One question finds what any of them knows. | No. Agents and skills only. |
-| **6. It mends** | What is broken is found before it is needed, and mended or named. Versions that drifted apart become one. A password in a file is pointed out. | Partly. Files that may hold a password are left out and named. |
-| **7. Nothing is lost** | A new computer has the AIs, their rooms and what they remember within ten minutes. | No. |
-| **8. It says so quietly** | One short note a week: what was sorted, what was mended, what needs you. One undo takes it back. | Partly. There is a log and an undo, and nobody is told. |
+| **6. It mends** | What is broken is found before it is needed, and mended or named. Versions that drifted apart become one. A password in a file is pointed out. | Partly. Files that may hold a password are left out and counted, and `--all` names them. |
+| **7. Nothing is lost** | A new computer has the AIs, their rooms and what they remember within ten minutes. | Partly. Keeper can carry soul, memory and agents to another computer, by a command. Rooms and what was said in them do not come along. |
+| **8. It says so quietly** | One short note a week: what was sorted, what was mended, what needs you. One undo takes it back. | Partly. There is a log and an undo. Keeper, installed separately, has a daily note, and nothing tells of the estate. |
 
 ## The one number
 

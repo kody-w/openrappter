@@ -101,7 +101,7 @@ const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,
   ...([['ThisComputer', 'how is this computer?'], ['ThisComputer', 'how much space is left?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Reminder', 'set a timer for 5 minutes'], ['Reminder', 'remind me tomorrow at 9 to call the bank'], ['Weather', 'weather in Paris, France'], ['Shell', 'list my downloads']] as const)
-    .filter(([tool]) => agents.has(tool)).concat([...agents.values()].flatMap(agent => sayings(agent).slice(0, 2).map(([words]) => [agent.name, words] as never))).map(([, words]) => inChat ? `  ${words}` : `  raptr "${words}"`), inChat ? 'Everything else I have: /quit, then raptr tools' : 'Everything else I have: raptr tools'].join('\n');
+    .filter(([tool]) => agents.has(tool)).concat([...agents.values()].flatMap(agent => sayings(agent).filter(([words]) => own(words, agents)).slice(0, 2).map(([words]) => [agent.name, words] as never))).map(([, words]) => inChat ? `  ${words}` : `  raptr "${words}"`), inChat ? 'Everything else I have: /quit, then raptr tools' : 'Everything else I have: raptr tools'].join('\n');
 
 /** The answer of a tool, for somebody in the chat window: what to type there is no command. */
 function inWindow(result: string): string {

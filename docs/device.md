@@ -66,7 +66,7 @@ and a code in `approved` into such a card. `"takes_seconds"` allows more than tw
 `"says": {"open the notice board": {"action": "open"}}` names sentences that mean exactly one thing. They then work without an AI too, and stand in
 the answer to `raptr "what can you do?"`. Each begins with "open", "show", "start", "play", "read", "check" or "close" and
 goes on with the agent's own name in words (`NoticeBoard`: "notice board"), and none with a word that something built in listens to ("memory", "weather",
-"timer") or with another agent's name is taken, so that no file gets a sentence that is meant for something else.
+"timer") or with another agent's name beside its own is taken, so that no file gets a sentence that is meant for something else.
 
 ## Scheduled jobs without an AI
 

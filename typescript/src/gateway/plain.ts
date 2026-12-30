@@ -23,6 +23,9 @@ const BEGINS = ['open', 'show', 'start', 'play', 'read', 'check', 'close'];
 /** Words that something built in listens to, wherever they stand. A sentence with one of them is no agent file's own. */
 const BUILT_IN = / (?:remember|remind|store|save|memorize|recall|forget|memory|memories|run|execute|bash|ls|cat|command|(?:read|write) files?|list dir|weather|reminders?|timers?|alarms?|downloads|desktop|documents|time|date|day|today) /;
 const called = (agent: BasicAgent) => small(String(agent.name ?? '').slice(0, 80).replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
+const joined = (words: string) => words.replace(/ /g, '');
+/** Whether a name stands among these words, also when it is written in several: "you tube" is YouTube. */
+const beside = (said: string, name: string) => { const words = said.split(' '); return words.some((_word, from) => words.slice(from, from + 8).some((_word, n) => words.slice(from, from + n + 1).join('') === name)); };
 export const sayings = (agent: BasicAgent): [string, Record<string, unknown>][] => {
   const says = (agent.metadata as { says?: unknown } | undefined)?.says, name = called(agent);
   if (!name || FILLER.has(name) || !says || typeof says !== 'object' || Array.isArray(says)) return [];
@@ -33,7 +36,7 @@ export function own(line: string, tools: Tools): Command | undefined {
   if (line.length > 200 || SIGNS.test(line.trim()) || command(line, tools)) return;
   const said = small(line), found = new Map<string, Command>();
   // The name of another agent, beside its own or as its own, means that one.
-  const others = (agent: BasicAgent) => [...tools.values()].some(other => { const name = other === agent ? '' : called(other), mine = called(agent); return name && (name === mine || ` ${said.replace(mine, '|')} `.includes(` ${name} `)); });
+  const others = (agent: BasicAgent) => [...tools.values()].some(other => { const name = joined(other === agent ? '' : called(other)), mine = called(agent); return name && (name === joined(mine) || beside(said.replace(mine, '|'), name)); });
   for (const [tool, agent] of tools) for (const [words, kwargs] of sayings(agent)) if (small(words) === said && !others(agent)) found.set(JSON.stringify([tool, kwargs]), { tool, kwargs: { ...kwargs } });
   return found.size === 1 ? [...found.values()][0] : undefined; // Two that say the same: then it does not mean exactly one thing.
 }

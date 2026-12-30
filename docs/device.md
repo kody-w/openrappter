@@ -63,6 +63,9 @@ raptr --task "Health look" --on RAPPTER-3     # the same on another computer of 
 
 For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
 and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
+`"says": {"open the notice board": {"action": "open"}}` names sentences that mean exactly one thing. They then work without an AI too, and stand in
+the answer to `raptr "what can you do?"`. Each has to have the agent's own name in it, in words (`NoticeBoard`: "notice board"), so that no file takes a sentence
+that is meant for something else.
 
 ## Scheduled jobs without an AI
 

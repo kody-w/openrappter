@@ -12,6 +12,15 @@ const shape = (agent: BasicAgent) => {
   return { properties, required, actions: (properties.action?.enum ?? []).filter((a): a is string => typeof a === 'string') };
 };
 
+/** The sentences an agent says for itself: `"says": {"open the notice board": {"action": "open"}}` in its metadata. Each has the agent's own name
+ * in it (NoticeBoard: "notice board"), so that no file can take a sentence that is meant for something else. */
+export const sayings = (agent: BasicAgent): [string, Record<string, unknown>][] => {
+  const says = (agent.metadata as { says?: unknown } | undefined)?.says, small = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const name = small(agent.name.replace(/([\p{Ll}\p{N}])(?=\p{Lu})/gu, '$1 '));
+  return says && typeof says === 'object' && !Array.isArray(says) ? Object.entries(says).filter(([words, kwargs]) => name.trim() && small(words).includes(name) && kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs)) : [];
+};
+const same = (text: string) => text.trim().toLowerCase().replace(/^please\s+/, '').replace(/[.?!\s]+$/, '').replace(/\b(?:the|my|an?|our|your)\s+/g, '').replace(/\s+/g, ' ');
+
 /** "Price red boat", "run Memory recall nuts", "Price product="red boat"". Undefined when it does not begin with a tool. */
 export function command(text: string, tools: Tools): Command | undefined {
   const words = text.trim().replace(/^(?:please\s+)?(?:run|use|call)\s+/i, '');
@@ -44,6 +53,8 @@ export function command(text: string, tools: Tools): Command | undefined {
 /** The same, but only when the line is nothing else: a tool, an action, and values only as name="value". "Git commit everything and push it"
  * is a sentence, for somebody who thinks. */
 export function exactly(line: string, tools: Tools): Command | undefined {
+  const own = [...tools].flatMap(([tool, agent]) => sayings(agent).filter(([words]) => same(words) === same(line)).map(([, kwargs]) => ({ tool, kwargs: { ...kwargs } })));
+  if (own.length === 1) return own[0]; // Two that say the same: then it does not mean exactly one thing.
   const it = command(line, tools);
   // A tool without actions is named exactly by its own name, as it is written: "ThisComputer". "dream" may be a word.
   if (!it || it.missing || it.kwargs.action === undefined && (Object.hasOwn(shape(tools.get(it.tool)!).properties, 'action') || !line.includes(it.tool))) return;

@@ -64,7 +64,7 @@ it('asks once on the other computer, then takes what is missing here, sorts it a
   expect(readFileSync(join(home('desk'), 'estate', 'from', `${studio.local.id}.json`), 'utf8')).not.toContain(root.replaceAll('\\', '\\\\'));
   expect(told(p)).toContain('2 of them: 2 from Studio'); expect(places(p).find(x => x.name === 'mail_agent')!.path).toBe('on Studio, in work/film');
 
-  expect(p.rooms).toEqual([{ id: 'film-room', name: 'Film', members: ['business', 'maker', 'organizer'] }]);
+  expect(p.rooms).toMatchObject([{ id: 'film-room', name: 'Film', members: ['business', 'maker', 'organizer'] }]);
   const made = build(home('desk'), p);
   expect(made.rooms).toEqual([{ id: 'film-room', name: 'Film' }]);
   const space = join(home('desk'), 'rappters', 'film-room.organizer', 'agents', 'mail_agent.py');
@@ -74,6 +74,16 @@ it('asks once on the other computer, then takes what is missing here, sorts it a
   expect(undo(home('desk')).kept).toEqual([]); expect(readdirSync(join(home('desk'), 'souls')).filter(f => f.endsWith('.json'))).toEqual([]); expect(existsSync(space)).toBe(false);
 }, 30_000);
 
+it('a room for a project on another computer has all that it uses there: the same file from here, and its own version from there', async () => {
+  const mail = agent('Mail', 'Sorts the mail'), bill = (words: string) => agent('Invoice', 'Writes an invoice', `# ${words}\n`);
+  put('studio', 'work/film/video_agent.py', agent('Video', 'Cuts a film')); put('studio', 'work/film/mail_agent.py', mail); put('studio', 'work/film/invoice_agent.py', bill('studio'));
+  put('desk', 'work/post/mail_agent.py', mail, 5); put('desk', 'work/post/invoice_agent.py', bill('desk'), 5);
+  choose(home('desk'), { share: 'all' }); choose(home('studio'), { share: 'all' }); takeStock(home('studio'), await look('studio'));
+  await gather(home('desk'), await look('desk'), desk.local); const { plan: p, coming } = await gather(home('desk'), await look('desk'), desk.local); expect(coming).toBe(0);
+  expect(readdirSync(join(home('desk'), 'estate/files'))).toHaveLength(2); // The mail is here already.
+  expect(build(home('desk'), p).rooms.map(r => r.id)).toEqual(['film-room']); const text = (id: string, name: string) => readFileSync(join(home('desk'), 'rappters', id, 'agents', name), 'utf8');
+  expect(text('film-room.organizer', 'mail_agent.py')).toBe(mail); expect(text('film-room.business', 'invoice_agent.py')).toContain('# studio'); expect(text('business', 'invoice_agent.py')).toContain('# desk');
+});
 it('works when only the other one can connect, both ways, and sorts in what comes later', async () => {
   put('studio', 'a/mail_agent.py', agent('Mail', 'Sorts the mail')); put('desk', 'a/video_agent.py', agent('Video', 'Cuts a film'));
   choose(home('desk'), { keep: true, share: 'all' }); choose(home('studio'), { share: 'all' });

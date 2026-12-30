@@ -42,6 +42,10 @@ It goes with the measure in [Growth](growth.md#what-it-must-still-do): seven day
 - **Every step can be taken back.**
 - **A person decides what runs.** Found is not the same as started. Code from another computer runs after a yes and not before.
 - **Private stays private.** What may hold a password stays where it is, and so does what belongs to others.
+- **By hand it works the same.** Every AI and every room is files beside a plain Brainstem. Somebody can put them there without OpenRappter, and
+  whoever takes them away has the plain Brainstem back, as if nothing had been there. The same files work wherever `agent.py`s run, also on a phone and in a browser tab.
+- **A room is a computer for its AI, with or without a model.** Work that needs no judgment is one call to one agent. The model is for choices.
+- **Only what this conversation needs.** The same AI has other agents in another room. Nobody carries tools that this conversation has no use for.
 - **It works when the network, the model or a computer is away,** with what is there.
 - **It is honest.** It says what it did not find, did not try or could not do.
 

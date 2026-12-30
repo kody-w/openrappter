@@ -217,7 +217,7 @@ def programs(own, left):
                     if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
                         raise ValueError("its %s is not there" % part)
             found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], **files}
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
     return found
 
@@ -244,7 +244,9 @@ def computer(room):
     apps, base = programs(room, left), lent("agents.basic_agent") or importlib.import_module("agents.basic_agent")
     if not apps:
         return None, left
-    about = {"name": "Computer", "description": "This room's computer: %s. The person sees the same on its screen. With only app it says what that one takes." % ", ".join(one["name"] for one in apps.values()), "parameters": {
+    names = ", ".join(one["name"] for one in apps.values())
+    names = names if len(names) < 700 else names[:700].rsplit(",", 1)[0] + " and more, all named in app"  # Some services take no more than 1,024 characters.
+    about = {"name": "Computer", "description": "This room's computer: %s. The person sees the same on its screen. With only app it says what that one takes." % names, "parameters": {
         "type": "object", "required": ["app"], "properties": {"app": {"type": "string", "enum": list(apps), "description": "Which application"},
                                                                 "input": {"type": "string", "description": "Its input as JSON, like {\\"name\\": \\"value\\"}"}}}}
 
@@ -252,7 +254,7 @@ def computer(room):
         self.name, self.metadata = about["name"], about
         base.BasicAgent.__init__(self, self.name, about)
 
-    def perform(self, app="", input=None, **more):
+    def perform(self, app="", input=None, from_page=False, **more):
         one = apps.get(app) or next((each for each in apps.values() if each["name"].lower() == str(app).strip().lower()), None)
         if not one:
             return "There is no %s here. There are: %s." % (app or "application without a name", ", ".join(apps))
@@ -269,9 +271,9 @@ def computer(room):
             raise ValueError("The input has to be a JSON object with: %s." % ", ".join(takes))
         more.pop("user_guid", None)
         given = {**more, **given}
-        if given:
+        if given or not takes or from_page:
             out = use(agent, given)
-            if not os.environ.get("RAPTR_SCREEN"):  # What the person does on the screen is no news to them.
+            if not from_page:  # What the person does on the screen is no news to them.
                 did(room, one["id"], given, out)
             return out
         return "%s: %s It takes: %s" % (one["name"], (agent.metadata or {}).get("description") or one["summary"], json.dumps(takes, ensure_ascii=False))
@@ -865,13 +867,18 @@ def screen():
                 asked = json.loads(self.rfile.read(int(size)))
                 if self.path == "/film":
                     return self.say(200, json.dumps(film(asked)))
-                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}, "from_page": True}}).encode(), stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 said = json.loads(ran.stdout)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, RecursionError):
                 said = {"status": "error", "response": "It gave no answer."}
             self.say(200, json.dumps({"result": said["response"]} if said["status"] == "success" else {"error": said["response"]}))
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Here)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):  # A page that was closed in the middle is no news.
+            if not isinstance(sys.exc_info()[1], OSError):
+                super().handle_error(request, client_address)
+
+    server = Server(("127.0.0.1", 0), Here)
     port = server.server_address[1]
     at = "http://127.0.0.1:%d/#%s" % (port, key)
     sys.stdout.reconfigure(errors="replace")  # A folder can have a name that this terminal cannot write.

@@ -65,7 +65,7 @@ jobs:
           body_path: /tmp/notes.md
           draft: false
           prerelease: false
-          # "Latest" belongs to the app (4.x): its download links lead there.
+          # "Latest" belongs to the app (4.x) until it comes in this release too: its download links lead there.
           make_latest: 'false'
           generate_release_notes: false
 

@@ -85,7 +85,7 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 /**
  * Where this copy stands against its channel. Fetches; changes nothing in the working tree. `current` is the build whose
  * files lie here, also where the checkout is ahead of them. A build is always an
- * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag. With `to` it
+ * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag on it. With `to` it
  * stands against that build instead, which must be part of the channel.
  */
 export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {

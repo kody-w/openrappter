@@ -1,0 +1,67 @@
+/**
+ * EstateAgent - the agents and skills that pile up on a computer: find them, tell which are copies, and make rappters from them.
+ * It needs no model: the search, the sorting and the map are plain code (src/estate). What changes something asks the owner first.
+ */
+import { homedir } from 'node:os';
+import { BasicAgent } from './BasicAgent.js';
+import type { AgentMetadata } from './types.js';
+import { unchosen } from './python.js';
+import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
+import { search } from '../estate/find.js';
+import { writeMap } from '../estate/map.js';
+import { homeDir } from '../lan/peers.js';
+import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+
+const LONGEST_MS = 90_000;
+export class EstateAgent extends BasicAgent {
+  private readonly session = new ApprovalSession();
+  constructor(private readonly root = homedir()) {
+    const metadata: AgentMetadata = {
+      name: 'Estate',
+      description: 'The agent.py and SKILL.md files all over this computer: how many there are, which are copies, and what they would be good for (look); a page that says where each one is (map); '
+        + 'make specialised rappters from them (build); move loose copies aside (tidy); take the last of these back (undo). Nothing is ever deleted.',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['look', 'map', 'build', 'tidy', 'undo'], description: 'look and map change nothing of theirs' } }, required: ['action'] },
+    };
+    super('Estate', metadata);
+  }
+
+  async perform({ action = 'look' }: Record<string, unknown>): Promise<string> {
+    const home = homeDir(), say = (message: string, more: object = {}) => JSON.stringify({ status: 'success', message, ...more });
+    if (action === 'undo') return this.asked('undo', 'Take back what Estate did last?', 'Files that changed since stay as they are.', async () => {
+      const { what, back, kept } = undo(home);
+      return say(what ? `Took back the last ${what}: ${back} files.${kept.length ? ` ${kept.length} changed since and were left alone.` : ''}` : 'There is nothing to take back.');
+    });
+    const p = plan(await search(this.root, { home: this.root, stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) }));
+    const sum = this.summary(p);
+    if (action === 'look') return say(sum);
+    if (action === 'map') { const { file, count } = writeMap(home, p); return say(forMember() ? `The map there is up to date: ${count} agents and skills.` : `${sum}\n\nWhere each of the ${count} is: ${file}`); }
+    if (action === 'build') {
+      if (!p.rappters.length) return say('There is nothing here to make a rappter from.');
+      return this.asked('build', 'Make these rappters?', `${sum}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
+        const { rappters, changed } = build(home, p); writeMap(home, p);
+        return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''} The gateway knows new ones after its next start.`);
+      });
+    }
+    if (action === 'tidy') {
+      if (!p.tidy.length) return say('There are no loose copies to move.');
+      return this.asked('tidy', `Move ${p.tidy.length} loose copies aside?`, `${p.tidy.map(f => f.path).join('\n')}\n\nNothing is deleted, and undo puts them back.`, async () => {
+        const { moved, left } = tidy(home, p);
+        return say(`${moved.length} moved aside.${left.length ? ` ${left.length} stayed: changed since, or in no rappter yet (build first).` : ''}`);
+      });
+    }
+    return JSON.stringify({ status: 'error', message: 'Use look, map, build, tidy or undo.' });
+  }
+
+  /** Another member hears how many, never names or places. */
+  private summary(p: Plan) {
+    const s = p.search, unique = p.rappters.reduce((n, r) => n + r.agents.length + r.skills.length, 0);
+    return [`${s.found.length} agents and skills, ${s.copies} of them exact copies and ${p.older.length} other versions: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
+      ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${r.agents.length} agents, ${r.skills.length} skills`)),
+      ...(s.private.length ? [`${s.private.length} may hold a password or a key and are left out.`] : [])].join('\n');
+  }
+  private async asked(what: string, title: string, detail: string, go: () => Promise<string>): Promise<string> {
+    const ask = (): ReturnType<typeof askFirst> => askFirst(`estate.${what}`, title, detail, { session: this.session, again: async () => { const said = await ask(); return said === 'allowed' ? go() : blocked(said, undefined, true); } });
+    const said = await ask();
+    return said === 'allowed' ? go() : blocked(said, undefined, !!waitsForCard.getStore()); // Where nobody waits for the card, it has to be asked for again.
+  }
+}

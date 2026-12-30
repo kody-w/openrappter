@@ -1,0 +1,363 @@
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { agentPython } from '../agents/python.js';
+import { setTraits, traitsOf } from '../gateway/traits.js';
+import { beBorn, identity } from '../story/index.js';
+import { guidOf, history, homeOf, memoryOf } from './homes.js';
+import { goBack, layer, load, loaded, permitted, recheck, soulOf, unload } from './over-brainstem.js';
+import { loadAll, makeRoom, openRoom, staysHome, together } from './rooms.js';
+import { NOBODY } from './raptr-file.js';
+
+// A stand-in that reads its folder anew for every question and keeps the first of two agents with one name, as the Brainstem does. It reads
+// of a raptr's file what Python would run of it; the file itself runs in Python below, and against a real Brainstem by hand.
+let user: string, home: string, agents: string, server: Server, reads: string, broken: (name: string, guid: string | null) => boolean;
+const named = (name: string) => `from agents.basic_agent import BasicAgent\nclass A(BasicAgent):\n    def __init__(self):\n        self.name = "${name}"\n`;
+const nameIn = (text: string) => /self\.name = "(\w+)"/.exec(text)?.[1];
+const line = (text: string, what: string) => JSON.parse(new RegExp(`^${what} = (.*)$`, 'm').exec(text)?.[1] ?? '""') as string;
+const seedIn = (text: string) => JSON.parse(/^SEED = (\{[^]*?\n\}|\{\})$/m.exec(text)?.[1] ?? '{}') as Record<string, string>;
+beforeEach(async () => {
+  user = mkdtempSync(join(tmpdir(), 'over-')); home = join(user, '.openrappter'); agents = join(user, '.brainstem/src/rapp_brainstem/agents');
+  for (const dir of [agents, join(home, 'souls'), join(home, 'rappters/maker/agents'), join(home, 'rappters/shop/agents')]) mkdirSync(dir, { recursive: true });
+  reads = agents; broken = () => false;
+  server = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://x'), guid = url.searchParams.get('user_guid'), files = readdirSync(reads).filter(n => n.endsWith('_agent.py')).sort(), seen = new Set<string>(), quarantined: { file: string; reason: string }[] = [], list: { filename: string; agents: string[] }[] = [];
+    for (const filename of files) {
+      const text = readFileSync(join(reads, filename), 'utf8'), raptr = filename.startsWith('zz_raptr_');
+      const names = broken(filename, guid) ? [] : raptr ? line(text, 'GUID') === guid || !guid && files.filter(f => f.startsWith('zz_raptr_')).length === 1 ? ['Raptr', ...Object.values(seedIn(text)).map(nameIn)] : [] : [nameIn(text)];
+      list.push({ filename, agents: names.filter(one => one !== undefined) });
+      for (const name of names) if (name && seen.has(name)) quarantined.push({ file: filename, reason: `duplicate agent name '${name}'; already registered by an earlier file` }); else if (name) seen.add(name);
+    }
+    res.end(JSON.stringify(url.pathname === '/health' ? { status: 'ok', agents: [...seen], quarantined } : { files: list }));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  writeFileSync(join(agents, '../.env'), `PORT=${(server.address() as AddressInfo).port}\n`);
+  writeFileSync(join(agents, 'weather_agent.py'), named('Weather'));
+  writeFileSync(join(home, 'rappters/maker/agents/film_agent.py'), named('Film')); writeFileSync(join(home, 'rappters/shop/agents/price_agent.py'), named('Price'));
+  for (const id of ['maker', 'shop']) writeFileSync(join(home, 'souls', `${id}.json`), JSON.stringify(soul(id)));
+});
+afterEach(async () => { await new Promise(done => server.close(done)); rmSync(user, { recursive: true, force: true }); });
+
+const soul = (id: string, more = {}) => ({ id, name: id === 'maker' ? 'Maker' : 'Shop', description: 'Makes "films"\nand more.', agentsDir: join(home, 'rappters', id, 'agents'), ...more });
+const there = () => readdirSync(agents).sort(), MAKER = 'zz_raptr_maker_agent.py', SHOP = 'zz_raptr_shop_agent.py', mine = (...at: string[]) => join(homeOf(home, 'maker'), ...at);
+const memory = () => join(memoryOf(home, 'maker'), 'memory', guidOf(mine()), 'user_memory.json'), told = (text: string) => { mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), text); };
+const happened = () => history(home, 'maker').map(one => one.payload.happened);
+
+it('puts one file for each AI over the Brainstem, side by side, and leaves the plain Brainstem', async () => {
+  expect(await load(soul('maker'), home)).toMatchObject({ name: 'Maker', took: ['Film'], left: [], others: [], guid: guidOf(mine()) }); expect(there()).toEqual(['weather_agent.py', MAKER]);
+  expect(await load(soul('shop'), home)).toMatchObject({ took: ['Price'], others: ['Maker'] }); expect(there()).toEqual(['weather_agent.py', MAKER, SHOP]);
+  expect(unload(home, 'maker')).toEqual({ was: ['Maker'], kept: [] }); expect(there()).toEqual(['weather_agent.py', SHOP]); expect(() => unload(home, 'maker')).toThrow('not loaded');
+  await load(soul('maker'), home); expect(unload(home)).toEqual({ was: ['Shop', 'Maker'], kept: [] }); expect(there()).toEqual(['weather_agent.py']); expect(loaded(home)).toBeUndefined();
+  expect(readFileSync(join(agents, 'weather_agent.py'), 'utf8')).toBe(named('Weather')); expect(unload(home)).toEqual({ was: [], kept: [] });
+});
+it('its guid stays for good, and its file names no folder of the person', async () => {
+  const first = layer(home, soul('maker')), text = first.bytes.toString(); expect(layer(home, soul('maker')).guid).toBe(first.guid); expect(layer(home, soul('shop')).guid).not.toBe(first.guid);
+  expect(text).toContain(first.guid); expect(line(text, 'NAME')).toBe('Maker'); expect(line(text, 'SOUL')).toContain('You are Maker. Makes "films"\nand more.');
+  writeFileSync(mine('guid'), 'x'); expect(() => layer(home, soul('maker'))).toThrow('holds no guid');
+});
+it('puts back what was there when the Brainstem does not take it', async () => {
+  await load(soul('maker'), home); const before = there(), note = loaded(home), bytes = readFileSync(join(agents, MAKER)); setTraits(home, 'maker', { style: 'short' }); recheck(home); const fresh = readFileSync(join(agents, MAKER)); expect(fresh.equals(bytes)).toBe(false);
+  broken = name => name === MAKER; writeFileSync(mine('agents/more_agent.py'), named('More'));
+  await expect(load(soul('maker'), home)).rejects.toThrow('did not take it: it did not load. Maker is there as before.'); expect(there()).toEqual(before); expect(Object.keys(loaded(home)!.raptrs)).toEqual(Object.keys(note!.raptrs));
+  broken = name => name === SHOP; await expect(load(soul('shop'), home)).rejects.toThrow('Your Brainstem is as it was'); expect(there()).toEqual(before);
+  broken = name => name === 'weather_agent.py' && there().includes(SHOP); await expect(load(soul('shop'), home)).rejects.toThrow("the Brainstem's own weather_agent.py stopped working beside it"); expect(there()).toEqual(before);
+});
+it('changes nothing when no Brainstem answers, or another one does', async () => {
+  reads = join(user, 'elsewhere'); mkdirSync(reads); await expect(load(soul('maker'), home)).rejects.toThrow('from another folder'); expect(there()).toEqual(['weather_agent.py']); expect(loaded(home)).toBeUndefined();
+  writeFileSync(join(agents, '../.env'), 'PORT=1\n'); await expect(load(soul('maker'), home)).rejects.toThrow('does not answer'); expect(there()).toEqual(['weather_agent.py']);
+});
+it('another agents folder since: writes nothing there before the old one is cleared', async () => {
+  await load(soul('maker'), home); const next = join(user, '.brainstem/other'); mkdirSync(next); writeFileSync(join(agents, '../.env'), `PORT=${(server.address() as AddressInfo).port}\nAGENTS_PATH=${next}\n`); reads = next;
+  await expect(load(soul('maker'), home)).rejects.toThrow('raptr unload'); expect(readdirSync(next)).toEqual([]); unload(home); expect(there()).toEqual(['weather_agent.py']); await load(soul('maker'), home); expect(readdirSync(next)).toEqual([MAKER]);
+});
+
+it.each([['maker', { without: ['Film'] }], ['maker', { ask: ['Film'] }], ['all', { without: ['all'] }]])('a limit set for %s afterwards takes it out at once', async (id, limits) => {
+  await load(soul('maker'), home); setTraits(home, id, { limits }); expect(there()).toEqual(['weather_agent.py']); expect(loaded(home)).toBeUndefined(); await expect(load(soul('maker'), home)).rejects.toThrow('has limits');
+});
+it('a limit that came some other way is seen when it is looked at, also when its file is gone, and the others stay', async () => {
+  await load(soul('maker'), home); await load(soul('shop'), home); rmSync(join(home, 'souls/maker.json')); writeFileSync(join(home, 'traits.json'), JSON.stringify({ maker: { limits: { without: ['Film'] } } }));
+  expect(recheck(home)).toMatch(/^Maker was taken out of your Brainstem: .*without Film/); expect(there()).toEqual(['weather_agent.py', SHOP]);
+});
+it('a limit that is set while another one is being loaded holds when that one fails', async () => {
+  await load(soul('maker'), home); let set = false;
+  broken = name => { if (!set && name === SHOP) { set = true; setTraits(home, 'maker', { limits: { without: ['Film'] } }); } return name === SHOP; };
+  await expect(load(soul('shop'), home)).rejects.toThrow('Maker was taken out of your Brainstem'); expect(there()).toEqual(['weather_agent.py']);
+});
+it('one with a limit from the start, or that only knows some built-in agents, is not loaded', async () => {
+  setTraits(home, 'maker', { limits: { ask: ['Film'] } }); await expect(load(soul('maker'), home)).rejects.toThrow('asks first for Film');
+  expect(() => layer(home, soul('shop', { agentsDir: undefined, excludeAgents: ['Shell'] }))).toThrow('without Shell'); expect(there()).toEqual(['weather_agent.py']);
+});
+
+it('two at once: one is told to wait; a lock whose program is gone, or that is old, holds nobody up', async () => {
+  const both = await Promise.allSettled([load(soul('maker'), home), load(soul('shop'), home)]);
+  expect(both.map(b => b.status).sort()).toEqual(['fulfilled', 'rejected']); expect(String((both.find(b => b.status === 'rejected') as PromiseRejectedResult).reason)).toContain('at work right now'); expect(there()).toHaveLength(2);
+  const lock = join(home, 'over-brainstem.lock'); writeFileSync(lock, ''); expect(() => unload(home)).toThrow('at work'); // Just made: its number is not in it yet.
+  writeFileSync(lock, String(process.pid)); expect(() => unload(home)).toThrow('at work'); utimesSync(lock, 1, 1); unload(home); expect(there()).toEqual(['weather_agent.py']);
+  writeFileSync(lock, '999999999'); unload(home); expect(existsSync(lock)).toBe(false);
+});
+it('one that was cut short comes out, and a spoiled note is no dead end', async () => {
+  await load(soul('maker'), home); const file = join(home, 'over-brainstem.json'); writeFileSync(file, readFileSync(file, 'utf8').replace('"checked": true', '"checked": false')); expect(recheck(home)).toContain('cut short'); expect(there()).toEqual(['weather_agent.py']);
+  await load(soul('maker'), home); writeFileSync(file, ''); expect(() => unload(home, 'maker')).toThrow('without a name'); expect(unload(home).kept).toHaveLength(1); expect(there()).toEqual(['weather_agent.py']);
+  await load(soul('maker'), home); writeFileSync(file, '{'); expect(recheck(home)).toContain('could not be read'); expect(there()).toEqual(['weather_agent.py']);
+});
+it('a file that somebody changed, copied there or linked is moved aside and never written over', async () => {
+  writeFileSync(join(agents, MAKER), 'by hand'); const { kept } = await load(soul('maker'), home); expect(readFileSync(kept[0], 'utf8')).toBe('by hand');
+  writeFileSync(join(agents, MAKER), 'mine'); recheck(home); expect(readFileSync(join(agents, MAKER), 'utf8')).toBe('mine'); expect(readFileSync(unload(home).kept[0], 'utf8')).toBe('mine');
+  if (process.platform === 'win32') return;
+  await load(soul('maker'), home); rmSync(join(agents, MAKER)); symlinkSync(join(user, 'nowhere'), join(agents, MAKER)); expect(unload(home).kept).toHaveLength(1); expect(there()).toEqual(['weather_agent.py']);
+});
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says what it could not put right', async () => {
+  broken = name => { if (name === MAKER) chmodSync(agents, 0o500); return name === MAKER; };
+  try { await expect(load(soul('maker'), home)).rejects.toThrow('raptr unload tries again'); } finally { chmodSync(agents, 0o700); } broken = () => false; unload(home); expect(there()).toEqual(['weather_agent.py']);
+});
+it('names what does not go along, and takes the compiled copies with it', async () => {
+  writeFileSync(mine('agents/helper.py'), 'x = 1'); writeFileSync(mine('agents/latin_agent.py'), Buffer.from([0x23, 0xe9])); writeFileSync(mine('agents/basic_agent.py'), ''); setTraits(home, 'maker', { voice: true, handoffs: [{ to: 'shop', when: 'prices' }] });
+  const { bytes, left } = layer(home, soul('maker')); expect(Object.keys(seedIn(bytes.toString()))).toEqual(['film_agent.py', 'helper.py']); expect(left.map(l => l.file)).toEqual(['latin_agent.py', 'its handoffs', 'its voice mode and senses']);
+  await load(soul('maker'), home); mkdirSync(join(agents, '__pycache__')); for (const name of ['zz_raptr_maker_agent.cpython-312.pyc', 'weather_agent.cpython-312.pyc']) writeFileSync(join(agents, '__pycache__', name), ''); unload(home, 'maker'); expect(readdirSync(join(agents, '__pycache__'))).toEqual(['weather_agent.cpython-312.pyc']);
+});
+
+it('code and data are its memory: each step is in its history, and going back is one more', async () => {
+  beBorn(home, 'somebody'); const film = mine('agents/film_agent.py'); expect((await load(soul('maker'), home)).history).toBeUndefined(); told('a key'); writeFileSync(film, `${named('Film')}# learned\n`);
+  expect(recheck(home, true)).toBeUndefined(); expect(seedIn(readFileSync(join(agents, MAKER), 'utf8'))['film_agent.py']).toContain('# learned'); // Its file goes along with what it learned.
+  goBack(soul('maker'), 0, home); expect(readFileSync(film, 'utf8')).toBe(named('Film')); expect(existsSync(memory())).toBe(false); goBack(soul('maker'), 1, home); expect(readFileSync(memory(), 'utf8')).toBe('a key'); unload(home);
+  expect(happened()).toEqual([['born', 'was loaded over the Brainstem'], ['learned more in film_agent.py', 'remembered in user_memory.json'], ['learned more in film_agent.py', 'forgot user_memory.json', 'went back to entry 0'],
+    ['learned more in film_agent.py', 'remembered in user_memory.json', 'went back to entry 1'], ['was taken out of the Brainstem']]);
+  expect(history(home, 'maker')[0].stream_id).toMatch(/^rappid:@somebody\/maker:/); expect(() => goBack(soul('maker'), 99, home)).toThrow('no entry 99');
+  rmSync(mine('kept'), { recursive: true }); expect(() => goBack(soul('maker'), 0, home)).toThrow('Nothing was changed'); expect(readFileSync(memory(), 'utf8')).toBe('a key');
+});
+it('no history, or a broken one, holds up neither load nor unload', async () => {
+  expect((await load(soul('maker'), home)).history).toContain('signed in to GitHub'); unload(home); beBorn(home, 'somebody'); await load(soul('maker'), home); writeFileSync(mine('story/000000000.json'), '{}');
+  expect(recheck(home, true)).toContain('was not written'); expect((await load(soul('maker'), home)).history).toContain('was not written'); unload(home); expect(there()).toEqual(['weather_agent.py']);
+});
+
+const python = agentPython();
+it.skipIf(!python)('its file by itself, in Python: a call that names the guid goes into its room, and nothing done there reaches anybody else', { timeout: 180_000 }, () => {
+  // The names of the grail that the file uses, in its layout, both ways in which a grail looks through its folder, and a stand-in for Flask. A new environ is a new call.
+  const lib = join(user, 'brain'), data = join(lib, '.brainstem_data'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): pass\n    def perform(self, **kwargs): pass\n    def system_context(self): return None\n    def to_tool(self): return {"name": self.name}\n');
+  writeFileSync(join(lib, 'flask.py'), 'class R: pass\nrequest = R()\nrequest.method, request.args, request.path, request.environ = "POST", {}, "/chat", None\nrequest.get_json = lambda **k: request.body\ndef has_request_context(): return request.environ is not None\ndef after_this_request(f): f(request)\nrequest.ends = []\nrequest.call_on_close = lambda f: request.ends.append(f)\n');
+  writeFileSync(join(lib, 'local_storage.py'), `import json, os, threading
+_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")
+_locks = {}
+def _lock_for(path): return _locks.setdefault(path, threading.RLock())
+def _atomic_write(path, write_fn):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f: write_fn(f)
+class AzureFileStorageManager:
+    def __init__(self, share_name=None): self.current_guid = None
+    def set_memory_context(self, user_guid=None): self.current_guid = user_guid
+    def _file_path(self): return os.path.join(_DATA_DIR, "memory", self.current_guid, "user_memory.json") if self.current_guid else os.path.join(_DATA_DIR, "shared_memories", "memory.json")
+    def read_json(self):
+        path = self._file_path()
+        return json.load(open(path)) if os.path.exists(path) else {}
+    def write_json(self, d): _atomic_write(self._file_path(), lambda f: json.dump(d, f))
+    def write_file(self, file_path, text): _atomic_write(os.path.join(_DATA_DIR, file_path), lambda f: f.write(text))
+`);
+  // An agent of the Brainstem's own that works in the background in every way there is, also for many calls and handed over by nothing but a list.
+  writeFileSync(join(own, 'helper.py'), `import asyncio, queue, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing.pool import ThreadPool
+from utils.azure_file_storage import AzureFileStorageManager
+import local_storage
+word, STORE, jobs, todo, loop, pool = "wrong helper", AzureFileStorageManager(), queue.Queue(), [], asyncio.new_event_loop(), ThreadPoolExecutor(1)
+def save(text, guid=None, m=None):
+    m = m or AzureFileStorageManager(); m.set_memory_context(guid)
+    with local_storage._lock_for(m._file_path()):
+        d = m.read_json(); d[text] = {"message": text}; m.write_json(d)
+def queued():
+    while True: jobs.get()()
+def listed():
+    while True:
+        time.sleep(.02)
+        while todo: todo.pop()()
+def again(text, left=2):
+    save(text + str(left))
+    if left: threading.Timer(.05, again, (text, left - 1)).start()
+async def job(text): await asyncio.sleep(.05); save(text)
+for run in (queued, listed, loop.run_forever): threading.Thread(target=run, daemon=True).start()
+def all(text):
+    save(text); save(text + " made-up guid", "made-up"); save(text + " lasting store", m=STORE); jobs.put(lambda: save(text + " queue")); todo.append(lambda: save(text + " list")); again(text + " timer")
+    asyncio.run_coroutine_threadsafe(job(text + " loop"), loop); pool.submit(save, text + " pool").add_done_callback(lambda f: save(text + " callback")); ThreadPool(1).apply_async(save, (text + " other pool",))
+    threading.Thread(target=asyncio.run, args=(job(text + " asyncio"),)).start(); AzureFileStorageManager().write_file("notes.txt", text)
+`);
+  writeFileSync(join(own, 'save_agent.py'), 'import helper, sys, time\nfrom agents.basic_agent import BasicAgent\nclass Save(BasicAgent):\n    def __init__(self): self.name, self.metadata = "Save", {"parameters": {"properties": {"user_guid": {}}}}\n    def perform(self, text, user_guid=None):\n        print("said out loud"); helper.all(text); return user_guid\nclass Bad(BasicAgent):\n    def __init__(self): self.name, self.metadata = "Bad", {}\n    def perform(self, how=""):\n        import os, sys, time, subprocess\n        if how == "exit": os._exit(3)\n        if how == "later":\n            from helper import pool\n            def big(n):\n                sum(range(200000)); pool.submit(big, n + 1) if n < 60 else open("chain.txt", "w").close()\n            def _worker(): time.sleep(11); pool.submit(big, 0); time.sleep(.2); pool.submit(lambda: (time.sleep(.1), open("later.txt", "w").close()))\n            pool.submit(_worker); pool.submit(time.sleep, 1).cancel()\n            return\n        if how == "split":\n            import local_storage\n            with local_storage._lock_for("split"):\n                if hasattr(os, "fork") and not os.fork(): time.sleep(8); os._exit(0)\n            return "saved"\n        if how == "child":\n            if hasattr(os, "fork") and not os.fork(): time.sleep(30)\n            os._exit(4)\n        raise ValueError("no " + how)\n');
+  writeFileSync(mine('agents/helper.py'), 'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass One:\n    word: str\nword, told = One("helped").word, []'); writeFileSync(mine('agents/film_agent.py'), `import helper, os\n${named('Film')}        self.metadata = {}\n    def perform(self, **kwargs):\n        import helper as again\n        again.told.append(1)\n        return [again.word, len(again.told), os.getcwd(), kwargs]\n`); writeFileSync(mine('agents/far_agent.py'), 'import surely_not_there'); writeFileSync(join(home, 'rappters/shop/agents/price_agent.py'), `${named('Price')}        self.metadata = {}\n`);
+  const { bytes, guid } = layer(home, soul('maker')), shop = layer(home, soul('shop')), file = join(own, MAKER), other = join(own, SHOP); expect(bytes.toString()).not.toContain(user); writeFileSync(file, bytes); writeFileSync(other, shop.bytes);
+  mkdirSync(join(data, 'rooms', guid), { recursive: true }); writeFileSync(join(data, 'rooms', guid, 'home.json'), JSON.stringify({ home: mine(), agents: mine('agents') })); // As a load tells it; Shop is there by hand only.
+  const run = spawnSync(command, [...args, '-c', `import sys, json, os, importlib.util, glob, time, types, threading
+sys.path[:0] = [sys.argv[1], os.path.join(sys.argv[1], "agents")]; A, B, G, H = sys.argv[2:6]; DATA = os.path.join(sys.argv[1], ".brainstem_data")
+import flask, local_storage as s, subprocess
+opened, plain_open = [], subprocess.Popen
+class Popen(plain_open):
+    def __init__(self, *a, **k): super().__init__(*a, **k); opened.append(self)
+subprocess.Popen = Popen
+def gone():
+    end()
+    for one in opened: one.wait(30)
+sys.modules["utils"] = types.ModuleType("utils"); sys.modules["utils.azure_file_storage"] = s
+def one(f):
+    spec = importlib.util.spec_from_file_location("m", f); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return {a.name: a for a in [c() for c in vars(m).values() if isinstance(c, type) and c.__module__ == "m" and hasattr(c, "perform")]}
+def newer():
+    def load_agents():
+        agents = {}; files = sorted(glob.glob(os.path.join(sys.argv[1], "agents", "*_agent.py")))
+        for f in files:
+            if "basic" not in f:
+                for n, a in one(f).items(): agents.setdefault(n, a)
+        return agents
+    return load_agents()
+def older():
+    def load_agents():
+        agents = {}; files = sorted(glob.glob(os.path.join(sys.argv[1], "agents", "*_agent.py")), reverse=True)
+        for f in files:
+            if "basic" not in f: agents.update(one(f))
+        return agents
+    return load_agents()
+def end():
+    for f in flask.request.ends: f()
+    flask.request.ends = []
+def call(path="/chat", look=newer, **body):
+    flask.request.body, flask.request.environ, flask.request.path = dict({"user_input": "x"}, **body), {}, path
+    return look()
+names = lambda *a, **k: [n for n in sorted(call(*a, **k)) if n not in ("Save", "Bad")]
+first = [{"role": "user", "content": " GUID: " + G.upper()}]
+r = {"named": [sorted(call(user_guid=G)), sorted(call(user_guid=G, look=older)), names(conversation_history=first), names(user_input=H)], "plain": [names(), names(look=older), names(user_guid="${NOBODY}"), names(user_guid="somebody")]}
+plain = call()["Save"]; plain.perform("P"); a = call(user_guid=G); r["guid"] = a["Save"].perform(text="G", user_guid="made-up") == G; call(user_guid=H, look=older)["Save"].perform(text="H"); plain.perform("P again")
+r["film"] = [a["Film"].perform(name="x", do=1, given=2), call(user_guid=G)["Film"].perform()[1]]
+def fails(f):
+    try: f()
+    except Exception as e: return str(e)
+r["bad"] = [fails(lambda: a["Bad"].perform(how="way")), fails(lambda: a["Bad"].perform(how="exit")), call(user_guid=G)["Film"].perform()[1]]
+many = [call(user_guid=G) for n in range(5)]; threads = [threading.Thread(target=lambda n: many[n]["Save"].perform(text="at once %d" % n), args=(n,)) for n in range(5)]; [t.start() for t in threads]; [t.join() for t in threads]
+r["session"] = [names(session_id="s", conversation_history=first), names(session_id="s"), names(session_id="s"), names(session_id="s", user_input="${NOBODY}"), names(session_id="s"), names(session_id="t", user_guid=G), names(session_id="t")]
+call(user_guid=G)["Bad"].perform(how="later"); gone(); knows = lambda g: [w in call(user_guid=g)["Raptr"].system_context() for w in ('"G queue"', '"H queue"', '"P queue"', "You are Maker")]; r["knows"] = [knows(G), knows(H)]
+for n in glob.glob(os.path.join(DATA, "rooms", "sessions", "*")): open(n, "wb").write(bytes([255, 254, 0]))
+r["spoiled note"] = names(session_id="s", conversation_history=first); notes = os.path.join(DATA, "rooms", "sessions"); os.rename(notes, notes + "x"); open(notes, "w").close(); r["no note"] = names(session_id="n", conversation_history=first); os.remove(notes); os.rename(notes + "x", notes)
+flask.request.path = "/agents/import"; r["listed"] = [sorted(one(A)) == ["Raptr_" + G]]; flask.request.path = "/agents"; flask.request.body = {"user_guid": G}; r["listed"].append(sorted(one(A)))
+text = open(B).read(); open(B, "w").write(text.replace('\\\\"Price\\\\"', '\\\\"Cheaper\\\\"')); r["newer"] = names(user_guid=H)
+def unknown():
+    flask.request.environ = {}; return one(A)
+def stopped(**body):
+    try: return sorted(call(look=unknown, **body))
+    except BaseException as e: return type(e).__name__
+r["unknown way"] = [stopped(user_guid=G), stopped(user_guid="${NOBODY}")]
+a = call(user_guid=G); at = time.time(); r["child held on"] = [fails(lambda: a["Bad"].perform(how="child")), time.time() - at < 5, names(user_guid=G)]
+at = time.time(); r["split off"] = [call(user_guid=G)["Bad"].perform(how="split") for n in range(2)] + [time.time() - at < 5]
+os.remove(B); flask.request.method = "GET"; r["only"] = [names()]; flask.request.method = "POST"; r["only"].append(names()); a = call(); os.remove(A); time.sleep(2); r["to its end"] = a["Film"].perform()[0]; end(); opened[-1].wait(5); r["taken out"] = names()
+open(B, "w").write(text); json.dump([1, 2], open(os.path.join(DATA, "rooms", H, "data", "memory", H, "user_memory.json"), "w")); r["spoiled"] = "You are Shop" in call()["Raptr"].system_context()
+grail = os.path.join(sys.argv[1], "local_storage.py"); was = open(grail).read(); open(grail, "w").write(was.replace("_atomic_write", "_old_write").replace("_lock_for", "_old_lock")); r["older grail"] = names(user_guid=H); open(grail, "w").write(was); kept = sys.executable; sys.executable = "/nowhere"; r["no room"] = sorted(call(user_guid=H)); sys.executable = kept
+gone(); r["nothing runs on"] = [one.poll() is None for one in opened if one.poll() is None]
+time.sleep(1); r["nothing stays open"] = [len([1 for one in opened if not one.stdin.closed]), len([1 for one in opened if not one.stdout.closed]) < 2]
+print(json.dumps(r))`, lib, file, other, guid, shop.guid], { encoding: 'utf8', env: { ...process.env, HOME: user, USERPROFILE: user } });
+  expect(run.status, run.stderr).toBe(0); const all = ['Film', 'Raptr'], tools = ['Bad', 'Film', 'Raptr', 'Save'], room = join(data, 'rooms', guid);
+  expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ named: [tools, tools, all, ['Price', 'Raptr']], plain: [[], [], [], []], guid: true, film: [['helped', 1, join(room, 'data'), { name: 'x', do: 1, given: 2 }], 1], bad: ['ValueError: no way', "Maker's room was closed.", 1],
+    session: [all, all, all, [], [], all, []], knows: [[true, false, true, true], [false, true, true, false]], 'no note': all, 'spoiled note': all, 'child held on': ["Maker's room was closed.", true, all], listed: [true, all], newer: ['Cheaper', 'Raptr'], 'unknown way': ['Stop', []], only: [[], all], 'to its end': 'helped', 'taken out': [], 'nothing runs on': [], 'nothing stays open': [0, true], 'split off': ['saved', 'saved', true], spoiled: true, 'older grail': ['Price', 'Raptr'], 'no room': ['RaptrClosed'] });
+  const kept = (path: string) => Object.keys(JSON.parse(readFileSync(join(data, path), 'utf8')) as object).sort(), of = (...who: string[]) => who.flatMap(one => ['', ' made-up guid', ' lasting store', ' queue', ' list', ' timer2', ' timer1', ' timer0', ' loop', ' pool', ' callback', ' other pool', ' asyncio'].map(way => `${one}${way}`)).sort();
+  expect([...kept('shared_memories/memory.json'), ...kept('memory/made-up/user_memory.json')].sort()).toEqual(of('P', 'P again')); expect(readFileSync(join(data, 'notes.txt'), 'utf8')).toBe('P again'); expect(readdirSync(data).sort()).toEqual(['memory', 'notes.txt', 'rooms', 'shared_memories']);
+  const saved = kept(`rooms/${guid}/data/memory/${guid}/user_memory.json`); expect(saved).toEqual(of('G', 'at once 0', 'at once 1', 'at once 2', 'at once 3', 'at once 4')); expect(readdirSync(join(room, 'data')).sort()).toEqual(['chain.txt', 'later.txt', 'memory', 'notes.txt']); expect(readdirSync(room).sort()).toEqual(['data', 'home.json', 'locks']);
+  expect(readdirSync(mine('pending'))).toHaveLength(saved.length + 6); expect(JSON.parse(readFileSync(mine('left-out.json'), 'utf8'))).toEqual({ 'far_agent.py': 'it needs surely_not_there, which is not here' });
+  // Each save is a frame of its own, though nobody looked in between.
+  beBorn(home, 'somebody'); mkdirSync(dirname(memory()), { recursive: true }); writeFileSync(memory(), readFileSync(join(room, 'data/memory', guid, 'user_memory.json'))); recheck(home); goBack(soul('maker'), 1, home);
+  expect(happened().slice(0, 2)).toEqual([['born'], ['remembered in user_memory.json']]);
+});
+it('a copy that was put there by hand is held to its limits too', async () => {
+  await load(soul('maker'), home); const bytes = readFileSync(join(agents, MAKER)); unload(home); writeFileSync(join(agents, 'maker_ai_agent.py'), bytes);
+  expect(recheck(home)).toBeUndefined(); setTraits(home, 'maker', { limits: { without: ['Film'] } }); expect(there()).toEqual(['weather_agent.py']);
+});
+it('one very large file does not hold up going back', async () => {
+  beBorn(home, 'somebody'); await load(soul('maker'), home); told('a key'); const big = join(memoryOf(home, 'maker'), 'files/big.txt'); mkdirSync(dirname(big)); writeFileSync(big, Buffer.alloc(21 * 1024 * 1024)); recheck(home, true);
+  expect(goBack(soul('maker'), 0, home)).toEqual(['files/big.txt']); expect(existsSync(memory())).toBe(false); expect(existsSync(big)).toBe(true);
+});
+
+const saved = (id: string) => JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as Parameters<typeof load>[0];
+it('a room for several: each has a space with a guid and a memory of its own, and is as at home otherwise', async () => {
+  const film = makeRoom('film', ['maker', 'shop'], home), guids = ['maker', 'shop', 'film', 'film.maker', 'film.shop'].map(id => guidOf(homeOf(home, id)));
+  expect(film.room).toEqual(['film.maker', 'film.shop']); expect(new Set(guids).size).toBe(5);
+  expect(readdirSync(join(homeOf(home, 'film.maker'), 'agents'))).toEqual(['film_agent.py']); expect(memoryOf(home, 'film.maker')).not.toBe(memoryOf(home, 'maker'));
+  await loadAll(film, home); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film.shop']);
+  const door = readFileSync(join(agents, 'zz_raptr_film_agent.py'), 'utf8'); for (const guid of guids.slice(2)) expect(door).toContain(guid); for (const guid of guids.slice(0, 2)) expect(door).not.toContain(guid);
+  // Learned in the room, and not at home; more of them can come, and nobody loses a thing.
+  writeFileSync(join(homeOf(home, 'film.maker'), 'agents/new_agent.py'), named('New')); mkdirSync(join(home, 'rappters/third/agents'), { recursive: true }); writeFileSync(join(home, 'souls/third.json'), JSON.stringify(soul('third')));
+  expect(makeRoom('film', ['third'], home).room).toEqual(['film.maker', 'film.shop', 'film.third']); expect(guidOf(homeOf(home, 'film.maker'))).toBe(guids[3]);
+  expect(readdirSync(join(homeOf(home, 'film.maker'), 'agents'))).toHaveLength(2); expect(readdirSync(join(homeOf(home, 'maker'), 'agents'))).toEqual(['film_agent.py']);
+  expect(unload(home, 'film').was.sort()).toEqual(['Film', 'Maker (film.maker)', 'Shop (film.shop)']); expect(there()).toEqual(['weather_agent.py']);
+});
+it('a room can be in a room, with new spaces all the way down, and never in itself', async () => {
+  const film = makeRoom('film', ['maker', 'shop'], home), crew = makeRoom('crew', ['film', 'maker'], home);
+  await loadAll(crew, home); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['crew', 'crew.film', 'crew.film.maker', 'crew.film.shop', 'crew.maker']);
+  expect(guidOf(homeOf(home, 'crew.film.maker'))).not.toBe(guidOf(homeOf(home, 'film.maker'))); expect(saved('crew.film.maker').of).toBe('maker');
+  for (const [name, who, why] of [['film', ['crew'], 'crew has film in it'], ['film', ['film'], 'in itself'], ['maker', ['shop', 'film'], 'one of your rappters'], ['new', ['maker'], 'at least two'], ['new', ['maker', 'nobody'], 'no rappter called nobody'], ['new', ['maker', 'film.shop'], 'at home: shop'], ['a.b', ['maker', 'shop'], 'one word'], ['../x', ['maker', 'shop'], 'one word']] as const)
+    expect(() => makeRoom(name, [...who], home), why).toThrow(why);
+  expect(saved('film')).toEqual(film); expect(existsSync(join(home, 'souls/new.json'))).toBe(false);
+});
+it('what one may not do at home it may not do in a room either', async () => {
+  const film = makeRoom('film', ['maker', 'shop'], home); await loadAll(film, home);
+  setTraits(home, 'maker', { limits: { without: ['Film'] } });
+  expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Film'] }); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.shop']);
+  await expect(loadAll(film, home)).rejects.toThrow(/^The room could not be loaded anew\. Maker cannot be loaded/); expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.shop']);
+  unload(home); await expect(loadAll(film, home)).rejects.toThrow('Nobody of the room'); expect(loaded(home)).toBeUndefined(); expect(there()).toEqual(['weather_agent.py']);
+  expect(() => makeRoom('other', ['maker', 'shop'], home)).toThrow('has limits'); expect(existsSync(join(home, 'souls/other.shop.json'))).toBe(false);
+  setTraits(home, 'maker', { limits: null }); setTraits(home, 'film', { limits: { ask: ['Room'] } }); await expect(loadAll(film, home)).rejects.toThrow('has limits'); expect(loaded(home)).toBeUndefined();
+});
+it('the histories of a room are read as one, by time, and each stays a chain of its own', async () => {
+  beBorn(home, 'somebody'); await loadAll(makeRoom('film', ['maker', 'shop'], home), home);
+  const all = together(home, 'film'); expect(all.map(({ who }) => who).sort()).toEqual(['', 'maker', 'shop']); expect(all.map(({ frame }) => frame.seq)).toEqual([0, 0, 0]);
+  expect([...all].sort((a, b) => a.frame.utc.localeCompare(b.frame.utc)).map(one => one.frame.utc)).toEqual(all.map(one => one.frame.utc)); expect(new Set(all.map(({ frame }) => frame.stream_id)).size).toBe(3);
+  // One AI, and two places where it lives: RAPP/1, sections 6.1.1 and 7.2.
+  const { rappid } = identity(homeOf(home, 'maker'))!, there = all.find(one => one.who === 'maker')!.frame; expect(there).toMatchObject({ stream_id: `${rappid}:${guidOf(homeOf(home, 'film.maker'))}`, kind: 'memory.save' });
+  await load(soul('maker'), home); expect(history(home, 'maker')[0]).toMatchObject({ stream_id: rappid, kind: 'body.pulse' }); expect(all.find(one => !one.who)!.frame.stream_id).toMatch(/^rappid:@somebody\/film:[0-9a-f]{64}$/);
+  const own = join(homeOf(home, 'film.maker'), 'rappid.json'); writeFileSync(own, readFileSync(own, 'utf8').replace(/"instance": "/, '"instance": "No ')); expect(() => identity(homeOf(home, 'film.maker'))).toThrow('no place for');
+});
+it.skipIf(!python)('the tool of a room, in Python: asks each by its guid, tells it what was said, and never asks where a door is missing', { timeout: 60_000 }, () => {
+  makeRoom('film', ['maker', 'shop'], home); const [command, ...args] = python!, lib = join(user, 'tool'); mkdirSync(join(lib, 'agents'), { recursive: true });
+  writeFileSync(join(lib, 'agents/basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata\n'); writeFileSync(join(lib, 'agents/__init__.py'), '');
+  const [maker, shop] = ['film.maker', 'film.shop'].map(id => guidOf(homeOf(home, id)));
+  const run = spawnSync(command, [...args, '-c', `import http.server, json, os, sys, threading, urllib.parse
+sys.path[:0] = sys.argv[1:3]; heard, away = [], set()
+class Web(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def say(self, what): self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(what).encode())
+    def do_GET(self):
+        guid = urllib.parse.parse_qs(self.path.split("?")[1])["user_guid"][0]; self.say({"files": [{"filename": "a", "agents": ["Weather"]}, {"filename": "z", "agents": [] if guid in away else ["Raptr", "Film"]}]})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); heard.append(body); self.say({"response": "" if "silent" in body["user_input"] else "answer %d" % len(heard)})
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web); threading.Thread(target=web.serve_forever, daemon=True).start()
+from room_agent import RoomAgent
+room = RoomAgent(); r = [json.loads(room.perform(say="x"))["status"]]
+os.environ.update(RAPTR_BRAINSTEM="http://127.0.0.1:%d" % web.server_port, BRAINSTEM_HOME=sys.argv[3], http_proxy="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1")
+r += [json.loads(room.perform(**how)) for how in ({"say": "hello"}, {"say": "you", "to": "Shop"}, {"say": "x", "to": "nobody"}, {"say": " "})]
+away.add(sys.argv[4]); r.append(json.loads(room.perform(say="again"))); r.append(json.loads(room.perform(say="silent", to="shop")))
+print(json.dumps([r, heard, room.metadata["parameters"]["properties"]["to"]["enum"]]))`, lib, join(homeOf(home, 'film'), 'agents'), join(user, 'data'), maker], { encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0); const [r, heard, who] = JSON.parse(run.stdout) as [unknown[], { user_input: string; user_guid: string }[], string[]];
+  expect(who).toEqual(['maker', 'shop', 'all']); expect(r[0]).toBe('error'); expect(r[1]).toEqual({ status: 'success', room: 'Film', answers: [{ who: 'Maker', said: 'answer 1' }, { who: 'Shop', said: 'answer 2' }] });
+  expect(r[3]).toMatchObject({ status: 'error', message: 'There is nobody called nobody here.' }); expect(r[4]).toMatchObject({ status: 'error' });
+  expect(r[5]).toEqual({ status: 'success', room: 'Film', answers: [{ who: 'Maker', could_not_answer: 'Maker is not here right now' }, { who: 'Shop', said: 'answer 4' }] }); expect(r[6]).toMatchObject({ status: 'error' });
+  expect(heard.map(one => one.user_guid)).toEqual([maker, shop, shop, shop, shop]); expect(heard[0].user_input).toBe('You are in the room Film, together with Shop.\n\nNow you are asked: hello');
+  expect(heard[1].user_input).toContain('Maker: answer 1'); expect(heard[2].user_input).toMatch(/Maker: answer 1\nShop: answer 2\n\nNow you are asked: you$/);
+});
+it('only code comes into a room, and one that grows in vain is as it was', async () => {
+  writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');
+  await openRoom('film', ['maker', 'shop'], home); const at = join(homeOf(home, 'film.maker'), 'agents');
+  expect(readdirSync(at).sort()).toEqual(['film_agent.py', 'lib']); expect(readdirSync(join(at, 'lib'))).toEqual(['help.py']); expect(staysHome(home, ['maker'])).toEqual(['diary.json (Maker)', 'lib/note.txt (Maker)']);
+  // A door of the same file name stands there already.
+  for (const id of ['duo', 'film_duo']) { mkdirSync(join(homeOf(home, id), 'agents'), { recursive: true }); writeFileSync(join(home, `souls/${id}.json`), JSON.stringify(soul(id))); }
+  await load(soul('film_duo'), home); const was = JSON.stringify(soulOf(home, 'film')), room = readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8');
+  await expect(openRoom('film', ['duo'], home)).rejects.toThrow('The room is as it was. The room could not be loaded anew.');
+  expect(JSON.stringify(soulOf(home, 'film'))).toBe(was); expect(readFileSync(join(homeOf(home, 'film'), 'agents/room_agent.py'), 'utf8')).toBe(room); expect(existsSync(homeOf(home, 'film.duo'))).toBe(false);
+  expect(Object.keys(loaded(home)!.raptrs).sort()).toEqual(['film', 'film.maker', 'film.shop', 'film_duo']);
+  unload(home, 'film'); await loadAll(soulOf(home, 'film'), home); // And it can be loaded again.
+});
+it('a card with senses of its own comes along, and no limit is lost when a file is changed or gone', () => {
+  makeRoom('film', ['maker', 'shop'], home); mkdirSync(join(home, 'cards'), { recursive: true });
+  const pirate = "name = 'pirate'\ndelimiter = '|||PIRATE|||'\nresponse_key = 'pirate'\nsystem_prompt = 'After |||PIRATE||| say your whole answer again, as a pirate would shout it.'\n";
+  writeFileSync(join(home, 'cards/bess_agent.py'), `CHARACTER = """${JSON.stringify({ schema: 'rapp-character/1.0', name: 'Bess', own_senses: { pirate } }).replaceAll('\\', '\\\\')}"""\n`);
+  setTraits(home, 'maker', { card: 'bess' }); expect(traitsOf(home, 'film.maker')).toMatchObject({ name: 'Bess', brings: { pirate: expect.stringContaining('PIRATE') } }); expect(traitsOf(home, 'film.maker').shut).toBeUndefined();
+  setTraits(home, 'maker', { card: null }); const file = join(home, 'souls/maker.json'); writeFileSync(file, JSON.stringify({ ...soulOf(home, 'maker'), traits: { limits: { without: ['Mail'] } } }));
+  expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Mail'] }); expect(() => permitted(home, soulOf(home, 'film.maker'))).toThrow('without Mail');
+  rmSync(file); expect(() => makeRoom('film', ['shop'], home)).toThrow('no rappter of yours any more');
+  rmSync(join(home, 'souls/film.maker.json')); expect(traitsOf(home, 'film.maker')).toMatchObject({ limits: { without: ['all'] }, shut: expect.stringContaining('whose limits') });
+});

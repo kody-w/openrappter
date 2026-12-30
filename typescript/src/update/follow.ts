@@ -64,7 +64,7 @@ export const buildLines = (all: Build[], now = Date.now()) => [
   ...(all.length < 2 || all.some(m => m.first) ? [] : all.some(m => m.follows === undefined) ? ['Which one goes first is not known:', 'not every machine says.']
     : ['No machine tries a new build by itself.', all.some(m => m.follows) ? 'Update one by hand; the others follow.' : 'Update each by hand; none follows.'])];
 
-/** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
+/** Start `raptr update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */
 export const startUpdate = (home: string, to: string) => detach(home, 'update', ['update', '--to', to]);
 const start = startUpdate;

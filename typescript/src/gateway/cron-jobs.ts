@@ -63,7 +63,6 @@ export function jobFrom(params: Record<string, unknown>): CronJobPatch {
   return job;
 }
 
-const shown = (job: CronJob) => ({ ...job, command: job.message, lastRun: job.lastRun ?? null, nextRun: job.nextRun ?? null });
 
 /** Jobs from the file into the scheduler, and every change back. One it cannot use stays in the file as it is. */
 export async function cronJobs(service: CronService, file: string): Promise<CronJobs> {
@@ -95,6 +94,8 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       console.error(`Cron: ${file} cannot be read (${unreadable}); no job runs, and it is not written over.`);
     }
   }
+  const shown = (job: CronJob) => ({ ...job, command: job.message, lastRun: job.lastRun ?? null, nextRun: job.enabled ? service.nextRun(job.schedule)?.toISOString() ?? null : null });
+  const due = (schedule?: string) => { if (schedule && !service.nextRun(schedule)) throw new InvalidParams(`"${schedule}" never comes due. Hours over midnight are written as a list: 22,23,0,1,2`); };
   const may = () => { if (unreadable) throw new Error(`The jobs file cannot be read (${unreadable}), so nothing was changed: ${file}`); };
   const save = () => {
     const next = `${file}.${randomUUID()}.tmp`;
@@ -108,13 +109,16 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       may();
       const { name, schedule, message, enabled = true, agentId = 'Assistant' } = jobFrom(params);
       if (!name || !schedule || !message) throw new InvalidParams(`A job needs ${!name ? 'a name' : !schedule ? 'a schedule' : 'words: what should be done?'}`);
+      due(schedule);
       const job = await service.addJob({ name, schedule, message, enabled, agentId });
       save();
       return shown(job);
     },
     async update(id, params) {
       may();
-      const job = await service.updateJob(id, jobFrom(params));
+      const change = jobFrom(params);
+      due(change.schedule);
+      const job = await service.updateJob(id, change);
       if (job) save();
       return job ? shown(job) : undefined;
     },

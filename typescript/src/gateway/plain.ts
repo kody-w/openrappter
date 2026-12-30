@@ -1,0 +1,137 @@
+import type { BasicAgent } from '../agents/BasicAgent.js';
+import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
+
+/** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
+type Tools = Map<string, BasicAgent>;
+type Parameter = { enum?: unknown[]; type?: string };
+export interface Command { tool: string; kwargs: Record<string, unknown>; missing?: string }
+/** The words that go in when only one text is given, the likeliest first. */
+const FREE = ['query', 'question', 'message', 'text', 'content', 'input', 'words', 'place', 'url', 'path'];
+const shape = (agent: BasicAgent) => {
+  const { properties = {}, required = [] } = (agent.metadata?.parameters ?? {}) as { properties?: Record<string, Parameter>; required?: string[] };
+  return { properties, required, actions: (properties.action?.enum ?? []).filter((a): a is string => typeof a === 'string') };
+};
+
+/** "Price red boat", "run Memory recall nuts", "Price product="red boat"". Undefined when it does not begin with a tool. */
+export function command(text: string, tools: Tools): Command | undefined {
+  const words = text.trim().replace(/^(?:please\s+)?(?:run|use|call)\s+/i, '');
+  const tool = [...tools.keys()].sort((a, b) => b.length - a.length).find(name => words.toLowerCase().startsWith(name.toLowerCase()) && !/^[\w'’-]/.test(words.slice(name.length)));
+  if (!tool) return;
+  const { properties, required, actions } = shape(tools.get(tool)!), kwargs: Record<string, unknown> = {};
+  let rest = words.slice(tool.length).replace(/^\s*:?\s*/, '').replace(/(^|\s)(\w+)=(?:"([^"]*)"|(\S+))/g, (all, before: string, key: string, quoted?: string, bare?: string) => {
+    if (!Object.hasOwn(properties, key)) return all;
+    const value = quoted ?? bare ?? '', type = properties[key].type, number = type === 'number' || type === 'integer';
+    // dry_run=yes is no "false": what it does not understand is no value.
+    if (number ? !value.trim() || !Number.isFinite(Number(value)) : type === 'boolean' && !/^(?:true|false)$/i.test(value)) return all;
+    kwargs[key] = number ? Number(value) : type === 'boolean' ? /^true$/i.test(value) : value;
+    return before;
+  }).trim();
+  if (actions.length && kwargs.action === undefined) {
+    const action = actions.find(a => new RegExp(`^${a}(?![\\w-])`, 'i').test(rest));
+    if (!action) return { tool, kwargs, missing: `one of ${actions.join(', ')}` };
+    kwargs.action = action; rest = rest.slice(action.length).trim();
+  }
+  const open = required.filter(name => kwargs[name] === undefined);
+  if (rest) {
+    const into = open.length === 1 ? open[0] : [...(/^(?:remember|send|add|post)$/.test(String(kwargs.action)) ? ['message'] : []), ...FREE].find(name => Object.hasOwn(properties, name) && kwargs[name] === undefined && (!open.length || open.includes(name)));
+    if (!into) return { tool, kwargs, missing: open.length ? open.map(n => `${n}="…"`).join(' ') : 'nothing more than its name' };
+    kwargs[into] = rest;
+  }
+  const still = required.filter(name => kwargs[name] === undefined);
+  return { tool, kwargs, ...(still.length ? { missing: still.map(n => `${n}="…"`).join(' ') } : {}) };
+}
+
+/** The same, but only when the line is nothing else: a tool, an action, and values only as name="value". "Git commit everything and push it"
+ * is a sentence, for somebody who thinks. */
+export function exactly(line: string, tools: Tools): Command | undefined {
+  const it = command(line, tools);
+  // A tool without actions is named exactly by its own name, as it is written: "ThisComputer". "dream" may be a word.
+  if (!it || it.missing || it.kwargs.action === undefined && (Object.hasOwn(shape(tools.get(it.tool)!).properties, 'action') || !line.includes(it.tool))) return;
+  if ([...line.replace(/"[^"]*"/g, '""').matchAll(/\s(\w+)=/g)].some(([, key]) => !(key in it.kwargs))) return; // A mistyped name is no value.
+  const bare = line.replace(/\s\w+=(?:"[^"]*"|\S+)/g, '').trim().split(/\s+/).join(' '), said = `${it.tool} ${/\saction=/.test(line) ? '' : String(it.kwargs.action ?? '')}`.trim();
+  return bare.replace(/^please /i, '').replace(/^(?:run|use|call) /i, '').replace(':', '').toLowerCase() === said.toLowerCase() ? it : undefined;
+}
+
+/** What is typed to be done: exactly that, or with loose words after it ("ColdStore store old-films") where the agent shows a card first.
+ * There the person sees what it was taken for before anything is done. */
+export function typed(line: string, tools: Tools): Command | undefined {
+  const it = exactly(line, tools) ?? command(line, tools), first = it && (tools.get(it.tool)!.metadata as { asks_first?: unknown }).asks_first;
+  return it && (exactly(line, tools) || !it.missing && Array.isArray(first) && first.includes(it.kwargs.action)) ? it : undefined;
+}
+
+const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
+const plain = (name: string) => name.replace(/_/g, ' ');
+/** The answer of a tool for somebody to read. */
+export function readable(result: unknown): string {
+  const text = String(result ?? '').trim();
+  let it: unknown;
+  try { it = JSON.parse(text); } catch { return text || 'Done.'; }
+  if (!it || typeof it !== 'object') return line(it);
+  if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
+  const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
+  // What Memory found stands in its words already; the rest is for programs.
+  const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
+  const forPrograms = String(o.key).startsWith('mem_') || o.duplicate === true || Object.values(o).some(again);
+  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
+}
+
+/** Do what was named. Undefined when nothing was. */
+export async function plainly(text: string, tools: Tools): Promise<{ text: string; tool?: string } | undefined> {
+  const it = command(text, tools);
+  if (!it) return;
+  if (it.missing) return { text: `${it.tool} needs ${it.missing}.` };
+  try { return { text: readable(await tools.get(it.tool)!.execute(it.kwargs)), tool: it.tool }; }
+  catch (error) { return { text: `${it.tool} did not work: ${error instanceof Error ? error.message : String(error)}` }; }
+}
+
+export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
+  const { required, actions } = shape(agent), needs = required.filter(n => n !== 'action');
+  return `- ${name}${actions.length ? ` ${actions.slice(0, 6).join('|')}` : ''}${needs.length === 1 ? ` <${needs[0]}>` : needs.map(n => ` ${n}="…"`).join('')}`;
+}).join('\n');
+
+/** In the main chat, where a message can come from others too: only what looks, and its own memory. */
+const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
+const NO_AI = '(No AI answers right now. I did this without one.)';
+export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
+  const did = await asked(text, agents);
+  return did && `${did}\n\n${NO_AI}`;
+}
+
+/** A question is answered from memory only when all it is about stands in one memory. That need not be the answer, so whoever
+ * asked in a chat still gets one from the AI later. */
+export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
+  const found = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? (await remembered(text, agents)).filter(m => m.all) : [];
+  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}` : undefined;
+}
+
+/** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean }[]> {
+  try {
+    const { matches = [], words = 0 } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number };
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1 }));
+  } catch { return []; }
+}
+
+/** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
+export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
+  const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
+  const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
+    : /^\s*(?:(?:what are|list|show(?: me)?) )?my (?:reminders|timers|alarms)[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+  return kwargs && agents.get('Reminder')?.execute(kwargs);
+}
+
+/** The few sentences that mean exactly one thing, done without asking an AI. */
+export async function asked(text: string, agents: Tools): Promise<string | undefined> {
+  const said = await reminded(text, agents);
+  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const words = text.trim()
+    .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
+    .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
+    .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
+  const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);
+  if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;
+  const did = await plainly(words, tools);
+  // What did not work is better kept for when there is an AI again.
+  return did?.tool && !/^\s*(?:status|error): error/im.test(did.text) ? did.text : undefined;
+}

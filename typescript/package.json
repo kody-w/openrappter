@@ -5,6 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
+    "raptr": "./bin/openrappter.mjs",
+    "airaptr": "./bin/openrappter.mjs",
     "openrappter": "./bin/openrappter.mjs"
   },
   "scripts": {
@@ -20,7 +22,7 @@
     "demo:ouroboros": "tsx examples/ouroboros.ts",
     "demo:learn": "tsx examples/learn-new.ts",
     "format": "prettier --write .",
-    "prepare": "npm run build && node -e \"require('fs').cpSync('../organs/hatch','dist/organs/hatch',{recursive:true}); require('fs').copyFileSync('../python/openrappter/agents/basic_agent.py','dist/lan/basic_agent.py')\""
+    "prepare": "npm run build && node -e \"require('fs').cpSync('../organs/hatch','dist/organs/hatch',{recursive:true}); require('fs').cpSync('../organs/on-device-ai','dist/organs/on-device-ai',{recursive:true}); require('fs').cpSync('../organs/rardex','dist/organs/rardex',{recursive:true}); require('fs').cpSync('../organs/senses','dist/organs/senses',{recursive:true}); require('fs').cpSync('../organs/body','dist/organs/body',{recursive:true}); require('fs').copyFileSync('../python/openrappter/agents/basic_agent.py','dist/lan/basic_agent.py')\""
   },
   "keywords": [
     "ai",
@@ -51,7 +53,8 @@
     "!dist/**/*.test.*",
     "!dist/**/__tests__/",
     "!dist/**/__mocks__/",
-    "bin/"
+    "bin/",
+    "skills/"
   ],
   "dependencies": {
     "@clack/prompts": "^0.7.0",
@@ -63,6 +66,7 @@
     "commander": "^12.0.0",
     "json5": "^2.2.3",
     "node-edge-tts": "^1.2.10",
+    "playwright-core": "^1.66.1",
     "selfsigned": "^5.2.0",
     "sharp": "^0.33.5",
     "ws": "^8.19.0",

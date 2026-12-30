@@ -10,9 +10,10 @@
  * - RappterHub integration
  */
 
-import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'fs';
-import { join, dirname } from 'path';
+import { describe, it, expect, vi } from 'vitest';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { delimiter, join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import {
   hasBinary,
@@ -287,6 +288,22 @@ describe('Built-in Skills', () => {
 
       it('should find node binary', () => {
         expect(hasBinary('node')).toBe(true);
+      });
+
+      it('sees a program put into a folder it has looked in, and no longer once it is gone', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'openrappter-path-'));
+        const file = join(dir, process.platform === 'win32' ? 'Just-Installed.EXE' : 'just-installed');
+        vi.stubEnv('PATH', [join(dir, 'not-there'), dir].join(delimiter));
+        try {
+          expect(hasBinary('just-installed')).toBe(false);
+          writeFileSync(file, '', { mode: 0o755 });
+          expect(hasBinary('just-installed')).toBe(true);
+          rmSync(file);
+          expect(hasBinary('just-installed')).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+          rmSync(dir, { recursive: true, force: true });
+        }
       });
     });
 

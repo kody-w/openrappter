@@ -12,7 +12,7 @@ import { safeCompare } from '../security/safe-compare.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
-import { HOME_DIR } from '../env.js';
+import { HOME_DIR, changeEnv } from '../env.js';
 import type {
   GatewayConfig,
   GatewayStatus,
@@ -26,6 +26,7 @@ import type {
   ChatMessage,
   SendMessageRequest,
 } from './types.js';
+import { RUN } from './run.js';
 import { InvalidParams, RPC_ERROR, GatewayEvents } from './types.js';
 import type { CronJobs } from './cron-jobs.js';
 import { settingsStay, settingsView } from './settings-view.js';
@@ -103,6 +104,17 @@ interface ParsedFrame {
   params?: Record<string, unknown>;
 }
 
+/** From an older or an edited file it can have any shape, and one odd chat must not hide the others. */
+function label(messages: unknown): string | undefined {
+  const said = Array.isArray(messages) ? messages.find(m => m?.role === 'user' && typeof m.content === 'string')?.content as string | undefined : undefined;
+  return said?.slice(0, 1000).replace(/\s+/g, ' ').trim().slice(0, 100) || undefined;
+}
+
+/** Can this copy still write what it learns? With less than 200 MB left it soon cannot. */
+function storage(): boolean {
+  try { fs.accessSync(HOME_DIR, fs.constants.W_OK); const disk = fs.statfsSync(HOME_DIR); return disk.bavail * disk.bsize > 200_000_000; } catch { return false; }
+}
+
 export class GatewayServer {
   private wss: WebSocketServer | null = null;
   private httpServer: ReturnType<typeof createServer> | null = null;
@@ -133,7 +145,7 @@ export class GatewayServer {
   /** Answers being written now, by run. */
   private answering = new Map<string, { sessionKey: string; stop(): void }>();
   private channelRegistry?: {
-    getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
+    getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; failed?: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
     sendMessage(request: SendMessageRequest): Promise<void>;
     connectChannel(type: string): Promise<void>;
     disconnectChannel(type: string): Promise<void>;
@@ -262,7 +274,7 @@ export class GatewayServer {
   ): void {
     this.methods.set(name, {
       handler: handler as RpcMethodHandler,
-      requiresAuth: options?.requiresAuth ?? false,
+      requiresAuth: options?.requiresAuth ?? true, // Forgotten, it must not be open.
     });
   }
 
@@ -272,7 +284,7 @@ export class GatewayServer {
       throw new Error('Non-loopback gateway binding requires token or password authentication');
     }
 
-    const host = this.config.bind === 'loopback' ? '127.0.0.1' : '0.0.0.0';
+    const host = this.config.bind === 'all' ? '0.0.0.0' : '127.0.0.1'; // Only the clear word opens it to the network.
 
     this.httpServer = createServer((req, res) => {
       // One odd request must not end the gateway for everybody: an error nobody catches here does.
@@ -416,7 +428,7 @@ export class GatewayServer {
 
   private isRequestAllowed(req: IncomingMessage): boolean {
     const { host, origin } = req.headers;
-    if (this.config.bind === 'loopback' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '')) {
+    if (this.config.bind !== 'all' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '')) {
       return false;
     }
     if (origin === undefined) return true;
@@ -462,7 +474,7 @@ export class GatewayServer {
     }
     if (req.url === '/version' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ version: VERSION }));
+      res.end(JSON.stringify({ version: VERSION, run: RUN }));
       return;
     }
     if (req.url === '/status' && req.method === 'GET') {
@@ -641,11 +653,11 @@ export class GatewayServer {
       checks: {
         gateway: !!this.wss,
         busy: busy(),
-        storage: true,
-        channels: !!this.channelRegistry,
+        storage: storage(),
+        channels: !this.channelRegistry?.getStatusList().some(ch => ch.failed),
         agents: !!this.agentHandler,
-        // Did a model actually answer? Unknown until the first attempt or the startup sign-in check.
-        copilot: modelState() ?? !!this.onAuthTokenUpdate,
+        // Did a model actually answer? null as long as nobody asked one.
+        copilot: modelState(),
       },
     };
   }
@@ -1002,8 +1014,10 @@ export class GatewayServer {
 
     this.registerMethod('chat.list', async () => {
       return Array.from(this.sessionStore.values()).map((s) => ({
-        id: s.id, agentId: s.agentId, messageCount: s.messages.length,
+        id: s.id, agentId: s.agentId, messageCount: Array.isArray(s.messages) ? s.messages.length : 0,
         createdAt: s.createdAt, updatedAt: s.updatedAt,
+        // What the person said first says best which one it is.
+        label: label(s.messages),
       }));
     });
 
@@ -1055,7 +1069,7 @@ export class GatewayServer {
     });
     this.registerMethod('channels.configure', async (params: { type: string; config: Record<string, unknown> }) => {
       if (!this.channelRegistry) throw new Error('Channel registry not configured');
-      this.channelRegistry.configureChannel(params.type, params.config);
+      await this.channelRegistry.configureChannel(params.type, params.config);
       // Persist channel tokens to ~/.openrappter/.env so they survive restarts
       await this.persistChannelConfig(params.type, params.config);
       return { configured: true };
@@ -1324,7 +1338,7 @@ export class GatewayServer {
 
   /** Map channel config keys to env var names */
   private static readonly CHANNEL_ENV_MAP: Record<string, Record<string, string>> = {
-    telegram: { token: 'TELEGRAM_BOT_TOKEN' },
+    telegram: { token: 'TELEGRAM_BOT_TOKEN' }, // Who may talk to it is kept by the channel.
     discord: { botToken: 'DISCORD_BOT_TOKEN' },
     slack: { botToken: 'SLACK_BOT_TOKEN', appToken: 'SLACK_APP_TOKEN' },
     whatsapp: { token: 'WHATSAPP_TOKEN' },
@@ -1335,48 +1349,10 @@ export class GatewayServer {
     const mapping = GatewayServer.CHANNEL_ENV_MAP[channelType];
     if (!mapping) return;
 
-    const envFile = path.join(HOME_DIR, '.env');
-    const existing: Record<string, string> = {};
-
-    // Read existing env file
-    try {
-      const data = await fs.promises.readFile(envFile, 'utf-8');
-      for (const line of data.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx > 0) {
-          const key = trimmed.slice(0, eqIdx).trim();
-          let val = trimmed.slice(eqIdx + 1).trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          existing[key] = val;
-        }
-      }
-    } catch { /* file doesn't exist yet */ }
-
-    // Update with new values
-    let changed = false;
-    for (const [configKey, envKey] of Object.entries(mapping)) {
-      const val = config[configKey];
-      if (typeof val === 'string' && val) {
-        existing[envKey] = val;
-        process.env[envKey] = val;
-        changed = true;
-      }
-    }
-
-    if (!changed) return;
-
-    // Write back
-    await fs.promises.mkdir(path.dirname(envFile), { recursive: true });
-    const lines = ['# openrappter environment — managed by openrappter', ''];
-    for (const [key, val] of Object.entries(existing)) {
-      lines.push(`${key}="${val}"`);
-    }
-    lines.push('');
-    await fs.promises.writeFile(envFile, lines.join('\n'));
+    const said = Object.entries(mapping).flatMap(([key, name]) => { const value = config[key]; return typeof value === 'string' && value.trim() && !value.includes('•') ? [[name, value.trim()]] : []; });
+    if (!said.length) return;
+    Object.assign(process.env, Object.fromEntries(said));
+    await changeEnv(Object.fromEntries(said));
   }
 
   private appendMessage(sessionId: string, message: ChatMessage) {

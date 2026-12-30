@@ -32,7 +32,7 @@ export abstract class BaseChannel {
   abstract disconnect(): Promise<void>;
 
   /** Update channel config at runtime (e.g., setting API tokens from the UI) */
-  setConfig(config: Record<string, unknown>): void {
+  setConfig(config: Record<string, unknown>): void | Promise<void> {
     const self = this as unknown as { config: Record<string, unknown> };
     if (self.config && typeof self.config === 'object') {
       Object.assign(self.config, config);

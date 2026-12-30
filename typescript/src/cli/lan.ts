@@ -30,11 +30,30 @@ export function paired(name: string) {
 
 function enabled() {
   const { lan } = config();
-  if (!lan.enabled) throw new Error('Run openrappter lan on first.');
+  if (!lan.enabled) throw new Error('Run raptr lan on first.');
   return lan;
 }
 
-function taskAnswer(answer: string) {
+async function turn(mode: 'on' | 'off', remote = false, firewall = false) {
+  const { path, data, lan } = config(), saved = typeof data.lan === 'object' ? data.lan : {};
+  if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
+  const running = await gatewayRunning();
+  console.log(running ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
+  if (mode === 'on' && !remote) await offerFirewall(lan.port, firewall);
+  return running;
+}
+
+/** Who types join or pair at a terminal wants the LAN on. Where nobody sees what it says, it stays as the owner left it. -> whether it just came on. */
+async function wanted(): Promise<boolean> {
+  if (config().lan.enabled || !process.stdin.isTTY || !process.stdout.isTTY) { enabled(); return false; }
+  const running = await turn('on', true);
+  // Going out needs no opening in the firewall, so a no there is no reason to stop.
+  try { await offerFirewall(config().lan.port, false); } catch (error) { console.log((error as Error).message); }
+  console.log('To turn it off again: raptr lan off');
+  return running;
+}
+
+export function taskAnswer(answer: string) {
   let result;
   try {
     result = JSON.parse(answer);
@@ -42,6 +61,7 @@ function taskAnswer(answer: string) {
     if (error instanceof SyntaxError) return answer; // Plain text is also a valid answer.
     throw error;
   }
+  if (result?.status === 'error' && result.no_model === true) throw new Error(String(result.message)); // The next member can try.
   if (result?.status === 'error' && result.approval === 'pending') {
     throw new Error('The remote task is waiting for a second approval.');
   }
@@ -64,7 +84,7 @@ export async function remoteTask(name: string, message: string, { wait = true, t
     `phone, if that machine texts its cards).`);
   const direct = newClaim(ttl);
   noteDirect(local.home, peer, direct, message);
-  console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
+  console.error(`If this command stops first, read the answer with: raptr lan outbox read ${direct.id}`);
   let answer: string | undefined;
   let reached: true | undefined;
   try {
@@ -103,14 +123,14 @@ export function listFormations() {
   const members = peers(homeDir()).map(p => p.name);
   for (const [name, what] of Object.entries(formations)) console.log(`${name.padEnd(6)} ${what}`);
   console.log(lan.enabled && members.length
-    ? `\nThis machine can lead: ${members.join(', ')}. Run: openrappter --task "<job>" --formation <name>`
-    : '\nNo paired members yet. Run: openrappter join');
+    ? `\nThis machine can lead: ${members.join(', ')}. Run: raptr --task "<job>" --formation <name>`
+    : '\nNo paired members yet. Run: raptr join');
 }
 
 export async function listPeers(discovery: Discovery) {
   const { lan } = config();
   if (!lan.enabled) {
-    console.log('LAN off');
+    console.log('LAN off: this computer does not look for others. To connect them: raptr lan on');
     for (const p of peers(homeDir())) console.log(`${p.name}  paired  offline  ${p.id}`);
     return;
   }
@@ -130,11 +150,23 @@ export async function listPeers(discovery: Discovery) {
 }
 
 async function pairCode(name?: string, code?: string, notify = false) {
-  const lan = enabled();
+  if (name && (!code || !/^\d{6}$/.test(code))) throw new Error('Use pair <name-or-host> <six digits>');
+  const fresh = await wanted(), lan = enabled();
   if (!name) {
+    const nobody = async () => new Error(await gatewayRunning() ? 'Check that the gateway is running and try again in a few seconds.'
+      : 'OpenRappter does not run here, and it gives out the code. To start it: raptr gateway start');
+    // A gateway that hears only now that the LAN is on needs a moment. On Windows its socket is no file.
+    const ready = () => { try { return readPairKey(homeDir()) && (process.platform === 'win32' || existsSync(socketPath(homeDir()))); } catch { return false; } };
+    for (let left = fresh ? 30 : 0; left && !ready(); left--) await sleep(500);
     let key: string;
-    try { key = readPairKey(homeDir()); } catch { throw new Error('Check that the gateway is running and try again in a few seconds.'); }
-    const socket = createConnection(socketPath(homeDir()));
+    try { key = readPairKey(homeDir()); } catch { throw await nobody(); }
+    let socket = createConnection(socketPath(homeDir()));
+    // The key of an earlier time can still lie there while the gateway is not listening yet.
+    for (let left = fresh ? 20 : 0; left; left--) {
+      if (await new Promise<boolean>(done => { socket.once('connect', () => done(true)); socket.once('error', () => done(false)); })) break;
+      await sleep(500); try { key = readPairKey(homeDir()); } catch { /* The one we have. */ }
+      socket = createConnection(socketPath(homeDir()));
+    }
     socket.write(`${key}${notify ? ' notify' : ''}\n`);
     let output = '';
     try {
@@ -142,35 +174,34 @@ async function pairCode(name?: string, code?: string, notify = false) {
         process.stdout.write(chunk);
         output += chunk;
       }
-    } catch {
-      throw new Error('Check that the gateway is running and try again in a few seconds.');
-    }
+    } catch { throw await nobody(); }
     if (!output.includes('\nPaired with ')) process.exitCode = 1;
     return;
   }
-  if (!code || !/^\d{6}$/.test(code)) throw new Error('Use pair <name-or-host> <six digits>');
   const local = await localPeer(homeDir(), lan);
   const [host, port] = name.split(':');
   const discovered = isIPv4(host) ? undefined : named((await bonjour.find(1500)).filter(p => p.id !== local.id), name);
   const target = discovered ?? { host, port: port ? Number(port) : defaultPort };
-  console.log(`Paired with ${await pair(local, target, code)}`);
+  console.log(`Paired with ${await pair(local, target, code!)}`);
 }
 
 /** Longer looks for a pack member after the first 1.5 seconds finds none: about 16 more seconds in all. */
 export const joinLooks = [3000, 5000, 8000];
 
 async function join(host?: string, pin?: string, fallback: string[] = []) {
-  const local = await localPeer(homeDir(), enabled());
+  // What was typed is checked first: a slip of the finger turns nothing on.
   if (pin !== undefined) {
-    identity.shape.id.parse(pin);
+    if (!identity.shape.id.safeParse(pin).success) throw new Error('That is no ID of a member. A computer that knows it shows its ID with raptr peers.');
     if (!host) throw new Error('A pinned join requires a host.');
   } else if (fallback.length) throw new Error('Fallback addresses require a pin.');
-  if (host) {
-    const [target, ...others] = [...new Set([host, ...fallback])].map(value => {
-      const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(value);
-      if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
-      return { host: match[1], port: Number(match[2] ?? defaultPort), id: pin };
-    });
+  const [target, ...others] = host ? [...new Set([host, ...fallback])].map(value => {
+    const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(value);
+    if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
+    return { host: match[1], port: Number(match[2] ?? defaultPort), id: pin };
+  }) : [];
+  await wanted();
+  const local = await localPeer(homeDir(), enabled());
+  if (target) {
     console.log(await joinPack(local, target, others));
     return;
   }
@@ -183,7 +214,7 @@ async function join(host?: string, pin?: string, fallback: string[] = []) {
     if (found.length) break;
     found = (await bonjour.find(ms)).filter(p => p.id !== local.id);
   }
-  if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use openrappter join host[:port].`);
+  if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use raptr join host[:port].`);
   console.log(await joinPack(local, found[0]));
 }
 
@@ -266,8 +297,8 @@ export function registerLanCommand(program: Command) {
     console.log(`${lan.name} (${callsign ? data.callsignAuto === true ? 'auto' : 'manual' : 'not assigned'})`);
   }
   sign.action(showCallsign);
-  sign.command('set <name>').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
-  sign.command('auto').action(() => { setCallsign(homeDir()); showCallsign(); });
+  sign.command('set <name>').description('Give this computer a name of your choice').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
+  sign.command('auto').description('Let it take the next free name').action(() => { setCallsign(homeDir()); showCallsign(); });
   program.command('join [host]').description('Join a LAN pack with an approval card')
     .option('--pin <id>', 'Require this member certificate ID')
     .option('--fallback <hosts...>', 'Other addresses for the same pinned member')
@@ -276,7 +307,7 @@ export function registerLanCommand(program: Command) {
       // Queue the Windows visit under the final call sign, not the pre-join hostname.
       if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
     });
-  program.command('lan <mode> [action] [id] [value]').description('LAN settings, pairing, outbox, carriers, route and channels')
+  program.command('lan [mode] [action] [id] [value]').description('LAN settings, pairing, outbox, carriers, route and channels')
     .option('--json', 'Print channel offers as JSON')
     .option('--file <path>', 'Negotiated channel to accept instead of stdin')
     .option('--cmd <command>', 'Watch negotiated channels from this command')
@@ -286,7 +317,7 @@ export function registerLanCommand(program: Command) {
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
     .option('--remote', 'Defer inbound firewall setup until join instead of prompting')
-    .action(async (mode: string, action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) => {
+    .action(async (mode = 'status', action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) => {
       if (mode === 'pair-code') return pairCode(undefined, undefined, options.notify);
       if (options.notify) throw new Error('Use lan pair-code --notify');
       if (mode === 'carriers') return carriers(action, id, value, options);
@@ -334,16 +365,14 @@ export function registerLanCommand(program: Command) {
         console.log(rows.join('\n') || 'No queued tasks.');
         return;
       }
-      const { path, data, lan } = config();
+      const { lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
+        if (!lan.enabled) console.log('To connect your computers: raptr lan on');
         return;
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox|carriers|route|channels|accept-channel|watch-channels');
-      const saved = typeof data.lan === 'object' ? data.lan : {};
-      if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
-      console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
-      if (mode === 'on' && !options.remote) await offerFirewall(lan.port, options.firewall);
+      await turn(mode, options.remote, options.firewall);
     });
   program.command('peers').description('List nearby and paired machines').action(() => listPeers(bonjour));
   program.command('pair [name-or-host] [code]').description('Show or enter a LAN pairing code')

@@ -96,7 +96,7 @@ public struct MenuFleetSection: View {
             .padding(.horizontal, 12)
 
             Button {
-                // Launch openrappter --web via shell
+                // Launch raptr --web via shell
                 Task {
                     let process = Process()
                     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

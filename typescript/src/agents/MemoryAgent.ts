@@ -13,7 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
-import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
+import { memoryTurn, readMemories, removedFile, wordForWord, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -25,12 +25,18 @@ interface MemoryEntry {
   time?: string;
   timestamp: string;
   accessed?: number;
+  /** Who said it, and who may hear it (python/openrappter/agents/manage_memory_agent.py). */
+  trust?: unknown;
 }
 
 /** Words that stand in nearly every memory or question, and so find nothing. */
 const everywhere = new Set(('the a an and or of to in on at for with from by as is are was were be been has have had do does did it its this that these those ' +
   'i me my mine you your they them their he she his her we us our user s t what who whom whose which when where why how ' +
   'about all any everything anything something know known remember remembered memory memories tell').split(' '));
+
+/** The words that say what a text is about. */
+const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+  .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
 
 export class MemoryAgent extends BasicAgent {
   private memoryDir: string;
@@ -64,6 +70,10 @@ export class MemoryAgent extends BasicAgent {
             type: 'number',
             description: 'Importance rating 1-5 (default 3).',
           },
+          all: {
+            type: 'boolean',
+            description: 'For forget: every memory that matches, not only one. Only when the person said so.',
+          },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -94,9 +104,11 @@ export class MemoryAgent extends BasicAgent {
     // Infer action from query if not specified
     if (!action && query) {
       const qLower = query.toLowerCase();
-      if (qLower.startsWith('remember ') || qLower.includes('store ') || qLower.includes('save ')) {
+      if (qLower.startsWith('forget ')) {
+        action = 'forget';
+      } else if (qLower.startsWith('remember ') || qLower.includes('store ') || qLower.includes('save ')) {
         action = 'remember';
-      } else if (qLower.startsWith('forget ') || qLower.includes('delete ')) {
+      } else if (qLower.includes('delete ')) {
         action = 'forget';
       } else {
         action = 'recall';
@@ -111,7 +123,7 @@ export class MemoryAgent extends BasicAgent {
       case 'list':
         return this.listMemories();
       case 'forget':
-        return this.forget(query || message || '');
+        return this.forget(query || message || '', kwargs.all === true);
       default:
         // Default to recall if query provided, otherwise list
         if (query || message) {
@@ -157,7 +169,7 @@ export class MemoryAgent extends BasicAgent {
     let cleanMessage = message;
     for (const prefix of ['remember ', 'store ', 'save ', 'note that ', 'keep in mind ']) {
       if (cleanMessage.toLowerCase().startsWith(prefix)) {
-        cleanMessage = cleanMessage.slice(prefix.length).trim();
+        cleanMessage = cleanMessage.slice(prefix.length).trim().replace(/^that\s+(?=\S)/i, '');
         break;
       }
     }
@@ -236,8 +248,6 @@ export class MemoryAgent extends BasicAgent {
     }
 
     // Search memories
-    const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
-      .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
     const queryWords = wordsOf(query);
     const matches: Array<{ key: string; message: string; theme: string; relevance: number }> = [];
 
@@ -270,8 +280,10 @@ export class MemoryAgent extends BasicAgent {
 
     return JSON.stringify({
       status: 'success',
-      message: `Found ${matches.length} matching memories`,
+      // Whoever asks without a model sees only this.
+      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${matches.slice(0, 5).map(m => `• ${m.message}`).join('\n')}`,
       matches: matches.slice(0, 5),
+      words: queryWords.size,
     });
   }
 
@@ -299,13 +311,14 @@ export class MemoryAgent extends BasicAgent {
 
     return JSON.stringify({
       status: 'success',
+      message: `${entries.length === 1 ? 'One memory' : `${entries.length} memories`}${entries.length > memories.length ? `, the newest ${memories.length}` : ''}:\n${memories.map(m => `• ${m.message}`).join('\n')}`,
       count: entries.length,
       showing: memories.length,
       memories,
     });
   }
 
-  private async forget(query: string): Promise<string> {
+  private async forget(query: string, all = false): Promise<string> {
     if (!query) {
       return JSON.stringify({ status: 'error', message: 'No query provided to forget' });
     }
@@ -321,13 +334,29 @@ export class MemoryAgent extends BasicAgent {
       }
     }
 
-    // Find matching entries
-    const toDelete: string[] = [];
-    for (const [key, entry] of Object.entries(memory)) {
-      if (entry.message.toLowerCase().includes(searchQuery.toLowerCase()) || key === searchQuery) {
-        toDelete.push(key);
-      }
+    // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
+    // in nearly every one.
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)];
+    // "I like coffee" is not "I don't like coffee".
+    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text);
+    const look = (entries: [string, MemoryEntry][]) => {
+      const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
+      const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
+      return { found, other: !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
+    };
+    // What a clean-up took out is forgotten as well: by the same rules when the memory itself has nothing, else what is the same.
+    const removed = await readMemories<MemoryEntry>(removedFile(this.memoryFile)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
+    let { found, other } = look(Object.entries(memory));
+    const from = found.length ? memory : removed;
+    if (!found.length) ({ found, other } = look(out));
+    if (found.length > 1 && !all || other) {
+      return JSON.stringify({
+        status: 'info',
+        message: `${other ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
+        matches: found.slice(0, 10).map(([key, entry]) => ({ key, message: entry.message })),
+      });
     }
+    const toDelete = found.map(([key]) => key);
 
     if (toDelete.length === 0) {
       return JSON.stringify({
@@ -336,15 +365,18 @@ export class MemoryAgent extends BasicAgent {
       });
     }
 
-    for (const key of toDelete) {
-      delete memory[key];
+    const whose = (entry: MemoryEntry) => JSON.stringify([wordForWord(entry.message), (entry.trust as { custodians?: unknown } | undefined)?.custodians ?? null]);
+    const gone = from === removed ? toDelete : out.filter(([, entry]) => found.some(([, one]) => whose(one) === whose(entry))).map(([key]) => key);
+    for (const key of gone) delete removed[key];
+    if (gone.length) await writeMemories(removedFile(this.memoryFile), removed);
+    if (from === memory) {
+      for (const key of toDelete) delete memory[key];
+      await this.saveMemory(memory);
     }
-
-    await this.saveMemory(memory);
 
     return JSON.stringify({
       status: 'success',
-      message: `Forgot ${toDelete.length} memory/memories`,
+      message: found.length === 1 ? `Forgotten: "${found[0][1].message}"` : `Forgotten: ${found.length} memories`,
       deleted: toDelete,
     });
   }

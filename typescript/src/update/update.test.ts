@@ -1,12 +1,12 @@
 import { findings, note } from '../findings/index.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpdateAgent } from '../agents/UpdateAgent.js';
-import { answer, listOpen, readAnswer } from '../needs/index.js';
+import { answer, create, listOpen, readAnswer } from '../needs/index.js';
 import { buildLines, builds, follow, type Follow } from './follow.js';
 import { says } from './says.js';
 import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
@@ -93,6 +93,18 @@ describe('self-update', () => {
     commit(install, 'mine.txt', 'local');
     expect(await check(home, install)).toMatchObject({ status: 'diverged', ahead: 1 });
     expect(await check(home, join(root, 'nowhere'))).toMatchObject({ status: 'no-checkout' });
+  });
+
+  it('takes away the notices of updates that failed before, once one works, and no question', async () => {
+    const put = (title: string, opts: string[], source: string) => create(title, opts, { class: 'other', source, gateway: false }, home);
+    await put('Update to build 1111 was undone here', ['Got it'], 'update');
+    await put('Go back to the build before?', ['Yes', 'No'], 'update'); await put('Something else', ['Got it'], 'lan');
+    commit(origin, 'typescript/src.txt', 'broken');
+    await update(home, deps(), { root: install }).catch(() => {});
+    expect(await listOpen(home)).toHaveLength(3);
+    commit(origin, 'typescript/src.txt', 'two');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated' });
+    expect((await listOpen(home)).map(card => card.title).sort()).toEqual(['Go back to the build before?', 'Something else']);
   });
 
   it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {
@@ -488,6 +500,126 @@ describe('self-update', () => {
     expect(done).toMatchObject({ status: 'rolled-back', healthy: true });
     expect(done.message).toContain('The previous build is back and answering.');
     expect(up).toBe(true);
+  });
+
+  it('sees files that were built by hand after an update was cut short, and never calls them the old ones', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    sh(install, 'pull', '-q');
+    rmSync(join(install, 'typescript/dist'), { recursive: true }); // As `npm run build` and the installers do.
+    put(install, 'typescript/dist/index.js', 'two');
+    storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
+    expect(await check(home, install)).toMatchObject({ status: 'current', current: to });
+    expect(updateState(home).moving).toBeUndefined();
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'refused' });
+    const next = commit(origin, 'typescript/src.txt', 'three');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from: to, to: next });
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'rolled-back' });
+    expect([live(), sh(install, 'rev-parse', 'HEAD'), readFileSync(join(install, 'typescript/dist/.build'), 'utf8')]).toEqual(['two', to, to]);
+  });
+
+  it('goes on with an update that was cut short after the checkout had moved, and can still go back', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    sh(install, 'pull', '-q');
+    put(install, 'typescript/dist/.build', from);
+    storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
+    expect(await check(home, install)).toMatchObject({ status: 'behind', current: from, target: to, behind: 1 });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
+    expect(live()).toBe('two');
+    expect(updateState(home)).toMatchObject({ applied: { from, to } });
+    expect(updateState(home).moving).toBeUndefined();
+    expect(await check(home, install)).toMatchObject({ status: 'current', current: to });
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'rolled-back' });
+    expect([live(), sh(install, 'rev-parse', 'HEAD')]).toEqual(['one', from]);
+  });
+
+  it('keeps knowing of it while the build does not go in, and goes straight to a newer one', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), mid = commit(origin, 'typescript/src.txt', 'broken');
+    sh(install, 'pull', '-q');
+    put(install, 'typescript/dist/.build', from);
+    storeState(home, { ...updateState(home), moving: { from, to: mid, lock: false } });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'build-failed' });
+    expect(updateState(home).moving).toMatchObject({ from, to: mid });
+    const to = commit(origin, 'typescript/src.txt', 'three');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
+    expect(live()).toBe('three');
+  });
+
+  it('takes it as done when only the note was missing, and as nothing when the checkout is elsewhere', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    put(install, 'typescript/dist/.build', from);
+    storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
+    expect(await check(home, install)).toMatchObject({ status: 'behind', current: from });
+    expect(updateState(home).moving).toBeUndefined();
+    sh(install, 'pull', '-q');
+    put(install, 'typescript/dist/.build', to);
+    storeState(home, { ...updateState(home), moving: { from, to, lock: false } });
+    expect(await check(home, install)).toMatchObject({ status: 'current', current: to });
+    expect(updateState(home)).toMatchObject({ applied: { from, to } });
+  });
+
+  it('brings back the dependencies too when it goes back after an update that was cut short between the two', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    put(install, 'typescript/node_modules/is.txt', 'old');
+    commit(origin, 'typescript/package-lock.json', '{"v":2}');
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    sh(install, 'pull', '-q');
+    renameSync(join(install, 'typescript/node_modules'), join(install, 'typescript/node_modules.previous'));
+    put(install, 'typescript/node_modules/is.txt', 'new');
+    put(install, 'typescript/dist/.build', from);
+    storeState(home, { ...updateState(home), moving: { from, to, lock: true, modules: true } });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
+    expect(await rollback(home, deps(), 'test', install)).toMatchObject({ status: 'rolled-back' });
+    expect([live(), readFileSync(join(install, 'typescript/node_modules/is.txt'), 'utf8')]).toEqual(['one', 'old']);
+  });
+
+  it('offers no build older than the checkout while an update is cut short', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), between = commit(origin, 'typescript/src.txt', 'two'), head = commit(origin, 'typescript/src.txt', 'three');
+    sh(install, 'pull', '-q');
+    const newest = commit(origin, 'typescript/src.txt', 'four');
+    put(install, 'typescript/dist/.build', from);
+    storeState(home, { ...updateState(home), moving: { from, to: head, lock: false } });
+    await check(home, install);
+    expect(updateState(home).checked).toMatchObject({ behind: 3, newer: [newest, head] });
+    await expect(update(home, deps(), { root: install, to: between })).rejects.toThrow('cut short');
+    expect(await update(home, deps(), { root: install, to: head })).toMatchObject({ status: 'updated', from, to: head });
+  });
+
+  it('names what the old files are before the checkout moves, and leaves the note of another updater alone', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD'), to = commit(origin, 'typescript/src.txt', 'two');
+    await update(home, deps(), { root: install });
+    expect(readFileSync(join(install, 'typescript/dist.previous/.build'), 'utf8')).toBe(from);
+    expect(readFileSync(join(install, 'typescript/dist/.build'), 'utf8')).toBe(to);
+    const next = commit(origin, 'typescript/src.txt', 'three'), moving = { from: to, to: next, lock: false };
+    writeFileSync(join(home, 'leases', 'install.json'), JSON.stringify({ thing: 'install', who: `update-${process.ppid}`, until: Date.now() + 60_000 }));
+    storeState(home, { ...updateState(home), moving });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'refused' });
+    process.exitCode = 0;
+    expect(updateState(home).moving).toEqual(moving);
+  });
+
+  it('restarts a gateway that still runs the build from before, and not that of another copy', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    commit(origin, 'typescript/src.txt', 'two');
+    await update(home, deps(), { root: install });
+    const runs = (build: string) => writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ build }));
+    runs(short(from));
+    const d = deps();
+    expect((await update(home, d, { root: install })).message).toContain(`still ran ${short(from)} and was restarted`);
+    expect(d.restarts).toBe(1);
+    runs('cccccccc');
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'current' });
+    expect(d.restarts).toBe(1);
+  });
+
+  it('has the gateway guarded only while it can be down', async () => {
+    const seen: string[] = [];
+    const guard = () => { seen.push('on'); return () => { seen.push('off'); }; };
+    commit(origin, 'typescript/src.txt', 'two');
+    await update(home, deps({ guard, restart: async () => { seen.push('restart'); } }), { root: install });
+    expect(seen).toEqual(['on', 'restart', 'off']);
+    commit(origin, 'typescript/src.txt', 'three');
+    await update(home, deps({ guard, running: async () => false }), { root: install });
+    expect(seen).toHaveLength(3);
   });
 
   it('never reports one build while running another: a move that fails puts the commit back too', async () => {

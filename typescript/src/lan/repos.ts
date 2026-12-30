@@ -146,6 +146,8 @@ const reposCard = (home: string, found: unknown) => `repos-${hash(JSON.stringify
  */
 export const resumable = (card: { id: string; source?: string; expires?: number | null }) =>
   (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) ||
+  // Somebody knocked (doors.ts): the card and its answer are files, and the next knock after a start finds both.
+  (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) ||
   // A copy of another member's question that never expires: its ticket and its answer are files (cards.ts), and
   // the member that asked is the one that acts. A relayed join has a join- id and a deadline, and still holds.
   (card.source?.startsWith('relay:') === true && card.expires == null && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id));
@@ -200,6 +202,12 @@ export async function discoverRepos(home: string, ask = true) {
   return found.map(f => f.identity);
 }
 
+/**
+ * Takes a folder of our own away. Windows keeps the files of a program for a moment after it was stopped, and one that is still
+ * held must not hide what the work itself said: what stays lies in the temporary folder.
+ */
+const away = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* The system clears it. */ } };
+
 // Only fetch needs a temporary object store. It borrows the checkout's objects
 // read-only; even the temporary refs and index live outside the source.
 function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => T) {
@@ -213,7 +221,7 @@ function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => 
       GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
       GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
     });
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } finally { away(tmp); }
 }
 
 // Runtime records often live in the installation itself: chats, settings, sign-ins, questions that wait. They must neither
@@ -395,7 +403,7 @@ export function importBundle(home: string, here: Repo, repo: Repo, from: string,
     if (heads.some(h => !expected.includes(h)) || expected.some(h =>
       !heads.includes(h) && !here.commits.includes(h.split(' ')[0]))) throw new Error('Bundle does not match approved tips');
     git(dir, '-c', 'fetch.fsckObjects=true', 'bundle', 'unbundle', file);
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  } finally { away(tmp); }
   if (payload.work) verifyWork(dir, repo, payload.work);
   for (const r of refs) {
     if (git(dir, 'cat-file', '-t', r.tip) !== 'commit' ||

@@ -12,6 +12,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { Assistant } from '../../agents/Assistant.js';
 import { BasicAgent } from '../../agents/BasicAgent.js';
 import type { StreamDelta } from '../../providers/types.js';
+import { ModelClosedError } from '../../providers/model-closed.js';
+import { whenNoAnswer } from '../../tui/interactive.js';
 
 // Mock agent for testing
 class MockAgent extends BasicAgent {
@@ -433,5 +435,51 @@ describe('Assistant streaming tool-call ID handling', () => {
     const response = await assistant.getResponseStreaming('test message', () => {});
     expect(response.content).toContain('Hello');
     expect(response.content).toContain('normal');
+  });
+
+  describe('when the AI breaks off', () => {
+    const closed = () => new ModelClosedError(Date.now() + 3_600_000);
+    const asks: StreamDelta = { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'TestAgent', arguments: '{"query":"hello"}' } }], done: false };
+    let runs: number, seen: { role: string; content: string }[][];
+    /** Each turn of the AI: what it streams, or that it is closed. */
+    const says = (...turns: (StreamDelta[] | Error)[]) => {
+      seen = [];
+      (mockProvider as unknown as { chatStream: unknown }).chatStream = async function* (messages: { role: string; content: string }[]) {
+        seen.push(messages.map(m => ({ ...m })));
+        const turn = turns.shift()!;
+        if (turn instanceof Error) throw turn;
+        yield* turn;
+      };
+    };
+    beforeEach(() => {
+      runs = 0;
+      const agent = agents.get('TestAgent')!, perform = agent.perform.bind(agent);
+      agent.perform = async kwargs => { runs++; return perform(kwargs); };
+    });
+    const line = 'TestAgent query="hello"';
+
+    it('does nothing a second time once a tool ran', async () => {
+      says([asks, { done: true }], closed());
+      const error = await assistant.getResponseStreaming(line, () => {}, 'a').catch(e => e);
+      expect(error.ran).toMatchObject([{ tool: 'TestAgent' }]);
+      expect(await whenNoAnswer(line, error, agents)).toMatch(/takes no more questions[^]*used TestAgent/);
+      expect(runs).toBe(1);
+    });
+
+    it('does it once when the AI never got to it', async () => {
+      says(closed());
+      const error = await assistant.getResponseStreaming(line, () => {}, 'a').catch(e => e);
+      expect(error.ran).toBeUndefined();
+      expect(await whenNoAnswer(line, error, agents)).toContain('processed: hello');
+      expect(runs).toBe(1);
+    });
+
+    it('leaves no open request behind for when it is back', async () => {
+      says(closed(), [{ content: 'Hi', done: false }, { done: true }]);
+      await assistant.getResponseStreaming(line, () => {}, 'a').catch(() => {});
+      const { steps } = await assistant.getResponseStreaming('hello', () => {}, 'a');
+      expect(seen[1].filter(m => m.role === 'user').map(m => m.content)).toEqual(['hello']);
+      expect(steps).toEqual([]);
+    });
   });
 });

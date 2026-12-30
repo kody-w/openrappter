@@ -15,6 +15,7 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
+import { fromPack } from './call.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
 import { call, freshToken, helloDetails, joinSeconds, ownProgram, PeerError, readHello, slow, task as askPeer, unreachable } from './client.js';
@@ -35,6 +36,7 @@ import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryR
 import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { vouch } from './vouch.js';
+import { lendModel, modelRequestBytes } from './model.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -93,7 +95,7 @@ async function runTask(task: string) {
   const { AgentRegistry } = await import('../agents/AgentRegistry.js');
   const { chat } = await import('../chat.js');
   return chat(task, new AgentRegistry(fileURLToPath(new URL('../agents/', import.meta.url))),
-    ' To locate an agent, the owner can use openrappter absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.');
+    ' To locate an agent, the owner can use raptr absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.', true);
 }
 
 async function brainTask(home: string, peer: Peer, task: string) {
@@ -174,6 +176,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   async function execute(peer: Peer, message: string, item?: Ticket | Claim) {
     const known = peers(home);
     const task = redactTokens(message, known);
+    if (fromPack(task) === null) return JSON.stringify({ status: 'error', message: 'This call is not written the way a card could show it. Nothing was asked or done.' });
     const ask = async () => {
       const answer = await runPeerTask(peer.name, task, async () => {
         if (!paired(peer) || (item && 'expires' in item && Date.now() >= item.expires)) {
@@ -263,7 +266,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     relayed.add(peer.id); // File events must also wait for the next tick.
     if (Date.now() >= (nextBusyLog.get(peer.id) ?? 0)) {
       nextBusyLog.set(peer.id, Date.now() + 60_000);
-      console.warn(`LAN peer ${peer.name} busy; retrying next check-in.`);
+      console.log(`LAN peer ${peer.name} busy; retrying next check-in.`);
     }
     return true;
   }
@@ -406,6 +409,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!sender) return deny();
       if (transfer === 'peer.delivery') cap = 7_500_000;
       else if (transfer === 'peer.holdings' || transfer === 'peer.find') cap = 1_000_000;
+      else if (transfer === 'peer.model') cap = modelRequestBytes;
       else if (transfer !== 'peer.fetch') return deny();
     }
     let body = '';
@@ -476,6 +480,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       noteAway(home, peer.id);
       return reply({ ok: true });
     }
+    if (method === 'peer.model') return lendModel(home, peer.id, params, res);
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
       return response ? reply(response) : deny();

@@ -44,12 +44,12 @@ export interface CronRunLog {
   jobId: string;
   startedAt: string;
   completedAt?: string;
-  status: 'running' | 'success' | 'error';
+  status: 'running' | 'success' | 'error' | 'waiting';
   result?: string;
   error?: string;
 }
 
-export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error';
+export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error' | 'job:waiting';
 
 export interface CronEvent {
   type: CronEventType;
@@ -64,5 +64,8 @@ export type CronEventHandler = (event: CronEvent) => void;
  * Interface for job execution
  */
 export interface JobExecutor {
-  execute(agentId: string, message: string): Promise<string>;
+  execute(agentId: string, message: string, job: CronJob): Promise<string>;
 }
+
+/** Thrown by an executor: the job did not fail, it waits for something and is done later. */
+export class JobWaits extends Error {}

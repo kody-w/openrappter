@@ -24,6 +24,12 @@ import {
   clearCachedCopilotToken,
   type ResolvedCopilotToken,
 } from './copilot-token.js';
+import { ModelClosedError } from './model-closed.js';
+import { noteClosed, noteOpen } from './closed-note.js';
+import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
+import { localSettings } from './local-settings.js';
+
+export { ModelClosedError } from './model-closed.js';
 
 // ── Default models ───────────────────────────────────────────────────────────
 
@@ -133,14 +139,6 @@ const RATE_LIMIT_MAX_DELAY_MS = 60_000;
 /** Nobody waits longer than this before a silent screen: a longer limit is told, with its end. */
 const RATE_LIMIT_LONGEST_WAIT_MS = 20_000;
 
-/** The model's service takes no more questions for a while. */
-export class ModelClosedError extends Error {
-  constructor(readonly until: number) {
-    super(`The AI service takes no more questions from this account until ${new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
-    this.name = 'ModelClosedError';
-  }
-}
-
 /** Parse Retry-After header (seconds or HTTP-date) into ms to wait. */
 function parseRetryAfter(header: string | null): number | null {
   if (!header) return null;
@@ -158,6 +156,8 @@ interface CopilotOptions {
   maxRequestBytes?: number;
   minimumRequestBytes?: number;
   fetchImpl?: typeof fetch;
+  /** The model on the person's own machines; as `raptr local` set it when left out, `null` for none. */
+  local?: LocalModelOptions | null;
 }
 
 function toOpenAIMessage(message: Message): OpenAIMessage {
@@ -223,13 +223,31 @@ export class CopilotProvider implements LLMProvider {
     this.maxRequestBytes = Math.max(MINIMUM_REQUEST_BYTES, options?.maxRequestBytes ?? DEFAULT_PROVIDER_REQUEST_BYTES);
     this.minimumRequestBytes = Math.min(this.maxRequestBytes, Math.max(16 * 1024, options?.minimumRequestBytes ?? MINIMUM_REQUEST_BYTES));
     this.fetchImpl = options?.fetchImpl;
+    this.localOption = options?.local;
   }
+
+  private readonly localOption?: LocalModelOptions | null;
+  private madeFrom?: string;
+  private made?: LocalModel;
+  /** Looked up anew for every question: `raptr local` takes effect without a restart. */
+  private get local(): LocalModel | undefined {
+    const set = this.localOption === undefined ? localSettings() : this.localOption;
+    const from = set ? JSON.stringify([set.url, set.model, set.only]) : undefined;
+    if (from !== this.madeFrom) {
+      this.madeFrom = from;
+      this.made = set ? new LocalModel({ fetchImpl: this.fetchImpl, ...set }) : undefined;
+      this.out = null;
+    }
+    return this.made;
+  }
+  private out: { why: string; until: number; refusal: unknown } | null = null;
 
   /**
    * Update the GitHub token at runtime (e.g. after device-code login).
    * Clears the cached Copilot API token so the next call re-exchanges.
    */
   setGithubToken(token: string): void {
+    if (token !== this.githubToken) this.closed.clear(); // The limits were the other account's.
     this.githubToken = token;
     this.resolvedToken = null;
     this.borrowed = token === readBorrowedBrainstemToken();
@@ -277,12 +295,13 @@ export class CopilotProvider implements LLMProvider {
     const githubToken = this.getGithubToken();
     if (!githubToken) {
       throw new Error(
-        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `openrappter onboard`.',
+        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `raptr onboard`.',
       );
     }
 
-    this.resolvedToken = await resolveCopilotApiToken({ githubToken });
-    return this.resolvedToken;
+    const resolved = await resolveCopilotApiToken({ githubToken });
+    if (this.getGithubToken() === githubToken) this.resolvedToken = resolved; // Another account was picked, or this one removed, meanwhile: not kept.
+    return resolved;
   }
 
   /** Until when each model takes no questions. The limits are the service's, per kind of model. */
@@ -305,6 +324,7 @@ export class CopilotProvider implements LLMProvider {
     for (let attempt = 0; attempt <= RATE_LIMIT_MAX_RETRIES; attempt++) {
       const res = await (this.fetchImpl ?? fetch)(url, init);
 
+      if (res.ok) noteOpen(this.getGithubToken(), model, this.borrowed || undefined);
       if (res.status !== 429) return res;
 
       const named = parseRetryAfter(res.headers.get('Retry-After'));
@@ -312,6 +332,7 @@ export class CopilotProvider implements LLMProvider {
         await res.body?.cancel().catch(() => undefined);
         const end = Date.now() + named;
         this.closed.set(model, end);
+        noteClosed(this.getGithubToken(), model, end, this.borrowed || undefined);
         throw new ModelClosedError(end);
       }
 
@@ -332,7 +353,47 @@ export class CopilotProvider implements LLMProvider {
     throw new Error('Rate-limit retry loop exited unexpectedly');
   }
 
-  private async request(messages: Message[], options: ChatOptions = {}, stream = false): Promise<Response> {
+  /**
+   * The cloud first; while it takes no questions, the model on the person's own machines, when there is one.
+   * `take` reads the answer here, so that one which breaks off counts for whoever gave it.
+   */
+  private async request<T>(messages: Message[], options: ChatOptions = {}, stream: boolean, take: (res: Response) => Promise<T>): Promise<T> {
+    const local = this.local;
+    const ask = async (why?: string) => {
+      const res = await local!.request((model, bytes) => serializeRequest(messages, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal), answer = await take(res);
+      options.answered?.({ model: local!.name ?? 'the local model', why });
+      return answer;
+    };
+    if (local?.only) {
+      return ask().catch(error => { throw options.signal?.aborted ? error : new Error(`The local model did not answer: ${error instanceof Error ? error.message : error}`); });
+    }
+    let out = local ? this.out : null;
+    if (!out || out.until <= Date.now()) {
+      try {
+        const began = Date.now(), ask = async () => take(await this.requestCloud(messages, options, stream));
+        // Nobody saw anything of an answer that broke off, so it is asked for once more. Not after a long wait: that would double it.
+        const answer = await ask().catch(error => { if (options.signal?.aborted || !brokeOff(error) || Date.now() - began > ASK_ONCE_MORE_WITHIN_MS) throw error; return ask(); });
+        if (out && this.out === out) { this.out = null; console.log('The cloud model answers again.'); }
+        options.answered?.(null);
+        return answer;
+      } catch (error) {
+        const why = local && !options.signal?.aborted && cloudIsOut(error);
+        if (!why) throw error;
+        if (!out) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
+        this.out = out = { why, until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
+      }
+    }
+    try {
+      return await ask(out.why);
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      console.warn(`The local model did not answer either: ${error instanceof Error ? error.message : error}`);
+      if (this.out === out) this.out = null; // Nobody answers: the next question asks the cloud first again.
+      throw out.refusal; // As it was: whoever keeps the question for later reads from it when to ask again.
+    }
+  }
+
+  private async requestCloud(messages: Message[], options: ChatOptions, stream: boolean): Promise<Response> {
     let budget = this.maxRequestBytes;
     let retriedAuth = options._isRetry;
     for (;;) {
@@ -370,8 +431,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
-    const res = await this.request(messages, options);
-    const data = (await res.json()) as OpenAIChatResponse;
+    const data = await this.request(messages, options, false, async res => (await res.json()) as OpenAIChatResponse);
     const choice = data.choices?.[0];
 
     if (!choice) {
@@ -397,7 +457,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
-    const res = await this.request(messages, options, true);
+    const res = await this.request(messages, options, true, async res => res);
 
     if (!res.body) {
       throw new Error('Copilot API returned no response body');
@@ -440,6 +500,9 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async isAvailable(): Promise<boolean> {
+    const local = this.local;
+    if (local && await local.models().then(list => list.length > 0, () => false)) return true;
+    if (local?.only) return false;
     const token = this.getGithubToken();
     if (!token) return false;
 

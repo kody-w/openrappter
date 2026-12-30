@@ -1,10 +1,16 @@
+import chalk from 'chalk';
+
+/** One line of an answer, as a terminal can show it. `code` says whether it stands in a block of code, and changes with the fences. */
+export function markdownLine(line: string, code: { in: boolean }): string {
+  if (/^\s*(```|~~~)/.test(line)) { code.in = !code.in; return chalk.dim(line.replace(/^(\s*)(```|~~~)/, '$1').trim() ? `  ${line.trim().slice(3)}` : ''); }
+  if (code.in) return `  ${chalk.cyan(line)}`;
+  const heading = /^#{1,6}\s+(.+)$/.exec(line);
+  if (heading) return chalk.bold(heading[1].replace(/\*\*/g, ''));
+  return line.replace(/^(\s*)[-*]\s+/, '$1• ').split(/(`[^`]+`)/).map(part => part.length > 2 && part[0] === '`' && part.at(-1) === '`' ? chalk.cyan(part.slice(1, -1))
+    : part.replace(/\*\*(.+?)\*\*/g, (_, bold: string) => chalk.bold(bold))).join('');
+}
+
 export function renderMarkdown(text: string): string {
-  let result = text;
-  // Bold: **text** → \x1b[1mtext\x1b[22m
-  result = result.replace(/\*\*(.*?)\*\*/g, '\x1b[1m$1\x1b[22m');
-  // Inline code: `code` → \x1b[2mcode\x1b[22m
-  result = result.replace(/`([^`]+)`/g, '\x1b[2m$1\x1b[22m');
-  // Headers: # text → \x1b[1m\x1b[97mtext\x1b[0m
-  result = result.replace(/^(#{1,3})\s+(.+)$/gm, '\x1b[1m\x1b[97m$2\x1b[0m');
-  return result;
+  const code = { in: false };
+  return text.split('\n').map(line => markdownLine(line, code)).join('\n');
 }

@@ -13,8 +13,9 @@
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { execFileSync } from 'child_process';
+import { othersWillSee } from '../security/ask-first.js';
 
-export type ExecFn = (program: string, args: string[], cwd?: string) => { stdout: string; stderr: string };
+export type ExecFn = (program: string, args: string[], cwd?: string) => { stdout: string; stderr: string; failed?: boolean };
 
 export class GitAgent extends BasicAgent {
   private cwd: string;
@@ -68,24 +69,28 @@ export class GitAgent extends BasicAgent {
     };
     super('Git', metadata);
     this.cwd = options?.cwd ?? process.cwd();
-    this.execFn = options?.execFn ?? this.defaultExec;
+    const run = options?.execFn ?? this.defaultExec.bind(this);
+    // What git refused did not happen, and is not told as done.
+    this.execFn = (...of) => { const it = run(...of); if (it.failed) throw new Error([it.stdout, it.stderr].filter(Boolean).join('\n').slice(0, 2000) || `${of[0]} did not work`); return it; };
   }
 
   /** The program with its arguments, never a line for a shell: a message with a semicolon or a quote stays a message. */
-  private defaultExec(program: string, args: string[], cwd?: string): { stdout: string; stderr: string } {
+  private defaultExec(program: string, args: string[], cwd?: string): ReturnType<ExecFn> {
     try {
       const stdout = execFileSync(program, args, {
         cwd: cwd ?? this.cwd,
         encoding: 'utf-8',
         timeout: 30000,
+        maxBuffer: 64 * 1024 * 1024, // A long diff is no failure; what is shown of it is cut later.
         windowsHide: true,
       });
-      return { stdout: stdout.trim(), stderr: '' };
+      return { stdout: stdout.trimEnd(), stderr: '' }; // A status line may begin with a space that counts.
     } catch (error) {
       const err = error as { stdout?: string; stderr?: string; message?: string };
       return {
-        stdout: (err.stdout ?? '').toString().trim(),
-        stderr: (err.stderr ?? err.message ?? '').toString().trim(),
+        stdout: (err.stdout ?? '').toString().trimEnd(),
+        stderr: (err.stderr || err.message || '').toString().trim(),
+        failed: true,
       };
     }
   }
@@ -113,7 +118,7 @@ export class GitAgent extends BasicAgent {
         case 'commit':
           return this.gitCommit(kwargs);
         case 'pr':
-          return this.gitPr(kwargs);
+          return await this.gitPr(kwargs);
         default:
           return JSON.stringify({
             status: 'error',
@@ -271,7 +276,7 @@ export class GitAgent extends BasicAgent {
     });
   }
 
-  private gitPr(kwargs: Record<string, unknown>): string {
+  private async gitPr(kwargs: Record<string, unknown>): Promise<string> {
     const title = kwargs.title as string | undefined;
     const body = kwargs.body as string | undefined;
     const base = (kwargs.base as string) ?? 'main';
@@ -282,6 +287,9 @@ export class GitAgent extends BasicAgent {
         message: 'title is required for pr',
       });
     }
+
+    const no = await othersWillSee(`Open a pull request "${title}"?`, `Folder: ${this.cwd}\nInto: ${base}\nText: ${body || 'none'}`);
+    if (no) return no;
 
     const { stdout, stderr } = this.execFn('gh', ['pr', 'create', `--title=${title}`, ...(body ? [`--body=${body}`] : []), `--base=${base}`], this.cwd);
 

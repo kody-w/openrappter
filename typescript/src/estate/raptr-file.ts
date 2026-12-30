@@ -212,19 +212,20 @@ def programs(own, left):
                 if not isinstance(about, dict) or about.get("schema") != "rapp-application/1.0" or about.get("id") != which:
                     raise ValueError("its manifest.json is not that of an application called %s" % which)
             files = {}
-            drawn = re.search(r"\\.(svg|png)$", str(about.get("icon") or ""))  # A picture of its own, or a sign.
-            for part in ("ui", "agent", "icon"):
-                if about.get(part) and (part != "icon" or drawn):
+            for part in ("ui", "agent"):
+                if about.get(part):
                     files[part] = file = os.path.realpath(os.path.join(folder, str(about[part])))
                     if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
                         raise ValueError("its %s is not there" % part)
+            icon = str(about.get("icon") or "")  # A sign, or a picture of its own. One that does not go gives way to the first letter, and costs nothing else.
+            drawn = re.search(r"\\.([a-z0-9]{3,4})$", icon.lower())
             if drawn:
-                with open(files["icon"], "rb") as f:
-                    picture = f.read(65537)
-                if len(picture) > 65536:
-                    raise ValueError("its icon is over 64 KB")
-                files["icon"] = "data:image/%s;base64,%s" % ("svg+xml" if drawn.group(1) == "svg" else "png", base64.b64encode(picture).decode())
-            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], "icon": "" if drawn else str(about.get("icon") or "")[:8], "place": about.get("place") if type(about.get("place")) is int else 100, "try": str(about.get("try") or "")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
+                picture, icon = os.path.realpath(os.path.join(folder, icon)), ""
+                if drawn.group(1) in ("svg", "png") and picture.startswith(os.path.realpath(folder) + os.sep) and os.path.isfile(picture) and os.path.getsize(picture) <= 65536:
+                    with open(picture, "rb") as f:
+                        icon = "data:image/%s;base64,%s" % ("svg+xml" if drawn.group(1) == "svg" else "png", base64.b64encode(f.read(65536)).decode())
+            words = lambda key: " ".join(re.sub("[\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]", "", str(about.get(key) or "")).split())  # Nothing turns the direction of what is read.
+            found[which] = {"id": which, "name": (words("name") or which)[:60], "summary": words("summary")[:300], "icon": icon if icon.startswith("data:") else icon[:8], "place": about.get("place") if type(about.get("place")) is int else 100, "try": words("try")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
                             "asks": [str(word).lower()[:40] for word in about.get("asks") or [] if str(word).strip()][:40] if isinstance(about.get("asks") or [], list) else [], **files}
         except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
@@ -232,19 +233,34 @@ def programs(own, left):
 
 
 def meant(apps, words):
-    """Which application a plain sentence is for: by its name, and by the words its manifest says it listens to ("asks"). The first word of a
-    sentence says most. None when it is not clear; one that thinks for itself ("thinks") takes what is left."""
-    said, best = " %s " % " ".join(re.findall(r"[\\w%]+", str(words).lower())), []
-    for which, one in apps.items():
-        if "agent" not in one:
-            continue
-        hits = [(len(word), at) for word in {one["name"].lower(), *one["asks"]} for at in [said.find(" %s " % " ".join(re.findall(r"[\\w%]+", word)))] if word.strip() and at >= 0]
+    """Which application a plain sentence is for. One that is named ("in Paint, …", "use Notes to …") is the one; else the longest of the words that
+    a manifest says it listens to ("asks"), and a word at the beginning says most. When two fit equally well it is None, and somebody is asked.
+    What fits none is for the one that thinks for itself ("thinks")."""
+    said = " ".join(str(words).lower().split())
+
+    def find(word, before="", after=""):
+        word = " ".join(word.lower().split())
+        if not re.search(r"\\w", word):
+            return None
+        open_, shut = ("" if ord(c) >= 0x2e80 or not re.match(r"\\w", c) else edge for c, edge in ((word[0], r"(?<!\\w)"), (word[-1], r"(?!\\w)")))  # Chinese and Japanese put no spaces.
+        return re.search(before + open_ + re.escape(word) + shut + after, said)
+
+    if not said:
+        return None
+    able = {which: one for which, one in apps.items() if "agent" in one}
+    named = [which for which, one in able.items() if find(one["name"], r"^(?:please )?", r"(?=\\s*(?:[:,]|$))") or find(one["name"], r"(?<!\\w)(?:in|with|use|using|open|start|ask|tell) (?:the |my )?")]
+    if named:
+        return named[0] if len(named) == 1 else None
+    best = []
+    for which, one in able.items():
+        hits = [len(word) * (3 if hit.start() == 0 or said[:hit.start()] == "please " else 1) for word in (one["name"], *one["asks"]) for hit in [find(word)] if hit]
         if hits:
-            best.append((sum(size * (3 if at == 0 or said.startswith(" please ") and at == 7 else 1) for size, at in hits), which))
+            best.append((max(hits), which))
     best.sort(reverse=True)
-    if best and (len(best) == 1 or best[0][0] > best[1][0]):
-        return best[0][1]
-    return next((which for which, one in apps.items() if one["thinks"] and "agent" in one), None)
+    if best:
+        return best[0][1] if len(best) == 1 or best[0][0] > best[1][0] else None
+    thinks = [which for which, one in able.items() if one["thinks"]]
+    return thinks[0] if len(thinks) == 1 else None
 
 
 def did(room, app, given, out):
@@ -280,11 +296,11 @@ def computer(room):
         base.BasicAgent.__init__(self, self.name, about)
 
     def perform(self, app="", input=None, **more):
-        if not str(app or "").strip() and input:  # Nobody has to know which application does it.
-            words = input.get("ask") if isinstance(input, dict) else input
-            app = meant(apps, words) or ""
+        if not str(app or "").strip() and input:  # Nobody has to know which application does it. Plain words only: fields are for one that is named.
+            words = input.get("ask") if isinstance(input, dict) and len(input) == 1 else input
+            app = meant(apps, words) or "" if isinstance(words, str) and not re.match(r"\\s*[\\[{]", words) else ""
             if not app:
-                return "It is not clear which application that is for. There are: %s." % ", ".join("%s (%s)" % (one["name"], one["summary"]) for one in apps.values())
+                return "It is not clear which application that is for. Name one in app. There are: %s." % ", ".join("%s (%s)" % (one["name"], one["summary"]) for one in apps.values())
             input = {"ask": words}
         one = apps.get(app) or next((each for each in apps.values() if each["name"].lower() == str(app).strip().lower()), None)
         if not one:
@@ -885,7 +901,7 @@ def screen():
                 for which in apps:
                     tickets.setdefault(which, secrets.token_urlsafe(16))
                 return self.say(200, json.dumps({"who": NAME, "name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left, "did": lately(), "films": kept(),
-                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "icon": one["icon"], "try": one["try"], "page": "/page/" + tickets[which]} for which, one in sorted(apps.items(), key=lambda it: it[1]["place"]) if "ui" in one]}))
+                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "icon": one["icon"], "try": one["try"], "asks": "agent" in one and bool(one["asks"] or one["try"] or one["thinks"]), "page": "/page/" + tickets[which]} for which, one in sorted(apps.items(), key=lambda it: it[1]["place"]) if "ui" in one]}))
             for which, ticket in tickets.items():  # The page's own address says nothing that opens anything else.
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:
@@ -908,15 +924,17 @@ def screen():
                 asked = json.loads(self.rfile.read(int(size)))
                 if self.path == "/film":
                     return self.say(200, json.dumps(film(asked)))
-                if not asked.get("app"):
+                given = asked["args"] if isinstance(asked.get("args") or {}, dict) and asked.get("args") else {}
+                if asked.get("box") or not asked.get("app"):
                     here = programs(own, {})
-                    asked["app"] = meant(here, str((asked.get("args") or {}).get("ask") or ""))
-                    if not asked["app"]:
+                    asked["app"] = asked.get("app") or meant(here, str(given.get("ask") or ""))
+                    if asked["app"] not in here:
                         return self.say(200, json.dumps({"error": "I am not sure which application that is for. Choose one below."}))
-                    chosen = {"app": asked["app"], "stay": here[asked["app"]]["answers"]}  # What answers is read where it was asked.
-                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    one = here[asked["app"]]
+                    chosen = {"app": asked["app"], "name": one["name"], "stay": one["answers"] or "ui" not in one}  # What answers, or has no page, is read where it was asked.
+                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": given}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 said = json.loads(ran.stdout)
-            except (KeyError, TypeError, ValueError, RecursionError):
+            except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
                 said = {"status": "error", "response": "It gave no answer."}
             self.say(200, json.dumps({**chosen, **({"result": said["response"]} if said["status"] == "success" else {"error": said["response"]})}))
 

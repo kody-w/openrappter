@@ -4,6 +4,7 @@
  * chat.send → agent wiring, event broadcasting
  */
 
+import { Once, type Answer } from './once.js';
 import { watchPresence } from '../visits/presence.js';
 import { busy, duringTask } from '../lan/activity.js';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -63,6 +64,7 @@ const chatQuestion = z.object({
   user_input: words.optional(), message: words.optional(), query: words.optional(),
   conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
   session_id: z.string().trim().min(1).max(200).nullish(),
+  idempotency_key: z.string().max(200).nullish(),
 }).refine(q => q.user_input ?? q.message ?? q.query);
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
@@ -144,6 +146,9 @@ export class GatewayServer {
   private sessionStore = new Map<string, ChatSession>();
   /** Answers being written now, by run. */
   private answering = new Map<string, { sessionKey: string; stop(): void }>();
+  private once = new Once();
+  /** The sign-in that a program began here (`/login`), until it is done. */
+  private signingIn?: string;
   private channelRegistry?: {
     getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; failed?: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
     sendMessage(request: SendMessageRequest): Promise<void>;
@@ -556,7 +561,7 @@ export class GatewayServer {
               res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: `Method not found: ${parsed.method}` } }));
             }
           } else {
-            const { status, answer } = await this.answerChat(parsed);
+            const { status, answer } = await this.answerPath(req.url?.split('?')[0], parsed);
             res.writeHead(status);
             res.end(JSON.stringify(answer));
           }
@@ -1183,7 +1188,39 @@ export class GatewayServer {
    * `{ response, session_id, agent_logs, model, requested_model, voice_mode }`. The menu bar app and other local programs talk to this gateway so. A conversation with an
    * id is kept with the others, so every window shows it; without one the question stands alone.
    */
-  private async answerChat(asked: unknown): Promise<{ status: number; answer: object }> {
+  private async answerChat(asked: unknown): Promise<Answer> {
+    const key = (asked as { idempotency_key?: unknown } | null)?.idempotency_key;
+    return typeof key === 'string' && key.trim() && key.length <= 200
+      ? this.once.ask(key, JSON.stringify(asked), signal => this.think(asked, signal))
+      : this.think(asked);
+  }
+
+  /** What a Brainstem answers beside a question: signing in, and calling off a question by its key. Anything else is a question. */
+  private async answerPath(path: string | undefined, asked: unknown): Promise<Answer> {
+    const call = (method: string, params: object) => this.methods.get(method)?.handler(params, {
+      id: 'http', connectedAt: new Date().toISOString(), authenticated: true, subscriptions: new Set(), lastActivity: Date.now(), metadata: {},
+    });
+    if (path === '/chat/stop') return { status: 200, answer: { stopped: this.once.stop(String((asked as { key?: unknown } | null)?.key ?? '')) } };
+    if (path === '/login') {
+      try {
+        const begun = await call('auth.login', {}) as { userCode: string; verificationUri: string; deviceCode: string } | undefined;
+        if (!begun) return { status: 503, answer: { error: 'This gateway cannot sign in' } };
+        this.signingIn = begun.deviceCode;
+        return { status: 200, answer: { user_code: begun.userCode, verification_uri: begun.verificationUri } };
+      } catch (error) {
+        return { status: 200, answer: { error: error instanceof Error ? error.message : 'GitHub did not answer' } };
+      }
+    }
+    if (path === '/login/poll') {
+      if (!this.signingIn) return { status: 200, answer: { status: 'expired', error: 'No login in progress. Please try again.' } };
+      const { status, error } = await call('auth.poll', { deviceCode: this.signingIn }) as { status: string; error?: string };
+      if (status !== 'pending') this.signingIn = undefined;
+      return { status: 200, answer: { status: status === 'success' ? 'ok' : status, ...(error ? { error } : {}) } };
+    }
+    return this.answerChat(asked);
+  }
+
+  private async think(asked: unknown, signal?: AbortSignal): Promise<Answer> {
     const read = chatQuestion.safeParse(asked);
     if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }.' } };
     const { conversation_history: told, session_id: id } = read.data;
@@ -1219,7 +1256,8 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id });
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(signal ? { signal } : {}) });
+      if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // Nothing of it is kept.
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');

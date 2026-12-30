@@ -156,11 +156,14 @@ python3 zz_raptr_maker_agent.py --screen        # the same without OpenRappter
 - **However many there are, they are one tool.** The AI sees `Computer` with their names, and hears what one of them takes when it asks.
   A room without applications has no such tool.
 - **They come as files, from wherever you have them**: a stick, a private repository, another room. OpenRappter ships none and knows none by name.
-- **On the screen each page is in a frame of its own** that can reach neither the internet, nor your other pages, nor another application.
-  It can do one thing: ask its own agent.py, by the messages of the RAPP standard (`rapp:invoke`, `rapp:get_cartridge`). What needs the
-  internet in the page itself does not work here.
+- **On the screen each page is in a frame of its own** that cannot load anything from the internet, read your other pages or call
+  another application's agent.py. It can ask its own, by the messages of the RAPP standard (`rapp:invoke`, `rapp:get_cartridge`). Everything has
+  to be in the one page: no files beside it, no `localStorage`, no `confirm()`.
+- **That holds for mistakes, and not for a page that is out to do harm.** A browser has a way for calls between people (WebRTC) that this cannot
+  close, and through it such a page could send away what it knows. It could also send another page a message that looks like an answer, so a
+  page should take answers from `event.source === parent` only.
 - **The screen is on this computer only**, at an address with a key that is new each time, and only while the command runs. It ends when the AI is taken out.
-- A frame holds the page and not the agent.py: that is a program with your rights, like any agent. Copy only those you trust.
+- A frame holds the page and not the agent.py: that is a program with your rights, like any agent. Copy only applications that you trust.
 - What an application keeps lies in the room's folder when it saves beside itself, as those for a Brainstem do. It is not in the AI's history yet.
 
 ## A room for several

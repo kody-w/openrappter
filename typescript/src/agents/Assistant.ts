@@ -29,6 +29,7 @@ import {
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { asking } from '../gateway/limits.js';
+import { FEW, inShort, needed, OPEN, opened, openTool } from './needed.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
@@ -268,8 +269,7 @@ const now = learn.getLoadedAgents();
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    // Build tools from agent metadata
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     // Ensure workspace exists (idempotent, cheap after first call)
     await ensureWorkspace(this.workspaceDir);
@@ -314,7 +314,7 @@ const now = learn.getLoadedAgents();
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
 
       let response;
       try {
@@ -398,7 +398,7 @@ const now = learn.getLoadedAgents();
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
 
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     await ensureWorkspace(this.workspaceDir);
     const workspaceFiles = await loadWorkspaceFiles(this.workspaceDir);
@@ -431,7 +431,7 @@ const now = learn.getLoadedAgents();
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
       history = this.compactHistory(history, key);
       if (rounds === 1) userMessage = history[history.length - 1];
 
@@ -670,6 +670,7 @@ const now = learn.getLoadedAgents();
       tool_result_fingerprint: fingerprintText(content),
     });
     const agentName = tc.function.name;
+    if (agentName === OPEN && !this.agents.has(OPEN)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
@@ -714,14 +715,15 @@ const now = learn.getLoadedAgents();
   }
 
   /** Convert agent metadata into OpenAI-compatible tool definitions */
-  private buildTools(): Tool[] {
+  private buildTools(transcript: Message[]): Tool[] {
     this.takeInLearned();
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
     for (const [name, agent] of this.agents) {
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(offered).map(agent => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent));
+    const all = [...this.agents.values()].filter(offered), now = needed(all, transcript);
+    return [...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent)), ...(now.length < all.length ? [openTool] : [])];
   }
 
   /** Build the system prompt content */
@@ -729,9 +731,9 @@ const now = learn.getLoadedAgents();
     // A rappter of its own goes by its own name, not by the one the owner gave the main one.
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
-    const agentList = Array.from(this.agents.values())
-      .filter(offered)
-      .map((a) => `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
+    const all = [...this.agents.values()].filter(offered), many = all.length > FEW;
+    const agentList = (many ? 'You have some of these at hand. Any other one you get with Tools.\n' : '') + all
+      .map((a) => many && !(a instanceof RappterAgent) ? inShort(a) : `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 
     const memoryBlock = memoryContext

@@ -42,7 +42,18 @@ def take_in(changelog, found):
     return changelog[:start] + part + changelog[end:]
 
 
+def notes(changelog, version):
+    """What the release page says: the words above the first heading of that version, or all of it when there are none."""
+    found = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+    if not found or not found[1].strip():
+        raise SystemExit(f"CHANGELOG.md says nothing about {version}")
+    return re.split(r"^### ", found[1], maxsplit=1, flags=re.M)[0].strip() or found[1].strip()
+
+
 def main():
+    if sys.argv[1:2] == ["--notes"]:
+        print(notes((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), sys.argv[2]))
+        return
     found, files = gather(ROOT / "changes")
     if "--take-in" not in sys.argv[1:]:
         print("\n\n".join(f"### {name}\n\n" + "\n".join(lines) for name, lines in found.items() if lines) or "No changes.")

@@ -30,7 +30,9 @@ jobs:
         run: swift build --product RunTests && .build/debug/RunTests
 
       - name: Build universal binary + DMG
-        run: VERSION=${{ steps.version.outputs.version }} bash scripts/build-mac-app.sh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash scripts/build-mac-app.sh
 
       - name: Upload DMG as release asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -58,3 +60,4 @@ jobs:
             ```
           files: macos/dist/OpenRappter-${{ steps.version.outputs.version }}.dmg
           fail_on_unmatched_files: true
+          make_latest: 'false' # That is the app's (4.x).

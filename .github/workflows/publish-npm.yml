@@ -50,6 +50,13 @@ jobs:
         working-directory: typescript
         run: npm publish --dry-run --provenance --access public
 
+      # The same tag makes the release page (release.yml). A number on npm can never be used again.
+      - name: The tag names the version in the package
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "v$(node -p "require('./typescript/package.json').version")" = "$TAG"
+
       - name: Publish to npm
         if: inputs.dry_run != true
         working-directory: typescript

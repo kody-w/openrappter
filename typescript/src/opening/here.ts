@@ -9,6 +9,7 @@ import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
 import { loadConfig, loadEnv, saveConfig } from '../env.js';
 import { build } from '../estate/build.js';
+import { choose, chosen, wake } from '../estate/everywhere.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '../local-setup.js';
@@ -108,6 +109,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
+    kept: () => chosen(homeDir()).keep,
+    keep: () => { choose(homeDir(), { keep: true }); wake(homeDir()); },
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {

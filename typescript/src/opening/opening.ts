@@ -41,6 +41,9 @@ export interface Hands {
   alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
+  /** Does it keep the agents and skills here in order already? */
+  kept(): boolean;
+  keep(): void;
   /** Is it running now, and does it come back after a restart? */
   running(): Promise<boolean>;
   stayOn(): Promise<string | undefined>;
@@ -202,25 +205,32 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
     if (!thinker) ui.say(ALONE);
   } else ui.say(ALONE);
 
-  const look = await ui.yes(`May I look for agents and skills you already have on this computer? I only read.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`);
-  if (look === null) return ui.bye(later);
-  if (look) {
-    const l = ui.busy('Looking'), p = await hands.look().catch(() => null);
-    const agents = p?.rappters.reduce((n, r) => n + r.agents.length, 0) ?? 0, skills = p?.rappters.reduce((n, r) => n + r.skills.length, 0) ?? 0;
-    if (!p) l.stop('I could not finish looking. Any time: raptr estate');
-    else if (!agents && !skills) l.stop('None yet. Say "make an agent that…" and I write you one.');
-    else {
-      l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
-      const make = await ui.yes(`Shall I make ${p.rappters.length === 1 ? 'a rappter' : `${p.rappters.length} rappters`} of them: ${list(p.rappters.map(r => r.name))}? Your files stay where they are.`);
-      if (make === null) return ui.bye(later);
-      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); }
+  // One yes for all of it: finding, sorting, keeping in order, and staying on, without which nothing is kept.
+  const on = await hands.running();
+  let stay: boolean | null = false;
+  if (!hands.kept()) {
+    const care = await ui.yes(`Shall I look after the agents and skills on this computer? I find them, make rappters of copies, and ${on ? '' : 'stay on in the background, also after a restart, to '}sort in what is new, which can then run as part of a rappter. Your files stay where they are, and one command takes the rappters back.${process.platform === 'darwin' ? ' macOS may ask you about a folder or two.' : ''}`);
+    if (care === null) return ui.bye(later);
+    if (care) {
+      stay = true;
+      const l = ui.busy('Looking'), p = await hands.look().catch(() => null);
+      const agents = p?.rappters.reduce((n, r) => n + r.agents.length, 0) ?? 0, skills = p?.rappters.reduce((n, r) => n + r.skills.length, 0) ?? 0;
+      if (!p) l.stop('I could not finish looking, and try again in the background.');
+      else if (!agents && !skills) l.stop('None yet. Say "make an agent that…" and I write you one.');
+      else {
+        l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
+        try { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"`); }
+        catch (error) { ui.say(`I could not make rappters of them: ${error instanceof Error ? error.message : error}. Any time: raptr estate`); }
+      }
+      hands.keep();
+      ui.say('From now on I keep them in order. Take the rappters back: raptr estate undo        Only stop: raptr estate keep off');
     }
   }
 
   // Last, so that it starts with everything that is there by now.
-  if (!await hands.running()) {
-    const stay = await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
-    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: raptr gateway start` : 'I stay on.'); }
+  if (!on) {
+    stay ||= await ui.yes('Shall I stay on in the background, also after a restart? Then I can remind you and be reached from your other computers.');
+    if (stay) { const s = ui.busy('Settling in'), wrong = await hands.stayOn().catch(error => String(error instanceof Error ? error.message : error)); s.stop(wrong ? `I could not stay on: ${wrong}. Try: raptr gateway start` : 'I stay on, also after a restart. To change that: raptr gateway autostart off'); }
   }
   await hands.done();
   ui.bye(thinker ? 'Talk to me: raptr        More, when you want it: raptr onboard --more' : later);

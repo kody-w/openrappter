@@ -210,6 +210,12 @@ it('a room for any folder name, with no more at hand than at home, by whom the p
   expect(dirs('zoo-room.maker').filter(n => n.endsWith('_agent.py'))).toHaveLength(MOST_TOOLS); expect(dirs('zoo-room.maker', 'more')).toHaveLength(7); expect(dirs('zoo-room.maker')).toContain('lib'); expect(dirs('zoo-room.maker')).not.toContain('mine_agent.py');
   expect([...dirs('zoo-room.maker'), ...dirs('zoo-room.maker', 'more')]).toContain('zoo_Mail_agent.py'); expect(dirs('zoo-room.organizer')).toEqual([]); expect(dirs('constructor-room.organizer')).toEqual(['constructor_Mail_agent.py']);
 });
+it('taken back, a room leaves nothing behind, also of who brought it no agent', async () => {
+  put('work/film/.git/HEAD', 'x'); put('work/film/cut_agent.py', agent('Cut', 'Cuts a video')); put('work/film/bill_agent.py', agent('Bill', 'Writes an invoice'));
+  for (const name of ['mail', 'calendar']) put(`work/film/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Sort the e-mail\n---\nx`);
+  expect(build(home, await look()).rooms).toHaveLength(1); expect(readdirSync(join(home, 'rappters')).filter(id => id.startsWith('film-room.')).some(id => !readdirSync(join(home, 'rappters', id, 'agents')).length)).toBe(true);
+  undo(home); expect(readdirSync(join(home, 'rappters'))).toEqual([]);
+});
 it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
   const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);
   for (const [project, n] of [['film', 1], ['shop', 2]] as const) {

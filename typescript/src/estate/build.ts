@@ -320,6 +320,8 @@ function undoAlone(home: string, now: Date): Undone {
       mkdirSync(dirname(s.from), { recursive: true }); move(s.to, s.from); back++;
     }
   }
+  // Whoever brought nothing to a room has an empty folder there, which no file above led to.
+  for (const s of last.steps) if (s.do === 'made' && s.room && dirname(s.path) === join(home, 'souls')) for (const at of ['agents', '']) try { rmdirSync(join(home, 'rappters', basename(s.path, '.json'), at)); } catch { /* Not empty, or not there. */ }
   last.undone = now.toISOString(); write(home, all);
   return { what: last.what, back, kept, ...(rooms.length ? { rooms } : {}) };
 }

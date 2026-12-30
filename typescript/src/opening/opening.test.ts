@@ -13,7 +13,7 @@ async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
   await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
-    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), kept: () => false, keep: () => { did.push('keep'); }, running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
 }
 
@@ -108,7 +108,7 @@ it('does not end with a model that just failed', async () => {
 it('asks once who else could think when somebody only presses Enter', async () => {
   const hands = { alone: async () => 'Fine.', think: async () => { throw new Error('HTTP 503'); } };
   const { asked, lines, local } = await go({ found: { token: 't' }, say: ['', '', 'model', false], hands });
-  expect(asked.map(a => a.slice(0, 24))).toEqual(['? What can I do for you? ', '? Anything else? Enter go', '? I need something to thi', '? May I look for agents a'].map(a => a.slice(0, 24))); expect(local?.model).toBe('qwen3:8b'); expect(lines.at(-1)).toContain('Talk to me');
+  expect(asked.map(a => a.slice(0, 24))).toEqual(['? What can I do for you? ', '? Anything else? Enter go', '? I need something to thi', '? Shall I look after the '].map(a => a.slice(0, 24))); expect(local?.model).toBe('qwen3:8b'); expect(lines.at(-1)).toContain('Talk to me');
   expect((await go({ found: { token: 't', closed: 'Dec 31', pack: [member] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { ...hands, there: async () => false } })).lines[0]).toContain('Until then I look for another one');
 });
 
@@ -124,17 +124,28 @@ it('with nothing here: sign in with a code, or not now, and a failed sign-in ask
   const failed = await go({ say: ['github', 'later', false], hands: { signIn: async () => { throw new Error('the code ran out'); } } }); expect(failed.lines).toContain('That did not work: the code ran out'); expect(failed.asked.filter(l => l.includes('think with'))).toHaveLength(2);
 });
 
-it('asks before it looks and before it makes anything, and Ctrl-C ends it with the way back', async () => {
-  let looked = 0, built = 0;
-  const p = { ...empty, rappters: [{ id: 'maker', name: 'Maker', agents: [{}, {}], skills: [{}] }] } as unknown as Plan, hands = { look: async () => { looked++; return p; }, build: () => { built++; return { names: ['Maker'], first: 'maker' }; } };
-  const no = await go({ found: { token: 't' }, say: ['hi', '', false], hands }); expect([looked, built]).toEqual([0, 0]); expect(no.lines.at(-1)).toContain('Talk to me');
-  const yes = await go({ found: { token: 't' }, say: ['hi', '', true, true], hands }); expect([looked, built]).toEqual([1, 1]); expect(yes.lines).toContain('You have 2 agents and 1 skill here.');
+const some = { ...empty, rappters: [{ id: 'maker', name: 'Maker', agents: [{}, {}], skills: [{}] }] } as unknown as Plan;
+it('one yes finds, sorts, keeps in order and stays on; a no does none of it', async () => {
+  const seen: string[] = [], hands = { look: async () => { seen.push('look'); return some; }, build: () => { seen.push('build'); return { names: ['Maker'], first: 'maker' }; }, running: async () => false };
+  const no = await go({ found: { token: 't' }, say: ['hi', '', false, false], hands }); expect(seen).toEqual([]); expect(no.did).toEqual(['done', 'done']); expect(no.lines.at(-1)).toContain('Talk to me');
+  const yes = await go({ found: { token: 't' }, say: ['hi', '', true], hands }); expect(seen).toEqual(['look', 'build']); expect(yes.did).toEqual(['done', 'keep', 'stay', 'done']);
+  expect(yes.lines).toContain('You have 2 agents and 1 skill here.'); expect(yes.lines.join('\n')).toContain('raptr estate undo'); expect(yes.asked).toHaveLength(3);
+  for (const said of ['stay on in the background', 'can then run', 'Your files stay']) expect(yes.asked[2]).toContain(said); // What the yes covers is in the question.
   const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: raptr onboard'); expect(out.did).toEqual([]);
 });
 
-it('stays on only when the person says so', async () => {
-  const hands = { running: async () => false };
-  expect((await go({ found: { token: 't' }, say: ['hi', '', false, false], hands })).did).not.toContain('stay'); expect((await go({ found: { token: 't' }, say: ['hi', '', false, true], hands })).did).toContain('stay');
+it('does not ask again for what was said, and does not speak of staying on when it runs', async () => {
+  const again = await go({ found: { token: 't' }, say: ['hi', ''], hands: { kept: () => true } }); expect(again.asked).toHaveLength(2); expect(again.did).not.toContain('keep');
+  expect((await go({ found: { token: 't' }, say: ['hi', '', false] })).asked[2]).not.toContain('background');
+});
+
+it('keeps in order also when there is nothing yet, or looking or making fails', async () => {
+  for (const hands of [{}, { look: async () => { throw new Error('slow'); } }, { look: async () => some, build: () => { throw new Error('busy'); } }]) expect((await go({ found: { token: 't' }, say: ['hi', '', true], hands })).did).toEqual(['done', 'keep', 'done']);
+});
+
+it('stays on without the rest when only that is wanted', async () => {
+  const hands = { running: async () => false }, { did } = await go({ found: { token: 't' }, say: ['hi', '', false, true], hands });
+  expect(did).toContain('stay'); expect(did).not.toContain('keep');
 });
 
 it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });

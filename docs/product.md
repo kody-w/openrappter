@@ -22,7 +22,7 @@ Each line is tried on a computer with a real mess on it, not argued. *Today* is 
 | | It holds when | Today |
 |---|---|---|
 | **1. Just ask** | A question in the chat, in the terminal or on the phone goes to the AI that has the tools for it, without a name or a command. | Yes, seen with a stand-in for the model: the main chat gives the question to the rappter whose work it is. Not yet seen with a real one over weeks. |
-| **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | Partly. `raptr onboard` asks whether it may look, and then whether to make rappters of what it found. Afterwards looking again and loading one are commands, and a new computer is not asked. |
+| **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | Partly. `raptr onboard` asks one question, and finding, sorting, keeping in order and staying on follow from the yes. Loading one is a command, and a new computer is not asked. |
 | **3. In every AI** | Claude Code, Copilot and the others have the same sorted set, each only what helps it, and nobody copied anything. | Partly. `raptr tools` gives them what OpenRappter can do, after a step by hand in each. Keeper, installed separately, connects itself to several of them. |
 | **4. It follows use** | What helps is at hand, what never runs steps back, and nothing is deleted. | No. It sorts by what a part is for and by project, and the newest are at hand. |
 | **5. All of it** | Memories, instruction files, connections and old chats count too. One question finds what any of them knows. | No. Agents and skills only. |

@@ -1,0 +1,56 @@
+# The product
+
+**You install OpenRappter once and then use it. It keeps everything your AIs are made of in order, on all your computers, and the right one answers when you ask.**
+
+That is its whole job. This page says what the job is and how we know that it is done. A change that does not bring one of the lines below closer waits.
+
+## Whom it is for
+
+Somebody with more than one AI and more than one computer. Agents lie in projects and in Downloads, skills in the folders of three programs, and what one AI was told the others do not know. They do not want to learn a tool that sorts this. They want it to be sorted.
+
+## What they do
+
+1. They install it and say yes once.
+2. They ask for things.
+
+Everything else is ours. A command may exist for those who want to look closer, but nobody may need it.
+
+## What must hold
+
+Each line is tried on a computer with a real mess on it, not argued. *Today* is what a person finds on `main` as of 30 December 2026.
+
+| | It holds when | Today |
+|---|---|---|
+| **1. Just ask** | A question in the chat, in the terminal or on the phone goes to the AI that has the tools for it, without a name or a command. | No. The main chat answers with its own tools. One of your rappters answers only when it is named or loaded. |
+| **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | No. Searching is a command, making the rappters is a yes, and loading one is a command. |
+| **3. In every AI** | Claude Code, Copilot and the others have the same sorted set, each only what helps it, and nobody copied anything. | Partly. `raptr tools` gives them what OpenRappter can do, after a step by hand in each. |
+| **4. It follows use** | What helps is at hand, what never runs steps back, and nothing is deleted. | No. It sorts by name and description, and the newest are at hand. |
+| **5. All of it** | Memories, instruction files, connections and old chats count too. One question finds what any of them knows. | No. Agents and skills only. |
+| **6. It mends** | What is broken is found before it is needed, and mended or named. Versions that drifted apart become one. A password in a file is pointed out. | Partly. Files that may hold a password are left out and named. |
+| **7. Nothing is lost** | A new computer has the AIs, their rooms and what they remember within ten minutes. | No. |
+| **8. It says so quietly** | One short note a week: what was sorted, what was mended, what needs you. One undo takes it back. | Partly. There is a log and an undo, and nobody is told. |
+
+## The one number
+
+**How often somebody had to do something in the first 30 days, apart from asking for things.** One is perfect: the yes. An approval that protects them counts too, so each must be worth it. Of two changes, take the one that lowers this number more.
+
+It goes with the measure in [Growth](growth.md#what-it-must-still-do): seven days in which nobody has to touch it.
+
+## What never gives way
+
+- **Theirs stays theirs.** Files are copied and never deleted, and what they changed or moved stays as they left it.
+- **Every step can be taken back.**
+- **A person decides what runs.** Found is not the same as started. Code from another computer runs after a yes and not before.
+- **Private stays private.** What may hold a password stays where it is, and so does what belongs to others.
+- **It works when the network, the model or a computer is away,** with what is there.
+- **It is honest.** It says what it did not find, did not try or could not do.
+
+## What it is not
+
+- Not one more AI that wants to win over the others. It looks after all of them ([Rars](rars.md)).
+- Not a place in the cloud. Everything lies on the person's own computers.
+- Not a set of commands. When a wish can only be met with a new command, look once more.
+
+## How it is built
+
+One line at a time, from the top. For each: try it as a person would, write down where that fails, mend it, have somebody else try to break it, and then change the *Today* column. Only something that was seen to work changes that column. When all eight hold on a stranger's computers, the job is done, and what is left is keeping it so.

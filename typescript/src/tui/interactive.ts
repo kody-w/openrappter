@@ -12,6 +12,7 @@ import { forSpeech, speakAloud } from '../channels/speak.js';
 import { withoutAi } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
 import { homeDir } from '../lan/peers.js';
+import { typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { Chat, kept, setVoice } from '../terminal/chats.js';
@@ -229,7 +230,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; flush(); draw(); }, chat.id, signal, hear);
+      const answer = await byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; flush(); draw(); }, chat.id, signal, hear));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -315,6 +316,6 @@ async function plainLoop({ assistant, agents, input = process.stdin }: Interacti
     if (asked === '/quit' || asked === '/exit') break;
     if (asked === '/new') { assistant.clearConversation(key); continue; }
     if (!asked) continue;
-    console.log(await assistant.getResponse(asked, undefined, undefined, key).then(({ content }) => shown(content).text, error => whenNoAnswer(asked, error, agents)));
+    console.log(await byHand.run(asked, () => assistant.getResponse(asked, undefined, undefined, key)).then(({ content }) => shown(content).text, error => whenNoAnswer(asked, error, agents)));
   }
 }

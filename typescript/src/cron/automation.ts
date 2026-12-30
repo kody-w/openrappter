@@ -8,7 +8,7 @@ import { command, exactly, readable } from '../gateway/plain.js';
 import { nobodyThought } from '../agents/RappterAgent.js';
 import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
-import { waitsForCard, type Waiting } from '../security/ask-first.js';
+import { typed, waitsForCard, type Waiting } from '../security/ask-first.js';
 import type { CronService } from './service.js';
 import { JobWaits, type CronJob } from './types.js';
 
@@ -115,7 +115,7 @@ export class Automation {
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
     this.running.add(job.id); this.removed.delete(job.id);
-    try { return await this.once(job, main); } finally { this.running.delete(job.id); }
+    try { return await typed.run('', () => this.once(job, main)); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
   }
   private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     const over = () => this.change(k => { delete k.waiting[job.id]; });

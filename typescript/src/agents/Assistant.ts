@@ -28,6 +28,7 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
@@ -698,7 +699,7 @@ const now = learn.getLoadedAgents();
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
       // A rappter thinks with what this chat thinks with, and stops with it.
-      const result = await (agent instanceof RappterAgent ? asking.run({ signal, thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
+      const result = await (agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

@@ -5,6 +5,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Chat } from './chats.js';
 import { doing, outcome, shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
+import { typed } from '../security/ask-first.js';
 import { clean, tame } from '../tui/screen.js';
 import { didIt, withoutAi } from '../chat.js';
 
@@ -28,7 +29,7 @@ export async function answerOnce(assistant: Assistant, chat: Chat, task: string,
   const all = (words: string) => [given, words].filter(part => part.trim()).join('\n\n');
   assistant.setCharacter({ voice: false });
   assistant.recall(chat.id, chat.messages.map(({ role, content }) => ({ role: role as 'user' | 'assistant', content })));
-  const { content, steps = [], agentLogs, model } = await assistant.getResponseStreaming(all(withFiles(task).text), () => {}, chat.id, undefined, hear), answer = tame(shown(content).text).trim();
+  const { content, steps = [], agentLogs, model } = await typed.run(task, () => assistant.getResponseStreaming(all(withFiles(task).text), () => {}, chat.id, undefined, hear)), answer = tame(shown(content).text).trim();
   if (!answer) throw new Error('The AI sent back an empty answer.');
   chat.add(all(task), answer, agentLogs, model);
   return { answer, steps, model };

@@ -29,7 +29,7 @@ import {
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { asking } from '../gateway/limits.js';
-import { FEW, inShort, needed, OPEN, opened, openTool } from './needed.js';
+import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
@@ -309,8 +309,9 @@ const now = learn.getLoadedAgents();
 
     // Tool-call loop
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
@@ -345,6 +346,7 @@ const now = learn.getLoadedAgents();
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
           add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -426,8 +428,9 @@ const now = learn.getLoadedAgents();
     add(history, userMessage);
 
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
@@ -509,6 +512,7 @@ const now = learn.getLoadedAgents();
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
           add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         continue;
       }
@@ -660,6 +664,9 @@ const now = learn.getLoadedAgents();
     }
   }
 
+  /** Whether this is the call that gets other tools out, and no work itself. */
+  private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
+
   /** Execute a single tool call by dispatching to the matching agent */
   private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
@@ -670,7 +677,7 @@ const now = learn.getLoadedAgents();
       tool_result_fingerprint: fingerprintText(content),
     });
     const agentName = tc.function.name;
-    if (agentName === OPEN && !this.agents.has(OPEN)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
+    if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
@@ -723,7 +730,8 @@ const now = learn.getLoadedAgents();
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
     const all = [...this.agents.values()].filter(offered), now = needed(all, transcript);
-    return [...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent)), ...(now.length < all.length ? [openTool] : [])];
+    // First: a service that takes only some of them leaves out the last.
+    return [...(now.length < all.length ? [openTool(opener(all))] : []), ...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent))];
   }
 
   /** Build the system prompt content */
@@ -732,7 +740,7 @@ const now = learn.getLoadedAgents();
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
     const all = [...this.agents.values()].filter(offered), many = all.length > FEW;
-    const agentList = (many ? 'You have some of these at hand. Any other one you get with Tools.\n' : '') + all
+    const agentList = (many ? `You can use every one of these. When one is not among your tools, call ${opener(all)} with its name first, and then use it. Never say that you do not have it.\n` : '') + all
       .map((a) => many && !(a instanceof RappterAgent) ? inShort(a) : `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 

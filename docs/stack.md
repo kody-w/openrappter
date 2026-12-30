@@ -78,9 +78,10 @@ the entire concept" ([RAPP constitution, article XIV](https://github.com/kody-w/
   `BRAINSTEM_MEMORY_PATH` point there. An agent that is given a `user_guid` gets the room's, not one that the model made up.
 - **Work that goes on after the answer** is still that call's, and still in that room: threads, timers and thread pools are waited for, up to
   a quarter of an hour. A daemon thread, which does not say whether it still works, gets ten seconds. What has to run longer is started as a
-  program of its own. What an agent keeps only in memory is gone with the call; what counts is what it saved.
+  program of its own. What is still under way when the AI is taken out ends there, and a tool that never ends runs until the Brainstem stops. What an agent keeps only in memory is gone with the call; what counts is what it saved.
 - Two calls in one room at once share the Brainstem's lock for each file, so its memory agents lose nothing.
-- **When a room cannot open, the call says so.** The plain Brainstem does not answer in its place, because it would tell everybody what it heard.
+- **When a room cannot open, the call says so.** The plain Brainstem does not answer in its place, because it would tell everybody what it heard. The one
+  exception is a Brainstem that cannot even read the door, such as one that is out of open files: it skips a file it cannot read, and answers itself.
 
 | What | Where |
 |---|---|

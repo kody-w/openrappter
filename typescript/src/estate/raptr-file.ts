@@ -118,6 +118,11 @@ def shared_lock(plain, folder):
             if depth > 1:
                 held.__dict__[self.name] = depth - 1, f
             else:
+                try:  # Said, and not only closed: a program that was split off meanwhile has the file open too.
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                except ImportError:
+                    pass
                 f.close()
             return self.inner.__exit__(*error)
     return Lock
@@ -282,13 +287,21 @@ def room(at):
         mouth.write(json.dumps(said) + "\\n")
         mouth.flush()
     ended.append(time.monotonic())
-    # Threads are waited for, and Python itself waits for its thread pools. A daemon does not say whether it still works, so it gets ten seconds.
-    while True:
-        others = [thread for thread in threading.enumerate() if thread not in mine]
-        pools = getattr(sys.modules.get("concurrent.futures.thread"), "_threads_queues", {})
-        if not [one for one in others if not one.daemon and one not in pools] and (time.monotonic() - ended[0] > 10 or not [one for one in others if one.daemon]):
-            return
-        time.sleep(.05)
+    # Threads and pools are waited for: a pool's thread is idle when it waits for its next job. A daemon does not say whether it still works,
+    # so it gets ten seconds. Looked at twice, for what is just being handed from one to the other.
+    quiet = 0
+    while quiet < 2:
+        pools, frames = getattr(sys.modules.get("concurrent.futures.thread"), "_threads_queues", {}), sys._current_frames()
+
+        def works(thread):
+            if thread in pools:
+                frame = frames.get(thread.ident)
+                return not pools[thread].empty() or (frame is not None and frame.f_code.co_name != "_worker")
+            if thread.daemon:
+                return time.monotonic() - ended[0] <= 10
+            return bool(getattr(thread, "pending_work_items", True))  # What a pool of processes still has to do.
+        quiet = 0 if any(works(thread) for thread in threading.enumerate() if thread not in mine) else quiet + 1
+        time.sleep(.02)
 
 
 # ---- The door: this file, read by the Brainstem for each call.
@@ -390,12 +403,17 @@ class Room:
                 self.said.put(json.loads(line))
         except ValueError:  # Cut off in the middle of a word.
             pass
+        self.it.stdout.close()
 
     def see(self):
         """Waits for the process and not for the end of what it says: a program that an agent started can hold that open."""
         self.it.wait()
         time.sleep(.2)  # What it still said is heard first.
         self.said.put(None)
+        try:  # Now, and not when Python happens to tidy up: a Brainstem out of open files cannot even read this door.
+            self.it.stdin.close()
+        except OSError:
+            pass
 
     def tell(self, **what):
         try:

@@ -623,15 +623,18 @@ REPO_URL="https://github.com/kody-w/openrappter.git"
 # One folder has one name here: "$HOME/.openrappter/" and "." while standing in it are the same home, and are kept the same way.
 full_path() (
     set -f
-    case "$1" in /*|[A-Za-z]:*) path="$1" ;; *) path="$PWD/$1" ;; esac
+    case "$1" in /*) path="$1" ;; *) path="$PWD/$1" ;; esac
     out=""
     IFS=/
     for part in $path; do
-        case "$part" in ''|.) ;; ..) out="${out%/*}" ;; [A-Za-z]:) out="$part" ;; *) out="$out/$part" ;; esac
+        case "$part" in ''|.) ;; ..) out="${out%/*}" ;; *) out="$out/$part" ;; esac
     done
     printf '%s\n' "${out:-/}"
 )
 INSTALL_DIR="$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")"
+# Where settings, sign-in and logs belong. The program itself can lie one deeper, in source/, beside what was there before.
+HOME_BESIDE=""
+the_home() { printf '%s\n' "${HOME_BESIDE:-$INSTALL_DIR}"; }
 MIN_NODE=20
 MIN_PYTHON_MINOR=10
 BIN_NAME="openrappter"
@@ -748,6 +751,7 @@ parse_args() {
                 shift
                 ;;
             --dir)
+                if [[ -z "${2:-}" ]]; then ui_error "--dir needs a folder"; exit 2; fi
                 INSTALL_DIR="$(full_path "$2")"
                 shift 2
                 ;;
@@ -1566,7 +1570,8 @@ brainstem_problem() {
 
 install_brainstem() {
     local kernel="$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
-    local log="$INSTALL_DIR/logs/brainstem-installer.log"
+    local log
+    log="$(the_home)/logs/brainstem-installer.log"
     local tmp pid deadline limit="${OPENRAPPTER_BRAINSTEM_WAIT:-600}"
     local marker="$HOME/.brainstem/openrappter-installer.pid"
     BRAINSTEM_READY=false
@@ -1598,7 +1603,7 @@ install_brainstem() {
         fi
         # Grail calls kill after a potentially long device login. Refuse that call even
         # if a listener appeared after our probe. Scope the guard to this bash only.
-        if ! mkdir -p "$INSTALL_DIR/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
+        if ! mkdir -p "$(the_home)/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
 unset BASH_ENV
 sudo() { command sudo -n "$@"; }
 kill() { echo "Port 7071 became busy; refusing to stop another process."; exit 1; }
@@ -1630,7 +1635,7 @@ EOF
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
         deadline=$((SECONDS + 10#$limit))
         if [[ "${shared_login:-false}" == true ]]; then
-            log="$(mktemp "$INSTALL_DIR/logs/brainstem-join.XXXXXX")"
+            log="$(mktemp "$(the_home)/logs/brainstem-join.XXXXXX")"
             # The verified pin has no install-only flag. Leave startup intact but
             # let login --remote own the grant after the kernel directory exists.
             if ! grep -q '^    local needs_auth=true$' "$tmp/install.sh"; then
@@ -1715,8 +1720,8 @@ ensure_path() {
 
     fi
     if ! path_has_dir "$PATH" "$bin_dir"; then
-        if [[ "${PATH%%:*}" == "$INSTALL_DIR/node/bin" ]]; then
-            export PATH="$INSTALL_DIR/node/bin:$bin_dir:${PATH#*:}"
+        if [[ "${PATH%%:*}" == "$(the_home)/node/bin" ]]; then
+            export PATH="$(the_home)/node/bin:$bin_dir:${PATH#*:}"
         else
             export PATH="$bin_dir:$PATH"
         fi
@@ -1777,7 +1782,8 @@ needs_path_activation() {
 # ── Launcher Script ────────────────────────────────────────
 create_launcher() {
     local bin_dir="$1"
-    local launcher_home="$INSTALL_DIR"
+    local launcher_home
+    launcher_home="$(the_home)"
     if [[ "$OPT_JOIN" == true ]]; then launcher_home="$OPENRAPPTER_HOME"; fi
     local target="$bin_dir/$BIN_NAME" launcher
     launcher="$(mktemp "$bin_dir/.launcher.XXXXXX")" || return 1
@@ -2115,8 +2121,9 @@ copilot_validate_token() {
 save_github_token_to_env() {
     local github_token="$1"
     local token_source="$2"
-    local env_file="$INSTALL_DIR/.env"
-    mkdir -p "$INSTALL_DIR"
+    local env_file
+    env_file="$(the_home)/.env"
+    mkdir -p "$(the_home)"
 
     # Update or create .env
     if [[ -f "$env_file" ]]; then
@@ -2141,7 +2148,7 @@ save_github_token_to_env() {
 # itself, so nothing about that is asked before it. `curl | bash` has no terminal on its input, but there is one behind it.
 opening_follows() {
     [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
-    ! grep -qs '"setupComplete": *true' "$INSTALL_DIR/config.json" || return 1
+    ! grep -qs '"setupComplete": *true' "$(the_home)/config.json" || return 1
     [[ "$(detect_existing_install)" == none ]] || return 1
     somebody_there
 }
@@ -2158,7 +2165,7 @@ setup_copilot_sdk() {
     if [[ "${shared_login:-false}" == true && "$OPT_NO_PROMPT" != true ]]; then
         local args=(login --remote --if-needed)
         if [[ "$BRAINSTEM_READY" == true ]]; then args+=(--share-brainstem); fi
-        OPENRAPPTER_HOME="$INSTALL_DIR" "$(get_bin_dir)/$BIN_NAME" "${args[@]}"
+        OPENRAPPTER_HOME="$(the_home)" "$(get_bin_dir)/$BIN_NAME" "${args[@]}"
         return
     fi
     if [[ "$BRAINSTEM_READY" == true ]]; then
@@ -2407,8 +2414,9 @@ install_via_git() {
     elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
         run_quiet_step "Installing alongside logs and private Node.js" init_in_place
         ui_success "Installed to $INSTALL_DIR"
-    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && "$INSTALL_DIR" == "$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")" ]]; then
+    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && ( "$INSTALL_DIR" == "$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")" || "$INSTALL_DIR" == "$(full_path "$HOME/.openrappter")" ) ]]; then
         ui_info "Kept user settings at $INSTALL_DIR; installing beside them in source"
+        HOME_BESIDE="$INSTALL_DIR"
         INSTALL_DIR="$INSTALL_DIR/source"
         if [[ -d "$INSTALL_DIR" ]]; then
             update_install >&2 || return $?

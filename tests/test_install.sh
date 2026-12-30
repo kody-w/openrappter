@@ -934,6 +934,20 @@ for spelled in "$app_home/.openrappter/" "$app_home//.openrappter/." "./.openrap
   assert_eq "$(cat "$app_home/copy-goes-to" 2>/dev/null) $(cat "$app_home/.openrappter/mind/notes") $(find "$app_home" -maxdepth 1 -name '*.kept-*')" "$app_home/.openrappter/source hers " "$spelled is the app's own home, and stays"
   rm -f "$app_home/copy-goes-to"
 done
+# All the way: the program lies in source/, and the home that raptr is told stays the one it shares with the app. The same when that variable names another home.
+for elsewhere in "" "$app_home/another"; do
+  (
+    export HOME="$app_home" USERPROFILE="$app_home" SHELL=/bin/bash PATH="$bin:$PATH"; unset OPENRAPPTER_HOME; if [[ -n "$elsewhere" ]]; then export OPENRAPPTER_HOME="$elsewhere"; fi
+    parse_args --dir "$HOME/.openrappter" >/dev/null
+    run_quiet_step() { if [[ "$2 $3" == "git clone" ]]; then mkdir -p "$5/typescript"; echo '{}' > "$5/typescript/package.json"; fi; }
+    npm() { :; }; get_python_cmd() { :; }; fix_npm_prefix_if_needed() { :; }
+    install_via_git >/dev/null 2>&1; save_github_token_to_env made-up a-test >/dev/null 2>&1
+  ) || true
+  assert_contains "$(grep '^default_home=' "$app_home/.local/bin/openrappter")|" "default_home=$app_home/.openrappter|" "raptr is told the shared home, not the copy in it"
+  assert_eq "$(ls -d "$app_home/.openrappter/.env" "$app_home/.openrappter/source/.env" "$app_home"/.openrappter.kept-* 2>/dev/null)" "$app_home/.openrappter/.env" "the sign-in lies there too, and nothing was moved aside"
+  rm -rf "$app_home/.openrappter/source" "$app_home/.openrappter/.env" "$app_home/.local"
+done
+assert_eq "$( (parse_args --dir "") >/dev/null 2>&1; echo $?)" 2 "an empty --dir is an error, not the folder one stands in"
 # The first try broke off after the copy came: it can be repeated while the app is open. What runs from the copy itself is still in the way.
 git init -q "$app_home/.openrappter/source"
 git -C "$app_home/.openrappter/source" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m first

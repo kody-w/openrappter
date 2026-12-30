@@ -573,6 +573,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const live = async () => {
     try {
       const home = homeDir();
+      (await import('./estate/over-brainstem.js')).recheck(home, true); // Those over the Brainstem have a history of their own.
       if (!identity(home)) {
         const token = owner ? undefined : await resolveGithubToken();
         owner ??= token ? await fetchGitHubUsername(token) : undefined;

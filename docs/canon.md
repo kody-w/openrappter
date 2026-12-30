@@ -29,7 +29,7 @@ check a row against its source before you build on it.
 | Finding, writing and keeping an agent | LearnNew 3 (RAR, `agents/@rapp`), which keeps one only if its test passes | an older LearnNew, and Absorb |
 | Unused abilities fading | Hebbian Synapse (RAR, `stacks/brain`) | no |
 | Healing the whole | [Frame Chains](https://kody-w.github.io/frame-chains/paper.html) | partly, [homeostasis](homeostasis.md) |
-| Changing how the Grail behaves without touching it | [grail-layers](https://github.com/kody-w/grail-layers) | no |
+| Changing how the Grail behaves without touching it | [grail-layers](https://github.com/kody-w/grail-layers) | partly: `raptr load` puts a rappter over it as one file, the door to a room of its own that its guid opens, and `raptr unload` takes it off ([the stack](stack.md)) |
 
 ## Laws that are easy to break
 

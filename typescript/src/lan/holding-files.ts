@@ -78,9 +78,10 @@ function brainRoot(home: string) {
   return join(user, '.brainstem');
 }
 
+export const brainKernel = (home: string) => join(brainRoot(home), 'src', 'rapp_brainstem');
 export function brainAgents(home: string) {
   const root = brainRoot(home);
-  const kernel = join(root, 'src', 'rapp_brainstem');
+  const kernel = brainKernel(home);
   if (!directory(root, kernel)) return;
   const env = parseEnv(readRegular(join(kernel, '.env'), 65536)?.toString() ?? '');
   const agents = resolve(kernel, env.AGENTS_PATH || 'agents');
@@ -131,7 +132,7 @@ export function inspectFile(kind: Kind, name: string, path: string, listStub = f
     description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined } };
 }
 
-const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$)/i;
+const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$|zz_raptr_)/i;
 function* brainFiles(dir: string, live: string | undefined, inside = false): Generator<string> {
   for (const name of list(dir)) {
     const path = join(dir, name);

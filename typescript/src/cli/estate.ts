@@ -79,7 +79,39 @@ const safe = <A extends unknown[]>(run: (...args: A) => Promise<unknown> | unkno
   try { await run(...args); } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
 };
 
+/** `raptr load maker`, `raptr unload`: a rappter over the Brainstem, and the plain Brainstem again. */
+function registerOverBrainstem(program: Command): void {
+  const over = () => import('../estate/over-brainstem.js');
+  const souls = async () => new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls'));
+  const moved = (kept: string[]) => { if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`); };
+  program.command('load [rappter]').description('Load a rappter over your Brainstem, beside those that are there; without a name: which there are').action(safe(async (id?: string) => {
+    const { load, loaded, recheck } = await over(), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
+    if (said) console.log(said);
+    if (!id) {
+      for (const soul of await store.list()) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(14)}${soul.description}${now[soul.id] ? `\n  ${''.padEnd(14)}${now[soul.id].guid}` : ''}`);
+      const many = Object.keys(now).length;
+      return console.log(many ? `\n${many === 1 ? 'It answers whoever names its guid, and whoever names nobody.' : 'Each answers whoever names its guid. Who names nobody gets the plain Brainstem.'} Take one out: raptr unload <name>`
+        : `\nNothing is loaded: this is the plain Brainstem. ${(await store.list()).length ? 'Load one: raptr load <name>' : 'Make rappters of the agents you have: raptr estate'}`);
+    }
+    const soul = await store.load(id);
+    if (!soul) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
+    const { name, guid, took, left, kept, others, history } = await load(soul);
+    console.log(`${soul.emoji ?? '🦖'} ${name} is loaded over your Brainstem${others.length ? `, beside ${others.join(', ')}` : ''}. It counts from the next message, without a restart.`);
+    if (took.length) console.log(`It brought: ${took.join(', ')}`);
+    for (const { file, why } of left) console.log(`Left out: ${file} (${why})`);
+    moved(kept);
+    console.log(`Its guid: ${guid}\nSend that as the first message of a conversation, or as user_guid, and ${name} answers with what it remembers.${others.length ? ' Without a guid the plain Brainstem answers now, because more than one is loaded.' : ' While it is the only one, it also answers without.'}`);
+    console.log(`${history ?? `Its history: raptr story ${id}`}\nTake it out again: raptr unload ${id}`);
+  }));
+  program.command('unload [rappter]').description('Take this rappter out, or all of them: the plain Brainstem again').action(safe(async (id?: string) => {
+    const { was, kept } = (await over()).unload(undefined, id);
+    console.log(was.length ? `${was.join(', ')} ${was.length > 1 ? 'are' : 'is'} out. What ${was.length > 1 ? 'each' : 'it'} learned and remembers is kept, and there again the next time.` : kept.length ? 'What was loaded is out.' : 'Nothing is loaded: this is the plain Brainstem.');
+    moved(kept);
+  }));
+}
+
 export function registerEstateCommand(program: Command): void {
+  registerOverBrainstem(program);
   const cmd = program.command('estate').description('Find every agent.py and SKILL.md on this computer and make a set of rappters from them');
   cmd.command('look', { isDefault: true }).description('Search and show; asks before it makes anything').option('--in <folder>', 'Search only there').option('--all', 'Name every file')
     .action(safe((o: { in?: string; all?: boolean }) => estateTour(o.in, o.all)));

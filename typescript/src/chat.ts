@@ -114,8 +114,9 @@ function inWindow(result: string): string {
 }
 
 /** For the chat window, when the AI did not answer: what can be done all the same, or undefined. Only what is certain; nothing is guessed here.
+ * `inChat`: what to type is then no command.
  * `done`: only what is then done and over, no greeting and nothing that stands in the memory. Another AI may still answer those. */
-export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown, done = false): Promise<string | undefined> {
+export async function withoutAi(message: string, agents: Map<string, BasicAgent>, error: unknown, done = false, inChat = true): Promise<string | undefined> {
   if (!modelUnavailable(error)) return undefined;
   acted = false;
   const named = typed(message.trim(), agents), told = (result: string) => { acted = !isError(result); return inWindow(result); };
@@ -123,7 +124,7 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   const simple = await meant(message, agents) ?? await asked(message, agents);
   if (simple) return told(simple);
   if (done) return undefined;
-  if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, true);
+  if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
   return from(await recollect(message, agents));
 }
 

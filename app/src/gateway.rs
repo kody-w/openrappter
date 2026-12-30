@@ -50,13 +50,94 @@ fn post(home: &Path, path: &str, body: &Value, wait: Duration) -> Result<(u16, V
     Ok((code, serde_json::from_slice(&data).unwrap_or_else(|_| json!({"error": "The gateway gave no answer."}))))
 }
 
+/// Never from a test or with a redirected home, unless a proof asks for it.
+fn for_real() -> bool { crate::no_ui::allowed() || std::env::var_os("OPENRAPPTER_OWN_GATEWAY").is_some() }
+
 /// The person's `raptr`: on the path, or where its installer puts it (an app opened by a click has a short path).
-fn raptr() -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &["raptr.cmd", "raptr.exe"] } else { &["raptr"] };
-    let user = std::env::home_dir().unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend([user.join(".local/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+fn raptr(home: &Path) -> Option<PathBuf> { command(home, if cfg!(windows) { &["raptr.cmd", "raptr.exe"] } else { &["raptr"] }) }
+fn command(home: &Path, names: &[&str]) -> Option<PathBuf> {
+    let mut dirs = vec![home.join("node").join("bin")];
+    // A trial home knows only its own, unless a proof asks for more.
+    if for_real() {
+        dirs.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths));
+        let user = std::env::home_dir().unwrap_or_default();
+        dirs.extend([user.join(".local/bin"), user.join(".npm-global/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+        dirs.extend(std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm")));
+        // Where the installer said it is, when Node.js came from somewhere else.
+        dirs.extend(std::fs::read_to_string(home.join("mind").join("raptr-at")).ok().map(|d| PathBuf::from(d.trim())));
+    }
     dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).find(|p| p.is_file())
+}
+
+/// Whether the gateway is the one mind here: switched on, and there. A computer that has none yet gets it off to the side,
+/// and until then this program answers with its own mind. So it does beside a gateway from before the two were one: that
+/// one is brought up to date the way its person chose (`update` in config.json), not from here.
+pub fn in_use(home: &Path) -> bool {
+    if !on(home) { return false; }
+    if let Some(v) = health(home) { return !before_one(v["version"].as_str().unwrap_or(""), env!("CARGO_PKG_VERSION")); }
+    if raptr(home).is_some() { return true; }
+    // Before 3.10 the command had only its long name.
+    if command(home, if cfg!(windows) { &["openrappter.cmd"] } else { &["openrappter"] }).is_none() { bring_it(home); }
+    false
+}
+/// From 5 on the gateway and this program carry one number.
+fn before_one(theirs: &str, ours: &str) -> bool {
+    let major = |v: &str| v.split('.').next().and_then(|n| n.parse::<u32>().ok());
+    major(ours) >= Some(5) && major(theirs).is_some_and(|n| n < 5)
+}
+
+/// Its installer comes with this program, so nothing is fetched to be run that was not signed with it.
+const INSTALLER: &str = if cfg!(windows) { include_str!("../../install.ps1") } else { include_str!("../../install.sh") };
+const LONGEST: Duration = Duration::from_secs(6 * 3600);
+
+/// The same version as this program, beside the person's things (nothing of theirs is moved), with no question asked: they
+/// chose OpenRappter already. One at a time, and after a failure it rests, longer each time.
+fn bring_it(home: &Path) {
+    static NEXT: Mutex<Option<(Option<Instant>, Duration)>> = Mutex::new(None);
+    if !for_real() { return; }
+    let rest = {
+        let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+        let rest = match *next { None => Duration::from_secs(300), Some((None, _)) => return, Some((Some(t), rest)) if t.elapsed() < rest => return, Some((_, rest)) => (rest * 2).min(LONGEST) };
+        *next = Some((None, rest));
+        rest
+    };
+    let home = home.to_path_buf();
+    std::thread::spawn(move || {
+        if let Err(e) = install(&home) { eprintln!("openrappter: the gateway could not be installed ({e})"); }
+        *NEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some((Some(Instant::now()), rest));
+    });
+}
+fn install(home: &Path) -> Result<(), String> {
+    let say = |e: std::io::Error| e.to_string();
+    let (dir, logs) = (home.join("mind"), home.join("logs"));
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::create_dir_all(&logs)).map_err(say)?;
+    // Another OpenRappter of the same home may be at it.
+    let one = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("gateway.lock")).map_err(say)?;
+    if one.try_lock().is_err() { return Ok(()); }
+    let script = dir.join(if cfg!(windows) { "install-gateway.ps1" } else { "install-gateway.sh" });
+    std::fs::write(&script, INSTALLER).map_err(say)?;
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script).args(["-Method", "npm", "-NoPrompt", "-NoCopilot", "-NoOnboard"]);
+        c
+    } else {
+        let mut c = Command::new("bash");
+        c.arg(&script).args(["--method", "npm", "--no-prompt", "--no-copilot", "--no-onboard", "--no-brainstem", "--no-gum"]);
+        c
+    };
+    if std::env::var_os("OPENRAPPTER_VERSION").is_none() { c.env("OPENRAPPTER_VERSION", env!("CARGO_PKG_VERSION")); }
+    c.env("OPENRAPPTER_NO_BRAINSTEM", "1").env("OPENRAPPTER_HOME", home).env("TERM", "dumb");
+    let out = crate::procs::run_within(&mut c, Duration::from_secs(1200)).ok_or("it took too long")?;
+    let said = [out.stdout, out.stderr].concat();
+    let _ = std::fs::write(logs.join("gateway-install.log"), &said);
+    let _ = std::fs::remove_file(&script);
+    if !out.status.success() { return Err(format!("see {}", logs.join("gateway-install.log").display())); }
+    // "✓ openrappter binary found at <place>/openrappter": that place may be on nobody's path yet.
+    if let Some(at) = String::from_utf8_lossy(&said).lines().find_map(|l| l.split_once("openrappter binary found at ").map(|(_, p)| PathBuf::from(p.trim()))) {
+        if let Some(d) = at.parent() { std::fs::write(dir.join("raptr-at"), d.display().to_string()).map_err(say)?; }
+    }
+    if raptr(home).is_none() { return Err("it was installed, and I can't find it".into()); }
+    Ok(())
 }
 
 /// Whether it answers, after starting it when it does not.
@@ -66,9 +147,9 @@ fn awake(home: &Path) -> bool {
     let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
     // Whoever waited here for the lock may find it running.
     if health(home).is_some() { return true; }
-    if tried.is_some_and(|t| t.elapsed() < REST) || !crate::no_ui::allowed() { return false; }
+    if tried.is_some_and(|t| t.elapsed() < REST) || !for_real() { return false; }
     *tried = Some(Instant::now());
-    let Some(raptr) = raptr() else { return false };
+    let Some(raptr) = raptr(home) else { return false };
     let Ok(mut c) = Command::new(raptr).args(["gateway", "start"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
     let end = Instant::now() + START;
     while Instant::now() < end {
@@ -135,4 +216,29 @@ pub fn chat(home: &Path, mut ask: Value, named: Option<&str>, stop: Option<&Path
 pub fn login(home: &Path, path: &str) -> Value {
     if !awake(home) { return json!({"error": AWAY}); }
     post(home, path, &json!({}), Duration::from_secs(30)).map(|(_, v)| v).unwrap_or_else(|_| json!({"error": "The gateway did not answer."}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_older_gateway_is_left_alone() {
+        assert!(before_one("3.9.1", "5.0.0"));
+        for (theirs, ours) in [("5.0.0", "5.0.0"), ("5.1.0", "5.0.0"), ("3.9.1", "4.71.0"), ("", "5.0.0")] { assert!(!before_one(theirs, ours), "{theirs} {ours}"); }
+    }
+    #[test]
+    fn a_trial_home_gets_nothing_installed() {
+        let home = std::env::temp_dir().join(format!("orp-own-gateway-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
+        assert!(!in_use(&home));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!home.join("mind").exists());
+        // Its own copy is found.
+        std::fs::create_dir_all(home.join("node/bin")).unwrap();
+        std::fs::write(home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" }), "").unwrap();
+        assert!(in_use(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

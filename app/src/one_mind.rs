@@ -369,7 +369,7 @@ impl Door {
             }
         }
         // With the gateway as the one mind, it answers what may leave this program and what it can take (gateway.rs).
-        if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::on(&self.home) {
+        if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::in_use(&self.home) {
             // What is known here goes along the first time. When that fails nothing is lost: it is tried at the next question.
             if let Err(e) = crate::bring::bring(&self.home, |lines| each_plain(lines, &self.python)) { eprintln!("What I know could not be copied to the gateway: {e}"); }
             if let Some(q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
@@ -540,7 +540,7 @@ impl Door {
     }
 
     fn look_at_health(&self) -> (u16, Value) {
-        if crate::gateway::on(&self.home) {
+        if crate::gateway::in_use(&self.home) {
             // This program is well also while the gateway is away: a question starts it, and a look does not.
             let seen = match crate::gateway::health(&self.home) { Some(v) => v, None => json!({"status": "ok", "version": env!("CARGO_PKG_VERSION"), "gateway": "away", "agents": []}) };
             *self.health.lock().unwrap() = Some((Instant::now(), 200, seen.clone()));
@@ -598,7 +598,7 @@ impl Door {
                 answer(&mut s, c, &v);
                 self.slow(&path, came.elapsed(), json!({"read": (t - came).as_millis() as u64, "made": made.as_millis() as u64, "kept": kept}));
             }
-            ("POST", p @ ("/login" | "/login/poll")) if crate::gateway::on(&self.home) => answer(&mut s, 200, &crate::gateway::login(&self.home, p)),
+            ("POST", p @ ("/login" | "/login/poll")) if crate::gateway::in_use(&self.home) => answer(&mut s, 200, &crate::gateway::login(&self.home, p)),
             // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
             ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
             ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }

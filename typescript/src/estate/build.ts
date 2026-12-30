@@ -81,7 +81,7 @@ export function plan(s: Search, all = false): Plan {
 }
 
 type Step = { do: 'made'; path: string; sha256: string; /** In this room: later builds leave it alone. */ room?: string } | { do: 'moved'; from: string; to: string; sha256: string };
-type Entry = { at: string; what: 'build' | 'tidy'; steps: Step[]; /** It came to its end, so what it made and is not there now was taken away by the person. */ done?: true; undone?: string };
+type Entry = { at: string; what: 'build' | 'tidy'; steps: Step[]; /** It came to its end, so what it made and is not there now was taken away by the person. */ done?: true; undone?: string; /** Too long ago to be taken back: the copies it put aside are gone. */ past?: true };
 export const BUSY = 'Another build, tidy or undo is at work right now. Try again in a moment.';
 /** So many builds can be taken back. Copies that older ones put aside go, or a computer that keeps itself in order would fill up. */
 const BUILDS_BACK = 20;
@@ -174,12 +174,21 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   }
   const rooms = roomsFor(home, p, id => { const real = rappters[p.rappters.findIndex(r => r.id === id)]?.id; return removed.has(real) ? undefined : real; }, entry, byItself);
   if (entry.steps.length) { entry.done = true; write(home, [...entries(home).filter(e => e.at !== entry.at), entry]); }
-  for (const e of entries(home).filter(e => e.what === 'build' && !e.undone).slice(0, -BUILDS_BACK)) rmSync(join(home, 'estate', 'aside', e.at.replace(/[:.]/g, '-'), 'before'), { recursive: true, force: true });
+  const all = entries(home), past = all.filter(e => e.what === 'build' && !e.undone).slice(0, -BUILDS_BACK).filter(e => !e.past);
+  if (past.length) { for (const e of past) e.past = true; write(home, all); }
+  for (const e of past) rmSync(join(home, 'estate', 'aside', e.at.replace(/[:.]/g, '-'), 'before'), { recursive: true, force: true });
   return { rappters: rappters.filter(r => !removed.has(r.id)), changed, out, rooms };
 }
 
 /** Where a room lies that was used or changed when its build was taken back. */
 const putAway = (home: string, id: string) => join(home, 'estate', 'rooms', id);
+const asideHas = (home: string, id: string) => ['souls', 'rappters'].some(folder => existsSync(join(putAway(home, id), folder)) && readdirSync(join(putAway(home, id), folder)).length > 0);
+const soulIn = (home: string, id: string) => { try { return JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig; } catch { return undefined; } };
+/** A room and all that is its own, also when half of it is put aside. */
+function inRoom(home: string, room: string, id = room): string[] {
+  const soul = soulIn(home, id) ?? soulIn(putAway(home, room), id);
+  return [id, ...(soul?.room ?? []).flatMap(one => one.startsWith(`${id}.`) ? inRoom(home, room, one) : [])];
+}
 /** All that is in these folders of one place, into those of another. What is there already stays. */
 function carry(from: string, to: string, folders: string[], which = (_name: string) => true) {
   for (const folder of folders) for (const name of existsSync(join(from, folder)) ? readdirSync(join(from, folder)).filter(which) : []) {
@@ -192,13 +201,17 @@ function carry(from: string, to: string, folders: string[], which = (_name: stri
 function roomsFor(home: string, p: Plan, real: (id: string) => string | undefined, entry: Entry, byItself: boolean) {
   const done: { id: string; name: string }[] = [];
   const before = new Set(entries(home).filter(e => e.done && !e.undone).flatMap(e => e.steps.flatMap(s => s.do === 'made' && s.room ? [s.room] : [])));
+  // Rooms that were used before a build was taken back: here they are again, with all that was said in them. Also one whose way was cut off half way.
+  const aside = join(home, 'estate', 'rooms');
+  for (const id of existsSync(aside) ? readdirSync(aside) : []) {
+    const away = putAway(home, id), soul = soulIn(away, id) ?? soulIn(home, id);
+    if (!asideHas(home, id) || !soul || soulIn(away, id) && existsSync(join(home, 'souls', `${id}.json`))) continue; // The person has another one of that name by now.
+    note(home, entry, { do: 'made', path: join(home, 'souls', `${id}.json`), sha256: '', room: id });
+    carry(away, home, ['rappters', 'souls']); done.push({ id, name: soul.name });
+  }
   for (const { id, name, members } of p.rooms) {
     if (byItself && before.has(id)) continue; // It was made once. If it is not there, the person removed it.
     if (existsSync(join(home, 'souls', `${id}.json`)) || existsSync(join(home, 'rappters', id))) continue;
-    if (existsSync(join(putAway(home, id), 'souls', `${id}.json`))) { // It was used before a build was taken back: here it is again, with all that was said in it.
-      note(home, entry, { do: 'made', path: join(home, 'souls', `${id}.json`), sha256: '', room: id });
-      carry(putAway(home, id), home, ['rappters', 'souls']); done.push({ id, name }); continue;
-    }
     try { makeRoom(id, members.map(real).filter(m => m !== undefined), home, name); } catch { continue; } // One of them may not go over the Brainstem, or has a limit that no room can keep.
     for (const one of within(home, id)) for (const path of [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]) entry.steps.push({ do: 'made', path, sha256: print(path)!, room: id });
     write(home, [...entries(home).filter(e => e.at !== entry.at), entry]);
@@ -242,16 +255,17 @@ export type Undone = { what?: Entry['what']; back: number; kept: string[]; /** R
 export const undo = (home: string, now = new Date()): Undone => alone(home, () => undoAlone(home, now), 'estate', BUSY);
 function undoAlone(home: string, now: Date): Undone {
   const all = entries(home), last = [...all].reverse().find(e => !e.undone);
-  if (!last) return { back: 0, kept: [] };
+  if (!last || last.past) return { back: 0, kept: [] };
   let back = 0; const kept: string[] = [], rooms: string[] = [];
   // Who goes away cannot stay over the Brainstem. If that does not work, nothing was touched yet.
   const souls = last.steps.flatMap(s => s.do === 'made' && dirname(s.path) === join(home, 'souls') && (s.room || print(s.path) === s.sha256) ? [basename(s.path, '.json')] : []);
   for (const id of souls) if (over(home).includes(id)) unload(home, id);
   for (const id of new Set(last.steps.flatMap(s => s.do === 'made' && s.room ? [s.room] : []))) {
     const steps = last.steps.filter(s => s.do === 'made' && s.room === id) as { path: string; sha256: string }[], was = new Map(steps.map(s => [s.path, s.sha256]));
-    const ids = new Set([...within(home, id), ...steps.filter(s => dirname(s.path) === join(home, 'souls')).map(s => basename(s.path, '.json'))]);
+    const ids = new Set([...inRoom(home, id), ...steps.filter(s => dirname(s.path) === join(home, 'souls')).map(s => basename(s.path, '.json'))]);
     const there = [...ids].flatMap(one => [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]).filter(path => lstatSync(path, { throwIfNoEntry: false }));
-    if (there.every(path => print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
+    // One that is partly aside already: an earlier undo or build was cut off. It goes on from there.
+    if (!asideHas(home, id) && there.every(path => print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
     carry(home, putAway(home, id), ['souls', 'rappters'], name => ids.has(name.replace(/\.json$/, ''))); rooms.push(id);
   }
   for (const s of [...last.steps].reverse()) {

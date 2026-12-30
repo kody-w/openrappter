@@ -32,6 +32,12 @@ export function loaded(home = homeDir()): Loaded | undefined {
 }
 
 const BUSY = 'Another load or unload is at work right now. Try again in a moment.';
+function held(lock: string): boolean {
+  let pid = 0, age = 0; try { pid = Number(readFileSync(lock, 'utf8')); age = Date.now() - statSync(lock).mtimeMs; } catch { /* It is just being let go. */ }
+  let runs = !pid && age < 5000; // Just made, and its number is not in it yet.
+  if (pid > 0) try { process.kill(pid, 0); runs = true; } catch (gone) { runs = (gone as NodeJS.ErrnoException).code !== 'ESRCH'; }
+  return runs && age < 20 * 60_000;
+}
 /** One at a time. A lock whose program is gone, or that is older than any load, holds nobody up. */
 export function alone<T>(home: string, run: () => T, what = 'over-brainstem', busy = BUSY): T {
   const lock = join(home, `${what}.lock`);
@@ -39,11 +45,11 @@ export function alone<T>(home: string, run: () => T, what = 'over-brainstem', bu
   for (let again = false; ; again = true) {
     try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      let pid = 0, age = 0; try { pid = Number(readFileSync(lock, 'utf8')); age = Date.now() - statSync(lock).mtimeMs; } catch { /* It is just being let go. */ }
-      let runs = !pid && age < 5000; // Just made, and its number is not in it yet.
-      if (pid > 0) try { process.kill(pid, 0); runs = true; } catch (gone) { runs = (gone as NodeJS.ErrnoException).code !== 'ESRCH'; }
-      if (runs && age < 20 * 60_000 || again) throw new Error(busy);
-      rmSync(lock, { force: true });
+      if (held(lock) || again) throw new Error(busy);
+      // One clears it away at a time and looks once more, or the second would take the new lock of the first.
+      const clearing = `${lock}.clearing`;
+      try { writeFileSync(clearing, String(process.pid), { flag: 'wx', mode: 0o600 }); } catch { if (!held(clearing)) rmSync(clearing, { force: true }); throw new Error(busy); }
+      try { if (held(lock)) throw new Error(busy); rmSync(lock, { force: true }); } finally { rmSync(clearing, { force: true }); }
     }
   }
   const free = () => rmSync(lock, { force: true });

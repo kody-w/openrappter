@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { told } from '../cli/estate.js';
@@ -13,7 +13,7 @@ import { homeOf } from './homes.js';
 import { openRoom } from './rooms.js';
 import { answer, listOpen } from '../needs/index.js';
 import { build, plan, undo } from './build.js';
-import { choose, chosen, due, everywhere, gather, pairing, receiveTrade, round, takeStock, trade, tradeRequest } from './everywhere.js';
+import { choose, chosen, due, everywhere, gather, pairing, receiveTrade, round, wake, takeStock, trade, tradeRequest } from './everywhere.js';
 import { search } from './find.js';
 import { places } from './map.js';
 
@@ -134,6 +134,8 @@ it('does nothing with half a search, and tries what failed again in an hour', as
   const half = await search(user('desk'), { skip: [home('desk')], home: user('desk'), stop: AbortSignal.abort() });
   expect(await gather(home('desk'), half, desk.local)).toMatchObject({ went: [], coming: 0 }); expect(existsSync(join(home('desk'), 'estate', 'mine.json'))).toBe(false);
   await expect(round(home('desk'), async () => { throw new Error('no'); })).rejects.toThrow('no'); expect(due(home('desk'))).toBe(false); expect(due(home('desk'), Date.now() + 61 * 60_000)).toBe(true);
+  await round(home('desk'), async () => {}); void round(home('desk'), () => new Promise(() => {})); expect(due(home('desk'))).toBe(false); expect(due(home('desk'), Date.now() + 6 * 60_000)).toBe(true); // Cut off with the gateway.
+  wake(home('desk')); expect(due(home('desk'))).toBe(true);
   await round(home('desk'), async () => {}); expect(due(home('desk'))).toBe(true);
 });
 
@@ -145,6 +147,12 @@ it('passes over what is gone there, and takes the version of one that is there w
   mkdirSync(join(home('desk'), 'estate', 'from'), { recursive: true }); writeFileSync(join(home('desk'), 'estate', 'from', `${gone}.json`), JSON.stringify({ paired: at, list: { items: [newest], held: 0 } }));
   const { plan: p, went, coming } = await gather(home('desk'), await look('desk'), desk.local);
   expect(went.map(w => w.went).sort()).toEqual(['away', 'open']); expect(coming).toBe(1); expect(p.rappters.flatMap(r => r.agents)).toHaveLength(20);
+  // Only the one that is away and one that can only call in have it: the second is asked when it calls.
+  const caller = 'g'.repeat(43), at2 = join(home('desk'), 'estate', 'from', `${caller}.json`), second = { ...newest, name: 'rare_agent', sha256: hash(agent('Rare', 'mail')), changed: 1 };
+  updatePeer(home('desk'), caller, { id: caller, name: 'Caller', port: 65002, host, token_for_them_to_use: '1'.repeat(64), token_we_use: '2'.repeat(64), paired_at: at });
+  writeFileSync(at2, JSON.stringify({ paired: at, list: { items: [second], held: 0 } })); writeFileSync(join(home('desk'), 'estate', 'from', `${gone}.json`), JSON.stringify({ paired: at, list: { items: [newest, { ...second, sha256: '9'.repeat(64), changed: 9e12 }], held: 0 } }));
+  await gather(home('desk'), await look('desk'), desk.local); const calls = await receiveTrade(home('desk'), peers(home('desk')).find(x => x.name === 'Caller')!, tradeRequest.parse({ asks: false })); expect(calls.want).toEqual([second.sha256]);
+  updatePeer(home('desk'), caller); rmSync(at2);
   // Nothing new: no news, so no new look. And a new version there takes the place of the older file here.
   expect(await trade(desk.local, peers(home('desk')).find(x => x.name === 'Studio')!)).toBe('open');
   put('studio', 'a/mail299_agent.py', agent('Mail299', 'Sorts all mail'), 5); takeStock(home('studio'), await look('studio'));
@@ -155,6 +163,7 @@ it('a yes for one computer ends when it is paired anew', async () => {
   choose(home('studio'), { with: [pairing(studioPeer())] }); put('studio', 'a/mail_agent.py', agent('Mail', 'Sorts the mail')); takeStock(home('studio'), await look('studio'));
   const ask = () => receiveTrade(home('studio'), studioPeer(), tradeRequest.parse({ asks: true })); expect((await ask()).open).toBe(true);
   updatePeer(home('studio'), studioPeer().id, { ...studioPeer(), paired_at: new Date(0).toISOString() }); expect((await Promise.all([ask(), ask()])).map(a => a.open)).toEqual([false, false]); expect(await listOpen()).toHaveLength(1);
+  choose(home('studio'), { share: 'all' }); await yes(3); expect((await ask()).open).toBe(false); updatePeer(home('studio'), studioPeer().id, { ...studioPeer(), paired_at: new Date(1).toISOString() }); expect((await ask()).open).toBe(false); // A no holds.
 });
 
 it('a room that was used is put aside whole with its build, and is back with the next one; what the person took out stays out', async () => {
@@ -175,3 +184,24 @@ it('a room that was used is put aside whole with its build, and is back with the
   await make(8); expect(agents('maker')).toEqual(['video_agent.py']); // Asked for by the person: all of it again.
   writeFileSync(join(h, 'estate.lock'), String(process.ppid)); await expect(make(9)).rejects.toThrow('at work right now'); expect(() => undo(h)).toThrow('at work right now');
 }, 30_000);
+
+it('a room that was cut off half way, going or coming, is whole again after the next step', async () => {
+  for (const [name, what] of [['mail', 'Sorts the mail'], ['video', 'Cuts a film'], ['invoice', 'Writes an invoice']]) put('desk', `work/film/${name}_agent.py`, agent(name, what));
+  const h = home('desk'), make = async (n: number) => build(h, plan(await look('desk')), new Date(n)), names = ['film-room', 'film-room.business', 'film-room.maker', 'film-room.organizer'], aside = join(h, 'estate/rooms/film-room');
+  await make(1); const soul = join(h, 'souls/film-room.maker.json'); writeFileSync(soul, readFileSync(soul, 'utf8').replace('{', '{ ')); // Only a character was changed.
+  const whole = () => names.map(id => [id, existsSync(join(h, 'souls', `${id}.json`)), id === 'film-room' || existsSync(join(h, 'rappters', id, 'guid')), id === 'film-room' || readdirSync(join(h, 'rappters', id, 'agents')).length > 0]), was = whole(), guids = () => names.slice(1).map(id => readFileSync(join(h, 'rappters', id, 'guid'), 'utf8')), had = guids();
+  expect(was.flat()).not.toContain(false);
+  const parts = names.flatMap(id => [`souls/${id}.json`, `rappters/${id}`]); let n = 2;
+  for (let cut = 1; cut <= parts.length; cut++) for (const next of ['undo', 'build']) {
+    // As a kill leaves it: the first ones are aside and the rest is not.
+    for (const part of parts.slice(0, cut)) { mkdirSync(dirname(join(aside, part)), { recursive: true }); renameSync(join(h, part), join(aside, part)); }
+    if (next === 'undo') { undo(h, new Date(n++)); expect(readdirSync(join(h, 'souls')).filter(f => f.startsWith('film-room'))).toEqual([]); }
+    await make(n++); expect(whole()).toEqual(was); expect(guids()).toEqual(had);
+  }
+}, 60_000);
+
+it('takes back twenty builds and not more', async () => {
+  for (let n = 1; n <= 23; n++) { put('desk', 'a/mail_agent.py', agent('Mail', `Sorts the mail ${n}`), n); build(home('desk'), plan(await look('desk')), new Date(n)); }
+  let back = 0; while (undo(home('desk'), new Date(100)).what) back++; expect(back).toBe(20);
+  expect(readFileSync(join(home('desk'), 'rappters/organizer/agents/mail_agent.py'), 'utf8')).toContain('mail 3"');
+});

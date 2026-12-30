@@ -42,7 +42,7 @@ const files = z.record(sha, z.base64());
 export const tradeRequest = z.object({ asks: z.boolean(), have: sha.optional(), mine: sha.optional(), list: list.optional(), want: sha.array().max(256).default([]), files: files.default({}), /** Asked for, and not there any more. */ gone: sha.array().max(256).default([]) });
 const tradeReply = z.object({ open: z.boolean(), /** Yes, and its first look is still to come. */ soon: z.boolean().default(false), asks: z.boolean(), list: list.optional(), files: files.default({}), send: z.boolean().default(false), want: sha.array().max(256).default([]), gone: sha.array().max(256).default([]) });
 
-const settings = z.object({ /** All paired computers, or these. */ share: z.literal('all').optional(), with: z.string().array().default([]), not: z.string().array().default([]), keep: z.boolean().default(false) });
+const settings = z.object({ /** All paired computers, or these. */ share: z.literal('all').optional(), with: z.string().array().default([]), not: z.string().array().default([]), keep: z.boolean().default(false), /** Cards whose answer is in here already. */ heard: z.string().array().default([]) });
 type Settings = z.infer<typeof settings>;
 export const chosen = (home: string): Settings => settings.parse(config(home).data.estate ?? {});
 export function choose(home: string, change: Partial<Settings>): void {
@@ -50,9 +50,9 @@ export function choose(home: string, change: Partial<Settings>): void {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   save(path, JSON.stringify({ ...data, estate: { ...chosen(home), ...change } }, null, 2));
 }
-/** A computer as it was paired: paired anew it is asked about anew. */
+/** A computer as it was paired. A yes is for this pairing; a no is for the computer and holds until the person says otherwise. */
 export const pairing = (peer: Pick<Peer, 'id' | 'paired_at'>) => `${peer.id} ${peer.paired_at}`;
-const opened = (home: string, peer: Peer) => { const { share, with: some, not } = chosen(home); return !not.includes(pairing(peer)) && (share === 'all' || some.includes(pairing(peer))); };
+const opened = (home: string, peer: Peer) => { const { share, with: some, not } = chosen(home); return !not.includes(peer.id) && (share === 'all' || some.includes(pairing(peer))); };
 
 const at = (home: string, ...path: string[]) => join(home, 'estate', ...path);
 const read = <T>(file: string, shape: z.ZodType<T>): T | undefined => { try { return shape.parse(JSON.parse(readFileSync(file, 'utf8'))); } catch { return undefined; } };
@@ -131,8 +131,9 @@ function give(home: string, hashes: string[]): { files: Record<string, string>; 
   const has = mine(home), out: Record<string, string> = {}, gone: string[] = [], ours = new Set(has?.list.items.map(i => i.sha256));
   let size = 0;
   for (const h of hashes) {
+    if (!ours.has(h)) continue; // Never on the list: no answer, or somebody could go on asking.
     let bytes: Buffer | undefined;
-    try { bytes = ours.has(h) ? readRegular(has!.paths[h], MB) : undefined; } catch { /* Gone since. */ }
+    try { bytes = readRegular(has!.paths[h], MB); } catch { /* Gone since. */ }
     if (!bytes || hash(bytes) !== h) { gone.push(h); continue; }
     if ((size += bytes.length) > AT_ONCE) break;
     out[h] = bytes.toString('base64');
@@ -143,23 +144,27 @@ const wantFrom = (home: string, peer: Peer) => { const has = new Set(theirs(home
 
 /** The owner's yes for this computer to show its list and give files, once. Only a person can say it: the card is of a kind that no stand-in answers. */
 async function mayI(home: string, peer: Peer): Promise<boolean> {
+  const id = cardFor(peer), said = await hear(home, peer);
   if (opened(home, peer)) return true;
-  if (chosen(home).not.includes(pairing(peer))) return false;
-  const id = `estate-${hash(JSON.stringify([peer.id, peer.paired_at]))}`, said = await readAnswer(id, home);
-  if (said && !said.standIn) {
-    const { with: some, not } = chosen(home);
-    choose(home, said.choice === 1 ? { share: 'all' } : said.choice === 2 ? { with: [...some, pairing(peer)] } : { not: [...not, pairing(peer)] });
-    return opened(home, peer);
-  }
+  if (chosen(home).not.includes(peer.id)) return false;
   const me = /^rappid:@([^/]+)\//.exec(identity(home)?.rappid ?? '')?.[1];
   if (!said && !await get(id, home)) await create(`Let ${peer.name} copy the agents and skills on ${config(home).lan.name}?`, ['Yes, all my computers', `Only ${peer.name}`, 'No'],
     { id, class: 'other', source: 'estate', ctx: `It puts the agent.py and SKILL.md files of all your computers in order. It sees their names, what they do and the folder of their project, and gets copies.\nNothing here changes. Files that may hold a password or a key stay here, and so do those from repositories of other people${me ? ` (yours are ${me}'s)` : ''}.\nTake it back: raptr estate share off` }, home).catch(async error => { if (!await get(id, home) && !await readAnswer(id, home)) throw error; }); // Both asked at the same moment: one card.
   return false;
 }
+const cardFor = (peer: Peer) => `estate-${hash(JSON.stringify([peer.id, peer.paired_at]))}`;
+/** The answer on this computer's card, once, and before anything is shown: a yes for all on another card does not go over a no on this one. */
+async function hear(home: string, peer: Peer) {
+  const id = cardFor(peer), { with: some, not, heard } = chosen(home);
+  if (heard.includes(id)) return;
+  const said = await readAnswer(id, home);
+  if (said && !said.standIn) choose(home, { heard: [...heard, id], ...(said.choice === 1 ? { share: 'all' } : said.choice === 2 ? { with: [...some, pairing(peer)] } : { not: [...not, peer.id] }) });
+  return said;
+}
 
 /** Another computer trades with this one. */
 export async function receiveTrade(home: string, peer: Peer, input: z.infer<typeof tradeRequest>): Promise<z.infer<typeof tradeReply>> {
-  const asks = gathers(home), open = input.asks ? await mayI(home, peer) : opened(home, peer), l = open ? mine(home)?.list : undefined;
+  const asks = gathers(home), open = input.asks ? await mayI(home, peer) : (await hear(home, peer), opened(home, peer)), l = open ? mine(home)?.list : undefined;
   if (asks) take(home, peer, input);
   const old = shown(home, peer)?.list;
   return { open, soon: open && !mine(home), asks, ...(l && digestOf(l) !== input.have ? { list: l } : {}), ...(open ? give(home, input.want) : { files: {}, gone: [] }),
@@ -172,6 +177,7 @@ export async function trade(local: LocalPeer, peer: Peer): Promise<Traded> {
   const { home } = local;
   let more: { list?: List; files?: Record<string, string>; gone?: string[] } = {}, lists = 0;
   const until = Date.now() + TRADE_MS, sent = new Set<string>();
+  await hear(home, peer);
   try {
     while (Date.now() < until) {
       const old = shown(home, peer)?.list, asks = gathers(home), own = opened(home, peer) ? mine(home)?.list : undefined, ask = asks ? wantFrom(home, peer) : [];
@@ -198,19 +204,22 @@ export const tradeAll = (local: LocalPeer) => Promise.all(peers(local.home).map(
 
 function news(home: string) { write(at(home, 'news'), Date.now()); }
 const EVERY_MS = 6 * 3600_000, NEWS_MS = 5 * 60_000, AFTER_FAIL_MS = 3600_000;
+/** Look soon, whatever was before. */
+export function wake(home: string) { for (const what of ['looked', 'began', 'failed']) rmSync(at(home, what), { force: true }); }
 /** Time to look again, asked often and so cheap: somebody may see it or it keeps itself in order, and the last look is old, or something came from another computer. */
 export function due(home: string, now = Date.now()): boolean {
   const { share, with: some, keep } = chosen(home);
   if (!keep && !share && !some.length) return false;
   const last = read(at(home, 'looked'), z.number()) ?? 0;
-  if (now - (read(at(home, 'began'), z.number()) ?? 0) < AFTER_FAIL_MS) return false;
+  const since = (what: string) => now - (read(at(home, what), z.number()) ?? 0);
+  if (since('failed') < AFTER_FAIL_MS || since('began') < NEWS_MS) return false;
   return now - last > EVERY_MS || keep && now - last > NEWS_MS && (read(at(home, 'news'), z.number()) ?? 0) > last;
 }
-/** One round by itself. One that failed, or that was cut off, is tried again in an hour and not at once. */
+/** One round by itself. One that failed is tried again in an hour, and one that was cut off, with the gateway for example, in five minutes. */
 export async function round(home: string, run: () => Promise<void>): Promise<void> {
   write(at(home, 'began'), Date.now());
-  const over = () => rmSync(at(home, 'began'), { force: true });
-  try { await run(); over(); } catch (error) { if (error instanceof Error && error.message === BUSY) { over(); news(home); } else throw error; }
+  const over = () => { for (const what of ['began', 'failed']) rmSync(at(home, what), { force: true }); };
+  try { await run(); over(); } catch (error) { if (error instanceof Error && error.message === BUSY) { over(); news(home); } else { write(at(home, 'failed'), Date.now()); throw error; } }
 }
 /** Look on all computers, fetch what the plan needs, and plan with what is here then. `went` says how it was with each of the others. */
 export async function gather(home: string, s: Search, local?: LocalPeer): Promise<{ plan: Plan; went: { name: string; went: Traded }[]; coming: number }> {
@@ -219,19 +228,21 @@ export async function gather(home: string, s: Search, local?: LocalPeer): Promis
   takeStock(home, s);
   rmSync(at(home, 'news'), { force: true }); // What comes from here on is seen by the next look.
   const parts = (p: Plan) => p.rappters.flatMap(r => [...r.agents, ...r.skills]);
-  /** What the plan would take, and in place of what lies on a computer that is away, the best that another one can give. */
-  const takes = (away: Set<string> = new Set()) => {
-    const all = everywhere(home, s), near = away.size ? { ...all, found: all.found.filter(f => !f.missing || !away.has(f.on!)) } : undefined;
-    return want(home, [...parts(plan(all, true)), ...near ? parts(plan(near, true)) : []]);
+  /** What the plan would take. What lies on a computer that gives nothing now may never come, so also the best that the others can give, and the best of each such computer: it may be one that can only call here. */
+  const takes = (away: string[] = []) => {
+    const all = everywhere(home, s), best = parts(plan(all, true));
+    const without = (names: string[]) => parts(plan({ ...all, found: all.found.filter(f => !f.missing || !names.includes(f.on!)) }, true));
+    want(home, [...best, ...away.length ? without(away) : [], ...away.flatMap(one => without(away.filter(name => name !== one)))]);
+    return best.filter(f => f.missing).length;
   };
   takes();
-  const went = local ? await tradeAll(local) : [], away = new Set(went.filter(w => w.went === 'away').map(w => w.name));
+  const went = local ? await tradeAll(local) : [], away = went.filter(w => w.went !== 'open' && w.went !== 'soon').map(w => w.name);
   let coming = takes(away);
-  if (coming && local) { await tradeAll(local); coming = takes(away); }
+  if (local && wanted(home).length) { await tradeAll(local); coming = takes(away); }
   const p = plan(everywhere(home, s)), used = new Set(parts(p).map(f => f.sha256));
   // What the plan no longer takes is still on the computer it came from.
   if (existsSync(at(home, 'files'))) for (const name of readdirSync(at(home, 'files'))) if (!used.has(name)) rmSync(at(home, 'files', name), { force: true });
   return { plan: p, went, coming };
 }
 /** Forget what the others showed, and the files nobody built from. */
-export function forget(home: string): void { for (const what of ['from', 'files', 'wanted.json', 'news', 'began']) rmSync(at(home, what), { recursive: true, force: true }); }
+export function forget(home: string): void { for (const what of ['from', 'files', 'wanted.json', 'news', 'began', 'failed']) rmSync(at(home, what), { recursive: true, force: true }); }

@@ -15,7 +15,7 @@ const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
   writeFileSync(join(at, 'Contents', 'Info.plist'), id);
 };
 /** `came`: what lies in the download. */
-function place(platform: 'darwin' | 'win32', came: { version: string; id?: string; signed?: boolean; breaks?: boolean }): Place {
+function place(platform: 'darwin' | 'win32', came: { version: string; id?: string; signed?: boolean; breaks?: boolean; apple?: boolean }): Place {
   const apps = join(base, 'apps');
   const publish = (name: string) => { served[name] ??= 'the window'; served[`${name}.sha256`] ??= `${createHash('sha256').update('the window').digest('hex')}  ${name}\n`; };
   publish('openrappter-window-mac.tar.gz'); publish('openrappter-windows-x64.zip');
@@ -28,6 +28,8 @@ function place(platform: 'darwin' | 'win32', came: { version: string; id?: strin
     }
     if (args[0] === '-xf') { if (platform === 'darwin') mac(join(args[3], args[4]), came.version, came.id); else writeFileSync(join(args[3], args[4]), came.version); }
     if (file === 'plutil') return readFileSync(args[3], 'utf8');
+    if (file === 'codesign' && args[0] === '-d') return existsSync(join(args[2], 'apple')) ? 'designated => identifier "x" and anchor apple generic\n' : '# designated => cdhash H"00"\n';
+    if (file === 'codesign' && args[1].startsWith('-R=')) { if (!came.apple) throw new Error('not that one'); return ''; }
     if (file === 'codesign' && came.signed === false) throw new Error('changed');
     return '';
   };
@@ -124,4 +126,18 @@ it('fetches from the release of this very version, or for a trial from this comp
   expect(source('5.0.0', undefined)).toBe('https://github.com/kody-w/openrappter/releases/download/v5.0.0');
   expect(source('5.0.0', 'http://127.0.0.1:8080/')).toBe('http://127.0.0.1:8080');
   for (const elsewhere of ['http://127.0.0.1.example.com:80', 'https://example.com', 'http://127.0.0.1:80@example.com']) expect(source('5.0.0', elsewhere)).toContain('github.com/kody-w');
+});
+
+it('never exchanges a window signed by Apple\u2019s certificate for one that is not', async () => {
+  const p = place('darwin', { version: '5.0.0' });
+  old(p, '4.27.0');
+  writeFileSync(join(windowPath(p), 'apple'), '');
+  mkdirSync(p.home, { recursive: true });
+  const said: string[] = [];
+  await windowCommand({ page: async () => {}, gateway: async () => {}, say: line => said.push(line), place: p });
+  expect(inPlace(p)).toBe('4.27.0');
+  expect(said.at(-1)).toContain('yours stays as it is');
+  expect(ran).toContain('open ' + windowPath(p));
+  const signed = place('darwin', { version: '5.0.0', apple: true });
+  expect((await put(signed)).did).toBe('installed');
 });

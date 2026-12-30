@@ -31,6 +31,14 @@ cmp -s "$DMG" "$W/back/OpenRappter-$V.dmg" || { echo "The uploaded .dmg differs 
 cp "$DMG" "$W/dist/OpenRappter-mac.dmg"; gh release upload "v$V" -R "$R" "$W/dist/OpenRappter-mac.dmg" --clobber
 gh release download "v$V" -R "$R" -p "OpenRappter-mac.dmg" -D "$W/back" --clobber
 cmp -s "$DMG" "$W/back/OpenRappter-mac.dmg" || { echo "The uploaded OpenRappter-mac.dmg differs from the one built here." >&2; exit 1; }
+# The one-line installer (packaging/install.sh) asks for this checksum.
+(cd "$W/dist" && shasum -a 256 OpenRappter-mac.dmg > OpenRappter-mac.dmg.sha256)
+# `raptr window` gets the signed app from now on, in place of the one that CI signed by itself.
+A="$W/dist/OpenRappter.app"; xcrun stapler staple "$A"; codesign --verify --deep --strict "$A"
+(cd "$W/dist" && COPYFILE_DISABLE=1 tar -czf openrappter-window-mac.tar.gz OpenRappter.app && shasum -a 256 openrappter-window-mac.tar.gz > openrappter-window-mac.tar.gz.sha256)
+gh release upload "v$V" -R "$R" "$W/dist/OpenRappter-mac.dmg.sha256" "$W/dist/openrappter-window-mac.tar.gz" "$W/dist/openrappter-window-mac.tar.gz.sha256" --clobber
+rm -rf "$W/back"; mkdir -p "$W/back"; gh release download "v$V" -R "$R" -p 'OpenRappter-mac.dmg*' -p 'openrappter-window-mac.tar.gz*' -D "$W/back"
+(cd "$W/back" && shasum -a 256 -c OpenRappter-mac.dmg.sha256 openrappter-window-mac.tar.gz.sha256)
 # From now on the apps that are out there update to it.
 gh release edit "v$V" -R "$R" --latest
 echo "Released and checked: https://github.com/$R/releases/tag/v$V"

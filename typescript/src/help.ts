@@ -7,6 +7,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     onboard: 'Start here: it finds something to think with, and helps you once',
     status: 'What it thinks with, and what is set up',
     needs: 'Questions that wait for your answer',
+    window: 'Open its window on the desktop; the first time it is fetched',
     bar: 'Put it in the menu bar (Mac)',
     update: 'Get the newest version; it goes back by itself if that is worse',
     doctor: 'Something is wrong? This looks for it',

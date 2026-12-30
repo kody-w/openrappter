@@ -20,7 +20,8 @@ Darwin)
   COPYFILE_DISABLE=1 tar -czf "$OUT/openrappter-window-mac.tar.gz" -C "$W/dist" OpenRappter.app
   sum openrappter-window-mac.tar.gz
   # What the 4.x terminal program on a Mac updates itself with.
-  tar -czf "$OUT/openrappter-mac-universal.tar.gz" -C "$W" openrappter ;;
+  tar -czf "$OUT/openrappter-mac-universal.tar.gz" -C "$W" openrappter
+  sum openrappter-mac-universal.tar.gz ;;
 MINGW*|MSYS*)
   cargo build --locked --release --bin openrappter
   rm -f "$OUT/openrappter-windows-x64.zip"

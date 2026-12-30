@@ -4,7 +4,7 @@
  * It fetches the window that belongs to this very version, checks it, puts it in its place and switches it to this gateway.
  * What stood in that place is set aside and comes back when the new one does not start. Linux has the page in the browser.
  */
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import type { Command } from 'commander';
 import { HOME_DIR } from '../env.js';
 import { save } from '../lan/peers.js';
 import { VERSION } from '../version.js';
@@ -92,7 +93,18 @@ async function quit(p: Place) {
   }
 }
 
-export type Put = { did: 'there' | 'installed'; aside?: string };
+/**
+ * What macOS knows the program by (its "designated requirement"). The microphone and the screen were allowed to that, so a
+ * copy of ours signed by Apple's certificate is never exchanged for one that is not. `undefined`: it has no such signature.
+ */
+async function signedAs(p: Place, app: string): Promise<string | undefined> {
+  if (p.platform !== 'darwin' || !existsSync(app)) return undefined;
+  const says = await p.run('codesign', ['-d', '-r-', app], 20_000).catch(() => '');
+  return /designated => (.*anchor apple.*)/.exec(says)?.[1].trim();
+}
+
+/** `kept`: the signed window of this version is not out yet, and the one that is there goes on. */
+export type Put = { did: 'there' | 'installed' | 'kept'; aside?: string };
 
 /** Have the window of this version in its place. Nothing that stood there is deleted. */
 export async function put(p: Place): Promise<Put> {
@@ -107,6 +119,8 @@ export async function put(p: Place): Promise<Put> {
     const next = await unpack(p, file, work);
     const says = await versionOf(p, next);
     if (says !== p.version) throw new NoWindow(says ? `What came is version ${says}, not ${p.version}, so nothing was installed.` : 'The window does not start on this computer, so nothing was installed.');
+    const known = await signedAs(p, at);
+    if (known && !await p.run('codesign', ['--verify', `-R=${known}`, next], 60_000).then(() => true, () => false)) return { did: 'kept' };
     await quit(p);
     let aside: string | undefined;
     if (existsSync(at)) {
@@ -119,7 +133,7 @@ export async function put(p: Place): Promise<Put> {
       renameSync(next, at);
       if (await versionOf(p) !== p.version) throw new NoWindow('The window did not start in its place.');
     } catch (error) {
-      if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); }
+      if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); await openWindow(p).catch(() => undefined); }
       throw error;
     }
     return { did: 'installed', aside };
@@ -158,6 +172,29 @@ export async function windowCommand(deps: { page(): Promise<void>; gateway(): Pr
   await deps.gateway();
   useGateway(place.home);
   await openWindow(place);
+  if (did === 'kept') { say(`🦖 The window is open. The signed one of version ${place.version} is not out yet, so yours stays as it is. Ask again later: raptr window`); return; }
   say(`🦖 ${did === 'installed' ? 'The window is installed and open' : 'The window is open'}. It is the same OpenRappter as in this terminal.`);
   if (aside) say(`   What was there before is kept: ${aside.replace(homedir(), '~')}`);
+}
+
+export function registerWindowCommand(program: Command): void {
+  program
+    .command('window')
+    .description('Open the desktop window, and fetch it the first time (on Linux: the page in the browser)')
+    .action(async () => {
+      try {
+        await windowCommand({
+          page: async () => { process.exitCode = spawnSync(process.execPath, [...process.execArgv, process.argv[1], '--web'], { stdio: 'inherit' }).status ?? 1; },
+          gateway: async () => {
+            const { startGateway } = await import('./gateway.js');
+            const { gatewayRunning } = await import('./lan.js');
+            if (!await gatewayRunning()) await startGateway(true);
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof NoWindow)) throw error;
+        console.error(`🦖 ${error.message}`);
+        process.exitCode = 1;
+      }
+    });
 }

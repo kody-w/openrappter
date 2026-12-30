@@ -1,7 +1,7 @@
 import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
-import { exec, spawn, spawnSync } from 'child_process';
+import { exec, spawn } from 'child_process';
 import { setPriority } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
@@ -22,6 +22,7 @@ import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
+import { registerWindowCommand } from './cli/window.js';
 import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerBenchCommand } from './cli/bench.js';
@@ -1225,26 +1226,7 @@ program
     await launchBar(options);
   });
 
-program
-  .command('window')
-  .description('Open the desktop window, and fetch it the first time (on Linux: the page in the browser)')
-  .action(async () => {
-    const { windowCommand, NoWindow } = await import('./cli/window.js');
-    try {
-      await windowCommand({
-        page: async () => { process.exitCode = spawnSync(process.execPath, [...process.execArgv, process.argv[1], '--web'], { stdio: 'inherit' }).status ?? 1; },
-        gateway: async () => {
-          const { startGateway } = await import('./cli/gateway.js');
-          const { gatewayRunning } = await import('./cli/lan.js');
-          if (!await gatewayRunning()) await startGateway(true);
-        },
-      });
-    } catch (error) {
-      if (!(error instanceof NoWindow)) throw error;
-      console.error(`${EMOJI} ${error.message}`);
-      process.exitCode = 1;
-    }
-  });
+registerWindowCommand(program);
 
 // Channel command — release channel switching (stable / experimental)
 const channelCmd = program

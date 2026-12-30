@@ -19,7 +19,7 @@ export const OWN: Where = { channel: 'webchat', conversationId: 'reminders', ses
 export const MOST = 100;
 
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+export const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const month = MONTHS.map(m => m === 'may' ? m : `${m.slice(0, 3)}(?:${m.slice(3)})?`).join('|').replace('sep(?:tember)?', 'sep(?:t(?:ember)?)?');
 const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)) (?:(?<bare2>\d{1,2})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
 const DAY = String.raw`(?:(?<near>today|tonight|tomorrow(?: (?<part>morning|afternoon|evening|night))?|this (?<now>morning|afternoon|evening))|(?:on |next |this )?(?<weekday>${DAYS.join('|')})(?: (?<part2>morning|afternoon|evening|night))?|(?:on )?(?:the )?(?:(?<m1>${month})\.? (?<d1>\d{1,2})(?:st|nd|rd|th)?|(?<d2>\d{1,2})(?:st|nd|rd|th)?(?: of)? (?<m2>${month})\b\.?)(?:,? (?<year>20\d{2}))?|(?:on )?(?<iso>20\d{2}-\d{2}-\d{2}))`;

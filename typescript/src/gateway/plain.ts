@@ -1,5 +1,6 @@
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
+import { reckon } from './sums.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
 type Tools = Map<string, BasicAgent>;
@@ -154,6 +155,8 @@ export async function reminded(text: string, agents: Tools): Promise<string | un
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const said = await reminded(text, agents);
   if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const sum = reckon(text);
+  if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
     .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')

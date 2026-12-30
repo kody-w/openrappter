@@ -49,6 +49,8 @@ It goes with the measure in [Growth](growth.md#what-it-must-still-do): seven day
 - **It works when the network, the model or a computer is away,** with what is there.
 - **It is honest.** It says what it did not find, did not try or could not do.
 
+What somebody can rely on, and how to check it, is on [a page of its own](trust.md).
+
 ## What it is not
 
 - Not one more AI that wants to win over the others. It looks after all of them ([Rars](rars.md)).

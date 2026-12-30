@@ -45,6 +45,23 @@ raptr unload maker      # that one out again; without a name: the plain Brainste
 **1. It works by hand.** `zz_raptr_maker_agent.py` holds who the AI is, its guid and its agents, and needs nothing of OpenRappter. Copy it
 into the `agents/` of any Brainstem and it is there from the next message; delete it and it is gone. It carries its code, never what it was told.
 
+The same file works where no web call comes to it: in an app on a phone that runs `agent.py`s, or in a
+[Brainstem in a browser tab](https://github.com/kody-w/brainstem-linux), which keeps each added agent in a box of its own. Such a host
+names nobody in a call, so there each AI is **one tool** (`Maker_film_876b`), with its own agents and its memory inside: `do=enter` says who it is
+and what it remembers. The room is the same folder, so it can be carried from one to the other. What differs there: its agents run inside the
+host and not in a process of their own, what it saves has no step-by-step history, and a group's AIs do not hear each other. They use the
+room's memory, but nothing walls them off: an agent that goes round the usual imports reaches the host's. Take the files and the folder
+`rooms/` out, and the host's files are as they were; what Python had loaded is gone with the next start.
+
+**It needs no model either.** A file is a program too, and its room is a computer of that AI. Any other AI, a script or a person calls one
+agent and gets its answer, with the fingerprint of the file that gave it ([a static call](https://github.com/kody-w/many-minds)):
+
+```bash
+python3 agents/zz_raptr_maker_agent.py --call '{"agent": "Film", "parameters": {"text": "x"}}'
+```
+
+Without an agent it says who it is, what it remembers and what there is to call.
+
 **2. Its guid calls it.** By the rule of the RAPP grail (`rapp_swarm/function_app.py`), a call names a guid as `user_guid`, as the first
 message of its transcript, or as a message that is only the guid. That is the whole signal: the transcript is the Brainstem's own
 `brainstem-chat-….json`, no state travels in it, and the guid says which AI and which memory are loaded for this one call.
@@ -137,7 +154,7 @@ raptr story film              # what happened to all of them, as one history
   tool `Room`, one or all of them, one after the other, and each hears what was said there lately. Name the guid of Maker in Film, and you talk
   to just Maker, as it is in that room.
 - **It is the same AI, in another place.** One identity, and the guid says which place: `rappid:@you/maker:…:<guid>` (RAPP/1, section 6.1.1).
-  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of the code of its agents, and not
+  So wherever Maker is, it can be told that it is Maker, and no two places write one history. It comes into the room with who it is and a copy of the code of its agents (in a room that `raptr estate` made: of those that the project uses), and not
   with what it remembers at home. Other files beside that code stay at home as well, because an agent may have written them; `raptr room` names them. Three memories stay apart: what the room knows, what Maker knows in this room, and what Maker knows at home.
   Nothing moves between them by itself. What it learns in the room stays in the room.
 - **What it may not do at home it may not do there.** Its limits and its character at home hold in each of its spaces, at once, also when you

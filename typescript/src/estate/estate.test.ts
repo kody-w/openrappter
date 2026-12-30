@@ -196,3 +196,35 @@ it('does all of it as an agent without a model, and changes something only after
     expect(await ask('undo')).toMatchObject({ approval: 'pending' }); await yes(); await ask('undo'); expect(existsSync(loose)).toBe(true);
   } finally { vi.unstubAllEnvs(); }
 });
+
+it('a room for any folder name, with no more at hand than at home, by whom the person gave it to, and with what they put beside it', async () => {
+  for (const project of ['constructor', 'zoo']) {
+    put(`work/${project}/.git/HEAD`, 'x'); for (let n = 0; n < 5; n++) put(`work/${project}/${project}_odd${n}_agent.py`, agent(`${project}Odd${n}`, 'x')); put(`work/${project}/${project}_Mail_agent.py`, agent(`${project}Mail`, 'Sorts the e-mail'));
+  }
+  for (let n = 0; n < 30; n++) put(`work/zoo/video${n}_agent.py`, agent(`Video${n}`, 'Cuts a video'), n + 1);
+  const p = await look(), dirs = (id: string, at = 'agents') => { const dir = join(home, 'rappters', id, at); return existsSync(dir) ? readdirSync(dir).filter(n => n !== 'room_agent.py').sort() : []; };
+  build(home, { ...p, rooms: [] }); expect(dirs('maker')).toHaveLength(MOST_TOOLS);
+  mkdirSync(join(home, 'rappters/maker/agents/lib')); writeFileSync(join(home, 'rappters/maker/agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(home, 'rappters/maker/agents/mine_agent.py'), 'own'); // An own agent is no part of the project.
+  writeFileSync(join(home, 'rappters/maker/agents/zoo_mail_agent.py'), readFileSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'))); rmSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'));
+  expect(build(home, p).rooms.map(r => r.id).sort()).toEqual(['constructor-room', 'zoo-room']);
+  expect(dirs('zoo-room.maker').filter(n => n.endsWith('_agent.py'))).toHaveLength(MOST_TOOLS); expect(dirs('zoo-room.maker', 'more')).toHaveLength(7); expect(dirs('zoo-room.maker')).toContain('lib'); expect(dirs('zoo-room.maker')).not.toContain('mine_agent.py');
+  expect([...dirs('zoo-room.maker'), ...dirs('zoo-room.maker', 'more')]).toContain('zoo_Mail_agent.py'); expect(dirs('zoo-room.organizer')).toEqual([]); expect(dirs('constructor-room.organizer')).toEqual(['constructor_Mail_agent.py']);
+});
+it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
+  const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);
+  for (const [project, n] of [['film', 1], ['shop', 2]] as const) {
+    put(`work/${project}/mail_agent.py`, mail(project), n); put(`work/${project}/.git/HEAD`, 'x');
+    put(`work/${project}/${project}_video_agent.py`, agent(`${project}Video`, 'Cuts a video')); put(`work/${project}/${project}_invoice_agent.py`, agent(`${project}Invoice`, 'Writes an invoice'));
+  }
+  put('work/film/skills/budget/SKILL.md', '---\nname: budget\ndescription: Sort the invoices and the money\n---\nx'); put('Downloads/mail_agent.py', mail('downloaded'), 9);
+  const p = await look(), { rooms, rappters } = build(home, p); expect(rooms.map(r => r.id).sort()).toEqual(['film-room', 'shop-room']);
+  const who = rappters.find(r => r.agents.some(f => f.name === 'mail_agent'))!.id, has = (id: string) => readdirSync(join(home, 'rappters', id, 'agents')).filter(n => n !== 'room_agent.py').sort(), text = (id: string) => readFileSync(join(home, 'rappters', id, 'agents/mail_agent.py'), 'utf8');
+  expect([text(who), text(`film-room.${who}`), text(`shop-room.${who}`)].map(t => /# (\w+)/.exec(t)![1])).toEqual(['shop', 'film', 'shop']);
+  for (const project of ['film', 'shop']) { const all = readdirSync(join(home, 'rappters')).filter(id => id.startsWith(`${project}-room.`)).flatMap(has); expect(all.sort()).toEqual([`${project}_invoice_agent.py`, `${project}_video_agent.py`, 'mail_agent.py'].sort()); }
+  // What the person changed at home is theirs in the room as well, and what they took out of a rappter is in no room.
+  undo(home); const again = build(home, p); expect(again.rooms).toHaveLength(2);
+  writeFileSync(join(home, 'rappters', who, 'agents/mail_agent.py'), 'mine'); rmSync(join(home, 'rappters', who, 'agents/film_video_agent.py'), { force: true });
+  for (const at of readdirSync(join(home, 'rappters')).filter(id => id.includes('-room'))) rmSync(join(home, 'rappters', at), { recursive: true }); for (const at of readdirSync(join(home, 'souls')).filter(id => id.includes('-room'))) rmSync(join(home, 'souls', at));
+  build(home, await look()); expect(text(`shop-room.${who}`)).toBe('mine'); expect(text(`film-room.${who}`)).toContain('# film');
+  for (const id of readdirSync(join(home, 'rappters')).filter(one => one.startsWith(`film-room.`) && one.endsWith(who))) expect(has(id)).not.toContain('film_video_agent.py');
+});

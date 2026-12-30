@@ -171,7 +171,7 @@ describe('a reminder', () => {
     if (process.platform === 'win32') { expect(execFile).not.toHaveBeenCalled(); return; }
     const args = vi.mocked(execFile).mock.calls[0][1] as string[];
     expect(args.at(-1)).toBe('-eproperty x : 1'); expect(args.lastIndexOf('--')).toBeLessThan(args.length - 1); expect(args).toContain('--');
-    if (process.platform === 'darwin') expect(args.at(-2)).toBe('--');
+    if (process.platform === 'darwin') { expect(args.slice(-3)).toEqual(['--', 'Reminder', '-eproperty x : 1']); expect(args.join('\n')).toContain('notification (item 2 of argv) with title (item 1 of argv)'); }
   });
 
   it('is heard of by the AI with the next message', async () => {

@@ -255,10 +255,10 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
 export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`), { force: true });
 
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
-export function onScreen(text: string) {
+export function onScreen(text: string, title = 'Reminder') {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Reminder" sound name "Glass"', '-e', 'end run', '--', text]] // Without the -- a text that begins with -e would be run as a script.
-    : ['notify-send', ['--', 'Reminder', text]];
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', '-e', 'end run', '--', title, text]] // Without the -- a text that begins with -e would be run as a script.
+    : ['notify-send', ['--', title, text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }
 

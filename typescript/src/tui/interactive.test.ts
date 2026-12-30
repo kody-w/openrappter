@@ -63,6 +63,11 @@ describe('the conversation in the terminal', () => {
     expect(Chat.open(home, process.cwd())).toBeUndefined();
   });
 
+  it('lets the person leave while something does not end that was stopped', async () => {
+    const { out } = await talk(async type => { await type('first\r'); await type('\x03'); await type('\x03'); }, { getResponseStreaming: () => new Promise(() => {}) });
+    expect(out).toContain('Ctrl+C again to leave');
+  }, 3000);
+
   it('takes what is typed meanwhile one after the other', async () => {
     const order: string[] = [];
     await talk(async type => { await type('one\r'); await type('two\r'); await type('three\r'); await type(''); await type(''); await type(''); await type(''); },

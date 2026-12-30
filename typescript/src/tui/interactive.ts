@@ -278,7 +278,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const before = line.value, did = line.key(typed, key);
     if (line.value !== before) chosen = 0;
     if (did === 'send') { const said = line.take().trim(); if (said) void send(said); }
-    else if (did === 'stop' || (did === 'leave' && busy)) {
+    else if (did === 'stop' || (did === 'leave' && busy && !busy.stop.signal.aborted)) { // One that does not end when it is stopped holds nobody here.
       if (busy && !busy.stop.signal.aborted) { waiting.length = 0; busy.doing = 'Stopping'; busy.stop.abort(); }
     } else if (did === 'leave') { if (key.name === 'd' || turn === -1) { leave(); return; } hint = 'Ctrl+C again to leave'; turn = -1; draw(); return; }
     if (turn === -1) turn = 0;

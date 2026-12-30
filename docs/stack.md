@@ -69,17 +69,17 @@ A guid says who is meant. It is no password: whoever may talk to the Brainstem m
 The rule is older than this page: "A swarm is a directory. Changing swarm = changing which directory the brainstem is pointed at. That is
 the entire concept" ([RAPP constitution, article XIV](https://github.com/kody-w/RAPP/blob/main/CONSTITUTION.md)).
 
-- **A room is a folder**, `rooms/<guid>/` in the Brainstem's storage (`.brainstem_data/`), **and a process** that runs in it. The AI's one
-  file is only the door: the Brainstem reads it for each call, and a call that names the guid goes in.
-- **In there is all that the call needs**: the AI's agents and, for this call, the Brainstem's own agents too. Of two with one name, the AI's
-  counts. So nobody has to work out whose work something is: whatever is saved, started or left running in a room belongs to its guid, also
-  after the answer, on a thread, a queue or a timer.
+- **A room is just static data** (the owner, 30 December 2026): a folder, `rooms/<guid>/` in the Brainstem's storage (`.brainstem_data/`).
+  Nothing lives in it between calls, so it can be looked at, copied and kept like any folder, and however many there are, they cost only disk.
+- **A call works in it and goes.** The AI's one file is only the door: the Brainstem reads it for each call, and a call that names the guid
+  gets a process of its own in that folder. In there are the AI's agents and, for this call, the Brainstem's own agents too. Of two with one
+  name, the AI's counts. So nobody has to work out whose work something is: whatever is saved or started there belongs to its guid.
 - **It can keep what it wants there.** The folder it works in is `data/`; the Brainstem's storage helper, `BRAINSTEM_HOME` and
   `BRAINSTEM_MEMORY_PATH` point there. An agent that is given a `user_guid` gets the room's, not one that the model made up.
-- **It opens with the first call and stays open between calls**, so its helpers can go on. It closes within
-  seconds when its file is taken out (a call that is on its way gets its end first, for up to five minutes), with the Brainstem, when you go
-  back in its history, or after 15 quiet minutes in which nothing of its own runs. What its agents started is ended with it, on Windows only
-  the room itself. A room that breaks costs the Brainstem and the other rooms nothing: the next call opens it again.
+- **Work that goes on after the answer** is still that call's, and still in that room: threads, timers and thread pools are waited for, up to
+  a quarter of an hour. A daemon thread, which does not say whether it still works, gets ten seconds. What has to run longer is started as a
+  program of its own. What an agent keeps only in memory is gone with the call; what counts is what it saved.
+- Two calls in one room at once share the Brainstem's lock for each file, so its memory agents lose nothing.
 - **When a room cannot open, the call says so.** The plain Brainstem does not answer in its place, because it would tell everybody what it heard.
 
 | What | Where |
@@ -103,8 +103,9 @@ raptr story maker --back-to 12     # its code and data as they were at entry 12;
 ```
 
 Limits: a room keeps the AIs' things apart; it is no lock. An AI's code has the rights of whoever runs the Brainstem, and can write to a
-place elsewhere if it names one; that is outside its room and its history. When a file of its code or of the Brainstem's agents changes, all
-of them are read anew, and what the older code left running goes on beside it. A file over 20 MB is named in the history but not kept, and
+place elsewhere if it names one; that is outside its room and its history. Each call to it costs the start of a Python
+process and the loading of its agents: about 50 milliseconds with a few small ones. Work that is still going on while you go back in its history can save after
+that, as one more entry. A file over 20 MB is named in the history but not kept, and
 going back leaves it as it is. A long saved chat that is imported on a computer where it was never held has lost its first message by the
 time it is sent: name the guid again. Forgetting is an entry too, so what was forgotten can still be brought back from `kept/`.
 The frames are written by OpenRappter: where the file was copied by hand, each step waits in `pending/` and no chain is made there. A
@@ -112,7 +113,8 @@ newer file put in its place brings its newer agents. The same file on two comput
 One entry of the history has room for the names of about 9,000 files; with more, no further entry is written, and that is said. Folders for
 caches (`__pycache__`, `node_modules`, names that begin with a dot) are not part of it.
 The door knows how a Brainstem looks through its agents, from 0.6.0 to 0.6.16. If one ever does it in another way, a call that names the
-guid gets no answer at all, the log says why, and `raptr load` puts everything back. A call that names nobody is then the plain Brainstem's.
+guid gets no answer at all, the log says why, and `raptr load` puts everything back. That is also so for a call that names nobody, when the AI is the only one there: `raptr unload`
+gives you the plain Brainstem again.
 
 ## What each level owns
 

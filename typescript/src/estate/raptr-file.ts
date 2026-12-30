@@ -1,11 +1,9 @@
-import { hash } from '../lan/repos.js';
-
 /**
  * A raptr as one agent.py for any Brainstem, put there by `raptr load` or copied by hand: it needs nothing of OpenRappter.
  * It is the door to a room. A call that names its guid, by the rule of the RAPP grail (`user_guid`, the first message of the transcript,
- * or a message that is only the guid), goes into that room: a process of its own, over a folder of its own. There this AI's agents run,
- * and for this call the Brainstem's own too, so whatever any of them saves, starts or leaves running is this AI's, without anybody
- * having to say whose. A call that names nobody goes in when it is the only raptr there. For all others the Brainstem is as it was.
+ * or a message that is only the guid), opens that room. A room is just static data: a folder. The call works in it in a process of
+ * its own, with this AI's agents and the Brainstem's, so whatever any of them saves or starts is this AI's, without anybody having to say
+ * whose; and when the call and its work are done, the process is gone and the data is what stays. A call that names nobody goes in when it is the only raptr there. For all others the Brainstem is as it was.
  */
 export const RAPTR = 'zz_raptr_';
 /** "Nobody": the grail's own word for a call that goes to the plain Brainstem. */
@@ -13,17 +11,12 @@ export const NOBODY = 'c0p110t0-aaaa-bbbb-cccc-123456789abc';
 /** What its file calls itself among its agents. */
 export const SELF = 'Raptr';
 
-interface One { id: string; guid: string; name: string; words: string; seed: Record<string, string> }
-/** A room that runs goes on when only the AI's own words or agents are newer, and starts again when the lines below are. */
-let code = '';
-export const raptrFile = (it: One) => text(it, code ||= hash(Buffer.from(text({ id: '', guid: '', name: '', words: '', seed: {} }, ''))).slice(0, 12));
-
-const text = (it: One, version: string) => `"""${it.id}: a raptr, one AI in one file, for any Brainstem. Copy this file into its agents folder, and it is there from the next message.
+export const raptrFile = (it: { id: string; guid: string; name: string; words: string; seed: Record<string, string> }) => `"""${it.id}: a raptr, one AI in one file, for any Brainstem. Copy this file into its agents folder, and it is there from the next message.
 
 To talk to it, name its guid: as "user_guid" in the call to /chat, or as the first message of the conversation.
 ${it.guid}
-When it is the only raptr there, it also answers a call that names nobody. This file is the door to its room, a folder and a process of
-its own: .brainstem_data/rooms/<guid>/. Take the file away, and the Brainstem is as it was; the room stays. Written by OpenRappter.
+When it is the only raptr there, it also answers a call that names nobody. This file is the door to its room, which is
+just a folder: .brainstem_data/rooms/<guid>/. Take the file away, and the Brainstem is as it was; the room stays. Written by OpenRappter.
 """
 import builtins
 import datetime
@@ -31,12 +24,10 @@ import glob
 import gzip
 import hashlib
 import importlib
-import itertools
 import json
 import os
 import queue
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -48,7 +39,7 @@ GUID = ${JSON.stringify(it.guid)}
 NAME = ${JSON.stringify(it.name)}
 SOUL = ${JSON.stringify(it.words)}
 SEED = ${JSON.stringify(it.seed, null, 1)}
-RAPTR_CODE = ${JSON.stringify(version)}
+RAPTR_DOOR = 1  # So that one door knows another.
 
 
 def put(path, data):
@@ -70,18 +61,10 @@ def keep(own, data):
     return sha256
 
 
-def end_group(number):
-    """Ends what a room's agents started and that still belongs to it."""
-    try:
-        os.killpg(number, signal.SIGTERM)
-    except (AttributeError, OSError):  # Windows has no such groups; or nobody is left.
-        pass
-
-
-# ---- The room: this file, run by itself. One process for one guid, over data/ in its folder.
+# ---- In the room: this file, run by itself for one call, over data/ in its folder.
 
 def module_from(name, file, folder, own):
-    """One agent file, run by itself. A file beside it is found first, and is read anew when any of them changed."""
+    """One agent file, run by itself. A file beside it is found first, and only by it."""
     def find(name, globals=None, locals=None, fromlist=(), level=0):
         file = os.path.join(folder, name + ".py")
         if level == 0 and "." not in name and (name in own or os.path.isfile(file)):
@@ -102,8 +85,46 @@ def module_from(name, file, folder, own):
     return module
 
 
+def shared_lock(plain, folder):
+    """The Brainstem's lock for one file, also between two calls that are in this room at once."""
+    held = threading.local()
+
+    class Lock:
+        def __init__(self, path):
+            self.inner, self.name = plain(path), hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode("utf-8", "replace")).hexdigest()
+
+        def __enter__(self):
+            self.inner.__enter__()
+            depth, f = held.__dict__.get(self.name, (0, None))
+            if not depth:
+                os.makedirs(folder, mode=0o700, exist_ok=True)
+                f = open(os.path.join(folder, self.name), "a+b")
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                except ImportError:
+                    import msvcrt
+                    while True:
+                        try:
+                            f.seek(0)
+                            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                            break
+                        except OSError:  # It gives up after ten seconds, and this does not.
+                            pass
+            held.__dict__[self.name] = depth + 1, f
+
+        def __exit__(self, *error):
+            depth, f = held.__dict__.pop(self.name)
+            if depth > 1:
+                held.__dict__[self.name] = depth - 1, f
+            else:
+                f.close()
+            return self.inner.__exit__(*error)
+    return Lock
+
+
 def room(at):
-    """Answers the door until the Brainstem ends, or its file is gone. What an agent prints goes to the Brainstem's log."""
+    """Answers the door for one call. What an agent prints goes to the Brainstem's log."""
     ear, mouth = os.fdopen(os.dup(0), "r", encoding="utf-8"), os.fdopen(os.dup(1), "w", encoding="utf-8")
     nothing = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nothing, 0)
@@ -153,78 +174,47 @@ def room(at):
     manager.__init__, manager.set_memory_context = begin, lambda self, user_guid=None: plain_context(self, GUID)
     if plain_write:  # An older grail has none: there its history sees what was saved at the next look.
         store._atomic_write = write
+    if hasattr(store, "_lock_for"):
+        store._lock_for = shared_lock(store._lock_for, os.path.join(at["room"], "locks"))
 
-    calls, known, lock = {}, {"files": None, "modules": {}, "classes": {}, "left": {}}, threading.RLock()
-    state = {"last": time.monotonic(), "busy": 0, "door": os.path.abspath(__file__), "children": False}
-
-    def notice(event, _):
-        if event in ("subprocess.Popen", "os.fork", "os.posix_spawn"):
-            state["children"] = True
-    sys.addaudithook(notice)
-
-    def files_in(folder):
-        """What is there, without the doors: name by name, with its fingerprint."""
-        found = {}
-        for file in sorted(glob.glob(os.path.join(glob.escape(folder), "*.py"))):
-            try:
-                with open(file, "rb") as f:
-                    source = f.read()
-            except OSError:
-                continue
-            if os.path.basename(file) != "basic_agent.py" and b"\\nRAPTR_CODE = " not in source:
-                found[os.path.basename(file)] = hashlib.sha256(source).hexdigest()
-        return found
-
-    def look():
-        """The classes of its own agents, and of the Brainstem's. Read again when a file changed; what did not load is tried again."""
-        now = {True: files_in(at["agents"]), False: files_in(at["folder"])}
-        if now != known["files"]:
-            known.update(files=now, modules={True: {}, False: {}}, classes={}, left={})
-        elif not known["left"]:
-            return
-        importlib.invalidate_caches()
-        for folder, own in ((at["agents"], True), (at["folder"], False)):
-            modules = known["modules"][own]
-            for name in now[own]:
-                if not name.endswith("_agent.py") or (own, name) in known["classes"]:
-                    continue
-                known["left"].pop((own, name), None)
-                try:
-                    module = modules.get(name[:-3]) or module_from(name[:-3], os.path.join(folder, name), folder, modules)
-                    known["classes"][own, name] = [cls for attr, cls in sorted(vars(module).items()) if isinstance(cls, type) and cls.__module__ == module.__name__
-                                                   and hasattr(cls, "perform") and attr != "BasicAgent" and not attr.startswith("_")]
-                except ModuleNotFoundError as error:
-                    known["left"][own, name] = "it needs %s, which is not here" % error.name
-                except (Exception, SystemExit) as error:
-                    known["left"][own, name] = "it did not load: %s" % error
+    agents = {}
 
     def enter(ask):
-        with lock:
-            state["door"] = ask["door"]
-            look()
-            agents, own, left = {}, [], {name: why for (_, name), why in known["left"].items()}
-            for mine, file, cls in [(mine, file, cls) for (mine, file), some in sorted(known["classes"].items(), key=lambda one: (not one[0][0], one[0][1])) for cls in some]:
+        """Its own agents, and then the Brainstem's. One that does not load costs only itself."""
+        own, left, tools = [], {}, []
+        for folder, mine in ((at["agents"], True), (at["folder"], False)):
+            modules = {}
+            for file in sorted(glob.glob(os.path.join(glob.escape(folder), "*_agent.py"))):
+                name = os.path.basename(file)
                 try:
-                    agent = cls()
-                    tool = json.loads(json.dumps([agent.name, agent.metadata, agent.to_tool()]))
+                    with open(file, "rb") as f:
+                        if name == "basic_agent.py" or b"\\nRAPTR_DOOR = " in f.read():
+                            continue
+                    module = modules.get(name[:-3]) or module_from(name[:-3], file, folder, modules)
+                    for attr, cls in sorted(vars(module).items()):
+                        if not isinstance(cls, type) or cls.__module__ != module.__name__ or not hasattr(cls, "perform") or attr == "BasicAgent" or attr.startswith("_"):
+                            continue
+                        agent = cls()
+                        tool = json.loads(json.dumps([agent.name, agent.metadata, agent.to_tool()]))
+                        if agent.name in agents or agent.name == "${SELF}":
+                            if mine:
+                                left[name] = "it has a second agent called %s" % agent.name
+                            continue
+                        agents[agent.name] = agent
+                        tools.append(tool)
+                        if mine:
+                            own.append(agent.name)
+                except ModuleNotFoundError as error:
+                    left[name] = "it needs %s, which is not here" % error.name
                 except (Exception, SystemExit) as error:
-                    left[file] = "it did not load: %s" % error
-                    continue
-                if mine and (agent.name in agents or agent.name == "${SELF}"):
-                    left[file] = "it has a second agent called %s" % agent.name
-                elif agent.name not in agents and agent.name != "${SELF}":
-                    agents[agent.name] = (agent, tool)
-                    if mine:
-                        own.append(agent.name)
-            call = uuid.uuid4().hex
-            calls[call] = {name: agent for name, (agent, _) in agents.items()}
-            now, file = json.dumps(left, sort_keys=True).encode(), os.path.join(at["home"], "left-out.json")
-            try:
-                if not os.path.exists(file) or open(file, "rb").read() != now:
-                    put(file, now)
-            except OSError:
-                pass
-        return {"call": call, "own": own, "agents": [tool for _, tool in agents.values()]}
+                    left[name] = "it did not load: %s" % error
+        now, file = json.dumps(left, sort_keys=True).encode(), os.path.join(at["home"], "left-out.json")
+        try:
+            if not os.path.exists(file) or open(file, "rb").read() != now:
+                put(file, now)
+        except OSError:
+            pass
+        return {"own": own, "agents": tools}
 
     def memories(rows, tag, about):
         """What is remembered, for its next thought: newest first, a capped amount, and marked as data."""
@@ -245,7 +235,6 @@ def room(at):
                 shared = json.load(f)
         except (OSError, ValueError):
             shared = {}
-        agents = calls.get(ask["call"], {})
         said = [memories(shared, "shared_memory", "This is common knowledge, shared across all conversations here.")]
         if "ContextMemory" not in agents:  # The grail's own, which tells it already.
             said.append(memories(manager().read_json(), "own_memory", "This is what you yourself were told before."))
@@ -257,59 +246,49 @@ def room(at):
         return "\\n".join(str(one) for one in said if one)
 
     def run(ask):
-        agent, given = calls[ask["call"]][ask["name"]], ask["given"]
+        agent, given = agents[ask["name"]], ask["given"]
         if "user_guid" in given or "user_guid" in ((agent.metadata.get("parameters") or {}).get("properties") or {}):
             given["user_guid"] = GUID  # The host says it, not the model.
         out = agent.perform(**given)
         return out if isinstance(out, str) or out is None else json.loads(json.dumps(out, default=str))
 
-    speak = threading.Lock()
+    asks, ended = queue.Queue(), []
 
-    def answer(ask):
-        try:
-            said = {"id": ask["id"], "out": {"enter": enter, "context": context, "run": run}[ask["do"]](ask)}
-        except (Exception, SystemExit) as error:
-            said = {"id": ask["id"], "error": "%s: %s" % (type(error).__name__, error)}
-        with speak:
-            state["busy"] -= 1
-            mouth.write(json.dumps(said) + "\\n")
-            mouth.flush()
+    def listen():
+        for line in ear:
+            asks.put(json.loads(line))
+        os._exit(0)  # The Brainstem is gone.
 
-    def leave():
-        if hasattr(os, "getpgrp") and os.getpgrp() == os.getpid():
-            end_group(os.getpid())
-        os._exit(0)
-
-    def since():
-        """OpenRappter writes it anew when its owner goes back in its history: what is in memory here is then no longer true."""
-        try:
-            with open(at["note"], "rb") as f:
-                return f.read()
-        except OSError:
-            return b""
-
-    def watch():
-        gone, note = 0, since()
+    def limit():
+        """What goes on after the answer has a quarter of an hour, and ends when the AI is taken out."""
         while True:
             time.sleep(1)
-            gone = 0 if os.path.exists(state["door"]) and since() == note else gone + 1
-            # Nothing of an agent's goes on: no call, no program, and no thread but the ear and this one.
-            quiet = not calls and not state["children"] and time.monotonic() - state["last"] > float(os.environ.get("RAPTR_QUIET", 900)) and threading.active_count() <= 2
-            with speak:
-                if not state["busy"] and not calls and (gone > 2 or quiet) or gone > 300:  # A call that is on its way gets its end, for five minutes.
-                    leave()
+            if ended and (time.monotonic() - ended[0] > 900 or not os.path.exists(__file__)):
+                os._exit(0)
 
-    threading.Thread(target=watch, daemon=True).start()
-    for line in ear:
-        ask = json.loads(line)
-        state["last"] = time.monotonic()
+    mine = {threading.current_thread()}
+    for work in (listen, limit):
+        mine.add(threading.Thread(target=work, daemon=True))
+    for thread in mine - {threading.current_thread()}:
+        thread.start()
+    while True:
+        ask = asks.get()
         if ask["do"] == "end":
-            calls.pop(ask["call"], None)
-            continue
-        with speak:
-            state["busy"] += 1
-        threading.Thread(target=answer, args=(ask,), daemon=True).start()
-    leave()  # The Brainstem is gone.
+            break
+        try:
+            said = {"out": {"enter": enter, "context": context, "run": run}[ask["do"]](ask)}
+        except (Exception, SystemExit) as error:
+            said = {"error": "%s: %s" % (type(error).__name__, error)}
+        mouth.write(json.dumps(said) + "\\n")
+        mouth.flush()
+    ended.append(time.monotonic())
+    # Threads are waited for, and Python itself waits for its thread pools. A daemon does not say whether it still works, so it gets ten seconds.
+    while True:
+        others = [thread for thread in threading.enumerate() if thread not in mine]
+        pools = getattr(sys.modules.get("concurrent.futures.thread"), "_threads_queues", {})
+        if not [one for one in others if not one.daemon and one not in pools] and (time.monotonic() - ended[0] > 10 or not [one for one in others if one.daemon]):
+            return
+        time.sleep(.05)
 
 
 # ---- The door: this file, read by the Brainstem for each call.
@@ -356,7 +335,7 @@ def home(own):
             at = json.load(f)
         with open(os.path.join(at["home"], "guid"), encoding="utf-8") as f:
             if f.read().strip() == GUID:
-                return at["home"], at["agents"], at.get("since")
+                return at["home"], at["agents"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     folder, note = os.path.join(own, "agents"), os.path.join(own, "seed.json")
@@ -378,7 +357,7 @@ def home(own):
                 os.remove(file)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         put(note, json.dumps(seed).encode())
-    return own, folder, None
+    return own, folder
 
 
 class Closed(Exception):
@@ -390,95 +369,54 @@ class Stop(BaseException):
 
 
 class Room:
-    """The room as the door sees it, kept between calls."""
+    """The room as the door sees it, open for one call."""
     def __init__(self, at):
-        self.code, self.at, self.out, self.waiting, self.count, self.closed = RAPTR_CODE, at, queue.SimpleQueue(), {}, itertools.count(), False
+        self.lock, self.said = threading.Lock(), queue.Queue()
         os.makedirs(at["data"], mode=0o700, exist_ok=True)
-        self.it = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--room", json.dumps(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=at["data"], start_new_session=True,
+        self.it = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--room", json.dumps(at)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=at["data"],
                                    env=dict(os.environ, BRAINSTEM_HOME=at["data"], BRAINSTEM_MEMORY_PATH=os.path.join(at["data"], "memory.json"), PYTHONIOENCODING="utf-8"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for work in (self.hear, self.speak, self.see):
+        for work in (self.hear, self.see):
             threading.Thread(target=work, daemon=True).start()
+        try:
+            said = self.ask("enter")
+        except BaseException:
+            self.it.kill()
+            raise
+        self.own, self.agents = said["own"], said["agents"]
 
     def hear(self):
         try:
             for line in self.it.stdout:
-                said = json.loads(line)
-                self.waiting.pop(said["id"], queue.Queue()).put(said)
+                self.said.put(json.loads(line))
         except ValueError:  # Cut off in the middle of a word.
-            self.it.kill()
-
-    def speak(self):
-        for said in iter(self.out.get, None):
-            try:
-                self.it.stdin.write((json.dumps(said, default=str) + "\\n").encode())
-                self.it.stdin.flush()
-            except (OSError, ValueError):
-                break
-        try:
-            self.it.stdin.close()
-        except OSError:
             pass
 
     def see(self):
         """Waits for the process and not for the end of what it says: a program that an agent started can hold that open."""
         self.it.wait()
-        end_group(self.it.pid)
         time.sleep(.2)  # What it still said is heard first.
-        self.closed = True
-        self.out.put(None)
-        for box in list(self.waiting.values()):
-            box.put(None)
+        self.said.put(None)
+
+    def tell(self, **what):
+        try:
+            self.it.stdin.write((json.dumps(what, default=str) + "\\n").encode())
+            self.it.stdin.flush()
+        except (OSError, ValueError):  # It is gone, and see() says so.
+            pass
 
     def ask(self, do, **what):
-        number, box = next(self.count), queue.Queue()
-        self.waiting[number] = box
-        self.out.put(dict(what, id=number, do=do))
-        if self.closed:  # It may have closed just before this one was waiting. An answer that came comes first.
-            box.put(None)
-        said = box.get()
-        if said is None:
-            self.waiting.pop(number, None)
-            raise Closed("%s's room was closed." % NAME)
+        with self.lock:
+            self.tell(do=do, **what)
+            said = self.said.get()
+            if said is None:
+                self.said.put(None)
+                raise Closed("%s's room was closed." % NAME)
         if "error" in said:
             raise RuntimeError(said["error"])
         return said["out"]
 
-    def close(self):
-        self.out.put(None)
-        try:
-            self.it.wait(3)
-        except subprocess.TimeoutExpired:
-            self.it.kill()
-        self.closed = True
-
-
-class Call:
-    """One call in the room, to the end of its answer."""
-    def __init__(self, room, said):
-        self.room, self.id, self.own, self.agents = room, said["call"], said["own"], said["agents"]
-
-    def ask(self, do, **what):
-        return self.room.ask(do, call=self.id, **what)
-
     def end(self):
-        self.room.out.put({"do": "end", "call": self.id})
-
-
-def come_in(at):
-    here = sys.modules.setdefault("raptr_rooms", types.ModuleType("raptr_rooms")).__dict__
-    lock = here.setdefault("lock", threading.Lock())
-    for again in (True, False):
-        with lock:
-            room = here.get(GUID)
-            if room is None or room.closed or room.code != RAPTR_CODE or room.at != at:
-                if room:
-                    room.close()
-                room = here[GUID] = Room(at)
-        try:
-            return Call(room, room.ask("enter", door=os.path.abspath(__file__)))
-        except Closed:
-            if not again:
-                raise
+        self.tell(do="end")
 
 
 def alone():
@@ -515,18 +453,16 @@ def door():
     data, folder, listing = os.path.abspath(store._DATA_DIR), os.path.dirname(os.path.abspath(__file__)), request.path in ("/agents", "/agents/import")
     rooms = os.path.join(data, "rooms")
     guid = None if request.path == "/agents/import" else asked_for(request, rooms)
-    if guid != GUID and (guid or listing or len(glob.glob(os.path.join(glob.escape(folder), "${RAPTR}*_agent.py"))) != 1):
+    if guid != GUID and (guid or request.method != "POST" or len(glob.glob(os.path.join(glob.escape(folder), "${RAPTR}*_agent.py"))) != 1):
         # The Brainstem's page asks which files work, without a call to anybody.
         return {"RaptrHere": itself("${SELF}_" + GUID, NAME, NAME)} if listing else {}
     if not listing and not alone():
         print("[raptr] this Brainstem looks through its agents in a way that %s does not know, so it stays out." % NAME)
-        if guid or request.method == "POST":
-            raise Stop("This call is for %s, who cannot answer here." % NAME)
-        return {}
+        raise Stop("This call is for %s, who cannot answer here." % NAME)
     try:
         own = os.path.join(rooms, GUID)
-        its_home, agents, since = home(own)
-        call = come_in({"data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder, "since": since, "note": os.path.join(own, "home.json"),
+        its_home, agents = home(own)
+        call = Room({"room": own, "data": os.path.join(own, "data"), "home": its_home, "agents": agents, "folder": folder,
                         "brain": os.path.dirname(os.path.abspath(store.__file__)), "shared": os.path.join(data, "shared_memories", "memory.json")})
         after_this_request(lambda answer: (answer.call_on_close(call.end), answer)[1])
     except Exception as error:  # Never the plain Brainstem in its name: what it is told now would be told to everybody.

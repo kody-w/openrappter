@@ -216,7 +216,7 @@ def programs(own, left):
                     files[part] = file = os.path.realpath(os.path.join(folder, str(about[part])))
                     if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
                         raise ValueError("its %s is not there" % part)
-            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], **files}
+            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], "icon": str(about.get("icon") or "")[:8], **files}
         except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
     return found
@@ -804,6 +804,14 @@ def screen():
         except (OSError, ValueError):
             return []
 
+    def kept():
+        """The newest films, each at an address of its own."""
+        where = os.path.join(own, "films")
+        for name in sorted(os.listdir(where), reverse=True)[:12] if os.path.isdir(where) else []:
+            if name.endswith(".html") and name not in films.values():
+                films[secrets.token_urlsafe(16)] = name
+        return [{"name": name[:-5], "page": "/film/" + ticket} for ticket, name in sorted(films.items(), key=lambda one: one[1], reverse=True) if os.path.isfile(os.path.join(where, name))][:12]
+
     def film(it):
         """One file that plays by itself, anywhere: what was on the screen, and nothing that runs of the applications."""
         steps = it["steps"]
@@ -845,8 +853,8 @@ def screen():
             if self.path == "/apps":
                 for which in apps:
                     tickets.setdefault(which, secrets.token_urlsafe(16))
-                return self.say(200, json.dumps({"who": NAME, "name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left, "did": lately(),
-                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "page": "/page/" + tickets[which]} for which, one in apps.items() if "ui" in one]}))
+                return self.say(200, json.dumps({"who": NAME, "name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left, "did": lately(), "films": kept(),
+                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "icon": one["icon"], "page": "/page/" + tickets[which]} for which, one in apps.items() if "ui" in one]}))
             for which, ticket in tickets.items():  # The page's own address says nothing that opens anything else.
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:

@@ -2,44 +2,68 @@ import { MONTHS } from './reminders.js';
 
 /** Sums and days on the calendar, done without an AI. Only what can be read in one way: "9/11" and "24/7" are no sums. */
 const NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+`;
-const value = (text: string) => Number(text.replace(/,/g, ''));
 const TOKEN = new RegExp(`(${NUMBER})(?![\\d,.]*\\d)|([-+*/()])`, 'y');
 
+/** A number as a fraction, so that nothing is lost on the way and what comes out even is known to. */
+type Exact = { n: bigint; d: bigint };
+const abs = (n: bigint) => n < 0n ? -n : n;
+const make = (n: bigint, d: bigint): Exact => d < 0n ? { n: -n, d: -d } : { n, d };
+const value = (text: string): Exact => { const [whole, part = ''] = text.replace(/,/g, '').split('.'); return { n: BigInt(whole + part), d: 10n ** BigInt(part.length) }; };
+class ByZero extends Error {}
+const DO: Record<string, (a: Exact, b: Exact) => Exact> = {
+  '+': (a, b) => make(a.n * b.d + b.n * a.d, a.d * b.d), '-': (a, b) => make(a.n * b.d - b.n * a.d, a.d * b.d), '*': (a, b) => make(a.n * b.n, a.d * b.d),
+  '/': (a, b) => { if (!b.n) throw new ByZero(); return make(a.n * b.d, a.d * b.n); },
+};
+/** With so many decimals, and none at the end that say nothing. */
+function decimals({ n, d }: Exact, places: number, all = false): { text: string; even: boolean } {
+  const scale = 10n ** BigInt(places), up = abs(n) * scale, round = (2n * up + d) / (2n * d);
+  const part = places ? String(round % scale).padStart(places, '0') : '', kept = all && /[1-9]/.test(part) ? part : part.replace(/0+$/, '');
+  return { text: `${n < 0n && round ? '-' : ''}${(round / scale).toLocaleString('en-US')}${kept ? `.${kept}` : ''}`, even: round * d === up };
+}
+const shown = (it: Exact) => decimals(it, 200).text;
+
 /** ( ) before * and /, those before + and -. Undefined when it is no whole sum. */
-function calculate(text: string): { result: number; read: string } | undefined {
-  const tokens: (number | string)[] = [];
+function calculate(text: string): { result: Exact; read: string } | undefined {
+  const tokens: (Exact | string)[] = [];
   for (let at = 0; at < text.length;) {
     if (text[at] === ' ') { at++; continue; }
     TOKEN.lastIndex = at;
     const it = TOKEN.exec(text);
-    if (!it) return;
+    if (!it || /^[1-9]\d{0,2}\.\d\d0$/.test(it[1] ?? '')) return; // "1.000" is a thousand to many.
     tokens.push(it[1] === undefined ? it[2] : value(it[1]));
     at = TOKEN.lastIndex;
   }
   let at = 0, sums = 0;
-  const one = (): number => {
-    const token = tokens[at++];
-    if (typeof token === 'number') return token;
-    if (token === '-' && typeof tokens[at] === 'number') return -(tokens[at++] as number);
-    if (token !== '(') return NaN;
+  class NoSum extends Error {}
+  const one = (): Exact => {
+    const token = tokens[at++], next = tokens[at];
+    if (typeof token === 'object') return token;
+    if (token === '-' && typeof next === 'object') { at++; return make(-next.n, next.d); }
+    if (token !== '(') throw new NoSum();
     const inner = add();
-    return tokens[at++] === ')' ? inner : NaN;
+    if (tokens[at++] !== ')') throw new NoSum();
+    return inner;
   };
-  const times = (): number => { let left = one(); while (tokens[at] === '*' || tokens[at] === '/') { sums++; left = tokens[at++] === '*' ? left * one() : left / one(); } return left; };
-  const add = (): number => { let left = times(); while (tokens[at] === '+' || tokens[at] === '-') { sums++; left = tokens[at++] === '+' ? left + times() : left - times(); } return left; };
-  const result = add();
+  const chain = (signs: string, next: () => Exact) => { let left = next(); for (let sign = tokens[at]; typeof sign === 'string' && signs.includes(sign); sign = tokens[at]) { sums++; at++; left = DO[sign](left, next()); } return left; };
+  const times = () => chain('*/', one), add = (): Exact => chain('+-', times);
+  let result: Exact;
+  try { result = add(); } catch (error) { if (error instanceof NoSum) return; throw error; }
   if (at !== tokens.length || !sums) return;
-  const read = tokens.map((t, i) => typeof t === 'number' ? shown(t) : t === '(' || t === ')' ? t : t === '-' && (i === 0 || typeof tokens[i - 1] === 'string' && tokens[i - 1] !== ')') ? '-' : ` ${t === '*' ? '×' : t === '/' ? '÷' : t} `).join('');
+  const read = tokens.map((t, i) => typeof t === 'object' ? shown(t) : t === '(' || t === ')' ? t : t === '-' && (i === 0 || typeof tokens[i - 1] === 'string' && tokens[i - 1] !== ')') ? '-' : ` ${t === '*' ? '×' : t === '/' ? '÷' : t} `).join('');
   return { result, read };
 }
-const shown = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 10 });
-/** " = 84", or " is about 3.3333" when it does not come out even. Undefined when it is too big or too small to be right. */
-function answer(result: number, money = ''): string | undefined {
-  const size = Math.abs(result);
-  if (!Number.isFinite(result) || size > 1e12 || size && size < 1e-4) return;
-  const round = Number(result.toFixed(money ? 2 : 4)), even = Math.abs(round - result) <= size * 1e-12;
-  const text = `${round < 0 ? '-' : ''}${money}${Math.abs(round).toLocaleString('en-US', { minimumFractionDigits: money && !Number.isInteger(round) ? 2 : 0, maximumFractionDigits: 4 })}`;
-  return `${even ? ' = ' : ' is about '}${text}.`;
+/** " = 84", or " is about 3.3333" when it does not come out even. */
+function answer(result: Exact, money = ''): string | undefined {
+  const { n, d } = result, size = abs(n);
+  if (size >= d * 10n ** 15n) return;
+  let it = decimals(result, money ? 2 : 10, !!money);
+  if (money && size && it.text === '0') return; // Less than half a cent.
+  if (!money && !it.even) {
+    let places = 4; // Below one, four digits that say something.
+    if (size < d) for (let less = size * 10n; less < d; less *= 10n) if (++places > 20) return;
+    it = { text: decimals(result, places).text, even: false };
+  }
+  return `${it.even ? ' = ' : ' is about '}${it.text.replace(/^-?/, sign => `${sign}${money}`)}.`;
 }
 
 function sum(text: string): string | undefined {
@@ -47,33 +71,34 @@ function sum(text: string): string | undefined {
   const line = text.slice(lead?.[0].length ?? 0).replace(/\s*=$/, '').trim();
   const part = new RegExp(`^(${NUMBER})\\s?(?:%|percent) of ([$€£]?)(${NUMBER})$`, 'i').exec(line);
   if (part) {
-    const said = answer(value(part[1]) * value(part[3]) / 100, part[2]);
-    return said && `${shown(value(part[1]))}% of ${part[2]}${part[2] && !Number.isInteger(value(part[3])) ? value(part[3]).toLocaleString('en-US', { minimumFractionDigits: 2 }) : shown(value(part[3]))}${said}`;
+    const share = value(part[1]), whole = value(part[3]), said = answer(make(share.n * whole.n, share.d * whole.d * 100n), part[2]);
+    return said && `${shown(share)}% of ${part[2]}${part[2] ? decimals(whole, 2, true).text : shown(whole)}${said}`;
   }
   const signs = line.replace(/(?<=[\d)]) (?:times|multiplied by|x) (?=[\d(-])/gi, ' * ').replace(/(?<=[\d)]) divided by (?=[\d(-])/gi, ' / ')
     .replace(/(?<=[\d)]) plus (?=[\d(-])/gi, ' + ').replace(/(?<=[\d)]) minus (?=[\d(-])/gi, ' - ').replace(/[×·]/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   // "What is 9/11", "555-1234" and "2026-12-30" are no sums: a slash or a dash between numbers counts with room around it, or when it was said to be one.
   if (!lead?.[1] && !end && /\d[-/]\d/.test(signs)) return;
-  if (!lead && !end && !/[*]| [-+/] /.test(signs)) return;
-  const it = calculate(signs);
-  if (!it) return;
-  if (it.result === Infinity || it.result === -Infinity || Number.isNaN(it.result) && /\/\s*0(?![\d.])/.test(signs)) return 'Nothing can be divided by zero.';
-  const said = answer(it.result);
-  return said && `${it.read}${said}`;
+  // Nor is a bare "404 - 555 - 0100" or "12 / 25 / 2026".
+  if (!lead && !end && !/[*]| \+ /.test(signs)) return;
+  try {
+    const it = calculate(signs), said = it && answer(it.result);
+    return said && `${it.read}${said}`;
+  } catch (error) { if (error instanceof ByZero) return 'Nothing can be divided by zero.'; throw error; }
 }
 
 const DAY = 86_400_000;
 const long = (day: Date) => day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-/** "January 3", "3 January 2027", "Christmas": the next one from today on when no year is named. */
-function dayOf(text: string, today: Date): Date | undefined {
+/** "January 3", "3 January 2027", "Christmas": the next one from today on when no year is named, or the last one until today. */
+function dayOf(text: string, today: Date, past = false): Date | undefined {
   const names = `(${MONTHS.map(m => m === 'may' ? m : `${m}|${m.slice(0, 3)}`).join('|')}|sept)`, nth = String.raw`(\d{1,2})(?:st|nd|rd|th)?`;
   const it = /^christmas(?: day)?$/i.test(text) ? ['', 'december', '25'] : new RegExp(`^(?:the )?${names} ${nth}(?:,? (\\d{4}))?$`, 'i').exec(text)
     ?? (found => found && ['', found[2], found[1], found[3]])(new RegExp(`^(?:the )?${nth} (?:of )?${names}(?:,? (\\d{4}))?$`, 'i').exec(text));
   if (!it) return;
   const month = MONTHS.findIndex(m => m.startsWith(it[1].toLowerCase().slice(0, 3))), day = Number(it[2]);
-  for (let year = it[3] ? Number(it[3]) : today.getFullYear(), tries = it[3] ? 1 : 9; tries--; year++) { // The next 29 February can be eight years away.
+  if (it[3] && Number(it[3]) < 1753) return; // The calendar was another one then.
+  for (let year = it[3] ? Number(it[3]) : today.getFullYear(), tries = it[3] ? 1 : 9; tries--; year += past ? -1 : 1) { // The next 29 February can be eight years away.
     const date = new Date(year, month, day);
-    if (date.getMonth() === month && date.getDate() === day && (it[3] || date >= today)) return date;
+    if (date.getMonth() === month && date.getDate() === day && (it[3] || (past ? date <= today : date >= today))) return date;
   }
   return;
 }
@@ -82,17 +107,17 @@ function calendar(text: string, now: Date): string | undefined {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const near = /^(?:what(?:'s|’s| is| was) the (?:date|day)(?: of)?|what (?:day|date)(?: of the week)? (?:is|was|will it be|was it)(?: it)?) (tomorrow|yesterday)$/i.exec(text)?.[1];
   if (near) { const other = new Date(today); other.setDate(other.getDate() + (/^t/i.test(near) ? 1 : -1)); return `${/^t/i.test(near) ? 'Tomorrow is' : 'Yesterday was'} ${long(other)}.`; }
-  const which = /^(?:what|which) (?:day|weekday|day of the week) (?:is|was|does) (.+?)(?: fall on)?$/i.exec(text)?.[1], day = which && dayOf(which, today);
+  const which = /^(?:what|which) (?:day|weekday|day of the week) (is|was|does|did) (.+?)(?: fall on)?$/i.exec(text), day = which && dayOf(which[2], today, /^(?:was|did)$/i.test(which[1]));
   if (day) return `${long(day).replace(/^(\w+), (.*)$/, `$2 ${day < today ? 'was' : 'is'} a $1`)}.`;
   const until = /^how many days (?:are (?:there |left )?)?(?:is it )?(?:left )?(?:until|till|til|to) (.+)$/i.exec(text)?.[1], then = until && dayOf(until, today);
   if (!then || then < today) return;
   // By the calendar: a day on which the clocks change has 23 or 25 hours.
   const days = Math.round((Date.UTC(then.getFullYear(), then.getMonth(), then.getDate()) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / DAY);
-  return days ? `${shown(days)} day${days === 1 ? '' : 's'}, until ${long(then)}.` : `That is today, ${long(then)}.`;
+  return days ? `${days.toLocaleString('en-US')} day${days === 1 ? '' : 's'}, until ${long(then)}.` : `That is today, ${long(then)}.`;
 }
 
 export function reckon(message: string, now = new Date()): string | undefined {
-  if (message.length > 200) return;
+  if (message.length > 200 || /[\r\n]/.test(message.trim()) || /[\d)]\s*!/.test(message)) return; // "3!" is 6, or only loud.
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '').replace(/\s+/g, ' ');
   return sum(text) ?? calendar(text, now);
 }

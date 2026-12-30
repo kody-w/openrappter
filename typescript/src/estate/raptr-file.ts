@@ -20,6 +20,7 @@ ${it.guid}
 When it is the only raptr there, it also answers a call that names nobody. This file is the door to its room, which is
 just a folder: .brainstem_data/rooms/<guid>/. Take the file away, and the Brainstem is as it was; the room stays. Written by OpenRappter.
 """
+import base64
 import builtins
 import datetime
 import glob
@@ -211,12 +212,19 @@ def programs(own, left):
                 if not isinstance(about, dict) or about.get("schema") != "rapp-application/1.0" or about.get("id") != which:
                     raise ValueError("its manifest.json is not that of an application called %s" % which)
             files = {}
-            for part in ("ui", "agent"):
-                if about.get(part):
+            drawn = re.search(r"\\.(svg|png)$", str(about.get("icon") or ""))  # A picture of its own, or a sign.
+            for part in ("ui", "agent", "icon"):
+                if about.get(part) and (part != "icon" or drawn):
                     files[part] = file = os.path.realpath(os.path.join(folder, str(about[part])))
                     if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
                         raise ValueError("its %s is not there" % part)
-            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], "icon": str(about.get("icon") or "")[:8], "try": str(about.get("try") or "")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
+            if drawn:
+                with open(files["icon"], "rb") as f:
+                    picture = f.read(65537)
+                if len(picture) > 65536:
+                    raise ValueError("its icon is over 64 KB")
+                files["icon"] = "data:image/%s;base64,%s" % ("svg+xml" if drawn.group(1) == "svg" else "png", base64.b64encode(picture).decode())
+            found[which] = {"id": which, "name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], "icon": "" if drawn else str(about.get("icon") or "")[:8], "place": about.get("place") if type(about.get("place")) is int else 100, "try": str(about.get("try") or "")[:120], "thinks": about.get("thinks") is True, "answers": about.get("answers") is True,
                             "asks": [str(word).lower()[:40] for word in about.get("asks") or [] if str(word).strip()][:40] if isinstance(about.get("asks") or [], list) else [], **files}
         except (OSError, ValueError, RecursionError) as error:
             left["apps/" + name] = str(error)
@@ -264,7 +272,7 @@ def computer(room):
     names = ", ".join(one["name"] for one in apps.values())
     names = names if len(names) < 700 else names[:700].rsplit(",", 1)[0] + " and more, all named in app"  # Some services take no more than 1,024 characters.
     about = {"name": "Computer", "description": "This room's computer: %s. The person sees the same on its screen. With only app it says what that one takes." % names, "parameters": {
-        "type": "object", "required": ["app"], "properties": {"app": {"type": "string", "enum": list(apps), "description": "Which application"},
+        "type": "object", "required": [], "properties": {"app": {"type": "string", "enum": list(apps), "description": "Which application. Without it, plain words in input find their own"},
                                                                 "input": {"type": "string", "description": "Its input as JSON, like {\\"name\\": \\"value\\"}"}}}}
 
     def start(self):
@@ -871,13 +879,13 @@ def screen():
                 return self.say(403, "Not here.", "text/plain")
             if self.path == "/":
                 # A page may go nowhere but to pages from here: a frame could otherwise take what it knows along in an address.
-                return self.say(200, SCREEN, "text/html", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src http://127.0.0.1:%d/page/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" % port)
+                return self.say(200, SCREEN, "text/html", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src http://127.0.0.1:%d/page/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" % port)
             apps = programs(own, left)
             if self.path == "/apps":
                 for which in apps:
                     tickets.setdefault(which, secrets.token_urlsafe(16))
                 return self.say(200, json.dumps({"who": NAME, "name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left, "did": lately(), "films": kept(),
-                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "icon": one["icon"], "try": one["try"], "page": "/page/" + tickets[which]} for which, one in apps.items() if "ui" in one]}))
+                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "icon": one["icon"], "try": one["try"], "page": "/page/" + tickets[which]} for which, one in sorted(apps.items(), key=lambda it: it[1]["place"]) if "ui" in one]}))
             for which, ticket in tickets.items():  # The page's own address says nothing that opens anything else.
                 if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
                     with open(apps[which]["ui"], "rb") as f:
@@ -895,22 +903,22 @@ def screen():
             if not self.known() or self.path not in ("/invoke", "/film") or not size.isdigit() or int(size) > 64 * 1024 * 1024:
                 self.close_connection = True
                 return self.say(403, "Not here.", "text/plain")
+            chosen = {}
             try:
                 asked = json.loads(self.rfile.read(int(size)))
                 if self.path == "/film":
                     return self.say(200, json.dumps(film(asked)))
-                stay = False
                 if not asked.get("app"):
                     here = programs(own, {})
                     asked["app"] = meant(here, str((asked.get("args") or {}).get("ask") or ""))
                     if not asked["app"]:
                         return self.say(200, json.dumps({"error": "I am not sure which application that is for. Choose one below."}))
-                    stay = here[asked["app"]]["answers"]  # What answers is read where it was asked.
+                    chosen = {"app": asked["app"], "stay": here[asked["app"]]["answers"]}  # What answers is read where it was asked.
                 ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}}}).encode(), stdout=subprocess.PIPE, env=dict(os.environ, RAPTR_SCREEN="1"), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 said = json.loads(ran.stdout)
             except (KeyError, TypeError, ValueError, RecursionError):
                 said = {"status": "error", "response": "It gave no answer."}
-            self.say(200, json.dumps({"app": asked.get("app") if isinstance(asked, dict) else None, "stay": stay, **({"result": said["response"]} if said["status"] == "success" else {"error": said["response"]})}))
+            self.say(200, json.dumps({**chosen, **({"result": said["response"]} if said["status"] == "success" else {"error": said["response"]})}))
 
     class Server(http.server.ThreadingHTTPServer):
         def handle_error(self, request, client_address):  # A page that was closed in the middle is no news.

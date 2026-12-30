@@ -181,6 +181,10 @@ files in `apps/<id>/`. That is quicker to use, too: a call is a function and no 
 another's code, pictures, name or look.
 
 - `manifest.json`: `{"schema": "rapp-application/1.0", "id": "<id>", "name": "…", "summary": "…", "ui": "ui/index.html", "agent": "<id>_agent.py"}`
+  It may also have `"icon"` (a sign, or an .svg or .png of its own), `"place"` (1 comes first on the start page) and `"try"` (a sentence that is offered there).
+- Nobody has to know which application does what: the start page has one box, and `Computer` can be used without `app`. `"asks": ["draw", "picture"]` says which
+  words an application listens to; its agent.py gets the sentence as `ask`. One with `"thinks": true` takes what is for no other, and what one with
+  `"answers": true` says is read right under the box. When two fit as well, it is not guessed: the screen says so.
 - `<id>_agent.py`: an agent.py as everywhere here. It does the work and keeps the data, beside itself.
 - `ui/index.html`: one page with everything in it. It asks with
   `parent.postMessage({type: 'rapp:invoke', id: '1', args: {…}}, '*')` and hears `{type: 'rapp:invoke:result', id: '1', result}`.

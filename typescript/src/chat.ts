@@ -274,7 +274,7 @@ export async function matchAndExecuteAgent(
   // but require the message to begin with the agent name,
   // or require multiple non-stop-word matches against the description.
   for (const [agentName, agent] of agents) {
-    if (agentName in patterns) continue; // Already checked
+    if (agentName in patterns || agentName === 'Rappter') continue; // Already checked; and whom to give a question to is for somebody who thinks
 
     const nameLower = agentName.toLowerCase();
 

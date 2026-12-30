@@ -44,6 +44,7 @@ export function named(message: string, agents: Agents): Step[] | undefined {
 /** "I put up a card" is told like an error, and is none. */
 const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
 
+const noModel = (result: string) => { try { return (JSON.parse(result) as { no_model?: unknown }).no_model === true; } catch { return false; } };
 export class Automation {
   private readonly file: string;
   private catching = false;
@@ -99,12 +100,13 @@ export class Automation {
   }
 
   /** One after the other. Stops at the first that does not work: the next may build on it. */
-  private async take(job: CronJob, steps: Step[], said: string[] = [], many = steps.length > 1): Promise<string> {
+  private async take(job: CronJob, steps: Step[], said: string[] = [], many = steps.length > 1, began = false): Promise<string> {
     if (!steps.length) return said.join('\n\n');
     const [{ tool, args }, ...rest] = steps, agent = this.agents().get(tool);
     if (!agent) throw new Error([...said, `There is no agent ${tool} here any more.`].join('\n\n'));
     return this.withCards(job, () => agent.execute({ ...args }), result => {
       const now = [...said, many ? `${tool}: ${readable(result)}` : readable(result)];
+      if (failed(result) && !said.length && !began && noModel(result)) this.waitForAI(job); // Nothing is done yet, and it needs somebody who thinks.
       if (failed(result)) throw new Error(now.join('\n\n'));
       return this.take(job, rest, now, many);
     }, said);
@@ -173,11 +175,14 @@ export class Automation {
     const knows = it?.for === words(job) && it.times >= PRACTICED && !it.steps.some(s => WRITES_CODE.includes(s.tool)) && ran.every((s, n) => !s.failed && it.steps[n] && same(s, it.steps[n]));
     if (knows) {
       this.change(k => { delete k.waiting[job.id]; });
-      const text = await this.take(job, it.steps.slice(ran.length));
+      const text = await this.take(job, it.steps.slice(ran.length), undefined, undefined, ran.length > 0);
       return `${text || 'Done.'}\n\n(No AI answers right now. These are the steps this job always takes, done without one. Nobody has read or summed up what came of them.)`;
     }
     if (ran.length) this.change(k => { delete k.waiting[job.id]; });
     if (ran.length) throw new Error(`The AI stopped answering after ${ran.map(s => s.tool).join(', ')} ran. I do not do that twice by myself. The job runs again at its next time.`);
+    return this.waitForAI(job);
+  }
+  private waitForAI(job: CronJob): never {
     this.change(k => { const since = k.waiting[job.id] ?? new Date().toISOString(); delete k.waiting[job.id]; k.waiting[job.id] = since; }); // To the end: one that never gets an answer holds up no other.
     throw new JobWaits('No AI answers right now, and this job needs one. It waits and is done as soon as one answers. A job that names its steps, such as "Health look", needs none.');
   }

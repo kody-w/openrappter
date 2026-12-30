@@ -24,7 +24,7 @@ import { create, expire, listOpen } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
 import { stampOf } from '../version.js';
 import { detach } from './detach.js';
-import { hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
+import { ASKED_BACK, hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -555,7 +555,7 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
     return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
   }
   const guarded = await deps.running() ? deps.guard?.() : undefined;
-  try { return await rollback(home, deps, 'the owner asked for the previous build', root); }
+  try { return await rollback(home, deps, ASKED_BACK, root); }
   finally {
     guarded?.();
     releaseLease('gateway', who);

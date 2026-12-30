@@ -926,7 +926,7 @@ program
       const given = await piped();
       if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
       stay();
-      const { assistant, agents } = await thinker(true, false);
+      const { assistant, agents } = await thinker(true, false, true);
       if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
       process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
       return;
@@ -1034,7 +1034,7 @@ program
     }
     if (message) {
       const response = await chat(message, registry, '', false, async task => {
-        const { assistant } = await thinker(true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
+        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
         const { answer } = await answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
         return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
       });
@@ -1182,7 +1182,8 @@ async function statusCommand(): Promise<void> {
 
 /** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
 /** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
-async function thinker(silent = false, person = true) {
+/** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
   const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
@@ -1195,6 +1196,7 @@ async function thinker(silent = false, person = true) {
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
     maxToolRounds: 50,
     place: () => place(),
+    ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
   }) };
 }
 

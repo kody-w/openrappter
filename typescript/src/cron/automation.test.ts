@@ -45,6 +45,16 @@ describe('a scheduled job without a model', () => {
     expect(did.at(-1)).toBe('Health look');
   });
 
+  it('waits when a practiced step needs somebody who thinks, unless something was done before it', async () => {
+    let model = true; agents.set('Rappter', new Does('Rappter', () => model ? { status: 'success', answer: 'Sorted.' } : { status: 'error', no_model: true, message: 'No AI answers right now.' }));
+    const first = [{ tool: 'Rappter', args: { action: 'look' } }], second = [{ tool: 'Health', args: { action: 'look' } }, ...first], one = await job('sort my mail'), two = await job('look, then sort');
+    for (const [it, steps] of [[one, first], [two, second]] as const) { think = () => ({ content: 'Done.', steps }); await go(it.id); await go(it.id); }
+    think = () => { throw gone(); }; model = false;
+    expect(await go(one.id)).toMatchObject({ status: 'waiting' }); expect(auto.waiting()).toContain(one.id);
+    expect((await go(two.id)).status).toBe('error'); expect(auto.waiting()).not.toContain(two.id); // Its first step was done, and is not done twice.
+    model = true; expect(await go(one.id)).toMatchObject({ status: 'success', result: expect.stringContaining('Sorted.') });
+  });
+
   it('does again what it did the same way twice, and says nobody read it', async () => {
     const { id } = await job('see whether all is well');
     const steps = [{ tool: 'Health', args: { action: 'look' } }];

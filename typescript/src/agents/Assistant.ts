@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
@@ -27,6 +28,10 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { typed } from '../security/ask-first.js';
+import { asking } from '../gateway/limits.js';
+import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
+import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -48,15 +53,37 @@ export interface AssistantConfig {
   maxToolRounds?: number;
   /** Serialized conversation budget before each model round (default 2 MiB). */
   maxRequestBytes?: number;
+  /** False: only the agents that were given, without those in the home's agents folder */
+  homeAgents?: boolean;
+  /** False: it writes no second, short answer to be heard (default: it does) */
+  voice?: boolean;
+  /** Who it is, how it answers and what it never does, in words */
+  character?: string;
+  /** What else to add after the answer, each with its own mark (gateway/senses.ts) */
+  senses?: string[];
+  /** Where the person is working, in words: the folder, and what its notes say. Read anew for every message */
+  place?: () => Promise<string>;
+  /** Set where this chat ends with its answer: a rappter then waits for a card, and this says so. */
+  waits?: () => void;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
 
+/** Told while it happens: which agent begins, and how it went. */
+export type Hear = (event: { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }) => void;
+
+/** What an agent was asked to do for an answer. */
+export interface Step { tool: string; args: Record<string, unknown>; failed?: true }
+
 export interface AssistantResponse {
+  /** The same as data, to be done again (cron/automation.ts) */
+  steps?: Step[];
   /** The final text response from the LLM */
   content: string;
   /** Log of agent invocations during this turn */
   agentLogs: string[];
+  /** The model that answered, when it was not the one that is set */
+  model?: string;
 }
 
 /** Words with which an answer says that it cannot itself. The question that follows decides, and costs one short call. */
@@ -78,6 +105,9 @@ type Tagged = { [ofRun]?: symbol };
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
 
+/** Not one that is not right, nor the wish, which has a time of its own, nor a way to rappters where there are none. */
+const offered = (agent: BasicAgent) => !unfit(agent) && agent.metadata.name !== 'Wish' && !(agent instanceof RappterAgent && !agent.any);
+
 export class Assistant {
   private agents: Map<string, BasicAgent>;
   private config: AssistantConfig;
@@ -85,6 +115,20 @@ export class Assistant {
   /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
   private readonly ran = new AsyncLocalStorage<string[]>();
   private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
+  private readonly stepsOf = new WeakMap<string[], Step[]>();
+  private readonly hears = new WeakMap<string[], Hear>();
+  /** Who answered it, by the same list. Null is the cloud. */
+  private readonly answeredBy = new WeakMap<string[], { model: string; why?: string } | null>();
+  /** For one call to the model: stopping it, and hearing who answered. */
+  private turn(signal?: AbortSignal) {
+    const mine = this.agentLogs;
+    return { signal, answered: (by: { model: string; why?: string } | null) => { this.answeredBy.set(mine, by); } };
+  }
+  /** What ran, and who answered when it was not the cloud model: whoever reads the answer should know that a smaller one wrote it. */
+  private logs(): string[] {
+    const by = this.answeredBy.get(this.agentLogs);
+    return [...this.agentLogs, ...(by?.why ? [ranLine('LocalModel', `The cloud model did not answer (${by.why}). ${by.model} on your own machines did.`)] : [])];
+  }
   /** Maps conversation keys to message history for multi-turn continuity */
   private conversations: Map<string, Message[]> = new Map();
   private workspaceDir: string;
@@ -103,6 +147,8 @@ export class Assistant {
       streaming: config?.streaming ?? true,
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
+      homeAgents: config?.homeAgents,
+      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place, waits: config?.waits,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -143,6 +189,7 @@ const now = learn.getLoadedAgents();
   /** Agent files (agent.py) as they are at this message, and what they want known for it. Nothing about them stops an answer. */
   private async takeInFiles(): Promise<string> {
     try {
+      if (this.config.homeAgents === false) return ''; // A rappter's agents run when they are picked, and never before.
       await takeInPython(this.agents);
       return await pythonContext(this.agents);
     } catch (error) {
@@ -157,6 +204,8 @@ const now = learn.getLoadedAgents();
     this.provider.setGithubToken(token);
   }
 
+  getGithubToken(): string | undefined { return this.config.githubToken; }
+
   /** Get the current model ID */
   getModel(): string {
     return this.config.model ?? COPILOT_DEFAULT_MODEL;
@@ -169,6 +218,21 @@ const now = learn.getLoadedAgents();
   /** Hot-swap the model without restarting. Takes effect on the next message. */
   setModel(model: string): void {
     this.config.model = model;
+  }
+
+  /** What can be done for this message without a model, if anything (gateway/plain.ts). */
+  plain(message: string): Promise<string | undefined> {
+    return plainChat(message, this.agents);
+  }
+
+  /** What its memory holds about this question, if it is all in there. */
+  recollect(message: string): Promise<string | undefined> {
+    return recollect(message, this.agents);
+  }
+
+  /** Who it is from now on, in a conversation that goes on. */
+  setCharacter(is: Pick<AssistantConfig, 'name' | 'character' | 'voice' | 'senses'>): void {
+    Object.assign(this.config, is);
   }
 
   /**
@@ -188,14 +252,25 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return this.ran.run([], () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal)));
+    return this.noting(() => this.respond(message, onDelta, memoryContext, conversationKey, signal));
+  }
+
+  /** One turn, with what its tools did: in the answer, or on the error when there is none. */
+  private async noting(turn: () => Promise<AssistantResponse>, hear?: Hear): Promise<AssistantResponse> {
+    const mine: string[] = [], steps: Step[] = [];
+    if (hear) this.hears.set(mine, hear);
+    this.stepsOf.set(mine, steps);
+    try { return { steps, ...await this.ran.run(mine, () => duringTask(turn)) }; }
+    catch (error) {
+      if (error instanceof Error && steps.length) Object.assign(error, { ran: steps }); // Whoever tries again should know what is done already.
+      throw error;
+    }
   }
 
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    // Build tools from agent metadata
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     // Ensure workspace exists (idempotent, cheap after first call)
     await ensureWorkspace(this.workspaceDir);
@@ -215,7 +290,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Build system prompt
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
@@ -235,12 +310,13 @@ const now = learn.getLoadedAgents();
 
     // Tool-call loop
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
 
       let response;
       try {
@@ -249,6 +325,7 @@ const now = learn.getLoadedAgents();
         response = await this.provider.chat(history, {
           model: this.config.model,
           tools: tools.length > 0 ? tools : undefined,
+          ...this.turn(signal),
         });
       } catch (error) {
         // A deferred first turn will be submitted again when the model recovers.
@@ -268,8 +345,9 @@ const now = learn.getLoadedAgents();
         // Execute each tool call
         for (const tc of response.tool_calls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -288,7 +366,7 @@ const now = learn.getLoadedAgents();
 
       return {
         content,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
@@ -296,7 +374,7 @@ const now = learn.getLoadedAgents();
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
 
@@ -310,8 +388,9 @@ const now = learn.getLoadedAgents();
     onDelta: (text: string) => void,
     conversationKey?: string,
     signal?: AbortSignal,
+    hear?: Hear,
   ): Promise<AssistantResponse> {
-    return this.ran.run([], () => duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal)));
+    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal), hear);
   }
 
   private async streamResponse(
@@ -322,7 +401,7 @@ const now = learn.getLoadedAgents();
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
 
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     await ensureWorkspace(this.workspaceDir);
     const workspaceFiles = await loadWorkspaceFiles(this.workspaceDir);
@@ -334,7 +413,7 @@ const now = learn.getLoadedAgents();
     const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     const key = conversationKey ?? 'default';
     const add = this.adder(key, signal);
@@ -346,16 +425,19 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    add(history, { role: 'user', content: message });
+    let userMessage: Message = { role: 'user', content: message };
+    add(history, userMessage);
 
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
       history = this.compactHistory(history, key);
+      if (rounds === 1) userMessage = history[history.length - 1];
 
       let fullContent = '';
       const toolCallAccumulator = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
@@ -368,6 +450,7 @@ const now = learn.getLoadedAgents();
           for await (const delta of this.provider.chatStream(history, {
             model: this.config.model,
             tools: tools.length > 0 ? tools : undefined,
+            ...this.turn(signal),
           })) {
             if (delta.done) {
               break;
@@ -411,6 +494,8 @@ const now = learn.getLoadedAgents();
             toolCallAccumulator.clear();
             continue;
           }
+          // Nothing came of it: it will be asked again, and must not stand there as something still to do.
+          if (!fullContent && history.at(-1) === userMessage) history.pop();
           throw lastError;
         }
       }
@@ -426,8 +511,9 @@ const now = learn.getLoadedAgents();
 
         for (const tc of assembledToolCalls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         continue;
       }
@@ -445,14 +531,14 @@ const now = learn.getLoadedAgents();
 
       return {
         content: fullContent,
-        agentLogs: [...this.agentLogs],
+        agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
       content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
-      agentLogs: [...this.agentLogs],
+      agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
 
@@ -519,6 +605,18 @@ const now = learn.getLoadedAgents();
     return next;
   }
 
+  /** Say in short what a conversation was about, and go on from that. -> how many messages it stands for, or 0 when there was little. */
+  async condense(key: string, signal?: AbortSignal): Promise<number> {
+    const history = this.conversations.get(key);
+    if (!history || history.length < 5) return 0;
+    const answer = await this.provider.chat([...compactMessagesToBudget(history, this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES).messages,
+      { role: 'user', content: 'Sum up this conversation for yourself, so that you can go on from the summary alone: what was asked, what was decided, what is done, which files and commands matter and exactly how they are named, and what is still open. Write only the summary.' }],
+    { model: this.config.model, signal });
+    if (!answer.content?.trim()) throw new Error('The AI sent back no summary, so the conversation stays as it is.');
+    this.keep(key, history, [history[0], { role: 'user', content: 'What we did so far, in short?' }, { role: 'assistant', content: answer.content }]);
+    return history.length - 1;
+  }
+
   /** Clear a single conversation's history */
   clearConversation(key: string): void {
     this.conversations.delete(key);
@@ -567,8 +665,11 @@ const now = learn.getLoadedAgents();
     }
   }
 
+  /** Whether this is the call that gets other tools out, and no work itself. */
+  private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
+
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall): Promise<Message> {
+  private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
       role: 'tool',
       content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
@@ -577,6 +678,7 @@ const now = learn.getLoadedAgents();
       tool_result_fingerprint: fingerprintText(content),
     });
     const agentName = tc.function.name;
+    if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
@@ -595,7 +697,9 @@ const now = learn.getLoadedAgents();
       }
 
       const asked = { ...params };
-      const result = await agent.execute(params);
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
+      // A rappter thinks with what this chat thinks with, and stops with it.
+      const result = await (agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.
@@ -605,32 +709,40 @@ const now = learn.getLoadedAgents();
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(ranLine(agentName, resultStr));
+      // A rappter that no model answered did nothing, so there is nothing to do a second time.
+      if (!(agent instanceof RappterAgent && nobodyThought(resultStr))) this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: resultStr, failed: !!wrong || failed(result) });
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
       this.agentLogs.push(ranLine(agentName, errMsg));
+      this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: {}, failed: true });
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: {}, result: errMsg, failed: true });
       return toolResult(errMsg, 'error');
     }
   }
 
   /** Convert agent metadata into OpenAI-compatible tool definitions */
-  private buildTools(): Tool[] {
+  private buildTools(transcript: Message[]): Tool[] {
     this.takeInLearned();
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
     for (const [name, agent] of this.agents) {
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(agent => !unfit(agent) && agent.metadata.name !== 'Wish').map(asTool);
+    const all = [...this.agents.values()].filter(offered), now = needed(all, transcript);
+    // First: a service that takes only some of them leaves out the last.
+    return [...(now.length < all.length ? [openTool(opener(all))] : []), ...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent))];
   }
 
   /** Build the system prompt content */
-  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string): string {
-    const displayName = this.cachedIdentity?.name || this.config.name;
+  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string, place?: string): string {
+    // A rappter of its own goes by its own name, not by the one the owner gave the main one.
+    const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
-    const agentList = Array.from(this.agents.values())
-      .filter(a => !unfit(a) && a.metadata.name !== 'Wish')
-      .map((a) => `- **${a.metadata.name}**: ${a.metadata.description}`)
+    const all = [...this.agents.values()].filter(offered), many = all.length > FEW;
+    const agentList = (many ? `You can use every one of these. When one is not among your tools, call ${opener(all)} with its name first, and then use it. Never say that you do not have it.\n` : '') + all
+      .map((a) => many && !(a instanceof RappterAgent) ? inShort(a) : `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 
     const memoryBlock = memoryContext
@@ -644,7 +756,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>
@@ -666,7 +778,9 @@ ${agentList}
 - Infer reasonable parameters from context when the user doesn't specify them explicitly.
 </agent_usage>
 
-<response_format>
+${this.config.voice === false ? `<response_format>
+Use **bold** for emphasis, \`code blocks\` for technical content, and lists and headings only where they help.
+</response_format>` : `<response_format>
 CRITICAL: You must structure your response in TWO distinct parts separated by the delimiter |||VOICE|||
 
 1. FIRST PART (before |||VOICE|||): Your full formatted response
@@ -694,7 +808,13 @@ Here's the analysis you requested:
 
 |||VOICE|||
 Revenue's up 12 percent and customers are happier - looking good this quarter.
-</response_format>`;
+</response_format>`}${this.config.senses?.length ? `
+
+<senses>
+After all of that, add each of these, in this order:
+
+${this.config.senses.join('\n\n')}
+</senses>` : ''}`;
   }
 }
 

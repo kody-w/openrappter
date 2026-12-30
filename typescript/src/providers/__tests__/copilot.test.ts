@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -77,6 +78,7 @@ describe('copilot-token', () => {
         token: 'cached-token;proxy-ep=proxy.test.com',
         expiresAt: Date.now() + 3600 * 1000,
         updatedAt: Date.now(),
+        madeFor: createHash('sha256').update('gh-token').digest('hex').slice(0, 32),
       };
       fs.writeFileSync(cachePath, JSON.stringify(cached));
 
@@ -89,6 +91,11 @@ describe('copilot-token', () => {
       expect(result.token).toBe(cached.token);
       expect(result.source).toContain('cache');
       expect(result.baseUrl).toBe('https://api.test.com');
+
+      // Another account never answers with it, and neither does one that no longer works.
+      const refused = vi.fn().mockResolvedValue({ ok: false, status: 401, text: async () => '' });
+      await expect(resolveCopilotApiToken({ githubToken: 'ghu_other', cachePath, fetchImpl: refused as unknown as typeof fetch })).rejects.toThrow('401');
+      expect(refused.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal); // It never waits without end.
     });
 
     it('should fetch new token when cache is expired', async () => {
@@ -555,6 +562,18 @@ describe('CopilotProvider.chat (mocked)', () => {
     expect(sizes[1]).toBeLessThan(sizes[0]);
     expect(sizes[2]).toBe(sizes[1]);
     expect(clear).toHaveBeenCalledOnce();
+  });
+
+  it('asks again with another account, whose limits are its own', async () => {
+    vi.spyOn(await import('../copilot-token.js'), 'resolveCopilotApiToken').mockResolvedValue({ token: 'fake', source: 'test', expiresAt: Date.now() + 3600_000, baseUrl: 'https://api.test.com' });
+    const { CopilotProvider } = await import('../copilot.js'), { closedNow } = await import('../closed-note.js');
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('too many', { status: 429, headers: { 'Retry-After': '9483' } }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'done' } }] }));
+    const provider = new CopilotProvider({ githubToken: 'first', fetchImpl }), ask = () => provider.chat([{ role: 'user', content: 'x' }], { model: 'small' });
+    await expect(ask()).rejects.toThrow('takes no more questions'); expect(closedNow('first')).toMatchObject({ model: 'small' });
+    provider.setGithubToken('first'); await expect(ask()).rejects.toThrow('takes no more questions'); expect(fetchImpl).toHaveBeenCalledTimes(1);
+    provider.setGithubToken('second'); expect((await ask()).content).toBe('done'); expect(closedNow('second')).toBeUndefined();
   });
 
   it('says until when the service is closed instead of waiting for hours, and does not ask it again before', async () => {

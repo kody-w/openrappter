@@ -109,6 +109,42 @@ describe('GatewayClient', () => {
     await expect(promise).rejects.toThrow('Method not found');
   });
 
+  it('keeps what a page asks while the connection opens, and asks it after the greeting', async () => {
+    const client = new GatewayClient({ url: 'ws://test:1234' });
+    const opening = client.connect(), asked = client.call<string>('cron.list');
+    await opening; await Promise.resolve();
+    const ws = getMockWs();
+    expect(ws.sent.map(s => JSON.parse(s).method)).toEqual(['cron.list']);
+    ws.reply(JSON.parse(ws.sent[0]).id, 'jobs');
+    expect(await asked).toBe('jobs');
+  });
+
+  it('tells the pages about every connection, also after a drop', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new GatewayClient({ url: 'ws://test:1234' }), up = vi.fn();
+      client.on('connected', up);
+      await client.connect();
+      expect(up).toHaveBeenCalledTimes(1);
+      getMockWs().close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(client.isConnected).toBe(true); expect(up).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('gives up on a connection that gets no greeting', async () => {
+    vi.useFakeTimers();
+    const send = vi.spyOn(MockWebSocket.prototype, 'send').mockImplementation(() => {});
+    try {
+      const client = new GatewayClient({ url: 'ws://test:1234' });
+      client.connect().catch(() => {});
+      const asked = expect(client.call('cron.list')).rejects.toThrow('does not answer');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await asked;
+      client.disconnect();
+    } finally { send.mockRestore(); vi.useRealTimers(); }
+  });
+
   it('rejects call when not connected', async () => {
     const client = new GatewayClient({ url: 'ws://test:1234' });
     await expect(client.call('test')).rejects.toThrow('Not connected');

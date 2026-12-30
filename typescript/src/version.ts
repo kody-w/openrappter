@@ -51,5 +51,10 @@ export function buildOf(root: string): string | undefined {
   }
 }
 
+/** An update notes in the built files what they were built from. The checkout can be ahead of them when it was cut short. */
+export function stampOf(dist: string): string | undefined {
+  try { return /^[0-9a-f]{40}$/.exec(fs.readFileSync(path.join(dist, '.build'), 'utf8').trim())?.[0]; } catch { return undefined; }
+}
+
 /** typescript/dist/version.js (or src/version.ts) sits two folders below the repository root. */
-export const BUILD = buildOf(fileURLToPath(new URL('../../', import.meta.url)));
+export const BUILD = stampOf(fileURLToPath(new URL('./', import.meta.url)))?.slice(0, 8) ?? buildOf(fileURLToPath(new URL('../../', import.meta.url)));

@@ -17,4 +17,4 @@ RUN test ! -e /usr/local/bin/openrappter && test -x /root/.local/bin/openrappter
 RUN test -d /root/.openrappter/.git
 
 # Verify binary works
-RUN bash -l -c 'openrappter --version'
+RUN bash -l -c 'raptr --version'

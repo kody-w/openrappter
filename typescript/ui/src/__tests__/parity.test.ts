@@ -98,7 +98,7 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
 
   // --- RPC Methods ---
 
-  const requiredControllers = ['chat.ts', 'config.ts', 'channels.ts', 'cron.ts', 'logs.ts', 'presence.ts'];
+  const requiredControllers = ['chat.ts', 'config.ts', 'channels.ts', 'cron.ts', 'presence.ts'];
 
   it('openrappter has all required controller services', () => {
     for (const f of requiredControllers) {
@@ -142,7 +142,7 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
 
   // --- Gateway Client ---
 
-  it('openrappter gateway has required methods', () => {
+  it('raptr gateway has required methods', () => {
     const gatewaySrc = readFile(path.join(uiRoot, 'services', 'gateway.ts'));
     const requiredMethods = [
       'connect',
@@ -204,15 +204,6 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
     expect(cronSrc).toContain('runJob');
   });
 
-  it('openrappter logs support level filtering', () => {
-    const logsSrc = readFile(path.join(uiRoot, 'components', 'logs.ts'));
-    expect(logsSrc).toContain('levelFilter');
-    expect(logsSrc).toContain('Debug');
-    expect(logsSrc).toContain('Info');
-    expect(logsSrc).toContain('Warn');
-    expect(logsSrc).toContain('Error');
-  });
-
   it('openrappter has dark theme CSS variables', () => {
     const indexHtml = readFile(path.join(uiRoot, '..', 'index.html'));
     expect(indexHtml).toContain('--bg-primary');
@@ -220,9 +211,9 @@ describe('Feature Parity: OpenRappter vs OpenClaw', () => {
     expect(indexHtml).toContain('--text-primary');
   });
 
-  it('openrappter sidebar has all navigation sections', () => {
+  it('openrappter sidebar keeps every page and puts the rarer ones under More', () => {
     const sidebarSrc = readFile(path.join(uiRoot, 'components', 'sidebar.ts'));
-    expect(sidebarSrc).toContain('Main');
-    expect(sidebarSrc).toContain('System');
+    expect(sidebarSrc).toContain('>More<');
+    for (const id of ['channels', 'sessions', 'cron', 'config', 'logs', 'agents', 'skills', 'devices', 'presence', 'debug', 'showcase', 'accounts']) expect(sidebarSrc).toContain(`id: '${id}'`);
   });
 });

@@ -9,6 +9,7 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { othersWillSee } from '../security/ask-first.js';
 
 
 export class MessageAgent extends BasicAgent {
@@ -102,6 +103,9 @@ export class MessageAgent extends BasicAgent {
   }
 
   private async sendMessage(channelId: string, conversationId: string, content: string): Promise<string> {
+    const no = await othersWillSee(`Send a message to ${conversationId}?`, `With: ${channelId}\nMessage: ${content}`);
+    if (no) return no;
+
     // Try channel registry first (daemon mode)
     if (this.channelRegistry) {
       if (this.channelRegistry.get(channelId)) {
@@ -141,7 +145,7 @@ export class MessageAgent extends BasicAgent {
     if (!token) {
       return JSON.stringify({
         status: 'error',
-        message: 'No TELEGRAM_BOT_TOKEN set. Run: openrappter onboard',
+        message: 'No TELEGRAM_BOT_TOKEN set. Run: raptr onboard',
       });
     }
 
@@ -213,7 +217,7 @@ export class MessageAgent extends BasicAgent {
       count: available.length,
       note: available.length > 0
         ? 'Direct API mode — channels can send messages without the gateway.'
-        : 'No channel tokens configured. Run: openrappter onboard',
+        : 'No channel tokens configured. Run: raptr onboard',
     });
   }
 

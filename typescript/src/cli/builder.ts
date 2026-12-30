@@ -41,8 +41,8 @@ export function registerBuilderCommand(program: Command): void {
       await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow, mergeProven: !!opts.proven });
       console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}`);
     });
-  cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(async () => {
+  cmd.command('off').description('Turn it off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
+  cmd.command('status', { isDefault: true }).description('Whether it is on, and what it builds').action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
@@ -78,7 +78,7 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
     .option('--read <file>', 'Repair what somebody found who read and tried it: their words, as a text file (needs the finding or the pull request\'s number)')
     .action(async (id: string | undefined, opts: { read?: string }) => {
-      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: openrappter builder repair <finding or pull request number> --read <file>'); }
+      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: raptr builder repair <finding or pull request number> --read <file>'); }
       const read = opts.read && readFileSync(opts.read, 'utf8').trim();
       if (opts.read && !read) { process.exitCode = 64; return console.error(`${opts.read} is empty.`); }
       const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });
@@ -113,7 +113,7 @@ export function registerBuilderCommand(program: Command): void {
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
     // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
-    const why = /no coding assistant found|gh is not signed in|gh could not tell/.test(done.message) ? done.message : blind;
+    const why = /no coding assistant found|gh is not signed in|gh could not tell|has nothing left just now/.test(done.message) ? done.message : blind;
     const s = buildState(home);
     s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
     storeState(home, s);

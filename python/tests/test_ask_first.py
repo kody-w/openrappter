@@ -25,7 +25,7 @@ def respond(choice):
 
 def test_click_requires_an_exact_one_time_answer():
     agent = ComputerUseAgent()
-    agent._run_cg = Mock()
+    agent._run_cg = Mock(return_value="")
     click = dict(action="click", x=10, y=20)
     assert json.loads(agent.perform(**click, approval_policy="full"))["message"] == (
         "Waiting for your OK on the card I just showed you."
@@ -45,7 +45,7 @@ def test_click_requires_an_exact_one_time_answer():
 def test_session_grants_are_separate_from_screenshots():
     agent = ComputerUseAgent()
     agent._screenshot = Mock(return_value="captured")
-    agent._run_cg = Mock()
+    agent._run_cg = Mock(return_value="")
     agent.perform()
     agent._screenshot.assert_not_called()
     respond(1)
@@ -60,7 +60,7 @@ def test_session_grants_are_separate_from_screenshots():
 
 def test_withdrawn_and_expired_answers_do_not_authorize_clicks(monkeypatch):
     agent = ComputerUseAgent()
-    agent._run_cg = Mock()
+    agent._run_cg = Mock(return_value="")
     click = dict(action="click", x=10, y=20)
     agent.perform(**click)
     needs.withdraw(respond(1)["id"])
@@ -122,7 +122,7 @@ def test_list_needs_no_card_but_delete_does(tmp_path):
 def test_config_policy_applies_to_both_agents_without_cards(tmp_path, policy):
     (tmp_path / "config.json5").write_text(json.dumps({"security": {"approvalPolicy": policy}}))
     computer = ComputerUseAgent()
-    computer._run_cg = Mock()
+    computer._run_cg = Mock(return_value="")
     generator = LearnNewAgent()
     generator.agents_dir = tmp_path
     expected = "success" if policy == "full" else "error"

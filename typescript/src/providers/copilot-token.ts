@@ -5,6 +5,7 @@
  * The Copilot token is then used to hit an OpenAI-compatible API.
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import { HOME_DIR } from '../env.js';
@@ -27,6 +28,8 @@ export interface CachedCopilotToken {
   expiresAt: number;
   /** milliseconds since epoch */
   updatedAt: number;
+  /** Which sign-in it was made for (a hash). Without it another account would go on answering as this one. */
+  madeFor?: string;
 }
 
 export interface ResolvedCopilotToken {
@@ -71,6 +74,8 @@ export function clearCachedCopilotToken(cachePath?: string): void {
     fs.unlinkSync(cachePath ?? getDefaultCachePath());
   } catch { /* file may not exist */ }
 }
+
+const madeFor = (githubToken: string) => createHash('sha256').update(githubToken).digest('hex').slice(0, 32);
 
 function isTokenUsable(cache: CachedCopilotToken, now = Date.now()): boolean {
   return cache.expiresAt - now > TOKEN_SAFETY_MARGIN_MS;
@@ -164,6 +169,9 @@ function authHeaderForGithubToken(token: string): string {
  * - Caches the result locally
  * - Extracts the API base URL from the token's `proxy-ep` field
  */
+/** On a network that takes the question and never answers, whoever is next would wait for minutes. */
+const LONGEST_WAIT_MS = 10_000;
+
 export async function resolveCopilotApiToken(params: {
   githubToken: string;
   cachePath?: string;
@@ -184,7 +192,7 @@ export async function resolveCopilotApiToken(params: {
 
   // 1. Try cache
   const cached = params.skipCache ? null : loadCachedToken(cachePath);
-  if (cached && isTokenUsable(cached)) {
+  if (cached && cached.madeFor === madeFor(params.githubToken) && isTokenUsable(cached)) {
     return {
       token: cached.token,
       expiresAt: cached.expiresAt,
@@ -205,6 +213,7 @@ export async function resolveCopilotApiToken(params: {
       'Editor-Plugin-Version': 'copilot/1.0.0',
       'User-Agent': 'GitHubCopilotChat/0.22.2024',
     },
+    signal: AbortSignal.timeout(LONGEST_WAIT_MS),
   });
 
   if (!res.ok) {
@@ -225,6 +234,7 @@ export async function resolveCopilotApiToken(params: {
     token: parsed.token,
     expiresAt: parsed.expiresAt,
     updatedAt: Date.now(),
+    madeFor: madeFor(params.githubToken),
   };
   saveCachedToken(cachePath, payload);
 

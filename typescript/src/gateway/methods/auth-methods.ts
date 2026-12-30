@@ -10,7 +10,9 @@
  *   auth.remove    — Remove a saved profile
  */
 
-import { AuthProfileStore } from '../../auth/profiles.js';
+import { forgetSignIn, resolveGithubToken, useSignIn } from '../../copilot-check.js';
+import { AuthProfileStore, fetchGitHubUsername } from '../../auth/profiles.js';
+export { fetchGitHubUsername };
 import {
   requestDeviceCode,
   pollForAccessToken,
@@ -45,25 +47,6 @@ const pendingFlows = new Map<
     error?: string;
   }
 >();
-
-/**
- * Fetch the GitHub username for a given access token.
- */
-export async function fetchGitHubUsername(token: string): Promise<string | undefined> {
-  try {
-    const res = await fetch('https://api.github.com/user', {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-      },
-    });
-    if (!res.ok) return undefined;
-    const json = (await res.json()) as { login?: string };
-    return json.login;
-  } catch {
-    return undefined;
-  }
-}
 
 export function registerAuthMethods(
   server: MethodRegistrar,
@@ -147,6 +130,7 @@ export function registerAuthMethods(
 
             // Notify the running provider so it picks up the new token
             if (onTokenUpdate) onTokenUpdate(token);
+            await useSignIn(token);
           }
         })
         .catch((err) => {
@@ -205,7 +189,7 @@ export function registerAuthMethods(
       const ok = store.setDefault('copilot', params.id);
       if (ok && onTokenUpdate) {
         const profile = store.get('copilot', params.id);
-        if (profile?.token) onTokenUpdate(profile.token);
+        if (profile?.token) { onTokenUpdate(profile.token); await useSignIn(profile.token); }
       }
       return { ok };
     }
@@ -215,7 +199,13 @@ export function registerAuthMethods(
   server.registerMethod<{ id: string }, { ok: boolean }>(
     'auth.remove',
     async (params) => {
-      const ok = store.remove('copilot', params.id);
+      const active = store.get('copilot'), gone = store.get('copilot', params.id), ok = store.remove('copilot', params.id);
+      const next = store.get('copilot')?.token, was = ok && active?.id === params.id;
+      // The next one answers now. Without a next one, what else is signed in on this computer, or nobody.
+      if (was) onTokenUpdate?.(next ?? '');
+      if (ok && gone?.token) await forgetSignIn(gone.token);
+      if (was && next) await useSignIn(next);
+      if (was && !next) onTokenUpdate?.(await resolveGithubToken() ?? ''); // Once more: a question in between could still have used the old one.
       return { ok };
     }
   );

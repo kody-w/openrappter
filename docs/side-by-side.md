@@ -11,9 +11,9 @@ If another worker is covering the same files, divide the work first.
 An overlap is information, not a stop sign.
 
 ```sh
-openrappter bench open --who "claude: pack view" --intent "Show active workers"
-openrappter bench list --all
-openrappter bench beat <id>
+raptr bench open --who "claude: pack view" --intent "Show active workers"
+raptr bench list --all
+raptr bench beat <id>
 ```
 
 `--repo <path>` selects another checkout. The last line is the ID.
@@ -34,10 +34,10 @@ the comparison, work bytes, close notes and leases stay local.
 ## Before using a live resource
 
 ```sh
-openrappter lease list
-openrappter lease wait gateway --timeout 60
-openrappter lease take gateway --who "claude: pack view" --for 20 --why "build rounds"
-openrappter lease release gateway --who "claude: pack view"
+raptr lease list
+raptr lease wait gateway --timeout 60
+raptr lease take gateway --who "claude: pack view" --for 20 --why "build rounds"
+raptr lease release gateway --who "claude: pack view"
 ```
 
 Wait counts seconds; take counts minutes. Check that take succeeded
@@ -71,7 +71,7 @@ gateway card.
 ## Leave your work beside theirs
 
 ```sh
-openrappter bench close <id> --note "Pack view ready for review"
+raptr bench close <id> --note "Pack view ready for review"
 ```
 
 With other benches open, read the names brought onto the default
@@ -85,5 +85,5 @@ stays in `~/.openrappter/benches/`.
 Collapse is a view. Holdings count copies per SHA-256 without moving
 the originals. Two contents under one name are **2 versions, both
 available**. A fold keeps the extra version at `<name>@<short-hash>`.
-Select it with `openrappter absorb use <name>@<hash>` or compare
+Select it with `raptr absorb use <name>@<hash>` or compare
 versions on demand with [collapse on merit](absorb.md#collapse-on-merit).

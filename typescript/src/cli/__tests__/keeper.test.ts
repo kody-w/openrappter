@@ -51,7 +51,7 @@ process.exitCode = 4;
   function runWithTemporaryRoot() {
     return run('--input-type=module', '-e', `
       import { runKeeper } from './src/cli/keeper.ts';
-      process.exitCode = runKeeper([], process.env.HOME);
+      process.exitCode = await runKeeper([], process.env.HOME);
     `);
   }
 
@@ -64,11 +64,23 @@ process.exitCode = 4;
     expect(result.stdout).toBe('[]\n');
   });
 
-  it('prints one build hint and exits 127 without an installed binary', () => {
+  script('goes on with what was asked once it was got after a yes', () => {
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    const from = binary; binary = '';
+    const result = run('--input-type=module', '-e', `
+      import { renameSync } from 'node:fs';
+      import { runKeeper } from './src/cli/keeper.ts';
+      process.exitCode = await runKeeper(['deck', 'use'], process.env.HOME, async () => { renameSync(${JSON.stringify(from)}, process.env.HOME + '/.local/bin/rar-keeper'); return true; });
+    `);
+    expect(result.stdout).toBe('["deck","use"]\n');
+    expect(result.status).toBe(4);
+  });
+
+  it('says how to get it and exits 127 without an installed binary', () => {
     binary = join(home, 'missing');
     const result = runWithTemporaryRoot();
     expect(result.status).toBe(127);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toBe('Keeper not found. Run cargo build --release in keeper/.\n');
+    expect(result.stderr).toContain('not on this computer yet'); expect(result.stderr).toContain('rar-keeper/install.');
   });
 });

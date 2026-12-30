@@ -1,6 +1,5 @@
 import type { Command } from 'commander';
 import { existsSync } from 'node:fs';
-import { initiateOAuthFlow } from '../auth/oauth.js';
 import { loadAuthProfileToken, loadCachedGitHubToken, saveDeviceLogin } from '../copilot-check.js';
 import { loadEnv } from '../env.js';
 import { create, expire, listUnanswered, notifyCommand, readAnswer, withdraw } from '../needs/index.js';
@@ -34,7 +33,7 @@ async function signInCard(app: string, code: string, url: string, ttl: number, r
   return card;
 }
 
-function shareWithBrainstem(token: string, refreshToken?: string) {
+export function shareWithBrainstem(token: string, refreshToken?: string) {
   if (process.env.OPENRAPPTER_PACK === '1' && existsSync(borrowedTokenPath())) return;
   save(borrowedTokenPath(), JSON.stringify({ access_token: token, refresh_token: refreshToken }));
 }
@@ -86,28 +85,28 @@ export async function remoteLogin(share = false): Promise<void> {
   }
 }
 
-const SUPPORTED_PROVIDERS = [
-  'slack',
-  'discord',
-  'google',
-  'microsoft',
-  'github',
-  'notion',
-  'linear',
-];
+/** There is one account to sign in with. What somebody who names another one is after, and where that is. */
+function noSuchLogin(name: string): string {
+  const word = name.toLowerCase(), key = (keys: string, then: string) =>
+    `${name} needs no sign-in here, but a key: put ${keys} into the file .env in ~/.openrappter, then run raptr gateway restart. ${then}`;
+  if (word === 'telegram') return key('TELEGRAM_BOT_TOKEN', 'After that, open the link on the Channels page, and you can talk to it there.');
+  if (word === 'discord') return key('DISCORD_BOT_TOKEN', 'Then it can send messages there.');
+  if (word === 'slack') return key('SLACK_BOT_TOKEN and SLACK_APP_TOKEN', 'Then it can send messages there.');
+  const thinks = ['openai', 'chatgpt', 'anthropic', 'claude', 'gemini', 'ollama', 'qwen'].includes(word);
+  return `OpenRappter signs in with GitHub only: raptr login${thinks ? '. To think with a model on this computer instead: raptr local setup' : ''}`;
+}
 
 export function registerLoginCommand(program: Command): void {
   program
-    .command('login [provider]')
-    .description('Authenticate with a provider via OAuth')
+    .command('login [service]')
+    .description('Sign in with GitHub')
     .option('--remote', 'Sign in to GitHub using a device code and an approval card')
     .option('--if-needed', 'Reuse an existing OpenRappter or Brainstem sign-in')
     .option('--share-brainstem', 'Share the installer sign-in with the local Brainstem')
     .option('--brainstem-code <code>', 'Show the Brainstem installer device code as a card')
-    .option('-p, --port <port>', 'Local server port for callback', '18791')
-    .action(async (provider: string | undefined, options: { port?: string; remote?: boolean; ifNeeded?: boolean; brainstemCode?: string; shareBrainstem?: boolean }) => {
+    .action(async (service: string | undefined, options: { remote?: boolean; ifNeeded?: boolean; brainstemCode?: string; shareBrainstem?: boolean }) => {
+      if (service && !['github', 'copilot'].includes(service.toLowerCase())) throw new Error(noSuchLogin(service));
       if (options.remote) {
-        if (provider && provider.toLowerCase() !== 'github') throw new Error('--remote supports GitHub only');
         if (options.brainstemCode) {
           if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(options.brainstemCode)) throw new Error('Invalid Brainstem device code');
           await signInCard('Brainstem', options.brainstemCode, 'https://github.com/login/device', 300);
@@ -117,24 +116,9 @@ export function registerLoginCommand(program: Command): void {
         if (options.ifNeeded && await reuseLogin(share)) return;
         return remoteLogin(share);
       }
-      if (!provider) throw new Error('Use login <provider> or login --remote');
-      if (!SUPPORTED_PROVIDERS.includes(provider.toLowerCase())) {
-        console.error(
-          `Unsupported provider: ${provider}\nSupported: ${SUPPORTED_PROVIDERS.join(', ')}`
-        );
-        process.exit(1);
-      }
-
-      const port = parseInt(options.port || '18791', 10);
-      console.log(`\nInitiating OAuth flow for ${provider}...`);
-
-      try {
-        await initiateOAuthFlow(provider, { port });
-        console.log('\n\x1b[32mAuthentication successful!\x1b[0m');
-        console.log('\nCredentials have been saved to your config.');
-      } catch (err) {
-        console.error('\n\x1b[31mAuthentication failed:\x1b[0m', err instanceof Error ? err.message : String(err));
-        process.exit(1);
-      }
+      if (options.shareBrainstem || options.brainstemCode) throw new Error('--share-brainstem and --brainstem-code go with --remote');
+      if (options.ifNeeded && await reuseLogin(false)) return;
+      if (!process.stdin.isTTY) throw new Error('Nobody is at this terminal to sign in. From your phone: raptr login --remote');
+      if (!await (await import('../chat.js')).inlineAuth()) process.exitCode = 1;
     });
 }

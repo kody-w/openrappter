@@ -118,19 +118,28 @@ export class OpenRappterDevices extends LitElement {
 
   @state() private devices: ConnectionInfo[] = [];
   @state() private loading = true;
+  @state() private problem = '';
 
   connectedCallback() {
     super.connectedCallback();
     this.loadDevices();
-    gateway.on('presence', () => this.loadDevices());
+    gateway.on('presence', this.changed);
+  }
+
+  private readonly changed = () => { void this.loadDevices(); };
+
+  disconnectedCallback() {
+    gateway.off('presence', this.changed);
+    super.disconnectedCallback();
   }
 
   private async loadDevices() {
-    this.loading = true;
+    // What is there stays while it looks again: each connection that comes or goes leads here.
     try {
       this.devices = await gateway.call<ConnectionInfo[]>('connections.list');
-    } catch {
-      this.devices = [];
+      this.problem = '';
+    } catch (error) {
+      this.problem = `This cannot be read just now: ${(error as Error).message}`;
     }
     this.loading = false;
   }
@@ -146,20 +155,19 @@ export class OpenRappterDevices extends LitElement {
   }
 
   render() {
-    if (this.loading) return html`<div class="empty-state">Loading devices…</div>`;
+    if (this.loading) return html`<div class="empty-state">Looking…</div>`;
 
     return html`
       <div class="page-header">
-        <h2>Connected Devices</h2>
-        <p>Active WebSocket connections to the gateway.</p>
+        <p>What is connected to OpenRappter on this computer right now: this page, the menu bar app, other programs. Your other computers are under Pack.</p>
       </div>
 
       <div class="toolbar">
-        <span class="count-badge">${this.devices.length} connected</span>
+        ${this.problem ? '' : html`<span class="count-badge">${this.devices.length} connected</span>`}
         <button class="btn" @click=${() => this.loadDevices()}>Refresh</button>
       </div>
 
-      ${this.devices.length === 0
+      ${this.problem ? html`<div class="empty-state" role="alert"><p>${this.problem}</p></div>` : this.devices.length === 0
         ? html`<div class="empty-state"><p>No devices connected.</p></div>`
         : html`
             <div class="devices-list">
@@ -167,11 +175,11 @@ export class OpenRappterDevices extends LitElement {
                 (d) => html`
                   <div class="device-card">
                     <div class="device-main">
-                      <div class="device-title">${d.deviceId ?? d.id}</div>
-                      <div class="device-sub">${d.deviceType ?? 'WebSocket client'}</div>
+                      <div class="device-title">${d.deviceId ?? d.deviceType ?? 'A page or program that gives no name'}</div>
+                      <div class="device-sub">${d.id}</div>
                       <div class="chip-row">
                         <span class="chip ${d.authenticated ? 'auth' : 'unauth'}">
-                          ${d.authenticated ? '✓ Authenticated' : '✗ Unauthenticated'}
+                          ${d.authenticated ? '✓ Signed in' : '✗ Not signed in'}
                         </span>
                         ${d.metadata?.platform
                           ? html`<span class="chip">${d.metadata.platform}</span>`

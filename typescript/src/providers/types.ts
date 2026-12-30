@@ -47,6 +47,10 @@ export interface ChatOptions {
   temperature?: number;
   max_tokens?: number;
   stream?: boolean;
+  /** Stops a question to the local model when the person stops it. */
+  signal?: AbortSignal;
+  /** Told who answers this question: the local model and why, or null for the cloud. */
+  answered?: (by: { model: string; why?: string } | null) => void;
   /** Internal: prevents infinite retry loops on auth errors */
   _isRetry?: boolean;
 }

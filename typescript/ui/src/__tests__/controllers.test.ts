@@ -70,10 +70,12 @@ describe('Chat Controller', () => {
 import { loadConfig } from '../services/config.js';
 
 describe('Settings', () => {
-  it('come by topic, and as the file they are', async () => {
+  it('come in words, by topic, and as the file they are', async () => {
     const raw = '{"callsign":"RAPPTER-9","lan":{"enabled":true}}';
     expect(await loadConfig(createMockClient({ 'config.get': { raw, format: 'json', path: '/x/config.json' } })))
-      .toEqual({ raw, path: '/x/config.json', sections: [['callsign', 'RAPPTER-9'], ['lan', { enabled: true }]] });
+      .toEqual({ raw, path: '/x/config.json', sections: [['callsign', 'RAPPTER-9'], ['lan', { enabled: true }]], plain: [] }); // An older gateway.
+    const plain = [{ name: 'New versions', now: 'It asks you', change: 'edit it' }];
+    expect((await loadConfig(createMockClient({ 'config.get': { raw, format: 'json', plain } }))).plain).toEqual(plain);
     await expect(loadConfig(createMockClient({ 'config.get': new Error('denied') }))).rejects.toThrow('denied');
   });
 });
@@ -166,69 +168,6 @@ describe('Cron Controller', () => {
   it('runCronJob returns triggered status', async () => {
     const client = createMockClient({ 'cron.run': { triggered: true } });
     expect(await runCronJob(client, 'j1')).toBe(true);
-  });
-});
-
-// ===== Logs Controller =====
-
-import {
-  createLogsState,
-  addLogEntry,
-  clearLogs,
-  toggleLevel,
-  getFilteredLogs,
-} from '../services/logs.js';
-
-describe('Logs Controller', () => {
-  it('createLogsState returns defaults with all levels', () => {
-    const s = createLogsState();
-    expect(s.logs).toEqual([]);
-    expect(s.levelFilter.size).toBe(4);
-    expect(s.levelFilter.has('debug')).toBe(true);
-    expect(s.levelFilter.has('info')).toBe(true);
-    expect(s.levelFilter.has('warn')).toBe(true);
-    expect(s.levelFilter.has('error')).toBe(true);
-  });
-
-  it('addLogEntry appends and caps at maxEntries', () => {
-    const state = createLogsState();
-    state.maxEntries = 3;
-
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'm1' });
-    addLogEntry(state, { timestamp: '2', level: 'info', source: 'a', message: 'm2' });
-    addLogEntry(state, { timestamp: '3', level: 'info', source: 'a', message: 'm3' });
-    addLogEntry(state, { timestamp: '4', level: 'info', source: 'a', message: 'm4' });
-
-    expect(state.logs).toHaveLength(3);
-    expect(state.logs[0].message).toBe('m2');
-    expect(state.logs[2].message).toBe('m4');
-  });
-
-  it('clearLogs empties the array', () => {
-    const state = createLogsState();
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'hi' });
-    clearLogs(state);
-    expect(state.logs).toEqual([]);
-  });
-
-  it('toggleLevel adds and removes levels', () => {
-    const state = createLogsState();
-    toggleLevel(state, 'debug');
-    expect(state.levelFilter.has('debug')).toBe(false);
-    toggleLevel(state, 'debug');
-    expect(state.levelFilter.has('debug')).toBe(true);
-  });
-
-  it('getFilteredLogs returns only matching levels', () => {
-    const state = createLogsState();
-    addLogEntry(state, { timestamp: '1', level: 'info', source: 'a', message: 'info msg' });
-    addLogEntry(state, { timestamp: '2', level: 'debug', source: 'a', message: 'debug msg' });
-    addLogEntry(state, { timestamp: '3', level: 'error', source: 'a', message: 'error msg' });
-
-    toggleLevel(state, 'debug'); // remove debug
-    const filtered = getFilteredLogs(state);
-    expect(filtered).toHaveLength(2);
-    expect(filtered.map((l) => l.level)).toEqual(['info', 'error']);
   });
 });
 

@@ -86,7 +86,7 @@ it('shows the fence when the database module is broken, and does not load it whe
     expect(open).not.toHaveBeenCalled();
     writeFileSync(join(home, 'paired.json'), '{"desk.local":"cert","near.local":"cert"}');
     expect(await atFence(home, [{ id: 'a', host: 'near.local' }])).toEqual([
-      { name: 'desk.local', invite: 'invitation unreadable, run openrappter doctor' }]);
+      { name: 'desk.local', invite: 'invitation unreadable, run raptr doctor' }]);
     expect(open).toHaveBeenCalled();
   } finally { vi.doUnmock('better-sqlite3'); }
 });

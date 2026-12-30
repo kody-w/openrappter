@@ -1,5 +1,5 @@
 /**
- * CLI command: `openrappter bar`
+ * CLI command: `raptr bar`
  *
  * Launches OpenRappter for macOS from the command line.
  * Also supports `--tui` for a terminal-based bar experience.
@@ -11,6 +11,7 @@ import os from 'os';
 import { exec, execFile, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
+import { gatewayRunning } from './lan.js';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -20,12 +21,14 @@ const EMOJI = '🦖';
 
 export const BAR_OPEN_COMMAND = 'open -b com.openrappter.bar';
 
+const BUILT_HERE = path.resolve(__dirname, '../../../macos/dist/OpenRappter.app');
+
 /** An unrelated app also ships as OpenRappter.app. Never trust the filename alone. */
 export function resolveAppPath(): string | null {
   const candidates = [
     '/Applications/OpenRappter.app',
     path.join(os.homedir(), 'Applications/OpenRappter.app'),
-    path.resolve(__dirname, '../../../macos/dist/OpenRappter.app'),
+    BUILT_HERE,
     '/Applications/OpenRappter Bar.app',
     path.join(os.homedir(), 'Applications/OpenRappter Bar.app'),
     process.env.OPENRAPPTER_BAR_PATH,
@@ -42,10 +45,10 @@ export function resolveAppPath(): string | null {
   return null;
 }
 
-/** Check if the bar app is already running */
+/** Check if the bar app is already running. `-a`: without it macOS leaves out the app when it is what started this command. */
 export async function isBarRunning(): Promise<boolean> {
   try {
-    const { stdout } = await execAsync('pgrep -x OpenRappterBar');
+    const { stdout } = await execAsync('pgrep -a -x OpenRappterBar', { timeout: 5000 });
     return stdout.trim().length > 0;
   } catch (err) {
     if (err instanceof Error && 'code' in err && err.code === 1) return false;
@@ -60,8 +63,11 @@ export async function isBarRunning(): Promise<boolean> {
  */
 export async function closedAppLine(platform: string = process.platform, find = resolveAppPath, running = isBarRunning): Promise<string | undefined> {
   if (platform !== 'darwin') return undefined;
+  let app: string | null;
+  try { app = find(); } catch { return undefined; }  // Perhaps not our app at all.
+  if (!app || app === BUILT_HERE) return undefined;   // Built in this folder is not installed.
   try {
-    if (!find() || await running()) return undefined;
+    if (await running()) return undefined;
   } catch {
     return 'could not check whether it is open';
   }
@@ -118,7 +124,7 @@ export interface BarOptions {
 }
 
 /**
- * Main entry point for the `openrappter bar` command.
+ * Main entry point for the `raptr bar` command.
  */
 export async function launchBar(options: BarOptions): Promise<void> {
   const port = parseInt(options.port || process.env.OPENRAPPTER_PORT || '18790', 10);
@@ -140,16 +146,16 @@ export async function launchBar(options: BarOptions): Promise<void> {
 async function launchMacBar(port: number, autoStartGateway: boolean): Promise<void> {
   if (process.platform !== 'darwin') {
     console.log(`${EMOJI} The menu bar app requires macOS. Use --tui for the terminal version.`);
-    console.log('  openrappter bar --tui');
+    console.log('  raptr bar --tui');
     return;
   }
 
   const appPath = resolveAppPath();
   if (!appPath) {
     console.log(`${EMOJI} OpenRappter not found. Options:`);
-    console.log('  1. Build from source:  openrappter bar --build');
-    console.log('  2. Use the TUI:        openrappter bar --tui');
-    console.log('  3. Set custom path:    OPENRAPPTER_BAR_PATH=/path/to/app openrappter bar');
+    console.log('  1. Build from source:  raptr bar --build');
+    console.log('  2. Use the TUI:        raptr bar --tui');
+    console.log('  3. Set custom path:    OPENRAPPTER_BAR_PATH=/path/to/app raptr bar');
     return;
   }
 
@@ -172,8 +178,9 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
     });
     child.unref();
 
-    await new Promise(r => setTimeout(r, 2000));
-    console.log(`${EMOJI} Gateway started.`);
+    let up = false;
+    for (let i = 0; i < 10 && !up; i++) { await new Promise(r => setTimeout(r, 1000)); up = await gatewayRunning(port); }
+    console.log(up ? `${EMOJI} Gateway started.` : `${EMOJI} The gateway has not answered yet. To see why: raptr doctor`);
   }
 
   console.log(`${EMOJI} Launching OpenRappter…`);
@@ -205,7 +212,7 @@ async function buildMacApp(): Promise<void> {
     });
     if (stdout) console.log(stdout);
     if (stderr) console.error(stderr);
-    console.log(`${EMOJI} Build complete! Run 'openrappter bar' to launch.`);
+    console.log(`${EMOJI} Build complete! Run 'raptr bar' to launch.`);
   } catch (err) {
     console.error(`${EMOJI} Build failed: ${(err as Error).message}`);
   }

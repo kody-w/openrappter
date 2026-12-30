@@ -2626,6 +2626,8 @@ function inspect(root) {
   if (!stat(path.join(repo, '.git'))) {
     const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
     const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();
+    // The desktop app (4.x) keeps its own things here and is usually running. Nothing of it is moved: OpenRappter goes beside it.
+    if (!stat(repo) && ['mind', 'controllers', 'still'].some(name => stat(path.join(root, name))?.isDirectory())) return;
     if (running || stat(repo) || (!installerOnly && !adoptable && joining !== 'true')) {
       throw Error(`Unrecognized home: ${root} (${running} running jobs); left untouched`);
     }

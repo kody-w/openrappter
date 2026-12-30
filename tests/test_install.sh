@@ -912,6 +912,17 @@ living_plan() (
   OPT_JOIN=true DRY_RUN=1
   body_plan
 )
+# A home that only the desktop app has used: it may be running, and nothing of it is moved.
+app_home="$living/app"
+mkdir -p "$app_home/.openrappter/mind" "$app_home/.openrappter/controllers"
+app_plan() ( export HOME="$app_home" USERPROFILE="$app_home" PATH="$bin:$PATH"; INSTALL_DIR="$app_home/.openrappter"; OPT_JOIN=false DRY_RUN=0; body_plan 2>&1 )
+assert_contains "$(app_plan)" "your files stay" "OpenRappter goes beside the desktop app"
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan)" "your files stay" "also while the app is running"
+kill "$app_job" 2>/dev/null || true
+mkdir "$app_home/.openrappter/source"; echo mine > "$app_home/.openrappter/source/file"
+assert_contains "$(app_plan || true)" "left untouched" "a folder where it would go is still left alone"
+rm -rf "$app_home"
 assert_contains "$(living_plan)" "ours-and-clean" "a clean tracked checkout is reusable"
 if [[ "$(uname -s)" == Darwin ]]; then
   touch "$living/args"

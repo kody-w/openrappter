@@ -148,7 +148,9 @@ _locks = {}
 def _lock_for(path): return _locks.setdefault(path, threading.RLock())
 def _atomic_write(path, write_fn):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f: write_fn(f)
+    part = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())  # As the grail: beside it and then in its place, so a call that is cut off leaves no half file.
+    with open(part, "w") as f: write_fn(f)
+    os.replace(part, path)
 class AzureFileStorageManager:
     def __init__(self, share_name=None): self.current_guid = None
     def set_memory_context(self, user_guid=None): self.current_guid = user_guid

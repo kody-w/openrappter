@@ -23,6 +23,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     estate: 'Find the agents and skills you have, and make rappters of them',
     load: 'Load one of your rappters over your Brainstem',
     room: 'A room that several rappters share, each with a memory of its own',
+    screen: 'Open the computer of its room: the applications there',
     unload: 'Take it out: the plain Brainstem again',
     keeper: 'File agents and manage your Brainstem',
     deck: 'Load a set of agents into your Brainstem',

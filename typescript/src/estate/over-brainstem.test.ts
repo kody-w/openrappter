@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -437,6 +437,38 @@ m = zipped.AzureFileStorageManager(); m.add("the host's"); print(json.dumps([".z
   expect(call({ agent: 'Azure', parameters: { text: 'x' } })).toEqual([0, expect.objectContaining({ agent: 'Azure', raptr: 'Maker', status: 'success', sha256: createHash('sha256').update(it.bytes).digest('hex') })]);
   expect(call()[1].response).toContain('in the archive'); expect(call({ agent: 'Nope' })).toEqual([1, expect.objectContaining({ status: 'error', response: expect.stringContaining('There are: enter') })]);
 });
+it.skipIf(!python)('an application that is copied into a room is there for the AI and on its screen, in this room only, and gone when it is taken away', { timeout: 120_000 }, async () => {
+  const lib = join(user, 'host'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata\n    def to_tool(self): return {"name": self.name}\n');
+  writeFileSync(join(lib, 'local_storage.py'), 'import os\n_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")\nclass AzureFileStorageManager:\n    def __init__(self): pass\n    def set_memory_context(self, user_guid=None): pass\n    def read_json(self): return {}\n    def write_json(self, all): pass\n');
+  const put = (id: string) => { const it = layer(home, soulOf(home, id)), door = join(own, it.file.split(/[\\/]/).pop()!); writeFileSync(door, it.bytes); return { door, apps: join(lib, '.brainstem_data/rooms', it.guid, 'apps') }; };
+  const maker = put('maker'), shop = put('shop'), app = (id: string, more: object = {}, agent = '') => { const at = join(maker.apps, id); mkdirSync(join(at, 'ui'), { recursive: true }); writeFileSync(join(at, 'manifest.json'), JSON.stringify({ schema: 'rapp-application/1.0', id, name: 'List', summary: 'Keeps a list', ui: 'ui/index.html', ...more })); writeFileSync(join(at, 'ui/index.html'), `<p>${id}</p>`); if (agent) writeFileSync(join(at, `${id}_agent.py`), agent); };
+  const call = (door: string, parameters: object, agent = 'Computer') => JSON.parse(spawnSync(command, [...args, door, '--call', '-'], { encoding: 'utf8', input: JSON.stringify({ agent, parameters }) }).stdout) as { status: string; response: string };
+  expect(call(maker.door, {}).response).toContain('has no Computer'); // An empty room says nothing of it.
+  app('list', { agent: 'list_agent.py' }, 'import json, os\nfrom agents.basic_agent import BasicAgent\nFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kept.json")\nclass List(BasicAgent):\n    def __init__(self): super().__init__("List", {"name": "List", "description": "Keeps a list.", "parameters": {"properties": {"add": {"type": "string"}}}})\n    def perform(self, add="", **more):\n        if add == "stop": raise SystemExit(2)\n        kept = (json.load(open(FILE)) if os.path.exists(FILE) else []) + [add]\n        json.dump(kept, open(FILE, "w")); return ", ".join(kept)\n');
+  writeFileSync(join(maker.apps, 'clock.html'), '<p>clock</p>'); app('wrong', { id: 'other' }); app('outside', { ui: '../../../../../local_storage.py' }); app('deep'); writeFileSync(join(maker.apps, 'deep/manifest.json'), '['.repeat(100_000));
+  app('tick', { agent: 'tick_agent.py' }, 'from agents.basic_agent import BasicAgent\nclass Tick(BasicAgent):\n    def __init__(self): super().__init__("Tick", {"name": "Tick", "description": "Ticks", "parameters": {"type": "object", "properties": {}}})\n    def perform(self, **kwargs): return "tock"\n');
+  expect(call(maker.door, { app: 'tick' }).response).toBe('tock'); // It takes nothing, so there is nothing to ask first. writeFileSync(join(maker.apps, 'notes.txt'), 'x');
+  expect(call(maker.door, { app: 'list' }).response).toContain('It takes: {"add"');
+  expect([call(maker.door, { app: 'list', input: { add: 'milk' } }).response, call(maker.door, { app: 'List', input: 'é bread' }).response, call(maker.door, { app: 'clock' }).response]).toEqual(['milk', 'milk, é bread', expect.stringContaining('is a page and nothing more')]);
+  expect(call(maker.door, { app: 'list', input: { add: 'stop' } }).status).toBe('error'); expect(call(shop.door, { app: 'list' }).response).toContain('has no Computer');
+
+  const run = spawn(command, [...args, maker.door, '--screen'], { stdio: ['ignore', 'pipe', 'inherit'] }); let said = ''; run.stdout.on('data', d => { said += d; });
+  try {
+    while (!said.includes('\n')) await new Promise(r => setTimeout(r, 20));
+    const [at, key] = said.split(/\s/)[0].split('#'), ask = (path: string, body?: object, headers: Record<string, string> = { 'X-Room': key }) => fetch(new URL(path, at), { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
+    const shown = await (await ask('apps')).json() as { apps: { id: string; name: string; page: string }[]; left: object; folder: string };
+    expect([shown.apps.map(a => [a.id, a.name]), Object.keys(shown.left).sort(), shown.folder]).toEqual([[['clock', 'clock'], ['list', 'List'], ['tick', 'List']], ['apps/deep', 'apps/outside', 'apps/wrong'], maker.apps]);
+    const page = await ask(shown.apps[1].page, undefined, {}); expect([await page.text(), page.headers.get('content-security-policy')]).toEqual(['<p>list</p>', expect.stringMatching(/^sandbox allow-scripts allow-forms; default-src 'none'/)]);
+    expect((await (await fetch(at)).text()).includes(key)).toBe(false); // Who only knows the address learns nothing.
+    expect(await (await ask('invoke', { app: 'list', args: { add: 'x'.repeat(200_000) } })).json()).toEqual({ result: `milk, é bread, ${'x'.repeat(200_000)}` }); // The same list, and longer than a command may be.
+    expect(await (await ask('invoke', { app: 'list', args: { add: 'stop' } })).json()).toHaveProperty('error'); expect(JSON.stringify(await (await ask('invoke', { app: 'list', args: {} })).json())).not.toContain('It takes');
+    expect((await Promise.all([ask('apps', undefined, {}), ask('apps', undefined, { 'X-Room': 'no' }), ask('invoke', { app: 'list', args: { add: 'no' } }, {}), ask('page/no'), ask('agents')])).map(r => r.status)).toEqual([403, 403, 403, 404, 404]);
+    rmSync(join(maker.apps, 'list'), { recursive: true }); app('late'); expect(((await (await ask('apps')).json()) as typeof shown).apps.map(a => a.id)).toEqual(['clock', 'late', 'tick']);
+    const ended = new Promise(done => run.once('exit', done)); rmSync(maker.door); await ended; // The AI is taken out: its screen is closed too.
+  } finally { run.kill(); }
+});
+
 it('only code comes into a room, and one that grows in vain is as it was', async () => {
   writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');
   await openRoom('film', ['maker', 'shop'], home); const at = join(homeOf(home, 'film.maker'), 'agents');

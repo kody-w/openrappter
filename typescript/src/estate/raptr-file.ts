@@ -186,6 +186,77 @@ def in_short(agent):
     return "%s(%s): %s" % (agent.name, ", ".join(dict(takes)), " ".join(str(about.get("description") or "").split())[:120])
 
 
+def classes(module):
+    return [cls for attr, cls in sorted(vars(module).items()) if isinstance(cls, type) and cls.__module__ == module.__name__ and hasattr(cls, "perform") and attr != "BasicAgent" and not attr.startswith("_")]
+
+
+def programs(own, left):
+    """The applications that somebody put into this room: apps/<id>/ as they lie in the RAPP store, or a page by itself, apps/<id>.html.
+    Looked at anew each time, so one that is copied there is there, and one that is taken away is gone."""
+    shelf, found = os.path.join(own, "apps"), {}
+    for name in sorted(os.listdir(shelf)) if os.path.isdir(shelf) else []:
+        at = os.path.join(shelf, name)
+        page = name.endswith(".html") and os.path.isfile(at)
+        if name.startswith(".") or not page and not os.path.isfile(os.path.join(at, "manifest.json")):
+            continue
+        try:
+            which, folder, about = (name[:-5], shelf, {"ui": name}) if page else (name, at, None)
+            if not re.fullmatch("[a-z][a-z0-9_]*", which):
+                raise ValueError("its name has to be of small letters, digits and _")
+            if not page:
+                with open(os.path.join(at, "manifest.json"), encoding="utf-8") as f:
+                    about = json.load(f)
+                if not isinstance(about, dict) or about.get("schema") != "rapp-application/1.0" or about.get("id") != which:
+                    raise ValueError("its manifest.json is not that of an application called %s" % which)
+            files = {}
+            for part in ("ui", "agent"):
+                if about.get(part):
+                    files[part] = file = os.path.realpath(os.path.join(folder, str(about[part])))
+                    if not file.startswith(os.path.realpath(folder) + os.sep) or not os.path.isfile(file):
+                        raise ValueError("its %s is not there" % part)
+            found[which] = {"name": str(about.get("name") or which)[:60], "summary": " ".join(str(about.get("summary") or "").split())[:300], **files}
+        except (OSError, ValueError, RecursionError) as error:
+            left["apps/" + name] = str(error)
+    return found
+
+
+def computer(room):
+    """This room's computer: whatever applications are in it, as one tool. The person sees the same ones with --screen."""
+    left = {}
+    apps, base = programs(room, left), lent("agents.basic_agent") or importlib.import_module("agents.basic_agent")
+    if not apps:
+        return None, left
+    names = ", ".join(one["name"] for one in apps.values())
+    names = names if len(names) < 700 else names[:700].rsplit(",", 1)[0] + " and more, all named in app"  # Some services take no more than 1,024 characters.
+    about = {"name": "Computer", "description": "This room's computer: %s. The person sees the same on its screen. With only app it says what that one takes." % names, "parameters": {
+        "type": "object", "required": ["app"], "properties": {"app": {"type": "string", "enum": list(apps), "description": "Which application"},
+                                                                "input": {"type": "string", "description": "Its input as JSON, like {\\"name\\": \\"value\\"}"}}}}
+
+    def start(self):
+        self.name, self.metadata = about["name"], about
+        base.BasicAgent.__init__(self, self.name, about)
+
+    def perform(self, app="", input=None, from_page=False, **more):
+        one = apps.get(app) or next((each for each in apps.values() if each["name"].lower() == str(app).strip().lower()), None)
+        if not one:
+            return "There is no %s here. There are: %s." % (app or "application without a name", ", ".join(apps))
+        if "agent" not in one:
+            return "%s is a page and nothing more: the person opens it on this room's screen." % one["name"]
+        file = one["agent"]
+        agent = classes(module_from(os.path.basename(file)[:-3], file, os.path.dirname(file), {}))[0]()
+        takes = ((agent.metadata or {}).get("parameters") or {}).get("properties") or {}
+        try:
+            given = json.loads(input) if isinstance(input, str) and input.strip() else input or {}
+        except ValueError:  # Plain words, for one that takes those.
+            given = {"ask" if "ask" in takes else list(takes)[0]: input} if "ask" in takes or len(takes) == 1 else None
+        if not isinstance(given, dict):
+            raise ValueError("The input has to be a JSON object with: %s." % ", ".join(takes))
+        more.pop("user_guid", None)
+        given = {**more, **given}
+        return use(agent, given) if given or not takes or from_page else "%s: %s It takes: %s" % (one["name"], (agent.metadata or {}).get("description") or one["summary"], json.dumps(takes, ensure_ascii=False))
+    return type("Computer", (base.BasicAgent,), {"__init__": start, "perform": perform})(), left
+
+
 def take(at, agents, lends=None):
     """Its own agents, and then the Brainstem's, or only those files of it that are named. One that does not load costs only itself."""
     own, left, tools = [], {}, []
@@ -198,9 +269,7 @@ def take(at, agents, lends=None):
                     if name == "basic_agent.py" or not mine and lends is not None and name not in lends or b"\\nRAPTR_DOOR = " in f.read():
                         continue
                 module = modules.get(name[:-3]) or module_from(name[:-3], file, folder, modules)
-                for attr, cls in sorted(vars(module).items()):
-                    if not isinstance(cls, type) or cls.__module__ != module.__name__ or not hasattr(cls, "perform") or attr == "BasicAgent" or attr.startswith("_"):
-                        continue
+                for cls in classes(module):
                     agent = cls()
                     tool = json.loads(json.dumps([agent.name, agent.metadata, agent.to_tool()]))
                     if lends is not None:
@@ -217,6 +286,13 @@ def take(at, agents, lends=None):
                 left[name] = "it needs %s, which is not here" % error.name
             except (Exception, SystemExit) as error:
                 left[name] = "it did not load: %s" % error
+        if mine and "Computer" not in agents:
+            its, wrong = computer(at["room"])
+            left.update(wrong)
+            if its:
+                agents[its.name] = its
+                own.append(its.name)
+                tools.append([its.name, its.metadata, its.to_tool()])
     now, file = json.dumps(left, sort_keys=True).encode(), os.path.join(at["home"], "left-out.json")
     try:
         if not os.path.exists(file) or open(file, "rb").read() != now:
@@ -662,8 +738,6 @@ def door():
 
 def by_hand(ask):
     """One call without a model: python this_file.py --call '{"agent": "Name", "parameters": {}}'. Without an agent it says what there is."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    sys.path[:1] = [os.path.dirname(here), here]
     out = os.dup(1)
     os.dup2(2, 1)  # What an agent prints is not the answer.
     it, name = pocket()["RaptrPocket"](), str(ask.get("agent") or "enter")
@@ -681,12 +755,126 @@ def by_hand(ask):
     return 0 if said["status"] == "success" else 1
 
 
+# ---- The screen: this file, run by hand, shows the person the applications in this room. Only on this computer, and only while it runs.
+
+SCREEN = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title></title>
+<style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template-rows:auto 1fr;font:15px system-ui;background:#f4f3ef;color:#222}
+nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid #d8d5cb}nav b{margin-right:8px}
+button{font:inherit;color:inherit;border:1px solid #c9c5b8;border-radius:8px;background:#fff;padding:5px 11px;cursor:pointer}button[aria-pressed=true]{background:#2b5d4b;border-color:#2b5d4b;color:#fff}
+main{position:relative}iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}[hidden]{display:none}p{max-width:36em;margin:12vh auto;padding:0 16px;line-height:1.5}code{overflow-wrap:anywhere}
+@media(prefers-color-scheme:dark){body{background:#1f1f1d;color:#eee}nav{border-color:#444}button{background:#2c2c29;border-color:#555}}</style>
+<nav><b></b></nav><main><p id="say"></p></main><script>
+const key=location.hash.slice(1),nav=document.querySelector('nav'),main=document.querySelector('main'),say=document.getElementById('say'),open=new Map();let now;
+const ask=async(at,body)=>{const r=await fetch(at,{method:body?'POST':'GET',headers:{'X-Room':key,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json()};
+const show=()=>{for(const [id,it] of open){it.button.setAttribute('aria-pressed',id===now);if(it.frame)it.frame.hidden=id!==now}say.hidden=!!now};
+const enter=(id,page)=>{const it=open.get(id);if(!it.frame){const f=it.frame=document.createElement('iframe');f.title=it.button.textContent;f.setAttribute('sandbox','allow-scripts allow-forms');f.referrerPolicy='no-referrer';f.src=page;main.append(f)}now=id;show()};
+async function look(){let all;try{all=await ask('/apps')}catch(e){say.textContent=open.size?'This screen was closed. Open it anew.':'This address is not complete. Open the one that was shown to you.';now=undefined;return show()}
+document.title=all.name;nav.firstChild.textContent=all.name;const there=new Map(all.apps.map(a=>[a.id,a]));
+for(const [id,it] of open)if(!there.has(id)){it.button.remove();it.frame?.remove();open.delete(id);if(now===id)now=undefined}
+for(const a of all.apps)if(!open.has(a.id)){const b=document.createElement('button');b.textContent=a.name;b.title=a.summary;b.onclick=()=>enter(a.id,a.page);nav.append(b);open.set(a.id,{button:b})}
+if(!now){say.replaceChildren(all.apps.length?'Choose an application above. Copy more of them into this folder, and they appear here: ':'There is no application in this room yet. Copy one into this folder, and it appears here: ');const c=document.createElement('code');c.textContent=all.folder;say.append(c);
+for(const [n,why] of Object.entries(all.left)){const d=document.createElement('div');d.textContent=n+' is not used: '+why;say.append(d)}}show();setTimeout(look,2000)}
+addEventListener('message',async e=>{const [id,it]=[...open].find(([,it])=>it.frame&&it.frame.contentWindow===e.source)||[],d=e.data;if(!it||!d||typeof d!=='object')return;const back=m=>e.source.postMessage(m,'*');
+if(d.type==='rapp:get_cartridge')back({type:'rapp:cartridge',schema:'rapp-cartridge/1.0',rapp_id:id,rapp:{id},context:{tether:{active:true},user:null,env:'room',workspace:{available:false}}});
+else if(d.type==='rapp:invoke'){try{back({type:'rapp:invoke:result',id:d.id,ok:true,...await ask('/invoke',{app:id,args:d.args})})}catch(x){back({type:'rapp:invoke:result',id:d.id,ok:false,error:String(x.message||x)})}}
+else if(d.type==='rapp:close'){it.frame.remove();it.frame=undefined;if(now===id)now=undefined;show()}});
+look()</script>"""
+
+
+def screen():
+    import hmac
+    import http.server
+    import secrets
+    import webbrowser
+    import local_storage as store
+    own, key, tickets = os.path.join(os.path.abspath(store._DATA_DIR), "rooms", GUID), secrets.token_urlsafe(24), {}
+    os.makedirs(os.path.join(own, "apps"), mode=0o700, exist_ok=True)
+
+    class Here(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def say(self, code, body, kind="application/json", policy="default-src 'none'"):
+            body = body.encode("utf-8") if isinstance(body, str) else body
+            self.send_response(code)
+            for name, value in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Content-Security-Policy", policy), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def known(self):
+            """Only this address, and for all but the bare page only who has the key: any page in the person's browser can send a call here."""
+            if self.headers.get("Host") != "127.0.0.1:%d" % port:
+                return False
+            return self.command == "GET" and (self.path == "/" or self.path.startswith("/page/")) or hmac.compare_digest(self.headers.get("X-Room", "").encode(), key.encode())
+
+        def do_GET(self):
+            left = {}
+            if not self.known():
+                return self.say(403, "Not here.", "text/plain")
+            if self.path == "/":
+                # A page may go nowhere but to pages from here: a frame could otherwise take what it knows along in an address.
+                return self.say(200, SCREEN, "text/html", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src http://127.0.0.1:%d/page/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" % port)
+            apps = programs(own, left)
+            if self.path == "/apps":
+                for which in apps:
+                    tickets.setdefault(which, secrets.token_urlsafe(16))
+                return self.say(200, json.dumps({"name": "%s in the room %s" % (NAME, ROOM) if ROOM else NAME, "folder": os.path.join(own, "apps"), "left": left,
+                                                 "apps": [{"id": which, "name": one["name"], "summary": one["summary"], "page": "/page/" + tickets[which]} for which, one in apps.items() if "ui" in one]}))
+            for which, ticket in tickets.items():  # The page's own address says nothing that opens anything else.
+                if self.path == "/page/" + ticket and "ui" in apps.get(which, {}):
+                    with open(apps[which]["ui"], "rb") as f:
+                        return self.say(200, f.read(), "text/html", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src blob:; base-uri 'none'; form-action 'none'")
+            self.say(404, "It is not here.", "text/plain")
+
+        def do_POST(self):
+            size = self.headers.get("Content-Length") or ""
+            if not self.known() or self.path != "/invoke" or not size.isdigit() or int(size) > 32 * 1024 * 1024:
+                self.close_connection = True
+                return self.say(403, "Not here.", "text/plain")
+            try:
+                asked = json.loads(self.rfile.read(int(size)))
+                ran = subprocess.run([sys.executable, os.path.abspath(__file__), "--call", "-"], input=json.dumps({"agent": "Computer", "parameters": {"app": asked["app"], "input": asked.get("args") or {}, "from_page": True}}).encode(), stdout=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                said = json.loads(ran.stdout)
+            except (KeyError, TypeError, ValueError, RecursionError):
+                said = {"status": "error", "response": "It gave no answer."}
+            self.say(200, json.dumps({"result": said["response"]} if said["status"] == "success" else {"error": said["response"]}))
+
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):  # A page that was closed in the middle is no news.
+            if not isinstance(sys.exc_info()[1], OSError):
+                super().handle_error(request, client_address)
+
+    server = Server(("127.0.0.1", 0), Here)
+    port = server.server_address[1]
+    at = "http://127.0.0.1:%d/#%s" % (port, key)
+    sys.stdout.reconfigure(errors="replace")  # A folder can have a name that this terminal cannot write.
+    print("%s\\nThis room's computer, for this computer only. It is there until you press Ctrl+C. Applications go into %s" % (at, os.path.join(own, "apps")), flush=True)
+    if sys.stdout.isatty() and (os.name == "nt" or sys.platform == "darwin" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        webbrowser.open(at)
+
+    def gone():
+        while os.path.exists(__file__):
+            time.sleep(1)
+        server.shutdown()  # Taken out: then there is no such room here to show.
+    threading.Thread(target=gone, daemon=True).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--room"]:
         room(json.loads(sys.argv[2]))
-    elif sys.argv[1:2] == ["--call"]:
+    elif sys.argv[1:2] in (["--call"], ["--screen"]):
+        here = os.path.dirname(os.path.abspath(__file__))
+        sys.path[:1] = [os.path.dirname(here), here]
+        if sys.argv[1] == "--screen":
+            sys.exit(screen())
         try:
-            asked = dict(json.loads(sys.argv[2] if len(sys.argv) > 2 else "{}"))
+            asked = sys.argv[2] if len(sys.argv) > 2 else "{}"
+            asked = dict(json.loads(sys.stdin.buffer.read() if asked == "-" else asked))  # "-": longer than a command may be.
         except (TypeError, ValueError):
             sys.exit("What to call is one JSON object, like {\\"agent\\": \\"Name\\", \\"parameters\\": {}}.")
         sys.exit(by_hand(asked))

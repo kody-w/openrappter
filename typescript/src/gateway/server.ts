@@ -64,7 +64,6 @@ const chatQuestion = z.object({
   user_input: words.optional(), message: words.optional(), query: words.optional(),
   conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
   session_id: z.string().trim().min(1).max(200).nullish(),
-  idempotency_key: z.string().max(200).nullish(),
 }).refine(q => q.user_input ?? q.message ?? q.query);
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
@@ -148,7 +147,9 @@ export class GatewayServer {
   private answering = new Map<string, { sessionKey: string; stop(): void }>();
   private once = new Once();
   /** The sign-in that a program began here (`/login`), until it is done. */
-  private signingIn?: string;
+  private signedIn = 0;
+  private beginning?: Promise<unknown>;
+  private signingIn?: { code: string; page: string; shown: string; until: number };
   private channelRegistry?: {
     getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; failed?: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
     sendMessage(request: SendMessageRequest): Promise<void>;
@@ -1203,18 +1204,26 @@ export class GatewayServer {
     if (path === '/chat/stop') return { status: 200, answer: { stopped: this.once.stop(String((asked as { key?: unknown } | null)?.key ?? '')) } };
     if (path === '/login') {
       try {
-        const begun = await call('auth.login', {}) as { userCode: string; verificationUri: string; deviceCode: string } | undefined;
+        // Two windows, one sign-in: the second is shown the code that is still open, or it would take the first one's away.
+        if (this.signingIn && Date.now() < this.signingIn.until) return { status: 200, answer: { user_code: this.signingIn.shown, verification_uri: this.signingIn.page } };
+        const begun = await (this.beginning ??= Promise.resolve(call('auth.login', {})).finally(() => { this.beginning = undefined; })) as { userCode: string; verificationUri: string; deviceCode: string; expiresIn?: number } | undefined;
         if (!begun) return { status: 503, answer: { error: 'This gateway cannot sign in' } };
-        this.signingIn = begun.deviceCode;
+        this.signingIn = { code: begun.deviceCode, page: begun.verificationUri, shown: begun.userCode, until: Date.now() + (begun.expiresIn ?? 900) * 1000 - 60_000 };
         return { status: 200, answer: { user_code: begun.userCode, verification_uri: begun.verificationUri } };
       } catch (error) {
         return { status: 200, answer: { error: error instanceof Error ? error.message : 'GitHub did not answer' } };
       }
     }
     if (path === '/login/poll') {
-      if (!this.signingIn) return { status: 200, answer: { status: 'expired', error: 'No login in progress. Please try again.' } };
-      const { status, error } = await call('auth.poll', { deviceCode: this.signingIn }) as { status: string; error?: string };
-      if (status !== 'pending') this.signingIn = undefined;
+      const mine = this.signingIn;
+      if (!mine) {
+        // Another window saw the end of it.
+        if (Date.now() - this.signedIn < 60_000) return { status: 200, answer: { status: 'ok' } };
+        return { status: 200, answer: { status: 'expired', error: 'No login in progress. Please try again.' } };
+      }
+      const { status, error } = await call('auth.poll', { deviceCode: mine.code }) as { status: string; error?: string };
+      if (status === 'success') this.signedIn = Date.now();
+      if (status !== 'pending' && this.signingIn === mine) this.signingIn = undefined;
       return { status: 200, answer: { status: status === 'success' ? 'ok' : status, ...(error ? { error } : {}) } };
     }
     return this.answerChat(asked);
@@ -1257,7 +1266,7 @@ export class GatewayServer {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
       const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(signal ? { signal } : {}) });
-      if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // Nothing of it is kept.
+      if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // No answer is kept. That it was asked stays in the talk.
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');

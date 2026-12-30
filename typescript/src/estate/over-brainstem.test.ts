@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -235,6 +236,8 @@ r["film"] = [a["Film"].perform(name="x", do=1, given=2), call(user_guid=G)["Film
 def fails(f):
     try: f()
     except Exception as e: return str(e)
+until, its = time.time() + 60, os.path.join(DATA, "rooms", G, "data", "memory", G, "user_memory.json")
+while len(json.load(open(its))) < 13 and time.time() < until: time.sleep(.02)  # What it does in the background is saved, before the next one closes the room on it.
 r["bad"] = [fails(lambda: a["Bad"].perform(how="way")), fails(lambda: a["Bad"].perform(how="exit")), call(user_guid=G)["Film"].perform()[1]]
 many = [call(user_guid=G) for n in range(5)]; threads = [threading.Thread(target=lambda n: many[n]["Save"].perform(text="at once %d" % n), args=(n,)) for n in range(5)]; [t.start() for t in threads]; [t.join() for t in threads]
 r["session"] = [names(session_id="s", conversation_history=first), names(session_id="s"), names(session_id="s"), names(session_id="s", user_input="${NOBODY}"), names(session_id="s"), names(session_id="t", user_guid=G), names(session_id="t")]
@@ -342,6 +345,97 @@ print(json.dumps([r, heard, room.metadata["parameters"]["properties"]["to"]["enu
   expect(r[5]).toEqual({ status: 'success', room: 'Film', answers: [{ who: 'Maker', could_not_answer: 'Maker is not here right now' }, { who: 'Shop', said: 'answer 4' }] }); expect(r[6]).toMatchObject({ status: 'error' });
   expect(heard.map(one => one.user_guid)).toEqual([maker, shop, shop, shop, shop]); expect(heard[0].user_input).toBe('You are in the room Film, together with Shop.\n\nNow you are asked: hello');
   expect(heard[1].user_input).toContain('Maker: answer 1'); expect(heard[2].user_input).toMatch(/Maker: answer 1\nShop: answer 2\n\nNow you are asked: you$/);
+});
+it.skipIf(!python)('the same file in a host without web calls and processes, such as an app on a phone: one tool for each AI, over the same room', { timeout: 60_000 }, () => {
+  makeRoom('film', ['maker', 'shop'], home); const lib = join(user, 'phone'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  const agent = (name: string, body: string) => `from agents.basic_agent import BasicAgent\nfrom utils.azure_file_storage import AzureFileStorageManager\nclass One(BasicAgent):\n    def __init__(self):\n        self.name = "${name}"; self.metadata = {"name": "${name}", "description": "Does ${name}", "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "user_guid": {"type": "string"}}}}\n        super().__init__(self.name, self.metadata)\n    def perform(self, text="", user_guid=None):\n        ${body}\n`;
+  const save = 'm = AzureFileStorageManager(); m.set_memory_context(user_guid); d = m.read_json(); d[text] = {"message": text}; m.write_json(d); return "kept for " + str(user_guid)';
+  writeFileSync(join(lib, 'local_storage.py'), 'import json, os\n_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")\nclass AzureFileStorageManager:\n    def __init__(self, share_name=None): self.guid = None\n    def set_memory_context(self, guid=None): self.guid = guid\n    def _file(self): return os.path.join(_DATA_DIR, *(["memory", self.guid, "user_memory.json"] if self.guid else ["shared_memories", "memory.json"]))\n    def read_json(self): return json.load(open(self._file())) if os.path.exists(self._file()) else {}\n    def write_json(self, d):\n        os.makedirs(os.path.dirname(self._file()), exist_ok=True)\n        with open(self._file(), "w") as f: json.dump(d, f)\n');
+  writeFileSync(join(own, 'manage_memory_agent.py'), agent('ManageMemory', save)); writeFileSync(join(own, 'other_agent.py'), agent('Other', 'return "the host\'s"'));
+  writeFileSync(join(homeOf(home, 'maker'), 'agents/film_agent.py'), agent('Film', 'return "at home " + text')); writeFileSync(join(homeOf(home, 'film.maker'), 'agents/film_agent.py'), agent('Film', 'return "in the room " + text'));
+  for (const id of ['maker', 'film.maker', 'film']) { const it = layer(home, soulOf(home, id)); writeFileSync(join(own, it.file.split(/[\\/]/).pop()!), it.bytes); }
+  const guid = guidOf(homeOf(home, 'film.maker')), run = spawnSync(command, [...args, '-c', `import glob, importlib.util, json, os, subprocess, sys, types
+sys.modules["flask"] = None; lib, guid = sys.argv[1:]; sys.path.insert(0, lib)
+def no(*a, **k): raise PermissionError("no processes here")
+subprocess.Popen = no
+base, agents, utils, azure = types.ModuleType("agents.basic_agent"), types.ModuleType("agents"), types.ModuleType("utils"), types.ModuleType("utils.azure_file_storage")
+class BasicAgent:
+    def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata
+    def to_tool(self): return {"name": self.name}
+import local_storage as store
+base.BasicAgent, agents.basic_agent, azure.AzureFileStorageManager = BasicAgent, base, store.AzureFileStorageManager
+sys.modules.update({"agents": agents, "agents.basic_agent": base, "utils": utils, "utils.azure_file_storage": azure})
+def look():
+    found = {}
+    for file in sorted(glob.glob(lib + "/agents/*_agent.py")):
+        spec = importlib.util.spec_from_file_location(os.path.basename(file)[:-3], file); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        for cls in vars(m).values():
+            if isinstance(cls, type) and cls.__module__ == m.__name__ and hasattr(cls, "perform"): one = cls(); found[one.name] = one
+    return found
+was, all = store._DATA_DIR, look(); room = next(n for n in all if n.startswith("Maker_film_")); mine = next(n for n in all if n.startswith("Maker_") and n != room); do = all[room].perform
+said = [do(do="Film", input='{"text": "x"}'), all[mine].perform(do="Film"), do(do="ManageMemory", input='{"text": "BLUE", "user_guid": "somebody"}'), "BLUE" in do(do="enter"), "BLUE" in all[mine].perform(do="enter"), do(do="Other"), all["Other"].perform()]
+kept = os.path.exists(os.path.join(was, "rooms", guid, "data", "memory", guid, "user_memory.json")), os.path.exists(os.path.join(was, "memory")), store._DATA_DIR == was
+for file in glob.glob(lib + "/agents/zz_raptr_*"): os.remove(file)
+print(json.dumps([all[room].metadata["parameters"]["properties"]["do"]["enum"], "in the room film" in all[room].metadata["description"], said, kept, sorted(look())]))`, lib, guid], { encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+  expect(JSON.parse(run.stdout)).toEqual([['enter', 'Film', 'ManageMemory'], true, ['in the room x', 'at home ', `kept for ${guid}`, true, false, 'Maker has no Other. There are: enter, Film, ManageMemory.', "the host's"], [true, false, true], ['ManageMemory', 'Other']]);
+});
+it.skipIf(!python)('in such a host nothing an agent saves gets out of its room, one bad agent costs only itself, and it can be called by hand', { timeout: 120_000 }, () => {
+  makeRoom('film', ['maker', 'shop'], home); const lib = join(user, 'phone'), own = join(lib, 'agents'), [command, ...args] = python!; mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, 'basic_agent.py'), 'class BasicAgent:\n    def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata\n    def to_tool(self): return {"name": self.name}\n');
+  writeFileSync(join(lib, 'local_storage.py'), 'import json, os, threading, time\n_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".brainstem_data")\n_locks, _guard = {}, threading.Lock()\ndef _lock_for(path):\n    with _guard: return _locks.setdefault(path, threading.RLock())\nclass AzureFileStorageManager:\n    def __init__(self, share_name=None): self.guid = None\n    def set_memory_context(self, guid=None): self.guid = guid\n    def _file(self): return os.path.join(_DATA_DIR, *(["memory", self.guid, "user_memory.json"] if self.guid else ["shared_memories", "memory.json"]))\n    def read_json(self): return json.load(open(self._file())) if os.path.exists(self._file()) else {}\n    def write_json(self, d):\n        os.makedirs(os.path.dirname(self._file()), exist_ok=True)\n        with open(self._file(), "w") as f: json.dump(d, f)\n    def add(self, text):\n        with _lock_for(self._file()):\n            d = self.read_json(); time.sleep(.002); d[text] = {"message": text}; self.write_json(d)\n');
+  const agent = (name: string, top: string, body: string, about = `{"name": ${name}, "parameters": {"properties": {"text": {}}}}`, more = '') => `${top}\nclass One(BasicAgent):\n    def __init__(self): super().__init__(${name}, ${about})\n    def perform(self, text="", **more): ${body}\n${more}`;
+  writeFileSync(join(own, 'manage_memory_agent.py'), agent('"ManageMemory"', 'from agents.basic_agent import BasicAgent\nfrom utils.azure_file_storage import AzureFileStorageManager', 'AzureFileStorageManager().add(text)').replaceAll('One', 'ManageMemoryAgent'));
+  const at = join(homeOf(home, 'film.maker'), 'agents'), good = 'from basic_agent import BasicAgent', saves = (how: string) => agent('NAME', good, `${how}.AzureFileStorageManager().add(text)`);
+  const ways: Record<string, string> = {
+    Sub: 'from agents.manage_memory_agent import ManageMemoryAgent\nclass Sub(ManageMemoryAgent):\n    def __init__(self): super().__init__(); self.name = "Sub"\n', From: agent('"From"', 'from agents import basic_agent, manage_memory_agent as m\nBasicAgent = basic_agent.BasicAgent', 'm.AzureFileStorageManager().add(text)'),
+    Azure: saves('__import__("importlib").import_module("utils.azure_file_storage")'), Local: saves('importlib.import_module("local_storage")').replace(good, `import importlib\n${good}`), Late: saves('by_name("utils.azure_file_storage")').replace(good, `from importlib import import_module as by_name\n${good}`), Util: saves('importlib.import_module("local_storage")').replace(good, `import importlib.util\n${good}`),
+  };
+  for (const [name, source] of Object.entries(ways)) writeFileSync(join(at, `${name.toLowerCase()}_agent.py`), source.replaceAll('NAME', `"${name}"`));
+  for (const [i, bad] of [agent('"Bad0"', good, 'pass', 'None'), agent('"Bad1"', good, 'pass', '"text"'), agent('"Bad2"', good, 'pass', '{"parameters": "text"}'), agent('"Bad3"', good, 'pass', '{"parameters": {"properties": 7}}'), agent('"enter"', good, 'pass'), agent('7', good, 'pass')].entries()) writeFileSync(join(at, `bad${i}_agent.py`), bad);
+  writeFileSync(join(at, 'ends_agent.py'), agent('"Ends"', `import sys\n${good}`, 'sys.exit(3)', undefined, '    def system_context(self): sys.exit(4)\n'));
+  const it = layer(home, soulOf(home, 'film.maker')), door = join(own, it.file.split(/[\\/]/).pop()!); writeFileSync(door, it.bytes);
+  const host = (code: string) => { const run = spawnSync(command, [...args, '-c', `import importlib.util, json, os, sys, threading, types
+sys.modules["flask"] = None; lib, door, guid = sys.argv[1:]; sys.path[:0] = [lib, lib + "/agents"]; sys.dont_write_bytecode = True
+import local_storage as store, agents.basic_agent
+def look():
+    spec = importlib.util.spec_from_file_location("door", door); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m.RaptrPocket()
+data = os.path.join(lib, ".brainstem_data"); kept = lambda: json.load(open(os.path.join(data, "rooms", guid, "data", "memory", guid, "user_memory.json")))
+${code}`, lib, door, guidOf(homeOf(home, 'film.maker'))], { encoding: 'utf8' }); expect(run.status, run.stderr).toBe(0); return JSON.parse(run.stdout.trim().split('\n').pop()!); };
+  const names = ['Sub', 'From', 'Azure', 'Local', 'Late', 'Util'];
+  expect(host(`it = look(); do = it.metadata["parameters"]["properties"]["do"]["enum"]
+for name in ${JSON.stringify(names)}: it.perform(do=name, text=name)
+try: it.perform(do="Ends"); ended = "no"
+except RuntimeError as e: ended = str(e)
+said = it.perform(do="enter"); n = len(sys.modules)
+for _ in range(5): look()
+print(json.dumps([sorted(do), sorted(kept()), sorted(os.listdir(data)), ended, all(json.dumps(x) in said for x in ${JSON.stringify(names)}), len(sys.modules) - n]))`)).toEqual([[...names, 'Bad0', 'Ends', 'ManageMemory', 'enter'].sort(), [...names].sort(), ['rooms'], 'Ends stopped: 3', true, 0]);
+  // Loaded four times at once, as a host can: nothing is lost.
+  expect(host(`all = [look() for _ in range(4)]
+def go(n):
+    for i in range(10): all[n].perform(do="ManageMemory", text="%d-%d" % (n, i))
+threads = [threading.Thread(target=go, args=(n,)) for n in range(4)]; [t.start() for t in threads]; [t.join() for t in threads]
+print(sum("-" in name for name in kept()))`)).toBe(40);
+  // A box that may not read the host's files: it still remembers.
+  expect(host(`import builtins; plain_open = open
+def shut(file, *a, **k):
+    if file == store.__file__: raise PermissionError(file)
+    return plain_open(file, *a, **k)
+builtins.open = shut; it = look(); it.perform(do="ManageMemory", input='{"text": "GREEN"}'); print(json.dumps(["GREEN" in kept(), os.path.exists(os.path.join(data, "memory"))]))`)).toEqual([true, false]);
+  // A host whose code lies in an archive keeps its own memory, and without a memory agent of its own nothing is lost either.
+  expect(host(`import zipfile, importlib
+os.remove(lib + "/agents/manage_memory_agent.py"); z = os.path.join(lib, "host.zip")
+with zipfile.ZipFile(z, "w") as f: f.write(lib + "/local_storage.py", "local_storage.py")
+sys.path.insert(0, z); del sys.modules["local_storage"]; importlib.invalidate_caches(); import local_storage as zipped
+was = zipped._DATA_DIR = data; all = [look() for _ in range(4)]
+def go(n):
+    for i in range(10): all[n].perform(do="ManageMemory", input=json.dumps({"content": "in the archive"}))
+threads = [threading.Thread(target=go, args=(n,)) for n in range(4)]; [t.start() for t in threads]; [t.join() for t in threads]
+m = zipped.AzureFileStorageManager(); m.add("the host's"); print(json.dumps([".zip" in zipped.__file__, zipped._DATA_DIR == was, sum(one["message"] == "in the archive" for one in kept().values()), os.path.exists(os.path.join(data, "shared_memories", "memory.json"))]))`)).toEqual([true, true, 40, true]);
+  // And without a host or a model: one file, one call.
+  const call = (ask?: object) => { const run = spawnSync(command, [...args, door, '--call', ...(ask ? [JSON.stringify(ask)] : [])], { encoding: 'utf8' }); return [run.status, JSON.parse(run.stdout)] as const; };
+  expect(call({ agent: 'Azure', parameters: { text: 'x' } })).toEqual([0, expect.objectContaining({ agent: 'Azure', raptr: 'Maker', status: 'success', sha256: createHash('sha256').update(it.bytes).digest('hex') })]);
+  expect(call()[1].response).toContain('in the archive'); expect(call({ agent: 'Nope' })).toEqual([1, expect.objectContaining({ status: 'error', response: expect.stringContaining('There are: enter') })]);
 });
 it('only code comes into a room, and one that grows in vain is as it was', async () => {
   writeFileSync(join(homeOf(home, 'maker'), 'agents/diary.json'), '["at home"]'); mkdirSync(join(homeOf(home, 'maker'), 'agents/lib')); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(homeOf(home, 'maker'), 'agents/lib/note.txt'), 'at home');

@@ -21,7 +21,7 @@ Each line is tried on a computer with a real mess on it, not argued. *Today* is 
 
 | | It holds when | Today |
 |---|---|---|
-| **1. Just ask** | A question in the chat, in the terminal or on the phone goes to the AI that has the tools for it, without a name or a command. | No. The main chat answers with its own tools. One of your rappters answers only when it is named or loaded. |
+| **1. Just ask** | A question in the chat, in the terminal or on the phone goes to the AI that has the tools for it, without a name or a command. | Yes, seen with a stand-in for the model: the main chat gives the question to the rappter whose work it is. Not yet seen with a real one over weeks. |
 | **2. One yes** | After installing there is one question. Finding, sorting and keeping in order follow from it, and a new computer is asked about once. | Partly. `raptr onboard` asks whether it may look, and then whether to make rappters of what it found. Afterwards looking again and loading one are commands, and a new computer is not asked. |
 | **3. In every AI** | Claude Code, Copilot and the others have the same sorted set, each only what helps it, and nobody copied anything. | Partly. `raptr tools` gives them what OpenRappter can do, after a step by hand in each. Keeper, installed separately, connects itself to several of them. |
 | **4. It follows use** | What helps is at hand, what never runs steps back, and nothing is deleted. | No. It sorts by what a part is for and by project, and the newest are at hand. |
@@ -42,6 +42,10 @@ It goes with the measure in [Growth](growth.md#what-it-must-still-do): seven day
 - **Every step can be taken back.**
 - **A person decides what runs.** Found is not the same as started. Code from another computer runs after a yes and not before.
 - **Private stays private.** What may hold a password stays where it is, and so does what belongs to others.
+- **By hand it works the same.** Every AI and every room is files beside a plain Brainstem. Somebody can put them there without OpenRappter, and
+  whoever takes them away has the plain Brainstem back, as if nothing had been there. The same files work wherever `agent.py`s run, also on a phone and in a browser tab.
+- **A room is a computer for its AI, with or without a model.** Work that needs no judgment is one call to one agent. The model is for choices.
+- **Only what this conversation needs.** The same AI has other agents in another room. Nobody carries tools that this conversation has no use for.
 - **It works when the network, the model or a computer is away,** with what is there.
 - **It is honest.** It says what it did not find, did not try or could not do.
 

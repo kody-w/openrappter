@@ -29,6 +29,7 @@ import {
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { asking } from '../gateway/limits.js';
+import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
@@ -268,8 +269,7 @@ const now = learn.getLoadedAgents();
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    // Build tools from agent metadata
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     // Ensure workspace exists (idempotent, cheap after first call)
     await ensureWorkspace(this.workspaceDir);
@@ -309,12 +309,13 @@ const now = learn.getLoadedAgents();
 
     // Tool-call loop
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
 
       let response;
       try {
@@ -345,6 +346,7 @@ const now = learn.getLoadedAgents();
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
           add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -398,7 +400,7 @@ const now = learn.getLoadedAgents();
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
 
-    let tools = this.buildTools();
+    this.takeInLearned(); // Before the prompt names them.
 
     await ensureWorkspace(this.workspaceDir);
     const workspaceFiles = await loadWorkspaceFiles(this.workspaceDir);
@@ -426,12 +428,13 @@ const now = learn.getLoadedAgents();
     add(history, userMessage);
 
     let rounds = 0;
-    const maxRounds = this.config.maxToolRounds ?? 10;
+    let maxRounds = this.config.maxToolRounds ?? 10;
 
+    let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
-      if (rounds > 1) tools = this.buildTools(); // One can have been learned a moment ago.
+      const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
       history = this.compactHistory(history, key);
       if (rounds === 1) userMessage = history[history.length - 1];
 
@@ -509,6 +512,7 @@ const now = learn.getLoadedAgents();
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
           add(history, await this.executeToolCall(tc, signal));
         }
+        if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
         continue;
       }
@@ -660,6 +664,9 @@ const now = learn.getLoadedAgents();
     }
   }
 
+  /** Whether this is the call that gets other tools out, and no work itself. */
+  private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
+
   /** Execute a single tool call by dispatching to the matching agent */
   private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
@@ -670,6 +677,7 @@ const now = learn.getLoadedAgents();
       tool_result_fingerprint: fingerprintText(content),
     });
     const agentName = tc.function.name;
+    if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
@@ -714,14 +722,16 @@ const now = learn.getLoadedAgents();
   }
 
   /** Convert agent metadata into OpenAI-compatible tool definitions */
-  private buildTools(): Tool[] {
+  private buildTools(transcript: Message[]): Tool[] {
     this.takeInLearned();
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
     for (const [name, agent] of this.agents) {
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(offered).map(agent => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent));
+    const all = [...this.agents.values()].filter(offered), now = needed(all, transcript);
+    // First: a service that takes only some of them leaves out the last.
+    return [...(now.length < all.length ? [openTool(opener(all))] : []), ...now.map((agent): Tool => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent))];
   }
 
   /** Build the system prompt content */
@@ -729,9 +739,9 @@ const now = learn.getLoadedAgents();
     // A rappter of its own goes by its own name, not by the one the owner gave the main one.
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
-    const agentList = Array.from(this.agents.values())
-      .filter(offered)
-      .map((a) => `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
+    const all = [...this.agents.values()].filter(offered), many = all.length > FEW;
+    const agentList = (many ? `You can use every one of these. When one is not among your tools, call ${opener(all)} with its name first, and then use it. Never say that you do not have it.\n` : '') + all
+      .map((a) => many && !(a instanceof RappterAgent) ? inShort(a) : `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 
     const memoryBlock = memoryContext

@@ -98,7 +98,8 @@ export function takeStock(home: string, s: Search): List {
 
 /** This search, and with it what the other computers have. Their files count once they are here. */
 export function everywhere(home: string, s: Search): Search {
-  const others = peers(home).flatMap(peer => (theirs(home, peer)?.items ?? []).map((i): Found => ({ ...i, path: fileHere(home, i.sha256), loose: false, on: peer.name, ...(existsSync(fileHere(home, i.sha256)) ? {} : { missing: true as const }) })));
+  const same = new Map(s.found.filter(f => !f.downloaded).map(f => [f.sha256, f.path])); // The very same file is here already.
+  const others = peers(home).flatMap(peer => (theirs(home, peer)?.items ?? []).map((i): Found => { const path = same.get(i.sha256) ?? fileHere(home, i.sha256); return { ...i, path, loose: false, on: peer.name, ...(existsSync(path) ? {} : { missing: true as const }) }; }));
   return together(s, others);
 }
 /** What to fetch: exactly what the plan would take and what is not here. */
@@ -234,13 +235,13 @@ export async function gather(home: string, s: Search, local?: LocalPeer): Promis
   if (!s.whole) return { plan: plan(s), went: [], coming: 0 };
   takeStock(home, s);
   rmSync(at(home, 'news'), { force: true }); // What comes from here on is seen by the next look.
-  const parts = (p: Plan) => p.rappters.flatMap(r => [...r.agents, ...r.skills]);
+  const parts = (p: Plan) => [...p.rappters.flatMap(r => [...r.agents, ...r.skills]), ...p.rooms.flatMap(r => [...r.brings.values()].flat())];
   /** What the plan would take. What lies on a computer that gives nothing now may never come, so also the best that the others can give, and the best of each such computer: it may be one that can only call here. */
   const takes = (away: string[] = []) => {
     const all = everywhere(home, s), best = parts(plan(all, true));
     const without = (names: string[]) => parts(plan({ ...all, found: all.found.filter(f => !f.missing || !names.includes(f.on!)) }, true));
     want(home, [...best, ...away.length ? without(away) : [], ...away.flatMap(one => without(away.filter(name => name !== one)))]);
-    return best.filter(f => f.missing).length;
+    return new Set(best.filter(f => f.missing).map(f => f.sha256)).size;
   };
   takes();
   const went = local ? await tradeAll(local) : [], away = went.filter(w => w.went !== 'open' && w.went !== 'soon').map(w => w.name);

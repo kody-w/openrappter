@@ -286,3 +286,24 @@ class Mail(BasicAgent):
     expect(await chatReply(knows as never, { channel: 'webchat', conversationId: 'c', sessionId: 's2', text: 'Did you send it?' })).toMatch(/^This is what I remember\n\n[^]*I saved your question/);
   });
 });
+
+it('the main chat gives a question to the rappter whose work it is, also one that was made a moment ago', async () => {
+  const { Assistant } = await import('../agents/Assistant.js'), { RappterAgent } = await import('../agents/RappterAgent.js');
+  const make = (id: string, more: object = {}) => { mkdirSync(join(dir, 'souls'), { recursive: true }); mkdirSync(join(dir, 'rappters', id, 'agents'), { recursive: true });
+    writeFileSync(join(dir, 'souls', `${id}.json`), JSON.stringify({ id, name: id[0].toUpperCase() + id.slice(1), description: `A rappter for ${id}`, agentsDir: join(dir, 'rappters', id, 'agents'), ...more })); };
+  const call = (args: object) => ({ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Rappter', arguments: JSON.stringify(args) } }] }), tool = (n: number) => asked[n].tools?.find(t => t.function.name === 'Rappter') as { function: { description: string; parameters: { properties: { to: { enum: string[] } } } } } | undefined;
+  const agents = new Map<string, BasicAgent>([['Rappter', new RappterAgent()]]), chat = new Assistant(agents, { workspaceDir: dir, voice: false, homeAgents: false });
+  answers.push({ content: 'Hello.' }); await chat.getResponse('hi'); expect(tool(0)).toBeUndefined(); expect(asked[0].messages[0].content).not.toContain('**Rappter**'); // Nobody there: nothing said.
+
+  make('business'); writeFileSync(join(dir, 'rappters/business/agents/invoice_agent.py'), 'x'); make('maker'); make('film-room', { room: ['film-room.maker'] }); make('film-room.maker', { of: 'maker' });
+  answers.push(call({ to: 'business', question: 'What does the red boat cost?' }), { content: 'It costs 5.' }, { content: 'Business says 5.' });
+  expect((await chat.getResponse('the red boat, how much?')).content).toBe('Business says 5.');
+  expect(tool(1)!.function.parameters.properties.to.enum).toEqual(['business', 'maker']); expect(tool(1)!.function.description).toContain('Has: invoice');
+  expect(asked[2].messages[0].content).toContain('You are Business'); expect(asked[2].messages.at(-1)!.content).toBe('What does the red boat cost?'); expect(asked[2].tools?.some(t => t.function.name === 'Rappter') ?? false).toBe(false);
+  expect(asked[3].messages.at(-1)!.content).toContain('It costs 5.');
+
+  // Renamed on the disk, one gone, one new: as it is now.
+  make('maker', { name: 'Painter' }); rmSync(join(dir, 'souls/business.json')); make('keeper'); const ask = async (args: object) => JSON.parse(await agents.get('Rappter')!.execute(args as never));
+  expect(await ask({ to: 'business', question: 'x' })).toMatchObject({ status: 'error', message: expect.stringContaining('keeper, maker') });
+  answers.push({ content: 'A boat.' }); expect(await ask({ to: 'maker', question: 'Draw' })).toMatchObject({ from: 'Painter', answer: 'A boat.' }); expect(await ask({ to: 'keeper', question: ' ' })).toMatchObject({ status: 'error' });
+});

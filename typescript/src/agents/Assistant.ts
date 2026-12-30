@@ -28,6 +28,7 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -98,6 +99,9 @@ type Tagged = { [ofRun]?: symbol };
 
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
+
+/** Not one that is not right, nor the wish, which has a time of its own, nor a way to rappters where there are none. */
+const offered = (agent: BasicAgent) => !unfit(agent) && agent.metadata.name !== 'Wish' && !(agent instanceof RappterAgent && !agent.any);
 
 export class Assistant {
   private agents: Map<string, BasicAgent>;
@@ -707,12 +711,15 @@ const now = learn.getLoadedAgents();
   /** Convert agent metadata into OpenAI-compatible tool definitions */
   private buildTools(): Tool[] {
     this.takeInLearned();
+    // Your rappters think with what this chat thinks with.
+    const others = this.agents.get('Rappter');
+    if (others instanceof RappterAgent) others.thinksWith = () => ({ githubToken: this.config.githubToken, model: this.config.model });
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
     for (const [name, agent] of this.agents) {
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(agent => !unfit(agent) && agent.metadata.name !== 'Wish').map(asTool);
+    return [...this.agents.values()].filter(offered).map(asTool);
   }
 
   /** Build the system prompt content */
@@ -721,7 +728,7 @@ const now = learn.getLoadedAgents();
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
     const agentList = Array.from(this.agents.values())
-      .filter(a => !unfit(a) && a.metadata.name !== 'Wish')
+      .filter(offered)
       .map((a) => `- **${a.metadata.name}**: ${a.metadata.description}`)
       .join('\n');
 

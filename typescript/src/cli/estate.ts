@@ -4,18 +4,29 @@ import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
-import { writeMap } from '../estate/map.js';
 import { unchosen } from '../agents/python.js';
-import { homeDir } from '../lan/peers.js';
+import { chosen, choose, due, forget } from '../estate/everywhere.js';
+import { where, writeMap } from '../estate/map.js';
+import { config, homeDir, localPeer, peers } from '../lan/peers.js';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** Longest search. A computer with network disks in the home folder could take for ever. */
 const LONGEST_MS = 120_000;
 
-async function look(root?: string): Promise<Plan> {
-  const at = root ? resolve(root) : userInfo().homedir;
-  console.log(`Searching ${at} for agent.py and SKILL.md files. Nothing is changed.`);
-  return plan(await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [homeDir()], waiting: unchosen(homeDir()) }));
+/** A search of this computer, and with it what your other computers have. One folder alone is only looked at here. */
+async function look(root?: string, say: (line: string) => void = console.log): Promise<Plan> {
+  const home = homeDir(), at = root ? resolve(root) : userInfo().homedir, { lan } = config(home), others = root || !lan.enabled ? [] : peers(home);
+  say(`Searching ${at} for agent.py and SKILL.md files${others.length ? `, and asking ${others.map(p => p.name).join(', ')}` : ''}. Nothing is changed.`);
+  const s = await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
+  if (!others.length) return plan(s);
+  const { gather, heldBack } = await import('../estate/everywhere.js'), { plan: p, went, coming } = await gather(home, s, await localPeer(home, lan)), held = new Map(heldBack(home).map(h => [h.name, h.n]));
+  for (const { name, went: how } of went) {
+    const n = p.search.found.filter(f => f.on === name).length, stay = held.get(name) ? `, and ${held.get(name)} stay there because they are in repositories of others` : '';
+    say(`  ${name}: ${how === 'open' ? `${many(n, 'file')} taken into account${stay}` : how === 'soon' ? 'said yes; its list comes in about a minute, so look again then' : how === 'closed' ? 'waits for your yes on a card there, or you said no there' : how === 'old' ? 'runs an older OpenRappter that cannot do this yet'
+      : `does not answer now${n ? `; ${many(n, 'file')} known from before` : ''}`}`);
+  }
+  if (coming) say(`  ${many(coming, 'file')} still to come from a computer that does not answer now.`);
+  return p;
 }
 export function told(p: Plan, all = false): string {
   const s = p.search, lines = [`Looked in ${many(s.folders, 'folder')} in ${s.seconds.toFixed(0)} s${s.whole ? '' : ' and stopped there, so this is not everything'}: ${many(s.found.length, 'file')}, of which ${many(s.copies, 'copy').replace('copys', 'copies')}.`];
@@ -26,10 +37,15 @@ export function told(p: Plan, all = false): string {
   for (const r of p.rappters) {
     const more = r.agents.length - MOST_TOOLS;
     lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand, ${more} kept beside them)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
-    if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${f.path}`);
+    if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${where(f)}`);
   }
   if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);
   if (p.older.length) lines.push('', `${many(p.older.length, 'other version')} of the same names stay where they are.`);
+  if (p.newer.length) lines.push('', 'Newer on another computer; your own version here is taken:', ...some(p.newer.map(f => `${f.name}, ${where(f)}`)));
+  const from = new Map<string, number>();
+  for (const f of p.rappters.flatMap(r => [...r.agents, ...r.skills])) if (f.on) from.set(f.on, (from.get(f.on) ?? 0) + 1);
+  if (from.size) lines.push('', `This computer does not have ${many([...from.values()].reduce((a, b) => a + b, 0), 'of them')}: ${[...from].map(([name, n]) => `${n} from ${name}`).join(', ')}. As part of a rappter they can run here.`.replace('of thems', 'of them'));
+  if (p.rooms.length) lines.push('', 'And these rooms, for projects that need several of them:', ...p.rooms.map(r => `  🚪 ${r.name}: ${r.members.join(', ')}`));
   if (p.passed.length) lines.push('', 'Newer, but in Downloads, so your own version is taken. If you want one of these, put it where yours is:', ...some(p.passed.map(f => f.path)));
   if (s.private.length) lines.push('', `${many(s.private.length, 'file')} may hold a password or a key and ${s.private.length === 1 ? 'is' : 'are'} left out.`, ...(all ? s.private.map(f => `      ${f}`) : []));
   if (p.tidy.length) lines.push('', `Loose copies in Downloads, on the Desktop or in the home folder that can be moved aside:`, ...some(p.tidy.map(f => f.path)));
@@ -42,8 +58,9 @@ async function yes(message: string, said?: boolean) {
   return !isCancel(ok) && ok;
 }
 function doBuild(p: Plan) {
-  const { rappters, changed } = build(homeDir(), p);
+  const { rappters, changed, rooms } = build(homeDir(), p);
   console.log(`${many(rappters.length, 'rappter')} ready. The files they were made from did not move.`);
+  if (rooms.length) console.log(`${many(rooms.length, 'room')} ready: ${rooms.map(r => r.id).join(', ')}. Bring one over your Brainstem: raptr load ${rooms[0].id}`);
   if (changed.length) console.log(`${many(changed.length, 'file')} changed meanwhile and stayed as they were:\n${changed.map(f => `  ${f}`).join('\n')}`);
   console.log(`Ask one: raptr estate ask ${rappters[0].id} "What can you do?"\nTake it back: raptr estate undo`);
 }
@@ -60,6 +77,12 @@ export async function estateTour(root?: string, all?: boolean): Promise<void> {
   if (!await yes('Make these rappters? The files stay where they are.')) return console.log('Nothing was changed. Any time: raptr estate');
   doBuild(p);
   if (p.tidy.length && await yes(`Move ${many(p.tidy.length, 'loose copy').replace('copys', 'copies')} aside? Nothing is deleted.`)) doTidy(p);
+  if (!root && !chosen(homeDir()).keep && await yes(`Keep it in order from now on? ${KEEP}`)) keep(true);
+}
+const KEEP = 'What is new here, or on a computer of yours that shows its own, is then sorted in by itself and can run as part of a rappter.';
+function keep(on: boolean) {
+  choose(homeDir(), { keep: on });
+  console.log(on ? 'It keeps itself in order while the gateway runs: raptr gateway start. What it did: raptr estate log. Stop: raptr estate keep off' : 'It stays as it is now. Look yourself any time: raptr estate');
 }
 /** A file, or the name of a card that is kept. */
 async function cardAt(name: string) {
@@ -75,6 +98,7 @@ async function showCard({ traits: t, description, senses }: ReturnType<typeof im
     limits.never && `Never: ${limits.never.join('; ')}`, limits.without && `Without: ${limits.without.join(', ')}`, limits.ask && `Asks you first: ${limits.ask.join(', ')}`, ...(t.handoffs ?? []).map(h => `Gives to ${h.to}: ${h.when}`), t.basic && `Without an AI: ${t.basic}`,
     ...Object.keys(senses).map(s => `\nWhat it is told for ${s}: ${visible(brought.get(s)?.system_prompt ?? '')}`)].filter(Boolean).join('\n'));
 }
+const onOff = (value: string) => { if (value !== 'on' && value !== 'off') throw new Error('Say on or off.'); return value === 'on'; };
 const safe = <A extends unknown[]>(run: (...args: A) => Promise<unknown> | unknown) => async (...args: A) => {
   try { await run(...args); } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }
 };
@@ -132,7 +156,7 @@ function registerOverBrainstem(program: Command): void {
 
 export function registerEstateCommand(program: Command): void {
   registerOverBrainstem(program);
-  const cmd = program.command('estate').description('Find every agent.py and SKILL.md on this computer and make a set of rappters from them');
+  const cmd = program.command('estate').description('Find every agent.py and SKILL.md on your computers and make a set of rappters and rooms from them');
   cmd.command('look', { isDefault: true }).description('Search and show; asks before it makes anything').option('--in <folder>', 'Search only there').option('--all', 'Name every file')
     .action(safe((o: { in?: string; all?: boolean }) => estateTour(o.in, o.all)));
   cmd.command('build').description('Make the rappters; the files stay where they are').option('--in <folder>', 'Search only there').option('--yes', 'Without asking').action(safe(async (o: { in?: string; yes?: boolean }) => {
@@ -152,8 +176,28 @@ export function registerEstateCommand(program: Command): void {
   }));
   cmd.command('undo').description('Take back the last build or tidy').action(safe(() => {
     const { what, back, kept } = undo(homeDir());
+    if (what && chosen(homeDir()).keep) { choose(homeDir(), { keep: false }); console.log('It no longer keeps itself in order, or it would do the same again. Any time: raptr estate keep on'); }
     console.log(what ? `Took back the last ${what}: ${many(back, 'file')}.${kept.length ? ` Left alone, because they changed since:\n${kept.map(f => `  ${f}`).join('\n')}` : ''}` : 'There is nothing to take back.');
   }));
+  cmd.command('keep <on|off>').description('Sort in by itself what is new, here and on your other computers').action(safe((value: string) => { keep(onOff(value)); if (value === 'on') console.log(KEEP); }));
+  cmd.command('share <on|off>').description('Let your paired computers see and copy the agents and skills on this one').action(safe((value: string) => {
+    const on = onOff(value);
+    choose(homeDir(), { share: on ? 'all' : undefined, with: [], not: on ? [] : peers(homeDir()).map(p => p.id) });
+    console.log(on ? 'Your paired computers can see and copy the agents and skills here, without those that may hold a password. Stop: raptr estate share off' : 'Nobody sees them now. What was copied before stays where it is.');
+  }));
+  cmd.command('refresh', { hidden: true }).description('What the gateway does for keep and share').action(safe(async () => {
+    const home = homeDir();
+    if (!due(home)) return;
+    const { gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
+    const s = await search(userInfo().homedir, { stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
+    // One that only shows its own asks the others for nothing.
+    if (!chosen(home).keep) { takeStock(home, s); if (local) await tradeAll(local); return process.exit(0); }
+    const { plan: p } = await gather(home, s, local), before = entries(home).length;
+    build(home, p);
+    if (entries(home).length > before) writeMap(home, p);
+    process.exit(0);
+  }));
+  cmd.command('forget').description('Forget what your other computers showed; rappters stay').action(safe(() => { forget(homeDir()); console.log('Forgotten. The rappters that were made stay.'); }));
   cmd.command('log').description('What was made and moved').action(safe(() => {
     for (const e of entries(homeDir())) console.log(`${e.at}  ${e.what}  ${many(e.steps.length, 'file')}${e.undone ? '  taken back' : ''}`);
   }));

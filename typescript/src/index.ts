@@ -2,6 +2,7 @@ import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
 import { exec, spawn } from 'child_process';
+import { setPriority } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -593,6 +594,24 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   void live();
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
+
+  // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
+  let tending = false, traded = Date.now();
+  const tend = async () => {
+    if (tending) return;
+    tending = true;
+    try {
+      const { due, tradeAll } = await import('./estate/everywhere.js'), { config, localPeer } = await import('./lan/peers.js'), home = homeDir(), { lan } = config(home);
+      if (due(home)) await new Promise<void>(done => {
+        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: 'ignore', windowsHide: true, timeout: 10 * 60_000 });
+        if (child.pid) try { setPriority(child.pid, 10); } catch { /* It runs as the others do. */ }
+        child.once('error', () => done()).once('exit', () => done());
+      });
+      // Also when nothing is shared here yet: another computer may be asking, and may have no way in.
+      else if (lan.enabled && Date.now() - traded > 5 * 60_000) { traded = Date.now(); await tradeAll(await localPeer(home, lan)); }
+    } catch (error) { console.error('Could not look after the estate:', error instanceof Error ? error.message : error); } finally { tending = false; }
+  };
+  setInterval(() => void tend(), 20_000).unref();
 
   // ── Cron Service — load jobs and start scheduler ──
   const { JobWaits } = await import('./cron/types.js');

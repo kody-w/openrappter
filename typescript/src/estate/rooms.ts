@@ -99,7 +99,7 @@ const guests = (home: string, soul: RappterSoulConfig) => (soul.room ?? []).map(
 const reaches = (home: string, id: string, goal: string): boolean => id === goal || there(home, id) && guests(home, soulOf(home, id)).some(one => reaches(home, one, goal));
 
 /** Makes this room for them, or brings more of them into it. Who is in it already keeps its space as it is. */
-export function makeRoom(id: string, members: string[], home = homeDir()): RappterSoulConfig {
+export function makeRoom(id: string, members: string[], home = homeDir(), name = `${id[0].toUpperCase()}${id.slice(1)}`): RappterSoulConfig {
   if (!NAME.test(id)) throw new Error('The name of a room is one word of letters, digits, - and _.');
   const old = there(home, id) ? soulOf(home, id) : undefined;
   if (old && !old.room) throw new Error(`${id} is one of your rappters. Give the room another name.`);
@@ -113,7 +113,7 @@ export function makeRoom(id: string, members: string[], home = homeDir()): Rappt
   // Before anything is made: whoever may not go over the Brainstem cannot be in a room there.
   const check = (one: string): void => { const soul = soulOf(home, one); permitted(home, soul); guests(home, soul).forEach(check); };
   all.forEach(check);
-  return furnish(home, { id, name: old?.name ?? `${id[0].toUpperCase()}${id.slice(1)}` }, all);
+  return furnish(home, { id, name: old?.name ?? name }, all);
 }
 function furnish(home: string, it: { id: string; name: string; of?: string }, members: string[]): RappterSoulConfig {
   const names = members.map(one => soulOf(home, one).name), spaces = members.map((one, at) => {

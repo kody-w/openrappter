@@ -4,6 +4,8 @@ import { basename, dirname, join } from 'node:path';
 import { hash } from '../lan/repos.js';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import type { Found, Search } from './find.js';
+import { within } from './over-brainstem.js';
+import { makeRoom } from './rooms.js';
 
 /** A model picks well among this many tools. More are kept in the rappter's `more` folder. */
 export const MOST_TOOLS = 24;
@@ -22,6 +24,8 @@ export const themeOf = (f: Pick<Found, 'name' | 'description' | 'category'>): Th
 
 /** So many leftovers of one project are a rappter of their own: its parts were made to work together. */
 const OWN_PROJECT = 5;
+/** So many parts of one project, with more than one rappter, are a room for them. And so many rooms at most, the largest projects first. */
+const OWN_ROOM = 3, MOST_ROOMS = 12;
 const plainFolder = /^(?:src|repo|repos|app|apps|agents|main|code|lib|packages|projects|github|skills|\W*)$/i;
 /** What to call the rappter of a project: its folder, or the one above when that says nothing. */
 function calledAfter(project: string) {
@@ -31,43 +35,52 @@ function calledAfter(project: string) {
 }
 
 export type Rappter = { id: string; name: string; emoji: string; what: string; agents: Found[]; skills: Found[] };
-export type Plan = { rappters: Rappter[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
+export type Plan = { rappters: Rappter[]; /** Projects whose parts are with several rappters: a room for each. */ rooms: { id: string; name: string; members: string[] }[]; /** Another computer has a newer version of one that is here. */ newer: Found[]; older: Found[]; /** Newer, but only downloaded, where the person has one of their own. */ passed: Found[]; tidy: Found[]; search: Search };
 
 /** What is not in Downloads goes first: a download is nearly always the newest, and would take the place of the person's own. Then the newest. */
-const before = (a: Found, b: Found) => a.downloaded !== b.downloaded ? b.downloaded : a.changed > b.changed || a.changed === b.changed && !a.loose && b.loose;
+/** What is on this computer goes before what another one has: a newer one there is named and never takes the place of the person's own by itself. */
+const before = (a: Found, b: Found) => a.downloaded !== b.downloaded ? b.downloaded : !a.on !== !b.on ? !a.on : a.changed > b.changed || a.changed === b.changed && !a.loose && b.loose;
 const same = (f: Found) => `${f.kind}:${f.name.toLowerCase()}`;
 
-/** One of each name. Other versions stay where they are and are only counted. */
-export function plan(s: Search): Plan {
+/** One of each name. Other versions stay where they are and are only counted. What is still on another computer counts with `all`. */
+export function plan(s: Search, all = false): Plan {
   const best = new Map<string, Found>();
   for (const f of s.found) {
+    if (f.missing && !all) continue;
     const id = same(f), has = best.get(id);
     if (!has || before(f, has)) best.set(id, f);
   }
   const kept = new Set([...best.values()].map(f => `${f.kind}:${f.sha256}`));
   const rappters = new Map<string, Rappter>();
-  const left = new Map<string, number>();
-  const mayOwn = (f: Found) => f.kind === 'agent' && !f.downloaded && !f.loose && themeOf(f) === rest && f.project !== s.home;
-  for (const f of best.values()) if (mayOwn(f)) left.set(f.project, (left.get(f.project) ?? 0) + 1);
+  const left = new Map<string, number>(), projects = new Map<string, { name: string; count: number; members: Set<string> }>();
+  // One project can lie on several computers, each time in another folder, so it is known by what it is called.
+  const projectOf = (f: Found) => f.downloaded || f.loose || !f.project || f.project === s.home ? undefined : calledAfter(f.project);
+  const mayOwn = (f: Found) => f.kind === 'agent' && themeOf(f) === rest ? projectOf(f) : undefined;
+  for (const f of best.values()) { const own = mayOwn(f); if (own) left.set(own.id, (left.get(own.id) ?? 0) + 1); }
   for (const f of best.values()) {
-    const own = mayOwn(f) && left.get(f.project)! >= OWN_PROJECT ? calledAfter(f.project) : undefined;
+    const mine = mayOwn(f), own = mine && left.get(mine.id)! >= OWN_PROJECT ? mine : undefined;
     const { id, name, emoji, what } = own ? { ...own, emoji: '🧩', what: `what belongs to ${own.name}` } : themeOf(f);
     const r = rappters.get(id) ?? { id, name, emoji, what, agents: [], skills: [] };
     r[f.kind === 'agent' ? 'agents' : 'skills'].push(f);
     rappters.set(id, r);
+    const project = projectOf(f);
+    if (project) { const it = projects.get(project.id) ?? { name: project.name, count: 0, members: new Set<string>() }; it.count++; it.members.add(id); projects.set(project.id, it); }
   }
   for (const r of rappters.values()) for (const l of [r.agents, r.skills]) l.sort((a, b) => b.changed - a.changed);
   return {
+    rooms: [...projects].filter(([, p]) => p.count >= OWN_ROOM && p.members.size > 1).sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1)).slice(0, MOST_ROOMS)
+      .map(([id, p]) => ({ id: `${id}-room`, name: p.name, members: [...p.members].sort() })),
+    newer: [...best.values()].filter(f => !f.on).flatMap(f => s.found.filter(o => o.on && !o.downloaded && same(o) === same(f) && o.changed > f.changed && !kept.has(`${o.kind}:${o.sha256}`))),
     rappters: [...rappters.values()].sort((a, b) => b.agents.length + b.skills.length - a.agents.length - a.skills.length),
     older: s.found.filter(f => !kept.has(`${f.kind}:${f.sha256}`)),
-    passed: s.found.filter(f => f.downloaded && !kept.has(`${f.kind}:${f.sha256}`) && !best.get(same(f))!.downloaded && f.changed > best.get(same(f))!.changed),
+    passed: s.found.filter(f => f.downloaded && !f.on && !kept.has(`${f.kind}:${f.sha256}`) && !best.get(same(f))!.downloaded && f.changed > best.get(same(f))!.changed),
     // Of a loose skill the folder can hold more than its SKILL.md, so only agent files are tidied.
     tidy: s.found.filter(f => f.loose && f.kind === 'agent' && kept.has(`agent:${f.sha256}`)),
     search: s,
   };
 }
 
-type Step = { do: 'made'; path: string; sha256: string } | { do: 'moved'; from: string; to: string; sha256: string };
+type Step = { do: 'made'; path: string; sha256: string; /** In a room: later builds leave it alone. */ room?: true } | { do: 'moved'; from: string; to: string; sha256: string };
 type Entry = { at: string; what: 'build' | 'tidy'; steps: Step[]; undone?: string };
 const logFile = (home: string) => join(home, 'estate', 'log.json');
 export const entries = (home: string): Entry[] => existsSync(logFile(home)) ? JSON.parse(readFileSync(logFile(home), 'utf8')) as Entry[] : [];
@@ -82,7 +95,7 @@ function note(home: string, entry: Entry, step: Step) { entry.steps.push(step); 
 function made(home: string) {
   const files = new Map<string, string>();
   for (const e of entries(home)) if (!e.undone) for (const s of e.steps) {
-    if (s.do === 'made') files.set(s.path, s.sha256);
+    if (s.do === 'made') { if (!s.room) files.set(s.path, s.sha256); }
     else { files.delete(s.from); if (s.to.startsWith(join(home, 'rappters'))) files.set(s.to, s.sha256); }
   }
   return files;
@@ -99,7 +112,7 @@ const called = (path: string) => basename(path) === 'SKILL.md' ? `${basename(dir
 const print = (path: string) => { try { return lstatSync(path).isFile() ? hash(readFileSync(path)) : undefined; } catch { return undefined; } };
 
 /** Copies of what was found into rappters. The files themselves stay where they are. A copy from an earlier build gives way to a newer one, unless the person changed it. */
-export function build(home: string, p: Plan, now = new Date()): { rappters: Rappter[]; changed: string[] } {
+export function build(home: string, p: Plan, now = new Date()): { rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[] } {
   const entry: Entry = { at: now.toISOString(), what: 'build', steps: [] }, changed: string[] = [], ours = made(home), wanted = new Set<string>();
   const aside = join(home, 'estate', 'aside', entry.at.replace(/[:.]/g, '-'), 'before');
   const untouched = (path: string) => { const is = print(path); return !!is && is === ours.get(path); };
@@ -126,7 +139,7 @@ export function build(home: string, p: Plan, now = new Date()): { rappters: Rapp
     const dir = join(home, 'rappters', r.id);
     r.agents.forEach((f, n) => copy(f, join(dir, n < MOST_TOOLS ? 'agents' : 'more', `${f.name}.py`)));
     r.skills.forEach(f => copy(f, join(dir, 'skills', f.name, 'SKILL.md')));
-    const config: RappterSoulConfig = { id: r.id, name: r.name, emoji: r.emoji, description: `A rappter for ${r.what}, made from what was on this computer.`,
+    const config: RappterSoulConfig = { id: r.id, name: r.name, emoji: r.emoji, description: `A rappter for ${r.what}, made from what was on ${p.search.found.some(f => f.on) ? 'your computers' : 'this computer'}.`,
       agentsDir: join(dir, 'agents'), skillsDir: join(dir, 'skills') };
     make(join(home, 'souls', `${r.id}.json`), `${JSON.stringify(config, null, 2)}\n`);
   }
@@ -147,7 +160,19 @@ export function build(home: string, p: Plan, now = new Date()): { rappters: Rapp
     try { bytes = readFileSync(f.path); } catch { changed.push(f.path); return; }
     if (hash(bytes) === f.sha256) make(to, bytes); else changed.push(f.path);
   }
-  return { rappters, changed };
+  return { rappters, changed, rooms: roomsFor(home, p, id => rappters[p.rappters.findIndex(r => r.id === id)]?.id, entry) };
+}
+
+/** A room for each project whose parts went to several rappters. One that is there stays as it is, with what was said and learned in it. */
+function roomsFor(home: string, p: Plan, real: (id: string) => string | undefined, entry: Entry) {
+  const done: { id: string; name: string }[] = [], under = (dir: string): string[] => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? under(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []) : [];
+  for (const { id, name, members } of p.rooms) {
+    if (existsSync(join(home, 'souls', `${id}.json`)) || existsSync(join(home, 'rappters', id))) continue;
+    try { makeRoom(id, members.map(real).filter(m => m !== undefined), home, name); } catch { continue; } // One of them may not go over the Brainstem, or has a limit that no room can keep.
+    for (const one of within(home, id)) for (const path of [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]) note(home, entry, { do: 'made', path, sha256: print(path)!, room: true });
+    done.push({ id, name });
+  }
+  return done;
 }
 
 /** Loose copies of what a rappter now has, moved aside and not deleted. */

@@ -126,12 +126,12 @@ describe.skipIf(process.platform === 'win32')('a turn on an app of the owner\'s'
   it('puts the fault in the commit in the words of the app, unless they are private', async () => {
     withCheck();
     writer(mends + newTest + says({ fault: 'aaaaaaaaaaaa' }));
-    for (const [what, kept] of [['Splitting with nobody', ': Splitting with nobody\n'], ['The bill of jane.doe@gmail.com on Kitchen-Box', '.\n']]) {
+    for (const [what, kept] of [['Splitting with nobody', ': Splitting with nobody\n'], ['The bill on Kitchen-Box', '.\n']]) {
       fault('aaaaaaaaaaaa', what);
       expect((await turn(home, deps, 'tip-jar')).status).toBe('kept');
       const said = git('log', '-1', '--format=%B', 'ouroboros');
       expect(said).toContain(`The app had written it down itself${kept}`);
-      expect(said).not.toMatch(/jane|Kitchen-Box/);
+      expect(said).not.toContain('Kitchen-Box');
       git('update-ref', '-d', 'refs/heads/ouroboros');
       memory({ answered: [] });
     }

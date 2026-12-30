@@ -108,7 +108,7 @@ export function declaresAgent(text: string) {
   const code = text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|#[^\n]*/g, '');
   return code.split(/(?=^[ \t]*class\s+)/m).some(body =>
     /^[ \t]*class\s+\w+\s*\(\s*(?:\w+\.)*BasicAgent\s*\)\s*:/.test(body) &&
-    /\bmetadata\s*(?::[^=\n]+)?=\s*\{/.test(body));
+    /\bmetadata\s*(?::[^=\n]{1,200})?=\s*\{/.test(body));
 }
 
 export function inspectFile(kind: Kind, name: string, path: string, listStub = false) {

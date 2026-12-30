@@ -135,6 +135,21 @@ export function ownerLookup() {
   return lookup;
 }
 
+/** Where the repository around a folder comes from: '' is one without a remote, so made here; null is one that nobody can tell; undefined is no repository. */
+export function originLookup() {
+  const cache = new Map<string, string | null | undefined>();
+  const from = (dir: string) => {
+    try {
+      const names = git(dir, 'remote').split('\n').filter(Boolean), name = names.includes('origin') ? 'origin' : names[0];
+      return !name ? '' : name !== 'origin' && names.length > 1 ? null : normalized(git(dir, 'remote', 'get-url', name));
+    } catch { return null; } // Damaged, of another user of this computer, or there is no git.
+  };
+  return function lookup(dir: string): string | null | undefined {
+    if (!cache.has(dir)) cache.set(dir, existsSync(join(dir, '.git')) ? from(dir) : dir === dirname(dir) || dir === homedir() ? undefined : lookup(dirname(dir)));
+    return cache.get(dir);
+  };
+}
+
 const ownerCard = (home: string, owner: string) => `owner-${hash(JSON.stringify([home, owner]))}`;
 const reposCard = (home: string, found: unknown) => `repos-${hash(JSON.stringify([home, found]))}`;
 

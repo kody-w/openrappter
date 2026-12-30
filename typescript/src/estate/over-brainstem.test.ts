@@ -8,6 +8,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { agentPython } from '../agents/python.js';
 import { setTraits, traitsOf } from '../gateway/traits.js';
 import { beBorn, identity } from '../story/index.js';
+import { build, plan, undo } from './build.js';
+import { search } from './find.js';
 import { guidOf, history, homeOf, memoryOf } from './homes.js';
 import { goBack, layer, load, loaded, permitted, recheck, soulOf, unload } from './over-brainstem.js';
 import { loadAll, makeRoom, openRoom, staysHome, together } from './rooms.js';
@@ -362,4 +364,11 @@ it('a card with senses of its own comes along, and no limit is lost when a file 
   expect(traitsOf(home, 'film.maker').limits).toEqual({ without: ['Mail'] }); expect(() => permitted(home, soulOf(home, 'film.maker'))).toThrow('without Mail');
   rmSync(file); expect(() => makeRoom('film', ['shop'], home)).toThrow('no rappter of yours any more');
   rmSync(join(home, 'souls/film.maker.json')); expect(traitsOf(home, 'film.maker')).toMatchObject({ limits: { without: ['all'] }, shut: expect.stringContaining('whose limits') });
+});
+it('a build that is taken back takes what is loaded out too, and a room that was used is there again with the next one', async () => {
+  for (const [name, what] of [['mail', 'Sorts the mail'], ['video', 'Cuts a film'], ['invoice', 'Writes an invoice']]) { mkdirSync(join(user, 'work/film'), { recursive: true }); writeFileSync(join(user, `work/film/${name}_agent.py`), `${named(name)}        self.metadata = {"name": self.name, "description": "${what}"}\n`); }
+  const make = async (n: number) => build(home, plan(await search(join(user, 'work'), { home: user })), new Date(n));
+  expect((await make(1)).rooms.map(r => r.id)).toEqual(['film-room']); const { guid } = await loadAll(soulOf(home, 'film-room'), home); expect(there().length).toBeGreaterThan(3);
+  expect(undo(home, new Date(2)).rooms).toEqual(['film-room']); expect(there()).toEqual(['weather_agent.py']); expect(loaded(home)).toBeUndefined();
+  await make(3); expect((await loadAll(soulOf(home, 'film-room'), home)).guid).toBe(guid);
 });

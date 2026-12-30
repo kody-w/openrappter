@@ -5,7 +5,7 @@ import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
-import { chosen, choose, due, forget } from '../estate/everywhere.js';
+import { chosen, choose, due, forget, pairing, round } from '../estate/everywhere.js';
 import { where, writeMap } from '../estate/map.js';
 import { config, homeDir, localPeer, peers } from '../lan/peers.js';
 
@@ -19,6 +19,7 @@ async function look(root?: string, say: (line: string) => void = console.log): P
   say(`Searching ${at} for agent.py and SKILL.md files${others.length ? `, and asking ${others.map(p => p.name).join(', ')}` : ''}. Nothing is changed.`);
   const s = await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
   if (!others.length) return plan(s);
+  if (!s.whole) { say('  The search ran out of time, so your other computers do not count this time.'); return plan(s); }
   const { gather, heldBack } = await import('../estate/everywhere.js'), { plan: p, went, coming } = await gather(home, s, await localPeer(home, lan)), held = new Map(heldBack(home).map(h => [h.name, h.n]));
   for (const { name, went: how } of went) {
     const n = p.search.found.filter(f => f.on === name).length, stay = held.get(name) ? `, and ${held.get(name)} stay there because they are in repositories of others` : '';
@@ -58,10 +59,11 @@ async function yes(message: string, said?: boolean) {
   return !isCancel(ok) && ok;
 }
 function doBuild(p: Plan) {
-  const { rappters, changed, rooms } = build(homeDir(), p);
+  const { rappters, changed, rooms, out } = build(homeDir(), p);
   console.log(`${many(rappters.length, 'rappter')} ready. The files they were made from did not move.`);
   if (rooms.length) console.log(`${many(rooms.length, 'room')} ready: ${rooms.map(r => r.id).join(', ')}. Bring one over your Brainstem: raptr load ${rooms[0].id}`);
   if (changed.length) console.log(`${many(changed.length, 'file')} changed meanwhile and stayed as they were:\n${changed.map(f => `  ${f}`).join('\n')}`);
+  if (out.length) console.log(`${many(out.length, 'file')} that you took out of a rappter ${out.length === 1 ? 'stays' : 'stay'} out.`);
   console.log(`Ask one: raptr estate ask ${rappters[0].id} "What can you do?"\nTake it back: raptr estate undo`);
 }
 function doTidy(p: Plan) {
@@ -175,26 +177,31 @@ export function registerEstateCommand(program: Command): void {
     console.log(`${count} agents and skills, and where each one is: ${file}${p.search.whole ? '' : '\nThe search ran out of time, so this is not everything.'}`);
   }));
   cmd.command('undo').description('Take back the last build or tidy').action(safe(() => {
-    const { what, back, kept } = undo(homeDir());
+    const { what, back, kept, rooms } = undo(homeDir());
     if (what && chosen(homeDir()).keep) { choose(homeDir(), { keep: false }); console.log('It no longer keeps itself in order, or it would do the same again. Any time: raptr estate keep on'); }
+    if (rooms) console.log(`You used or changed ${rooms.join(', ')}, so what was said there is kept. The next build brings ${rooms.length === 1 ? 'it' : 'them'} back as ${rooms.length === 1 ? 'it was' : 'they were'}.`);
     console.log(what ? `Took back the last ${what}: ${many(back, 'file')}.${kept.length ? ` Left alone, because they changed since:\n${kept.map(f => `  ${f}`).join('\n')}` : ''}` : 'There is nothing to take back.');
   }));
   cmd.command('keep <on|off>').description('Sort in by itself what is new, here and on your other computers').action(safe((value: string) => { keep(onOff(value)); if (value === 'on') console.log(KEEP); }));
   cmd.command('share <on|off>').description('Let your paired computers see and copy the agents and skills on this one').action(safe((value: string) => {
     const on = onOff(value);
-    choose(homeDir(), { share: on ? 'all' : undefined, with: [], not: on ? [] : peers(homeDir()).map(p => p.id) });
+    choose(homeDir(), { share: on ? 'all' : undefined, with: [], not: on ? [] : peers(homeDir()).map(pairing) });
     console.log(on ? 'Your paired computers can see and copy the agents and skills here, without those that may hold a password. Stop: raptr estate share off' : 'Nobody sees them now. What was copied before stays where it is.');
   }));
   cmd.command('refresh', { hidden: true }).description('What the gateway does for keep and share').action(safe(async () => {
     const home = homeDir();
     if (!due(home)) return;
     const { gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
-    const s = await search(userInfo().homedir, { stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
-    // One that only shows its own asks the others for nothing.
-    if (!chosen(home).keep) { takeStock(home, s); if (local) await tradeAll(local); return process.exit(0); }
-    const { plan: p } = await gather(home, s, local), before = entries(home).length;
-    build(home, p);
-    if (entries(home).length > before) writeMap(home, p);
+    await round(home, async () => {
+      const s = await search(userInfo().homedir, { stop: AbortSignal.timeout(4 * LONGEST_MS), skip: [home], waiting: unchosen(home) });
+      if (!s.whole) throw new Error('The search ran out of time, so nothing was changed.');
+      // One that only shows its own asks the others for nothing.
+      if (!chosen(home).keep) { takeStock(home, s); if (local) await tradeAll(local); return; }
+      const { plan: p } = await gather(home, s, local), before = entries(home).length;
+      if (!chosen(home).keep) return; // Turned off meanwhile, by an undo for example.
+      build(home, p, new Date(), true);
+      if (entries(home).length > before) writeMap(home, p);
+    }).catch(error => { console.error('The estate:', error instanceof Error ? error.message : error); process.exit(1); });
     process.exit(0);
   }));
   cmd.command('forget').description('Forget what your other computers showed; rappters stay').action(safe(() => { forget(homeDir()); console.log('Forgotten. The rappters that were made stay.'); }));

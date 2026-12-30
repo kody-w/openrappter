@@ -603,7 +603,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     try {
       const { due, tradeAll } = await import('./estate/everywhere.js'), { config, localPeer } = await import('./lan/peers.js'), home = homeDir(), { lan } = config(home);
       if (due(home)) await new Promise<void>(done => {
-        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: 'ignore', windowsHide: true, timeout: 10 * 60_000 });
+        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, timeout: 20 * 60_000 });
         if (child.pid) try { setPriority(child.pid, 10); } catch { /* It runs as the others do. */ }
         child.once('error', () => done()).once('exit', () => done());
       });

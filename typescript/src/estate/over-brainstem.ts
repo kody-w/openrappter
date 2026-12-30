@@ -33,8 +33,8 @@ export function loaded(home = homeDir()): Loaded | undefined {
 
 const BUSY = 'Another load or unload is at work right now. Try again in a moment.';
 /** One at a time. A lock whose program is gone, or that is older than any load, holds nobody up. */
-function alone<T>(home: string, run: () => T): T {
-  const lock = join(home, 'over-brainstem.lock');
+export function alone<T>(home: string, run: () => T, what = 'over-brainstem', busy = BUSY): T {
+  const lock = join(home, `${what}.lock`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   for (let again = false; ; again = true) {
     try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; } catch (error) {
@@ -42,7 +42,7 @@ function alone<T>(home: string, run: () => T): T {
       let pid = 0, age = 0; try { pid = Number(readFileSync(lock, 'utf8')); age = Date.now() - statSync(lock).mtimeMs; } catch { /* It is just being let go. */ }
       let runs = !pid && age < 5000; // Just made, and its number is not in it yet.
       if (pid > 0) try { process.kill(pid, 0); runs = true; } catch (gone) { runs = (gone as NodeJS.ErrnoException).code !== 'ESRCH'; }
-      if (runs && age < 20 * 60_000 || again) throw new Error(BUSY);
+      if (runs && age < 20 * 60_000 || again) throw new Error(busy);
       rmSync(lock, { force: true });
     }
   }

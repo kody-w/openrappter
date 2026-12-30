@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,10 +7,13 @@ import { told } from '../cli/estate.js';
 import { startLan } from '../lan/server.js';
 import { interval } from '../lan/outbox.js';
 import { peers, updatePeer } from '../lan/peers.js';
+import { declaresAgent } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
+import { homeOf } from './homes.js';
+import { openRoom } from './rooms.js';
 import { answer, listOpen } from '../needs/index.js';
 import { build, plan, undo } from './build.js';
-import { choose, chosen, due, everywhere, gather, receiveTrade, takeStock, trade, tradeRequest } from './everywhere.js';
+import { choose, chosen, due, everywhere, gather, pairing, receiveTrade, round, takeStock, trade, tradeRequest } from './everywhere.js';
 import { search } from './find.js';
 import { places } from './map.js';
 
@@ -76,9 +80,10 @@ it('works when only the other one can connect, both ways, and sorts in what come
   takeStock(home('studio'), await look('studio')); await gather(home('desk'), await look('desk'));
   expect(due(home('desk'))).toBe(false);
   expect(await trade(studio.local, studioPeer())).toBe('open');
-  expect(due(home('desk'))).toBe(true); // The list came: time to look again.
+  expect(due(home('desk'))).toBe(false); const soon = () => Date.now() + 6 * 60_000;
+  expect(due(home('desk'), soon())).toBe(true); // The list came: time to look again, in a few minutes.
   expect((await gather(home('desk'), await look('desk'))).coming).toBe(1);
-  await trade(studio.local, studioPeer()); expect(due(home('desk'))).toBe(true);
+  await trade(studio.local, studioPeer()); expect(due(home('desk'), soon())).toBe(true);
   expect((await gather(home('desk'), await look('desk'))).plan.rappters.map(r => r.id).sort()).toEqual(['maker', 'organizer']);
   expect(existsSync(join(home('studio'), 'estate', 'from'))).toBe(false); // It only shows its own and collects nothing.
 }, 30_000);
@@ -96,10 +101,77 @@ it('shows nothing without a yes, and takes only what it asked for and what is wh
   const send = (files: Record<string, string>) => receiveTrade(home('desk'), deskPeer(), tradeRequest.parse({ asks: false, list: { items, held: 0 }, files }));
   await send({ [hash(good)]: b64(good) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false); // Not asked for.
   await gather(home('desk'), await look('desk'));
-  await send({ [hash(bad)]: b64(bad), [hash(plain)]: b64(plain), [hash(good)]: b64(plain) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false);
+  await send({ [hash(bad)]: b64(bad), [hash(plain)]: b64(plain) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false);
   await send({ [hash(good)]: b64(good) }); expect(readdirSync(join(home('desk'), 'estate', 'files'))).toEqual([hash(good)]);
-  for (const name of ['../x_agent', 'a/b_agent', 'x_agent.py', 'con']) expect(tradeRequest.safeParse({ asks: false, list: { items: [{ ...i, name }], held: 0 } }).success).toBe(false);
+  // Something else than it says: refused, and not asked for again until there is a new list.
+  rmSync(join(home('desk'), 'estate', 'files', hash(good))); expect((await receiveTrade(home('desk'), deskPeer(), tradeRequest.parse({ asks: false }))).want).toEqual([hash(good)]);
+  await send({ [hash(good)]: b64(plain) }); expect((await receiveTrade(home('desk'), deskPeer(), tradeRequest.parse({ asks: false }))).want).toEqual([]);
+  for (const name of ['../x_agent', 'a/b_agent', 'x_agent.py', 'con', 'basic_agent', 'test_x_agent', 'zz_raptr_x_agent']) expect(tradeRequest.safeParse({ asks: false, list: { items: [{ ...i, name }], held: 0 } }).success).toBe(false);
   // Paired anew: what was shown before does not count.
   updatePeer(home('desk'), deskPeer().id, { ...deskPeer(), paired_at: new Date(0).toISOString() }); expect(everywhere(home('desk'), await look('desk')).found).toEqual([]);
   expect(plan(await look('desk')).rappters).toEqual([]);
 });
+
+it('reads a hostile text in no time', () => {
+  const start = Date.now(); expect(declaresAgent(`class A(BasicAgent):\n    metadata: ${'metadata:'.repeat(110_000)}`)).toBe(false); expect(Date.now() - start).toBeLessThan(2000);
+});
+
+it('keeps back what is in a repository of others, or in one that nobody can tell', async () => {
+  const repo = (dir: string, ...remotes: [string, string][]) => {
+    put('studio', `${dir}/${dir}_agent.py`, agent(dir, `Mail ${dir}`)); const git = (...args: string[]) => execFileSync('git', ['-C', join(user('studio'), dir), ...args], { stdio: 'pipe' });
+    git('init', '-q'); for (const [name, url] of remotes) git('remote', 'add', name, url);
+  };
+  writeFileSync(join(home('studio'), 'config.json'), JSON.stringify({ absorb: { owners: ['mine'] } }));
+  repo('own', ['origin', 'https://github.com/mine/r']); repo('fork', ['upstream', 'https://github.com/other/r'], ['origin', 'git@github.com:Mine/r.git']); repo('local');
+  repo('other', ['origin', 'https://github.com/other/r']); repo('up', ['upstream', 'https://github.com/other/r']); repo('azure', ['origin', 'https://dev.azure.com/my%20org/p/_git/r']);
+  repo('tilde', ['origin', 'https://git.example.com/scm/~jane/r.git']); repo('nas', ['origin', '/mnt/nas/team/repo.git']); repo('broken'); writeFileSync(join(user('studio'), 'broken/.git/config'), '[remote "x');
+  const { items, held } = takeStock(home('studio'), await look('studio'));
+  expect(items.map(i => i.name).sort()).toEqual(['fork_agent', 'local_agent', 'own_agent']); expect(held).toBe(6);
+}, 30_000);
+
+it('does nothing with half a search, and tries what failed again in an hour', async () => {
+  choose(home('desk'), { keep: true }); put('desk', 'a/mail_agent.py', agent('Mail', 'Sorts the mail'));
+  const half = await search(user('desk'), { skip: [home('desk')], home: user('desk'), stop: AbortSignal.abort() });
+  expect(await gather(home('desk'), half, desk.local)).toMatchObject({ went: [], coming: 0 }); expect(existsSync(join(home('desk'), 'estate', 'mine.json'))).toBe(false);
+  await expect(round(home('desk'), async () => { throw new Error('no'); })).rejects.toThrow('no'); expect(due(home('desk'))).toBe(false); expect(due(home('desk'), Date.now() + 61 * 60_000)).toBe(true);
+  await round(home('desk'), async () => {}); expect(due(home('desk'))).toBe(true);
+});
+
+it('passes over what is gone there, and takes the version of one that is there when the newest is with one that is away', async () => {
+  for (let n = 0; n < 300; n++) put('studio', `a/mail${n}_agent.py`, agent(`Mail${n}`, 'Sorts the mail'));
+  choose(home('studio'), { share: 'all' }); takeStock(home('studio'), await look('studio')); for (let n = 0; n < 280; n++) rmSync(join(user('studio'), `a/mail${n}_agent.py`));
+  const gone = 'c'.repeat(studio.local.id.length), at = new Date().toISOString(), newest = { kind: 'agent', name: 'mail290_agent', sha256: 'd'.repeat(64), changed: 9e12, description: 'mail', category: '', downloaded: false, project: '' };
+  updatePeer(home('desk'), gone, { id: gone, name: 'Gone', port: 65001, host, token_for_them_to_use: 'e'.repeat(64), token_we_use: 'f'.repeat(64), paired_at: at });
+  mkdirSync(join(home('desk'), 'estate', 'from'), { recursive: true }); writeFileSync(join(home('desk'), 'estate', 'from', `${gone}.json`), JSON.stringify({ paired: at, list: { items: [newest], held: 0 } }));
+  const { plan: p, went, coming } = await gather(home('desk'), await look('desk'), desk.local);
+  expect(went.map(w => w.went).sort()).toEqual(['away', 'open']); expect(coming).toBe(1); expect(p.rappters.flatMap(r => r.agents)).toHaveLength(20);
+  // Nothing new: no news, so no new look. And a new version there takes the place of the older file here.
+  expect(await trade(desk.local, peers(home('desk')).find(x => x.name === 'Studio')!)).toBe('open');
+  put('studio', 'a/mail299_agent.py', agent('Mail299', 'Sorts all mail'), 5); takeStock(home('studio'), await look('studio'));
+  await gather(home('desk'), await look('desk'), desk.local); expect(readdirSync(join(home('desk'), 'estate', 'files'))).toHaveLength(20);
+}, 30_000);
+
+it('a yes for one computer ends when it is paired anew', async () => {
+  choose(home('studio'), { with: [pairing(studioPeer())] }); put('studio', 'a/mail_agent.py', agent('Mail', 'Sorts the mail')); takeStock(home('studio'), await look('studio'));
+  const ask = () => receiveTrade(home('studio'), studioPeer(), tradeRequest.parse({ asks: true })); expect((await ask()).open).toBe(true);
+  updatePeer(home('studio'), studioPeer().id, { ...studioPeer(), paired_at: new Date(0).toISOString() }); expect((await Promise.all([ask(), ask()])).map(a => a.open)).toEqual([false, false]); expect(await listOpen()).toHaveLength(1);
+});
+
+it('a room that was used is put aside whole with its build, and is back with the next one; what the person took out stays out', async () => {
+  for (const [name, what] of [['mail', 'Sorts the mail'], ['video', 'Cuts a film'], ['invoice', 'Writes an invoice']]) put('desk', `work/film/${name}_agent.py`, agent(name, what));
+  const h = home('desk'), make = async (n: number, byItself = false) => build(h, plan(await look('desk')), new Date(n), byItself), edited = join(homeOf(h, 'film-room.organizer'), 'agents/mail_agent.py');
+  await make(1); writeFileSync(edited, 'mine'); const guid = readFileSync(join(homeOf(h, 'film-room.organizer'), 'guid'), 'utf8');
+  mkdirSync(join(h, 'rappters/own/agents'), { recursive: true }); writeFileSync(join(h, 'souls/own.json'), JSON.stringify({ id: 'own', name: 'Own', description: 'x' })); writeFileSync(join(h, 'rappters/own/agents/own_agent.py'), agent('Own', 'x'));
+  vi.stubEnv('BRAINSTEM_HOME', join(root, 'none')); await openRoom('film-room', ['own'], h).catch(() => {});
+  for (const n of [2, 4]) {
+    expect(undo(h, new Date(n))).toMatchObject({ what: 'build', rooms: ['film-room'] }); expect(readdirSync(join(h, 'souls'))).toEqual(['own.json']); expect(existsSync(edited)).toBe(false);
+    expect((await make(n + 1)).rooms).toEqual([{ id: 'film-room', name: 'Film' }]); expect(readFileSync(edited, 'utf8')).toBe('mine'); expect(readFileSync(join(homeOf(h, 'film-room.organizer'), 'guid'), 'utf8')).toBe(guid);
+  }
+  // Moved to another rappter, thrown away, and a whole rappter removed.
+  const agents = (id: string) => readdirSync(join(h, 'rappters', id, 'agents')); writeFileSync(join(h, 'rappters/business/agents/mail_agent.py'), readFileSync(join(h, 'rappters/organizer/agents/mail_agent.py'))); rmSync(join(h, 'rappters/organizer/agents/mail_agent.py'));
+  expect((await make(6)).out).toHaveLength(1); expect([agents('business').sort(), agents('organizer')]).toEqual([['invoice_agent.py', 'mail_agent.py'], []]);
+  rmSync(join(h, 'souls/maker.json')); rmSync(join(h, 'rappters/maker'), { recursive: true });
+  expect((await make(7, true)).rappters.map(r => r.id)).not.toContain('maker'); expect(existsSync(join(h, 'rappters/maker'))).toBe(false);
+  await make(8); expect(agents('maker')).toEqual(['video_agent.py']); // Asked for by the person: all of it again.
+  writeFileSync(join(h, 'estate.lock'), String(process.ppid)); await expect(make(9)).rejects.toThrow('at work right now'); expect(() => undo(h)).toThrow('at work right now');
+}, 30_000);

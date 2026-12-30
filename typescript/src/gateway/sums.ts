@@ -9,6 +9,8 @@ type Exact = { n: bigint; d: bigint };
 const abs = (n: bigint) => n < 0n ? -n : n;
 const make = (n: bigint, d: bigint): Exact => d < 0n ? { n: -n, d: -d } : { n, d };
 const value = (text: string): Exact => { const [whole, part = ''] = text.replace(/,/g, '').split('.'); return { n: BigInt(whole + part), d: 10n ** BigInt(part.length) }; };
+/** "1.000" is a thousand to many. */
+const thousands = (text = '') => /^[1-9]\d{0,2}\.\d\d0$/.test(text);
 class ByZero extends Error {}
 const DO: Record<string, (a: Exact, b: Exact) => Exact> = {
   '+': (a, b) => make(a.n * b.d + b.n * a.d, a.d * b.d), '-': (a, b) => make(a.n * b.d - b.n * a.d, a.d * b.d), '*': (a, b) => make(a.n * b.n, a.d * b.d),
@@ -29,7 +31,7 @@ function calculate(text: string): { result: Exact; read: string } | undefined {
     if (text[at] === ' ') { at++; continue; }
     TOKEN.lastIndex = at;
     const it = TOKEN.exec(text);
-    if (!it || /^[1-9]\d{0,2}\.\d\d0$/.test(it[1] ?? '')) return; // "1.000" is a thousand to many.
+    if (!it || thousands(it[1])) return;
     tokens.push(it[1] === undefined ? it[2] : value(it[1]));
     at = TOKEN.lastIndex;
   }
@@ -56,7 +58,7 @@ function calculate(text: string): { result: Exact; read: string } | undefined {
 function answer(result: Exact, money = ''): string | undefined {
   const { n, d } = result, size = abs(n);
   if (size >= d * 10n ** 15n) return;
-  let it = decimals(result, money ? 2 : 10, !!money);
+  let it = decimals(result, money ? 2 : 20, !!money);
   if (money && size && it.text === '0') return; // Less than half a cent.
   if (!money && !it.even) {
     let places = 4; // Below one, four digits that say something.
@@ -71,15 +73,16 @@ function sum(text: string): string | undefined {
   const line = text.slice(lead?.[0].length ?? 0).replace(/\s*=$/, '').trim();
   const part = new RegExp(`^(${NUMBER})\\s?(?:%|percent) of ([$€£]?)(${NUMBER})$`, 'i').exec(line);
   if (part) {
+    if (thousands(part[1]) || thousands(part[3])) return;
     const share = value(part[1]), whole = value(part[3]), said = answer(make(share.n * whole.n, share.d * whole.d * 100n), part[2]);
-    return said && `${shown(share)}% of ${part[2]}${part[2] ? decimals(whole, 2, true).text : shown(whole)}${said}`;
+    return said && `${shown(share)}% of ${part[2]}${part[2] && decimals(whole, 2).even ? decimals(whole, 2, true).text : shown(whole)}${said}`;
   }
   const signs = line.replace(/(?<=[\d)]) (?:times|multiplied by|x) (?=[\d(-])/gi, ' * ').replace(/(?<=[\d)]) divided by (?=[\d(-])/gi, ' / ')
     .replace(/(?<=[\d)]) plus (?=[\d(-])/gi, ' + ').replace(/(?<=[\d)]) minus (?=[\d(-])/gi, ' - ').replace(/[×·]/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   // "What is 9/11", "555-1234" and "2026-12-30" are no sums: a slash or a dash between numbers counts with room around it, or when it was said to be one.
   if (!lead?.[1] && !end && /\d[-/]\d/.test(signs)) return;
   // Nor is a bare "404 - 555 - 0100" or "12 / 25 / 2026".
-  if (!lead && !end && !/[*]| \+ /.test(signs)) return;
+  if (!lead && !end && !/[*×·÷−]| (?:\+|x|times|multiplied by|divided by|plus|minus) /i.test(line)) return;
   try {
     const it = calculate(signs), said = it && answer(it.result);
     return said && `${it.read}${said}`;

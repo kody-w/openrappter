@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { put, source, useGateway, windowCommand, windowPath, type Place } from '../window.js';
+
+/** A window is a file here that says its version, on a Mac beside the name of the program it is. */
+let base: string, ran: string[], served: Record<string, string>;
+beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; });
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
+  mkdirSync(join(at, 'Contents', 'MacOS'), { recursive: true });
+  writeFileSync(join(at, 'Contents', 'MacOS', 'openrappter'), version);
+  writeFileSync(join(at, 'Contents', 'Info.plist'), id);
+};
+/** `came`: what lies in the download. */
+function place(platform: 'darwin' | 'win32', came: { version: string; id?: string; signed?: boolean; breaks?: boolean }): Place {
+  const apps = join(base, 'apps');
+  const publish = (name: string) => { served[name] ??= 'the window'; served[`${name}.sha256`] ??= `${createHash('sha256').update('the window').digest('hex')}  ${name}\n`; };
+  publish('OpenRappter-mac.dmg'); publish('openrappter-windows-x64.zip');
+  const run: Place['run'] = async (file, args) => {
+    ran.push(`${file.split(/[\\/]/).pop()} ${args[0] ?? ''}`.trim());
+    if (args[0] === '--version') {
+      const says = readFileSync(file, 'utf8');
+      if (came.breaks && file.startsWith(windowPath(p))) throw new Error('does not start');
+      return `openrappter ${says}\n`;
+    }
+    if (file.endsWith('tar.exe')) writeFileSync(join(args[3], 'openrappter.exe'), came.version);
+    if (file === 'hdiutil' && args[0] === 'attach') { mac(join(args[3], 'OpenRappter.app'), came.version, came.id); }
+    if (file === 'ditto') mac(args[1], came.version, came.id);
+    if (file === 'plutil') return readFileSync(args[3], 'utf8');
+    if (file === 'codesign' && came.signed === false) throw new Error('changed');
+    return '';
+  };
+  const p: Place = { platform, home: join(base, 'home'), version: '5.0.0', apps, from: 'http://127.0.0.1:1', run,
+    fetch: (async (url: string) => { const body = served[url.split('/').pop()!]; return body === undefined ? new Response(null, { status: 404 }) : new Response(body); }) as typeof fetch };
+  return p;
+}
+const inPlace = (p: Place) => readFileSync(p.platform === 'darwin' ? join(windowPath(p), 'Contents', 'MacOS', 'openrappter') : windowPath(p), 'utf8');
+const old = (p: Place, version: string, id?: string) => { mkdirSync(p.apps, { recursive: true }); if (p.platform === 'darwin') mac(windowPath(p), version, id); else writeFileSync(windowPath(p), version); };
+
+for (const platform of ['darwin', 'win32'] as const) {
+  it(`fetches it, sets the old one aside, and fetches nothing the second time (${platform})`, async () => {
+    const p = place(platform, { version: '5.0.0' });
+    old(p, '4.27.0');
+    const { did, aside } = await put(p);
+    expect(did).toBe('installed');
+    expect(inPlace(p)).toBe('5.0.0');
+    expect(readFileSync(platform === 'darwin' ? join(aside!, 'Contents', 'MacOS', 'openrappter') : aside!, 'utf8')).toBe('4.27.0');
+    expect(readdirSync(p.apps)).toHaveLength(1); // Nothing of the work is left.
+    served = {};
+    expect(await put(p)).toEqual({ did: 'there' });
+  });
+
+  it(`puts the old one back when the new one does not start in its place (${platform})`, async () => {
+    const p = place(platform, { version: '5.0.0', breaks: true });
+    old(p, '4.27.0');
+    await expect(put(p)).rejects.toThrow('did not start');
+    expect(inPlace(p)).toBe('4.27.0');
+    expect(readdirSync(p.apps)).toHaveLength(1);
+    expect(readdirSync(join(p.home, 'backups'))).toEqual([]);
+  });
+
+  it(`installs nothing that is not what was published (${platform})`, async () => {
+    const p = place(platform, { version: '5.0.0' });
+    old(p, '4.27.0');
+    const name = platform === 'darwin' ? 'OpenRappter-mac.dmg' : 'openrappter-windows-x64.zip';
+    served[name] = 'something else';
+    await expect(put(p)).rejects.toThrow('checksum');
+    served[`${name}.sha256`] = '<html>';
+    await expect(put(p)).rejects.toThrow('checksum');
+    delete served[`${name}.sha256`];
+    await expect(put(p)).rejects.toThrow('no window for version 5.0.0 yet');
+    expect(inPlace(p)).toBe('4.27.0');
+    await expect(put(place(platform, { version: '4.9.0' }))).rejects.toThrow('checksum');
+  });
+}
+
+it('takes another version, another program or a changed one for what it is', async () => {
+  await expect(put(place('win32', { version: '4.9.0' }))).rejects.toThrow('version 4.9.0, not 5.0.0');
+  await expect(put(place('darwin', { version: '5.0.0', id: 'com.somebody.else' }))).rejects.toThrow('another program');
+  await expect(put(place('darwin', { version: '5.0.0', signed: false }))).rejects.toThrow('signature');
+  expect(readdirSync(join(base, 'apps'))).toEqual([]);
+});
+
+it('replaces the old menu bar app, which has the same name on disk, also when its version is the same', async () => {
+  const p = place('darwin', { version: '5.0.0' });
+  old(p, '5.0.0', 'com.openrappter.bar');
+  expect(await put(p)).toMatchObject({ did: 'installed' });
+  expect(readFileSync(join(windowPath(p), 'Contents', 'Info.plist'), 'utf8')).toBe('com.airaptr.openrappter');
+});
+
+it('starts the gateway, joins the window to it, and opens it', async () => {
+  const p = place('win32', { version: '5.0.0' }), said: string[] = [], order: string[] = [];
+  mkdirSync(p.home, { recursive: true });
+  writeFileSync(join(p.home, 'settings.json'), '{"privacy":"strict"}');
+  await windowCommand({ place: p, page: async () => { throw new Error('no page here'); }, gateway: async () => { order.push(ran.at(-1)!, 'gateway'); }, say: line => said.push(line) });
+  expect(order[1]).toBe('gateway');
+  expect(JSON.parse(readFileSync(join(p.home, 'settings.json'), 'utf8'))).toEqual({ privacy: 'strict', gateway: true });
+  expect(ran.at(-1)).toContain('powershell.exe');
+  expect(said.join('\n')).toContain('installed and open');
+});
+
+it('opens the page on Linux, and fetches nothing', async () => {
+  let page = 0;
+  await windowCommand({ place: { ...place('win32', { version: '5.0.0' }), platform: 'linux' }, page: async () => { page++; }, gateway: async () => { throw new Error('the page does that'); }, say: () => {} });
+  expect(page).toBe(1);
+  expect(ran).toEqual([]);
+});
+
+it('leaves settings it cannot read, and a switch somebody turned off', () => {
+  const file = join(base, 'settings.json');
+  writeFileSync(file, '{half');
+  expect(() => useGateway(base)).toThrow('cannot be read');
+  expect(readFileSync(file, 'utf8')).toBe('{half');
+  writeFileSync(file, '{"gateway":false}');
+  useGateway(base);
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ gateway: false });
+  rmSync(file);
+  useGateway(base);
+  expect(existsSync(file)).toBe(true);
+});
+
+it('fetches from the release of this very version, or for a trial from this computer', () => {
+  expect(source('5.0.0', undefined)).toBe('https://github.com/kody-w/openrappter/releases/download/v5.0.0');
+  expect(source('5.0.0', 'http://127.0.0.1:8080/')).toBe('http://127.0.0.1:8080');
+  for (const elsewhere of ['http://127.0.0.1.example.com:80', 'https://example.com', 'http://127.0.0.1:80@example.com']) expect(source('5.0.0', elsewhere)).toContain('github.com/kody-w');
+});

@@ -6,7 +6,7 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -30,8 +30,10 @@ const run: Run = async (file, args, wait = 60_000) => (await promisify(execFile)
 export function source(version: string, asked = process.env.OPENRAPPTER_WINDOW_FROM): string {
   return asked && /^http:\/\/127\.0\.0\.1:\d+(\/|$)/.test(asked) ? asked.replace(/\/$/, '') : `${releases}/v${version}`;
 }
+/** Somebody who is no administrator of their Mac has a folder of their own for programs. */
+function macApps() { try { accessSync('/Applications', constants.W_OK); return '/Applications'; } catch { return join(homedir(), 'Applications'); } }
 export const here = (): Place => ({ platform: process.platform, home: HOME_DIR, version: VERSION, from: source(VERSION), run, fetch,
-  apps: process.env.OPENRAPPTER_APPS_DIR || (process.platform === 'darwin' ? '/Applications' : join(HOME_DIR, 'window')) });
+  apps: process.env.OPENRAPPTER_APPS_DIR || (process.platform === 'darwin' ? macApps() : join(HOME_DIR, 'window')) });
 
 const asset = (p: Place) => p.platform === 'darwin' ? 'OpenRappter-mac.dmg' : 'openrappter-windows-x64.zip';
 export const windowPath = (p: Place) => join(p.apps, p.platform === 'darwin' ? 'OpenRappter.app' : 'openrappter.exe');
@@ -80,14 +82,15 @@ async function unpack(p: Place, file: string, work: string): Promise<string> {
   return app;
 }
 
+const quoted = (words: string) => `'${words.replaceAll("'", "''")}'`;
+const powershell = (p: Place, words: string) => p.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', words], 30_000);
+
 /** A program that runs cannot be replaced on Windows, and would go on with the old one on a Mac. */
 async function quit(p: Place) {
   if (p.platform === 'darwin') {
     for (const id of [WINDOW_ID, 'com.openrappter.bar']) await p.run('osascript', ['-e', `if application id "${id}" is running then tell application id "${id}" to quit`], 15_000).catch(() => undefined);
   } else {
-    const at = windowPath(p).replaceAll("'", "''");
-    await p.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `Get-Process openrappter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${at}' } | ForEach-Object { $_ | Stop-Process -Force; $_.WaitForExit(5000) }`], 30_000).catch(() => undefined);
+    await powershell(p, `Get-Process openrappter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quoted(windowPath(p))} } | ForEach-Object { $_ | Stop-Process -Force; $_.WaitForExit(5000) }`).catch(() => undefined);
   }
 }
 
@@ -146,7 +149,7 @@ export function useGateway(home: string) {
 
 export async function openWindow(p: Place) {
   if (p.platform === 'darwin') await p.run('open', [windowPath(p)]);
-  else await p.run('cmd.exe', ['/d', '/s', '/c', 'start', '""', windowPath(p)]);
+  else await powershell(p, `Start-Process -FilePath ${quoted(windowPath(p))}`);
 }
 
 export async function windowCommand(deps: { page(): Promise<void>; gateway(): Promise<void>; say?: (line: string) => void; place?: Place }) {

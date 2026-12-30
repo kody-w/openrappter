@@ -28,6 +28,8 @@ import {
 } from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
+import { asking } from '../gateway/limits.js';
+import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -59,6 +61,8 @@ export interface AssistantConfig {
   senses?: string[];
   /** Where the person is working, in words: the folder, and what its notes say. Read anew for every message */
   place?: () => Promise<string>;
+  /** Set where this chat ends with its answer: a rappter then waits for a card, and this says so. */
+  waits?: () => void;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -98,6 +102,9 @@ type Tagged = { [ofRun]?: symbol };
 
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
+
+/** Not one that is not right, nor the wish, which has a time of its own, nor a way to rappters where there are none. */
+const offered = (agent: BasicAgent) => !unfit(agent) && agent.metadata.name !== 'Wish' && !(agent instanceof RappterAgent && !agent.any);
 
 export class Assistant {
   private agents: Map<string, BasicAgent>;
@@ -139,7 +146,7 @@ export class Assistant {
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
       homeAgents: config?.homeAgents,
-      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place,
+      voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place, waits: config?.waits,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -336,7 +343,7 @@ const now = learn.getLoadedAgents();
         // Execute each tool call
         for (const tc of response.tool_calls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
@@ -500,7 +507,7 @@ const now = learn.getLoadedAgents();
 
         for (const tc of assembledToolCalls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc));
+          add(history, await this.executeToolCall(tc, signal));
         }
 
         continue;
@@ -654,7 +661,7 @@ const now = learn.getLoadedAgents();
   }
 
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall): Promise<Message> {
+  private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
       role: 'tool',
       content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
@@ -682,7 +689,8 @@ const now = learn.getLoadedAgents();
 
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
-      const result = await agent.execute(params);
+      // A rappter thinks with what this chat thinks with, and stops with it.
+      const result = await (agent instanceof RappterAgent ? asking.run({ signal, thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.
@@ -692,7 +700,8 @@ const now = learn.getLoadedAgents();
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(ranLine(agentName, resultStr));
-      this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
+      // A rappter that no model answered did nothing, so there is nothing to do a second time.
+      if (!(agent instanceof RappterAgent && nobodyThought(resultStr))) this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, ...(wrong || failed(result) ? { failed: true as const } : {}) });
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: resultStr, failed: !!wrong || failed(result) });
       return toolResult(resultStr, 'success');
     } catch (err) {
@@ -712,7 +721,7 @@ const now = learn.getLoadedAgents();
       const wrong = unfit(agent);
       if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
     }
-    return [...this.agents.values()].filter(agent => !unfit(agent) && agent.metadata.name !== 'Wish').map(asTool);
+    return [...this.agents.values()].filter(offered).map(agent => agent instanceof RappterAgent ? { type: 'function', function: agent.forChat() } : asTool(agent));
   }
 
   /** Build the system prompt content */
@@ -721,8 +730,8 @@ const now = learn.getLoadedAgents();
     const displayName = this.config.homeAgents === false ? this.config.name : this.cachedIdentity?.name || this.config.name;
 
     const agentList = Array.from(this.agents.values())
-      .filter(a => !unfit(a) && a.metadata.name !== 'Wish')
-      .map((a) => `- **${a.metadata.name}**: ${a.metadata.description}`)
+      .filter(offered)
+      .map((a) => `- **${a.metadata.name}**: ${a instanceof RappterAgent ? a.forPrompt() : a.metadata.description}`)
       .join('\n');
 
     const memoryBlock = memoryContext

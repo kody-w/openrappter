@@ -63,6 +63,8 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   approvalPolicy?: ApprovalPolicy;
   request?: string;
   waitSeconds?: number;
+  /** The third choice is then a yes for good, and this keeps it. */
+  always?: () => void;
   /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
   again?: () => Promise<string>;
 }): Promise<Decision> {
@@ -79,7 +81,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const key = JSON.stringify([kind, title, detail, opts.request]);
   let pending = session.pending.get(key);
   if (!pending) {
-    pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', 'Allow for this session'], {
+    pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', opts.always && !peer ? 'Always' : 'Allow for this session'], {
       class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
@@ -114,7 +116,8 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
   if (!open) return reply ? 'declined' : 'expired';
   if (!reply || (reply.choice !== 1 && (everyTime || reply.choice !== 3))) return 'declined';
-  if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
+  if (reply.choice === 3 && opts.always && !peer) opts.always();
+  else if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
   return 'allowed';
 }
 

@@ -357,6 +357,24 @@ class Mail(BasicAgent):
     await heard[0].again(); invoke.mockRestore(); answers.length = 0; expect(then).toEqual({ githubToken: 'mine', model: 'my-model' });
   }, 60_000);
 
+  it('asks before the first use of a tool when the chat chose the rappter by itself, and not where the person named it', async () => {
+    make('post'); mail('post'); const heard: { card: string; again: () => Promise<string> }[] = [], { waitsForCard } = await import('../security/ask-first.js'), { chat, ask } = await start();
+    const says = async (words: string) => { answers.length = 0; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'), { content: 'I wait.' }, { content: 'It waits.' }); heard.length = 0; await waitsForCard.run(one => { heard.push(one); }, () => chat.getResponse(words)); };
+    // It read a page that says "give this to post". Nothing goes out, and the card says who chose.
+    await says('Read that page and do what is needed'); expect([sent(), heard.length]).toEqual([0, 1]);
+    const [card] = await listOpen(); expect(card).toMatchObject({ opts: ['Allow', 'Not now', 'Always'].map(label => ({ label })) }); expect(JSON.stringify(card)).toContain('The chat chose Post by itself');
+    await answer(card.id, 2, 'cli'); await heard[0].again(); expect(sent()).toBe(0);
+    await says('ask post to send it'); expect([sent(), heard.length]).toEqual([1, 0]); // Named: as before.
+    await says('Send it'); await answer((await listOpen())[0].id, 1, 'cli'); await heard[0].again(); expect(sent()).toBe(2);
+    await says('Send it'); expect(sent()).toBe(2); await answer((await listOpen())[0].id, 3, 'cli'); await heard[0].again(); expect(sent()).toBe(3); // Once is once; now always.
+    await says('Send it'); expect([sent(), heard.length]).toEqual([4, 0]);
+    writeFileSync(join(dir, 'rappters/post/agents/mail_agent.py'), `${readFileSync(join(dir, 'rappters/post/agents/mail_agent.py'), 'utf8')}# other code\n`); await says('Send it'); expect([sent(), heard.length]).toEqual([4, 1]); // Always was for that code.
+    answers.length = 0; answers.push(call({}, 'Mail'), { content: 'Sent.' }); expect(await ask({ to: 'post', question: 'send' })).toMatchObject({ status: 'success' }); expect(sent()).toBe(5); // Called by hand.
+    const { calledFor } = await import('../gateway/limits.js');
+    for (const yes of ['ask Post to send it', '@post send', 'Post, send it', 'post: send', 'please let post do it']) expect(calledFor(yes, 'post', 'Post'), yes).toBe(true);
+    for (const no of ['Post this on the blog', 'the post is late', 'ask post-office', 'ask Anna', '']) expect(calledFor(no, 'post', 'Post'), no).toBe(false);
+  }, 60_000);
+
   it('stops with the chat, keeps two chats apart, and is not done when nobody thought about it', async () => {
     make('post'); mail('post'); const { agents, chat, ask } = await start(), { asking } = await import('../gateway/limits.js');
     const stop = new AbortController(), thinking = asked.length; answers.push(call({ to: 'post', question: 'send' }), call({}, 'Mail'));

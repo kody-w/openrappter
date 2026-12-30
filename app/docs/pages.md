@@ -3,8 +3,6 @@
 The rappter can show you a page, not only words: a timer, a chart, a table, a form, a small game. It shows the page
 in its card, under its words. The page is one HTML file, and it runs with no internet.
 
-![A live page in the card, under the answer: the proof page reporting that every way out was refused](pages-answer.png)
-
 The card never takes your keyboard or pointer to show you something: it appears, and you keep working. A click
 anywhere else closes it (a card waiting for your answer stays until you answer it).
 
@@ -35,8 +33,6 @@ content process ends, so nothing of it stays in memory.
 
 Every answer's page is kept with its answer. Open **Earlier asks** and the ask, and the page is there again.
 
-![An earlier ask, opened, with its page](pages-earlier.png)
-
 ## One file: rapp-html/1
 
 Every page is checked as [`rapp-html/1`](https://github.com/kody-w/rapp-1/blob/main/protocols/rapp-html/1/SPEC.md)
@@ -49,8 +45,6 @@ before anything is shown, by the pinned reference reader (`vendor/rapp-1`, see `
 | a container (an agent, a skill, a card, an egg) | shows each part by its type; a page inside is shown still, with no script running; **Add to my abilities** adds its agent and skill parts, on your press only |
 | an application (SPEC section 13) | shows the sites it says it uses and asks first; **Allow these sites** gives it exactly those, **Run without them** gives it none |
 | changed, or broken | refuses the whole file and says why; nothing from it is shown |
-
-![A container: its agent, egg and card](pages-container.png) ![An application asks for its sites first](pages-sites.png)
 
 A page the rappter makes is kept as an in-place application that uses no outside site, so every answer is one file
 you can keep, pass on, and open in any browser. **Show the file** shows it in the Finder. A fingerprint shows the

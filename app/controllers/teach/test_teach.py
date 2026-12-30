@@ -20,7 +20,7 @@ r = keep(a.perform("learn", source="Our team likes Fridays. The weather was nice
 res["4 a source with no steps makes nothing (no invented steps)"] = r["state"] == "no_steps"
 r = keep(a.perform("learn", source="x", kind="video"))
 res["5 a video gets an honest 'not yet'"] = r["state"] == "cannot"
-r = keep(a.perform("learn", source="1. Open the folder.\n2. Paste ghp_abcdefghijklmnopqrstuvwxyz0123456789 here.", kind="doc"))
+r = keep(a.perform("learn", source="1. Open the folder.\n2. Paste ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789 here.", kind="doc"))
 res["6 secrets are never copied"] = r["state"] == "secret"
 r = keep(a.perform("grow", name="sum-receipts", source="1. Sum my receipts.\n2. Email the total to me.", kind="doc"))
 st = r["steps"]

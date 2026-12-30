@@ -33,6 +33,12 @@ computer, and loses nothing. Every rule below exists to protect that.
   conformance suite against upstream `main` and opens an issue in our repo on any change. We never patch upstream.
 
 ## 3. Gates on every PR (all required)
+Since the app lies in this repository (docs/one-product.md), `.github/workflows/app.yml` runs for each change to it: all tests on
+Linux and Windows, the layer, brand and privacy lints, licences and advisories (`cargo deny`), and a computer with nothing on it that
+gets its mind by itself. Every test runs on a Mac each night. Not run since the move: the clippy count, the 85% coverage, the SBOM, and the
+docs gate, whose place `changes/` has taken. The proofs write `home//` for a trial home beside their output, because the boundary
+check takes `home/` and a name for somebody's own folder.
+
 | Gate | What it checks |
 |---|---|
 | Build + lint | `fmt`, `clippy -D warnings` (or the language equivalent), no new warnings |

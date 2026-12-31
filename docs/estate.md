@@ -131,5 +131,6 @@ Python changes. Only ready-made packages are taken, since one that is built here
 | Take back what came last | `raptr estate mend --undo` |
 
 A no holds for the packages on that card, and one that could not be had is not tried again by itself: `raptr estate mend` asks
-again. What was got, or why not, is in the note of the week. An agent run over a plain Brainstem (`raptr load`) does not see
+again. What came before keeps its version when something new comes, unless the two do not go together. After a new version of
+Python you are asked anew. What was got, or why not, is in the note of the week. An agent run over a plain Brainstem (`raptr load`) does not see
 this folder.

@@ -10,7 +10,7 @@ import { bodyDir } from '../agents/body.js';
 import { call, PeerError } from '../lan/client.js';
 import { config, localPeer, peers, type LocalPeer, type Peer } from '../lan/peers.js';
 import { hash } from '../lan/repos.js';
-import { create, get, readAnswer } from '../needs/index.js';
+import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 
 const FILE = 'what_they_know_agent.py', LONGEST = 30_000, MOST = 20_000;
 export const knownFile = (home: string) => join(bodyDir(home), FILE);
@@ -24,6 +24,9 @@ let turn: Promise<unknown> = Promise.resolve();
 /** One after the other: two answers that come in together would write over each other. */
 const inTurn = <T>(act: () => Promise<T>): Promise<T> => { const next = turn.then(act, act); turn = next.catch(() => {}); return next; };
 
+/** After a stop no card asks any more: a yes on it would do nothing. */
+export async function noCards(home: string): Promise<void> { for (const card of await listOpen(home)) if (card.source === 'known') await withdraw(card.id, home); }
+
 /** Another computer asks this one: first without words whether it may, then with them. */
 export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<typeof knownRequest>): Promise<KnownReply> {
   const agent = (await agentsIn(bodyDir(home), [FILE])).get('WhatTheyKnow'), reply = (state: KnownReply['state']): KnownReply => ({ state, found: false, text: '' });
@@ -33,6 +36,7 @@ export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<
     let now = stands.parse(await ask({ action: 'stands' }));
     const id = `known-${hash(JSON.stringify([peer.id, peer.paired_at, now.round]))}`, said = now.heard.includes(id) ? null : await readAnswer(id, home);
     if (said && !said.standIn) now = stands.parse(await ask({ action: 'heard', card: id, choice: said.choice }));
+    if (now.stopped) await noCards(home); // Also when it was stopped by hand.
     if (now.no || now.stopped) return 'no';
     if (!now.there.length) return 'nothing';
     if (now.open) return 'open';

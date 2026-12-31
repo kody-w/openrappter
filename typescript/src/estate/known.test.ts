@@ -56,7 +56,8 @@ it('tells nothing after a no, and nothing after a stop until there is a new yes'
   await here.perform({ action: 'stop' }); expect(await ask()).toContain('does not tell'); expect(await listOpen()).toEqual([]); // Not looked at here: no other computer asks for it.
   await here.perform({ query: 'hull' }); await yes(1); expect(await here.perform({ query: 'hull' })).toContain('Epoxy');
   await ask(); const card = await yes(1); expect(card.ctx).not.toContain('look there too'); expect(await ask()).toContain('Epoxy'); expect(kept()).toMatchObject({ computers: ['all'] });
-  await here.perform({ action: 'stop' }); expect(await ask()).not.toContain('Epoxy'); expect(kept()).not.toHaveProperty('computers');
+  updatePeer(home('studio'), 'x'.repeat(43), { ...peers(home('studio'))[0], id: 'x'.repeat(43), name: 'Laptop' }); writeFileSync(note(), JSON.stringify({ ...kept(), computers: [] })); await receiveKnown(home('studio'), peers(home('studio'))[1], {}); expect(await listOpen()).toHaveLength(1);
+  await here.perform({ action: 'stop' }); expect(await listOpen()).toEqual([]); expect(await ask()).not.toContain('Epoxy'); expect(kept()).not.toHaveProperty('computers');
 });
 
 it('does not hear the words of the question before the yes, and a new pairing asks anew', async () => {

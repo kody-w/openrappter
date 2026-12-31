@@ -181,8 +181,10 @@ export class RememberAgent extends BasicAgent {
 
 /** What the person's other computers know goes under what was found here. */
 async function withOthers(file: string, { action = 'find', query, skill }: Record<string, unknown>, result: string): Promise<string> {
-  const { knownFile, others } = await import('../estate/known.js');
-  if (action !== 'find' || skill || typeof query !== 'string' || !query.trim() || resolve(file) !== knownFile(homeDir())) return result;
+  const { knownFile, noCards, others } = await import('../estate/known.js');
+  if (resolve(file) !== knownFile(homeDir())) return result;
+  if (action === 'stop') await noCards(homeDir());
+  if (action !== 'find' || skill || typeof query !== 'string' || !query.trim()) return result;
   let said: { status?: unknown; message?: unknown };
   try { said = JSON.parse(result) as typeof said; } catch { return result; }
   if (said?.status !== 'success' || typeof said.message !== 'string') return result; // Not allowed here: then nobody else is asked either.

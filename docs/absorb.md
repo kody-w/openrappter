@@ -326,7 +326,7 @@ or you explicitly fold again. Restore cannot reverse side effects of
 code that has already run.
 
 What you took back is remembered for good in `absorb/taken-back.json`, by kind and name. A later version of it, offered
-by a member or winning a collapse, waits for you: neither the pack nor auto-approve says yes to it. A fold that only
+by a member or winning a collapse, waits for you: neither the pack nor auto-approve nor a stand-in you named says yes to it (with `absorb.auto: "fold"` nothing asks). A fold that only
 failed to install isn't a no and isn't on that list. If the file can't be read, everything waits for you until you
 repair or remove it; `restore` still works, and the file is never written over.
 

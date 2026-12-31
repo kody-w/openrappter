@@ -380,7 +380,7 @@ describe('the list of what the owner took back', () => {
     return { id, bring: (payloads = items.map(i => fetchHolding(there(), i))) => receive(home, desk, { id, payloads }) };
   };
 
-  it.each([['broken', 'not JSON'], ['"SOUL.md"', 'not a list'], [undefined, 'not a file']])('leaves every card to the owner while it is %s (%s), and undo still works', async (text, _how) => {
+  it.each([['broken', 'not JSON'], ['"SOUL.md"', 'not a list'], ['["SOUL.md"]', 'a list of something else'], [undefined, 'not a file']])('leaves every card to the owner while it is %s (%s), and undo still works', async (text, _how) => {
     await packOnly();
     const { id, bring } = await takeIn('one');
     await bring();
@@ -402,6 +402,21 @@ describe('the list of what the owner took back', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(list()));
     if (text !== undefined) expect(readFileSync(list(), 'utf8')).toBe(text);
     await vi.waitFor(() => expect(messages()).toEqual(expect.arrayContaining([card, second])));
+  });
+
+  it.each([[true, 'The list of what you took back cannot be read'], [false, 'You took this back before']])('does not ask a stand-in the owner named either (damaged: %s)', async (damaged, reason) => {
+    await packOnly();
+    const { id, bring } = await takeIn('one');
+    await bring();
+    takeBack(home, id);
+    rmSync(join(home, 'absorb', 'checkpoints'), { recursive: true }); // As Tidy does after a month: only the list knows.
+    if (damaged) save(list(), 'broken');
+    configure(); // From here on their own stand-in answers, and it says yes to all.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { card } = await offer('one, and more');
+    expect((await history()).at(-1)).toMatchObject({ card, by: 'Test for owner', decision: 'deferred', reason });
+    expect(await readAnswer(card!)).toBeNull();
+    await vi.waitFor(() => expect(messages()).toContain(card));
   });
 
   it('does not count a fold that only failed to install, also not after another undo', async () => {

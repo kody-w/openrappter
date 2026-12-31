@@ -399,7 +399,7 @@ const backFile = (home: string) => join(home, 'absorb', 'taken-back.json');
 function takenBack(home: string) {
   const file = backFile(home);
   let noted: string[] = [], damaged = false;
-  try { if (stat(file)) noted = z.string().array().parse(JSON.parse(readFileSync(file, 'utf8'))); }
+  try { if (stat(file)) noted = z.string().regex(/^[a-z-]+:/).array().parse(JSON.parse(readFileSync(file, 'utf8'))); }
   catch { damaged = true; }
   return { damaged, keys: new Set([...noted, ...log(home).filter(j => j.restored && !j.failed).flatMap(j => j.items.map(key))]) };
 }

@@ -316,6 +316,12 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
     else await packAnswers(card, event, home);
     return;
   }
+  // The command is not told that they took it back, so it is not asked either.
+  const no = back(card);
+  if (no) {
+    event.reason = no;
+    return;
+  }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');
   const trusted = config.isolation === 'trusted';
   const tool = command(config.command, { requireAbsolute: trusted });

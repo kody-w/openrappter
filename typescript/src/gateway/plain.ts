@@ -91,21 +91,28 @@ export function typed(line: string, tools: Tools): Command | undefined {
 
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
 const plain = (name: string) => name.replace(/_/g, ' ');
+/** The most that readable() shows. */
+const MOST = 6000;
+/** Words from outside on one line: a break or a control sign in them could look like a line of OpenRappter's own. */
+const flat = (value: unknown) => line(value).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
 const short = (text: string, most: number) => text.length > most ? `${text.slice(0, most).replace(/\s+\S*$/, '')} …` : text;
 /** "- git: Work with git (needs: gh)". Undefined for a list whose things have no name. */
-function named(list: unknown): string | undefined {
+function named(list: unknown, most = Infinity): string | undefined {
   if (!Array.isArray(list) || !list.length) return;
-  // Cut only where the whole would be cut at its end anyway.
-  const most = JSON.stringify(list).length > 4000 ? 90 : Infinity;
   const lines = list.map(one => {
     if (!one || typeof one !== 'object' || Array.isArray(one)) return;
-    const { name, title, description, ...more } = one as Record<string, unknown>, called = [name, title].find(v => typeof v === 'string' && v.trim());
-    if (!called) return;
-    if (name === called && title !== undefined) more.title = title;
-    const rest = Object.entries(more).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${plain(k)}: ${line(v)}`).join(', ');
-    return `- ${called}${typeof description === 'string' && description ? `: ${short(description, most)}` : ''}${rest ? ` (${rest})` : ''}`;
+    const { description, ...more } = one as Record<string, unknown>, key = ['name', 'title'].find(k => typeof more[k] === 'string' && flat(more[k]));
+    if (!key) return;
+    const called = flat(more[key]), told = typeof description === 'string' ? flat(description) : '';
+    delete more[key];
+    if (!told) more.description = description;
+    const rest = Object.entries(more).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${plain(k)}: ${flat(v)}`).join(', ');
+    return `- ${called}${told ? `: ${short(told, most)}` : ''}${rest ? ` (${rest})` : ''}`;
   });
-  return lines.every(Boolean) ? lines.join('\n') : undefined;
+  if (!lines.every(Boolean)) return;
+  // Too long as a whole, its end would be cut off. Then rather the descriptions, so that every name stays.
+  const text = lines.join('\n');
+  return text.length > MOST && most === Infinity ? named(list, 90) : text;
 }
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {
@@ -116,12 +123,12 @@ export function readable(result: unknown): string {
   if (Array.isArray(it)) return named(it) ?? (it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.');
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
   // An agent that told all of it in words. The parts are for programs then.
-  if (o.message_has_all === true && said === o.message && o.status === 'success' && !o.error && o.ok !== false) return String(said).slice(0, 6000);
+  if (o.message_has_all === true && said === o.message && o.status === 'success' && !o.error && o.ok !== false) return String(said).slice(0, MOST);
   // What Memory found stands in its words already; the rest is for programs.
   const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
   const forPrograms = String(o.key).startsWith('mem_') || Array.isArray(o.memories) && !o.memories.length && o.count === 0 || o.duplicate === true || Object.values(o).some(again);
   const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
-  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : named(v) ? `\n${plain(k)}:\n${named(v)}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : named(v) ? `\n${plain(k)}:\n${named(v)}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MOST) || 'Done.';
 }
 
 /** Do what was named. Undefined when nothing was. */

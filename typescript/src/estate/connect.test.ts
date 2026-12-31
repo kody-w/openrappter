@@ -1,27 +1,31 @@
+import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ais, connect, disconnect, open, withEntry } from './connect.js';
 
 let user: string, home: string;
 const start = { command: '/bin/node', args: ['/x/raptr.mjs', 'mcp'] };
 const at = (...parts: string[]) => join(user, ...parts), text = (...parts: string[]) => readFileSync(at(...parts), 'utf8');
-beforeEach(() => { user = mkdtempSync(join(tmpdir(), 'connect-')); home = at('.openrappter'); });
-afterEach(() => rmSync(user, { recursive: true, force: true }));
+beforeEach(() => { user = mkdtempSync(join(tmpdir(), 'connect-')); home = at('.openrappter'); for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) vi.stubEnv(name, ''); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(user, { recursive: true, force: true }); });
 
 const mess = '{\n\t"projects": {"a": {"mcpServers": {"b": 1}}},  "note": "\\"mcpServers\\": {",\n  "mcpServers": { "x": {"command": "x"} },\n "n": 12345678901234567890 }';
 it('one entry goes in, the rest stays letter for letter, and it comes out again as it was', () => {
   mkdirSync(at('.codex')); mkdirSync(at('.gemini'));
   writeFileSync(at('.claude.json'), mess, { mode: 0o600 }); writeFileSync(at('.codex', 'config.toml'), 'model = "x"\n[mcp_servers.y]\ncommand = "y"');
-  expect(open(home, user).map(one => one.ai)).toEqual(['claude', 'codex', 'gemini']);
+  expect(open(user).map(one => one.ai)).toEqual(['claude', 'codex', 'gemini']);
   expect(connect(home, user, start).map(one => [one.ai, one.done])).toEqual([['claude', true], ['codex', true], ['gemini', true]]);
   const is = JSON.parse(text('.claude.json')) as { mcpServers: object; projects: object };
   expect(is.mcpServers).toEqual({ openrappter: { ...start, type: 'stdio' }, x: { command: 'x' } }); expect(is.projects).toEqual({ a: { mcpServers: { b: 1 } } });
   expect(text('.claude.json').replace(/"openrappter": \{.*?\}, /, '')).toBe(mess);
   if (process.platform !== 'win32') expect(statSync(at('.claude.json')).mode & 0o777).toBe(0o600);
   expect(text('.codex', 'config.toml')).toContain('[mcp_servers.openrappter]\ncommand = "/bin/node"\nargs = ["/x/raptr.mjs","mcp"]');
-  expect(connect(home, user, start).every(one => one.why === 'is connected already')).toBe(true); expect(open(home, user)).toEqual([]);
+  expect(connect(home, user, start).every(one => one.why === 'is connected already')).toBe(true); expect(open(user)).toEqual([]);
   expect(disconnect(home).every(one => one.done)).toBe(true);
   expect(text('.claude.json')).toBe(mess); expect(text('.codex', 'config.toml')).toBe('model = "x"\n[mcp_servers.y]\ncommand = "y"');
   expect(existsSync(at('.gemini', 'settings.json'))).toBe(false); expect(existsSync(at('.gemini'))).toBe(true);
@@ -44,7 +48,7 @@ it('what changed since stays, and only the entry goes', () => {
 it('leaves alone what it does not understand or what is there already, and leaves no trace of the try', () => {
   for (const bad of ['// mine\n{}', '[]', 'null', '{"mcpServers": []}', '{"mcpServers": null}', '{"mcpServers": {"openrappter": {"command": "mine"}}}']) {
     writeFileSync(at('.claude.json'), bad);
-    expect(connect(home, user, start), bad).toMatchObject([{ ai: 'claude', done: false }]); expect(text('.claude.json')).toBe(bad); expect(open(home, user)).toHaveLength(1);
+    expect(connect(home, user, start), bad).toMatchObject([{ ai: 'claude', done: false }]); expect(text('.claude.json')).toBe(bad); expect(open(user)).toHaveLength(bad.includes('mine"') ? 0 : 1); // Not asked about again where it is.
     expect(existsSync(join(home, 'connect', 'claude.before'))).toBe(false);
   }
   expect(() => withEntry('mcp_servers = { a = { command = "a" } }', start, true)).toThrow('left it alone');
@@ -62,3 +66,44 @@ it('knows where each keeps its settings, on every system', () => {
   expect(ais('/u', 'win32', { APPDATA: '/u/Roaming' }).find(one => one.ai === 'claude-desktop')!.file).toBe(join('/u/Roaming', 'Claude', 'claude_desktop_config.json'));
   expect(ais('/u', 'darwin').find(one => one.ai === 'claude-desktop')!.file).toContain(join('Library', 'Application Support', 'Claude'));
 });
+
+it('leaves Codex alone whatever way its list is written in', () => {
+  for (const own of ['[mcp_servers]\nopenrappter = { command = "a" }', 'mcp_servers.openrappter.command = "a"', "[mcp_servers.'openrappter']\ncommand = 'a'", '["mcp_servers".openrappter]\ncommand = "a"', '"mcp_servers" = { a = { command = "a" } }', 'mcp_servers = { openrappter = { command = "a" } }', '["mcp_servers"]'])
+    expect(() => withEntry(own, start, true), own).toThrow(/already|left it alone/);
+  expect(withEntry('[projects."/home/x/openrappter"]\ntrust_level = "trusted"', start, true).text).toContain('[mcp_servers.openrappter]'); // A folder of that name is no server.
+});
+
+it('what somebody added to our table goes with it, and a note before the next one stays', () => {
+  mkdirSync(at('.codex')); writeFileSync(at('.codex', 'config.toml'), '[mcp_servers.a]\ncommand = "a"\n'); connect(home, user, start);
+  writeFileSync(at('.codex', 'config.toml'), `${text('.codex', 'config.toml')}# give it longer\nstartup_timeout_sec = 30\nenabled = false\n[mcp_servers.openrappter.env]\nA = "1"\n\n# mine\n[[z]]\nb = 1\n`);
+  disconnect(home);
+  expect(text('.codex', 'config.toml')).toBe('[mcp_servers.a]\ncommand = "a"\n\n\n# mine\n[[z]]\nb = 1\n');
+});
+
+it('cuts out one entry in whatever way its AI wrote it since, and nothing else', () => {
+  writeFileSync(at('.claude.json'), '{"a": 1}'); connect(home, user, start);
+  const big = '\uFEFF{\r\n\t"n": 12345678901234567890,\r\n\t"mcpServers": {\r\n\t\t"x": {"command": "}"},\r\n\t\t"openrappter": {\r\n\t\t\t"args": ["a", {"b": [1, 2]}]\r\n\t\t}\r\n\t}\r\n}\r\n';
+  writeFileSync(at('.claude.json'), big); expect(disconnect(home)[0].done).toBe(true);
+  expect(text('.claude.json')).toBe('\uFEFF{\r\n\t"n": 12345678901234567890,\r\n\t"mcpServers": {\r\n\t\t"x": {"command": "}"}\r\n\t}\r\n}\r\n');
+});
+
+it('trusts the file and not only its own note', () => {
+  writeFileSync(at('.claude.json'), '{"a": 1}'); connect(home, user, start); writeFileSync(at('.claude.json'), '{"a": 2}'); // Taken out by hand.
+  expect(open(user)).toHaveLength(1); expect(connect(home, user, start)).toEqual([{ ai: 'claude', label: 'Claude Code', done: true }]); expect(text('.claude.json')).toContain('openrappter');
+  disconnect(home); expect(text('.claude.json')).toBe('{"a": 2}');
+  if (process.platform !== 'win32') expect(statSync(join(home, 'connect', 'ledger.json')).mode & 0o777).toBe(0o600);
+});
+
+it('refuses what it could not give back as it was, and a folder it cannot write to ends nothing', () => {
+  writeFileSync(at('.claude.json'), Buffer.from([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d])); expect(connect(home, user, start)[0].why).toContain('no plain text');
+  if (process.platform !== 'win32') { rmSync(at('.claude.json')); symlinkSync(at('gone.json'), at('.claude.json')); mkdirSync(at('.claude')); expect(connect(home, user, start)[0].why).toContain('leads nowhere'); }
+  rmSync(home, { recursive: true, force: true }); writeFileSync(home, 'no folder'); expect(connect(home, user, start)[0].done).toBe(false); expect(disconnect(home)).toEqual([]);
+});
+
+it('two at once lose no note', async () => {
+  mkdirSync(at('.gemini')); mkdirSync(at('.cursor')); writeFileSync(at('.claude.json'), '{}');
+  const program = join(user, 'run.mts'); writeFileSync(program, `import { connect } from ${JSON.stringify(new URL('./connect.ts', import.meta.url).href)};\nconnect(${JSON.stringify(home)}, ${JSON.stringify(user)}, ${JSON.stringify(start)}, process.argv[2]);\n`);
+  await Promise.all(['claude', 'gemini', 'cursor'].map(ai => promisify(execFile)(process.execPath, ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href, program, ai])));
+  expect(Object.keys((JSON.parse(readFileSync(join(home, 'connect', 'ledger.json'), 'utf8')) as { connected: object }).connected).sort()).toEqual(['claude', 'cursor', 'gemini']);
+  expect(existsSync(join(home, 'connect', 'lock'))).toBe(false);
+}, 60_000);

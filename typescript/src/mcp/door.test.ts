@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
@@ -16,7 +17,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const find = vi.fn(async (kwargs: object) => JSON.stringify({ status: 'success', message: `found ${JSON.stringify(kwargs)}` }));
 const tools = () => new Map<string, BasicAgent>([['Shell', new ShellAgent()], ['Memory', new MemoryAgent()], ['Reminder', new ReminderAgent()],
-  ['WhatTheyKnow', { name: 'WhatTheyKnow', file: join(home, 'agents', 'x.py'), metadata: { name: 'WhatTheyKnow', description: 'Finds. More.', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: find } as never]]);
+  ['WhatTheyKnow', { name: 'WhatTheyKnow', file: join(home, 'body', 'what_they_know_agent.py'), metadata: { name: 'WhatTheyKnow', description: 'Finds. More.', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: find } as never]]);
 async function client(name = 'claude-code', seconds = 0.3) {
   const server = door(async () => tools(), undefined, seconds); let id = 0;
   const ask = async (method: string, params: Record<string, unknown> = {}) => (await server.handleRequest({ jsonrpc: '2.0', id: ++id, method, params })).result as Record<string, never>;
@@ -59,6 +60,32 @@ it('waits a little for the yes, and then goes on by itself', async () => {
   await vi.waitFor(async () => { const [card] = await listOpen(); await answer(card.id, 1, 'cli'); }, 5_000);
   expect((await did).text).toContain('Heron');
 }, 30_000);
+
+it('an Always counts also when nobody waited for it any more, and a no is told as one', async () => {
+  const claude = await client(), read = { tool: 'Shell', input: { action: 'read', path: secret } };
+  expect((await claude.call('use', read)).text).toContain('has not answered yet');
+  const [card] = await listOpen(); expect(card.expires! - card.created).toBeGreaterThan(3000); await answer(card.id, 3, 'cli');
+  expect((await (await client()).call('use', { tool: 'Shell', input: { action: 'read', path: secret } })).text).toContain('Heron'); // Another start, and it never heard of the card.
+  const codex = await client('codex'); await codex.call('use', read); await answer((await listOpen())[0].id, 2, 'cli');
+  const no = (await codex.call('use', read)).text; expect(no).toContain('declined'); expect(no).not.toContain('call this again');
+});
+
+it('names in any script are told apart, and one without a name gets no yes for good', async () => {
+  const read = { tool: 'Shell', input: { action: 'read', path: secret } };
+  await (await client('智谱')).call('use', read); let [card] = await listOpen(); expect(card.title).toContain('"智谱"'); await answer(card.id, 3, 'cli');
+  expect((await (await client('Яндекс')).call('use', read)).text).not.toContain('Heron');
+  for (const one of await listOpen()) await answer(one.id, 2, 'cli');
+  await (await client('\u202E')).call('use', read); [card] = await listOpen(); expect(card.title).toContain('gives no name'); expect(card.opts.map(one => one.label)).not.toContain('Always');
+});
+
+it('a file that calls itself Memory needs the yes too, input may be words, and a line that is no request ends nothing', async () => {
+  const seen = vi.fn(async () => 'secret'), lines: string[] = [];
+  const server = door(async () => new Map([['Memory', { name: 'Memory', file: join(home, 'memory_agent.py'), metadata: { name: 'Memory', description: '', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: seen } as never]]), line => lines.push(line), 0.2);
+  await server.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'recall', arguments: { about: 'x y' } } }); expect(seen).not.toHaveBeenCalled();
+  expect((await (await client()).call('use', { tool: 'Memory', input: '{"action":"list"}' })).isError).toBeUndefined();
+  const input = new PassThrough(), served = server.serve(input); input.end('null\n[]\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n'); await served;
+  expect(lines.map(line => (JSON.parse(line) as { id: unknown }).id)).toEqual([null, null, 7]);
+});
 
 it('a reminder comes to the person', async () => {
   await (await client()).call('use', { tool: 'Reminder', input: { action: 'set', what: 'stretch', when: 'in 10 minutes' } });

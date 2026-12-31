@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import type { BasicAgent } from '../agents/BasicAgent.js';
@@ -12,7 +12,8 @@ import { apart } from './tools.js';
 /** How another AI starts it: with this Node, by the name that stays when Node is renewed, where there is one. */
 export function startOf(path = process.env.PATH ?? '', node = process.execPath): { command: string; args: string[]; env?: Record<string, string> } {
   const same = (file: string) => { try { return existsSync(file) && realpathSync(file) === realpathSync(node); } catch { return false; } };
-  const command = path.split(delimiter).filter(Boolean).map(dir => join(dir, process.platform === 'win32' ? 'node.exe' : 'node')).find(same) ?? node;
+  // fnm has a folder for each terminal, which is gone after it.
+  const command = path.split(delimiter).filter(dir => isAbsolute(dir) && !dir.includes('fnm_multishells')).map(dir => join(dir, process.platform === 'win32' ? 'node.exe' : 'node')).find(same) ?? node;
   const home = homeDir();
   return { command, args: [fileURLToPath(new URL('../../bin/openrappter.mjs', import.meta.url)), 'mcp'], ...(home === join(homedir(), '.openrappter') ? {} : { env: { OPENRAPPTER_HOME: home } }) };
 }

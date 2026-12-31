@@ -197,8 +197,8 @@ export class McpServer {
   }
 
   /** Start the stdio transport — reads JSON-RPC from stdin, writes to stdout */
-  async serve(): Promise<void> {
-    const rl = createInterface({ input: process.stdin, terminal: false });
+  async serve(input: NodeJS.ReadableStream = process.stdin): Promise<void> {
+    const rl = createInterface({ input, terminal: false });
 
     const atWork = new Set<Promise<void>>();
     const answer = async (line: string) => {
@@ -218,6 +218,7 @@ export class McpServer {
         return;
       }
 
+      if (!request || typeof request !== 'object' || Array.isArray(request)) return this.writeLine(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'One request on each line' } }));
       // Handle notifications (no id) — just ignore
       if (request.id === undefined || request.id === null) {
         // It's a notification, no response needed

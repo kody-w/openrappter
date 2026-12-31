@@ -110,7 +110,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
-    others: () => open(homeDir(), userInfo().homedir).map(one => one.label),
+    others: () => open(userInfo().homedir).map(one => one.label),
     joinThem: () => tells(connect(homeDir(), userInfo().homedir, startOf())),
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },

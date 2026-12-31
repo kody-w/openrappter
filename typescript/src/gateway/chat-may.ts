@@ -5,6 +5,7 @@ import { grownAgents, type BasicAgent } from '../agents/BasicAgent.js';
 import { bodyDir } from '../agents/body.js';
 import { failed } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
+import { get, readAnswer } from '../needs/index.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
 import { elsewhere } from './elsewhere.js';
 import { readable } from './plain.js';
@@ -21,6 +22,21 @@ export function free(tool: string, agent: BasicAgent): boolean {
 
 const file = () => join(homeDir(), 'chats-that-may.json');
 const those = (): string[] => { try { const all = JSON.parse(readFileSync(file(), 'utf8')) as unknown; return Array.isArray(all) ? all.filter(one => typeof one === 'string') : []; } catch { return []; } };
+const write = (to: string, all: unknown) => { const next = `${to}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify(all, null, 1)}\n`, { mode: 0o600 }); renameSync(next, to); };
+const forGood = (who: string) => { if (!those().includes(who)) write(file(), [...those(), who]); };
+/** Cards that are out, and for whom. An Always counts also when nobody waited for it any more, or whoever asked has ended since. */
+const out = () => join(homeDir(), 'chats-that-asked.json');
+const waiting = (): Record<string, string> => { try { return { ...JSON.parse(readFileSync(out(), 'utf8')) as Record<string, string> }; } catch { return {}; } };
+async function heard(): Promise<void> {
+  const all = waiting(), closed: string[] = [];
+  for (const [id, who] of Object.entries(all)) {
+    const [card, reply] = await Promise.all([get(id), readAnswer(id)]).catch(() => [null, null] as const);
+    const over = !card?.expires || card.expires <= Date.now() / 1000;
+    if (reply?.choice === 3 && card?.expires && reply.answered <= card.expires) forGood(who);
+    if (reply || over) closed.push(id);
+  }
+  if (closed.length) write(out(), Object.fromEntries(Object.entries(waiting()).filter(([id]) => !closed.includes(id))));
+}
 const sessions = new Map<string, ApprovalSession>();
 const NAMES: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp', signal: 'Signal', matrix: 'Matrix', imessage: 'iMessage', teams: 'Teams', googlechat: 'Google Chat' };
 
@@ -37,26 +53,28 @@ export function may(): boolean { const where = askedIn.getStore(); return !elsew
 
 /** Runs a tool. Asked from another chat, it runs only once the owner said on a card that this person may use this computer: always, or this once. */
 export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<string, unknown>, act: () => Promise<string>): Promise<string> {
-  if (may() || free(tool, agent)) return act();
+  if (free(tool, agent) || may()) return act();
+  await heard();
+  if (may()) return act();
   const where = askedIn.getStore(), who = whoAsks();
   let session = sessions.get(who);
   if (!session) sessions.set(who, session = new ApprovalSession());
   const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.
   const words = JSON.stringify(kwargs), place = where ? NAMES[where.channel] ?? where.channel : 'another chat';
   const asked = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
-  const always = () => { const next = `${file()}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify([...new Set([...those(), who])], null, 1)}\n`, { mode: 0o600 }); renameSync(next, file()); };
-  const ai = where?.channel === 'mcp';
-  const ask = () => askFirst(`chat.${who}`, ai ? `May another AI, ${shown(where.conversationId, 60)}, use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
-    ai ? `Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\nNow asked for:\n${asked}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
+  // An AI can end long before the person looks at the card. One without a name gets no yes for good: it would be for all of those.
+  const ai = where?.channel === 'mcp', seconds = ai ? 3600 : 300, always = ai && !where.conversationId ? undefined : () => { forGood(who); };
+  const ask = (outer = waitsForCard.getStore()) => waitsForCard.run(one => { write(out(), { ...waiting(), [one.card]: who }); outer?.(one); }, () => askFirst(`chat.${who}`, ai ? `May ${where.conversationId ? `another AI, ${shown(where.conversationId, 60)},` : 'another AI that gives no name'} use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
+    ai ? `${always ? 'Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\n' : ''}Now asked for:\n${asked}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
     + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${asked}`,
-    { session, request: words, always, again,
-      approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' }); // "Never ask me" is for the owner's own chat.
+    { session, request: words, waitSeconds: seconds, ...(always ? { always } : {}), again,
+      approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' })); // "Never ask me" is for the owner's own chat.
   const again = async (): Promise<string> => {
     const said = await ask();
-    if (said !== 'allowed') return blocked(said, undefined, true);
+    if (said !== 'allowed') return blocked(said, seconds, true);
     const result = await (where ? askedIn.run(where, act) : act());
     return JSON.stringify({ status: failed(result) ? 'error' : 'success', message: readable(result) });
   };
   const said = await ask();
-  return said === 'allowed' ? act() : blocked(said, undefined, !!waitsForCard.getStore());
+  return said === 'allowed' ? act() : blocked(said, seconds, !!waitsForCard.getStore());
 }

@@ -120,6 +120,22 @@ describe('agent.py files', () => {
     expect(existsSync(mark)).toBe(false);
   }, 20_000);
 
+  it('waits for a memory file that somebody has open for a moment, and says so when it stays shut', async () => {
+    put('busy_agent.py', agent('Busy', `real, tries = os.replace, []
+def shut(*a):
+    tries.append(1)
+    if len(tries) <= kwargs["times"]: raise PermissionError("busy")
+    return real(*a)
+os.replace = shut
+try: AzureFileStorageManager().write_json({"a": kwargs["times"]})
+except PermissionError: pass
+finally: os.replace = real
+return json.dumps([AzureFileStorageManager().read_json(), len(tries)])`, 'import json, os\nfrom utils.azure_file_storage import AzureFileStorageManager'));
+    await takeInPython(agents);
+    expect(JSON.parse(await ask('Busy', { times: 3 }))).toEqual([{ a: 3 }, 4]);
+    expect(JSON.parse(await ask('Busy', { times: 99 }))).toEqual([{ a: 3 }, 21]);
+  });
+
   it('keeps memory between runs, tells it before an answer, and keeps two people apart', async () => {
     put('note_agent.py', agent('Note', `s = AzureFileStorageManager()
 s.set_memory_context(kwargs.get("who"))

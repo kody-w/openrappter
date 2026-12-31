@@ -7,7 +7,7 @@ export const pythonHost = String.raw`
 import sys
 # Before anything else is imported: Python looks in the folder it starts in first, and a json.py there would be taken for its own.
 sys.path[:] = [p for p in sys.path if p]
-import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util
+import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util, time
 answer = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
@@ -35,6 +35,14 @@ class BasicAgent:
     def to_tool(self):
         return {"type": "function", "function": {"name": self.name, "description": self.metadata.get("description", ""),
                 "parameters": self.metadata.get("parameters", {"type": "object", "properties": {}})}}
+
+def patient(do):
+    # On Windows a file cannot be replaced while somebody reads it, nor read while it is replaced: another run, or a virus scanner.
+    for left in range(20, -1, -1):
+        try: return do()
+        except PermissionError:
+            if not left: raise
+            time.sleep(0.05)
 
 class Locked:
     """One writer at a time, also between two runs."""
@@ -85,12 +93,12 @@ class Storage:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(text if isinstance(text, bytes) else str(text).encode("utf-8")); f.flush(); os.fsync(f.fileno())
-            os.replace(part, file)
+            patient(lambda: os.replace(part, file))
         finally:
             if os.path.exists(part): os.unlink(part)
     def read_json(self, file_path=None):
         try:
-            with open(self._file(file_path), encoding="utf-8") as f: return json.load(f)
+            with patient(lambda: open(self._file(file_path), encoding="utf-8")) as f: return json.load(f)
         except (OSError, json.JSONDecodeError): return {}
     def write_json(self, data, file_path=None):
         file = self._file(file_path)
@@ -101,7 +109,7 @@ class Storage:
         with Locked(file):
             now = {}
             if os.path.exists(file):
-                with open(file, encoding="utf-8") as f: now = json.load(f)  # A broken file is told, never written over.
+                with patient(lambda: open(file, encoding="utf-8")) as f: now = json.load(f)  # A broken file is told, never written over.
             new = update_fn(now)
             self._write(file, json.dumps(new, indent=2, default=str))
             return new

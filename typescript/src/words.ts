@@ -19,7 +19,8 @@ const instead: Record<string, string> = {
   start: 'raptr gateway start', stop: 'raptr gateway stop', restart: 'raptr gateway restart',
   logs: `raptr findings (what went wrong), or ${log}`, log: `raptr findings (what went wrong), or ${log}`, errors: 'raptr findings', version: 'raptr --version', upgrade: 'raptr update',
   setup: 'raptr onboard', init: 'raptr onboard', install: 'raptr onboard', signin: 'raptr login',
-  channels, telegram: channels, discord: channels, slack: channels,
+  channels, channel: channels, telegram: channels, discord: channels, slack: channels,
+  autostart: 'raptr gateway autostart on (or off)', token: 'raptr login', traits: 'raptr estate traits', senses: 'raptr estate senses',
   chat: 'raptr', web: page, ui: page, dashboard: page,
 };
 
@@ -49,7 +50,8 @@ export function readWords(words: string[], commands: string[], under: (command: 
   if (Object.hasOwn(elsewhere, first)) {
     return { message, problem: `There is no command "${first}" here. ${elsewhere[first]}\n${say}` };
   }
-  const known = words.length === 1 && first.toLowerCase();
+  // "channel status" and "autostart on" are no sentences either.
+  const known = (words.length === 1 || /^(?:channels? (?:list|status|add|(?:switch|promote)(?: \S+){0,2})|autostart (?:on|off|status))$/i.test(message)) && first.toLowerCase();
   if (known && Object.hasOwn(instead, known) && !commands.includes(known)) return { message, problem: `There is no command "${first}". What does that here: ${instead[known]}\n${say}` };
   // Short words are one letter from too many others, and a slip seldom hits the first letter ("please" is not "lease").
   // Two words are a command only when the second is one of its own; "need help" and "back up" are said to somebody.

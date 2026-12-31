@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters as bare } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { ShellAgent } from '../agents/ShellAgent.js';
 import { BESIDE, change, changed, lasted, painted, raptor, tally, thousands, type Call } from './look.js';
 import { width } from './screen.js';
 
@@ -15,18 +16,36 @@ it('says in a few words what was done', () => {
   const run = shell({ action: 'bash', command: 'ls' }), held = shell({ command: 'npm test' }, '{"approval_required":true}');
   expect(bare(tally([run, run, shell({ action: 'list' }), held]))).toBe('Ran 2 shell commands, listed 1 folder, did not run 1 other call');
   expect(bare(tally([held]))).toBe('Did not run 1 command'); expect(bare(tally([run], true))).toBe('Running 1 shell command…');
-  expect(bare(tally([{ tool: 'Weather', args: {} }, { tool: 'constructor', args: {} }]))).toBe('Used Weather, used constructor');
+  expect(bare(tally([{ tool: 'Weather', args: {}, result: '' }, { tool: 'constructor', args: {}, result: '' }]))).toBe('Used Weather, used constructor');
 });
 
-it('shows a change with the numbers of its lines, whole lines, and what stands around it', () => {
-  const file = 'one\ntwo\nthree\nfour now\nfive\nsix\nseven\neight';
-  expect(changed('four', 'four now', file)).toEqual([[1, ' ', 'one'], [2, ' ', 'two'], [3, ' ', 'three'], [4, '-', 'four'], [4, '+', 'four now'], [5, ' ', 'five'], [6, ' ', 'six'], [7, ' ', 'seven']]);
-  expect(changed('a\nb\nc', 'a\nX\nc')).toEqual([[2, '-', 'b'], [2, '+', 'X']]); // Not found in the file: without what stands around it.
-  expect(changed('gone\n', '', 'rest')).toEqual([[1, '-', 'gone']]);
-  writeFileSync(join(dir, 'a.txt'), file);
-  const lines = change(shell({ action: 'edit', path: 'a.txt', old_text: 'four', new_text: 'four now' }), 'a.txt', dir, 40).map(bare);
-  expect(lines[0]).toBe('Updated a.txt +1 -1'); expect(lines[4]).toBe('  4 -four'.padEnd(40)); expect(lines[5]).toBe('  4 +four now'.padEnd(40));
+it('says what did not work, and what was stopped', () => {
+  const bad = { ...shell({ action: 'edit' }, '{"status":"error"}'), failed: true };
+  expect(bare(tally([bad]))).toBe('1 did not work');
+  expect(bare(tally([shell({ action: 'read' }), bad, { tool: 'Shell', args: { command: 'sleep 9' } }]))).toBe('Read 1 file, 1 did not work, 1 did not come to an end');
+  expect(bare(tally([{ ...shell({ command: 'false' }), failed: true }]))).toBe('Ran 1 shell command');
+});
+
+it('shows a change where it was made, whole lines, and what stands around it', async () => {
+  const path = join(dir, 'a.txt'), agent = new ShellAgent();
+  const edit = async (file: string, old_text: string, new_text: string, more = {}) => {
+    writeFileSync(path, file); const args = { action: 'edit', path, old_text, new_text, ...more };
+    return change({ tool: 'Shell', args, result: await agent.execute(args) }, 'a.txt', dir, 40).map(row => bare(row).trimEnd());
+  };
+  expect(await edit('one\ntwo\nthree\nfour\nfive\nsix\nseven\neight', 'four', 'four now')).toEqual(['Updated a.txt +1 -1', '  1  one', '  2  two', '  3  three', '  4 -four', '  4 +four now', '  5  five', '  6  six', '  7  seven']);
+  expect(await edit('return 1;\na\nb\nc\nreturn 0;\nd', 'return 0;', 'return 1;')).toEqual(['Updated a.txt +1 -1', '  2  a', '  3  b', '  4  c', '  5 -return 0;', '  5 +return 1;', '  6  d']);
+  expect(await edit('one\ntwo\nthree\nfour\nfive', 'four\n', '')).toEqual(['Updated a.txt -1', '  1  one', '  2  two', '  3  three', '  4 -four', '  4  five']);
+  expect(await edit('a\r\nlong x\r\nb', 'x\nb', 'y\nb')).toEqual(['Updated a.txt +1 -1', '  1  a', '  2 -long x', '  2 +long y', '  3  b']);
+  expect(await edit('x\na\nx\nx', 'x', 'y', { replace_all: true })).toEqual(['Updated a.txt +3 -3 in 3 places, the first:', '  1 -x', '  1 +y', '  2  a', '  3  y', '  4  y']);
+  expect(changed('a\nb\nc', 'a\nX\nc')).toEqual([[0, '-', 'b'], [0, '+', 'X']]); // Nobody said where: no number.
+  expect(changed('b', 'X', { line: 9, column: 1 }, 'other\nnow')).toEqual([[9, '-', 'b'], [9, '+', 'X']]); // The file is another one since.
   expect(change(shell({ action: 'write', path: 'b.txt', content: 'x\ny\n' }), 'b.txt', dir, 20).map(bare)).toEqual(['Wrote b.txt 2 lines', '  1 +x'.padEnd(20), '  2 +y'.padEnd(20)]);
+});
+
+it('of a very long line, shows where it was changed', () => {
+  const long = 'word '.repeat(40_000), rows = painted([[1, '-', `${long}old${long}`], [1, '+', `${long}new${long}`]], 60).map(bare);
+  expect(rows.length).toBeLessThan(12); expect(rows.join('')).toContain('old'); expect(rows.join('')).toContain('new');
+  expect(painted(Array.from({ length: 24 }, (_, n) => [n + 1, '+', 'x'.repeat(5000)] as [number, '+', string]), 30).length).toBeLessThan(55);
 });
 
 it('no row is wider than there is room, and a long change is cut', () => {

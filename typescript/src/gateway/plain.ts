@@ -236,12 +236,17 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
 
 /** "My timers", "what reminders do I have?", "are there any alarms set". */
 const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms)|(?:what(?:'s|’s| is)|when(?:'s|’s| is)) my next (?:reminder|timer|alarm))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
+/** "How long is left on my timer?" */
+const LEFT = /^(?:how (?:long|much time)(?: is| do i have)?(?: left)? on (?:my|the) (timer|alarm)|when (?:does|will|is) (?:my|the) (timer|alarm) (?:end|ends|go off|over|up|done|finish))(?: now)?$/i;
+/** "What reminders do I have today?" */
+const DAY = /^(?:(?:(?:what|which|do i have|are there|have i) )?(?:any )?(?:reminders|alarms)(?: (?:do i have|are there|are set|come))?(?: set)?|(?:(?:what are|list|show(?: me)?) )?my (?:reminders|alarms))(?: for)? (today|tomorrow)$/i;
+const dayOf = (text: string) => DAY.exec(said(text).replace(/^please |,? please$/gi, ''))?.[1].toLowerCase();
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
   const rest = rests(text, reminders(askedIn.getStore()));
   const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : snoozes(text) && lastSaid(askedIn.getStore() ?? OWN) ? { action: 'snooze', query: text } : moves(text, reminders(askedIn.getStore())) ? { action: 'move', query: text } : rest ? { action: rest.back ? 'resume' : 'pause', query: text } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
-    : LIST.test(text) ? { action: 'list' } : undefined;
+    : LIST.test(text) ? { action: 'list' } : LEFT.test(said(text)) ? { action: 'list', what: /timer/i.test(text) ? 'timer' : 'alarm' } : dayOf(text) ? { action: 'list', when: dayOf(text) } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 
@@ -306,6 +311,21 @@ const LISTS = '(?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|chr
 const LISTED = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
 /** "Take milk off my shopping list", "remove milk from my shopping list". */
 const TAKEN = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:take|remove|delete|cross|tick|check)\s+(?:off\s+)?(\S[^\n]{0,200}?)\s+(?:off(?: of)?|from)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
+/** "What's on my shopping list?" */
+const ON_LIST = new RegExp(String.raw`^(?:(?:what(?:'s|’s| is)(?: still| left)? on|show(?: me)?|read(?: me)?|tell me) )?(my|our) (${LISTS})$`, 'i');
+const onList = (text: string) => ON_LIST.exec(said(text).replace(/^(?:can|could) you (?:please )?|^please |,? please$/gi, ''));
+const listed = (list: string) => list.toLowerCase().replace(/[- ]|list$/g, '');
+/** What was put on that list, the newest first; what else is remembered about it, in other words ("the user's shopping list: milk"); and whether that is all for certain. */
+async function listOf(list: string, agents: Tools): Promise<{ things: string[]; others: string[]; all: boolean }> {
+  const is = new RegExp(`^on (?:my|our) (${LISTS}): (.+)$`, 'i'), things = new Set<string>(), others = new Set<string>(); let all = true;
+  // "Watchlist" and "watch list" are two different words to the memory.
+  for (const name of new Set([list, list.replace(/ ?list$/i, ' list'), list.replace(/ ?list$/i, 'list')])) try {
+    const it = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: `what is on my ${name}?` })) as { status?: string; matches?: { message: string; relevance: number }[]; more?: number };
+    if (it.status === 'error' || !Array.isArray(it.matches) || it.more) all = false;
+    for (const { message, relevance } of it.matches ?? []) { const on = is.exec(message); if (on) { if (listed(on[1]) === listed(list)) things.add(on[2]); } else if (relevance === 1) others.add(message); }
+  } catch { all = false; }
+  return { things: [...things], others: [...others], all };
+}
 /** Two wishes in one sentence, and work on a program. */
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
@@ -342,9 +362,10 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
 /** "Delete my note about the milk": what "forget the milk" does, which asks when more than one fits. Not "on" or "with": the note on the fridge is a place, and gone is gone. */
 const NOTE_OFF = /^(?:(?:can|could) you )?(?:please )?(?:delete|remove|erase) (?:my|the|that) (?:note|memory) (?:about|saying|that says) (\S.{0,200})$/i;
 const noteOff = (text: string) => { const words = NOTE_OFF.exec(said(text).replace(/,? (?:please|now|again|thanks|thank you)$/i, ''))?.[1]; return words && !MORE.test(words) && !/\band (?:push|commit|run|restart|deploy|send|update|fix|write|add)\b/i.test(words) ? words : undefined; };
+for (const day of ['today', 'tomorrow']) USUAL.push([new RegExp(`^(?:what(?:'s|’s| is) (?:on|planned|on my (?:list|agenda|plate))(?: for)? ${day}|what (?:do i have|have i got)(?: (?:on|planned|to do))?(?: for)? ${day}|(?:do i have|is there|have i got) anything(?: (?:on|planned|to do))?(?: for)? ${day}${day === 'today' ? '|how does my day look|what does my day look like|my day' : ''})$`, 'i'), 'Reminder', { action: 'list', when: day }]);
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 
-export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text) || !!noteOff(text); };
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text) || !!noteOff(text) || !!onList(text); };
 /** "Note: buy stamps", "don't forget that Kim is away". Without a time it is no reminder; kept, it can be asked for. */
 const NOTE = /^(?:please\s+)?(?:(?:make a |take a )?note(?: to self)?(?:\s*:\s*|\s+that\s+)|(?:do not|don['’]t) forget\s+(?:that\s+|(?=to\s)))(\S[^\n]{1,300})$/i;
 const DO = /^(?:please\s+)?(?:do not|don['’]t) forget\s+to\s/i;
@@ -360,9 +381,19 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
     let it: Record<string, unknown> | null | undefined;
     try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
     if (it?.status === 'error' || it?.error || it?.ok === false) return;
-    return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
+    // "What do I have to do today?" means the to-do list too.
+    const list = look?.[2]?.when === 'today' ? await listOf('to-do list', agents) : undefined, todo = list?.things.length ? `\n\nOn your to-do list:\n${list.things.map(one => `- ${one}`).join('\n')}${list.all ? '' : '\nThere may be more.'}` : '';
+    return (typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did)) + todo; // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
   }
   if (!agents.has('Memory')) return;
+  const [, ours, which] = onList(text) ?? [];
+  if (which && !fromElsewhere()) {
+    const { things, others, all } = await listOf(which, agents), your = `${ours.toLowerCase() === 'our' ? 'our' : 'your'} ${which.toLowerCase()}`;
+    if (things.length) return `On ${your}:\n${things.map(one => `- ${one}`).join('\n')}${others.length ? `\n\nI also remember:\n${others.map(one => `- ${one}`).join('\n')}` : ''}${all ? '' : '\nThere may be more.'}`;
+    if (others.length) return `I remember:\n${others.map(one => `- ${one}`).join('\n')}${all ? '' : '\nThere may be more.'}`;
+    // Said only when it is certain.
+    return all ? `Nothing is on ${your}. To put something on it: add ${/shop|groc/i.test(which) ? 'milk' : 'call Kim'} to my ${which.toLowerCase()}` : undefined;
+  }
   const note = noteOf(text);
   if (note) {
     // "Don't forget to call Kim at 5pm" wants to be reminded, and only a time can do that. What Reminder asks back ("Morning or evening?") is told: later could be too late.

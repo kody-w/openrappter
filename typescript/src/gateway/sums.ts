@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { MONTHS } from './reminders.js';
+import { MONTHS, spanOf, timeFrom } from './reminders.js';
 
 /** Sums and days on the calendar, done without an AI. Only what can be read in one way: "9/11" and "24/7" are no sums. */
 const NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+`;
@@ -196,8 +196,15 @@ function chance(text: string): string | undefined {
   return;
 }
 
+/** "How long until 5 pm?": only where the clock is said in full. */
+function untilClock(text: string, now: Date): string | undefined {
+  const at = /^how (?:long|many (?:hours|minutes)|much time)(?: (?:is it|is there|are there|is left|are left|left|do i have|do we have))? (?:until|till|til|to|before) ((?:tomorrow (?:at )?)?(?:\d{1,2}(?::\d\d)? ?[ap]\.?m\.?|\d{1,2}:\d\d|noon|midnight))$/i.exec(text)?.[1], tomorrow = at && /^tomorrow (?:at )?/i.exec(at)?.[0];
+  const then = at && timeFrom(`${tomorrow ? 'tomorrow ' : ''}at ${at.slice(tomorrow?.length ?? 0)}`, now);
+  return then && then > now ? `${spanOf(then.getTime() - now.getTime())}, until ${then.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${then.getDate() === now.getDate() || /midnight/i.test(at) ? '' : ' tomorrow'}.` : undefined;
+}
+
 export function reckon(message: string, now = new Date()): string | undefined {
   if (message.length > 200 || /[\r\n]/.test(message.trim()) || /[\d)]\s*!/.test(message)) return; // "3!" is 6, or only loud.
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '').replace(/\s+/g, ' ');
-  return sum(text) ?? convert(text) ?? calendar(text, now) ?? elsewhere(text, now) ?? chance(text);
+  return sum(text) ?? convert(text) ?? calendar(text, now) ?? untilClock(text, now) ?? elsewhere(text, now) ?? chance(text);
 }

@@ -104,6 +104,13 @@ export const DUAL_USE_BINS = new Set([
   'date', 'sort', 'uniq',
 ]);
 
+/**
+ * A name is on the safe list for the program the system has under it. `./ls` is some file, `PATH=. ls` can be one too, and
+ * `./a=b ls` starts `./a=b`.
+ */
+const notByName = (cmd: string, binary: string) =>
+  /^(?:(?:\/usr)?\/bin\/)?([\w.+-]+)(?=[ \t]|$)/.exec(cmd.replace(/^[ \t]+/, ''))?.[1] === binary ? undefined : `this may not be the usual ${binary}`;
+
 // Injection detection patterns
 // ORDER MATTERS: more specific patterns must come before general ones
 // (e.g. || before |, && checked separately)
@@ -160,13 +167,11 @@ export class ExecSafety {
   }
 
   /**
-   * Normalize a command string for consistent safety checks and approval
-   * matching: trims outer whitespace and collapses internal whitespace runs
-   * to a single space. Does NOT alter casing or content otherwise, since
-   * shell commands are case-sensitive.
+   * The command without the blanks around it. Nothing inside is changed: what is checked, approved and run must be the
+   * same words. A line break that was turned into a blank here once hid a second command.
    */
   normalizeCommand(cmd: string): string {
-    return cmd.trim().replace(/\s+/g, ' ');
+    return cmd.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
   }
 
   /**
@@ -190,7 +195,7 @@ export class ExecSafety {
       }
     }
 
-    const risk = binary === 'git' ? gitRisk(cmd) : undefined;
+    const risk = binary === 'git' ? gitRisk(cmd) : notByName(cmd, binary);
     const dualUse = DUAL_USE_BINS.has(binary) || !!risk;
 
     // Check if binary is in safe list

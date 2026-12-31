@@ -158,6 +158,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     const normalized = this.execSafety.normalizeCommand(command);
+    command = normalized; // These words are checked, and these run.
     const safety = this.execSafety.checkCommand(normalized);
 
     const git = safety.binary === 'git';
@@ -286,7 +287,7 @@ export class ShellAgent extends BasicAgent {
       const done = replaced(text, old, neu, all);
       if ('problem' in done) return JSON.stringify({ status: 'error', message: done.problem });
       await fs.writeFile(resolvedPath, done.text);
-      return JSON.stringify({ status: 'success', path: resolvedPath, message: `Changed ${done.count === 1 ? 'one place' : `${done.count} places`} in ${resolvedPath}` });
+      return JSON.stringify({ status: 'success', path: resolvedPath, message: `Changed ${done.count === 1 ? 'one place' : `${done.count} places`} in ${resolvedPath}`, places: done.count, line: done.line, column: done.column });
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       return JSON.stringify({ status: 'error', message: err.code === 'ENOENT' ? `File not found: ${filePath}` : err.message });

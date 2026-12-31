@@ -52,6 +52,20 @@ it("says what Memory found once, without what only programs need", () => {
   expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
 });
 
+it('shows a list of things with a name as lines, and loses nothing of them', () => {
+  expect(readable(JSON.stringify({ status: 'success', message: 'Two skills.', ready: [{ name: 'git', description: 'Works with git.' }, { name: 'gh', description: 'GitHub', needs: ['gh', 'a sign-in'], is_new: true, none: null }] })))
+    .toBe('Two skills.\n\nready:\n- git: Works with git.\n- gh: GitHub (needs: gh; a sign-in, is new: true)');
+  expect(readable(JSON.stringify([{ title: 'One', score: 0 }]))).toBe('- One (score: 0)');
+  expect(readable(JSON.stringify([{ name: 'a', title: 'A', description: '' }]))).toBe('- a (title: A)');
+  // Without a name, or mixed, as before.
+  expect(readable(JSON.stringify({ parts: [{ size: 1 }] }))).toBe('parts: [{"size":1}]');
+  expect(readable(JSON.stringify([{ name: 'a' }, 'b', null]))).toBe('- {"name":"a"}\n- b\n- null');
+  // A long one keeps every name instead of losing its end, and a short one every word.
+  const many = Array.from({ length: 50 }, (_, i) => ({ name: `skill${i}`, description: 'word '.repeat(60) }));
+  expect(readable(JSON.stringify({ many }))).toContain('- skill49: word');
+  expect(readable(JSON.stringify([many[0]]))).toBe(`- skill0: ${'word '.repeat(60)}`);
+});
+
 describe('the sentences an agent says for itself', () => {
   const board = (name: string, says: unknown) => ({ name, metadata: { name, says, parameters: { type: 'object', properties: { action: { type: 'string', enum: ['open', 'clear'] } }, required: ['action'] } } }) as unknown as BasicAgent;
   const open = { action: 'open' }, here = (...agents: BasicAgent[]) => new Map(agents.map(agent => [agent.name, agent]));

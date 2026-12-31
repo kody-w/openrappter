@@ -87,6 +87,8 @@ describe('a scheduled job without a model', () => {
     think = () => { throw gone(); };
     const lost = await go((await job('Gardener look')).id), poem = await go((await job('write a poem')).id);
     expect(lost).toMatchObject({ status: 'waiting', result: expect.stringContaining('If Gardener is meant as an agent: there is none of that name here now.') });
+    agents.set('Tidy', new Does('Tidy', () => ({ status: 'success' })));
+    expect((await go((await job('TIDY everything')).id))!.result).not.toContain('meant as an agent');
     expect(lost!.result).not.toContain('needs none'); expect(poem!.result).toContain('needs none');
   });
 

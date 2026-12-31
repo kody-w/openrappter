@@ -46,7 +46,9 @@ const installed = [dirname(process.execPath), '/usr/local/bin', '/opt/homebrew/b
 /** Speaks to it as Claude Code does. `installer`: what the installer does. */
 async function talk(installer: string, act: (ask: (method: string, params?: object) => Promise<Record<string, never>>, told: string[]) => Promise<void>, bins: string[] = []) {
   const file = join(dir, 'installer.sh'); writeFileSync(file, `#!/usr/bin/env bash\n${installer}\n`);
-  const child = spawn(process.execPath, [join(plugin, 'start.mjs')], { stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot, PATH: [...bins, ...windows ? [] : ['/usr/bin', '/bin']].join(windows ? ';' : ':'), HOME: dir, USERPROFILE: dir, OPENRAPPTER_INSTALLER: pathToFileURL(file).href } });
+  const has = join(dir, 'has'); mkdirSync(has, { recursive: true }); // What a computer has that is ready for it. npm knows no openrappter.
+  for (const name of ['git', 'make', 'g++', 'npm', 'xcode-select']) writeFileSync(join(has, name), '#!/bin/sh\n[ "$1" != ls ]\n', { mode: 0o755 });
+  const child = spawn(process.execPath, [join(plugin, 'start.mjs')], { stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot, PATH: [...bins, has, ...windows ? [] : ['/usr/bin', '/bin']].join(windows ? ';' : ':'), HOME: dir, USERPROFILE: dir, OPENRAPPTER_INSTALLER: pathToFileURL(file).href } });
   const wait = new Map<number, (it: Record<string, never>) => void>(), told: string[] = [], ended = new Promise(done => { child.on('exit', done); }); let id = 0;
   createInterface({ input: child.stdout }).on('line', line => { const it = JSON.parse(line) as { id?: number; method?: string; result?: never; error?: never }; if (it.id) wait.get(it.id)?.(it.result ?? it.error!); else told.push(it.method!); });
   const ask = (method: string, params: object = {}) => new Promise<Record<string, never>>(done => { wait.set(++id, done); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
@@ -72,7 +74,30 @@ it.skipIf(installed || windows)('says what the installer said when it fails, and
   });
 }, 20_000);
 
-it.skipIf(installed)('renews one that is too old for it, by the same tool', () => talk('', async ask => { expect(JSON.stringify(await ask('tools/list'))).toContain('too old'); }, [npm('old', false)]));
+const half = () => `mkdir -p "${join(dir, '.openrappter', 'typescript', 'dist', 'mcp')}"; echo > "${join(dir, '.openrappter', 'typescript', 'dist', 'index.js')}"; echo > "${join(dir, '.openrappter', 'typescript', 'dist', 'mcp', 'door.js')}"`;
+it.skipIf(installed || windows)('goes on when the window is closed, and the next window waits for the same one', async () => {
+  const slow = `echo x >> "${dir}/began"; sleep 2; ${half()}; echo end >> "${dir}/began"; exit 1`;
+  await talk(slow, async ask => { void ask('tools/call', { name: 'install' }); while (!existsSync(join(dir, 'began'))) await new Promise(next => { setTimeout(next, 50); }); });
+  await talk(slow, async ask => {
+    expect(JSON.stringify(await ask('tools/list'))).toContain('being installed on this computer now');
+    expect((await ask('tools/call', { name: 'install' })).isError).toBe(true);
+  });
+  expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nend\n');
+  await talk('exit 1', async ask => { expect(names(await ask('tools/list'))).toEqual(['install']); }); // What failed late is there by its files, and still none.
+}, 20_000);
+
+it.skipIf(installed || windows)('says so when it is installed and does not start', async () => {
+  await talk(`${half()}; mkdir "${dir}/.openrappter/typescript/bin"; echo 'console.error("broken inside"); process.exit(3)' > "${dir}/.openrappter/typescript/bin/openrappter.mjs"`, async ask => {
+    const it = await ask('tools/call', { name: 'install' }); expect(it.isError).toBe(true); expect(JSON.stringify(it)).toContain('broken inside');
+  });
+}, 20_000);
+
+it.skipIf(installed || windows)('begins nothing where something is here already or a program is missing', async () => {
+  const ran = join(dir, 'ran'), none = async (says: string, bins?: string[]) => { await talk(`echo > "${ran}"`, async ask => { const it = await ask('tools/call', { name: 'install' }); expect(it.isError).toBe(true); expect(JSON.stringify(it)).toContain(says); }, bins); expect(existsSync(ran)).toBe(false); };
+  await none('raptr update', [npm('old', false)]);
+  mkdirSync(join(dir, 'broken')); writeFileSync(join(dir, 'broken', 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); await none('Git (git-scm.com)', [join(dir, 'broken')]);
+  mkdirSync(join(dir, '.openrappter', 'typescript'), { recursive: true }); await none('stays as it is');
+}, 20_000);
 
 it('is found by its marketplace, and brings only what it names', () => {
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, never>, market = read(join(root, '.claude-plugin', 'marketplace.json')) as unknown as { plugins: { name: string; source: string }[] };

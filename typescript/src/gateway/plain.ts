@@ -131,7 +131,7 @@ export function readable(result: unknown): string {
   // What Memory found stands in its words already; the rest is for programs.
   const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
   const forPrograms = String(o.key).startsWith('mem_') || Array.isArray(o.memories) && !o.memories.length && o.count === 0 || o.duplicate === true || Object.values(o).some(again);
-  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'more', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'more', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next', 'quiet'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
   return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : named(v) ? `\n${plain(k)}:\n${named(v)}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MOST) || 'Done.';
 }
 

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
+import { matchAndExecuteAgent } from '../chat.js';
 import { asked, plainChat, readable, recollect, remembered, own, said, sayings, typed } from './plain.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
@@ -23,6 +24,22 @@ it('answers a question from memory without an AI, and only when the memory is ab
   for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
   expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
   expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
+});
+
+it('says honestly that one sentence does not take every memory away', async () => {
+  const typedIn = (words: string) => matchAndExecuteAgent(words, agents, true).then(it => it === null ? null : JSON.parse(it).message as string); // At the command line, without an AI.
+  expect(await typedIn('forget everything')).toContain('There is nothing to forget');
+  for (let i = 1; i < 13; i++) await tell({ action: 'remember', message: `box number ${i} is blue` });
+  for (const words of ['forget everything', 'Forget everything you know about me.', 'forget all my memories', 'delete my memories', 'please clear your memory!', 'erase all of my memories']) {
+    const said = await typedIn(words);
+    expect(said, words).toContain('I forgot nothing yet'); expect(said, words).toContain('I remember 12 things'); expect(said, words).toContain('and 2 more');
+  }
+  expect((await tell({ action: 'forget', query: 'everything', all: true })).message).toContain('I forgot nothing yet');
+  expect((await tell({ action: 'list' })).count).toBe(12);
+  await tell({ action: 'remember', message: 'everything' }); // A memory with those very words is that one.
+  expect((await tell({ action: 'forget', query: 'forget everything' })).message).toBe('Forgotten: "everything"');
+  for (const words of ['delete my memory card photos', 'clear the memory of the printer']) expect(await typedIn(words), words).toBeNull();
+  expect((await tell({ action: 'list' })).count).toBe(12);
 });
 
 it('says what it remembers, and forgets one thing at a time', async () => {

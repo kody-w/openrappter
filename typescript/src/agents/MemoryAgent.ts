@@ -34,6 +34,9 @@ const everywhere = new Set(('the a an and or of to in on at for with from by as 
   'i me my mine you your they them their he she his her we us our user s t what who whom whose which when where why how ' +
   'about all any everything anything something know known remember remembered memory memories tell').split(' '));
 
+/** "Everything", "it all", "all my memories", "everything you know about me": no words of one memory. */
+const EVERYTHING = /^(?:everything|it all|all|(?:all )?(?:of )?(?:my|your|the|our)? ?memor(?:y|ies))(?: (?:that )?(?:you|we)(?: have| ever)? (?:know|remember|remembered|saved|stored|learned))?(?: (?:about|of) (?:me|us))?(?: please)?$/;
+
 /** The words that say what a text is about. */
 const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
@@ -357,6 +360,17 @@ export class MemoryAgent extends BasicAgent {
       });
     }
     const toDelete = found.map(([key]) => key);
+
+    // "Forget everything": no memory says that, and "none found" would sound as if there were none. One sentence takes nothing away for good.
+    if (!found.length && EVERYTHING.test(asked)) {
+      const there = Object.values(memory).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      const short = (text: string) => text.length > 100 ? `${text.slice(0, 100)}...` : text;
+      return JSON.stringify({
+        status: 'info',
+        message: !there.length ? 'There is nothing to forget: no memories are stored.'
+          : `I forgot nothing yet, because it cannot be brought back. ${there.length === 1 ? 'I remember one thing' : `I remember ${there.length} things`}. To take one away, say "forget" and its own words:\n${there.slice(0, 10).map(it => `• ${short(it.message)}`).join('\n')}${there.length > 10 ? `\nand ${there.length - 10} more` : ''}`,
+      });
+    }
 
     if (toDelete.length === 0) {
       return JSON.stringify({

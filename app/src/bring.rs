@@ -18,7 +18,7 @@ pub const THERE: &str = "gateway:";
 static ONE: Mutex<()> = Mutex::new(());
 
 fn record(home: &Path) -> PathBuf { home.join("mind").join("brought.json") }
-fn mark(words: &str) -> String { crate::premium::sha256_hex(words.trim().as_bytes())[..16].to_string() }
+pub fn mark(words: &str) -> String { crate::premium::sha256_hex(words.trim().as_bytes())[..16].to_string() }
 fn key(words: &str) -> String { format!("window_{}", mark(words)) }
 
 /// The gateway's memory. Err when there is one that cannot be read: it is never written over.
@@ -97,13 +97,16 @@ pub fn which_stayed(home: &Path, asked: &str) -> Option<String> {
     let asks = |w: &String| !["what", "what's", "whats", "who", "where", "when", "which", "how", "tell", "do", "you", "your", "know", "can", "please", "person"].contains(&w.as_str());
     let q: std::collections::BTreeSet<String> = crate::factbook::stems(asked).into_iter().filter(asks).collect();
     if q.is_empty() { return None; }
-    // One noted just now was not looked at yet (bring): it is looked at here.
-    let stays = |w: &str| match seen.get(&mark(w)) {
-        Some(v) => v == "stays here",
-        None => crate::one_mind::each_plain(&[w], &crate::brainstem::python()).is_none_or(|v| v.contains(&false)),
-    };
-    let words = here(home).into_iter().map(|k| (crate::factbook::stems(&k.words).intersection(&q).count(), k.words))
-        .filter(|(n, w)| (*n >= 2 || *n == q.len()) && stays(w)).max_by_key(|(n, _)| *n)?.1;
+    let mut near: Vec<(usize, String)> = here(home).into_iter().map(|k| (crate::factbook::stems(&k.words).intersection(&q).count(), k.words))
+        .filter(|(n, w)| (*n >= 2 || *n == q.len()) && seen.get(&mark(w)).is_none_or(|v| v == "stays here")).collect();
+    // One noted just now was not looked at yet (bring): it is looked at here, all of them in one go.
+    let new: Vec<&str> = near.iter().map(|(_, w)| w.as_str()).filter(|w| !seen.contains_key(&mark(w))).collect();
+    if !new.is_empty() {
+        let goes: Vec<String> = crate::one_mind::each_plain(&new, &crate::brainstem::python()).unwrap_or_default()
+            .iter().zip(&new).filter(|(v, _)| **v).map(|(_, w)| w.to_string()).collect();
+        near.retain(|(_, w)| !goes.contains(w));
+    }
+    let words = near.into_iter().max_by_key(|(n, _)| *n)?.1;
     Some(FactBook::for_this_mind(home).facts().into_iter().rfind(|f| theirs(f) == words).unwrap_or(words))
 }
 

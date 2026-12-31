@@ -274,7 +274,25 @@ fn what_is_to_be_remembered_here_is_written_down_here() {
     assert!(l.contains("6633"), "{l}");
     assert!(matches!(before_ask(&r.home, "That's wrong, it's 7744"), Turn::Local(_)));
     assert!(book(&r.home).contains("alarm code is 7744") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
+    assert!(matches!(before_ask(&r.home, "thanks"), Turn::Mind(_)) && matches!(before_ask(&r.home, "That\u{2019}s wrong. It\u{2019}s 8855."), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 8855"), "{}", book(&r.home));
     assert!(matches!(before_ask(&r.home, "Forget my alarm code"), Turn::Local(_)) && !book(&r.home).contains("alarm"), "{}", book(&r.home));
+    // Only the line that was spoken of is touched, however it is written, and never because of one word in common.
+    let b = FactBook::for_this_mind(&r.home);
+    b.add("my favorite color is blue");
+    assert!(matches!(before_ask(&r.home, "Remember that the wifi password: abc"), Turn::Local(_)));
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's def"), Turn::Local(_)));
+    assert!(book(&r.home).contains("wifi password: def") && book(&r.home).contains("color is blue") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
+    b.add("the time of my chemo appointment is 3 pm");
+    assert!(matches!(before_ask(&r.home, "What time is it?"), Turn::Local(_)));
+    before_ask(&r.home, "That's wrong, it's 5 pm");
+    assert!(book(&r.home).contains("appointment is 3 pm"), "{}", book(&r.home));
+    // The mark says nothing about the line, and one that is gone is not corrected.
+    before_ask(&r.home, "Remember that my door code is 12.");
+    let kept: String = std::fs::read_dir(r.home.join("memory")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "it")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(!kept.is_empty() && !kept.contains("door") && !kept.contains("12."), "{kept}");
+    b.write(&b.facts().into_iter().filter(|f| !f.contains("door")).collect::<Vec<_>>());
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 13"), Turn::Mind(_)));
     assert_eq!(std::fs::read_dir(r.home.join("memory")).unwrap().count(), 1, "no copy is left behind");
     // Whoever is careful keeps all of it here, beside a gateway too.
     std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();

@@ -31,6 +31,7 @@ import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
+import { HandedBack, handed, handTool, offering } from './hands.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
@@ -313,10 +314,12 @@ const now = learn.getLoadedAgents();
     let maxRounds = this.config.maxToolRounds ?? 10;
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
+    let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
       const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
+      if (hands.length) tools.unshift(handTool(hands));
 
       let response;
       try {
@@ -335,6 +338,15 @@ const now = learn.getLoadedAgents();
 
       // If the LLM responded with tool calls, execute them
       if (response.tool_calls && response.tool_calls.length > 0) {
+        const hand = hands.length ? handed(response.tool_calls, hands) : undefined;
+        if (hand) {
+          const from = history.indexOf(userMessage);
+          if (from >= 0) history.splice(from); // It comes back with its answer (`recall`), or it was private there.
+          throw new HandedBack(hand.name);
+        }
+        // Once something was done here, giving it away would do it a second time.
+        if (!response.tool_calls.every(tc => this.opens(tc.function.name))) hands = [];
+
         // Add assistant message with tool calls to history
         add(history, {
           role: 'assistant',
@@ -575,8 +587,9 @@ const now = learn.getLoadedAgents();
     return typeof (this.provider as any).chatStream === 'function';
   }
 
-  /** Bring back what was said before, unless this conversation is still in mind. */
-  recall(key: string, history: Pick<Message, 'role' | 'content'>[]): void {
+  /** Bring back what was said before, unless this conversation is still in mind: then only what was `missed`, answered elsewhere since. */
+  recall(key: string, history: Pick<Message, 'role' | 'content'>[], missed: Pick<Message, 'role' | 'content'>[] = []): void {
+    this.conversations.get(key)?.push(...missed);
     // The first entry is the system prompt, written anew for every message.
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
   }

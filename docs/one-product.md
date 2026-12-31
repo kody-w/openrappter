@@ -73,7 +73,8 @@ Read in the code of both, not yet run.
 - **Four things the gateway drops without a word:** the key that keeps a question from being answered twice, whether the person sits here, the picture of the window in front, and which rappter is meant.
 - **A gateway with a password** refuses the window, which sends none.
 - **Private stays home.** The app promises that a password or a bank number goes to no account. From this step on the gateway has to keep that promise, before the window asks it anything. It may not get weaker on the way.
-- **The app's hands:** files, calendar, mail, forms and buttons, with the permissions a Mac asks for. The gateway runs them or has its own.
+- **The app's hands:** files, calendar, mail, forms and buttons, with the permissions a Mac asks for. The window tells them with each question (`hands`), and the
+  gateway gives the question back when it needs one. So they stay where the permissions and the private gate are, until the gateway runs them itself.
 - **Without an AI** the window still tells the time, takes notes and answers what it knows. That stays so, from the gateway.
 
 ### What is copied in step 4

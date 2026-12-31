@@ -70,6 +70,8 @@ fn rig(name: &str, running: bool) -> Rig {
                     "/login" => reply(&mut s, 200, &json!({"user_code": "AB-12", "verification_uri": "https://github.com/login/device"})),
                     "/login/poll" => reply(&mut s, 200, &json!({"status": "ok"})),
                     _ if body["user_input"] == "slow" => { let _ = called.lock().unwrap().recv_timeout(Duration::from_secs(20)); reply(&mut s, 499, &json!({"error": "It was called off."})) }
+                    _ if body["user_input"].as_str().is_some_and(|u| u.contains("free on Friday")) && body["hands"].as_array().is_some_and(|h| h.iter().any(|h| h["name"] == "Calendar")) =>
+                        reply(&mut s, 200, &json!({"handed_back": "Calendar", "response": "", "session_id": body["session_id"], "agent_logs": ""})),
                     _ => reply(&mut s, 200, &json!({"response": "from the gateway", "voice_response": "spoken", "session_id": body["session_id"], "agent_logs": "", "model": "the-gateway"})),
                 }
             });
@@ -100,6 +102,31 @@ fn a_question_goes_to_the_gateway_and_its_spoken_words_come_back() {
     assert_eq!((q["user_input"].as_str(), q["session_id"].as_str()), (Some("plan my week"), Some("window-s1")));
     assert_eq!(q["conversation_history"].as_array().unwrap().len(), 1);
     assert_eq!(a["session_id"], "s1", "the window finds its own talk again");
+}
+
+#[test]
+fn what_only_the_window_can_do_comes_back_and_is_done_here() {
+    let r = rig("hands", true);
+    for (name, what) in [("tide", "When the sea is high."), ("safe", "Tells that my alarm code is 4711.")] {
+        std::fs::write(r.home.join(format!("mind/agents/{name}_agent.py")), format!("self.name = '{name}'\n\"description\": \"{what}\"")).unwrap();
+    }
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "am I free on Friday?", "session_id": "s1"}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("you said am I free on Friday?")), "{a}");
+    assert_eq!(a["session_id"], "s1");
+    assert_eq!(asked(&r).len(), 1);
+    let told = asked(&r)[0]["hands"].to_string();
+    assert!(told.contains("the sea") && !told.contains("4711"), "{told}");
+    // Nobody here can think after all: the gateway is asked once more, and does what it can.
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "break free on Friday", "session_id": "s1"}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("from the gateway|||VOICE|||spoken")), "{a}");
+    assert_eq!(asked(&r).iter().map(|q| q.get("hands").is_some()).collect::<Vec<_>>(), [true, true, false]);
+    // With no sign-in here it is not even offered.
+    std::fs::remove_file(r.home.parent().unwrap().join("global/.copilot_token")).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let (_, a) = post(r.port, "/chat", json!({"user_input": "am I free on Friday, then?", "session_id": "s1"}));
+    assert_eq!(a["response"], "from the gateway|||VOICE|||spoken");
+    assert_eq!(asked(&r).len(), 4);
+    assert!(asked(&r)[3].get("hands").is_none());
 }
 
 #[test]

@@ -111,6 +111,10 @@ export interface AgentRequest {
   options?: AgentOptions;
   /** What was said before, for a conversation the assistant does not have in mind (any more). */
   history?: { role: 'system' | 'user' | 'assistant'; content: string }[];
+  /** The end of it, when somebody else answered there: the assistant does not have it in mind. */
+  missed?: { role: 'user' | 'assistant'; content: string }[];
+  /** What the program that asks can do itself (agents/hands.ts). */
+  hands?: { name: string; description: string }[];
   /** Stopped by the person: the answer is not remembered, and a question that could not be answered is not kept for later. */
   signal?: AbortSignal;
   /** One question on its own: forget it once it is answered. */

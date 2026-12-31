@@ -45,7 +45,8 @@ import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat, modelUnavailable, putAside } from './later.js';
 import { Shares } from './share.js';
-import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
+import { HandedBack } from '../agents/hands.js';
+import { asMessages, since, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
 
 const DEFAULT_PORT = 18790;
 const DEFAULT_HEARTBEAT_INTERVAL = 30000;
@@ -64,6 +65,7 @@ const chatQuestion = z.object({
   user_input: words.optional(), message: words.optional(), query: words.optional(),
   conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
   session_id: z.string().trim().min(1).max(200).nullish(),
+  hands: z.array(z.object({ name: z.string().regex(/^[A-Za-z][\w-]{0,63}$/), description: z.string().trim().min(1).max(400) })).max(60).nullish(),
 }).refine(q => q.user_input ?? q.message ?? q.query);
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
@@ -1231,8 +1233,8 @@ export class GatewayServer {
 
   private async think(asked: unknown, signal?: AbortSignal): Promise<Answer> {
     const read = chatQuestion.safeParse(asked);
-    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }.' } };
-    const { conversation_history: told, session_id: id } = read.data;
+    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }, and hands one of { name, description }.' } };
+    const { conversation_history: told, session_id: id, hands } = read.data;
     const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
     // More room than for the plain `agent` method: a person can sit behind a program that talks through here.
@@ -1253,6 +1255,10 @@ export class GatewayServer {
     const earlier = id && this.sessionStore.has(id) ? [] : asMessages(id && readTranscript(this.home(), id)?.turns || told);
     if (!id) said.push(...earlier);
     else if (earlier.length) this.storeSession({ ...this.newSession(id), messages: earlier });
+    // Answered where it was asked since (`handed_back`), and never here: whoever keeps the conversation tells it with the next question.
+    const missed = id ? since(told, this.sessionStore.get(id)?.messages ?? []) : [];
+    const now = missed.length ? this.sessionStore.get(id!) : undefined;
+    if (now) this.storeSession({ ...now, messages: [...now.messages, ...missed] });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
     const history = (kept.length && !(earlier.length && told.length) ? kept : told).flatMap(({ role, content }) =>
       // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
@@ -1265,7 +1271,8 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(signal ? { signal } : {}) });
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(hands?.length ? { hands } : {}),
+        ...(missed.length && !earlier.length ? { missed: missed.map(({ role, content }) => ({ role: role as 'user' | 'assistant', content })) } : {}), ...(signal ? { signal } : {}) });
       if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // No answer is kept. That it was asked stays in the talk.
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';
@@ -1277,6 +1284,14 @@ export class GatewayServer {
       return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: !!voiceText, model, requested_model: this.modelName(),
         ...(voiceText ? { voice_response: voiceText } : {}) } };
     } catch (error) {
+      if (error instanceof HandedBack) {
+        // Not a word of it stays: it can turn out to be private there.
+        const session = id && !deleted() ? this.sessionStore.get(id) : undefined;
+        const rest = session?.messages.filter(m => !said.includes(m)) ?? [];
+        if (rest.length) this.storeSession({ ...session!, messages: rest });
+        else if (session) { this.sessionStore.delete(session.id); this.saveSessions(); }
+        return { status: 200, answer: { handed_back: error.hand, response: '', session_id: sessionId, agent_logs: '' } };
+      }
       return { status: 502, answer: { error: error instanceof Error ? error.message : 'The assistant could not answer' } };
     }
   }

@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Once } from '../once.js';
+import { HandedBack } from '../../agents/hands.js';
 import { GatewayServer } from '../server.js';
+import { readTranscript } from '../transcript.js';
 import type { AgentRequest } from '../types.js';
 
 let server: GatewayServer, home: string, asked: AgentRequest[];
@@ -126,4 +128,32 @@ it('forgets old keys, and never one that is being answered', async () => {
   expect(asks).toBe(2);
   for (let i = 0; i < 300; i++) await once.ask(`n${i}`, 'q', yes, 11 * 60_000);
   expect(once.stop('waiting')).toBe(true);
+});
+
+it('gives a question back to the window that has the hand for it, keeps nothing of it, and hears of it with the next one', async () => {
+  const hands = [{ name: 'Calendar', description: 'What is on their week.' }];
+  let back = true;
+  server.setAgentHandler(async request => { asked.push(request); if (back && request.hands) throw new HandedBack('Calendar'); return { sessionId: request.sessionId!, content: `heard: ${request.message}` }; });
+  const ask = (user_input: string, conversation_history: object[] = [], with_ = true) => post('/chat', { user_input, session_id: 'window-1', conversation_history, ...(with_ ? { hands } : {}) });
+  // The first question of a talk: no empty talk is left behind.
+  expect(await ask('am I free on Friday?')).toEqual({ status: 200, body: { handed_back: 'Calendar', response: '', session_id: 'window-1', agent_logs: '' } });
+  expect(asked[0].hands).toEqual(hands);
+  expect(readTranscript(home, 'window-1')).toBeUndefined();
+  back = false;
+  const said = [{ role: 'user', content: 'am I free on Friday?' }, { role: 'assistant', content: 'Yes.' }];
+  expect((await ask('then book it', said)).body.response).toBe('heard: then book it');
+  expect(asked[1]).toMatchObject({ history: said });
+  expect(asked[1].missed).toBeUndefined(); // It had nothing in mind yet: `history` is all of it.
+  const more = [...said, { role: 'user', content: 'then book it' }, { role: 'assistant', content: 'heard: then book it' }];
+  back = true;
+  expect((await ask('and Saturday?', more)).body.handed_back).toBe('Calendar');
+  back = false;
+  const here = [{ role: 'user', content: 'and Saturday?' }, { role: 'assistant', content: 'The dentist, at nine.' }];
+  await ask('who is that with?', [...more, ...here]);
+  expect(asked[3].missed).toEqual(here);
+  expect(asked[3].history).toEqual([...more, ...here]);
+  await ask('thanks', [...more, ...here, { role: 'user', content: 'who is that with?' }, { role: 'assistant', content: 'heard: who is that with? |||VOICE||| heard' }]);
+  expect(asked[4].missed).toBeUndefined();
+  expect(readTranscript(home, 'window-1')!.turns.map(t => t.content)).toEqual([...more, ...here].map(t => t.content).concat('who is that with?', 'heard: who is that with?', 'thanks', 'heard: thanks'));
+  expect((await post('/chat', { user_input: 'x', hands: [{ name: 'not a name', description: 'x' }] })).status).toBe(400);
 });

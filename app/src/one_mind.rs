@@ -73,9 +73,10 @@ pub struct Door {
 /// A sign-in under way: GitHub's code, when it was last looked at, and how it ended.
 struct Signing { with: crate::login::Started, began: Instant, looked: Instant, ended: Option<crate::login::Step> }
 
-/// How a chat went, beside its answer: what its abilities did, and whether no account at all could think.
+/// How a chat went, beside its answer: what its abilities did, whether no account at all could think, and the question as the
+/// gateway had it when that one gave it back.
 #[derive(Default)]
-struct Went { calls: Value, nobody: bool }
+struct Went { calls: Value, nobody: bool, back: Option<Value> }
 
 /// One send that carries a key (`idempotency_key`): what was asked, and the answer once there is one.
 struct Once { asked: String, at: Instant, answer: Mutex<Option<(u16, Value)>> }
@@ -325,6 +326,12 @@ impl Door {
                 if went.calls.as_array().is_none_or(|c| c.is_empty()) { return self.answer_once(ask, stop).0; }
             }
         }
+        // It was given back, and nobody here could think either. The gateway does what it can, sooner than nobody.
+        if let (Some(mut q), false) = (went.back, out.0 == 200 || off || went.calls.as_array().is_some_and(|c| !c.is_empty())) {
+            if let Some(q) = q.as_object_mut() { q.remove("hands"); }
+            let said = crate::gateway::chat(&self.home, q, ask.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()), stop);
+            if said.0 == 200 { return said; }
+        }
         if out.0 == 200 {
             let gone = self.learned.proven(&went.calls);
             if !gone.is_empty() { *self.health.lock().unwrap() = None; self.sy.log("ability.taken_back", json!({"names": gone})); }
@@ -372,11 +379,18 @@ impl Door {
         if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::in_use(&self.home) {
             // What is known here goes along the first time. When that fails nothing is lost: it is tried at the next question.
             if let Err(e) = crate::bring::bring(&self.home, |lines| each_plain(lines, &self.python)) { eprintln!("What I know could not be copied to the gateway: {e}"); }
-            if let Some(q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
-                // Whether something learned here is at fault is not said by an answer that came from there.
-                went.nobody = true;
-                // It keeps the talk, too.
-                return crate::gateway::chat(&self.home, q, ask["session_id"].as_str().filter(|s| !s.is_empty()), stop);
+            if let Some(mut q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
+                self.keep_in_step(); // Whether somebody is signed in here now.
+                // What this mind can do and that one can't. Only when somebody here could answer: not the small AI, which has no hands.
+                if self.signed_in() || self.minds.known().iter().any(|m| m.argv.is_some() && !m.here) { q["hands"] = json!(crate::hands::here(self.learned.dirs(), |lines| each_plain(lines, &self.python))); }
+                let out = crate::gateway::chat(&self.home, q.clone(), ask["session_id"].as_str().filter(|s| !s.is_empty()), stop);
+                if out.1["handed_back"].as_str().is_none_or(str::is_empty) {
+                    // Whether something learned here is at fault is not said by an answer that came from there.
+                    went.nobody = true;
+                    // It keeps the talk, too.
+                    return out;
+                }
+                went.back = Some(q);
             }
         }
         // The window leaves the fact book out when the gateway answers (companion.rs). What stays here is told of it here.

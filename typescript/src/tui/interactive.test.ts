@@ -272,7 +272,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('does nothing itself either when no AI answers a wish for a plan', async () => {
     let ran = 0, before = -1; class Oven extends BasicAgent { constructor() { super('Oven', { name: 'Oven', description: 'x', parameters: { type: 'object', properties: { action: { type: 'string', description: 'x', enum: ['heat'] } }, required: [] } }); } async perform() { ran++; return '{"status":"success"}'; } }
-    const { out } = await talk(async type => { await type('\x1b[Z'); await type('Oven heat\r'); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
+    const { out } = await talk(async (type, seen) => { await type('\x1b[Z'); await type('Oven heat\r'); await vi.waitFor(() => { expect(seen()).toContain('Nothing was done'); }, 5000); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); await vi.waitFor(() => { expect(ran).toBe(1); }, 5000); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
     expect(before).toBe(0); expect(ran).toBe(1); expect(out).toContain('Nothing was done');
   });
 
@@ -288,7 +288,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('has the notes of a project written with /init, and keeps the short word in the conversation', async () => {
     const getResponseStreaming = vi.fn(async () => answer('Written.')); await talk(async type => { await type('/init in German\r'); }, { getResponseStreaming });
-    const [said] = getResponseStreaming.mock.calls[0] as unknown[] as string[]; expect(said).toMatch(/^Write the notes that tell any AI how to work in this project\. They stand in .*(?:AGENTS|CLAUDE)\.md/); expect(said).toMatch(/The person adds: in German$/);
+    const [said] = getResponseStreaming.mock.calls[0] as unknown[] as string[]; expect(said).toMatch(/^Write the notes that tell any AI how to work in this project\. They stand in .*(?:AGENTS|CLAUDE)\.md\. Read that file first/); expect(said).toMatch(/The person adds: in German$/);
     expect(askedHere(home, process.cwd())).toEqual(['/init in German']);
   });
 

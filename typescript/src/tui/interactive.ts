@@ -270,12 +270,12 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     switch (command.toLowerCase()) {
       case '': case 'help': case '?': say(HELP); return false;
       case 'quit': case 'exit': case 'q': return true;
-      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); beside = ''; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
+      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); beside = ''; got = []; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
       case 'resume': {
         const all = kept(home).chats.filter(one => one.id !== chat.id), here = all.filter(one => one.cwd === cwd), list = (here.length ? here : all).slice(0, 9);
         const one = list[Number(told) - 1];
         const next = one && Chat.open(home, cwd, one.id);
-        if (next) { begin(next); replay(); } else say(list.length ? `${list.map((it, at) => `  ${at + 1}  ${clean(it.title)} ${chalk.dim(it.at.slice(0, 16).replace('T', ' '))}`).join('\n')}\n${chalk.dim('Go on with one: /resume 1')}` : 'There is no earlier conversation.');
+        if (next) { begin(next); got = []; replay(); } else say(list.length ? `${list.map((it, at) => `  ${at + 1}  ${clean(it.title)} ${chalk.dim(it.at.slice(0, 16).replace('T', ' '))}`).join('\n')}\n${chalk.dim('Go on with one: /resume 1')}` : 'There is no earlier conversation.');
         return false;
       }
       case 'undo': {
@@ -300,7 +300,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         const { asked, answered, found, rules, most } = assistant.size(chat.id), all = asked + answered + found + rules;
         if (!asked) { say(chalk.dim('Nothing is said yet. What is said goes along with every question.')); return false; }
         const row = (n: number, what: string) => `  ${letters(n).padStart(11)}  ${what}`;
-        say([`  About ${chalk.bold(letters(all))} letters go along with every question, some ${letters(Math.ceil(all / 4))} tokens:`, row(found, 'what it read and ran'), row(answered, 'what it said and did'), row(asked, 'what you asked, with files'), row(rules, 'how it works here, with the notes of this project'),
+        say([`  About ${chalk.bold(letters(all))} letters go along with every question, some ${letters(Math.ceil(all / 4))} tokens:`, row(found, 'what it read and ran'), row(answered, 'what it said and did'), row(asked, 'what you asked, with files'), rules ? row(rules, 'how it works here, with the notes of this project') : chalk.dim('  How it works here and the notes of this project come with the next question.'),
           chalk.dim(`  ${all > most / 2 ? 'Soon the oldest goes. ' : ''}/compact sums it up, /new begins anew.`)].join('\n')); return false;
       }
       case 'tools': say([...(opts.agents ?? new Map<string, BasicAgent>()).values()].map(agent => cut(`  ${agent.name.padEnd(18)} ${chalk.dim(clean(agent.metadata.description))}`, screen.wide - 1)).join('\n') || 'None.'); return false;
@@ -330,7 +330,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
       mine.partial = end ? '' : now.slice(out);
     };
-    const hear: Hear = ({ tool, args, result, failed }) => {
+    const hear: Hear = ({ tool: called, args, result, failed }) => {
+      const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
       if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);

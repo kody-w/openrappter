@@ -23,12 +23,15 @@ const WORDS: Record<string, [doing: string, did: string, what: (n: number) => st
   search: ['searching', 'searched', n => many(n, 'time')], edit: ['changing', 'changed', n => many(n, 'file')], write: ['writing', 'wrote', n => many(n, 'file')],
 };
 /** All that came of one call, as the AI got it. */
-export function whole({ tool, args, result }: Call, most = 400): string[] {
+export function whole({ tool, args, result, failed }: Call, most = 400, room = 60_000): string[] {
   let body = result ?? '(it did not come to an end)';
   try {
-    const it = JSON.parse(body) as Record<string, unknown> | null, part = ['output', 'content', 'message', 'summary', 'answer', 'error'].map(name => it?.[name]).find(one => typeof one === 'string' && one.trim());
-    body = tool === 'Shell' && isChange({ tool, args }) ? String(args.content ?? args.new_text ?? '') : typeof part === 'string' ? part : JSON.stringify(it, null, 2);
+    const it = JSON.parse(body) as Record<string, unknown> | null, has = (name: string) => typeof it?.[name] === 'string' && (it[name] as string).trim() ? [it[name] as string] : [];
+    const parts = tool !== 'Shell' ? [] : isChange({ tool, args }) && !failed && it?.status === 'success' ? [String(args.content ?? args.new_text ?? '')] : [...has('output'), ...has('content'), ...has('message'), ...has('error')];
+    body = parts.length ? parts.join('\n') : typeof it === 'object' && it && Object.keys(it).every(key => key === 'status' || key === 'message') && has('message').length ? has('message')[0] : JSON.stringify(it, null, 2);
   } catch { /* It is told as it is. */ }
+  const last = Math.floor(room / 4), cutOff = body.length - room;
+  if (cutOff > 0) body = `${body.slice(0, room - last)}\n… ${letters(cutOff)} more letters …\n${body.slice(-last)}`;
   const lines = clean(body).trimEnd().split('\n'), end = Math.floor(most / 4), start = most - end;
   return lines.length <= most ? lines : [...lines.slice(0, start), chalk.dim(`… ${lines.length - most} more lines …`), ...lines.slice(-end)];
 }

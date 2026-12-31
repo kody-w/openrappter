@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Assistant } from '../agents/Assistant.js';
 import { askForNotes } from './place.js';
 
@@ -9,9 +9,18 @@ it('asks for new notes only where there are none', () => {
   const dir = mkdtempSync(join(tmpdir(), 'init-')), sub = join(dir, 'sub');
   try {
     mkdirSync(join(dir, '.git')); mkdirSync(sub);
-    expect(askForNotes(sub)).toContain('Put them into AGENTS.md, in the top folder of the repository'); expect(askForNotes(sub)).not.toContain('The person adds');
+    expect(askForNotes(sub)).toContain(`Put them into ${join(dir, 'AGENTS.md')}, a new file`); expect(askForNotes(sub)).not.toContain('The person adds');
     writeFileSync(join(dir, 'CLAUDE.md'), 'x'); expect(askForNotes(sub, 'short')).toMatch(/They stand in .*CLAUDE\.md\. Read that file first\.[^]*The person adds: short$/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('never sends the AI to notes that are not the project\'s, as those in a home folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'init-')), sub = join(dir, 'work', 'app');
+  try {
+    mkdirSync(sub, { recursive: true }); writeFileSync(join(dir, 'CLAUDE.md'), 'my own rules'); vi.stubEnv('HOME', dir); vi.stubEnv('USERPROFILE', dir);
+    for (const _ of [1, 2]) { expect(askForNotes(sub)).toContain(`Put them into ${join(sub, 'AGENTS.md')}`); expect(askForNotes(sub)).not.toContain(join(dir, 'CLAUDE.md')); mkdirSync(join(dir, '.git'), { recursive: true }); }
+    writeFileSync(join(sub, 'AGENTS.md'), 'x'); expect(askForNotes(sub)).toContain(`They stand in ${join(sub, 'AGENTS.md')}`);
+  } finally { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 it('counts what goes along with every question', () => {

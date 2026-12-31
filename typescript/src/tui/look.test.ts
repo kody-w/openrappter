@@ -81,5 +81,8 @@ it('tells all that came of a call, and cuts only the middle', () => {
   expect(of('{"status":"success","output":"a\\u001b[2Jb\\nc\\n"}')).toEqual(['ab', 'c']); expect(of('plain')).toEqual(['plain']); expect(of(undefined)).toEqual(['(it did not come to an end)']);
   expect(of(JSON.stringify({ output: Array.from({ length: 12 }, (_, n) => n).join('\n') }))).toEqual(['0', '1', '2', '3', '4', '5', '… 4 more lines …', '10', '11']);
   expect(of('{"status":"success"}', { action: 'write', path: 'a', content: 'all\nof it' })).toEqual(['all', 'of it']); expect(of('{"degrees":3}', {}, 'Oven')).toEqual(['{', '  "degrees": 3', '}']); expect(of('null')).toEqual(['null']);
+  const no = { action: 'edit', path: 'a', new_text: 'NEW' }; expect(whole({ tool: 'Shell', args: no, failed: true, result: '{"status":"error","message":"not found"}' })).toEqual(['not found']); expect(of('{"said_no":true,"message":"You said no"}', no).join()).toContain('You said no');
+  expect(of('{"status":"error","output":"half","message":"timed out"}')).toEqual(['half', 'timed out']); expect(of('{"summary":"3 rows","rows":[1]}', {}, 'Sheet').join('')).toContain('"rows"'); expect(of('{"status":"success","message":"Hi"}', {}, 'Greet')).toEqual(['Hi']);
+  expect(whole({ tool: 'x', args: {}, result: 'y'.repeat(5_000_000) }).join('').length).toBeLessThan(61_000);
   expect([950, 1000, 12_345, 1_250_000].map(letters)).toEqual(['950', '1,000', '12,000', '1.3 million']);
 });

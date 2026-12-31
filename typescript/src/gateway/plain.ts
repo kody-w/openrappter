@@ -188,8 +188,8 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   const sum = reckon(text) ?? await battery(text, agents);
   if (sum) return sum;
   const words = text.trim()
-    .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
+    .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
+    .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
   const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);
   if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;

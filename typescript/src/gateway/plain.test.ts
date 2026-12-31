@@ -97,6 +97,6 @@ it.each([[{ percent: 81, state: 'discharging' }, 'The battery is at 81%, and not
 it('is quick with a message of any length', async () => {
   expect([said(' Please show my reminders ?! '), said('?!'), said('What? Now.')]).toEqual(['show my reminders', '', 'What? Now']);
   const began = Date.now();
-  for (const odd of [' ', '!', '\t \n', '?.']) for (const line of ['battery', 'my reminders', 'remember', 'remind me']) await asked(`${line}${odd.repeat(200_000 / odd.length)}x`, new Map());
+  for (const odd of [' ', '!', '\t \n', '?.']) for (const line of ['battery', 'my reminders', 'remember', 'please remember that', 'remind me', 'what do you know about']) for (const end of ['x', 'x?', 'x\ny']) await asked(`${line}${odd.repeat(200_000 / odd.length)}${end}`, new Map());
   expect(Date.now() - began).toBeLessThan(3000);
 });

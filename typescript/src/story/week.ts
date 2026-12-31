@@ -21,12 +21,14 @@ const real = (home: string): Asks => ({ cards: () => listOpen(home), device: asy
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 
-/** What a question was about, by who put it. */
-const ABOUT: Record<string, string> = { update: 'updates', lan: 'your other computers', pack: 'your other computers', absorb: 'your other computers', doors: 'programs that want in', estate: 'putting your agents in order', 'github-login': 'signing in' };
-const often = (all: { source: string }[]) => {
+/** What a question was about: by who put it, else by its kind. What is not known here is not guessed. */
+const AI = 'what an AI wanted to do', OTHERS = 'your other computers';
+const ABOUT = new Map(Object.entries({ update: 'updates', lan: OTHERS, pack: OTHERS, absorb: OTHERS, known: OTHERS, hatch: OTHERS, visits: OTHERS, doors: 'programs that want in', estate: 'putting your agents in order', tidy: 'tidying up', 'github-login': 'signing in', 'claude-code': AI }));
+const KIND = new Map(Object.entries({ task: AI, 'peer-task': AI, delete: AI, publish: AI }));
+const often = (all: { source: string; class: string }[]) => {
   const by = new Map<string, number>();
-  for (const { source } of all) { const about = Object.hasOwn(ABOUT, source) ? ABOUT[source] : 'what an AI wanted to do'; by.set(about, (by.get(about) ?? 0) + 1); }
-  return [...by].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([about, n]) => `${about} (${n})`).join(', ');
+  for (const one of all) { const about = ABOUT.get(one.source) ?? KIND.get(one.class) ?? 'other things'; by.set(about, (by.get(about) ?? 0) + 1); }
+  return [...by].sort((a, b) => b[1] - a[1]).map(([about, n]) => `${about} (${n})`).join(', ');
 };
 const MOST_NAMED = 5;
 /** What waits for the person. `known`: broken agents that they were told of before. */

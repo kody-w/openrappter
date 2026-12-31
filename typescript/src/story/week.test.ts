@@ -55,17 +55,22 @@ it('blames no build that was put back for another reason, and forgets what was s
 });
 
 it('tells how often somebody had to answer something, and that alone is no note', async () => {
-  const card = (days: number, id: string, source: string, more: object = {}, from = 'needs') => {
-    put(`${from}/${id}.json`, JSON.stringify({ v: 1, id, title: 'May I?', opts: [{ label: 'Yes' }], source, created: 1 }));
+  const card = (days: number, id: string, source: string, more: object = {}, from = 'needs', kind = 'task', opts = ['Yes', 'No']) => {
+    put(`${from}/${id}.json`, JSON.stringify({ v: 1, id, title: 'May I?', opts: opts.map(label => ({ label })), source, class: kind, created: 1 }));
     put(`${from}/${id}.answer.json`, JSON.stringify({ v: 1, id, choice: 1, label: 'Yes', by: 'cli', answered: ago(days).getTime() / 1000, ...more }));
   };
   const said = async () => { const { text, worth } = await week(home, now, none); expect(worth).toBe(false); return text; };
   expect(await said()).not.toContain('You answered');
-  card(1, 'a', 'approval'); card(2, 'b', 'constructor'); card(3, 'c', 'update', {}, 'needs/archive'); card(3, 'c', 'update');
-  card(1, 'by-twin', 'approval', { standIn: true }); card(1, 'passed-on', 'relay:Desk'); card(1, 'note', 'approval', { choice: undefined }); put('needs/cut.answer.json', '{"v":');
-  expect(await said()).toContain('You answered 3 questions. About: what an AI wanted to do (2), updates (1).');
-  card(8, 'd', 'lan'); card(9, 'e', 'lan'); card(20, 'long ago', 'lan'); expect(await said()).toContain('You answered 3 questions, after 2 in the same time before. About: ');
-  for (const id of ['a', 'b', 'c']) card(30, id, 'lan'); rmSync(join(home, 'needs/archive'), { recursive: true });
+  card(1, 'a', 'browser.send'); card(2, 'b', 'constructor', {}, 'needs', 'constructor'); card(3, 'c', 'update', {}, 'needs/archive'); card(3, 'c', 'update');
+  // Nobody was asked: a stand-in, another AI in the app, a card passed on, a mere note, a notice with one button, a cut file.
+  const app = { v: undefined, choice: undefined, by: undefined };
+  card(1, 'by-twin', 'x', { standIn: true }); card(1, 'by-ai', 'x', { ...app, by: 'mcp' }); card(1, 'passed-on', 'relay:Desk'); card(1, 'note', 'x', { ...app, label: 'I would say yes' });
+  card(1, 'notice', 'claude-code', {}, 'needs', 'other', ['Got it']); put('needs/cut.answer.json', '{"v":');
+  expect(await said()).toMatch(/You answered 3 questions\. About: (?=.*what an AI wanted to do \(1\))(?=.*updates \(1\))(?=.*other things \(1\))/);
+  card(1, 'pressed-in-the-app', 'claude-code', app); rmSync(join(home, 'needs/b.json')); // Withdrawn after it was answered.
+  expect(await said()).toMatch(/You answered 4 questions\. About: what an AI wanted to do \(2\), .*other things \(1\)/);
+  card(8, 'd', 'lan'); card(9, 'e', 'lan'); card(20, 'long ago', 'lan'); expect(await said()).toContain('You answered 4 questions, after 2 in the same time before. About: ');
+  for (const id of ['a', 'b', 'c', 'pressed-in-the-app']) card(30, id, 'lan'); rmSync(join(home, 'needs/archive'), { recursive: true });
   expect(await said()).toContain('You answered 0 questions, after 2 in the same time before.');
 });
 

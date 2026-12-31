@@ -239,16 +239,22 @@ export async function listOpen(home?: string): Promise<Card[]> {
   return (await listUnanswered(home)).filter(card => !expired(card));
 }
 
-/** What a person answered on a card of this computer, and when: not what a stand-in answered, nor a card that another computer passed on, which counts there. */
-export async function answered(home?: string): Promise<{ at: number; source: string }[]> {
-  const dir = await needsDir(home), all = new Map<string, { at: number; source: string }>();
+/**
+ * What a person decided on a card of this computer, and when. Not what a stand-in or another AI answered, nor a notice with one
+ * button, nor a card that another computer passed on, which counts there.
+ */
+export async function answered(home?: string): Promise<{ at: number; source: string; class: string }[]> {
+  const dir = await needsDir(home), all = new Map<string, { at: number; source: string; class: string }>(), word = (it: unknown) => typeof it === 'string' ? it : '';
   for (const from of [dir, join(dir, 'archive')]) {
     const names = await readdir(from).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[]; throw error; });
     for (const name of names) {
       const id = /^(.+)\.answer\.json$/.exec(name)?.[1];
       if (!id || all.has(id)) continue;
-      const said = await read(join(from, name)).catch(() => null), card = await read(join(from, `${id}.json`)).catch(() => null), source = typeof card?.source === 'string' ? card.source : '';
-      if (isAnswer(said, id) && said.standIn !== true && !source.startsWith('relay:')) all.set(id, { at: said.answered * 1000, source });
+      const said = await read(join(from, name)).catch(() => null), card = await read(join(from, `${id}.json`)).catch(() => null), opts = Array.isArray(card?.opts) ? card.opts as Option[] : undefined;
+      // The desktop app writes only the label on its own cards, and `by` only when it was not the person (NeedAnswer in app/src/needs.rs).
+      const inTheApp = said?.id === id && said.v === undefined && said.by == null && Number.isFinite(said.answered) && !!opts?.some(opt => opt?.label === said.label);
+      if (!inTheApp && !isAnswer(said, id) || said.standIn === true || opts && opts.length < 2 || word(card?.source).startsWith('relay:')) continue;
+      all.set(id, { at: said.answered * 1000, source: word(card?.source), class: word(card?.class) });
     }
   }
   return [...all.values()];

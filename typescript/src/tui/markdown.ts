@@ -34,7 +34,7 @@ export function table(lines: string[], wide: number): string[] {
     // The narrow ones keep what they need, and the wide ones share the rest.
     let left = room, open = need.map((_, at) => at); has = [...need];
     for (;;) { const each = Math.floor(left / open.length), fit = open.filter(at => need[at] <= each); if (!fit.length || fit.length === open.length) { for (const at of open) has[at] = Math.max(1, Math.min(need[at], each)); break; } for (const at of fit) left -= need[at]; open = open.filter(at => !fit.includes(at)); }
-    if (has.some((one, at) => one < Math.min(need[at], 8))) return text.flatMap((row, n) => [...n ? [''] : [], ...row.flatMap((one, at) => wrap(`${top[at]}${width(top[at]) ? ': ' : ''}${one}`, wide))]);
+    if (has.some((one, at) => one < Math.min(need[at], 8)) || has.reduce((a, b) => a + b, 0) > room) return text.flatMap((row, n) => [...n ? [''] : [], ...row.flatMap((one, at) => wrap(`${top[at]}${width(top[at]) ? ': ' : ''}${one}`, wide))]);
   }
   const line = (row: string[]) => { const parts = row.map((one, at) => wrap(one, has[at])), high = Math.max(...parts.map(part => part.length));
     return Array.from({ length: high }, (_, n) => parts.map((part, at) => (part[n] ?? '') + ' '.repeat(Math.max(0, has[at] - width(part[n] ?? '')))).join(chalk.dim(' │ ')).trimEnd()); };

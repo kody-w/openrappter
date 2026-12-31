@@ -1,5 +1,6 @@
 /** Claude Code as the one who thinks. The person's own `claude` is started as it is, signed in by themselves, and this program never sees that sign-in.
  * Its own tools, hooks and settings are off: it says which tools of ours to use, and what they do goes through our cards as ever. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,10 @@ import { createInterface } from 'node:readline';
 import type { ChatOptions, Message, ProviderResponse, StreamDelta, Tool, ToolCall } from './types.js';
 
 const MARK = 'claude:';
+/** Set around what a person asks in the terminal. Only there is it their own plan that they use themselves. */
+export const atTerminal = new AsyncLocalStorage<true>();
+const open = new Set<() => void>();
+process.on('exit', () => { for (const end of open) end(); }); // Nothing of a conversation stays behind, and nothing goes on alone.
 /** The newest of each kind. A whole name, such as `claude-opus-5-5`, does as well. */
 export const CLAUDE_MODELS: Record<string, string> = { opus: 'for complex work and everyday tasks', fable: 'for the toughest', sonnet: 'for simpler tasks', haiku: 'the fastest' };
 /** `opus` and `claude-opus-5-5` are Claude Code's. A name with a dot in it, as in `claude-opus-5.5`, is another service's. */
@@ -17,11 +22,11 @@ export const claudeModel = (model?: string) => model?.startsWith(MARK) ? model.s
 const HOW = `You cannot act by yourself here. In "tool_calls" you name the tools to use, and their results come with the next message. In "say" you write what the person reads, as Markdown: a short sentence on what you are doing, or your whole answer. Leave "tool_calls" empty only when you are done or need the person.`;
 const schemaFor = (tools: Tool[]) => ({ type: 'object', properties: { say: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', enum: tools.map(tool => tool.function.name) }, arguments: { type: 'string', description: 'A JSON object, as text' } }, required: ['name', 'arguments'] } } }, required: ['say', 'tool_calls'] });
 
-/** Each message is a line of JSON, so that nothing in a file or a web page can pass for a message of its own. */
+/** Each message is a line of JSON, so that nothing in a file or a web page can pass for a message of its own. Claude Code puts a file in the
+ * place of `@path`, and that would go past our cards: here no @ is one, besides the switch below. */
 export function asked(messages: Message[]): string {
   const rest = messages.filter(one => one.role !== 'system');
-  if (rest.length === 1 && rest[0].role === 'user') return rest[0].content;
-  return `The conversation so far, a message on each line. Go on from the last one.\n${rest.map(({ role, content, tool_calls, tool_call_id }) => JSON.stringify({ role, content, ...(tool_calls ? { tool_calls: tool_calls.map(call => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })) } : {}), ...(tool_call_id ? { result_of: tool_call_id } : {}) })).join('\n')}`;
+  return `The conversation so far, a message on each line. Go on from the last one.\n${rest.map(({ role, content, tool_calls, tool_call_id }) => JSON.stringify({ role, content, ...(tool_calls ? { tool_calls: tool_calls.map(call => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })) } : {}), ...(tool_call_id ? { result_of: tool_call_id } : {}) }).replaceAll('@', '\\u0040')).join('\n')}`;
 }
 
 /** What stands in `say` so far, of JSON that is still coming in. */
@@ -29,26 +34,34 @@ export function sayOf(json: string): string {
   const from = /^\s*\{\s*"say"\s*:\s*"/.exec(json)?.[0].length;
   if (from === undefined) return '';
   const body = /^(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*/.exec(json.slice(from))![0].replace(/\\u[dD][89abAB][0-9a-fA-F]{2}$/, ''); // Half a sign waits for its other half.
-  return JSON.parse(`"${body}"`) as string;
+  return JSON.parse(`"${body.replace(/[\x00-\x1f]/g, sign => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`) as string;
 }
 
-interface Line { type?: string; subtype?: string; is_error?: boolean; result?: unknown; structured_output?: { say?: unknown; tool_calls?: { name: string; arguments: unknown }[] }; event?: { type?: string; content_block?: { type?: string }; delta?: { type?: string; partial_json?: string; text?: string } } }
+interface Line { type?: string; subtype?: string; is_error?: boolean; result?: unknown; structured_output?: { say?: unknown; tool_calls?: unknown }; event?: { type?: string; content_block?: { type?: string }; delta?: { type?: string; partial_json?: string; text?: string } } }
+
+/** What it named, also where it wrote that a little differently than asked. */
+function named(calls: unknown): { name: string; arguments: string }[] {
+  let list = calls; if (typeof list === 'string') try { list = JSON.parse(list); } catch { return []; }
+  return (Array.isArray(list) ? list as ({ name?: unknown; arguments?: unknown } | null)[] : []).flatMap(call => typeof call?.name === 'string' ? [{ name: call.name, arguments: typeof call.arguments === 'string' ? call.arguments || '{}' : JSON.stringify(call.arguments ?? {}) }] : []);
+}
 
 export async function* streamClaude(messages: Message[], options: ChatOptions = {}): AsyncGenerator<StreamDelta> {
   // It is the plan of the person at this computer, and for nobody else.
-  const [{ elsewhere }, { forMember }, { ownPath }] = await Promise.all([import('../gateway/elsewhere.js'), import('../security/ask-first.js'), import('../builder/watch.js')]);
-  if (elsewhere() || forMember()) throw new Error('Claude Code answers only the person at this computer.');
+  const [{ byItself, elsewhere }, { forMember }, { ownPath }] = await Promise.all([import('../gateway/elsewhere.js'), import('../security/ask-first.js'), import('../builder/watch.js')]);
+  if (!atTerminal.getStore() || byItself.getStore() || elsewhere() || forMember()) throw new Error('Claude Code answers only the person at this computer, in the terminal.');
   options.signal?.throwIfAborted();
   const tools = options.tools ?? [], folder = mkdtempSync(join(tmpdir(), 'raptr-claude-')), system = join(folder, 'system.txt');
   try {
     writeFileSync(system, [...messages.filter(one => one.role === 'system').map(one => one.content), ...(tools.length ? [HOW, `The tools:\n${tools.map(tool => JSON.stringify(tool.function)).join('\n')}`] : [])].join('\n\n') || 'You are a helpful assistant.', { mode: 0o600 });
-    const { OPENRAPPTER_TOKEN: _own, CLAUDECODE: _in, CLAUDE_CODE_ENTRYPOINT: _by, ...env } = process.env;
+    // With a key it would not use the person's plan, and we say that it does.
+    const { OPENRAPPTER_TOKEN: _own, CLAUDECODE: _in, CLAUDE_CODE_ENTRYPOINT: _by, ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...env } = process.env;
     const child = spawn('claude', ['-p', '--model', claudeModel(options.model) ?? 'opus', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--settings', '{"disableAllHooks":true}',
       '--system-prompt-file', system, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...(tools.length ? ['--json-schema', JSON.stringify(schemaFor(tools))] : [])],
-    { cwd: folder, env: { ...env, PATH: ownPath() }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    { cwd: folder, env: { ...env, PATH: ownPath(), CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let wrong = '', failed: Error | undefined;
     const ended = new Promise<void>(done => { child.on('error', error => { failed = error; done(); }); child.on('close', () => done()); });
-    const stop = () => { child.kill('SIGTERM'); };
+    const stop = () => { child.kill('SIGTERM'); }, atExit = () => { child.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }); };
+    open.add(atExit);
     options.signal?.addEventListener('abort', stop, { once: true });
     child.stderr.setEncoding('utf8').on('data', text => { wrong = (wrong + text).slice(-2000); });
     child.stdin.on('error', () => { /* It ended first: `close` tells. */ });
@@ -65,16 +78,17 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
         if (now.length > told.length && now.startsWith(told)) { yield { content: now.slice(told.length), done: false }; told = now; }
       }
       await ended;
-    } finally { options.signal?.removeEventListener('abort', stop); if (child.exitCode === null) stop(); }
+    } finally { options.signal?.removeEventListener('abort', stop); open.delete(atExit); if (child.exitCode === null) stop(); }
     options.signal?.throwIfAborted();
     if ((failed as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') throw new Error('Claude Code is not on this computer. To get it: raptr rars get claude');
     if (failed) throw failed;
     if (!last || last.is_error || (tools.length && !last.structured_output)) throw new Error(`Claude Code did not answer: ${String(last?.result || wrong.trim().split('\n').at(-1) || 'it ended without a word').slice(0, 400)}${/log ?in|auth/i.test(`${String(last?.result)} ${wrong}`) ? ' Start it once with: raptr claude' : ''}`);
     const say = String((tools.length ? last.structured_output!.say : last.result) ?? '');
-    if (say.startsWith(told) && say.length > told.length) yield { content: say.slice(told.length), done: false };
-    const calls = last.structured_output?.tool_calls ?? [];
+    // It can begin a second time with other words. Then those are the answer.
+    if (!say.startsWith(told)) yield { content: `\n\n${say}`, done: false }; else if (say.length > told.length) yield { content: say.slice(told.length), done: false };
+    const calls = named(last.structured_output?.tool_calls);
     options.answered?.(null);
-    if (calls.length) yield { tool_calls: calls.map((call, index) => ({ index, id: `call_${folder.slice(-6)}_${index}`, type: 'function', function: { name: call.name, arguments: typeof call.arguments === 'string' ? call.arguments || '{}' : JSON.stringify(call.arguments) } })), done: false };
+    if (calls.length) yield { tool_calls: calls.map((call, index) => ({ index, id: `call_${folder.slice(-6)}_${index}`, type: 'function', function: call })), done: false };
     yield { done: true, finish_reason: calls.length ? 'tool_calls' : 'stop' };
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

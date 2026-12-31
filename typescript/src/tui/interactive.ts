@@ -20,7 +20,7 @@ import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { askedHere, Chat, kept, setClicks, setModel, setVoice } from '../terminal/chats.js';
-import { asClaude, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
+import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
 import { isCommand, Line, type Key } from './line.js';
 import { BESIDE, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
@@ -50,7 +50,7 @@ export interface InteractiveChatOptions {
 
 /** What stands in the window when the AI did not answer. */
 export async function whenNoAnswer(message: string, error: unknown, agents?: Map<string, BasicAgent>): Promise<string> {
-  const why = error instanceof Error ? error.message : String(error);
+  const why = clean(error instanceof Error ? error.message : String(error));
   // It may have done what was asked, or half of it, before it broke off. Then nothing is done here: it could be done twice.
   const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
   if (used.length) return `${chalk.red(`Error: ${why}`)}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`;
@@ -317,7 +317,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
       case 'compact': {
         busy = { stop: new AbortController(), from: Date.now(), doing: 'Summing up', partial: '' };
-        const count = await assistant.condense(chat.id, busy.stop.signal);
+        const { signal } = busy.stop, count = await atTerminal.run(true, () => assistant.condense(chat.id, signal));
         say(chalk.dim(count ? `${count} messages are now one summary.` : 'There is not much to sum up yet.')); return false;
       }
       case 'buddy': case 'pet':
@@ -330,6 +330,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         const mine = placeOf('claude'), now = assistant.getModel();
         if (told) {
           const model = asClaude(told) ?? told;
+          if (claudeModel(model) && localSettings(home)?.only) { say(chalk.yellow('Your own model is set as the only one, so nothing goes to a cloud. To change that: raptr local')); return false; }
           if (claudeModel(model) && !mine) { say(chalk.yellow('Claude Code is not on this computer. To get it: raptr rars get claude')); return false; }
           assistant.setModel(told === 'default' ? usual : model); instead = undefined; setModel(home, told === 'default' ? undefined : model);
           say(chalk.dim(`${called(assistant.getModel())} answers in the terminal from now on.${claudeModel(model) ? ' It is your own Claude Code with your own sign-in, and counts there.' : ''}${told === 'default' ? '' : ' Back: /model default'}`)); return false;
@@ -398,7 +399,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)))));
+      const answer = await atTerminal.run(true, () => changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear))))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -446,8 +447,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
     // A click comes as signs of its own, one after another; so does the answer to where the cursor stands.
+    if (sign !== undefined && key.ctrl) sign = undefined;
     if (sign !== undefined) { sign += key.sequence ?? typed ?? ''; if (/[Mm]$/.test(sign) || sign.length > 24) { const what = sign; sign = undefined; pressedAt(what); } return; }
-    if (key.sequence === '\x1b[<') { sign = '<'; return; }
+    if (key.sequence === '\x1b[<') { sign = '<'; setTimeout(() => { sign = undefined; }, 150).unref(); return; }
     const row = spot && /^\x1b\[(\d+);\d+R$/.exec(key.sequence ?? '')?.[1];
     if (row) { const then = spot!; spot = undefined; then(Number(row)); return; }
     if (clicks) mouse(true);
@@ -506,6 +508,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   };
   readline.emitKeypressEvents(input, { escapeCodeTimeout: 50 } as unknown as readline.Interface);
   input.setRawMode(true); input.resume(); input.on('keypress', heard); output.on('resize', draw); output.write('\x1b[?2004h');
+  // Whatever ends this program, the terminal is given back: without paste marks, and with its mouse.
+  const giveBack = () => { mouse(false); output.write('\x1b[?2004l'); }, killed = (sign: NodeJS.Signals) => { giveBack(); process.exit(sign === 'SIGHUP' ? 129 : 143); };
+  process.on('exit', giveBack); process.on('SIGTERM', killed); process.on('SIGHUP', killed);
   const clock = setInterval(() => { turn++; if (busy || mood || turn % 24 === 23 || turn % 24 === 0) { if (mood && Date.now() >= mood.until) mood = undefined; draw(); } }, 250); // Between questions it only blinks.
   // A warning of some part must not land in the middle of the line one types in.
   const { log, warn, error: err } = console;
@@ -520,6 +525,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     await left;
   } finally {
     clearInterval(clock); clearTimeout(alone); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
+    process.off('exit', giveBack); process.off('SIGTERM', killed); process.off('SIGHUP', killed);
     mouse(false); screen.clear(); output.write('\x1b]0;\x07\x1b[?2004l'); input.setRawMode(false); input.pause();
     output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }

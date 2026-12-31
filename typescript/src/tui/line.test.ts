@@ -71,7 +71,7 @@ it('puts the columns of a table under each other, and where there is no room eac
   const text = '| | list | set |\n|---|:--|---|\n| ordered | **yes** | no |\n| `a \\| b` | O(n) | some words that are longer |\nEnd', plain = (wide: number) => renderMarkdown(text, wide).replace(/\x1b\[[0-9;]*m/g, '').split('\n');
   expect(plain(60)).toEqual(['        │ list │ set', '────────┼──────┼───────────────────────────', 'ordered │ yes  │ no', 'a | b   │ O(n) │ some words that are longer', 'End']);
   expect(plain(34).slice(3)).toEqual(['a | b   │ O(n) │ some words that', '        │      │ are longer', 'End']);
-  expect(plain(14).slice(0, 4)).toEqual(['ordered', 'list: yes', 'set: no', '']); for (const wide of [60, 34, 14]) expect(Math.max(...plain(wide).map(line => width(line)))).toBeLessThanOrEqual(wide);
+  expect(plain(14).slice(0, 4)).toEqual(['ordered', 'list: yes', 'set: no', '']); expect(Math.max(...renderMarkdown(`|${' a |'.repeat(10)}\n|${'---|'.repeat(10)}\n|${' 1 |'.repeat(10)}`, 30).split('\n').map(line => width(line)))).toBeLessThanOrEqual(30); for (const wide of [60, 34, 14]) expect(Math.max(...plain(wide).map(line => width(line)))).toBeLessThanOrEqual(wide);
   // What only looks like one stays as it is.
   expect(renderMarkdown('| a | b |\nno table\n```\n| a |\n|---|\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('| a | b |\nno table\n\n  | a |\n  |---|\n');
 });

@@ -70,6 +70,7 @@ describe('agent.py files', () => {
     put('double_agent.py', agent('Double', 'return "2"')); await takeInPython(agents);
     const more = new Map(agents); await takeInPython(more);
     expect(await more.get('Double')!.execute({})).toBe('2'); expect(console.warn).not.toHaveBeenCalled(); expect([...setAside.values()].join()).not.toContain('Double');
+    put('double_agent.py', agent('Double', 'return "3"')); await takeInPython(more); expect(await more.get('Double')!.execute({})).toBe('3'); // Edited while it is open.
   });
 
   it('never runs other bytes than those that were looked at', async () => {

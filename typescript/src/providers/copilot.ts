@@ -432,7 +432,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
-    if (claudeModel(options?.model)) return chatClaude(messages, options);
+    if (claudeModel(options?.model) && !this.local?.only) return chatClaude(messages, options);
     const data = await this.request(messages, options, false, async res => (await res.json()) as OpenAIChatResponse);
     const choice = data.choices?.[0];
 
@@ -459,7 +459,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
-    if (claudeModel(options?.model)) { yield* streamClaude(messages, options); return; }
+    if (claudeModel(options?.model) && !this.local?.only) { yield* streamClaude(messages, options); return; }
     const res = await this.request(messages, options, true, async res => res);
 
     if (!res.body) {

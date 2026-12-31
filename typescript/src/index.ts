@@ -792,6 +792,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
 
     const oldModel = assistant.getModel();
+    if (asClaude(params.model)) throw new Error('Claude Code answers only in the terminal: raptr, then /model opus');
     assistant.setModel(params.model);
 
     // Persist to .env so it survives restarts

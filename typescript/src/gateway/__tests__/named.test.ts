@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RappterAgent } from '../../agents/RappterAgent.js';
 import { guidOf, homeOf, memoryOf } from '../../estate/homes.js';
-import { listOpen } from '../../needs/index.js';
+import { answer, listOpen } from '../../needs/index.js';
+import { waitsForCard, type Waiting } from '../../security/ask-first.js';
+import { askedIn } from '../reminders.js';
 import { RappterManager } from '../rappter-manager.js';
 import { SoulStore } from '../soul-store.js';
 import { setTraits } from '../traits.js';
@@ -138,6 +140,29 @@ it('whoever asks it, it works in its own room: what the main chat had it keep, i
   expect(readFileSync(join(memoryOf(home, 'maker'), 'cut.txt'), 'utf8')).toBe('oak'); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('The saw is blunt.');
   answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The till is open.' })); await post({ user_input: 'keep it', user_guid: shop }); await ask('shop', 'And now?'); expect(prompt()).toContain('The till is open.'); expect(prompt()).not.toContain('The saw is blunt.');
   expect(existsSync(join(home, 'brainstem', '.brainstem_data'))).toBe(false); // Nothing in what all agents of OpenRappter share.
+}, 60_000);
+
+it('somebody else in a chat app has a room of their own with it, and hears nothing of the owner\'s, also when it is handed on', async () => {
+  const ask = (to: string, question: string, who?: string) => { const go = () => new RappterAgent().execute({ to, question }); return who ? askedIn.run({ channel: 'telegram', conversationId: who, sessionId: who, from: who, by: 'Ana' }, go) : go(); };
+  lay('maker', 'Saw', "return str(AzureFileStorageManager().list_files('') if hasattr(AzureFileStorageManager(), 'list_files') else '') + os.getcwd()"); mkdirSync(join(home, '..', '.brainstem', 'src', 'rapp_brainstem', '.brainstem_data', 'shared_memories'), { recursive: true });
+  answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The key is under the blue pot.' })); await ask('maker', 'Remember it.');
+  await ask('maker', 'What do you remember?', '901'); expect(prompt()).not.toContain('blue pot'); expect(prompt()).not.toContain(maker);
+  setTraits(home, 'shop', { handoffs: [{ to: 'maker', when: 'anything' }] }); answers.push(call('HandOff', { to: 'maker', question: 'What do you remember?' })); await ask('shop', 'Ask maker what it remembers', '901');
+  expect(asked.map(one => one.messages[0].content).filter(text => text.includes('blue pot'))).toEqual([]);
+  await ask('maker', 'What do you remember?'); expect(prompt()).toContain('blue pot');
+}, 60_000);
+
+it('a yes that comes later is done in the room it was asked in', async () => {
+  lay('maker', 'Saw', "AzureFileStorageManager().write_file('cut.txt', 'oak'); return 'kept'"); setTraits(home, 'maker', { limits: { ask: ['Saw', 'ManageMemory'] } }); const waiting: Waiting[] = [];
+  answers.push(call('Saw', {}), call('ManageMemory', { memory_type: 'fact', content: 'The saw is blunt.' }));
+  await waitsForCard.run(one => { waiting.push(one); }, () => new RappterAgent().execute({ to: 'maker', question: 'Cut, and remember that the saw is blunt.' }));
+  expect(existsSync(join(memoryOf(home, 'maker'), 'cut.txt'))).toBe(false); expect(waiting).toHaveLength(2);
+  for (const { card, again } of waiting) { await answer(card, 1, 'cli'); expect(JSON.parse(await again())).toMatchObject({ status: 'success' }); }
+  expect(readFileSync(join(memoryOf(home, 'maker'), 'cut.txt'), 'utf8')).toBe('oak'); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('The saw is blunt.');
+}, 60_000);
+
+it('two with one guid are told apart by nobody, also when the main chat asks', async () => {
+  writeFileSync(join(homeOf(home, 'shop'), 'guid'), maker); expect(await new RappterAgent().execute({ to: 'shop', question: 'Hi' })).toContain('maker and shop have the same guid'); expect(asked).toEqual([]);
 }, 60_000);
 
 it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {

@@ -159,7 +159,7 @@ export async function runHatch(action: string, args: string[] = []) {
   const python = interpreter(brainstem, action === 'up');
   if (action === 'install') {
     const bytes = verifiedAgent(join(bundle, 'hatch_agent.py'));
-    if (!existsSync(kernel)) throw new Error('Install the global Brainstem first.');
+    if (!existsSync(join(kernel, 'brainstem.py'))) throw new Error('Install the global Brainstem first.');
     mkdirSync(dirname(agent), { recursive: true });
     if (!existsSync(agent)) writeFileSync(agent, bytes, { flag: 'wx', mode: 0o600 });
     else if (lstatSync(agent).isFile() && previous.has(createHash('sha256').update(readFileSync(agent)).digest('hex'))) {

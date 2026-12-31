@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import type { Room } from '../agents/room.js';
 import { guidOf, homeOf, memoryOf } from '../estate/homes.js';
+import { guidWith } from './whose-memory.js';
 import { brainKernel } from '../lan/holding-files.js';
 import type { RappterSoulConfig } from './rappter-manager.js';
 
@@ -43,19 +44,20 @@ export function namedBy(home: string, asked: object): string | undefined {
   return ai;
 }
 
-/** The room of this AI, made when it is not there yet. */
+const twins = (home: string, guid: string) => { const same = all(home, guid.toLowerCase()); if (same.length > 1) return `${same.join(' and ')} have the same guid, so nobody can tell which one is meant. Delete the file "guid" in the folder of the copy, and it gets one of its own.`; };
+/** The room of this AI, made when it is not there yet. Somebody else, in a chat app, has a room of their own with it, and hears nothing of this one. */
 export function roomOf(home: string, id: string): Room {
-  const data = memoryOf(home, id);
+  const own = guidOf(homeOf(home, id)), two = twins(home, own), other = guidWith(own); if (two) throw new Error(two);
+  const data = other ? join(brainKernel(home), '.brainstem_data', 'rooms', other, 'data') : memoryOf(home, id);
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  return { guid: guidOf(homeOf(home, id)), data, shared: join(brainKernel(home), '.brainstem_data', 'shared_memories', 'memory.json') };
+  return { guid: other ?? own, data, shared: other ? '' : join(brainKernel(home), '.brainstem_data', 'shared_memories', 'memory.json') };
 }
 
 /** Why this one cannot answer here, or nothing. It is said, and nobody else answers in its name. */
 export function closed(home: string, id: string): string | undefined {
   let soul: RappterSoulConfig & { room?: string[] };
   try { soul = JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as typeof soul; } catch { return `${id} cannot answer: there is no readable description of it.`; }
-  const same = all(home, guidOf(homeOf(home, id)).toLowerCase());
-  if (same.length > 1) return `${same.join(' and ')} have the same guid, so nobody can tell which one is meant. Delete the file "guid" in the folder of the copy, and it gets one of its own.`;
+  const two = twins(home, guidOf(homeOf(home, id))); if (two) return two;
   if (soul.room) return `${soul.name ?? id} is a room of several AIs, and those answer over the Brainstem. Here you can name the guid of one of them.`;
   if (!soul.agentsDir && !soul.skillsDir) return `${soul.name ?? id} has no agents of its own to load.`;
 }

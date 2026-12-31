@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export interface Room { guid: string; /** All that its agents keep. */ data: string; /** What every conversation of this Brainstem knows. */ shared: string }
+export interface Room { guid: string; /** All that its agents keep. */ data: string; /** What every conversation of this Brainstem knows. Empty for somebody else. */ shared: string }
 export const inRoom = new AsyncLocalStorage<Room>();
 
 /** What is remembered, for its next thought: newest first, a capped amount, and marked as data. The same as the file of a raptr tells in a Brainstem. */

@@ -4,6 +4,7 @@ import { getConfigPath, parseConfigContent, substituteEnvVars } from '../config/
 import { securityConfigSchema } from '../config/sections/security.js';
 import { CONFIG_FILE } from '../env.js';
 import { create, get, readAnswer, wait, type Card } from '../needs/index.js';
+import { inRoom } from '../agents/room.js';
 import type { ApprovalPolicy } from './approvals.js';
 
 export function approvalPolicy(): ApprovalPolicy {
@@ -72,7 +73,9 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
   again?: () => Promise<string>;
 }): Promise<Decision> {
-  const waitSeconds = opts.waitSeconds ?? 300;
+  const waitSeconds = opts.waitSeconds ?? 300, room = inRoom.getStore();
+  // The yes comes later, from elsewhere. What it lets happen still happens in the room it was asked in.
+  const again = opts.again && (room ? () => inRoom.run(room, opts.again!) : opts.again);
   const policy = opts.approvalPolicy ?? approvalPolicy();
   const peer = peerSession.getStore();
   const session = peer ?? opts.session;
@@ -92,7 +95,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
     try {
       const card = await pending;
       if (!peer) {
-        if (opts.again) waitsForCard.getStore()?.({ card: card.id, again: opts.again });
+        if (again) waitsForCard.getStore()?.({ card: card.id, again });
         return 'pending';
       }
       if (!await wait(card.id, waitSeconds)) {
@@ -112,7 +115,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const open = card?.expires != null && card.expires > Date.now() / 1000;
   if (open && !reply) {
     // Another conversation can wait for the same card.
-    if (!peer && opts.again) waitsForCard.getStore()?.({ card: id, again: opts.again });
+    if (!peer && again) waitsForCard.getStore()?.({ card: id, again });
     return 'pending';
   }
   session.pending.delete(key);

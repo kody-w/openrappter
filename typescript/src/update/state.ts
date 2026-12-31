@@ -221,3 +221,6 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   if (s.declined.includes(target)) return { action: 'none' };
   return { action: mode === 'auto' ? 'update' : 'ask' };
 }
+
+/** Why a build was put back that did nothing wrong. */
+export const ASKED_BACK = 'the owner asked for the previous build';

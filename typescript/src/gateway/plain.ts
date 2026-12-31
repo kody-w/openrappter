@@ -151,10 +151,20 @@ export async function reminded(text: string, agents: Tools): Promise<string | un
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 
+/** About its own week, and the note that tells it: for whoever sits here, not for a chat that others can write in. */
+function ofTheWeek(text: string): string | undefined {
+  if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return;
+  const words = text.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  return /^what (?:happened|did you do|have you done) (?:this|in the (?:last|past)|the (?:last|past)) week$/i.test(words) ? 'tell'
+    : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const said = await reminded(text, agents);
   if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
+  if (told) return readable(told);
   const sum = reckon(text);
   if (sum) return sum;
   const words = text.trim()

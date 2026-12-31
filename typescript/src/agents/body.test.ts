@@ -57,8 +57,8 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const posix = process.platform === 'win32' ? it.skip : it;
 
-it('five files lie in a folder of their own, and each is an agent', () => {
-  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs', 'WhatTheyKnow']);
+it('six files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs', 'Network', 'WhatTheyKnow']);
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {
@@ -286,4 +286,77 @@ print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' })
     expect(look(quiet + no)).toContain('Not looked at: cron, which could not be read.');
   const mac = look('sys.platform = "darwin"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.said = lambda c, *a: "free percentage: 68%" if "pressure" in c else "PID\\tStatus\\tLabel\\n-\\t0\\tx"');
   expect(mac).toContain('Memory: 68% available.'); expect(mac).not.toContain('Not looked at');
+});
+
+/** The network agent on a clock of its own: each look takes a second, `see` says what each finds. */
+const network = (lines: string, env: Record<string, string> = {}) => { const r = spawnSync('python3', ['-c', `import sys, json, os, types; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+import network_agent as n
+clock = [1_800_000_000.0]
+def sleep(s): clock[0] += s
+n.time = types.SimpleNamespace(time=lambda: clock[0], sleep=sleep, strftime=n.time.strftime, localtime=n.time.localtime, monotonic=n.time.monotonic)
+real, found = n.see, []
+def see():
+    clock[0] += 1
+    return found.pop(0) if found else "ok"
+n.see = see
+def ask(action, **kw): return json.loads(n.NetworkAgent().perform(action=action, **kw))
+def minute(*kinds):
+    found[:] = kinds
+    at = clock[0]; it = ask("watch"); clock[0] = max(clock[0], at + 60); return it
+${lines}`], { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_HOME: join(home, 'net'), OPENRAPPTER_ASKS: '1', ...env } }); expect(r.status, r.stderr).toBe(0); return r.stdout.replace(/\r\n/g, '\n'); };
+
+it('Network is quiet while all is well, and after a drop says how long it was and which part of the way failed', () => {
+  const said = network(`print(ask("look")["message"])
+first = minute(); print(first["quiet"], first["status"])
+print(minute(*["beyond"] * 40).get("quiet"))
+back = minute(*["beyond"] * 3); print(back.get("quiet")); print(back["message"])
+print(minute()["quiet"]); print(ask("look")["message"])`).split('\n');
+  expect(said[0]).toBe('The internet answers.'); expect(said[1]).toContain('no record of drops here yet');
+  expect(said.slice(2, 5)).toEqual(['True success', 'True', 'None']);
+  expect(said[5]).toMatch(/^The internet is back\. It was gone for about 78 seconds, from .+\. The router answered, the internet behind it did not\. .*flood or DoS limit/);
+  expect(said[6]).toBe('True');
+  expect(said.slice(7).join('\n')).toMatch(/^The internet answers\.\nSince .+ the internet was gone 1 time:\n- .+, about 78 seconds: The router answered/);
+});
+
+it('Network takes no waking up, no sleep and no place without internet for a drop', () => {
+  const drops = 'print(len(n.load()["drops"]))';
+  expect(network(`minute(); print(minute("here", "here").get("quiet")); ${drops}`)).toBe('True\n0\n'); // Ten seconds, to find the Wi-Fi.
+  expect(network(`minute(); minute(*["here"] * 40); clock[0] += 8 * 3600; print(minute().get("quiet")); ${drops}`)).toBe('True\n0\n');
+  rmSync(join(home, 'net'), { recursive: true });
+  expect(network(`minute(*["beyond"] * 40); print(minute().get("quiet")); ${drops}`)).toBe('True\n0\n'); // Never answered before.
+  writeFileSync(join(home, 'net/network/drops.json'), 'broken'); expect(network('print(minute()["status"])')).toBe('success\n');
+  expect(network('minute(); clock[0] += 3600; print(ask("look")["message"])')).toContain('Nobody has watched since');
+});
+
+it('Network tells this computer, the router and what lies behind it apart', () => {
+  const found = (outside: string, gate: string, router: string) => network(`n.reach = lambda: ${outside}\nn.way_out = lambda: ${gate}\nn.router_answers = lambda g: ${router}\nprint(real())`).trim();
+  expect(found('(True, True)', '(None, None)', 'False')).toBe('ok'); expect(found('(False, True)', '(None, None)', 'False')).toBe('ok');
+  expect(found('(True, False)', '("192.0.2.1", "en0")', 'True')).toBe('names'); expect(found('(False, False)', '(None, None)', 'True')).toBe('here');
+  expect(found('(False, False)', '("192.0.2.1", "en0")', 'False')).toBe('router'); expect(found('(False, False)', '("192.0.2.1", "en0")', 'True')).toBe('beyond');
+  const way = (system: string, text: string) => network(`sys.platform = "${system}"\nn.said = lambda *a: ${JSON.stringify(text)}\nprint(*n.way_out())`).trim();
+  expect(way('darwin', '   route to: default\n    gateway: 192.0.2.1\n  interface: en0\n')).toBe('192.0.2.1 en0');
+  expect(way('linux', 'default via 192.0.2.1 dev wlan0 proto dhcp metric 600\n')).toBe('192.0.2.1 wlan0');
+  expect(way('win32', 'Network Destination        Netmask          Gateway       Interface  Metric\n          0.0.0.0          0.0.0.0      192.0.2.1     192.0.2.55     25\n')).toBe('192.0.2.1 None');
+  expect(way('linux', '')).toBe('None None');
+});
+
+it('Network turns Wi-Fi off and on only after a yes, only where it helps, and never leaves it off', () => {
+  const mac = `ran = []
+def said(*a):
+    ran.append(a[1:]); return "Hardware Port: Wi-Fi\\nDevice: en1\\n" if "-listallhardwareports" in a else ""
+n.said = said; sys.platform = "darwin"; n.way_out = lambda: (None, None)
+power = lambda: [a[-1] for a in ran if a[0] == "-setairportpower"]
+`;
+  expect(network(`${mac}found[:] = ["here"]; first = ask("mend"); print(first["status"], power())
+found[:] = ["here"]; print(ask("mend", approved="wrong")["status"], power())
+found[:] = ["here", "here", "ok"]; print(ask("mend", approved=first["approved"])["message"], power())`))
+    .toBe("asks []\nasks []\nWi-Fi was off and on again, and the internet answers. ['off', 'on']\n");
+  expect(network(`${mac}found[:] = ["beyond"]; print(ask("mend")["status"], power())\nprint(ask("mend")["message"], power())
+n.way_out = lambda: ("192.0.2.1", "en0"); found[:] = ["router"]; print(ask("mend")["status"], power())`)).toBe('error []\nThe internet answers. There is nothing to mend. []\nerror []\n'); // On a cable.
+  expect(network(`${mac}found[:] = ["here"]; print(ask("mend")["status"], power())`, { OPENRAPPTER_FOR_MEMBER: '1' })).toBe('error []\n');
+  expect(network(`${mac}found[:] = ["here"]; code = ask("mend")["approved"]
+def broken(s): raise KeyboardInterrupt()
+n.time.sleep = broken; found[:] = ["here"]
+try: ask("mend", approved=code)
+except KeyboardInterrupt: print(power())`)).toBe("['off', 'on']\n");
 });

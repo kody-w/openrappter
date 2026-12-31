@@ -45,6 +45,16 @@ describe('a scheduled job without a model', () => {
     expect(did.at(-1)).toBe('Health look');
   });
 
+  it('leaves no trace of a run by the clock that has nothing to tell, and shows it to somebody who asked for it', async () => {
+    let quiet = true; agents.set('Network', new Does('Network', () => ({ status: 'success', message: quiet ? 'All is well.' : 'It was gone.', quiet })));
+    const { id } = await job('Network look'), told: string[] = []; service.onEvent(event => { if (event.type !== 'job:added') told.push(event.type); });
+    expect(await service.executeJob(id, 'force', true)).toBe('All is well.');
+    expect(service.getRunLogs(id)).toEqual([]); expect(told).toEqual([]); expect(service.getJob(id)!.lastRun).toBeTruthy();
+    expect(await go(id)).toMatchObject({ status: 'success', result: 'All is well.' });
+    quiet = false; await service.executeJob(id, 'force', true);
+    expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'success', result: 'It was gone.' }); expect(told).toEqual(['job:executed', 'job:executed']);
+  });
+
   it('waits when a practiced step needs somebody who thinks, unless something was done before it', async () => {
     let model = true; agents.set('Rappter', new Does('Rappter', () => model ? { status: 'success', answer: 'Sorted.' } : { status: 'error', no_model: true, message: 'No AI answers right now.' }));
     const first = [{ tool: 'Rappter', args: { action: 'look' } }], second = [{ tool: 'Health', args: { action: 'look' } }, ...first], one = await job('sort my mail'), two = await job('look, then sort');

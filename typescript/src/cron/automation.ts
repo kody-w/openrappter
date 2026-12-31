@@ -11,7 +11,7 @@ import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
 import { typed, waitsForCard, type Waiting } from '../security/ask-first.js';
 import type { CronService } from './service.js';
-import { JobWaits, type CronJob } from './types.js';
+import { JobQuiet, JobWaits, type CronJob } from './types.js';
 
 /**
  * A scheduled job is steps that agents do; a model is needed only where something has to be judged. So:
@@ -43,6 +43,8 @@ export function named(message: string, agents: Agents): Step[] | undefined {
   return steps.length && steps.every(s => !!s) ? steps : undefined;
 }
 
+/** An agent that watches has nothing to tell most of the time, and says so with `"quiet": true`. */
+const quiet = (result: string) => { try { return JSON.parse(result)?.quiet === true; } catch { return false; } };
 /** "I put up a card" is told like an error, and is none. */
 const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
 
@@ -109,6 +111,7 @@ export class Automation {
       const now = [...said, many ? `${tool}: ${readable(result)}` : readable(result)];
       if (failed(result) && !said.length && !began && nobodyThought(result)) this.waitForAI(job); // Nothing is done yet, and it needs somebody who thinks.
       if (failed(result)) throw new Error(now.join('\n\n'));
+      if (!many && !rest.length && !said.length && !began && quiet(result)) throw new JobQuiet(readable(result));
       return this.take(job, rest, now, many);
     }, said);
   }

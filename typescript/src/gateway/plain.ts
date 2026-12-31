@@ -352,9 +352,12 @@ async function takenOff(thing: string, whose: string, list: string, agents: Tool
 
 const MACHINE = '(?:my|this|the) (?:computer|mac|macbook|pc|laptop|machine)';
 /** What people say of their computer, and which look answers it. Each only looks. With an AI there, it can ask further. */
-const USUAL: [RegExp, string, Record<string, unknown>?][] = [
+const USUAL: [RegExp, string, Record<string, unknown>?, string[]?][] = [
   [new RegExp(`^(?:is ${MACHINE} (?:doing )?(?:ok|okay|well|healthy|fine|all right|alright)|is everything (?:ok|okay|fine|all right|alright)(?: with ${MACHINE})?|why is ${MACHINE} (?:so |running )*slow(?: today| now| right now)?|check ${MACHINE})$`, 'i'), 'Health'],
-  [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
+  // The whole computer, and not only its files: how it is, its way to the internet, then what can go.
+  [new RegExp(`^(?:clean|clean up|tidy up|tidy|scan|look after) ${MACHINE}$`, 'i'), 'CleanUp', { action: 'look' }, ['Health', 'Network']],
+  [/^(?:why (?:does|is|did) (?:my|the|our) (?:internet|wi-?fi|(?:internet )?connection|network) (?:(?:always )?keep(?:s)? (?:dropping|going down|cutting out|disconnecting)|(?:so )?(?:bad|down|unstable)|drop|go down|cut out)(?: today| now)?|(?:check|look at) (?:my|the|our) (?:internet|wi-?fi|(?:internet )?connection|network)|(?:did|has) (?:my|the|our) (?:internet|wi-?fi|(?:internet )?connection) (?:drop|dropped|go down|gone down)(?: today)?)$/i, 'Network'],
+  [new RegExp(`^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
   [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
   [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
   [new RegExp(`^(?:am i|are we|is ${MACHINE}) (?:still )?(?:online|offline|connected(?: to the internet)?)$|^(?:is|does) (?:the|my) (?:internet|wi-?fi|(?:internet )?connection) (?:working|work|down|up|ok|okay)$|^(?:do i|do we) have (?:an )?internet(?: connection)?$|^is there (?:an )?internet(?: connection)?$`, 'i'), 'ThisComputer', { action: 'online' }],
@@ -378,13 +381,18 @@ const noteOf = (text: string) => { const note = text.includes('?') ? undefined :
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
   const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look[1]); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
   if (agent) {
-    const did = await agent.execute(look?.[2] ?? { action: 'look' }).catch(() => '{"status":"error"}');
-    let it: Record<string, unknown> | null | undefined;
-    try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
-    if (it?.status === 'error' || it?.error || it?.ok === false) return;
+    const told = async (one: BasicAgent) => {
+      const did = await one.execute(look?.[2] ?? { action: 'look' }).catch(() => '{"status":"error"}');
+      let it: Record<string, unknown> | null | undefined;
+      try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
+      if (it?.status === 'error' || it?.error || it?.ok === false) return;
+      return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
+    };
+    const also = (look?.[3] ?? []).flatMap(name => agents.get(name) ?? []), all = (await Promise.all([...also, agent].map(told))).filter(it => it !== undefined);
+    if (!all.length) return;
     // "What do I have to do today?" means the to-do list too.
     const list = look?.[2]?.when === 'today' ? await listOf('to-do list', agents) : undefined, todo = list?.things.length ? `\n\nOn your to-do list:\n${list.things.map(one => `- ${one}`).join('\n')}${list.all ? '' : '\nThere may be more.'}` : '';
-    return (typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did)) + todo; // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
+    return all.join('\n\n') + todo;
   }
   if (!agents.has('Memory')) return;
   const [, ours, which] = onList(text) ?? [];

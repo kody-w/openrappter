@@ -100,7 +100,7 @@ export function readable(result: unknown): string {
   if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
   // An agent that told all of it in words. The parts are for programs then.
-  if (o.message_has_all === true && said === o.message && o.status === 'success') return String(said).slice(0, 6000);
+  if (o.message_has_all === true && said === o.message && o.status === 'success' && !o.error && o.ok !== false) return String(said).slice(0, 6000);
   // What Memory found stands in its words already; the rest is for programs.
   const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
   const forPrograms = String(o.key).startsWith('mem_') || Array.isArray(o.memories) && !o.memories.length && o.count === 0 || o.duplicate === true || Object.values(o).some(again);

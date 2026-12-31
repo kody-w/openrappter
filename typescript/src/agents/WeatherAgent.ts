@@ -56,7 +56,7 @@ export class WeatherAgent extends BasicAgent {
       const named = [at.name, at.admin1, at.country].filter(Boolean).join(', '), degrees = (t: number) => `${Math.round(t) || 0}°${f ? 'F' : 'C'}`;
       // The date is one of that place. Read as UTC, it stays the same day here.
       const weekday = (day: string, i: number) => i ? new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }) : 'Today';
-      const message = [`${named}: ${degrees(current.temperature_2m)} and ${sky(current.weather_code)} now, feels like ${degrees(current.apparent_temperature)}, wind ${Math.round(current.wind_speed_10m)} ${f ? 'mph' : 'km/h'}.`,
+      const message = [`${named}: ${degrees(current.temperature_2m)} and ${sky(current.weather_code)} now, feels like ${degrees(current.apparent_temperature)}, wind ${Math.round(current.wind_speed_10m)} ${f ? 'mph' : 'km/h'}, humidity ${current.relative_humidity_2m}%.`,
         ...daily.time.map((day, i) => `- ${weekday(day, i)}: ${sky(daily.weather_code[i])}, ${degrees(daily.temperature_2m_min[i])} to ${degrees(daily.temperature_2m_max[i])}, chance of rain ${daily.precipitation_probability_max[i] ?? 0}%`)].join('\n');
       return JSON.stringify({
         status: 'success', message, message_has_all: true, place: named, units: f ? '°F, mph' : '°C, km/h',

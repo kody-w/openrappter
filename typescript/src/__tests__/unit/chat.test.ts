@@ -538,6 +538,18 @@ describe('plain sentences, with no AI asked', () => {
     expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
   });
 
+  it.each(['weather tomorrow in the morning', 'what is the weather tomorrow in the afternoon?', 'weather this weekend for hiking', 'weather tomorrow for my trip', 'weather on Friday for the party', 'weather in the morning'])('takes no time and no purpose for a place: %s', async words => {
+    expect(await meant(words, agents())).toBeUndefined();
+  });
+
+  it.each(['The Hague', 'the hague', 'the Bronx', 'Reading', 'Beijing'])('knows %s as a place, and is quick with many spaces', async where => {
+    const all = agents();
+    await meant(`weather tomorrow in ${where}`, all);
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place: where, days: 7 });
+    const since = performance.now(); await meant(`weather tomorrow in a${' '.repeat(200_000)}1`, all);
+    expect(performance.now() - since).toBeLessThan(1000);
+  });
+
   it('asks which place', async () => {
     expect(JSON.parse(await chat('what is the weather?', registry(agents()))).message).toMatch(/^Which place\?/);
     const { withoutAi } = await import('../../chat.js'); // In the chat window it is no command.
@@ -581,6 +593,10 @@ describe('plain sentences, with no AI asked', () => {
       await chat('weather in Oslo', registry(all));
       displayResult('{"status":"success","sky":"clear"}');
       expect(String(log.mock.calls.at(-1)).trim()).toBe('sky: clear');
+      const told = '{"status":"success","message":"Oslo: clear","message_has_all":true,"now":{"temperature":1}}';
+      displayResult(told); expect(String(log.mock.calls.at(-1)).trim()).toMatch(/raptr: Oslo: clear$/);
+      process.stdout.isTTY = false; // A program reads this.
+      displayResult(told); expect(JSON.parse(String(log.mock.calls.at(-1))).now.temperature).toBe(1);
     } finally { process.stdout.isTTY = was; log.mockRestore(); }
   });
 

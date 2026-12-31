@@ -83,6 +83,9 @@ export const didIt = () => acted;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
+/** "Weather tomorrow in the morning", "for my trip", "for hiking": a time or a purpose, for the AI. "The Hague" and "the Bronx" are places. */
+const NO_PLACE = /^(?:[Tt]he (?![Hh]ague)\p{Ll}|(?:[Mm]y|[Oo]ur|[Yy]our|[Hh]is|[Hh]er|[Tt]heir|[Tt]his|[Tt]hat|an?) \p{Ll}|(?:me|us|here|home|work|school|general|golf|travel|hiking|running|biking|cycling|camping|fishing|swimming|sailing|walking|skiing|driving|flying|gardening)$)/u;
+
 /** Sentences that can mean only one thing, done without an AI. They only look. */
 export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
   const text = said(message);
@@ -98,8 +101,8 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
   }
   const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
   if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
-  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now|tonight|(?<before>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?\s+(?:in|for)\s+(?<where>[\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(?<after>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text)?.groups;
-  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place.where)) return agents.get('Weather')!.execute({ place: place.where, ...(place.before || place.after ? { days: 7 } : {}) }); // So that the day asked for is among them.
+  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now|tonight|(?<before>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?\s+(?:in|for)\s+(?<where>[\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(?<after>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text.replace(/\s+/g, ' '))?.groups;
+  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place.where) && !NO_PLACE.test(place.where)) return agents.get('Weather')!.execute({ place: place.where, ...(place.before || place.after ? { days: 7 } : {}) }); // So that the day asked for is among them.
   if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
     return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
   return undefined;
@@ -380,7 +383,9 @@ export function displayResult(result: string): void {
     const data = JSON.parse(result);
     // A person reads words, a program JSON. What is too long for that is shown whole.
     const words = found && process.stdout.isTTY && result.length < 6000 && !['response', 'message', 'output', 'content', 'items', 'matches'].some(k => data[k]);
-    if (data.response) {
+    if (data.message_has_all && !process.stdout.isTTY) {
+      show(`\n${JSON.stringify(data, null, 2)}\n`);
+    } else if (data.response) {
       show(`\n${EMOJI} ${NAME}: ${data.response}\n`);
     } else if (data.message) {
       show(`\n${EMOJI} ${NAME}: ${data.message}\n`);

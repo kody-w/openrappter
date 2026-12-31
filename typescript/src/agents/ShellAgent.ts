@@ -17,6 +17,7 @@ import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
 import { gitEnv, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
+import { runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
@@ -24,8 +25,15 @@ import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
-/** Where it begins, and more of where it ends: there stands what went wrong. */
-const ends = (text: string) => text.length > 8000 ? `${text.slice(0, 2000)}\n… ${text.length - 8000} letters left out …\n${text.slice(-6000)}` : text;
+/** Settings that cannot be read ask nobody. */
+const mayAsk = () => { try { return approvalPolicy() !== 'deny'; } catch { return false; } };
+const asked = async (command: string, signal: AbortSignal) => {
+  try {
+    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000 }); // Tests and builds take their time.
+    if (stopped) return JSON.stringify({ status: 'error', message: stopped === 'person' ? 'The person stopped it.' : 'Command timed out after 10 minutes', output });
+    return JSON.stringify(code === 0 ? { status: 'success', command, output: output || '(no output)', return_code: 0 } : { status: 'error', message: `It ended with code ${code}.${output ? `\n${output}` : ''}`, return_code: code });
+  } catch (error) { return JSON.stringify({ status: 'error', message: (error as Error).message }); }
+};
 
 export class ShellAgent extends BasicAgent {
   /** Enforces injection detection, safe-binary allowlisting, and approval tokens. */
@@ -164,16 +172,18 @@ export class ShellAgent extends BasicAgent {
     const git = safety.binary === 'git';
     const place = git && safety.safe && !safety.requiresApproval ? await gitPlace(command) : undefined;
 
-    let answered: ReturnType<typeof asksHere.getStore>;
     if (!safety.safe || safety.requiresApproval || place) {
       const reason = place ?? safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
       // At the terminal the person is asked, and their yes is for these words, once.
-      const ask = !approvalId && !forMember() && approvalPolicy() !== 'deny' ? asksHere.getStore() : undefined;
-      if (ask) {
-        const yes = await ask.ask(command, reason), token = this.execSafety.issueApprovalToken(normalized); // After the answer: it holds for five minutes.
-        this.execSafety.resolveApprovalToken(token.id, yes);
-        if (!yes) return JSON.stringify({ status: 'error', message: 'The person at the terminal said no to this command, so it did not run. Do not try the same in another way: ask what to do instead.', said_no: true });
-        approvalId = token.id; answered = ask;
+      const here = approvalId || forMember() ? undefined : asksHere.getStore();
+      if (here && mayAsk()) {
+        const yes = await here.ask(command, reason);
+        if (yes === false) return JSON.stringify({ status: 'error', message: 'The person at the terminal said no to this command, so it did not run. Do not try the same in another way: ask what to do instead.', said_no: true });
+        if (yes) {
+          const token = this.execSafety.issueApprovalToken(normalized); // It stands in the list of what was approved.
+          this.execSafety.resolveApprovalToken(token.id, true); const used = this.execSafety.consumeApprovalToken(token.id, normalized);
+          if (used.ok) return asked(command, here.signal);
+        }
       }
       if (approvalId) {
         const consumed = this.execSafety.consumeApprovalToken(approvalId, normalized);
@@ -199,7 +209,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const options = { timeout: answered ? 600_000 : 30_000, cwd: process.cwd(), windowsHide: true, ...(answered ? { maxBuffer: 20_000_000, signal: answered.signal } : {}) }; // Tests and builds take their time.
+      const options = { timeout: 30000, cwd: process.cwd(), windowsHide: true };
       // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
       // checked, without a shell that could make others of them.
       const asked = !safety.safe || safety.requiresApproval || place;
@@ -213,22 +223,20 @@ export class ShellAgent extends BasicAgent {
       return JSON.stringify({
         status: 'success',
         command,
-        output: output ? answered ? ends(output) : output.slice(0, 2000) : '(no output)',
+        output: output ? output.slice(0, 2000) : '(no output)',
         return_code: 0,
       });
     } catch (error) {
-      const err = error as Error & { code?: number; killed?: boolean; stdout?: string };
-      if (answered?.signal.aborted) return JSON.stringify({ status: 'error', message: 'The person stopped it.' });
+      const err = error as Error & { code?: number; killed?: boolean };
       if (err.killed) {
         return JSON.stringify({
           status: 'error',
-          message: `Command timed out after ${answered ? '10 minutes' : '30 seconds'}`,
+          message: 'Command timed out after 30 seconds',
         });
       }
       return JSON.stringify({
         status: 'error',
-        message: answered ? ends(err.message) : err.message,
-        ...(answered && err.stdout ? { output: ends(err.stdout) } : {}), // What failed in the tests stands there.
+        message: err.message,
       });
     }
   }

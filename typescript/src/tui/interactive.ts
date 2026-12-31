@@ -128,17 +128,32 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** Who answers: a model of one's own where that is the only one. */
   const who = () => { const local = localSettings(home); return local?.only ? local.model ?? 'your own model' : assistant.getModel(); };
   /** A command that waits for the person here. */
-  const cards: { command: string; why: string; since: number; answer: (yes: boolean) => void }[] = [], fine = new Set<string>(); let choice = 0;
-  const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`); // Nothing in it stays unseen, and nothing steers the terminal.
-  const mayRun = (stop: AbortSignal) => (command: string, why: string) => fine.has(command) ? Promise.resolve(true) : new Promise<boolean>(done => {
-    const card = { command, why, since: 0, answer: (yes: boolean) => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = 0; if (cards[0]) present(); done(yes); draw(); } };
-    stop.addEventListener('abort', () => card.answer(false), { once: true });
-    if (stop.aborted) { done(false); return; }
-    cards.push(card); if (cards.length === 1) present(); draw();
-  });
-  /** A long one stands above, whole: nobody says yes to what they cannot see. */
-  const present = () => { cards[0].since = Date.now(); const rows = wrap(seen(cards[0].command), screen.wide - 5); if (rows.length > ROWS) say(`\n  ${chalk.bold('It wants to run:')}\n${rows.map(row => `    ${row}`).join('\n')}`); };
+  interface Card { command: string; why: string; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean) => void }
+  const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0;
+  /** Nothing in it stays unseen, and nothing steers the terminal. */
+  const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
+  const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
+    if (turn.over) return undefined;
+    if (stop.aborted) return false;
+    if (fine.has(command)) return true;
+    return new Promise<boolean>(done => {
+      const card: Card = { command, why, since: Date.now(), answer: yes => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) cards[0].since = Date.now(); done(yes); draw(); } };
+      stop.addEventListener('abort', () => card.answer(false), { once: true });
+      cards.push(card); draw();
+    });
+  };
   const CHOICES = ['Yes', 'Yes, and do not ask again for exactly this one until I leave', 'No, and I say what to do instead'];
+  /** Takes the place of the line one types in, which comes back as it was. */
+  const drawCard = (work: string[], all: number) => {
+    const [card] = cards, rows = wrap(seen(card.command), screen.wide - 5).map(row => `    ${row}`);
+    const box = (command: string[]) => ['', mint('─'.repeat(all)), cut(`  ${chalk.bold('May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...command, chalk.dim(cut(`    ${plainly(card.why)}`, all)), '',
+      ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : '1, 2, 3, or up and down and Enter'} · Esc stops everything`, all))];
+    const room = screen.high - 1;
+    // Where it does not fit it stands above, whole: nobody says yes to what they cannot see.
+    if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n  ${chalk.bold('It wants to run:')}\n${rows.join('\n')}`); }
+    const lines = box(card.above ? [chalk.dim(`    all ${rows.length} line${rows.length === 1 ? '' : 's'} of it stand${rows.length === 1 ? 's' : ''} above`)] : rows), shown = [...work, ...lines].slice(-room);
+    screen.show({ lines: shown, at: [shown.length - 1, 0] });
+  };
   /** What it may do by itself, as the settings have it. */
   const rule = (() => { try { return { deny: 'safe commands only', allowlist: 'asks first', full: 'asks first' }[approvalPolicy()]; } catch { return 'asks first'; } })();
   const near = (path: string) => { const at = relative(cwd, path); return at && !at.startsWith('..') && !isAbsolute(at) ? at : short(path); };
@@ -163,13 +178,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       if (now.length) lines.push('', cut(`  ${tally(now, true)}`, all), ...now.slice(-3).map(one => chalk.dim(cut(`  ⎿ ${asLine(one)}`, all))));
       lines.push('', cut(`${mint('·∙•●•∙'[turn % 6])} ${mint(`${busy.doing || something(questions)}…`)} ${chalk.dim(`(${lasted(Date.now() - busy.from)}${busy.came ? ` · ↓ ~${thousands(Math.ceil(busy.came / 4))} tokens` : ''})`)}`, all));
     }
-    if (cards.length) { // It takes the place of the line one types in, which comes back as it was.
-      const [{ command, why }] = cards, rows = wrap(seen(command), screen.wide - 5);
-      lines.push('', mint('─'.repeat(all)), cut(`  ${chalk.bold('May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...rows.length > ROWS ? [chalk.dim(`    all ${rows.length} lines stand above`)] : rows.map(row => `    ${row}`), chalk.dim(cut(`    ${plainly(why)}`, all)), '',
-        ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut('  Up and down, Enter · Esc stops everything', all)));
-      const some = lines.slice(-(screen.high - 1));
-      screen.show({ lines: some, at: [some.length - 1, 0] }); return;
-    }
+    if (cards.length) { drawCard(lines, all); return; }
     for (const one of waiting) lines.push(chalk.dim(cut(`  waits: ${clean(one)}`, all)));
     if (held && !busy) lines.push('');
     const first = lines.length, note = held ? cut(`${chalk.red(`${held} command${held === 1 ? '' : 's'} not run`)}${chalk.dim(' · ! and the command runs it yourself')}`, wide) : '';
@@ -263,6 +272,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   const ask = async (typed: string) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls }, { signal } = mine.stop;
+    const asks: { over?: boolean } = {};
     held = 0; questions++;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
@@ -299,7 +309,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await asksHere.run({ ask: mayRun(signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)));
+      const answer = await asksHere.run({ ask: mayRun(asks, signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -312,7 +322,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       flush(true); settle(calls);
       if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
       else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, opts.agents));
-    }
+    } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
 
   let working = false;
@@ -336,16 +346,23 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     working = false;
   };
 
-  const LEAVE = 'Ctrl+C again to leave';
+  const LEAVE = 'Ctrl+C again to leave'; let pasting: 'line' | 'nowhere' | undefined;
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
-    if (cards.length) {
-      if (key.name === 'escape' || (key.ctrl && key.name === 'c')) { busy?.stop.abort(); return; }
-      if (Date.now() - cards[0].since < 600) return; // Whoever was typing just now has not read it yet.
-      const pressed = '123'.indexOf(typed || ' ');
-      if (key.name === 'up' || key.name === 'down') { choice = (choice + (key.name === 'up' ? 2 : 1)) % 3; draw(); return; }
-      if (key.name !== 'return' && pressed < 0) return;
-      const said = key.name === 'return' ? choice : pressed, [card] = cards;
+    const quiet = Date.now() - pressed; pressed = Date.now();
+    // What is pasted goes where it began: into the line, or nowhere while a question stands there.
+    if (key.name === 'paste-start') pasting = cards.length ? 'nowhere' : 'line';
+    const into = pasting;
+    if (key.name === 'paste-end') pasting = undefined;
+    if (into === 'nowhere') return;
+    if (cards.length && !into) {
+      const [card] = cards;
+      if (key.name === 'escape' || (key.ctrl && key.name === 'c')) { if (busy) { busy.doing = 'Stopping'; waiting.length = 0; busy.stop.abort(); } for (const one of [...cards]) one.answer(false); return; }
+      const read = Date.now() - card.since >= 600; // Whoever was typing just now has not read it yet.
+      if (key.name === 'up' || key.name === 'down') { if (!read) return; choice = choice < 0 ? key.name === 'up' ? 2 : 0 : (choice + (key.name === 'up' ? 2 : 1)) % 3; draw(); return; }
+      const number = '123'.indexOf(typed || ' '), said = key.name === 'return' ? choice : number;
+      if (key.name !== 'return' && number < 0) { if (!card.writing) { card.writing = true; draw(); } return; }
+      if (said < 0 || !read || (number >= 0 && (card.writing || quiet < 600))) return;
       if (said === 1) fine.add(card.command);
       if (said === 2) hint = 'What should it do instead?';
       card.answer(said < 2); return;

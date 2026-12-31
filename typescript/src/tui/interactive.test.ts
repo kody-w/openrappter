@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -14,10 +14,10 @@ import { width } from './screen.js';
 import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
 /** A terminal that is none: what is written to it, without the steering. */
-async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}) {
+async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}, rows = 30) {
   let out = '', raw = false;
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: (on: boolean) => { raw = on; } });
-  const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 80, rows: 30, write: (text: string) => { out += text; return true; } });
+  const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 80, rows, write: (text: string) => { out += text; return true; } });
   const it = { getModel: () => 'gpt-4.1', setModel: vi.fn(), setCharacter: vi.fn(), recall: vi.fn(), clearConversation: vi.fn(), condense: vi.fn(async () => 7), getResponseStreaming: vi.fn(), ...assistant };
   const over = startInteractiveChat({ assistant: it as never, home, input: input as never, output: output as never, ...more });
   const wait = (ms = 60) => new Promise<void>(done => { setTimeout(done, ms); });
@@ -126,24 +126,59 @@ let at = -1; // In this order; what is drawn anew stands between them.
     for (const line of out.split(/[\r\n]/)) expect(width(line), line).toBeLessThanOrEqual(80);
   });
 
-  it('asks before a command that is not safe, and does what the person says, for exactly that one', async () => {
-    const shell = new ShellAgent(), came: string[] = [], print = (what: string) => `node -p "'${what}'+40"`;
-    const getResponseStreaming = vi.fn(async (asked: string) => { for (const command of asked === 'long' ? [`${print('L')} ${'# more\n'.repeat(9)}`] : asked === 'hidden' ? [`${print('H')} # a\u202eb\x1b[2Jc`] : [print(asked[0]), ...asked.endsWith('again') ? [print(asked[0])] : []]) came.push(await shell.execute({ action: 'bash', command })); return answer('ok'); });
-    const wait = (ms: number) => new Promise(done => { setTimeout(done, ms); });
-    const { out } = await talk(async (type, seen) => {
-      const asks = async (n: number) => { await vi.waitFor(() => { expect(seen().split('May it run this command?').length).toBeGreaterThan(n); }, 3000); await wait(650); }, done = (n: number) => vi.waitFor(() => { expect(came).toHaveLength(n); }, 8000);
-      await type('A\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run this command?'); }); await type('1'); expect(came).toEqual([]); // Too soon: that was typed for something else.
-      await wait(650); await type('1'); await done(1);
-      const shown = () => seen().split('May it run this command?').length;
-      let before = shown(); await type('B again\r'); await asks(before); await type('2'); await done(3); // Asked once.
-      before = shown(); await type('C\r'); await asks(before); await type('\x1b[B\x1b[B'); await type('\r'); await done(4);
-      before = shown(); await type('hidden\r'); await asks(before); await type('3'); await done(5);
-      before = shown(); await type('long\r'); await asks(before); await type('\x1b'); await done(6); await wait(100);
-    }, { getResponseStreaming });
-    expect(came.map(said => JSON.parse(said).output?.trim() ?? JSON.parse(said).said_no)).toEqual(['A40', 'B40', 'B40', true, true, true]);
-    expect(out).toContain('node can change things on this computer or start other programs.');
-    expect(out).toContain('What should it do instead?'); expect(out).toContain('a\\u{202e}b\\u{1b}[2Jc'); expect(out).toContain('It wants to run:'); expect(out).toMatch(/all \d+ lines stand above/); expect(out).toContain('Stopped.');
-  }, 40_000);
+  describe('a command that is not safe', () => {
+    const wait = (ms: number) => new Promise(done => { setTimeout(done, ms); }), print = (what: string) => `node -p "'${what}'+40"`;
+    /** Each question of the person is the commands the AI then runs, one after the other. */
+    const asking = async (commands: Record<string, string[]>, script: (it: { type: (text: string) => Promise<unknown>; open: () => Promise<void>; done: (n: number) => Promise<unknown>; seen: () => string; came: string[] }) => Promise<void>, rows?: number) => {
+      const shell = new ShellAgent(), came: string[] = [];
+      const getResponseStreaming = vi.fn(async (asked: string) => { for (const command of commands[asked]) came.push(await shell.execute({ action: 'bash', command })); return answer('ok'); });
+      const { out } = await talk(async (type, seen) => {
+        let before = 1; const count = () => seen().split('Esc stops everything').length;
+        await script({ type, seen, came, open: async () => { await vi.waitFor(() => { expect(count()).toBeGreaterThan(before); }, 4000); await wait(650); before = count(); }, done: async n => { await vi.waitFor(() => { expect(came).toHaveLength(n); }, 8000); before = count(); } });
+      }, { getResponseStreaming }, {}, rows);
+      return { out, came: came.map(said => JSON.parse(said) as Record<string, string>) };
+    };
+
+    it('is asked about, and what the person says holds for exactly that one', async () => {
+      const { out, came } = await asking({ a: [print('A')], b: [print('B'), print('B')], c: [print('C')], hidden: [`${print('H')} # a\u202eb\x1b[2Jc\u3164\ufe0f\u00a0`], long: [`${print('L')} ${'# more\n'.repeat(9)}`] }, async ({ type, open, done }) => {
+        await type('a\r'); await open(); await type('1'); await done(1);
+        await type('b\r'); await open(); await type('2'); await done(3); // Asked once.
+        await type('c\r'); await open(); await type('\x1b[A'); await type('\r'); await done(4);
+        await type('hidden\r'); await open(); await type('3'); await done(5);
+        await type('long\r'); await open(); await type('\x1b'); await done(6); await wait(100);
+      });
+      expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', 'B40', 'B40', true, true, true]);
+      for (const part of ['node can change things on this computer or start other programs.', 'What should it do instead?', 'a\\u{202e}b\\u{1b}[2Jc\\u{3164}\\u{fe0f}\\u{a0}', 'It wants to run:', 'Stopped.']) expect(out).toContain(part);
+      expect(out).toMatch(/all \d+ lines of it stand above/);
+    }, 40_000);
+
+    it('only an answer is an answer: not what was being typed, not Enter alone, not a paste', async () => {
+      const { came } = await asking({ a: [print('A')], b: [print('B')] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await vi.waitFor(() => { expect(seen()).toContain('Esc stops everything'); }); await type('1'); await type('\x1b[B'); await type('\r'); // Before anybody can have read it.
+        await open(); await type('\r'); await type('\x1b[200~line one\r1\r\x1b[201~'); await wait(650); await type('\r'); expect(now).toEqual([]);
+        for (const letter of 'wait 1 hour\r') await type(letter); await wait(650); await type('1'); await type('\r'); expect(now).toEqual([]);
+        await type('\x1b[B'); await type('\r'); await done(1); // The arrows are meant.
+        await type('b'); await type('\x1b[200~'); await type('\x1b[201~'); await type('\r'); await open(); await type('3'); await done(2);
+      });
+      expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', true]);
+    }, 40_000);
+
+    it('stands there whole in a small window', async () => {
+      const { out } = await asking({ a: [`touch first && ${print('A')}`] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('3'); await done(1); }, 8);
+      expect(out).toMatch(/It wants to run:\s+touch first && node/);
+    }, 20_000);
+
+    it('Esc ends it with all it started, and what goes on after the turn asks nobody', async () => {
+      const late = join(tmpdir(), `late-${process.pid}-${Date.now()}`), shell = new ShellAgent(); let after: Promise<string> | undefined;
+      const { out, came } = await asking({ a: [`node -e "setTimeout(() => require('fs').writeFileSync('${late.replaceAll('\\', '/')}', ''), 1500)" ; echo end`], b: [] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await open(); await type('1'); await wait(500); expect(now).toEqual([]); await type('\x1b'); await done(1);
+        await wait(1700); expect(existsSync(late)).toBe(false);
+        const cards = seen().split('May it run').length;
+        await type('b\r'); await wait(100); after = shell.execute({ action: 'bash', command: 'npm test' }); await after; expect(seen().split('May it run').length).toBe(cards);
+      });
+      expect(came[0].message).toBe('The person stopped it.'); expect(out).toContain('Stopped.'); expect(JSON.parse(await after!).approval_required).toBe(true);
+    }, 30_000);
+  });
 
   it('never lets an answer or a tool steer the terminal', async () => {
     const { out } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {

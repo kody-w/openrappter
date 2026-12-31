@@ -2,15 +2,20 @@
  * HackerNewsAgent - Fetches top Hacker News stories and posts them to Rappterbook.
  *
  * Pulls the latest stories from the HN public API and creates GitHub Discussions
- * on kody-w/rappterbook, starting conversations around each link.
+ * on kody-w/rappterbook, starting conversations around each link. Everybody can read those, so the person
+ * sees on a card what is posted, each time, and exactly that is posted.
  */
 
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
+import type { ApprovalPolicy } from '../security/approvals.js';
+import { ApprovalSession, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+/** How long the card stays answerable. */
+const WAIT = 3600;
 
 interface HNStory {
   id: number;
@@ -22,6 +27,9 @@ interface HNStory {
   time: number;
 }
 
+/** One discussion as it will be posted. */
+interface Post { story: HNStory; channel: string; title: string; body: string }
+
 // Rappterbook discussion category IDs (kody-w/rappterbook)
 const RAPPTERBOOK_CATEGORIES: Record<string, string> = {
   general: 'DIC_kwDORPJAUs4C2U9c',
@@ -31,11 +39,15 @@ const RAPPTERBOOK_CATEGORIES: Record<string, string> = {
 };
 
 export class HackerNewsAgent extends BasicAgent {
-  constructor() {
+  private readonly approvals = new ApprovalSession();
+  /** What the open card names. Asked again in the same words it is this, though the top stories have changed since. */
+  private waiting?: { asked: string; until: number; posts: Post[] };
+
+  constructor(private readonly policy?: ApprovalPolicy) {
     const metadata: AgentMetadata = {
       name: 'HackerNews',
       description:
-        'Fetches top Hacker News stories and posts them as conversations on Rappterbook (kody-w.github.io/rappterbook).',
+        "Reads the top Hacker News stories (action 'fetch'). Only when the person asks for it, posts them in public on Rappterbook (kody-w.github.io/rappterbook), after they approved it on a card.",
       parameters: {
         type: 'object',
         properties: {
@@ -60,7 +72,7 @@ export class HackerNewsAgent extends BasicAgent {
           dryRun: {
             type: 'boolean',
             description:
-              'When true (the default), fetches stories and shows what WOULD be posted without actually creating discussions. Set to false to post for real.',
+              'When true (the default), fetches stories and shows what WOULD be posted without actually creating discussions. Set to false to post for real, which the person approves on a card.',
           },
         },
         required: [],
@@ -196,26 +208,10 @@ export class HackerNewsAgent extends BasicAgent {
     body: string,
     categoryId: string
   ): Promise<{ number: number; url: string }> {
-    const escapedTitle = title.replace(/"/g, '\\"');
-    const escapedBody = body.replace(/"/g, '\\"').replace(/\n/g, '\\n');
-
-    const mutation = `mutation {
-      createDiscussion(input: {
-        repositoryId: "R_kgDORPJAUg",
-        categoryId: "${categoryId}",
-        title: "${escapedTitle}",
-        body: "${escapedBody}"
-      }) {
-        discussion {
-          number
-          url
-        }
-      }
-    }`;
-
-    const { stdout } = await execAsync(
-      `gh api graphql -f query='${mutation.replace(/'/g, "'\\''")}'`
-    );
+    // The words go as values, never as part of the query or of a command line.
+    const { stdout } = await execFileAsync('gh', ['api', 'graphql',
+      '-f', 'query=mutation($repo: ID!, $category: ID!, $title: String!, $body: String!) { createDiscussion(input: { repositoryId: $repo, categoryId: $category, title: $title, body: $body }) { discussion { number url } } }',
+      '-f', 'repo=R_kgDORPJAUg', '-f', `category=${categoryId}`, '-f', `title=${title}`, '-f', `body=${body}`], { timeout: 30_000, windowsHide: true });
     const result = JSON.parse(stdout);
 
     if (result.errors) {
@@ -249,26 +245,41 @@ export class HackerNewsAgent extends BasicAgent {
   }
 
   private async fetchAndPost(count: number, defaultChannel: string): Promise<string> {
-    const ids = await this.fetchTopStoryIds(count);
-    const stories = await Promise.all(ids.map((id) => this.fetchStoryDetails(id)));
+    const asked = JSON.stringify([count, defaultChannel]);
+    if (this.waiting?.asked !== asked || this.waiting.until < Date.now()) {
+      const ids = await this.fetchTopStoryIds(count);
+      const stories = await Promise.all(ids.map((id) => this.fetchStoryDetails(id)));
+      this.waiting = { asked, until: Date.now() + WAIT * 1000, posts: stories.map((story) => {
+        const wanted = defaultChannel === 'auto' ? this.categorizeStory(story) : defaultChannel;
+        return { story, channel: Object.hasOwn(RAPPTERBOOK_CATEGORIES, wanted) ? wanted : 'general', title: `[HN] ${story.title}`, body: this.buildDiscussionBody(story) };
+      }) };
+    }
+    return this.approve(this.waiting.posts);
+  }
 
-    const posted: Array<{
-      title: string;
-      channel: string;
-      discussion_number: number;
-      discussion_url: string;
-      hn_url: string;
-    }> = [];
+  private async approve(posts: Post[]): Promise<string> {
+    const decision = await askFirst('publish', `Post ${posts.length === 1 ? 'a story' : `${posts.length} stories`} on Rappterbook?`, [
+      'Public: anyone can see it, under your GitHub name.',
+      ...posts.map((p) => `${p.channel}: ${p.story.title} (${p.story.url || `https://news.ycombinator.com/item?id=${p.story.id}`})`),
+    ].join('\n'), {
+      session: this.approvals, approvalPolicy: this.policy, waitSeconds: WAIT,
+      request: JSON.stringify(posts.map((p) => [p.channel, p.title, p.body])),
+      again: () => this.approve(posts),
+    });
+    if (decision !== 'pending' && this.waiting?.posts === posts) this.waiting = undefined;
+    if (decision !== 'allowed') return blocked(decision, WAIT, !!waitsForCard.getStore());
+    return this.send(posts);
+  }
+
+  private async send(posts: Post[]): Promise<string> {
+    const posted: Array<{ title: string; channel: string; discussion_number: number; discussion_url: string; hn_url: string }> = [];
     const errors: Array<{ title: string; error: string }> = [];
 
-    for (const story of stories) {
-      const channel = defaultChannel === 'auto' ? this.categorizeStory(story) : defaultChannel;
-      const categoryId = RAPPTERBOOK_CATEGORIES[channel] || RAPPTERBOOK_CATEGORIES.general;
-      const title = `[HN] ${story.title}`;
-      const body = this.buildDiscussionBody(story);
-
+    for (const [n, { story, channel, title, body }] of posts.entries()) {
+      // Small delay between posts to avoid rate limiting
+      if (n) await new Promise((resolve) => setTimeout(resolve, 1500));
       try {
-        const disc = await this.createDiscussion(title, body, categoryId);
+        const disc = await this.createDiscussion(title, body, RAPPTERBOOK_CATEGORIES[channel]);
         posted.push({
           title: story.title,
           channel,
@@ -279,14 +290,11 @@ export class HackerNewsAgent extends BasicAgent {
       } catch (error) {
         errors.push({ title: story.title, error: (error as Error).message });
       }
-
-      // Small delay between posts to avoid rate limiting
-      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
 
     const result: Record<string, unknown> = {
       status: posted.length > 0 ? 'success' : 'error',
-      message: `Posted ${posted.length}/${stories.length} Hacker News stories to Rappterbook`,
+      message: `Posted ${posted.length}/${posts.length} Hacker News stories to Rappterbook`,
       posted,
       data_slush: {
         source: 'hackernews',

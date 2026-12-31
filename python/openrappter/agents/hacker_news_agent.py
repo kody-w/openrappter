@@ -2,7 +2,8 @@
 HackerNewsAgent - Fetches top Hacker News stories and posts them to Rappterbook.
 
 Pulls the latest stories from the HN public API and creates GitHub Discussions
-on kody-w/rappterbook, starting conversations around each link.
+on kody-w/rappterbook, starting conversations around each link. Everybody can read those, so the person
+sees on a card what is posted, each time, and exactly that is posted.
 """
 
 import json
@@ -10,6 +11,7 @@ import subprocess
 import time
 import urllib.request
 from openrappter.agents.basic_agent import BasicAgent
+from openrappter.security.ask_first import ApprovalSession, blocked
 
 # Rappterbook discussion category IDs (kody-w/rappterbook)
 RAPPTERBOOK_CATEGORIES = {
@@ -23,11 +25,14 @@ REPO_NODE_ID = "R_kgDORPJAUg"
 
 
 class HackerNewsAgent(BasicAgent):
-    def __init__(self):
+    def __init__(self, policy=None):
         self.name = "HackerNews"
+        self.policy = policy
+        self.approvals = ApprovalSession()
+        self.waiting = None  # What the open card names: (asked, until, posts).
         self.metadata = {
             "name": self.name,
-            "description": "Fetches top Hacker News stories and posts them as conversations on Rappterbook (kody-w.github.io/rappterbook).",
+            "description": "Reads the top Hacker News stories (action 'fetch'). Only when the person asks for it, posts them in public on Rappterbook (kody-w.github.io/rappterbook), after they approved it on a card.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -50,7 +55,7 @@ class HackerNewsAgent(BasicAgent):
                     },
                     "dryRun": {
                         "type": "boolean",
-                        "description": "When true (the default), fetches stories and shows what WOULD be posted without actually creating discussions. Set to false to post for real.",
+                        "description": "When true (the default), fetches stories and shows what WOULD be posted without actually creating discussions. Set to false to post for real, which the person approves on a card.",
                     },
                 },
                 "required": [],
@@ -149,20 +154,12 @@ class HackerNewsAgent(BasicAgent):
         ])
 
     def _create_discussion(self, title: str, body: str, category_id: str) -> dict:
-        escaped_body = body.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-        escaped_title = title.replace("\\", "\\\\").replace('"', '\\"')
-
-        mutation = (
-            'mutation { createDiscussion(input: {'
-            f'repositoryId: "{REPO_NODE_ID}", '
-            f'categoryId: "{category_id}", '
-            f'title: "{escaped_title}", '
-            f'body: "{escaped_body}"'
-            '}) { discussion { number url } } }'
-        )
-
+        # The words go as values, never as part of the query.
+        query = ("mutation($repo: ID!, $category: ID!, $title: String!, $body: String!) { createDiscussion(input: { "
+                 "repositoryId: $repo, categoryId: $category, title: $title, body: $body }) { discussion { number url } } }")
         result = subprocess.run(
-            ["gh", "api", "graphql", "-f", f"query={mutation}"],
+            ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"repo={REPO_NODE_ID}",
+             "-f", f"category={category_id}", "-f", f"title={title}", "-f", f"body={body}"],
             capture_output=True, text=True, timeout=30,
         )
 
@@ -198,20 +195,36 @@ class HackerNewsAgent(BasicAgent):
         })
 
     def _fetch_and_post(self, count: int, default_channel: str) -> str:
-        ids = self._fetch_top_story_ids(count)
-        stories = [self._fetch_story_details(sid) for sid in ids]
+        asked = (count, default_channel)
+        # Asked again in the same words it is what the card names, though the top stories have changed since.
+        if not self.waiting or self.waiting[0] != asked or self.waiting[1] < time.time():
+            posts = []
+            for story in [self._fetch_story_details(sid) for sid in self._fetch_top_story_ids(count)]:
+                channel = self._categorize_story(story) if default_channel == "auto" else default_channel
+                posts.append((story, channel if channel in RAPPTERBOOK_CATEGORIES else "general",
+                              f"[HN] {story.get('title', 'Untitled')}", self._build_discussion_body(story)))
+            self.waiting = (asked, time.time() + 300, posts)
+        posts = self.waiting[2]
+        what = "a story" if len(posts) == 1 else f"{len(posts)} stories"
+        decision = self.approvals.ask_first(
+            "publish", f"Post {what} on Rappterbook?",
+            "\n".join(["Public: anyone can see it, under your GitHub name.",
+                       *(f"{channel}: {story.get('title', 'Untitled')} ({story.get('url') or 'https://news.ycombinator.com/item?id=' + str(story['id'])})"
+                         for story, channel, _, _ in posts)]),
+            policy=self.policy, request=json.dumps([[channel, title, body] for _, channel, title, body in posts]))
+        if decision != "pending":
+            self.waiting = None
+        if decision != "allowed":
+            return blocked(decision)
 
         posted = []
         errors = []
 
-        for story in stories:
-            channel = self._categorize_story(story) if default_channel == "auto" else default_channel
-            category_id = RAPPTERBOOK_CATEGORIES.get(channel, RAPPTERBOOK_CATEGORIES["general"])
-            title = f"[HN] {story.get('title', 'Untitled')}"
-            body = self._build_discussion_body(story)
-
+        for n, (story, channel, title, body) in enumerate(posts):
+            if n:
+                time.sleep(1.5)
             try:
-                disc = self._create_discussion(title, body, category_id)
+                disc = self._create_discussion(title, body, RAPPTERBOOK_CATEGORIES[channel])
                 posted.append({
                     "title": story["title"],
                     "channel": channel,
@@ -222,11 +235,9 @@ class HackerNewsAgent(BasicAgent):
             except Exception as e:
                 errors.append({"title": story.get("title", "?"), "error": str(e)})
 
-            time.sleep(1.5)
-
         result = {
             "status": "success" if posted else "error",
-            "message": f"Posted {len(posted)}/{len(stories)} Hacker News stories to Rappterbook",
+            "message": f"Posted {len(posted)}/{len(posts)} Hacker News stories to Rappterbook",
             "posted": posted,
             "data_slush": {
                 "source": "hackernews",

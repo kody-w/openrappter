@@ -16,6 +16,12 @@ GO = ["Can you draft a reply to the client email in inbox/acme.txt using my note
 for t in STAY: assert G.private(t), t
 for t in GO: assert not G.private(t), (t, G.private(t))
 assert G.private("call me at 555-123-4567", strict=True)
+# A number for a telephone, and what only looks like one.
+def hides_a_phone(t): return "[PHONE_" in json.dumps(G.Gate().outside([{"role": "user", "content": t}]))
+for t in ("+44 20 7946 0958", "+33 1 23 45 67 89", "+49 (30) 1234567", "+1 555.123.4567", "+4915112345678", "+47 22 12 34 56"): assert hides_a_phone("Ring " + t + " at six"), t
+for t in ("The index is up +2.35% and the fund +12.75%", "It went +1500 this week", "Meet at 9 UTC +0530", "Shift it by +0.25", "They won by +100 points", "+3 -4 +5 = 4", "from +10 to +20 to +30 degrees"): assert not hides_a_phone(t), t
+def hides_a_code(t): return "[SECRET_" in json.dumps(G.Gate().outside([{"role": "user", "content": t}]))
+assert not hides_a_code("Door number 1234 on Oak Street") and hides_a_code("the door code is 4821") and hides_a_code("alarm combination 77 12 40")
 
 U = lambda t: {"role": "user", "content": t}
 A = lambda t: {"role": "assistant", "content": t}
@@ -263,3 +269,6 @@ assert G.contacts("pay to DE89 3704 0044 0532 0130 00 today") == [("DE89 3704 00
 assert not G.contacts("part AB12 3456 7890 1234 of the order")
 assert G.hidden('{"user": "ann", "password": "swordfish"}') == [("swordfish", "SECRET")] and not G.hidden('{"password": "missing", "token": "what was asked for"}')
 assert not G.hidden('Explain this: {"token": "swordfish"}'), "a question about code is no secret"
+import subprocess, sys
+told = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "synapse", "gate.py"), "lines"], input=json.dumps(["Sam has the spare key.", "Private: I kissed Alex.", "Jane: jane@example.com", "Ann likes tea"]), capture_output=True, text=True)
+assert json.loads(told.stdout) == [True, False, False, True], told

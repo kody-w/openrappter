@@ -4,7 +4,7 @@ here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 src = open(os.path.join(here, "synapse", "worker.py"), encoding="utf-8").read()
 sys.path.insert(0, os.path.join(here, "synapse")); sys.dont_write_bytecode = True
 import datetime, gate
-ns = {"json": json, "os": os, "re": re, "datetime": datetime, "_gate": lambda how: (gate, None)}
+ns = {"json": json, "os": os, "re": re, "datetime": datetime, "_gate": lambda how: (gate, None), "KEPT_HERE": [False]}
 exec(compile(ast.Module([n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in ("_older", "_nearly", "_can_replace")], []), "worker.py", "exec"), ns)
 
 
@@ -41,6 +41,18 @@ assert "replaces" in m.metadata["parameters"]["properties"]
 said = m.perform(content="The person lives in Boston.", replaces="The person lives in Denver, Colorado")
 assert 'took the place of: "The person lives in Denver, Colorado."' in said, said
 assert holds() == ["The person likes soft eggs.", "The person lives in Boston."] and aside() == ["The person lives in Denver, Colorado."]
+# What it was told in a chat that had to stay on this computer is marked so (src/bring.rs).
+ns["KEPT_HERE"][0] = True; m.perform(content="The person kissed Alex."); ns["KEPT_HERE"][0] = False
+assert [v["message"] for v in m.storage_manager.read_json().values() if v.get("private")] == ["The person kissed Alex."]
+# Only a part of it is forgotten, in a talk that stayed here: what is left of it stays here as well.
+ns["KEPT_HERE"][0] = True; m.perform(forget="The person kissed Alex.", content="The person knows Alex."); ns["KEPT_HERE"][0] = False
+assert [v["message"] for v in m.storage_manager.read_json().values() if v.get("private")] == ["The person knows Alex."]
+# Changed later, in an ordinary talk: it was private, and so is what became of it.
+hidden = lambda: [v["message"] for v in m.storage_manager.read_json().values() if v.get("private")]
+m.perform(content="The person knows Alex from Oslo.", replaces="The person knows Alex."); assert hidden() == ["The person knows Alex from Oslo."], hidden()
+m.perform(forget="The person knows Alex from Oslo.", content="The person knows Alexa."); assert hidden() == ["The person knows Alexa."], hidden()
+m.perform(content="The person lives in Rome.", replaces="The person lives in Boston."); assert hidden() == ["The person knows Alexa."], hidden()
+m, holds, aside = fresh("The person lives in Denver, Colorado.", "The person likes soft eggs.")
 # What it cannot place, what is not there and what was not stored change nothing.
 for was in ("The person", "lives", "The person likes hard eggs.", "", None):
     before = holds(); m.perform(content="Another line %r." % (was,), replaces=was); assert holds()[:len(before)] == before, was

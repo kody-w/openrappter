@@ -91,7 +91,7 @@ fn key_words(text: &str) -> std::collections::BTreeSet<String> {
 
 /// Key words with simple word endings taken off ("calling", "called" -> "call"; "did" -> "do"), without the words
 /// that only say it is a reminder or a date, so "my reminder about calling my landlord" meets "call my landlord".
-fn stems(text: &str) -> std::collections::BTreeSet<String> {
+pub(crate) fn stems(text: &str) -> std::collections::BTreeSet<String> {
     const SKIP: [&str; 16] = ["reminder", "reminders", "remind", "clear", "those", "these", "already", "i", "i've", "just", "due",
         "tomorrow", "today", "again", "also", "please"];
     key_words(text).into_iter().filter(|w| !SKIP.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit())).map(|w| {

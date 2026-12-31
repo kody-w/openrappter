@@ -49,6 +49,8 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     // Picking, watching, hatching and swapping a pack, and bringing notes in (onboard.rs): all on this computer.
     if let Some(said) = crate::onboard::answer(home, asked) { return Turn::Local(said); }
     if let Some(provider) = crate::settings::get(home, "relay") { return Turn::Local(crate::onboard::relay(home, asked, &provider)); }
+    // One memory: the gateway remembers, and has this book already (bring.rs).
+    if crate::gateway::on(home) { return Turn::Mind(format!("{}{message}", crate::name::line(home))); }
     let book = FactBook::for_this_mind(home);
     if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))

@@ -20,6 +20,8 @@ STAYED = "[This part stayed on the person's computer.]"
 NOTE = ("Privacy note: values such as [EMAIL_1] or [PHONE_2] stand for real ones that are put back on the person's computer after "
         "you answer. Use them exactly as written, also in what you ask a tool to do, and never ask for or guess the real value.")
 SECRET = re.compile(r"(?i)\b(?:password|passcode|passphrase|pin(?: code| number)?|api[_ -]?key|secret(?: key)?|access token|token)\s*(?:is\s*[:=]?|=|:)\s*(\S+)")
+# The number that opens a door or a safe.
+OPENS = re.compile(r"(?i)\b(?:alarm|door|gate|garage|entry|access|security|safe|vault|lock(?:er|box)?)\s+(?:code|combination)\b[^.?!\n0-9]{0,30}\b(\d[\d #*-]{2,}\d)")
 # In the person's own words, whatever comes after "my password is" is the password, unless it only says something about it.
 SPOKEN = re.compile(r"(?i)(?<!\ba )\b(?:password|passcode|passphrase|pin(?: code| number)?)\b(?:[ \t]+(?:for|to|of|on|at|in)\b[^.:=?!\n]{1,40}?)?[ \t]*(?:\bis\b[ \t]*[:=]?|\bwas\b|[:=])[ \t]*(?:now|still)?[ \t]*(\S+)")
 ABOUT = set("""a about again also always an another any asked at bad being both broken by case changed correct different empty enough expired fine for
@@ -36,14 +38,14 @@ MUST_STAY = [
 CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
 MASK = [
     ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
-    ("PHONE", re.compile(r"(?<![\w.-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])|(?<![\w.])\+\d{9,14}(?!\w)")),
+    ("PHONE", re.compile(r"(?<![\w.-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])|(?<![\w.])\+\d{9,14}(?!\w)|(?<![\w.])(?=\+(?:[ .()-]*\d){8,15}(?!\d))(?!\+\d+\.\d+(?![ .()-]*\d))\+\d{1,3}(?:[ .-]?\(?\d{1,5}\)?){2,5}(?![\w-])")),
 ]
 ACCOUNT = re.compile(r"(?i)\b(?:account|acct|iban|routing|passport|licen[cs]e)\s*(?:no\.?|number|#)?\s*(?:is|[:#])?\s*((?=[A-Z0-9-]*\d{4})[A-Z0-9-]{6,})")
 # As it is written on paper, in groups of four. Its own check digits tell it from an order number.
-IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b")
+IBAN = re.compile(r"(?i)\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b")
 # {"password": "swordfish"}: what an ability is handed, and what it hands back.
 IN_JSON = re.compile(r"""(?i)"[\w -]*(?:password|passwd|passcode|passphrase|pin|api[_ -]?key|secret|token)"\s*:\s*"((?:[^"\\]|\\.){4,})\"""")
-WHO = r"(?:my|our|i|i'm|i’m|me|his|her|he|she|their|they|patient(?:'s|’s)?|mom(?:'s|’s)?|dad(?:'s|’s)?|wife(?:'s|’s)?|husband(?:'s|’s)?|son(?:'s|’s)?|daughter(?:'s|’s)?|partner(?:'s|’s)?|[A-Z][a-z]+(?:'s|’s))"
+WHO = r"(?:the person(?:'s|’s)?|my|our|i|i'm|i’m|me|his|her|he|she|their|they|patient(?:'s|’s)?|mom(?:'s|’s)?|dad(?:'s|’s)?|wife(?:'s|’s)?|husband(?:'s|’s)?|son(?:'s|’s)?|daughter(?:'s|’s)?|partner(?:'s|’s)?|[A-Z][a-z]+(?:'s|’s))"
 ILL = (r"(?:diagnos(?:is|ed)|surgery|chemo\w*|cancer|tumou?r|hiv|aids|pregnan\w+|miscarriage|abortion|transplant|dialysis|overdose|rehab|therapist|"
        r"psychiatr\w+|depress(?:ed|ion)|anxiety|bipolar|suicid\w+|diabet\w+|medications?|prescri(?:bed|ption)|biopsy|blood (?:test|pressure|sugar)|std|"
        r"disability|addict(?:ed|ion)|sober|symptoms?|seizures?|dementia|alzheimer\w*|medical (?:records?|history|condition))")
@@ -126,6 +128,7 @@ def hidden(text):
 
 def contacts(text):
     out = [(m.group(0), k) for k, rx in MASK for m in rx.finditer(text)]
+    out += [(m.group(1), "SECRET") for m in OPENS.finditer(text)]
     out += [(m.group(0), "ACCOUNT") for m in IBAN.finditer(text) if _iban(m.group(0))]
     return out + [(m.group(1).rstrip("-"), "ACCOUNT") for m in ACCOUNT.finditer(text)]
 
@@ -851,10 +854,24 @@ def plain(messages, made=()):
             if t not in held and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"].strip()]
 
 
+def note_may_go(line):
+    """May this note about the person be kept somewhere else, too? A note says "The person" where they said "I". It is kept
+    for good and read with every question, so any word of health or of a way in is enough to leave it here."""
+    own = line.split('("you" is the person): ', 1)[-1]
+    own = re.sub(r"(?i)\bthe (?:person|user)(?:'s|’s)", "my", own)
+    own = re.sub(r"(?i)\bthe (?:person|user)\b", "I", own)
+    if re.search(r"(?i)\b(?:" + ILL + r"|password|passcode|passphrase|pin|combination|oncolog\w+|psycholog\w+|clinic|hospital|doctor|therapy|treatment|illness|disease)\b", own):
+        return False
+    return not re.search(r"(?i)\bcode\b[^\n]*\d", own) and plain([{"role": "user", "content": own}]) is not None
+
+
 if __name__ == "__main__":   # words on the input: may they be handed to something other than /chat?
     import sys
     if sys.argv[1:] == ["talk"]:
         asked = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         print(json.dumps(plain(asked["messages"], asked.get("made") or ())))
+        sys.exit()
+    if sys.argv[1:] == ["lines"]:
+        print(json.dumps([note_may_go(line) for line in json.loads(sys.stdin.buffer.read())]))
         sys.exit()
     print(private(sys.stdin.buffer.read().decode("utf-8", "replace")) or "may go")

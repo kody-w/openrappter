@@ -370,12 +370,22 @@ impl Door {
         }
         // With the gateway as the one mind, it answers what may leave this program and what it can take (gateway.rs).
         if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::on(&self.home) {
-            if let Some(q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)) {
+            // What is known here goes along the first time. When that fails nothing is lost: it is tried at the next question.
+            if let Err(e) = crate::bring::bring(&self.home, |lines| each_plain(lines, &self.python)) { eprintln!("What I know could not be copied to the gateway: {e}"); }
+            if let Some(q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
                 // Whether something learned here is at fault is not said by an answer that came from there.
                 went.nobody = true;
                 // It keeps the talk, too.
                 return crate::gateway::chat(&self.home, q, ask["session_id"].as_str().filter(|s| !s.is_empty()), stop);
             }
+        }
+        // The window leaves the fact book out when the gateway answers (companion.rs). What stays here is told of it here.
+        let mut facts = String::new();
+        if rank == PERSON && home == self.me && crate::gateway::on(&self.home) {
+            facts = crate::factbook::FactBook::for_this_mind(&self.home).preamble();
+            let (said, name) = (ask["user_input"].as_str().unwrap_or(""), crate::name::line(&self.home));
+            let own = said.strip_prefix(name.as_str());
+            ask["user_input"] = json!(format!("{}{}{}", if own.is_some() { &name } else { "" }, facts, own.unwrap_or(said)));
         }
         let given = if files.is_empty() { vec![] } else { crate::given::hand(&self.home, &home, &files) };
         if !given.is_empty() { ask["user_input"] = json!(format!("{}{}{})", ask["user_input"].as_str().unwrap_or(""), crate::mind::NOTE, crate::given::note(&given))); }
@@ -425,7 +435,9 @@ impl Door {
             let id = named.or(out["session_id"].as_str()).unwrap_or("chat").to_string();
             // Each home's talks are its own: only the person's go in the person's folder.
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
-            let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
+            let words = ask["user_input"].as_str().unwrap_or("");
+            let words = if facts.is_empty() { words.to_string() } else { words.replacen(&facts, "", 1) };
+            let asked = [vec![crate::mind::without_note(&words).trim().to_string()], taken].concat().join("\n\n");
             if how["minds"]["stayed"].is_string() { crate::given::made_in_private(&self.home, &home, &crate::mind::files_made(out["agent_logs"].as_str().unwrap_or(""))); }
             crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
             if rank == PERSON { self.grow.asked_again(&format!("{home} {id}"), &asked, &out, &went.calls); }
@@ -745,6 +757,10 @@ fn at_the_gate(how: &[&str], input: &str, python: &Path) -> std::io::Result<Stri
 pub fn plain(talk: &[Value], made: &[String], python: &Path) -> Option<Vec<Value>> {
     let said = at_the_gate(&["talk"], &json!({"messages": talk, "made": made}).to_string(), python).ok()?;
     serde_json::from_str::<Option<Vec<Value>>>(&said).ok()?
+}
+/// The same for lines that stand alone (bring.rs): which of them it may have.
+pub fn each_plain(lines: &[&str], python: &Path) -> Option<Vec<bool>> {
+    serde_json::from_str::<Vec<bool>>(&at_the_gate(&["lines"], &json!(lines).to_string(), python).ok()?).ok().filter(|v| v.len() == lines.len())
 }
 
 /// `openrappter --mind-serve [--port N]`: the mind alone, with no face.

@@ -6,6 +6,7 @@ import { userInfo } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
+import { keysIn, type Key } from './keys.js';
 
 export type Kind = 'agent' | 'skill';
 export type Found = {
@@ -22,7 +23,7 @@ export type Found = {
   /** Its bytes were not fetched yet. */
   missing?: true;
 };
-export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
+export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** What looks like a real password or key, in files left out and in those taken in. */ keys?: Key[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
 
 const LARGEST = 1024 ** 2;
 const never = new Set(['.git', 'node_modules', '__pycache__', 'site-packages', 'venv', '.venv', '.cache', '.cargo', '.rustup', '.npm', '.pnpm-store',
@@ -75,7 +76,7 @@ function inRepo(dir: string): boolean {
 /** Search `root`. `stop` ends it early: what was found until then is given back and said to be part of it. */
 export async function search(root: string, { stop, skip = [], home = userInfo().homedir, waiting: unchosen = new Map() }: { stop?: AbortSignal; skip?: string[]; home?: string; /** Files that wait for the person's choice, and their hash. */ waiting?: Map<string, string> } = {}): Promise<Search> {
   const start = Date.now(), skipped = new Set(skip);
-  const all: Found[] = [], secrets: string[] = [], sent: string[] = [];
+  const all: Found[] = [], secrets: string[] = [], keys: Key[] = [], sent: string[] = [];
   let folders = 0, closed = 0;
   const project = projectIn(home);
   // Always from the person's home folder, wherever the search began.
@@ -95,7 +96,9 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       try {
         const it = read(kind, path);
         if (!it || (kind === 'agent' && isCharacter(it.text))) continue; // A character card is worn, not used as a tool.
-        if (secret.test(it.text)) { secrets.push(path); continue; }
+        const held = keysIn(it.text), out = held.some(key => key.shape) || secret.test(it.text);
+        for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
+        if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
         all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
@@ -109,7 +112,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
     };
     next();
   });
-  return together({ home, found: all, copies: 0, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted }, []);
+  return together({ home, found: all, copies: 0, private: secrets.sort(), keys: keys.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted }, []);
 }
 
 /** A search and what was found elsewhere, with the copies counted over all of it. */

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { registerUpdateCommand } from './cli/update.js';
 import { describe, expect, it } from 'vitest';
-import { helpWords, readWords, refuseUnknownWords, slip } from './words.js';
+import { helpWords, readWords, refuseUnknownWords, shellWord, slip } from './words.js';
 
 const commands = ['bar', 'lan', 'pack', 'status', 'doctor', 'update', 'deck'];
 
@@ -161,5 +161,10 @@ it('shows help for help, and says the rest', () => {
   expect(helpWords(['tools', '--json', 'list'], program)).toEqual(['tools', 'list', '--json']);
   expect(helpWords(['tools', '--json'], program)).toEqual(['tools', '--json']);
   for (const folder of ['/work/my notes', './work', '..', '.', 'work/notes', 'C:\\work']) expect(helpWords(['estate', folder], program)).toEqual(['estate', 'look', '--in', folder]);
-  for (const words of [['estate'], ['estate', 'build'], ['estate', 'lok'], ['estate', 'ask', 'helper', 'what is in /tmp?'], ['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
+  for (const words of [['estate'], ['estate', 'build'], ['estate', 'lok'], ['estate', '--in=./plain'], ['estate', '--in', './plain'], ['estate', 'ask', 'helper', 'what is in /tmp?'], ['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
+});
+
+it('writes a folder as one word of the shell', () => {
+  for (const [text, word] of [['/work/notes', '/work/notes'], ["/Kim's $HOME notes", `'/Kim'\\''s $HOME notes'`], ['~x', `'~x'`], ['=eq', `'=eq'`]]) expect(shellWord(text, false)).toBe(word);
+  for (const [text, word] of [['C:\\my work\\', '"C:\\my work"'], ['C:\\', '"C:\\."'], ['notes', 'notes']]) expect(shellWord(text, true)).toBe(word);
 });

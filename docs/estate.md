@@ -4,7 +4,7 @@ Agents and skills pile up: in repos, in Downloads, in the folders of other AIs. 
 
     raptr estate                 search, show, and ask before each step
     raptr estate --all           the same, naming every file
-    raptr estate --in ~/work     search only there
+    raptr estate ~/work          search only there
     raptr estate build --yes     make the rappters without a question
     raptr estate ask maker "What can you do?"
     raptr load maker             load it over your Brainstem; raptr unload takes it out

@@ -6,6 +6,7 @@ import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import type { Found, Search } from './find.js';
 import { alone, loaded, unload, within } from './over-brainstem.js';
 import { codeIn, makeRoom } from './rooms.js';
+import { lately } from './use.js';
 
 /** A model picks well among this many tools. More are kept in the rappter's `more` folder. */
 export const MOST_TOOLS = 24;
@@ -129,6 +130,12 @@ const under = (dir: string): string[] => existsSync(dir) ? readdirSync(dir, { wi
 const called = (path: string) => basename(path) === 'SKILL.md' ? `${basename(dirname(path))}/SKILL.md` : basename(path);
 const print = (path: string) => { try { return lstatSync(path).isFile() ? hash(readFileSync(path)) : undefined; } catch { return undefined; } };
 
+/** What did its work lately goes before the newest, and of those what is at hand already stays there: files do not go back and forth. */
+function inUseFirst(home: string, dir: string, agents: Found[]): Found[] {
+  const used = new Set(lately(home, agents.map(f => f.name), agents.length)), at = (f: Found) => !used.has(f.name) ? 2 : existsSync(join(dir, 'agents', `${f.name}.py`)) ? 0 : 1;
+  return [...agents].sort((a, b) => at(a) - at(b));
+}
+
 export type Built = { rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[]; /** The person took these out of a rappter, so they stay out. */ out: string[] };
 /** Copies of what was found into rappters. The files themselves stay where they are. A copy from an earlier build gives way to a newer one, unless the
  *  person changed it, and what they took out stays out. `byItself` also leaves out whole rappters and rooms that they removed. */
@@ -161,7 +168,14 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   for (const r of rappters) {
     const dir = join(home, 'rappters', r.id);
     if (away.has(join(home, 'souls', `${r.id}.json`))) { if (byItself) { removed.add(r.id); continue; } for (const one of taken) if (one.startsWith(`${r.id}:`)) taken.delete(one); }
-    r.agents.forEach((f, n) => copy(f, join(dir, n < MOST_TOOLS ? 'agents' : 'more', `${f.name}.py`)));
+    inUseFirst(home, dir, r.agents).forEach((f, n) => {
+      const file = `${f.name}.py`, [to, other] = (n < MOST_TOOLS ? ['agents', 'more'] : ['more', 'agents']).map(folder => join(dir, folder, file));
+      if (lstatSync(other, { throwIfNoEntry: false }) && !lstatSync(to, { throwIfNoEntry: false })) {
+        if (!untouched(other)) return; // The person's own, or changed by them: it stays where it is.
+        shift(other, to);
+      }
+      copy(f, to);
+    });
     r.skills.forEach(f => copy(f, join(dir, 'skills', f.name, 'SKILL.md')));
     const config: RappterSoulConfig = { id: r.id, name: r.name, emoji: r.emoji, description: `A rappter for ${r.what}, made from what was on ${p.search.found.some(f => f.on) ? 'your computers' : 'this computer'}.`,
       agentsDir: join(dir, 'agents'), skillsDir: join(dir, 'skills') };

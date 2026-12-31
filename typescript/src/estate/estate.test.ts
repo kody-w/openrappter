@@ -9,6 +9,7 @@ import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
 import { estateTour, told } from '../cli/estate.js';
 import { askedIn } from '../gateway/reminders.js';
+import { used } from './use.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
 import { hash } from '../lan/repos.js';
@@ -248,4 +249,19 @@ it.skipIf(process.platform === 'win32')('names the folder that was looked in whe
     expect(lines.at(-1)).toBe(`\nMake them: raptr estate build --in '${root.replace("'", "'\\''")}' --yes`);
     await expect(estateTour(join(root, 'gone'))).rejects.toThrow('There is no folder ');
   } finally { log.mockRestore(); Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); rmSync(join(root, '..'), { recursive: true, force: true }); }
+});
+
+it('what is used stays at hand or comes there, what never runs makes room, and nothing is copied twice', async () => {
+  for (let n = 0; n < MOST_TOOLS + 3; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  const list = (d: string) => readdirSync(join(home, 'rappters/maker', d)).sort(), before = list('agents');
+  expect(list('more')).toEqual(['video0_agent.py', 'video1_agent.py', 'video2_agent.py']);
+  used(home, 'video0_agent.py'); used(home, 'video3_agent.py');
+  build(home, await look(), new Date(2));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toEqual(expect.arrayContaining(['video0_agent.py', 'video3_agent.py'])); expect(list('more')).toEqual(['video1_agent.py', 'video2_agent.py', 'video4_agent.py']);
+  const log = readFileSync(join(home, 'estate/log.json'), 'utf8'); build(home, await look(), new Date(3)); expect(readFileSync(join(home, 'estate/log.json'), 'utf8')).toBe(log);
+  expect(undo(home, new Date(4))).toMatchObject({ what: 'build', kept: [] }); expect(list('agents')).toEqual(before);
+  // Changed by the person: it stays where they have it, and there is one of it.
+  writeFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'mine'); build(home, await look(), new Date(5));
+  expect(list('agents')).toContain('video4_agent.py'); expect(list('more')).not.toContain('video4_agent.py'); expect(readFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'utf8')).toBe('mine');
 });

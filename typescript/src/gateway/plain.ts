@@ -188,11 +188,17 @@ function whatWorks(agents: Tools): string {
   return `No AI answers right now, so I cannot think things over. These work without one:\n${[...try_, 'what is 15% of 80?'].map(words => `- ${words}`).join('\n')}\n\nAnything else you ask is kept, and answered when an AI is there again.`;
 }
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  // "Help me" from somebody else in a chat is meant for a person or for the AI.
-  if (ALONE.test(text) && !(fromElsewhere() && /help me|need help/i.test(text))) return whatWorks(agents);
+  // Who it is, the AI tells better. "Help me" from somebody else in a chat is meant for a person or for the AI.
+  if (ALONE.test(text) && !/(?:who|what) are you/i.test(text) && !(fromElsewhere() && /help me|need help/i.test(text))) return whatWorks(agents);
   // The time, the date, the room on the disk and the weather. Not what lies in a folder: others can ask here too.
-  const look = async () => { const it = await meant(text, new Map([...agents].filter(([name]) => name !== 'Shell'))).catch(() => undefined); return it && readable(it).replace(/^status: error\n?/im, '').replace(/raptr ("[^"]+")/g, '$1').trim(); };
-  const did = await asked(text, agents) ?? await look() ?? await basics(text, agents);
+  const look = async () => {
+    const it = await meant(text, new Map([...agents].filter(([name]) => name !== 'Shell'))).catch(() => undefined);
+    // What did not work is better kept for when there is an AI again. Only the place can be asked for at once.
+    try { const { status, message } = JSON.parse(it ?? '') as { status?: unknown; message?: unknown }; if (status === 'error') return String(message).startsWith('Which place?') ? String(message).replace(/raptr ("[^"]+")/g, '$1') : undefined; } catch { /* Told in plain words. */ }
+    return it && readable(it);
+  };
+  // First what is certain: "weather in Oslo" is also the name of a tool with a place called "in Oslo".
+  const did = await look() ?? await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 

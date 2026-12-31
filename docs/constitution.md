@@ -46,7 +46,7 @@ remember.
 
 ### 4. One AI, one room, one memory
 
-What the agents of an AI keep lies in the room of its guid, as plain files, and is the same whichever engine was asked, and whoever asked: a call
+What the agents of an AI that has its own keep lies in the room of its guid, as plain files, and is the same whichever engine was asked, and whoever asked: a call
 that names it, the main chat, a job or another AI. Somebody else in a chat app has a room of their own with it, and is told nothing of the owner's.
 What OpenRappter hands an agent to store things with does not reach into another room. A guid says who is meant, and is no password; a room keeps things apart, and is no lock.
 

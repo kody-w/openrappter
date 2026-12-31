@@ -77,6 +77,13 @@ class Storage:
         self.shared_memory_path = self.current_memory_path = "shared_memories"
         self.default_file_name = "memory.json"
     def _at(self, name=""):
+        # Windows can spell a path otherwise for a moment while somebody replaces that file. What does lead out does so at every look.
+        for left in range(5, -1, -1):
+            try: return self._inside(name)
+            except ValueError:
+                if not left: raise
+                time.sleep(0.02)
+    def _inside(self, name):
         base = os.path.realpath(self.base)
         file = os.path.realpath(os.path.join(base, str(name)))
         if file != base and not file.startswith(base + os.sep): raise ValueError("That path leaves the storage folder")

@@ -89,7 +89,7 @@ function downloads(home: string): (path: string) => boolean {
   for (const folder of [...folders]) try { folders.push(realpathSync(folder)); } catch { /* None there. */ }
   // One that is the home itself, or holds it, says that there is no such folder.
   const all = folders.map(folder => asIs(folder) + sep).filter(folder => !(asIs(home) + sep).startsWith(folder));
-  return path => all.some(folder => asIs(path).startsWith(folder)) || (path.startsWith(home + sep) && path.slice(home.length + 1).split(sep).slice(0, -1).slice(0, 2).some(name => name.toLowerCase() === 'downloads'));
+  return path => all.some(folder => asIs(path).startsWith(folder)) || (path.startsWith(home + sep) && path.slice(home.length + 1).split(sep).slice(0, -1).slice(0, 2).some((name, n, all) => name.toLowerCase() === 'downloads' && !existsSync(join(home, ...all.slice(0, n + 1), '.git')))); // A repo of that name is a project.
 }
 
 /** Search `root`. `stop` ends it early: what was found until then is given back and said to be part of it. */

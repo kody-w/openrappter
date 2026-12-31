@@ -174,8 +174,18 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   };
   const rappters = p.rappters.map(r => { const id = idIn(home, r.id); return { ...r, id, name: r.name + id.slice(r.id.length).replace('-', ' ') }; });
   const removed = new Set<string>();
+  // A file that counts as a download since is of no project any more. By itself it is not taken from the rappter that has it.
+  const lies = byItself ? [...ours.keys()].filter(path => path.startsWith(join(home, 'rappters') + sep) && untouched(path)) : [];
+  const stays = (id: string) => (f: Found) => {
+    const at = f.downloaded ? lies.filter(path => ours.get(path) === f.sha256 && called(path) === (f.kind === 'agent' ? `${f.name}.py` : `${f.name}/SKILL.md`)) : [];
+    if (!at.length || at.some(path => path.startsWith(join(home, 'rappters', id) + sep))) return true;
+    for (const path of at) wanted.add(path);
+    return false;
+  };
   for (const r of rappters) {
-    const dir = join(home, 'rappters', r.id);
+    const dir = join(home, 'rappters', r.id), had = r.agents.length + r.skills.length;
+    r.agents = r.agents.filter(stays(r.id)); r.skills = r.skills.filter(stays(r.id));
+    if (had && !r.agents.length && !r.skills.length && !existsSync(join(home, 'souls', `${r.id}.json`))) { removed.add(r.id); continue; }
     if (away.has(join(home, 'souls', `${r.id}.json`))) { if (byItself) { removed.add(r.id); continue; } for (const one of taken) if (one.startsWith(`${r.id}:`)) taken.delete(one); }
     const theirs = (path: string) => !!lstatSync(path, { throwIfNoEntry: false }) && !untouched(path);
     inUseFirst(home, dir, r.agents, theirs).forEach((f, n) => {

@@ -17,7 +17,7 @@ import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { startOf, tells } from '../cli/connect.js';
-import { alsoLater, connect, open } from '../estate/connect.js';
+import { alsoLater, connect, laterToo, open } from '../estate/connect.js';
 import { gatewayAutostart, startGateway, startsWithComputer } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
@@ -117,7 +117,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     build: p => { const { rappters } = build(homeDir(), p, new Date(), true); return { names: rappters.map(r => r.name), first: rappters[0]?.id }; },
     kept: () => chosen(homeDir()).keep,
     keep: () => { choose(homeDir(), { keep: true }); wake(homeDir()); },
-    others: () => open(userInfo().homedir).map(one => one.label),
+    // Where a yes stands already, it is not asked again: Enter would take it back.
+    others: () => laterToo(homeDir()) ? [] : open(userInfo().homedir).map(one => one.label),
     joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); return kept(true) ? said : `${said}\nI could not write down that this is for those you add later too. For those: raptr connect`; },
     notThem: () => kept(false) ? undefined : 'I could not write that down. If you said yes to this before, say no again with: raptr disconnect',
     running: () => gatewayRunning(),

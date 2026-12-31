@@ -130,7 +130,7 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
           exec('systemctl', ['--user', 'daemon-reload']);
           // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
           exec('systemctl', ['--user', 'enable', file]);
-        } catch (error) { if (!existing || (!existsSync(wanted(file)) && readFileSync(file, 'utf8') === contents)) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
+        } catch (error) { if (!existing) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;

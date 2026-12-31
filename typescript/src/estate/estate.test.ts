@@ -233,6 +233,16 @@ it('knows the folder for downloads by any name, and when it was moved', async ()
   put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/"\n'); expect(await is()).not.toContain('a5_agent'); // That says: none.
   expect(downloadsOnWindows('\r\nHKEY_CURRENT_USER\\x\r\n    {374}    REG_EXPAND_SZ    %USERPROFILE%\\My Files\r\n\r\n', 'C:\\u\\a')).toBe('C:\\u\\a\\My Files'); expect(downloadsOnWindows('ERROR', 'x')).toBeUndefined(); expect(isMade('.Trash-1000')).toBe(true);
 });
+it('a rappter keeps what it has, also when that counts as a download since', async () => {
+  for (let i = 0; i < 6; i++) put(`src/shop/a${i}_agent.py`, agent(`A${i}`, 'Does a thing')); put('src/shop/.git/HEAD', 'x');
+  const has = () => readdirSync(join(home, 'rappters/shop/agents')).filter(n => n.startsWith('a')).sort();
+  build(home, await look(), new Date(1), true); expect(has()).toHaveLength(6);
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/src"\n'); put('src/shop/a0_agent.py', agent('A0', 'Does a thing', '# new\n'), 9); put('src/shop/new_agent.py', agent('New', 'Does a thing'));
+  const again = async () => plan(withoutDownloads(home, await search(root, { skip: [home], home: root })));
+  build(home, await again(), new Date(2), true); expect(has()).toHaveLength(6); expect(readdirSync(join(home, 'rappters'))).toEqual(['shop']); expect(readdirSync(join(home, 'souls'))).toEqual(['shop.json']);
+  mkdirSync(join(root, 'src/downloads/.git'), { recursive: true }); rmSync(join(root, '.config'), { recursive: true }); put('src/downloads/b_agent.py', agent('B', 'x')); // A repo that is called so is a project.
+  expect((await search(root, { skip: [home], home: root })).found.filter(f => f.downloaded)).toEqual([]);
+});
 it('what lies only in Downloads stays out where nobody looks at the plan, until it was chosen', async () => {
   put('work/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); put('Downloads/again/bill_agent.py', agent('Bill', 'Writes an invoice'));
   const all = await search(root, { skip: [home], home: root }), names = (s: typeof all) => plan(s).rappters.flatMap(r => r.agents.map(a => a.name)).sort();

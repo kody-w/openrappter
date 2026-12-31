@@ -672,7 +672,7 @@ mod win {
     extern "system" { fn GetModuleHandleW(n: *const u16) -> H; }
 
     const WM_DESTROY: u32 = 2; const WM_CLOSE: u32 = 0x10; const WM_COMMAND: u32 = 0x111; const WM_TIMER: u32 = 0x113; const WM_SETFONT: u32 = 0x30;
-    const WM_TRAY: u32 = 0x8001; const WM_CHANGED: u32 = 0x8002; const WM_KEYDOWN: u32 = 0x100; const SW_SHOW: i32 = 5; const SEND: usize = 51; const WM_LBUTTONUP: isize = 0x202;
+    const EM_SETSEL: u32 = 0xB1; const WM_TRAY: u32 = 0x8001; const WM_CHANGED: u32 = 0x8002; const WM_KEYDOWN: u32 = 0x100; const SW_SHOW: i32 = 5; const SEND: usize = 51; const WM_LBUTTONUP: isize = 0x202;
     const WM_HOTKEY: u32 = 0x312; const TALK: usize = 52; const HELD: usize = 2;   // the button, and the timer that sees the keys let go
     const WS_POPUP: u32 = 0x8000_0000; const WS_CAPTION: u32 = 0x00C0_0000; const WS_SYSMENU: u32 = 0x0008_0000; const WS_CHILD: u32 = 0x4000_0000; const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_EX_TOOLWINDOW: u32 = 0x80; const WS_EX_TOPMOST: u32 = 8; const STYLE: u32 = WS_POPUP | WS_CAPTION | WS_SYSMENU; const EX: u32 = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
@@ -776,7 +776,7 @@ mod win {
             // It comes by itself: counted, on this computer only (spoke_first.rs).
             if let (Some(n), false, false, 0) = (&v.need, focus, a.open, IsWindowVisible(a.hwnd)) { openrappter::spoke_first::note(&openrappter::record::default_home(), &n.title, n.reminds()); }
             if focus { ShowWindow(a.hwnd, SW_SHOW); SetForegroundWindow(a.hwnd); } else { ShowWindow(a.hwnd, SW_SHOWNOACTIVATE); }
-            if a.edit != 0 && (focus || !keep.is_empty()) { SetFocus(a.edit); }
+            if a.edit != 0 && (focus || !keep.is_empty()) { SetFocus(a.edit); SendMessageW(a.edit, EM_SETSEL, keep.encode_utf16().count(), keep.encode_utf16().count() as isize); }
         }
     }
 

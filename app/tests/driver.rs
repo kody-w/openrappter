@@ -423,3 +423,25 @@ fn saved_answer_keeps_which_agents_ran() {
     assert!(t[3].get("agent_logs").is_none(), "no agents ran, so nothing is claimed");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A mind that takes its time: it is found once the test lets it.
+struct Slow(Arc<std::sync::atomic::AtomicBool>);
+impl MindLink for Slow {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        while !self.0.load(Ordering::Relaxed) { std::thread::sleep(Duration::from_millis(20)); }
+        Pretend.find()
+    }
+    fn chat(&self, m: &str, s: Option<&str>, h: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { Pretend.chat(m, s, h) }
+}
+
+#[test]
+fn a_long_look_for_the_mind_says_that_it_can_take_a_while() {
+    let d = std::env::temp_dir().join(format!("drs-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(d.join("needs")).unwrap();
+    let found = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let creature = Driver::start(Arc::new(Slow(found.clone())), d.join("needs"), d.join("chats"), Arc::new(|| {}));
+    until("it says that this can take a while", || creature.view().line.contains("The first time can take a while"));
+    found.store(true, Ordering::Relaxed);
+    until("the mind is found, and the words go", || creature.view().posture == Posture::Idle && !creature.view().line.contains("take a while"));
+    let _ = std::fs::remove_dir_all(d);
+}

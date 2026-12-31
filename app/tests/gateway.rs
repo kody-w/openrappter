@@ -265,10 +265,15 @@ fn what_is_to_be_remembered_here_is_written_down_here() {
     assert!(matches!(before_ask(&r.home, "That's wrong, it's 5522"), Turn::Local(_)));
     assert!(book(&r.home).contains("alarm code is 5522") && !book(&r.home).contains("4411"), "{}", book(&r.home));
     assert!(matches!(before_ask(&r.home, "that's wrong, my alarm code is 6633"), Turn::Local(_)) && book(&r.home).contains("6633"));
-    // The gateway has noted something since: then "it" is that.
-    std::thread::sleep(Duration::from_millis(30));
-    std::fs::write(r.home.join("memory.json"), "{}").unwrap();
-    assert!(matches!(before_ask(&r.home, "That's wrong, it's green"), Turn::Mind(_)) && book(&r.home).contains("6633"));
+    // "It" is what was spoken of last. After a question for the gateway that is nothing here, and no line of the book is touched.
+    assert!(matches!(before_ask(&r.home, "What day is the match?"), Turn::Mind(_)));
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's Friday"), Turn::Mind(_)) && book(&r.home).contains("6633"));
+    // Asked about here, it is that line again, also when a newer one stands below it.
+    assert!(matches!(before_ask(&r.home, "Remember that my locker code is 9900."), Turn::Local(_)));
+    let Turn::Local(l) = before_ask(&r.home, "What is my alarm code?") else { panic!("it is known here") };
+    assert!(l.contains("6633"), "{l}");
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 7744"), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 7744") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
     assert!(matches!(before_ask(&r.home, "Forget my alarm code"), Turn::Local(_)) && !book(&r.home).contains("alarm"), "{}", book(&r.home));
     assert_eq!(std::fs::read_dir(r.home.join("memory")).unwrap().count(), 1, "no copy is left behind");
     // Whoever is careful keeps all of it here, beside a gateway too.

@@ -90,13 +90,21 @@ pub fn bring(home: &Path, plain: impl Fn(&[&str]) -> Option<Vec<bool>>) -> Resul
 
 /// Whether they ask about something that stayed here ("what is my alarm code?"): the gateway does not know it, and must not
 /// be told that there is one. Two words of the line in common are enough, or all that the question has.
-pub fn about_what_stayed(home: &Path, asked: &str) -> bool {
+pub fn about_what_stayed(home: &Path, asked: &str) -> bool { which_stayed(home, asked).is_some() }
+/// That line, as the book has it when it is in the book: the one with the most words in common, and of those the newest.
+pub fn which_stayed(home: &Path, asked: &str) -> Option<String> {
     let seen = looked_at(home);
-    if !seen.values().any(|v| v == "stays here") { return false; }
     let asks = |w: &String| !["what", "what's", "whats", "who", "where", "when", "which", "how", "tell", "do", "you", "your", "know", "can", "please", "person"].contains(&w.as_str());
     let q: std::collections::BTreeSet<String> = crate::factbook::stems(asked).into_iter().filter(asks).collect();
-    !q.is_empty() && here(home).iter().filter(|k| seen.get(&mark(&k.words)).is_some_and(|v| v == "stays here"))
-        .any(|k| { let n = crate::factbook::stems(&k.words).intersection(&q).count(); n >= 2 || n == q.len() })
+    if q.is_empty() { return None; }
+    // One noted just now was not looked at yet (bring): it is looked at here.
+    let stays = |w: &str| match seen.get(&mark(w)) {
+        Some(v) => v == "stays here",
+        None => crate::one_mind::each_plain(&[w], &crate::brainstem::python()).is_none_or(|v| v.contains(&false)),
+    };
+    let words = here(home).into_iter().map(|k| (crate::factbook::stems(&k.words).intersection(&q).count(), k.words))
+        .filter(|(n, w)| (*n >= 2 || *n == q.len()) && stays(w)).max_by_key(|(n, _)| *n)?.1;
+    Some(FactBook::for_this_mind(home).facts().into_iter().rfind(|f| theirs(f) == words).unwrap_or(words))
 }
 
 // ---- the page "What I remember": the gateway's lines first, then what stayed here ----
@@ -238,7 +246,7 @@ mod tests {
     fn a_question_about_what_stayed_stays_too() {
         let h = home("about");
         note(&h, json!({"b": {"message": "The person's alarm code is 4411."}, "c": {"message": "Sam has the spare key."}}));
-        assert!(!about_what_stayed(&h, "what is my alarm code?"), "nothing was looked at yet");
+        assert!(about_what_stayed(&h, "what is my alarm code?") && !about_what_stayed(&h, "who has the spare key?"), "noted just now: it is looked at here");
         bring(&h, plain).unwrap();
         for q in ["what is my alarm code?", "Tell me the code for the alarm", "what's the code?"] { assert!(about_what_stayed(&h, q), "{q}"); }
         for q in ["who has the spare key?", "plan my week", "write a small program that prints a code page", ""] { assert!(!about_what_stayed(&h, q), "{q}"); }

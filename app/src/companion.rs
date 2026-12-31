@@ -13,6 +13,18 @@ pub enum Turn {
 
 /// `message` is what the creature would send; the person's own words are the part before the note on answer length.
 pub fn before_ask(home: &Path, message: &str) -> Turn {
+    // The line that is spoken of here, for the "it" of the very next words. Once something else is spoken of, "it" is that.
+    let (file, mut line) = (FactBook::for_this_mind(home).path.with_extension("it"), None);
+    let it = std::fs::read_to_string(&file).ok();
+    let turn = turn(home, message, it.as_deref(), &mut line);
+    // Some questions about a line are answered before the book is opened ("what is my alarm code?").
+    if line.is_none() && matches!(turn, Turn::Local(_)) && crate::gateway::in_use(home) && !crate::gateway::careful(home) {
+        line = crate::bring::which_stayed(home, message.split("\n\nAnswer in under").next().unwrap_or(message));
+    }
+    match line { Some(l) => { let _ = std::fs::write(&file, l); } None => { let _ = std::fs::remove_file(&file); } }
+    turn
+}
+fn turn(home: &Path, message: &str, it: Option<&str>, line: &mut Option<String>) -> Turn {
     let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
     if let Some(key) = asked.strip_prefix("continue saved chat: ") {
         return match crate::onboard::take_handoff(home, key) {
@@ -54,25 +66,41 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     // So is what stays on this computer whatever happens: a private line, one about such a line, and every one of somebody who is careful.
     let there = crate::gateway::in_use(home) && !crate::gateway::careful(home);
     let book = FactBook::for_this_mind(home);
-    if !there || stays(home, &book, asked) { if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); } }
+    if there && says_it(asked) {
+        // "That's wrong, it's 5522": the line just spoken of here, or something the gateway knows about.
+        let Some(spoken) = it else { return Turn::Mind(format!("{}{message}", crate::name::line(home))) };
+        let mut list = book.facts();
+        let at = list.iter().rposition(|f| f == spoken);
+        if let Some(i) = at { let l = list.remove(i); list.push(l); }
+        let said = at.filter(|_| book.write(&list)).and_then(|_| crate::factbook::from_words(&book, asked));
+        *line = book.facts().pop().filter(|_| said.is_some());
+        return Turn::Local(said.unwrap_or_else(|| "I couldn't tell which thing to fix. Say it whole, like \"that's wrong, my favorite color is green\".".into()));
+    }
+    if !there || stays(home, &book, asked, line) { if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); } }
     if there { return Turn::Mind(format!("{}{message}", crate::name::line(home))); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))
 }
 
-/// Whether these words would write, change or strike a line of the book that may not leave this computer. They are tried on a
-/// copy: the book knows many ways to say it ("that's wrong, it's 5522"), and each of them counts.
-fn stays(home: &Path, book: &FactBook, asked: &str) -> bool {
-    if crate::bring::about_what_stayed(home, asked) { return true; }
+/// "That's wrong, it's ...": the words do not say what is wrong.
+fn says_it(asked: &str) -> bool {
+    let low = asked.trim().to_lowercase().replace('\u{2019}', "'");
+    ["that's wrong", "that is wrong", "that's not right"].iter().filter_map(|p| low.strip_prefix(p))
+        .any(|r| ["it's ", "it is ", "its "].iter().any(|p| r.trim_start_matches([',', ' ']).starts_with(p)))
+}
+/// Whether these words are about a line of the book that may not leave this computer: they ask about it, or would write, change
+/// or strike it. They are tried on a copy: the book knows many ways to say it, and each of them counts. `line` is that line then.
+fn stays(home: &Path, book: &FactBook, asked: &str, line: &mut Option<String>) -> bool {
     let nth = { static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0); N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) };
     let (before, copy) = (book.facts(), FactBook { path: book.path.with_extension(format!("try-{}-{nth}", std::process::id())) });
     let after = if copy.write(&before) { crate::factbook::from_words(&copy, asked); Some(copy.facts()) } else { None };
     let _ = std::fs::remove_file(&copy.path);
     let Some(after) = after else { return true };
-    let lines: Vec<&str> = before.iter().filter(|l| !after.contains(l)).chain(after.iter().filter(|l| !before.contains(l))).map(String::as_str).collect();
-    // "It" is the last thing that was noted: here, or by the gateway since.
-    let low = asked.to_lowercase();
-    let it = [", it's ", ", it is ", ", its ", "wrong it's "].iter().any(|w| low.contains(w)) && low.starts_with("that");
-    let when = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    if lines.is_empty() || (it && when(&home.join("memory.json")) > when(&book.path)) { return false; }
-    crate::one_mind::each_plain(&lines, &crate::brainstem::python()).is_none_or(|v| v.contains(&false))
+    let new: Vec<&str> = after.iter().filter(|l| !before.contains(l)).map(String::as_str).collect();
+    let lines: Vec<&str> = before.iter().filter(|l| !after.contains(l)).map(String::as_str).chain(new.iter().copied()).collect();
+    *line = new.last().map(|l| l.to_string());
+    if !lines.is_empty() && crate::one_mind::each_plain(&lines, &crate::brainstem::python()).is_none_or(|v| v.contains(&false)) { return true; }
+    let asked_about = crate::bring::which_stayed(home, asked);
+    if lines.is_empty() { *line = asked_about.clone(); }
+    if asked_about.is_none() { *line = None; }
+    asked_about.is_some()
 }

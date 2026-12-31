@@ -224,7 +224,7 @@ fn tell(home: &Path, c: &Clock, now: &(String, String), pressed: bool) {
     let was = if day >= *today { at } else if day == before(today) { format!("yesterday at {at}") } else { format!("{} at {at}", spoken(&day)) };
     let words: String = c.words.chars().take(400).collect();
     // Its own name each time: yesterday's "OK" is no answer to today's.
-    let card = Need::new(&format!("reminder-{}-{}", c.id, (crate::jobs::now() * 1000.0) as u64), &words, vec![NeedOption::new("OK").rec().action("remind-ok"), NeedOption::new("In 10 minutes").action(&format!("{AGAIN_SOON}{words}"))])
+    let card = Need::new(&format!("reminder-{}-{}-{}", c.id, (crate::jobs::now() * 1000.0) as u64, format!("{}{}", now.0, now.1).replace(['-', ':'], "")), &words, vec![NeedOption::new("OK").rec().action("remind-ok"), NeedOption::new("In 10 minutes").action(&format!("{AGAIN_SOON}{words}"))])
         .source(if c.due > 0.0 { TIMER } else { REMINDS }).created(crate::jobs::now());
     let card = Need { ctx: late.then(|| format!("This was for {was}. This computer slept, or I was closed.")), ..card };
     NeedsQueue::new(Some(home.join("needs"))).add(&card);

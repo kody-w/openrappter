@@ -78,11 +78,14 @@ it('passes over what it does not know or cannot use, and never refuses it', asyn
 it('keeps a conversation with an id where every window sees it', async () => {
   mind('Hello.|||VOICE|||Hi');
   await post({ user_input: 'hi', session_id: 'app-1' });
-  await post({ user_input: 'again', session_id: 'app-1' });
+  await post({ user_input: 'again', message: 'again', session_id: 'app-1' });
   const messages = await rpc('chat.messages', { sessionId: 'app-1' });
   expect(JSON.stringify(messages)).toMatch(/hi.*Hello\..*again.*Hello\./);
   expect(JSON.stringify(messages)).not.toContain('VOICE');
   expect(asked[1].history).toEqual([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello.' }]);
+  // A Brainstem keeps nothing between two calls: who asks as one is asked, and brings no history, asks anew.
+  await post({ user_input: 'third', session_id: 'app-1' });
+  expect(asked[2]).toMatchObject({ history: [], exact: true });
 });
 
 it('takes over what was said before, without the echoes of an older gateway', async () => {

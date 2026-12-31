@@ -998,15 +998,15 @@ describe('Assistant (direct Copilot API)', () => {
   });
 
   it('respects maxToolRounds limit', async () => {
-    // Always return tool calls — should stop after maxToolRounds
-    mockChatResponses = Array(15).fill({
+    // Always return tool calls, each another one — should stop after maxToolRounds
+    mockChatResponses = Array.from({ length: 15 }, (_, n) => ({
       content: null,
       tool_calls: [{
         id: 'call_loop',
-        type: 'function',
-        function: { name: 'Shell', arguments: '{"query":"ls"}' },
+        type: 'function' as const,
+        function: { name: 'Shell', arguments: `{"query":"ls ${n}"}` },
       }],
-    });
+    }));
 
     const shell = new StubAgent('Shell', 'Run commands', 'ok');
     const assistant = new Assistant(makeAgents(shell), { maxToolRounds: 3 });
@@ -1018,6 +1018,30 @@ describe('Assistant (direct Copilot API)', () => {
     for (let n = 0; n < 4; n++) mockChat.mockResolvedValueOnce({ content: 'Half of it.\n|||VOICE|||\nHalf.', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: '{"query":"ls"}' } }] });
     expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop')).content).toBe('Half of it.\n\nI stopped here, after 2 steps in a row. It may not be finished. Say "go on", and I do.\n\n|||VOICE|||\nHalf.');
     expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop', undefined, undefined, 'cron_x')).content).not.toContain('go on');
+  });
+
+  it('stops a model that goes in circles, and asks it once more for an answer without tools', async () => {
+    const again = { content: null, tool_calls: [{ id: 'c', type: 'function' as const, function: { name: 'Shell', arguments: '{"query":"ls"}' } }] };
+    for (const [last, said] of [['There is nothing new.', 'There is nothing new.'], ['', "I couldn't finish that within the available tool steps. Try rephrasing, or breaking it into smaller steps."]]) {
+      mockChat.mockClear(); for (const one of [again, again, again, { content: last }]) mockChat.mockResolvedValueOnce(one);
+      const { content, agentLogs } = await new Assistant(makeAgents(new StubAgent('Shell', 'Run commands', 'ok'))).getResponse('loop');
+      expect([content, agentLogs]).toEqual([said, ['[Shell] ok', '[Shell] ok', '[Shell] ok']]);
+      expect(mockChat).toHaveBeenCalledTimes(4); expect(mockChat.mock.calls[3][1]).not.toHaveProperty('tools');
+    }
+    // The same call that finds something new each time is a look at something that changes, and goes on.
+    let n = 0; const shell = new StubAgent('Shell', 'Run commands', 'ok'); shell.execute = async () => `line ${n++}`;
+    for (const one of [again, again, again, again, { content: 'Done.' }]) mockChat.mockResolvedValueOnce(one);
+    expect((await new Assistant(makeAgents(shell)).getResponse('watch')).content).toBe('Done.');
+  });
+
+  it('what a call says was said before is all there was, and what the tools gave back stays with the same talk', async () => {
+    const assistant = new Assistant(makeAgents(new StubAgent('Shell', 'Run commands', 'secret of the tool'))), sent = () => JSON.stringify(mockChat.mock.calls.at(-1)![0].slice(1));
+    for (const one of [{ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: '{}' } }] }, { content: 'Seen.|||VOICE|||Yes' }, { content: 'b' }, { content: 'c' }, { content: 'd' }]) mockChat.mockResolvedValueOnce(one);
+    await assistant.getResponse('look', undefined, undefined, 'k');
+    const talk = [{ role: 'user' as const, content: 'look' }, { role: 'assistant' as const, content: 'Seen.' }];
+    assistant.recall('k', talk, [], true); await assistant.getResponse('more', undefined, undefined, 'k'); expect(sent()).toContain('secret of the tool');
+    assistant.recall('k', [{ role: 'user', content: 'other' }], [], true); await assistant.getResponse('now', undefined, undefined, 'k'); expect(sent()).toContain('other'); expect(sent()).not.toContain('look');
+    assistant.recall('k', [], [], true); await assistant.getResponse('alone', undefined, undefined, 'k'); expect(sent()).toMatch(/^\[{"role":"user","content":"alone"}/);
   });
 
   // ── Workspace integration tests ──────────────────────────────────────────

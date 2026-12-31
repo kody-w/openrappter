@@ -80,7 +80,7 @@ export async function ask(text, { session, wait = 120 } = {}) {
     for (const door of doors()) {
       const well = await call(door, '/health', null, Math.min(2, wait)).catch(() => null);
       if (!ours(well)) continue;
-      const said = (await call(door, '/chat', { user_input: String(text), ...(session && { session_id: String(session) }) }, wait))?.response;
+      const said = (await call(door, '/chat', { user_input: String(text), ...(session && { session_id: String(session), message: String(text) }) }, wait))?.response;
       return typeof said === 'string' && said ? said : null;
     }
   } catch { /* The app goes on without it. */ }

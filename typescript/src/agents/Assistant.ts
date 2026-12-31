@@ -110,6 +110,16 @@ const ofRun = Symbol('ofRun');
 type Tagged = { [ofRun]?: symbol };
 
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
+/** Whether the end of what is in mind is this whole history, by what was said to each other. */
+function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Message, 'role' | 'content'>[]): boolean {
+  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
+  const all = said(mind), told = said(history);
+  return told.length > 0 && told.length <= all.length && told.every((one, n) => one === all[all.length - told.length + n]);
+}
+/** So often the same call with the same result, one after the other, and the model is going in circles. */
+const CIRCLES = 3;
+/** The Brainstem's own words when its steps are used up and nothing came of them. */
+const NO_END = "I couldn't finish that within the available tool steps. Try rephrasing, or breaking it into smaller steps.";
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
 
 /** Not one that is not right, nor the wish, which has a time of its own, nor a way to rappters where there are none. */
@@ -321,6 +331,7 @@ const now = learn.getLoadedAgents();
     let maxRounds = this.config.maxToolRounds ?? 10;
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
+    const circles = this.circling();
     let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
@@ -366,6 +377,8 @@ const now = learn.getLoadedAgents();
           add(history, await this.executeToolCall(tc, signal));
         }
         if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
+
+        if (circles(response.tool_calls, history)) return await this.breakOff(history, add, signal, onDelta);
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -451,6 +464,7 @@ const now = learn.getLoadedAgents();
     let maxRounds = this.config.maxToolRounds ?? 10;
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
+    const circles = this.circling();
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
@@ -533,6 +547,7 @@ const now = learn.getLoadedAgents();
           add(history, await this.executeToolCall(tc, signal));
         }
         if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
+        if (circles(assembledToolCalls, history)) return await this.breakOff(history, add, signal, onDelta);
 
         continue;
       }
@@ -603,12 +618,30 @@ const now = learn.getLoadedAgents();
   }
 
   /** Bring back what was said before, unless this conversation is still in mind: then only what was `missed`, answered elsewhere since. */
-  recall(key: string, history: Pick<Message, 'role' | 'content'>[], missed: Pick<Message, 'role' | 'content'>[] = []): void {
+  recall(key: string, history: Pick<Message, 'role' | 'content'>[], missed: Pick<Message, 'role' | 'content'>[] = [], exact = false): void {
     const mind = this.conversations.get(key);
-    if (mind && mind.length > 1) { mind.push(...missed.map(m => ({ ...m }))); return; }
+    // `exact`: the call says what was said before, and nothing else was. What is in mind knows more of the same talk, such as what its tools gave back.
+    if (mind && mind.length > 1 && (!exact || sameTalk([...mind.slice(1), ...missed], history))) { mind.push(...missed.map(m => ({ ...m }))); return; }
     this.conversations.delete(key); // Nothing in it but who it is: its only question was given back.
     // The first entry is the system prompt, written anew for every message.
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
+  }
+
+  private circling() {
+    let last = '', times = 0;
+    return (calls: { function: { name: string; arguments: string } }[], history: Message[]) => {
+      const now = JSON.stringify([calls.map(one => one.function), history.slice(-calls.length).map(one => one.content)]);
+      times = now === last && !calls.every(one => this.opens(one.function.name)) ? times + 1 : 1; last = now; // Getting tools out has a limit of its own.
+      return times >= CIRCLES;
+    };
+  }
+  /** One answer without tools, from what there is. */
+  private async breakOff(history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<AssistantResponse> {
+    let content = '';
+    try { content = (await this.provider.chat(history, { model: this.config.model, ...this.turn(signal) })).content?.trim() ?? ''; } catch { signal?.throwIfAborted(); }
+    content ||= NO_END;
+    add(history, { role: 'assistant', content }); onDelta?.(content);
+    return { content, agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model };
   }
 
   /**

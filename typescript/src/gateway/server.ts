@@ -44,6 +44,7 @@ import { VERSION } from '../version.js';
 import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat, modelUnavailable, putAside } from './later.js';
+import { closed, namedBy } from './named.js';
 import { Shares } from './share.js';
 import { fit, HandedBack, type Hand } from '../agents/hands.js';
 import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
@@ -1266,6 +1267,8 @@ export class GatewayServer {
     const read = chatQuestion.parse(asked), { session_id: id, hands, meanwhile } = read, told = read.conversation_history ?? [];
     const message = (read.user_input ?? read.message ?? read.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
+    const ai = namedBy(this.home(), asked as object), shut = ai && closed(this.home(), ai);
+    if (shut) return { status: 503, answer: { error: shut } };
     // More room than for the plain `agent` method: a person can sit behind a program that talks through here.
     // Questions that stand alone have no name to count by: they share one count.
     let giveBack: () => void;
@@ -1292,8 +1295,10 @@ export class GatewayServer {
     if (now) this.storeSession({ ...now, metadata: { ...now.metadata, heard: [...new Set([...heard, ...meanwhile.map(one => one.id)])].slice(-100) },
       messages: [...now.messages, ...asMessages(missed).map(m => ({ ...m, elsewhere: true as const }))] });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
-    // What a call brings is all that counts for it, also when that is nothing.
-    const history = (read.conversation_history || !kept.length ? told : kept).flatMap(({ role, content }) =>
+    // As in a Brainstem, what a call brings is all that was said before, also when that is nothing. Only who asks by OpenRappter's own names
+    // (`message`, or with what it answered `meanwhile`) and brings no history goes on from what is kept here.
+    const exact = !!read.conversation_history || !(read.message ?? read.query) && !meanwhile.length;
+    const history = (exact || !kept.length ? told : kept).flatMap(({ role, content }) =>
       // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
       (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !(role === 'assistant' && content.startsWith('Received: '))
         ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
@@ -1304,7 +1309,7 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(hands.length ? { hands } : {}),
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, exact, once: !id, ...(ai ? { ai } : {}), ...(hands.length ? { hands } : {}),
         ...(missed.length ? { missed } : {}), ...(signal ? { signal } : {}) });
       if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // No answer is kept. That it was asked stays in the talk.
       // Words to be spoken only when the answer brought some.

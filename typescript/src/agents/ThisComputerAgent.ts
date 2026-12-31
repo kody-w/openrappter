@@ -24,7 +24,7 @@ const ASKED = ['https://github.com', 'https://api.open-meteo.com'];
 /** Not with fetch: it lets go of a connection that is never made only after ten seconds, and the command line would stay open that long. */
 export const answers = (url: string, stop: AbortSignal) => new Promise<boolean>(done => {
   const asked = request(url, { method: 'HEAD', agent: false, signal: stop }, reply => { reply.destroy(); done(true); });
-  asked.on('error', () => done(false)).end();
+  asked.on('error', () => done(false)).on('close', () => done(false)).end(); // Closed without a reply is a no; after a yes it changes nothing.
 });
 /** Whether the internet can be reached, and else which half of the way is missing. */
 export async function online(reach = answers, nets = networkInterfaces): Promise<string> {

@@ -223,7 +223,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: raptr local setup\nWhat works without any: raptr "what can you do?"`
-      : `That did not work: ${err.message}${/\bHTTP 404\b/.test(err.message) && process.env.OPENRAPPTER_MODEL ? `\nThe model you set may be gone: ${process.env.OPENRAPPTER_MODEL} (OPENRAPPTER_MODEL). Without it I choose one myself.` : ''}`);
+      : `That did not work: ${err.message}${/^(?!.*local model).*\bHTTP 404\b/i.test(err.message.split(' \u2014 ')[0]) && process.env.OPENRAPPTER_MODEL ? `\nThe model you set may be gone: ${process.env.OPENRAPPTER_MODEL} (OPENRAPPTER_MODEL). Without it I choose one myself.` : ''}`);
   }
 }
 

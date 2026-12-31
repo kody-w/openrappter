@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Plan } from '../estate/build.js';
-import { FIRST, opening, short, talkers, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { FIRST, opening, short, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { talkers } from '../local-setup.js';
 
 const splash = { name: 'Splash', url: 'http://127.0.0.1:8090/v1', models: ['x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS'] };
 const member = { name: 'RAPPTER-2', url: 'pack:RAPPTER-2', models: ['qwen4:35b'] };

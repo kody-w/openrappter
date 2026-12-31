@@ -34,6 +34,15 @@ export async function find(places = PLACES, fetchImpl?: typeof fetch) {
   return seen.filter(place => place.models.length);
 }
 
+const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
+/** Models of a server that can hold a conversation, by their names. */
+export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
+
+/** The model that runs on this computer and can be used as it is: the first one that can hold a conversation. */
+export async function ready(places = PLACES, fetchImpl?: typeof fetch): Promise<{ url: string; model: string } | undefined> {
+  return (await find(places, fetchImpl)).flatMap(place => talkers(place.models).map(model => ({ url: place.url, model })))[0];
+}
+
 /** One real question that needs a tool: OpenRappter can do little with a model that only talks. */
 export async function test(options: LocalModelOptions): Promise<{ model: string; tools: boolean; seconds: number }> {
   const started = Date.now(), provider = new CopilotProvider({ local: { ...options, only: true } });

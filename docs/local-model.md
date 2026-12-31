@@ -6,6 +6,7 @@ for when the cloud is out, or as the only model, with no GitHub account at all.
 ```sh
 raptr local                       # what is set, what runs here, who in the pack shares one
 raptr local setup                 # choose a model that fits this computer, download it with Ollama, use it
+raptr local use                   # the model that runs on this computer already
 raptr local use http://127.0.0.1:8090/v1   # a server you run already: Splash, Ollama, LM Studio, llama.cpp
 raptr local use RAPPTER-2         # the model that a member of your pack shares
 raptr local share                 # let your pack use the model of this computer

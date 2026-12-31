@@ -74,6 +74,10 @@ fn collect(ctx: &Ctx) -> (Files, Files, Option<Vec<u8>>, Vec<String>) {
     let mut memory = vec![];
     for p in walk(&k.join(".brainstem_data")) {
         let rel = p.strip_prefix(&k).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        // Where a rappter lives on this computer. OpenRappter writes it anew where it arrives.
+        if rel.starts_with(".brainstem_data/rooms/") && rel.ends_with("/home.json") && rel.split('/').count() == 4 {
+            continue;
+        }
         match std::fs::read(&p) {
             Ok(d) if carryable(&p, &d) => memory.push((rel, d)),
             _ => left.push(rel),
@@ -91,6 +95,15 @@ fn collect(ctx: &Ctx) -> (Files, Files, Option<Vec<u8>>, Vec<String>) {
     (memory, agents, soul, left)
 }
 
+/// What a rappter is and knows is for its owner alone, as OpenRappter writes it.
+fn private(_file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(_file, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 /// Where OpenRappter keeps the user's rappters.
 fn openrappter(ctx: &Ctx) -> PathBuf {
     std::env::var_os("OPENRAPPTER_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| ctx.home.join(".openrappter"))
@@ -99,26 +112,36 @@ fn openrappter(ctx: &Ctx) -> PathBuf {
 /// Stands for OpenRappter's folder in a soul that travels: a full path names this computer and its user.
 const HERE: &str = "{openrappter}/";
 
-/// A rappter's soul with its folders written for the way (`out`), or for this computer.
-fn soul_paths(home: &Path, data: &[u8], out: bool) -> Option<Vec<u8>> {
+/// A rappter's soul with its folders written for the way (`out`), or for this computer. A folder anywhere else does not
+/// travel and is not taken from a bundle either: the rappter gets the usual one, and the second answer is `true`.
+fn soul_paths(home: &Path, id: &str, data: &[u8], out: bool) -> Option<(Vec<u8>, bool)> {
     let mut soul: Value = serde_json::from_slice(data).ok().filter(Value::is_object)?;
-    for key in ["agentsDir", "skillsDir"] {
+    let mut elsewhere = false;
+    for (key, name) in [("agentsDir", "agents"), ("skillsDir", "skills")] {
         let Some(at) = soul[key].as_str().map(String::from) else { continue };
-        if out {
-            if let Ok(rel) = Path::new(&at).strip_prefix(home) {
-                soul[key] = json!(format!("{HERE}{}", rel.to_string_lossy().replace('\\', "/")));
-            }
-        } else if let Some(rel) = at.strip_prefix(HERE) {
-            if !inside(rel) {
-                return None;
-            }
-            soul[key] = json!(rel.split('/').fold(home.to_path_buf(), |p, part| p.join(part)));
-        }
+        let rel = if out {
+            Path::new(&at).strip_prefix(home).ok().map(|r| r.to_string_lossy().replace('\\', "/"))
+        } else {
+            at.strip_prefix(HERE).map(String::from)
+        };
+        let rel = rel.filter(|r| inside(r) && r.starts_with("rappters/")).unwrap_or_else(|| {
+            elsewhere = true;
+            format!("rappters/{id}/{name}")
+        });
+        soul[key] =
+            if out { json!(format!("{HERE}{rel}")) } else { json!(rel.split('/').fold(home.to_path_buf(), |p, part| p.join(part))) };
     }
     serde_json::to_vec_pretty(&soul).ok().map(|mut d| {
         d.push(b'\n');
-        d
+        (d, elsewhere)
     })
+}
+
+/// A rappter's history stays: old versions are compressed, so a key that was in one cannot be seen, and a log without
+/// them would lie.
+fn history(rel: &str) -> bool {
+    let within = rel.splitn(4, '/').nth(2).unwrap_or("");
+    rel.starts_with("rappters/") && (matches!(within, "kept" | "story" | "pending" | "rappid.json") || rel.ends_with(".gz"))
 }
 
 /// A path that stays in the folder it is joined to, on every system.
@@ -140,12 +163,15 @@ fn rappters(ctx: &Ctx, left: &mut Vec<String>) -> Files {
     let mut out = vec![];
     for p in ["rappters", "souls"].iter().flat_map(|d| walk(&home.join(d))) {
         let rel = p.strip_prefix(&home).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        if rappter_of(&rel).is_none() {
-            continue;
-        }
+        let Some(id) = rappter_of(&rel).filter(|_| !history(&rel)) else { continue };
         let data = std::fs::read(&p).ok().filter(|d| carryable(&p, d));
-        match if rel.starts_with("souls/") { data.and_then(|d| soul_paths(&home, &d, true)) } else { data } {
-            Some(d) => out.push((rel, d)),
+        match if rel.starts_with("souls/") { data.and_then(|d| soul_paths(&home, id, &d, true)) } else { data.map(|d| (d, false)) } {
+            Some((d, elsewhere)) => {
+                if elsewhere {
+                    left.push(format!("agents or skills of {id} that are kept in another folder"));
+                }
+                out.push((rel, d))
+            }
             None => left.push(rel),
         }
     }
@@ -186,7 +212,9 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
     }
     let (memory, agents, soul, mut left) = collect(ctx);
     let cards = rar_cards(ctx, &mut left);
-    let own = rappters(ctx, &mut left);
+    let mut left_own = vec![];
+    let own = rappters(ctx, &mut left_own);
+    left.extend(left_own.iter().cloned());
     let n_own = ids(own.iter().map(|(rel, _)| rel.as_str())).len();
     let mut left_rar: Vec<String> = vec![];
     let machine = util::host_name();
@@ -246,14 +274,27 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
     let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
     Out::ok(
         format!(
-            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files, {} agents, {n_own} rappters and {} cards, into {} (no secrets).{tail}",
+            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files, {} agents, {n_own} rappters and {} cards, into {} (no secrets).{tail}{}",
             memory.len(),
             agents.len(),
             cards.len(),
-            ctx.show(&to)
+            ctx.show(&to),
+            stayed(&left_own)
         ),
         json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "rappters": n_own, "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
     )
+}
+
+/// Says what of the rappters did not come along, so nobody finds out on the new computer.
+fn stayed(left: &[String]) -> String {
+    match left.len() {
+        0 => String::new(),
+        n => format!(
+            " These stayed behind, because they may hold a key or can't be read: {}{}.",
+            left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+            if n > 5 { format!(" and {} more", n - 5) } else { String::new() }
+        ),
+    }
 }
 
 /// The rappters that these files belong to.
@@ -492,33 +533,57 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             bad.push(rel.into())
         }
     }
-    // Rappters go back to OpenRappter. One that lives here already under the same name stays as it is: it is another
-    // one when its guid differs, and one room's rappters stay together.
+    // Rappters go back to OpenRappter. Another one that lives here under the same name (its guid differs) stays as it
+    // is, and one room's rappters stay together. The same one takes in what it lacks and keeps what it has.
     let or = openrappter(ctx);
     let guid = |f: &Value| dec(f).and_then(|d| String::from_utf8(d).ok()).map(|g| g.trim().to_string());
-    let room = |id: &str| id.split('.').next().unwrap_or(id).to_string();
+    let room = |id: &str| id.split('.').next().unwrap_or(id).to_lowercase();
     let mut others = BTreeSet::new();
+    let mut names_seen = BTreeSet::new();
     for id in ids(own.iter().filter_map(|f| f["path"].as_str())) {
         let at = format!("rappters/{id}/guid");
         let theirs = own.iter().find(|f| f["path"] == json!(at)).and_then(guid);
         let here = std::fs::read_to_string(or.join("rappters").join(&id).join("guid")).ok().map(|g| g.trim().to_string());
-        let lives = or.join("rappters").join(&id).exists() || or.join("souls").join(format!("{id}.json")).exists();
-        if lives && (here.is_none() || here != theirs) {
+        // An undone restore leaves empty folders: nobody lives there.
+        let lives = !walk(&or.join("rappters").join(&id)).is_empty() || or.join("souls").join(format!("{id}.json")).exists();
+        // Two names that differ only in case are one folder on many computers.
+        if lives && (here.is_none() || here != theirs) || !names_seen.insert(id.to_lowercase()) {
             others.insert(room(&id));
         }
     }
+    // A room with somebody in it who is another one here would take that one's settings for its own.
+    for f in own.iter().filter(|f| f["path"].as_str().unwrap_or("").starts_with("souls/")) {
+        let of = dec(f).and_then(|d| serde_json::from_slice::<Value>(&d).ok()).and_then(|s| s["of"].as_str().map(room));
+        if let (Some(id), Some(of)) = (rappter_of(f["path"].as_str().unwrap_or("")), of) {
+            if others.contains(&of) {
+                others.insert(room(id));
+            }
+        }
+    }
     let mut back = BTreeSet::new();
+    let mut yours: Vec<String> = vec![];
     for f in &own {
         let rel = f["path"].as_str().unwrap_or("");
-        let Some(id) = rappter_of(rel).filter(|_| inside(rel)) else {
+        let Some(id) = rappter_of(rel).filter(|_| inside(rel) && !history(rel)) else {
             bad.push(rel.into());
             continue;
         };
         if others.contains(&room(id)) {
             continue;
         }
-        let data = if rel.starts_with("souls/") { dec(f).and_then(|d| soul_paths(&or, &d, false)) } else { dec(f) };
-        if data.map(|d| put(or.join(rel), d, &mut kept)).unwrap_or(false) {
+        let soul = rel.starts_with("souls/");
+        let data = if soul { dec(f).and_then(|d| soul_paths(&or, id, &d, false)).map(|(d, _)| d) } else { dec(f) };
+        let to = or.join(rel);
+        if let (Some(d), Ok(here)) = (&data, std::fs::read(&to)) {
+            let same = here == *d || soul && serde_json::from_slice::<Value>(&here).ok() == serde_json::from_slice::<Value>(d).ok();
+            if !same {
+                yours.push(rel.to_string());
+            }
+            back.insert(id.to_string());
+            continue;
+        }
+        if data.map(|d| put(to.clone(), d, &mut kept)).unwrap_or(false) {
+            private(&to);
             back.insert(id.to_string());
         } else {
             bad.push(rel.into())
@@ -591,6 +656,12 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
         let names = others.iter().cloned().collect::<Vec<_>>().join(", ");
         skipped += &format!(" Another rappter already has this name here, so I didn't bring it: {names}.");
     }
+    if !yours.is_empty() {
+        skipped += &format!(" {} files of your rappters are different here, and I kept the ones that were here.", yours.len());
+    }
+    let left: Vec<String> = b["left_behind"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(String::from).collect();
+    let left: Vec<String> = left.into_iter().filter(|l| rappter_of(l).is_some() || l.starts_with("agents or skills of ")).collect();
+    skipped += &stayed(&left);
     let text = if ok {
         format!(
             "Your AI is back: {}soul{}, {n_mem} memory files, {} agents and {} rappters, and it answers. (undo: rar-keeper undo {id}){skipped}",
@@ -614,7 +685,7 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     };
     Out {
         text,
-        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "rappters": back, "other_rappters": others, "rar_cards": n_cards, "missing": b["missing"], "unreadable": bad, "kept": kept,
+        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "rappters": back, "other_rappters": others, "kept_yours": yours, "rar_cards": n_cards, "missing": b["missing"], "unreadable": bad, "kept": kept,
         "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}),
         code: if ok { 0 } else { 3 },
     }

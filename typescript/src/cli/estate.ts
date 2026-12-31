@@ -128,7 +128,7 @@ function registerOverBrainstem(program: Command): void {
       for (const soul of all) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(wide)}${soul.description}\n  ${''.padEnd(wide)}${now[soul.id]?.guid ?? named(soul.id)}`);
       const many = Object.keys(now).length;
       return console.log(many ? `\n${many === 1 ? 'It answers whoever names its guid, and whoever names nobody.' : 'Each answers whoever names its guid. Who names nobody gets the plain Brainstem.'} Take one out: raptr unload <name>`
-        : `\nNothing is loaded: this is the plain Brainstem. ${all.length ? 'Load one: raptr load <name>\nOpenRappter\'s own /chat needs no loading: name one by its guid there, as user_guid or as the first message.' : 'Make rappters of the agents you have: raptr estate'}`);
+        : `\nNothing is loaded: this is the plain Brainstem. ${all.length ? 'Load one: raptr load <name>\nOpenRappter\'s own /chat needs no loading: name one that has agents by its guid there, as user_guid or as the first message.' : 'Make rappters of the agents you have: raptr estate'}`);
     }
     const soul = await store.load(id);
     if (!soul) throw nobody(id, await store.list());

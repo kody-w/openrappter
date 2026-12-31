@@ -10,7 +10,9 @@ import { interval } from '../lan/outbox.js';
 import { peers, updatePeer } from '../lan/peers.js';
 import { declaresAgent } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
-import { homeOf } from './homes.js';
+import { guidOf, homeOf, memoryOf } from './homes.js';
+import { RappterManager } from '../gateway/rappter-manager.js';
+import { SoulStore } from '../gateway/soul-store.js';
 import { openRoom } from './rooms.js';
 import { answer, listOpen } from '../needs/index.js';
 import { build, entries, plan, undo } from './build.js';
@@ -176,6 +178,16 @@ it('a yes for one computer ends when it is paired anew', async () => {
   const ask = () => receiveTrade(home('studio'), studioPeer(), tradeRequest.parse({ asks: true })); expect((await ask()).open).toBe(true);
   updatePeer(home('studio'), studioPeer().id, { ...studioPeer(), paired_at: new Date(0).toISOString() }); expect((await Promise.all([ask(), ask()])).map(a => a.open)).toEqual([false, false]); expect(await listOpen()).toHaveLength(1);
   choose(home('studio'), { share: 'all' }); await yes(3); expect((await ask()).open).toBe(false); updatePeer(home('studio'), studioPeer().id, { ...studioPeer(), paired_at: new Date(1).toISOString() }); expect((await ask()).open).toBe(false); // A no holds.
+});
+
+it('a start of OpenRappter in between is no use of anything: all goes with the build, and the next one has the newest', async () => {
+  const lay = (what: string) => put('desk', 'work/film/video_agent.py', agent('video', what)); for (const name of ['mail', 'invoice']) put('desk', `work/film/${name}_agent.py`, agent(name, `Does the ${name}`)); lay('Cuts a film');
+  const h = home('desk'), make = async (n: number) => build(h, plan(await look('desk')), new Date(n)), start = async () => { const { restored } = await new RappterManager(new Map(), new SoulStore(join(h, 'souls'))).restoreSouls(); return restored; };
+  await make(1); const ids = await start(); expect(ids).toContain('film-room'); for (const id of ids) expect(existsSync(join(homeOf(h, id), 'guid'))).toBe(true);
+  const gone = undo(h, new Date(2)); expect(gone.rooms).toBeUndefined(); expect(gone.kept).toEqual([]); for (const id of ids) expect(existsSync(homeOf(h, id))).toBe(false);
+  lay('Cuts a film much better'); await make(3); expect(readFileSync(join(homeOf(h, 'film-room.maker'), 'agents/video_agent.py'), 'utf8')).toContain('much better');
+  // Who kept something by it stays, name and all.
+  await start(); mkdirSync(memoryOf(h, 'maker'), { recursive: true }); const guid = guidOf(homeOf(h, 'maker')); undo(h, new Date(4)); expect(guidOf(homeOf(h, 'maker'))).toBe(guid);
 });
 
 it('a room that was used is put aside whole with its build, and is back with the next one; what the person took out stays out', async () => {

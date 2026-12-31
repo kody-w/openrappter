@@ -76,16 +76,20 @@ it.skipIf(windows)('takes what was said in the end, also after a second beginnin
 
 it.skipIf(windows)('says an answer once, also when its end is trimmed', async () => {
   claude([{ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi there\n' } } }, { type: 'result', result: 'Hi there' }]);
-  expect((await all([{ role: 'user', content: 'x' }], { tools: [] })).map(one => one.content ?? '').join('').trim()).toBe('Hi there');
+  const said = async () => (await all([{ role: 'user', content: 'x' }], { tools: [] })).map(one => one.content ?? '').join('').trim();
+  expect(await said()).toBe('Hi there');
+  for (const [told, say, whole] of [['The ', 'There is one.', 'The \n\nThere is one.'], ['\n', 'Hello', 'Hello'], ['\n\nHello', 'Hello', 'Hello'], ['Hel', 'Hello', 'Hello']]) { // No letter is lost.
+    claude([{ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: told } } }, { type: 'result', result: say }]); expect(await said()).toBe(whole);
+  }
 });
 
-it.skipIf(windows).each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)('%s leaves nothing of the conversation, and Claude does not go on', async sign => {
+it.skipIf(windows).each([['SIGINT', ''], ['SIGTERM', ''], ['SIGHUP', ''], ['SIGTERM', 'with another one that listens and goes']] as const)('%s leaves nothing of the conversation, and Claude does not go on %s', async (sign, other) => {
   claude([], `fs.writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid)); setInterval(() => {}, 1000);`);
   const tsx = fileURLToPath(new URL('../../node_modules/tsx/dist/cli.mjs', import.meta.url)), here = fileURLToPath(new URL('./claude-code.ts', import.meta.url)), run = join(dir, 'run.mts');
-  writeFileSync(run, `import { atTerminal, chatClaude } from ${JSON.stringify(here)};\nconsole.log(process.pid);\nawait atTerminal.run(true, () => chatClaude([{ role: 'system', content: 'secret' }, { role: 'user', content: 'x' }], { model: 'claude:opus' }));`);
+  writeFileSync(run, `import { atTerminal, chatClaude } from ${JSON.stringify(here)};\nconsole.log(process.pid);\n${other ? "setTimeout(() => { const gone = () => { process.off('SIGTERM', gone); if (!process.listenerCount('SIGTERM')) process.exit(143); }; process.on('SIGTERM', gone); }, 60);" : ''}\nawait atTerminal.run(true, () => chatClaude([{ role: 'system', content: 'secret' }, { role: 'user', content: 'x' }], { model: 'claude:opus' }));`);
   const child = spawn(process.execPath, [tsx, run], { stdio: ['ignore', 'pipe', 'inherit'] }), end = new Promise<void>(done => { child.on('close', () => done()); }), own = Number(await new Promise<string>(done => { child.stdout.once('data', data => done(String(data))); }));
   await vi.waitFor(() => { expect(existsSync(join(dir, 'given.json')) && existsSync(join(dir, 'pid'))).toBe(true); }, { timeout: 10_000 });
-  const { cwd } = given(); expect(existsSync(cwd)).toBe(true); process.kill(own, sign); await end;
+  await new Promise(done => { setTimeout(done, 100); }); const { cwd } = given(); expect(existsSync(cwd)).toBe(true); process.kill(own, sign); await end;
   expect(existsSync(cwd)).toBe(false); await vi.waitFor(() => { expect(() => process.kill(Number(readFileSync(join(dir, 'pid'), 'utf8')), 0)).toThrow(); });
 }, 20_000);
 

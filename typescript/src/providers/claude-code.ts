@@ -14,7 +14,7 @@ export const atTerminal = new AsyncLocalStorage<true>();
 const open = new Set<() => void>();
 process.on('exit', () => { for (const end of open) end(); }); // Nothing of a conversation stays behind, and nothing goes on alone.
 /** Also when a signal ends this program, which is no `exit`. Listened to only during a call: elsewhere a signal does what it always does. */
-const ended = (sign: NodeJS.Signals) => { for (const end of open) end(); if (process.listenerCount(sign) === 1) process.exit(128 + constants.signals[sign]); };
+const ended = (sign: NodeJS.Signals) => { for (const end of open) end(); process.off(sign, ended); if (!process.listenerCount(sign)) process.exit(128 + constants.signals[sign]); };
 const SIGNS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const opened = (end: () => void) => { if (!open.size) for (const sign of SIGNS) process.on(sign, ended); open.add(end); };
 const closed = (end: () => void) => { if (open.delete(end) && !open.size) for (const sign of SIGNS) process.off(sign, ended); };
@@ -91,7 +91,7 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
     if (!last || last.is_error || (tools.length && !last.structured_output)) throw new Error(`Claude Code did not answer: ${String(last?.result || wrong.trim().split('\n').at(-1) || 'it ended without a word').slice(0, 400)}${/log ?in|auth/i.test(`${String(last?.result)} ${wrong}`) ? ' Start it once with: raptr claude' : ''}`);
     const say = String((tools.length ? last.structured_output!.say : last.result) ?? '');
     // It can begin a second time with other words. Then those are the answer.
-    if (!say.startsWith(told.trimEnd())) yield { content: `\n\n${say}`, done: false }; else if (say.length > told.length) yield { content: say.slice(told.length), done: false };
+    if (say.startsWith(told)) { if (say.length > told.length) yield { content: say.slice(told.length), done: false }; } else if (say.trim() !== told.trim()) yield { content: `\n\n${say}`, done: false };
     const calls = named(last.structured_output?.tool_calls);
     options.answered?.(null);
     if (calls.length) yield { tool_calls: calls.map((call, index) => ({ index, id: `call_${folder.slice(-6)}_${index}`, type: 'function', function: call })), done: false };

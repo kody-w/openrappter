@@ -24,6 +24,8 @@ curl -sf http://127.0.0.1:18790/health | grep -q '"gateway":true'
 # It stays open, and asks nothing twice.
 sleep 8
 if [ "$(uname -s)" = Darwin ]; then pgrep -f "$PROGRAM"; else tasklist //FI "IMAGENAME eq openrappter.exe" | grep -i openrappter; fi
+# The resting gateway sees that it is open, and leaves it as it is when the next version is not what was announced.
+node --input-type=module -e 'const w = await import(process.argv[1]); const p = { ...w.here(), version: "99.0.0" }; if (!await w.isOpen(p)) throw new Error("it is open, and that was not seen"); const said = await w.keepWindow(p.home, true, p); console.log(said); if (!/stays on/.test(said[0]) || !await w.isOpen(p)) process.exit(1)' "$(node -p 'require("url").pathToFileURL(process.argv[1]).href' "$(native "$REPO/typescript/dist/cli/window.js")")"
 kill $SERVE; "${RAPTR[@]}" window | grep "is open"
 "${RAPTR[@]}" gateway stop
 echo "The window of $V was fetched, took the place of the old one, and runs."

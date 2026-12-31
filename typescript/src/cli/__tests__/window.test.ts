@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { put, source, useGateway, windowCommand, windowPath, type Place } from '../window.js';
+import { keepWindow, put, source, useGateway, windowCommand, windowPath, type Place } from '../window.js';
 
 /** A window is a file here that says its version, on a Mac beside the name of the program it is. */
-let base: string, ran: string[], served: Record<string, string>;
-beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; });
+let base: string, ran: string[], served: Record<string, string>, open: boolean;
+beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; open = false; });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
   mkdirSync(join(at, 'Contents', 'MacOS'), { recursive: true });
@@ -28,6 +28,7 @@ function place(platform: 'darwin' | 'win32', came: { version: string; id?: strin
     }
     if (args[0] === '-xf') { if (platform === 'darwin') mac(join(args[3], args[4]), came.version, came.id); else writeFileSync(join(args[3], args[4]), came.version); }
     if (file === 'plutil') return readFileSync(args[3], 'utf8');
+    if (/is running$|^\[bool\]/.test(args.at(-1)!)) return `${open}\n`;
     if (file === 'codesign' && args[0] === '-d') return existsSync(join(args[2], 'apple')) ? 'designated => identifier "x" and anchor apple generic\n' : '# designated => cdhash H"00"\n';
     if (file === 'codesign' && args[1].startsWith('-R=')) { if (!came.apple) throw new Error('not that one'); return ''; }
     if (file === 'codesign' && came.signed === false) throw new Error('changed');
@@ -141,3 +142,37 @@ it('never exchanges a window signed by Apple\u2019s certificate for one that is 
   const signed = place('darwin', { version: '5.0.0', apple: true });
   expect((await put(signed)).did).toBe('installed');
 });
+
+for (const platform of ['darwin', 'win32'] as const) {
+  const opened = () => ran.filter(l => l.startsWith('open ') || l.startsWith('powershell.exe')).length;
+  it(`keeps pace with the gateway, once, and opens only a window that was open (${platform})`, async () => {
+    const p = { ...place(platform, { version: '5.1.0' }), version: '5.1.0' }, day = 86_400_000;
+    old(p, '5.0.0');
+    expect(await keepWindow(p.home, false, p, day)).toEqual([]); // Not while the computer is busy.
+    expect(await keepWindow(p.home, true, p, day)).toEqual(['The window was brought from 5.0.0 to 5.1.0']);
+    expect(inPlace(p)).toBe('5.1.0');
+    const shut = opened();
+    expect(readdirSync(join(p.home, 'backups'))).toHaveLength(1);
+    old(p, '5.0.5'); open = true; ran = [];
+    expect(await keepWindow(p.home, true, p, 2 * day)).toEqual(['The window was brought from 5.0.5 to 5.1.0']);
+    expect(opened()).toBeGreaterThan(shut);
+    expect(readdirSync(join(p.home, 'backups'))).toHaveLength(1); // The one from before, and no pile of them.
+    ran = [];
+    expect(await keepWindow(p.home, true, p, 2 * day + 1)).toEqual([]);
+    expect(ran).toEqual([]);
+  });
+
+  it(`leaves other windows alone, and one that cannot be renewed as it is (${platform})`, async () => {
+    const p = { ...place(platform, { version: '5.1.0' }), version: '5.1.0' };
+    expect(await keepWindow(p.home, true, p, 1e9)).toEqual([]); // There is none, and none is brought.
+    expect(existsSync(p.apps)).toBe(false);
+    for (const has of ['4.27.0', '5.2.0', '5.1.0']) { old(p, has); expect(await keepWindow(p.home, true, p, 1e9)).toEqual([]); expect(inPlace(p)).toBe(has); }
+    old(p, '5.0.0'); served = {};
+    const lost = (await keepWindow(p.home, true, p, 1e9))[0];
+    expect(lost).toMatch(/^The window stays on 5.0.0: There is no window for version 5.1.0 yet/);
+    expect(inPlace(p)).toBe('5.0.0');
+    expect(await keepWindow(p.home, true, p, 1e9 + 3_600_000)).toEqual([]); // It does not ask every few minutes.
+    mkdirSync(p.home, { recursive: true }); writeFileSync(join(p.home, 'config.json'), '{"update":{"mode":"off"}}');
+    expect(await keepWindow(p.home, true, p, 2e9)).toEqual([]);
+  });
+}

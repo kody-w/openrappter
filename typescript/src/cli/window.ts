@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 import type { Command } from 'commander';
 import { HOME_DIR } from '../env.js';
 import { save } from '../lan/peers.js';
+import { newer } from '../update/package.js';
+import { tried, updateSettings, updateState, storeState, type State } from '../update/state.js';
 import { VERSION } from '../version.js';
 
 export const WINDOW_ID = 'com.airaptr.openrappter';
@@ -107,7 +109,7 @@ async function signedAs(p: Place, app: string): Promise<string | undefined> {
 export type Put = { did: 'there' | 'installed' | 'kept'; aside?: string };
 
 /** Have the window of this version in its place. Nothing that stood there is deleted. */
-export async function put(p: Place): Promise<Put> {
+export async function put(p: Place, reopen = true): Promise<Put> {
   const at = windowPath(p);
   if (await versionOf(p) === p.version && (p.platform !== 'darwin' || await idOf(p, at) === WINDOW_ID)) return { did: 'there' };
   mkdirSync(p.apps, { recursive: true });
@@ -133,7 +135,7 @@ export async function put(p: Place): Promise<Put> {
       renameSync(next, at);
       if (await versionOf(p) !== p.version) throw new NoWindow('The window did not start in its place.');
     } catch (error) {
-      if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); await openWindow(p).catch(() => undefined); }
+      if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); if (reopen) await openWindow(p).catch(() => undefined); }
       throw error;
     }
     return { did: 'installed', aside };
@@ -162,6 +164,41 @@ export function useGateway(home: string) {
 export async function openWindow(p: Place) {
   if (p.platform === 'darwin') await p.run('open', [windowPath(p)]);
   else await powershell(p, `Start-Process -FilePath ${quoted(windowPath(p))}`);
+}
+
+/** Whether the window in its place is open now. */
+export async function isOpen(p: Place): Promise<boolean> {
+  const said = p.platform === 'darwin' ? p.run('osascript', ['-e', `application id "${WINDOW_ID}" is running`], 15_000)
+    : powershell(p, `[bool](Get-Process openrappter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quoted(windowPath(p))} })`);
+  return /true/i.test(await said.catch(() => ''));
+}
+
+/**
+ * One pass of the resting gateway: a window that `raptr window` or the web page put here goes to the version of this gateway, which
+ * its person has said yes to. One that is newer, from before the two were one, or not there is left alone. Asked at most every six hours.
+ */
+export async function keepWindow(home = HOME_DIR, spare = true, p: Place = here(), now = Date.now()): Promise<string[]> {
+  if (updateSettings(home).mode === 'off' || !spare || !['darwin', 'win32'].includes(p.platform)) return [];
+  const before = updateState(home), last = before.window;
+  // A release on its trial may still go back, and the window would then be ahead of it.
+  if (before.running || before.packaged && now - before.packaged.at < 600_000 || tried(before, p.version, now)) return [];
+  if (last?.version === p.version && now - last.at < 6 * 3_600_000) return [];
+  const has = await versionOf(p);
+  if (!has || Number(has.split('.')[0]) < 5 || !newer(p.version, has)) return [];
+  if (p.platform === 'darwin' && await idOf(p, windowPath(p)) !== WINDOW_ID) return [];
+  const note = (window: State['window']) => storeState(home, { ...updateState(home), window });
+  note({ ...last, version: p.version, at: now });
+  const open = await isOpen(p);
+  try {
+    const { did, aside } = await put(p, open);
+    if (did === 'installed') {
+      if (open) await openWindow(p);
+      // Only the one from before is kept of those that this step set aside.
+      if (last?.aside) rmSync(last.aside, { recursive: true, force: true });
+      note({ version: p.version, at: now, aside });
+    }
+    return did === 'installed' ? [`The window was brought from ${has} to ${p.version}`] : [];
+  } catch (error) { return [`The window stays on ${has}: ${error instanceof Error ? error.message.split('\n')[0] : 'it could not be renewed'}`]; }
 }
 
 export async function windowCommand(deps: { page(): Promise<void>; gateway(): Promise<void>; say?: (line: string) => void; place?: Place }) {

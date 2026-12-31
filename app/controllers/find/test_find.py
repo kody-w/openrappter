@@ -26,6 +26,15 @@ json.dump({"oauthAccount": {"emailAddress": "a@example.com"}}, open(os.path.join
 r = keep(a.perform("accounts")); o = json.dumps(r) + "".join(open(os.path.join(dp, f)).read() for dp, _, fs in os.walk(os.path.join(home, ".openrappter", "accounts")) for f in fs)
 res["7b sign-ins already here are found by name (email masked), no token read out or copied"] = "someone" in o and "a@example.com" not in r["line"] and "\u2026@example.com" in r["line"] and "SECRET" not in o and not r["needs_sign_in"]
 res["7 it reads no secrets"] = "token" not in json.dumps(a.perform("scan")).lower()
+class Tags:
+    def __init__(self, models): self.body = json.dumps({"models": models})
+    def read(self, *_): return self.body.encode()
+real, helper = m.urllib.request.urlopen, lambda: [x["name"] for x in m.signed_in() if x["tool"] == "ollama" and x.get("helper")]
+cloud = [{"name": "gpt-oss:120b-cloud", "size": 380}, {"name": "qwen3.5:cloud", "size": 390}]
+m.urllib.request.urlopen = lambda *_, **__: Tags(cloud + [{"name": "big:70b", "size": 37e9}])
+alone = helper(); m.urllib.request.urlopen = lambda *_, **__: Tags(cloud + [{"name": "qwen3:4b", "size": 2.5e9}])
+res["7c a model of a cloud is no helper on this computer"] = alone == [] and helper() == ["qwen3:4b"]
+m.urllib.request.urlopen = real
 bad = [l for l in lines if l and not erg.check(l)["ok"]]
 res["8 every line people read is plain"] = not bad and all(lines)
 n = sum(bool(v) for v in res.values()); print(json.dumps({"score": n, "of": len(res), "checks": res, "bad_lines": bad}, indent=1)); sys.exit(0 if n == len(res) else 1)

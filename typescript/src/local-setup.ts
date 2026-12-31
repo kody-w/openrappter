@@ -1,7 +1,7 @@
 /** Finding, choosing and testing a model on this computer. `raptr local` and the onboarding use it. */
 import { statfsSync } from 'node:fs';
 import os from 'node:os';
-import { LocalModel, type LocalModelOptions } from './providers/local-model.js';
+import { LocalModel, talkers, type LocalModelOptions } from './providers/local-model.js';
 import { CopilotProvider } from './providers/copilot.js';
 
 export const OLLAMA = 'http://127.0.0.1:11434';
@@ -33,11 +33,6 @@ export async function find(places = PLACES, fetchImpl?: typeof fetch, within?: n
   const seen = await Promise.all(places.map(async place => ({ ...place, models: await new LocalModel({ url: place.url, fetchImpl }).models(within).then(l => l.map(m => m.id), () => []) })));
   return seen.filter(place => place.models.length);
 }
-
-const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation|[:-]cloud$/i;
-/** Models of a server that can hold a conversation, by their names. Ollama lists models of its cloud among the others: whoever takes one
- * sends questions out, so those are never taken unasked. */
-export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
 
 /** The one to use when none is named: the first that can hold a conversation. */
 export const first = (found: { url: string; models: string[] }[], wanted?: string) => found.flatMap(place =>

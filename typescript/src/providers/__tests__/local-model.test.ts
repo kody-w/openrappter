@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotProvider, ModelClosedError } from '../copilot.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut } from '../local-model.js';
+import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel } from '../local-model.js';
 import { localSettings, saveLocal } from '../local-settings.js';
 import { modelUnavailable } from '../../gateway/later.js';
 import { download, pick } from '../../local-setup.js';
@@ -25,6 +25,18 @@ const provider = (only = false) => new CopilotProvider({ githubToken: 'gh', fetc
 
 beforeEach(() => { asked = []; sent = []; tokens = 32_000; cloud = () => says('from the cloud'); local = () => says('from here'); vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {}); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('with only an address, takes a model that runs there and can talk, and no cloud one', async () => {
+  const asks = async (names: string[], model?: string) => {
+    let took = '';
+    const at = (async (to: string, init: RequestInit = {}) => String(to).endsWith('/models') ? json({ data: names.map(id => ({ id })) }) : (took = JSON.parse(String(init.body)).model, says('Hi'))) as unknown as typeof fetch;
+    await new LocalModel({ url, model, fetchImpl: at }).request(name => JSON.stringify({ model: name }), false);
+    return took;
+  };
+  expect(await asks(['gpt-oss:120b-cloud', 'nomic-embed-text', 'qwen3:4b'])).toBe('qwen3:4b');
+  expect(await asks(['gpt-oss:120b-cloud', 'qwen3:4b'], 'gpt-oss:120b-cloud')).toBe('gpt-oss:120b-cloud');
+  await expect(asks(['gpt-oss:120b-cloud'])).rejects.toThrow('it offers only gpt-oss:120b-cloud. To use one of these, name it');
+});
 
 describe('a local model as the backup', () => {
   it('leaves the cloud its work while that answers', async () => {

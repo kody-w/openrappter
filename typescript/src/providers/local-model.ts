@@ -41,6 +41,11 @@ export function cloudIsOut(error: unknown): string | null {
   return null;
 }
 
+const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation|[:-]cloud$/i;
+/** Models of a server that can hold a conversation, by their names. Ollama lists models of its cloud among the others: whoever takes one
+ * sends questions out, so those are never taken unasked. */
+export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
+
 export class LocalModel {
   readonly only: boolean;
   private readonly url: string;
@@ -73,8 +78,8 @@ export class LocalModel {
   private async choose(): Promise<{ model: string; bytes: number }> {
     if (this.chosen) return this.chosen;
     const list = await this.models();
-    const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`) : list[0];
-    if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : 'it offers no model');
+    const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`) : list.find(m => talkers([m.id]).length);
+    if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : list.length ? `it offers only ${list.map(m => m.id).slice(0, 5).join(', ')}. To use one of these, name it: --model <name>` : 'it offers no model');
     return (this.chosen = { model: model.id, bytes: Math.min(MOST_BYTES, (model.tokens ?? USUAL_TOKENS) * BYTES_PER_TOKEN) });
   }
 

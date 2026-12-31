@@ -10,6 +10,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat } from '../terminal/chats.js';
+import { onlyPlans } from '../security/plan-only.js';
 import { width } from './screen.js';
 import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
@@ -123,7 +124,7 @@ describe('the conversation in the terminal', () => {
     const { out } = await talk(async type => { await type('go\r'); await type(''); }, { getResponseStreaming });
 let at = -1; // In this order; what is drawn anew stands between them.
     for (const part of ['● First.', 'Ran 1 shell command, read 1 file, did not run 1 other call', '⎿ $ git status', '⎿ Read(a.txt)', '⎿ $ npm test', 'Not run: this one needs a person', '● Then.']) { const next = out.indexOf(part, at + 1); expect(next, part).toBeGreaterThan(at); at = next; }
-    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ asks first · gpt-4.1');
+    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ asks first (shift+tab) · gpt-4.1');
     for (const line of out.split(/[\r\n]/)) expect(width(line), line).toBeLessThanOrEqual(80);
   });
 
@@ -223,6 +224,22 @@ let at = -1; // In this order; what is drawn anew stands between them.
     }, { getResponseStreaming });
     expect(names.join('\n')).not.toContain('hunter2'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names).toContain('🦖 row 0'); expect(names.slice(names.indexOf('🦖 row 0')).join()).not.toContain('stop me');
     expect(out).toContain('[Pasted text #1, 40 lines]'); expect(out).toContain('… 30 more lines'); expect(out).not.toContain('row 25'); expect(getResponseStreaming.mock.calls[1][0]).toContain('row 39');
+  });
+
+  it('plans with Shift+Tab, lists its steps, and finds what was sent in an earlier session', async () => {
+    const plans: boolean[] = [], questions: string[] = [];
+    const getResponseStreaming = vi.fn(async (...[asked, , , , hear]: Streams) => {
+      plans.push(onlyPlans()); questions.push(asked);
+      const args = { steps: [{ text: 'Read it', state: 'done' }, { text: 'Change it\x1b[2J', state: 'doing' }, { text: 'Test it', state: 'open' }] };
+      hear!({ tool: 'Todo', args }); hear!({ tool: 'Todo', args, result: '{"status":"success"}' }); await new Promise(done => { setTimeout(done, 50); }); return answer('A plan');
+    });
+    const { out } = await talk(async type => { await type('\x1b[Z'); await type('mend the oven\r'); await type(''); await type('\x1b[Z'); await type('go\r'); }, { getResponseStreaming });
+    expect(plans).toEqual([true, false]); expect(questions[0]).toContain('<plan_only>'); expect(questions[1]).toBe('go');
+    for (const part of ['‖ plans, changes nothing (shift+tab)', '▸▸ asks first (shift+tab)', 'Shift+Tab, then say go', '✔ Read it', '◼ Change it', '☐ Test it']) expect(out).toContain(part);
+    expect(out).not.toMatch(/Used Todo/);
+    const later = vi.fn(async () => answer('ok'));
+    await talk(async type => { await type('\x12'); await type('OVEN'); await type('\r'); await type(' again\r'); await type('\x12'); await type('nowhere'); await type('\x1b'); await type('\x03'); await type('\x1b[A'); await type('\x1b[A'); await type('\x1b[A'); await type('\r'); }, { getResponseStreaming: later });
+    expect(later.mock.calls.map(([asked]: unknown[]) => asked)).toEqual(['mend the oven again', 'mend the oven']);
   });
 
   it('never lets an answer or a tool steer the terminal', async () => {

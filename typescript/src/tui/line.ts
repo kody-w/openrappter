@@ -24,6 +24,8 @@ export class Line {
   }
   /** What stands before the cursor. */
   get before() { return this.text.slice(0, this.at).join(''); }
+  /** What was sent before and holds these words, the newest first. */
+  sent(words: string): string[] { return [...new Set([...this.earlier].reverse())].filter(one => one.toLowerCase().includes(words.toLowerCase())).slice(0, 50); }
   insert(text: string) { this.put(graphemes(text)); }
   private put(letters: string[]) { this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
   private paste(text: string) {

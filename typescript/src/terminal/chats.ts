@@ -17,6 +17,10 @@ export function kept(home: string): Kept {
 const change = (home: string, how: (all: Kept) => void) => { const all = kept(home); how(all); save(file(home), `${JSON.stringify(all, null, 1)}\n`); };
 export const setVoice = (home: string, voice: boolean) => change(home, all => { all.voice = voice; });
 
+/** What was asked in this folder, the newest last. */
+export const askedHere = (home: string, cwd: string) => kept(home).chats.filter(chat => chat.cwd === cwd).slice(0, 5).reverse()
+  .flatMap(chat => readTranscript(home, chat.id)?.turns.flatMap(({ role, content }) => role === 'user' && typeof content === 'string' ? [content] : []) ?? []).slice(-200);
+
 export class Chat {
   messages: ChatMessage[] = [];
   constructor(private readonly home: string, readonly cwd: string, readonly id = `cli_${randomUUID().slice(0, 13)}`) {}

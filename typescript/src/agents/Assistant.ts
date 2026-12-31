@@ -11,6 +11,10 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { notNow, onlyPlans } from '../security/plan-only.js';
+import { TodoAgent } from './TodoAgent.js';
+import { WebAgent } from './WebAgent.js';
+import { ShellAgent } from './ShellAgent.js';
 import { asChat, forChat, may } from '../gateway/chat-may.js';
 import { ownTalk, somebodyElse } from '../gateway/whose-memory.js';
 import { plainChat, recollect } from '../gateway/plain.js';
@@ -716,6 +720,12 @@ const now = learn.getLoadedAgents();
 
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
+      if (onlyPlans() && !(agent instanceof ShellAgent ? await agent.onlyLooks(params) : agent instanceof WebAgent || agent instanceof TodoAgent)) {
+        const said = notNow(agentName);
+        this.agentLogs.push(ranLine(agentName, said)); this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, failed: true });
+        this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: said, failed: true });
+        return toolResult(said, 'error');
+      }
       // A rappter thinks with what this chat thinks with, and stops with it.
       // What the window can do is for this chat to give back, not for whoever is asked in turn.
       const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, () => agent.execute(params)));

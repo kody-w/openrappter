@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
+import type { Step } from '../agents/TodoAgent.js';
 import { clean, cut, width, wrap } from './screen.js';
 
 /** The green of the app's chat (app/ui/chat.html). */
@@ -116,6 +117,13 @@ export const thousands = (n: number) => n < 1000 ? String(n) : `${(n / 1000).toF
 
 const DOES = ['Sniffing', 'Stalking', 'Tracking', 'Digging', 'Scratching', 'Foraging', 'Nesting', 'Hatching', 'Prowling', 'Pouncing', 'Head-tilting', 'Tail-swishing', 'Claw-tapping', 'Screeching softly'];
 export const something = (n: number) => DOES[n % DOES.length];
+
+/** The steps of the work: what is done, what it is at, and what comes. As many as there is room for, around the one it is at. */
+export function listed(all: Step[], most: number, wide: number): string[] {
+  const at = all.findIndex(one => one.state !== 'done'), from = Math.max(0, Math.min((at < 0 ? all.length : at) - 1, all.length - most)), some = all.slice(from, from + most);
+  return some.map(({ text, state }) => cut(state === 'done' ? chalk.dim(`  ${mint('✔')} ${chalk.strikethrough(firstRow(text))}`) : state === 'doing' ? `  ${mint('◼')} ${chalk.bold(firstRow(text))}` : `  ☐ ${firstRow(text)}`, wide));
+}
+const firstRow = (text: string) => clean(text).split('\n')[0];
 
 /** The raptor. It blinks now and then, and runs while it works. */
 export const BESIDE = 16;

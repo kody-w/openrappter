@@ -15,7 +15,7 @@ import os from 'os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
-import { gitEnv, gitPlace } from '../security/git-places.js';
+import { gitEnv, gitOnlyTells, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
 import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
@@ -129,6 +129,14 @@ export class ShellAgent extends BasicAgent {
         message: 'No action specified. Use: bash, read, write, edit, search, or list',
       });
     }
+  }
+
+  /** Whether this call changes nothing: reading, searching, and commands nobody has to be asked about that only tell something. */
+  async onlyLooks(kwargs: Record<string, unknown>): Promise<boolean> {
+    if (['read', 'list', 'search'].includes(String(kwargs.action))) return true;
+    if (typeof kwargs.command !== 'string' || (kwargs.action && kwargs.action !== 'bash')) return false;
+    const command = this.execSafety.normalizeCommand(kwargs.command), { safe, requiresApproval, binary } = this.execSafety.checkCommand(command);
+    return safe && !requiresApproval && (binary !== 'git' || (gitOnlyTells(command) && !await gitPlace(command)));
   }
 
   private parseQuery(query: string): { action?: string; command?: string; path?: string } {

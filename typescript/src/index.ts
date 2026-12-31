@@ -1209,7 +1209,8 @@ async function thinker(silent = false, person = true, once = false) {
   const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
   const { place } = await import('./terminal/place.js');
-  return { agents, assistant: new Assistant(agents, {
+  const { TodoAgent } = await import('./agents/TodoAgent.js');
+  return { agents, assistant: new Assistant(once ? agents : new Map([...agents, ['Todo', new TodoAgent()]]), {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,

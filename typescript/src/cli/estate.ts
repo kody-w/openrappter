@@ -302,13 +302,13 @@ export function registerEstateCommand(program: Command): void {
     }));
   const cards = cmd.command('card').description('A character as one file: save it, look at it, and let a rappter wear it');
   cards.command('save <rappter> [file]').description('Make a card of how a rappter is now, to keep or to share').option('--name <name>', 'What the character is called').action(safe(async (id: string, to: string | undefined, o: { name?: string }) => {
-    const [{ cardOf, keepCard }, { cardFile, traitsOf }, { SoulStore }, { existsSync, writeFileSync }, { secret }] = await Promise.all([import('../gateway/character.js'), import('../gateway/traits.js'), import('../gateway/soul-store.js'), import('node:fs'), import('../lan/holding-files.js')]);
+    const [{ cardOf, keepCard }, { cardFile, traitsOf }, { SoulStore }, { existsSync, writeFileSync }, { staysHome }] = await Promise.all([import('../gateway/character.js'), import('../gateway/traits.js'), import('../gateway/soul-store.js'), import('node:fs'), import('../estate/keys.js')]);
     const config = await new SoulStore(join(homeDir(), 'souls')).load(id);
     if (!config) throw new Error(`There is no rappter called ${id}.`);
     const { shut, ...traits } = traitsOf(homeDir(), id, config.traits);
     if (shut) throw new Error(shut);
     const { name, source } = cardOf(homeDir(), { ...config, name: o.name ?? config.name }, { ...traits, persona: traits.persona ?? config.systemPrompt, ...(o.name ? { name: o.name } : {}) });
-    if (secret.test(source)) throw new Error('There may be a password or a key in this character, so no card was made of it.');
+    if (staysHome(source)) throw new Error('There may be a password or a key in this character, so no card was made of it.');
     if (to) { if (existsSync(resolve(to))) throw new Error(`${resolve(to)} is there already.`); writeFileSync(resolve(to), source); } else keepCard(homeDir(), source);
     console.log(`${to ? resolve(to) : cardFile(homeDir(), name)}\nIt holds who the rappter is, how it answers, its limits and whom it asks; none of its tools, memory or files. Read it before you share it.`);
   }));

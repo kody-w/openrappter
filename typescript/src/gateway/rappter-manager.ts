@@ -175,6 +175,8 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 export const MAX_SOUL_SUMMON_DEPTH = 3;
 /** So many of the tools that lie beside a rappter come along because it used them lately. */
 const MOST_LATELY = 12;
+/** Names of what every rappter is given. No file that comes along takes their place. */
+const OF_ITS_OWN = ['Beside', 'Skill', 'HandOff'];
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
 export type ThinksWith = () => { githubToken?: string; model?: string; waits?: Asker['waits'] };
@@ -283,9 +285,9 @@ export class RappterSoul {
     const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
     // What it used lately comes along from what lies beside it. The files stay where they are.
     const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
-    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !['Beside', 'Skill', 'HandOff'].includes(key)) own.set(key, agent);
+    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !OF_ITS_OWN.includes(key)) own.set(key, agent);
     const { basic } = this.traitsNow(), usual = basic && beside && !command(basic, own) ? await namedIn(beside.folder, beside.files, basic) : undefined;
-    if (usual && !own.has(usual.name)) own.set(usual.name, usual);
+    if (usual && !own.has(usual.name) && !OF_ITS_OWN.includes(usual.name)) own.set(usual.name, usual);
     for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);

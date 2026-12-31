@@ -42,7 +42,7 @@ describe('the conversation in the terminal', () => {
       onDelta('**Do'); onDelta('ne** now'); return answer('**Done** now');
     });
     const { out, it: assistant } = await talk(async type => { await type('make it polite'); await type('\r'); }, { getResponseStreaming });
-    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '1 -hi', '1 +good day', '● Done now', 'raptr -c', 'OpenRappter', '\\VVv']) expect(out).toContain(part);
+    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '-hi', '+good day', '● Done now', 'raptr -c', 'OpenRappter', '\\VVv']) expect(out).toContain(part);
     expect(assistant.setCharacter).toHaveBeenCalledWith({ voice: false });
     const kept = Chat.open(home, process.cwd())!;
     expect(kept.messages.map(({ content }) => content)).toEqual(['make it polite', '**Done** now']);

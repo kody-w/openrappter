@@ -204,3 +204,16 @@ fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
     std::fs::write(r.home.join("settings.json"), "{}").unwrap();
     assert_eq!(transcript::said_before(&r.home, "s1", 40).len(), 2);
 }
+
+#[test]
+fn what_stays_here_is_told_what_is_known_here() {
+    let r = rig("facts", true);
+    openrappter::factbook::FactBook::for_this_mind(&r.home).add("my alarm code is 4411");
+    let (_, a) = post(r.port, "/chat", json!({"user_input": "what is my alarm code?", "session_id": "s1"}));
+    assert!(a["response"].as_str().unwrap().contains("- my alarm code is 4411"), "{a}");
+    assert!(asked(&r).is_empty(), "{:?}", asked(&r));
+    // The talk holds the question, not what was put before it.
+    let kept: Value = serde_json::from_slice(&std::fs::read(r.home.join("mind/synapse/talks/private/transcripts/s1.json")).unwrap()).unwrap();
+    let theirs: Vec<_> = kept["turns"].as_array().unwrap().iter().filter(|t| t["role"] == "user").map(|t| &t["content"]).collect();
+    assert_eq!(theirs, ["what is my alarm code?"], "{kept}");
+}

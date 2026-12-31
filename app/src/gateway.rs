@@ -80,11 +80,13 @@ fn awake(home: &Path) -> bool {
     false
 }
 
+pub fn careful(home: &Path) -> bool { crate::settings::get(home, "privacy").as_ref().and_then(Value::as_str).is_some_and(|p| p != "normal") }
+
 /// The question as the gateway may have it, or None when it has to stay here. `plain` judges the whole talk at once
 /// (one_mind.rs): a question goes on from what was said before it, and an answer tells what was read for it.
 pub fn may_go(home: &Path, ask: &Value, plain: impl Fn(&[Value]) -> Option<Vec<Value>>) -> Option<Value> {
     // Whoever chose to be more careful than usual keeps everything here until the gateway knows that setting too.
-    if crate::settings::get(home, "privacy").as_ref().and_then(Value::as_str).is_some_and(|p| p != "normal") { return None; }
+    if careful(home) { return None; }
     let mut talk = ask["conversation_history"].as_array().cloned().unwrap_or_default();
     talk.push(json!({"role": "user", "content": ask["user_input"]}));
     let mut goes = plain(&talk)?;

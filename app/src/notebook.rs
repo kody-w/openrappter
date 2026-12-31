@@ -77,10 +77,10 @@ pub fn marks(text: &str) -> Vec<String> {
 }
 
 /// As it is kept: with a word on whose "you" it is, when there is one.
-fn theirs(t: &str) -> String {
-    if t.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| ["you", "your", "yours", "i", "my"].contains(&w)) { format!("{THEIRS}{t}") } else { t.to_string() }
+pub(crate) fn theirs(t: &str) -> String {
+    if !t.starts_with(THEIRS) && t.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| ["you", "your", "yours", "i", "my"].contains(&w)) { format!("{THEIRS}{t}") } else { t.to_string() }
 }
-fn same(a: &str, b: &str) -> bool { let p = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "); p(a) == p(b) }
+pub(crate) fn same(a: &str, b: &str) -> bool { let p = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "); p(a) == p(b) }
 
 fn stamp() -> (String, String) {
     let (day, _) = crate::nightly::local_now();

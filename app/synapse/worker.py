@@ -780,14 +780,27 @@ def _can_replace(one):
         store.update_json(lambda m: {**m, now: {"when": now, "marks": [w for w in rules.marks(words) if w not in rules.marks(stays)]}}, os.path.join(os.path.dirname(store._file_path()), "forgotten.json"))
         return 'Forgotten: "%s"' % words
 
+    def marked(ids, memories):
+        return any(isinstance(memories.get(k), dict) and memories[k].get("private") for k in ids)
+
+    def stays_here(content, was_private=False):
+        if KEPT_HERE[0] or was_private:   # src/bring.rs leaves such a line on this computer, and one that came out of it
+            store.update_json(lambda m: {k: {**v, "private": True} if isinstance(v, dict) and v.get("message") == content else v for k, v in m.items()})
+
     def perform(*given, **args):
         what = str(args.pop("forget", None) or "").strip()
         if what:
             stays = str(args.get("content") or "").strip()
             store.set_memory_context(args.get("user_guid"))
+            old = store.read_json()
+            hers = marked(_older(old, what, theirs=True), old)
             said = forget(what, stays)
             args.pop("replaces", None)
-            return said + "\n" + str(do(*given, **args)) if stays and not said.startswith("Error") else said
+            if not stays or said.startswith("Error"):
+                return said
+            kept = str(do(*given, **args))
+            stays_here(str(args.get("content") or ""), hers)
+            return said + "\n" + kept
         was = args.pop("replaces", None)
         try:
             store.set_memory_context(args.get("user_guid"))
@@ -799,6 +812,7 @@ def _can_replace(one):
         said = 'Successfully stored: "%s"' % content if again else do(*given, **args)
         if not str(said).startswith("Successfully stored"):
             return said
+        stays_here(content, bool(was) and marked(_older(stand, was, theirs=True), stand))
         if not was:
             near = _nearly(stand, content)
             return said + ('\nNearly the same stands there already: "%s". If the new one makes it wrong, call this again with the same content and `replaces`: those words.' % near if near else "")
@@ -833,6 +847,7 @@ def _load_global_and_home():
 
 
 GLOBAL_AGENTS = None
+KEPT_HERE = [False]   # whether something in this chat had to be answered on this computer: what it leaves in the memory says so
 
 MIND_RULES = """You are the language model inside a Brainstem, a local AI server. Another program sends you a conversation
 and reads your reply. Answer as that model would.
@@ -1113,6 +1128,7 @@ def answer_from(minds, told, how="normal", code=None):
     def call(messages, tools=None):
         why = gate.stays(messages)
         if why:
+            KEPT_HERE[0] = True
             return stay(messages, tools, why)
         sent = gate.outside(messages)
         last = None

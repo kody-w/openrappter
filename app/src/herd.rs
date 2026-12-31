@@ -302,6 +302,17 @@ fn known(home: &Path, m: &Value) -> Value {
     let book = crate::notebook::Notebook::new(crate::notebook::of_home(&root(home).join("homes").join(&who)), (who == own).then(|| crate::factbook::FactBook::for_this_mind(home)));
     let line = m["line"].as_str().unwrap_or("");
     let done = |r: Result<(), String>| match r { Ok(()) => json!({"ok": true}), Err(_) => json!({"ok": false, "sentence": "I could not write that down."}) };
+    // One memory with the gateway: its lines stand on the same page (bring.rs).
+    if who == own && crate::gateway::on(home) {
+        let k = line.strip_prefix(crate::bring::THERE);
+        match (m["t"].as_str().unwrap_or(""), k) {
+            ("known", _) => return json!({"ok": true, "lines": crate::bring::lines(home, &book).into_iter().map(|(l, w)| json!({"line": l, "words": w})).collect::<Vec<_>>()}),
+            ("known-fix", Some(k)) => { let words: String = m["words"].as_str().unwrap_or("").trim().chars().take(2000).collect(); return if words.is_empty() { json!({"ok": false}) } else { done(crate::bring::fix(home, k, &words, |l| crate::one_mind::each_plain(l, &crate::brainstem::python()))) } }
+            ("known-forget", Some(k)) => return match crate::bring::forget(home, k) { Ok(back) => json!({"ok": true, "back": back}), Err(e) => done(Err(e)) },
+            ("known-back", Some(k)) => return done(crate::bring::put_back(home, k, &m["back"])),
+            _ => {}
+        }
+    }
     match m["t"].as_str().unwrap_or("") {
         "known-fix" => { let words: String = m["words"].as_str().unwrap_or("").trim().chars().take(2000).collect(); if words.is_empty() { json!({"ok": false}) } else { done(book.fix(line, &words)) } }
         "known-forget" => { let was = book.whole(line); let mut r = done(book.forget(line)); if r["ok"] == true { r["back"] = was; } r }

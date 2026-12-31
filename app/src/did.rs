@@ -65,6 +65,7 @@ fn all(home: &Path, who: &str, days: i64, now: f64, zone: i64) -> Vec<Did> {
     let book = crate::notebook::Notebook::new(crate::notebook::of_home(&home.join("mind/homes").join(who)), None);
     // Its clock is not told apart from UTC everywhere, so only the day is taken from it: these stand after the others of that day.
     for (id, words, d) in book.since(&from) { out.push(Did { key: format!("known-{id}"), what: format!("Remembered: {}", crate::play::title(&words)), at: 0.0, day: d, back: "Forget", look: String::new() }); }
+    if mine && crate::gateway::on(home) { for (id, words, d) in crate::bring::since(home, &from) { out.push(Did { key: format!("known-{id}"), what: format!("Remembered: {}", crate::play::title(&words)), at: 0.0, day: d, back: "Forget", look: String::new() }); } }
     out.sort_by(|a, b| b.day.cmp(&a.day).then(b.at.total_cmp(&a.at)));
     out
 }

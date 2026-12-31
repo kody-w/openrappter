@@ -279,9 +279,9 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
 export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`), { force: true });
 
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
-export function onScreen(text: string, title = 'Reminder') {
+export function onScreen(text: string, title = 'Reminder', sound = true) {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', '-e', 'end run', '--', title, text]] // Without the -- a text that begins with -e would be run as a script.
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)' + (sound ? ' sound name "Glass"' : ''), '-e', 'end run', '--', title, text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', title, text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }
@@ -289,7 +289,7 @@ export function onScreen(text: string, title = 'Reminder') {
 /** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */
 const handed = new Set<string>();
 /** What is due now goes to `send`, which keeps it until it is sent and takes none twice. Kept there first, then gone here: a stop in between loses none. */
-export function handOver(send: (it: Reminder, says: string) => boolean, show = onScreen, now = new Date()): void {
+export function handOver(send: (it: Reminder, says: string) => boolean, show: (text: string) => void = onScreen, now = new Date()): void {
   for (const it of reminders()) {
     if (Date.parse(it.due) > now.getTime()) continue;
     if (!handed.has(it.id)) {

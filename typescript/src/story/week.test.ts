@@ -7,7 +7,7 @@ import { asked } from '../gateway/plain.js';
 import { askedIn } from '../gateway/reminders.js';
 import { beBorn, pulse } from './index.js';
 import { ASKED_BACK } from '../update/state.js';
-import { noteDue, setWeekly, week, weekly } from './week.js';
+import { needsYou, noteDue, setWeekly, week, weekly } from './week.js';
 
 const now = new Date(2026, 11, 30, 16, 0), ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
 let home: string;
@@ -101,10 +101,20 @@ it('stays off once it was turned off, also when its file cannot be read', async 
   put('week.json', '{'); expect(await noteDue(home, now, waits)).toBeUndefined(); expect(readFileSync(join(home, 'week.json'), 'utf8')).toBe('{');
 });
 
+it('names what waits, and does not say "nothing" when it could not look', async () => {
+  const cards = (n: number) => async () => Array.from({ length: n }, (_, i) => ({ title: `Question\n ${i + 1}` }));
+  expect(await needsYou(home, none)).toBe('Nothing waits for you.');
+  expect(await needsYou(home, { ...none, cards: cards(1) })).toBe('Needs you:\n- 1 question waits for your answer: raptr needs\n    Question 1');
+  expect(await needsYou(home, { ...none, cards: cards(7) })).toMatch(/Question 5\n    and 2 more$/);
+  expect(await needsYou(home, { ...none, device: async () => ({ bad: 2, all: true }) })).toBe('Needs you:\n- 2 background jobs fail or hang: raptr device');
+  const blind = await needsYou(home, { ...none, cards: async () => { throw new Error('x'); } });
+  expect(blind).toBe('Could not be read this time: the questions for you.');
+});
+
 it('does as it is told in plain words, for its own person only', async () => {
   const tools = new Map([['WeekNote', new WeekNoteAgent()]]), telegram = { channel: 'telegram', conversationId: '7', sessionId: 't7' };
   await askedIn.run(telegram, async () => { expect(await asked('no weekly note', tools)).toBeUndefined(); expect(await asked('what happened this week?', tools)).toBeUndefined(); });
-  await askedIn.run(telegram, async () => { for (const action of ['tell', 'off']) expect(JSON.parse(await new WeekNoteAgent().execute({ action })).status).toBe('error'); });
+  await askedIn.run(telegram, async () => { for (const action of ['tell', 'waiting', 'off']) expect(JSON.parse(await new WeekNoteAgent().execute({ action })).status).toBe('error'); });
   expect(existsSync(join(home, 'week.json'))).toBe(false);
   expect(await asked('No weekly note.', tools)).toContain('No more weekly notes'); expect(weekly(home)).toBe(false);
   expect(await asked('weekly note on', tools)).toContain('on again'); expect(weekly(home)).toBe(true);

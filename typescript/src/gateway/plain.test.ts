@@ -116,6 +116,13 @@ it('looks at the computer for an everyday question, only without an AI, and only
   for (const words of ['is everything ok with Sam?', 'clean up my code', 'why is my website slow?', 'clean my computer screen, how?', 'make room for a second user in the app', 'is my computer science paper ok?', 'delete everything on my computer']) expect(await basics(words, tools), words).toBeUndefined();
   expect(await basics('is my computer ok?', new Map([['Health', { metadata: {}, execute: async () => { throw new Error('x'); } } as unknown as BasicAgent]]))).toBeUndefined();
   expect(await basics('is my computer ok?', new Map())).toBeUndefined();
+  const note = look('Nothing waits for you.'), news = look('Already on the newest build (abc).'), more = new Map([['WeekNote', note], ['Update', news]]);
+  for (const words of ['what needs me?', 'What needs my attention?', 'is anything waiting for me?', "what's waiting for me"]) expect(await basics(words, more), words).toBe('Nothing waits for you.');
+  for (const words of ['which version are you?', 'what version is this?', 'are you up to date?', 'is there an update?']) expect(await basics(words, more), words).toBe('Already on the newest build (abc).');
+  for (const [kwargs] of vi.mocked(note.execute).mock.calls) expect(kwargs).toEqual({ action: 'waiting' }); // Never the update itself.
+  for (const [kwargs] of vi.mocked(news.execute).mock.calls) expect(kwargs).toEqual({ action: 'check' });
+  for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?', 'something needs me']) expect(await basics(words, new Map([['Health', health]])), words).toBeUndefined();
+  for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?']) expect(await basics(words, more), words).toBeUndefined();
   // Somebody in a chat outside may mean something else, and it is not theirs to know.
   vi.mocked(health.execute).mockClear();
   await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 't1' }, async () => { for (const words of ['is everything ok?', 'is my computer ok?', 'make room']) expect(await plainChat(words, tools), words).toBeUndefined(); });

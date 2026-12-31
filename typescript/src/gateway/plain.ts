@@ -265,18 +265,23 @@ async function takenOff(thing: string, whose: string, list: string, agents: Tool
 
 const MACHINE = '(?:my|this|the) (?:computer|mac|macbook|pc|laptop|machine)';
 /** What people say of their computer, and which look answers it. Each only looks. With an AI there, it can ask further. */
-const USUAL: [RegExp, string][] = [
+const USUAL: [RegExp, string, Record<string, unknown>?][] = [
   [new RegExp(`^(?:is ${MACHINE} (?:doing )?(?:ok|okay|well|healthy|fine|all right|alright)|is everything (?:ok|okay|fine|all right|alright)(?: with ${MACHINE})?|why is ${MACHINE} (?:so |running )*slow(?: today| now| right now)?|check ${MACHINE})$`, 'i'), 'Health'],
   [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
+  [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
+  [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
 ];
-const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words))?.[1]; };
+const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 
 export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text); };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
-  const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
-  if (agent) { const did = readable(await agent.execute({ action: 'look' }).catch(() => '{"status":"error"}')).replace(/\nwell: (?:true|false)$/, ''); return /^\s*(?:status|error): error/im.test(did) ? undefined : did; }
+  const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look[1]); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
+  if (agent) try { // Its sentence, without the fields for programs beside it.
+    const { status, message } = JSON.parse(await agent.execute(look?.[2] ?? { action: 'look' })) as { status?: unknown; message?: unknown };
+    return status !== 'error' && typeof message === 'string' && message ? message : undefined;
+  } catch { return; }
   if (!agents.has('Memory')) return;
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
   if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }

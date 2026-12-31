@@ -397,6 +397,11 @@ export const spoken = (when: Date, now = new Date()) => {
   return `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : when.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(when.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })} at ${time}`;
 };
 
+/** "6 hours and 43 minutes": a part of a minute counts as one. */
+export function spanOf(ms: number): string {
+  const all = Math.max(1, Math.ceil(ms / 60_000)), h = Math.floor(all / 60), m = all % 60;
+  return [h && `${h} hour${h === 1 ? '' : 's'}`, m && `${m} minute${m === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+}
 /** When it comes: "tomorrow at 9:00 AM", "every Monday and Thursday at 9:00 AM". */
 export function spokenOf(one: Pick<Reminder, 'due' | 'every' | 'paused'>, now = new Date()): string {
   const { due, every } = one;
@@ -429,6 +434,16 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
   keep(it);
   return it;
+}
+/** Those that still come on that day, with the time: one that comes again too, unless it is paused until later. Today has those too that are due and not said yet. */
+export function onDay(all: Reminder[], more: number, now = new Date()): { one: Reminder; when: Date }[] {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more + 1);
+  return all.flatMap(one => {
+    const due = new Date(one.due);
+    if (due <= now) { const next = one.every && nextOf(one.every, more ? new Date(start.getTime() - 1) : now); return [...(more ? [] : [{ one, when: due }]), ...(next && next >= start && next < end ? [{ one, when: next }] : [])]; }
+    const when = due >= start || !one.every ? due : nextOf(one.every, new Date(start.getTime() - 1));
+    return when >= start && when < end ? [{ one, when }] : [];
+  }).sort((a, b) => a.when.getTime() - b.when.getTime());
 }
 /** The same one, at another time. */
 export function redate(it: Reminder, when: Date, every?: Every, paused = it.paused): Reminder {

@@ -154,6 +154,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     const normalized = this.execSafety.normalizeCommand(command);
+    command = normalized; // These words are checked, and these run.
     const safety = this.execSafety.checkCommand(normalized);
 
     const git = safety.binary === 'git';
@@ -191,7 +192,8 @@ export class ShellAgent extends BasicAgent {
       const asked = !safety.safe || safety.requiresApproval || place;
       const running = git && !asked
         ? execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
-        : execAsync(command, options);
+        // Windows looks in the folder before it looks where its programs are.
+        : execAsync(command, process.platform === 'win32' && !asked ? { ...options, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } } : options);
       if (git) running.child.stdin?.end(); // Some git commands read a list from there and would wait for it.
       const { stdout, stderr } = await running;
 

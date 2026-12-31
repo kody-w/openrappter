@@ -21,6 +21,7 @@ If no explicit action is provided, the agent infers intent from the query:
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -182,6 +183,13 @@ class ShellAgent(BasicAgent):
         # Default to bash
         return 'bash', query, '', ''
     
+    @staticmethod
+    def _own_programs_only(safety, place):
+        """Windows looks in the folder before it looks where its programs are. Not for a command nobody was asked about."""
+        if sys.platform != 'win32' or not safety.safe or safety.requires_approval or place:
+            return None
+        return {**os.environ, 'NoDefaultCurrentDirectoryInExePath': '1'}
+
     def _execute_bash(self, command: str, approval_id: str = None) -> str:
         """Execute a shell command, enforcing safety checks and approval tokens first."""
         if not command:
@@ -198,6 +206,7 @@ class ShellAgent(BasicAgent):
             })
 
         normalized = self._exec_safety.normalize_command(command)
+        command = normalized  # These words are checked, and these run.
         safety = self._exec_safety.check_command(normalized)
 
         git = safety.binary == 'git'
@@ -238,7 +247,7 @@ class ShellAgent(BasicAgent):
                 text=True,
                 timeout=30,
                 cwd=Path.cwd(),
-                env=git_env(command) if unasked else None
+                env=git_env(command) if unasked else self._own_programs_only(safety, place)
             )
             
             output = result.stdout or result.stderr

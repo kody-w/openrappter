@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
-import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, putAside, saveForLater } from './later.js';
+import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, modelUnavailable, putAside, saveForLater, Tries } from './later.js';
 import { ModelClosedError } from '../providers/copilot.js';
 import { modelState } from './model-state.js';
 
@@ -22,6 +22,24 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true });
+});
+
+it('keeps what every try at a question had begun, and the last reason', async () => {
+  const used = (message: string, ...tools: string[]) => Object.assign(new Error(message), { ran: tools.map(tool => ({ tool, args: { to: 'Kim' } })) });
+  const tries = new Tries(used('Copilot API error: HTTP 401', 'Message'));
+  tries.failed(new Error('Copilot token exchange failed: HTTP 503'));
+  await expect(tries.ask(async () => { throw used('fetch failed', 'Git'); })).rejects.toThrow('fetch failed');
+  tries.failed(used('fetch failed', 'Git'));
+  expect(modelUnavailable(tries.why)).toBe(true);
+  saveForLater(question, tries.why);
+  expect(JSON.parse(readFileSync(path, 'utf8')).began).toEqual([expect.stringContaining('Message'), expect.stringContaining('Git')]);
+});
+
+it('keeps no question that was answered, also when the answer could not be sent', async () => {
+  const tries = new Tries(new Error('Copilot API error: HTTP 401'));
+  expect(await tries.ask(async () => 'Hello')).toBe('Hello');
+  tries.failed(new Error('fetch failed'));
+  expect([tries.why, modelUnavailable(tries.why)]).toEqual([undefined, false]);
 });
 
 it.each(['No GitHub token found.', 'Copilot API error: HTTP 401'])('saves a private question on %s', async message => {

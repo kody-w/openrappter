@@ -57,6 +57,26 @@ export function modelUnavailable(error: unknown) {
     /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|The local model did not answer|Copilot token|HTTP (?:401|402|403|429|5\d\d)\b|exceeded your .*quota|out of credits|fetch failed|^terminated$|socket hang up|ECONNRESET|ETIMEDOUT|due to timeout|^Empty model response$/i.test(error.message);
 }
 
+/** One question asked more than once. The last failure says whether the AI is out, and until when; what the AI had begun counts from every
+ * try. Once it has answered there is nothing to keep, also when the answer could not be sent. */
+export class Tries {
+  private ran: unknown[] = [];
+  private last: unknown;
+  private answered = false;
+  constructor(first: unknown) { this.failed(first); }
+  failed(error: unknown): void {
+    if (this.answered) return;
+    this.ran.push(...((error as { ran?: unknown[] } | null)?.ran ?? []));
+    this.last = error;
+  }
+  async ask<T>(run: () => Promise<T>): Promise<T> { const said = await run(); this.answered = true; return said; }
+  /** Undefined when it was answered. */
+  get why(): unknown {
+    if (this.answered) return;
+    return this.last instanceof Error && this.ran.length ? Object.assign(this.last, { ran: this.ran }) : this.last;
+  }
+}
+
 export function saveForLater(question: Question, why?: unknown) {
   const path = file();
   const reply = why instanceof ModelClosedError ? closedReply(why.until) : offlineReply;

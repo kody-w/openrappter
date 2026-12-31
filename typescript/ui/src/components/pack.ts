@@ -5,7 +5,7 @@ import { gateway } from '../services/gateway.js';
 
 /** What a computer reports about itself (ladder() in lan/homeostasis.ts), for a person. */
 const doing: Record<string, string> = {
-  'owner active': 'somebody is using it, so its own work waits',
+  'owner active': 'in use right now, so its own work waits',
   'short of memory': 'little memory is free, so its own work waits',
   'short of disk': 'its disk is nearly full, so its own work waits',
   'gateway down': 'OpenRappter does not run there',
@@ -14,6 +14,7 @@ const doing: Record<string, string> = {
   'inventory due': 'well, about to look at what it has',
   'digest due': 'well, about to tell the others what is new',
   ready: 'well',
+  harvesting: 'well, and doing a job of its own',
 };
 
 @customElement('openrappter-pack')

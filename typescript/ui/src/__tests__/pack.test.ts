@@ -34,7 +34,7 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
   await vi.advanceTimersByTimeAsync(0);
   const page = app.shadowRoot!.querySelector('openrappter-pack')!;
   for (const text of ['Studio', 'Desk · Checks in by itself', 'Attach drive', '2 open approval cards', '--join',
-    'Waiting for you · 3', 'thriving, harvesting', '3 changes today', 'What it noticed (1)', 'Check pairing', 'render: draft ready']) {
+    'Waiting for you · 3', 'well, and doing a job of its own', '3 changes today', 'What it noticed (1)', 'Check pairing', 'render: draft ready']) {
     expect(page.shadowRoot!.textContent).toContain(text);
   }
   page.shadowRoot!.querySelector('input')!.value = 'clouds';

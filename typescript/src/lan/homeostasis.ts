@@ -160,8 +160,8 @@ async function pass(home: string, opts: Options) {
   if (wants('heal', symptom || packsDue || !!s.waiting.heal?.length) && !v.active) {
     const issues = dry ? [] : await heal(home, v.gateway, local);
     // Somebody with one computer has nobody to reach, and nothing to look at.
-    const away = remote.filter(m => !m.live).map(m => m.peer.name);
-    if (away.length) issues.push(`${away.join(', ')} cannot be reached. Is it on, and in the same network?`);
+    issues.push(...remote.filter(m => !m.live).map(m => `${m.peer.name} cannot be reached. Is it on, and in the same network?`));
+    if (!local && peers(home).length) issues.push('The network part is off here, so your other computers are not reached: raptr lan on');
     // A pack's own healer may restart a room that a long task is using.
     const packs = busy() ? undefined : await healPacks(home, dry);
     issues.push(...packs?.issues ?? []);

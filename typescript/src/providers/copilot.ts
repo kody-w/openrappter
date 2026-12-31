@@ -18,6 +18,7 @@ import {
   MINIMUM_REQUEST_BYTES,
   nextSmallerRequestBudget,
   utf8ByteLength,
+  withoutPictures,
 } from './messages.js';
 import {
   resolveCopilotApiToken,
@@ -71,7 +72,7 @@ export const COPILOT_DEFAULT_MODEL = 'gpt-4.1';
 
 interface OpenAIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | null | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
 }
@@ -160,10 +161,12 @@ interface CopilotOptions {
   local?: LocalModelOptions | null;
 }
 
+const UNSEEN = 'could not be shown to this model';
+
 function toOpenAIMessage(message: Message): OpenAIMessage {
   return {
     role: message.role,
-    content: message.content,
+    content: message.images?.length ? [{ type: 'text', text: message.content }, ...message.images.map(one => ({ type: 'image_url' as const, image_url: { url: `data:${one.type};base64,${one.data}` } }))] : message.content,
     tool_calls: message.tool_calls?.map(({ id, type, function: fn }) => ({ id, type, function: fn })),
     tool_call_id: message.tool_call_id,
   };
@@ -359,8 +362,11 @@ export class CopilotProvider implements LLMProvider {
    */
   private async request<T>(messages: Message[], options: ChatOptions = {}, stream: boolean, take: (res: Response) => Promise<T>): Promise<T> {
     const local = this.local;
-    const ask = async (why?: string) => {
-      const res = await local!.request((model, bytes) => serializeRequest(messages, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal), answer = await take(res);
+    const ask = async (why?: string, asked = messages): Promise<T> => {
+      const seen = asked.some(one => one.images?.length);
+      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (seen && !options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) return undefined; throw error; });
+      if (!res) return ask(why, withoutPictures(asked, UNSEEN)); // Not every model can see.
+      const answer = await take(res);
       options.answered?.({ model: local!.name ?? 'the local model', why });
       return answer;
     };
@@ -408,6 +414,8 @@ export class CopilotProvider implements LLMProvider {
           'Editor-Version': 'vscode/1.95.0',
           'User-Agent': 'GitHubCopilotChat/0.22.2024',
           'Copilot-Integration-Id': 'vscode-chat',
+          // Only with a picture: these questions are counted apart. In a text its quotes would be escaped.
+          ...(body.includes('{"type":"image_url"') ? { 'Copilot-Vision-Request': 'true' } : {}),
         },
         body,
       }, options.model ?? '');
@@ -420,6 +428,7 @@ export class CopilotProvider implements LLMProvider {
         if (budget >= bytes) throw new Error(`Copilot request too large at ${bytes} bytes`);
         continue;
       }
+      if (res.status === 400 && messages.some(one => one.images?.length)) { messages = withoutPictures(messages, UNSEEN); continue; } // Not every model can see.
       if ((res.status === 401 || res.status === 403) && !retriedAuth) {
         retriedAuth = true;
         this.invalidateToken();

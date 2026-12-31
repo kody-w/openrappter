@@ -19,6 +19,7 @@ import { homeDir } from '../lan/peers.js';
 import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
+import { dropped, picturesIn } from '../terminal/pictures.js';
 import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
 import { isCommand, Line, type Key } from './line.js';
 import { BESIDE, change, isChange, lastLines, lasted, listed, mint, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
@@ -125,7 +126,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const input = opts.input ?? process.stdin, output = opts.output ?? process.stdout;
   if (!input.isTTY || !output.isTTY || process.env.TERM === 'dumb') return plainLoop(opts);
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
-  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })()), waiting: { said: string; plain: boolean }[] = [];
+  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })(), text => dropped(text, cwd)), waiting: { said: string; plain: boolean }[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; /** The end of what a command printed so far. */ prints?: string } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
   /** Shift+Tab: it looks and plans, and changes nothing. */
@@ -308,8 +309,10 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
     held = 0; questions++; todo = []; asked ||= typed;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
-    for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
-    const question = `${beside ? `${beside}\n` : ''}${text}${plan.on ? `\n\n${PLAN}` : ''}`;
+    const { pictures, seen, not } = await picturesIn(typed, cwd);
+    for (const { path, why } of not) say(chalk.yellow(`  ${clean(near(path))} does not go along: ${clean(why)}.`));
+    for (const path of [...read, ...seen]) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
+    const question = `${beside ? `${beside}\n` : ''}${text}${seen.map(path => `\n\n<picture path=${JSON.stringify(path)}>It goes along with this question.</picture>`).join('')}${not.map(({ path, why }) => `\n\n<picture path=${JSON.stringify(path)}>You cannot see it: ${why}.</picture>`).join('')}${plan.on ? `\n\n${PLAN}` : ''}`;
     let whole = '', out = 0, begun = false, spoke = '';
     /** Lines that are whole stay; the one that is still being written is drawn below. */
     const flush = (end = false) => {
@@ -344,7 +347,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, heard: text => { mine.prints = (mine.prints + text).slice(-4000); } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)))));
+      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, heard: text => { mine.prints = (mine.prints + text).slice(-4000); } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures)))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';

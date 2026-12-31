@@ -38,13 +38,21 @@ function beginning(path: string): string {
   try { return new StringDecoder('utf8').write(bytes.subarray(0, readSync(file, bytes, 0, bytes.length, 0))); } finally { closeSync(file); }
 }
 
-/** The files somebody names with an @, as part of the question. */
+/** The files somebody names with an @. */
+export function named(text: string, cwd = process.cwd()): string[] {
+  const all = new Set<string>();
+  for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
+    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, name.replace(/[.,;:?!)]+$/, '')].map(one => resolve(cwd, one)).find(one => existsSync(one));
+    if (path) all.add(path);
+  }
+  return [...all];
+}
+
+/** What stands in them, as part of the question. */
 export function withFiles(text: string, cwd = process.cwd()): { text: string; read: string[] } {
   const read: string[] = [];
   let more = '';
-  for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
-    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, name.replace(/[.,;:?!)]+$/, '')].map(one => resolve(cwd, one)).find(one => existsSync(one));
-    if (!path || read.includes(path)) continue;
+  for (const path of named(text, cwd)) {
     try {
       const it = statSync(path), body = it.isDirectory() ? readdirSync(path).sort().slice(0, 200).join('\n') : it.isFile() ? beginning(path) : '\0'; // A pipe or a device could keep it waiting for ever.
       if (body.includes('\0')) continue; // No text.

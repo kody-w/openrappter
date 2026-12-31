@@ -10,7 +10,7 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 | | |
 | --- | --- |
-| `@name` | A file or folder goes along with your question. Tab completes. |
+| `@name` | A file or folder goes along with your question, and a picture so that the AI sees it. Tab completes. You can also drag a picture into the window. |
 | `!command` | You run it, not the AI. The AI sees what came out; `!!` keeps it from the AI. |
 | `/new` `/resume` `/compact` | Begin anew, go back to an earlier conversation, sum up a long one. |
 | `/model` `/tools` `/notes` `/voice` | Who answers, what it can use, which notes it read, answers said aloud on a Mac. |

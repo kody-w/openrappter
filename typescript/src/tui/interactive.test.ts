@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -282,6 +282,17 @@ let at = -1; // In this order; what is drawn anew stands between them.
       const { out } = await talk(async type => { for (const text of ['one', 'two', 'three', '/undo', '/undo', '/undo', 'go on']) { await type(`${text}\r`); await new Promise(done => { setTimeout(done, 60); }); seen.push(now()); } }, { getResponseStreaming });
       expect(seen).toEqual(['one', 'two', 'two', 'one', null, null, null]); expect(out).toContain('nothing to take back');
       expect(getResponseStreaming.mock.calls.at(-1)![0]).toMatch(/took_back_your_changes>\nAs before: .*a\.txt.*Removed, because it was new: .*a\.txt.*go on$/s);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('shows the AI a picture that is dragged in or named', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'see-')), path = join(dir, 'a.png'), getResponseStreaming = vi.fn(async () => answer('ok'));
+    try {
+      writeFileSync(path, Buffer.from('89504e470d0a1a0a00', 'hex')); writeFileSync(join(dir, 'no.png'), 'x');
+      const { out } = await talk(async type => { await type('what is '); await type(`\x1b[200~${path}\x1b[201~`); await type('\r'); await type(`@${join(dir, 'no.png')}\r`); await new Promise(done => { setTimeout(done, 1500); }); }, { getResponseStreaming });
+      const [first, second] = getResponseStreaming.mock.calls as unknown[][];
+      expect(first[0]).toContain(`what is @"${path}"`); expect(first[0]).toContain('It goes along'); expect(first[5]).toEqual([{ type: 'image/png', data: 'iVBORw0KGgoA' }]);
+      expect(second[0]).toContain('You cannot see it'); expect(second[5]).toEqual([]); expect(out.replace(/\s+/g, '')).toContain('doesnotgoalong');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

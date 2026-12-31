@@ -20,7 +20,7 @@ export class Line {
   /** How what was sent looked in the line. */
   private readonly asShown = new Map<string, string[]>();
   /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. */
-  constructor(private readonly earlier: string[] = []) {
+  constructor(private readonly earlier: string[] = [], /** What a paste stands for. */ private readonly meant = (text: string) => text) {
     for (const text of earlier) if (isCommand(text.trim())) this.asShown.set(text, [this.fold(text)]);
   }
 
@@ -85,7 +85,7 @@ export class Line {
 
   key(typed: string | undefined, key: Key): Did {
     if (key.name === 'paste-start') { this.pasting = ''; return undefined; }
-    if (key.name === 'paste-end') { this.paste((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')); this.pasting = undefined; return 'redraw'; }
+    if (key.name === 'paste-end') { this.paste(this.meant((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''))); this.pasting = undefined; return 'redraw'; }
     if (this.pasting !== undefined) { this.pasting += key.sequence ?? typed ?? ''; return undefined; } // Enter in a paste sends nothing.
     const { name, ctrl, meta } = key;
     if (name === 'return' && !meta && !key.shift) {

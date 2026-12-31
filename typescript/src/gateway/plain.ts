@@ -143,11 +143,13 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
   } catch { return []; }
 }
 
+/** "My timers", "what reminders do I have?", "are there any alarms set". */
+const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?(?:my|the) (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are (?:there|set|on))|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
   const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
-    : /^\s*(?:(?:what are|list|show(?: me)?) )?my (?:reminders|timers|alarms)[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+    : LIST.test(text) ? { action: 'list' } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 

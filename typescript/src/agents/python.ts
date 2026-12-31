@@ -76,7 +76,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];

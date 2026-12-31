@@ -21,8 +21,9 @@ Your home RAR is your AI: its soul, its agents and its memory, in open RAPP file
   copied exactly as it is. Every filing is in `rar-keeper log` and can be undone.
 - **Looks after your Brainstem.** It sets one up if you don't have one, starts it at login, brings it back if it stops,
   backs it up every day (never secrets), and updates it only with a backup and a way back.
-- **Takes your AI with you.** `rar-keeper carry export` makes one bundle of your whole RAR plus your soul, memory and agents.
-  `rar-keeper carry restore` brings it back on any computer and checks it answers. Your RAR alone is enough too.
+- **Takes your AI with you.** `rar-keeper carry export` makes one bundle of your whole RAR plus your soul, memory, agents
+  and rappters. `rar-keeper carry restore` brings it back on any computer and checks it answers. Your RAR alone is enough
+  too, except for the rappters.
 - **Works with the AIs you already use.** `rar-keeper connect` adds it to Copilot, Claude, Codex, Gemini, Cursor,
   Windsurf and any other MCP app it finds. `rar-keeper disconnect` puts their settings back exactly as they were.
 

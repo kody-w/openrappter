@@ -18,7 +18,7 @@ ERROR='\033[38;2;230;57;70m'         # coral-mid     #e63946
 MUTED='\033[38;2;90;100;128m'        # text-muted    #5a6480
 NC='\033[0m' # No Color
 
-DEFAULT_TAGLINE="AI agents powered by your existing GitHub Copilot subscription."
+DEFAULT_TAGLINE="The AI that eats other AIs. Specialization is for insects."
 
 ORIGINAL_PATH="${PATH:-}"
 
@@ -536,7 +536,7 @@ TAGLINES+=("I'm like tmux: confusing at first, then suddenly you can't live with
 TAGLINES+=("If you can describe it, I can probably automate it — or at least make it funnier.")
 TAGLINES+=("Your config is valid, your assumptions are not.")
 TAGLINES+=("Less clicking, more shipping, fewer \"where did that file go\" moments.")
-TAGLINES+=("AI agents powered by your existing GitHub Copilot subscription.")
+TAGLINES+=("The AI that eats other AIs. Specialization is for insects.")
 TAGLINES+=("No extra API keys. No new accounts. No additional monthly bills.")
 TAGLINES+=("Your data stays local. Your agents stay loyal. 🦖")
 TAGLINES+=("Dual runtime. Single file agents. Zero API keys.")

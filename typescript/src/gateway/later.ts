@@ -11,6 +11,7 @@ import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
 import { ownTalk } from './whose-memory.js';
 import { OWN, askedIn, handOver, isSet, onScreen } from './reminders.js';
+import { mendDue } from '../estate/mend.js';
 import { noteDue } from '../story/week.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
@@ -256,6 +257,7 @@ export async function remind(...to: Parameters<typeof drainLater>) {
     append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true });
     return true;
   });
+  void mendDue(process.env.OPENRAPPTER_HOME || HOME_DIR); // Getting a package can take minutes.
   const note = await noteDue(process.env.OPENRAPPTER_HOME || HOME_DIR).catch(error => { console.error('No note of the week:', error); return undefined; });
   if (note) { append({ id: randomUUID(), at: new Date().toISOString(), ...OWN, text: 'What happened this week?', answer: note, reminder: true }); onScreen('What was sorted, what was mended and what needs you: in the chat "reminders".', 'Your week'); }
   await drainLater(to[0], to[1], to[2], true);

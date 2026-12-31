@@ -4,15 +4,16 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { agentPython, files as chosen } from '../agents/python.js';
 
-export type Broken = { /** The same as long as nobody mends it. */ id: string; name: string; /** The rappter that has it. */ of?: string; why: string; /** Where it lies in OpenRappter's folder. */ file: string };
+export type Broken = { /** The same as long as nobody mends it. */ id: string; name: string; /** The rappter that has it. */ of?: string; why: string; /** Where it lies in OpenRappter's folder. */ file: string; /** What it imports at its top and does not find. */ lacks?: string[] };
 /** Of a file only what surely stops it: it is no Python, or needs a package at its very top that is not there. What it brings to catch itself, in a `try` or later on, is its own matter,
  *  and one that sets for itself where packages are found is not judged by them. One line for each file, so that one which ends Python itself is known. */
 const LOOK = String.raw`
 import sys
 sys.path[:] = [p for p in sys.path if p]
-import ast, importlib.util, json, warnings
+import ast, importlib.util, json, os, warnings
 warnings.simplefilter("ignore")
 ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+sys.path.append(os.path.join(ask["packages"], sys.implementation.cache_tag))
 known = {name: True for name in ["agents", "openrappter", "utils", "basic_agent", "__future__", *ask["own"]]}
 def there(name):
     if name not in known:
@@ -21,7 +22,7 @@ def there(name):
     return known[name]
 print("null", flush=True)
 for file in ask["files"]:
-    why = None
+    why, gone = None, []
     try:
         with open(file, "rb") as f: tree = ast.parse(f.read())
         names = [n for s in tree.body for n in ([a.name for a in s.names] if isinstance(s, ast.Import) else [s.module] if isinstance(s, ast.ImportFrom) and s.module and not s.level else [])]
@@ -36,7 +37,7 @@ for file in ask["files"]:
     except (RecursionError, MemoryError): pass
     except ValueError: why = "it is no Python"
     except OSError: pass
-    print(json.dumps(why), flush=True)
+    print(json.dumps(why and [why, gone]), flush=True)
 `;
 
 /** What a file or a rappter is called goes into a note: one short line. */
@@ -51,20 +52,20 @@ export async function broken(home: string, seconds = 30): Promise<Broken[]> {
   const python = agentPython();
   if (!python) throw new Error('Python 3 is not on this computer');
   const own = readdirSync(existsSync(join(home, 'agents')) ? join(home, 'agents') : folder).filter(name => name.endsWith('.py')).map(name => name.slice(0, -3));
-  const files = [...all.keys()], whys: (string | null)[] = [], until = Date.now() + seconds * 1000;
+  const files = [...all.keys()], whys: ([string, string[]] | null)[] = [], until = Date.now() + seconds * 1000;
   while (whys.length < files.length) {
     const left = until - Date.now();
     if (left <= 0) throw new Error('the look at the agents took too long');
-    const { late, text } = await look(python, home, { files: files.slice(whys.length), own }, left);
+    const { late, text } = await look(python, home, { files: files.slice(whys.length), own, packages: join(home, 'python') }, left);
     if (late) throw new Error('the look at the agents took too long');
-    const [ready, ...lines] = text.split('\n').slice(0, -1).map(one => JSON.parse(one) as string | null);
+    const [ready, ...lines] = text.split('\n').slice(0, -1).map(one => JSON.parse(one) as [string, string[]] | null);
     if (ready !== null) throw new Error('Python could not look at the agents'); // Its first line says only that it began.
     whys.push(...lines);
     if (whys.length < files.length) whys.push(null); // This one ended Python itself: nobody can say, and the others are looked at.
   }
   return files.flatMap((path, n) => {
-    const why = whys[n], of = all.get(path), file = path.slice(home.length + 1);
-    return why ? [{ id: `${file}: ${why}`, name: line(basename(path).replace(/_agent\.py(@\w+)?$/, '').replace(/_/g, ' ')), ...(of ? { of } : {}), why: why.length > 200 ? `${why.slice(0, 200)}…` : why, file: file.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ') }] : [];
+    const [why, lacks] = whys[n] ?? [], of = all.get(path), file = path.slice(home.length + 1);
+    return why ? [{ id: `${file}: ${why}`, name: line(basename(path).replace(/_agent\.py(@\w+)?$/, '').replace(/_/g, ' ')), ...(of ? { of } : {}), why: why.length > 200 ? `${why.slice(0, 200)}…` : why, file: file.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' '), ...(lacks?.length ? { lacks } : {}) }] : [];
   });
 }
 const look = (python: string[], cwd: string, ask: object, limit: number) => new Promise<{ late: boolean; text: string }>((done, fail) => {

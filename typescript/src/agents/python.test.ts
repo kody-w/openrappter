@@ -143,6 +143,26 @@ return json.dumps([AzureFileStorageManager().read_json(), len(tries)])`, 'import
     expect(JSON.parse(await ask('Busy', { times: 99 }))).toEqual([{ a: 3 }, 21]);
   });
 
+  it('looks again when Windows spells a path otherwise for a moment, and refuses what leads out at every look', async () => {
+    put('spelt_agent.py', agent('Spelt', `real, looks = os.path.realpath, []
+def odd(path, *a, **k):
+    looks.append(1)
+    is_file = str(path).endswith("memory.json")
+    return ("\\\\\\\\?\\\\" if is_file and len(looks) <= kwargs["odd"] else "") + real(path, *a, **k)
+s = AzureFileStorageManager()
+os.path.realpath = odd
+try: s.write_json({"a": 1}); out = s.read_json()
+except ValueError as e: out = str(e)
+finally: os.path.realpath = real
+try: s.read_file("../../outside.txt"); away = "read"
+except ValueError as e: away = str(e)
+return json.dumps([out, away])`, 'import json, os\nfrom utils.azure_file_storage import AzureFileStorageManager'));
+    await takeInPython(agents);
+    const no = 'That path leaves the storage folder';
+    expect(JSON.parse(await ask('Spelt', { odd: 2 }))).toEqual([{ a: 1 }, no]);
+    expect(JSON.parse(await ask('Spelt', { odd: 999 }))).toEqual([no, no]);
+  });
+
   it('keeps memory between runs, tells it before an answer, and keeps two people apart', async () => {
     put('note_agent.py', agent('Note', `s = AzureFileStorageManager()
 s.set_memory_context(kwargs.get("who"))

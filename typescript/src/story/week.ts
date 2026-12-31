@@ -6,7 +6,8 @@ import { agentPython } from '../agents/python.js';
 import { broken, type Broken } from '../estate/broken.js';
 import { entries } from '../estate/build.js';
 import { joinedIn } from '../estate/connect.js';
-import { listOpen } from '../needs/index.js';
+import { mended } from '../estate/mend.js';
+import { answered, listOpen } from '../needs/index.js';
 import { ASKED_BACK } from '../update/state.js';
 import { story, type Being } from './index.js';
 
@@ -20,6 +21,15 @@ const real = (home: string): Asks => ({ cards: () => listOpen(home), device: asy
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 
+/** What a question was about: by who put it, else by its kind. What is not known here is not guessed. */
+const AI = 'what an AI wanted to do', OTHERS = 'your other computers';
+const ABOUT = new Map(Object.entries({ update: 'updates', lan: OTHERS, pack: OTHERS, absorb: OTHERS, known: OTHERS, hatch: OTHERS, visits: OTHERS, doors: 'programs that want in', estate: 'putting your agents in order', tidy: 'tidying up', 'github-login': 'signing in', 'claude-code': AI }));
+const KIND = new Map(Object.entries({ task: AI, 'peer-task': AI, delete: AI, publish: AI }));
+const often = (all: { source: string; class: string }[]) => {
+  const by = new Map<string, number>();
+  for (const one of all) { const about = ABOUT.get(one.source) ?? KIND.get(one.class) ?? 'other things'; by.set(about, (by.get(about) ?? 0) + 1); }
+  return [...by].sort((a, b) => b[1] - a[1]).map(([about, n]) => `${about} (${n})`).join(', ');
+};
 const MOST_NAMED = 5;
 /** What waits for the person. `known`: broken agents that they were told of before. */
 async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[], known: string[] = [], most = MOST_NAMED): Promise<{ waits: string[]; titles: string[]; bad?: string[] }> {
@@ -62,6 +72,11 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     if (did.length) news(`Sorted: ${did.join(', and ')}. The last of it can be taken back: raptr estate undo`);
   });
   await from('your other AIs', () => { const joined = joinedIn(home, within); if (joined.length) news(`I am at hand in ${joined.map(it => it.label).join(' and ')} now too, as you said at the setup. Take it back: ${joined.map(it => `raptr disconnect ${it.ai}`).join(' or ')}`); });
+  await from('what your agents needed', () => {
+    const all = mended(home, within), got = [...new Set(all.flatMap(one => one.got))], not = [...new Set(all.flatMap(one => one.not))].filter(one => !got.includes(one));
+    if (got.length) news(`Mended: agents that could not start have ${got.join(', ')} now. Take it back: raptr estate mend --undo`);
+    if (not.length) news(`I could not get ${not.join(', ')} for your agents${all.at(-1)?.why ? `: ${all.at(-1)!.why}` : ''}. Try again: raptr estate mend`);
+  });
   await from('updates', () => {
     const file = join(home, 'update', 'journal.jsonl');
     let good = 0, stuck = false; const back = new Set<unknown>();
@@ -83,6 +98,11 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     if (first < 0) return;
     const known = (n: number) => Object.keys((frames[n]?.payload.is as unknown as Being | undefined)?.learned ?? {}), before = known(Math.max(0, first - 1)), learned = known(frames.length - 1).filter(name => !before.includes(name));
     if (learned.length) news(`Learned: ${learned.slice(0, 5).map(name => name.replace(/_/g, ' ')).join(', ')}${learned.length > 5 ? ` and ${learned.length - 5} more` : ''}.`);
+  });
+  // The one number of docs/product.md. It is no news by itself, or the note about being asked less would be one more thing to read.
+  await from('how often you were asked', async () => {
+    const all = await answered(home), now = all.filter(one => within(one.at)), before = all.filter(one => one.at > since - (until - since) && one.at <= since).length;
+    if (now.length || before) lines.push(`You answered ${count(now.length, 'question')}${before ? `, after ${before} in the same time before` : ''}${now.length ? `. About: ${often(now)}` : ''}.`);
   });
   const { waits, bad } = await waiting(from, asks, blind, known);
   if (waits.length) news(`Needs you:\n${waits.map(one => `- ${one}`).join('\n')}`);

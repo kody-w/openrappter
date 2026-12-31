@@ -4,7 +4,7 @@
 
 <img src="assets/icon/pack.svg" alt="OpenRappter: a small dinosaur" width="128" align="right">
 
-**One raptor answers. A pack gets it done.**
+**The AI that eats other AIs. Specialization is for insects.**
 
 A small dinosaur at the top of your screen (on Windows, by the clock). Talk to it or type. It uses the AI accounts you already have, does small jobs
 on your computer, and asks before it does anything new. Free for people and AI agents.

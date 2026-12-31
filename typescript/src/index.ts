@@ -865,7 +865,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
 program
   .name('raptr')
-  .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
+  .description(`${EMOJI} ${NAME} — The AI that eats other AIs. Specialization is for insects.`)
   .version(VERSION);
 
 // Default command: interactive chat

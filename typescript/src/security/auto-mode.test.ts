@@ -93,7 +93,7 @@ describe('the second look', () => {
       for (let n = 0; n < 700; n++) {
         let command = 'q '; for (let k = 0, all = 2 + next(8); k < all; k++) command += signs[next(signs.length)];
         if (n % 3 === 0) command = `q <<${['-', ''][next(2)]}${["'a'", '"a"', 'a'][next(3)]} ${command.replace(/\n/g, ' ')}\n${['x', '\ta', ' a', 'a ', 'a b'][next(5)]}\na\nq 3`;
-        const all = parts(command); if (!all || all.some(({ before }) => /(?<!&)&(?!&)|(?<!\|)\|(?!\|)/.test(before)) || /&\s*$/.test(command)) continue; // Two at once would mix their lines in the log.
+        const all = parts(command); if (!all || all.some(({ before }) => /(?<!&)&(?!&)|(?<!\|)\|(?!\|)/.test(before)) || /&\s*$|&>/.test(command)) continue; // Two at once would mix their lines in the log.
         const at = join(folder, String(n)); mkdirSync(at); writeFileSync(log, '');
         const ran = spawnSync(shell, ['-c', `q(){ { for o in "$@"; do printf '%s\\001' "$o"; done; printf '\\002'; } >>"${log}"; }\nPATH=/nonexistent\neval "$C"`], { cwd: at, env: { C: command }, input: '' });
         if (/syntax error|unexpected|No such file|directory/.test(String(ran.stderr))) continue;

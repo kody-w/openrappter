@@ -523,3 +523,13 @@ class ${name}(BasicAgent):
     expect(tool.function.description.length).toBeLessThan(1024); expect(tool.function.description).toMatch(/and \d+ more\.$/);
   }, 60_000);
 });
+
+it('says which rappters there are when another one was named', async () => {
+  process.env.OPENRAPPTER_HOME = dir;
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {}), code = process.exitCode;
+  const run = async (...words: string[]) => { said.mockClear(); const program = new Command(); registerEstateCommand(program); await program.parseAsync(words, { from: 'user' }).catch(error => console.error(error.message)); return String(said.mock.calls.at(-1)); };
+  expect(await run('screen', 'bes')).toContain('There is no rappter called bes. Yours: none yet, make some with raptr estate.');
+  await new SoulStore(join(dir, 'souls')).save({ id: 'bess', name: 'Bess', description: 'Keeps the books.', systemPrompt: 'You keep the books.' });
+  for (const words of [['screen', 'bes'], ['load', 'bes'], ['estate', 'card', 'save', 'bes'], ['estate', 'card', 'wear', 'bes', 'x']]) expect(await run(...words), words.join(' ')).toContain('There is no rappter called bes. Yours: bess.');
+  said.mockRestore(); process.exitCode = code;
+});

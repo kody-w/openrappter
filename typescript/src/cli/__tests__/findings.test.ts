@@ -50,5 +50,5 @@ it('shows and closes its own first', async () => {
 it('still says when nobody has it', async () => {
   vi.spyOn(store, 'peers').mockReturnValue([]);
   await run('show', 'f'.repeat(12));
-  expect(err).toEqual(['No such finding.']);
+  expect(err).toEqual([expect.stringMatching(/^There is no finding .+\. Those there are: raptr findings$/)]);
 });

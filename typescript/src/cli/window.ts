@@ -18,6 +18,7 @@ import { save } from '../lan/peers.js';
 import { newer } from '../update/package.js';
 import { isInstalled, updateSettings, updateState, storeState, type State } from '../update/state.js';
 import { VERSION } from '../version.js';
+import { WINDOWS_IDLE } from '../visits/index.js';
 
 export const WINDOW_ID = 'com.airaptr.openrappter';
 const releases = 'https://github.com/kody-w/openrappter/releases/download';
@@ -200,9 +201,7 @@ export async function openWindow(p: Place) {
 export async function look(p: Place): Promise<{ open?: boolean; not?: string }> {
   const said = await powershell(p, `$o = [bool](Get-Process openrappter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quoted(windowPath(p))} })
 if (-not $o) { 'closed'; exit }
-Add-Type -Namespace R -Name I -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct L { public uint s; public uint t; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);'
-$l = New-Object R.I+L; $l.s = 8
-if ([R.I]::GetLastInputInfo([ref]$l)) { 'open ' + [math]::Floor((([Environment]::TickCount -band 0xffffffffL) - $l.t + 0x100000000L) % 0x100000000L / 1000) } else { 'open' }`).catch(() => '');
+'open ' + $(${WINDOWS_IDLE})`).catch(() => '');
   const at = /^\s*(?:(closed)|open(?: (\d+))?)\s*$/.exec(said);
   if (!at) return { not: 'it cannot be told whether it is open.' };
   if (at[1]) return { open: false };

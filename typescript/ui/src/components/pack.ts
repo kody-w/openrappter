@@ -1,5 +1,6 @@
 import { LitElement, css, html, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateLabel, holds, type FindResults, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
 import { gateway } from '../services/gateway.js';
 
@@ -19,7 +20,7 @@ const doing: Record<string, string> = {
 
 @customElement('openrappter-pack')
 export class OpenRappterPack extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host {
       display: block;
       box-sizing: border-box;
@@ -65,7 +66,7 @@ export class OpenRappterPack extends LitElement {
     form { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
     input { min-width: 0; flex: 1; }
     input, button { font: inherit; padding: 0.5rem; }
-  `;
+  `, fields];
 
   @property({ type: Boolean }) connected = false;
   @state() private pack?: PackStatus;

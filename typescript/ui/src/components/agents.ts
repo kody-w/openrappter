@@ -5,6 +5,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 
 interface Agent {
@@ -19,7 +20,7 @@ const first = (text = '') => /^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text;
 
 @customElement('openrappter-agents')
 export class OpenRappterAgents extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: block; padding: 1.5rem; max-width: 60rem; }
     h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.25rem; }
     p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
@@ -44,7 +45,7 @@ export class OpenRappterAgents extends LitElement {
     dd { margin: 0 0 0.5rem; color: var(--text-secondary); }
     code { display: block; overflow-wrap: anywhere; padding: 0.5rem 0.75rem; border-radius: 0.375rem; background: var(--bg-primary); font-size: 0.8125rem; user-select: all; }
     .wrong { color: var(--error); }
-  `;
+  `, fields];
 
   @state() private agents: Agent[] = [];
   @state() private loading = true;

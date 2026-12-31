@@ -37,7 +37,7 @@ const told = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) => asy
 export function registerLocalCommand(program: Command): void {
   const cmd = program.command('local').description('Use a model on your own computer: as a backup when the cloud is out, or as the only one, with no account');
   cmd.command('status', { isDefault: true }).description('What is set, and which local models are running').action(told(async () => {
-    const set = localSettings(), [found, pack] = await Promise.all([find(), sharedModels()]);
+    const set = localSettings(), [found, pack] = await Promise.all([find(PLACES, undefined, 5000), sharedModels()]);
     if (set) {
       const works = await test(set).then(r => `answers in ${r.seconds.toFixed(1)} s${r.tools ? '' : ', but does not use tools'}`, e => `does not answer: ${e.message}`);
       console.log(`Set: ${set.model ?? 'the first model'} at ${set.url}, ${set.only ? 'the only model' : 'as the backup'}${set.share ? ', shared with the pack' : ''}. It ${works}.`);

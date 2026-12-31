@@ -14,6 +14,8 @@ const channels = `the Channels page, at ${page}. The keys go into the file .env 
 const instead: Record<string, string> = {
   agents: 'raptr tools', agent: 'raptr tools', skills: 'raptr "Skills list"', skill: 'raptr "Skills list"',
   jobs: 'raptr "Cron list"', schedule: 'raptr "Cron list"', models: 'raptr status', model: 'raptr status',
+  remind: 'raptr "remind me to call Sam tomorrow at 9"', reminder: 'raptr "my reminders"', reminders: 'raptr "my reminders"', timers: 'raptr "my reminders"',
+  memory: 'raptr "Memory list"', memories: 'raptr "Memory list"', remember: 'raptr "remember: the spare key is with Sam"',
   start: 'raptr gateway start', stop: 'raptr gateway stop', restart: 'raptr gateway restart',
   logs: `raptr findings (what went wrong), or ${log}`, log: `raptr findings (what went wrong), or ${log}`, errors: 'raptr findings', version: 'raptr --version', upgrade: 'raptr update',
   setup: 'raptr onboard', init: 'raptr onboard', install: 'raptr onboard', signin: 'raptr login',

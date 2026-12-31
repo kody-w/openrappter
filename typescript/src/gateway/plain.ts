@@ -1,3 +1,4 @@
+import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { askedIn, cancels, isReminder, reminders, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
@@ -149,7 +150,7 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  const did = await asked(text, agents) ?? await listed(text, agents);
+  const did = await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 
@@ -235,15 +236,52 @@ async function ofThisComputer(text: string, agents: Tools): Promise<string | und
 }
 
 /** "Add milk to my shopping list": the everyday lists of a person, kept as memories. "The" to-do list is often one in a program. */
-const LISTED = /^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+((?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list)(?:,? please)?[.!?]*$/i;
+const LISTS = '(?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list';
+const LISTED = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
+/** "Take milk off my shopping list", "remove milk from my shopping list". */
+const TAKEN = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:take|remove|delete|cross|tick|check)\s+(?:off\s+)?(\S[^\n]{0,200}?)\s+(?:off(?: of)?|from)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
 /** Two wishes in one sentence, and work on a program. */
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
-export const isListed = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing); };
-/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them. */
-export async function listed(text: string, agents: Tools): Promise<string | undefined> {
+const same = (text: string) => text.toLowerCase().replace(/\bto[- ]do\b/g, 'todo').replace(/\s+/g, ' ').trim();
+/** Takes off only what stands there in just these words, and else says what does: "milk" is not "almond milk". What did not work is said as an error. */
+async function takenOff(thing: string, whose: string, list: string, agents: Tools): Promise<string | undefined> {
+  const memory = agents.get('Memory')!, on = same(`on ${whose} ${list}: `), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim();
+  const look = async (query: string) => { const { matches = [], more = 0 } = JSON.parse(await memory.execute({ action: 'recall', query })) as { matches?: { key: string; message: string }[]; more?: number }; return { there: matches.filter(m => same(m.message).startsWith(on)), more }; };
+  const your = `${whose === 'my' ? 'your' : 'our'} ${list}`, no = (message: string) => JSON.stringify({ status: 'error', message });
+  // Asked for with its own words, it is among the first, however long the list is. Written "to-do" and "todo", it can stand there twice.
+  const its = (await look(`${whose} ${list} ${thing}`)).there.filter(m => same(what(m)) === same(thing));
+  if (!its.length) {
+    const { there, more } = await look(`${whose} ${list}`);
+    return there.length ? no(`"${thing}" does not stand on ${your} in these words. ${more ? 'Some of what does' : 'These do'}:\n${there.map(what).sort((a, b) => a.localeCompare(b)).map(one => `- ${one}`).join('\n')}`) : undefined; // It may stand in a memory of another shape, or nowhere.
+  }
+  for (const { key } of its) {
+    if (!/^[\w-]+$/.test(key)) return no(`I could not take "${thing}" off ${your}.`); // Other words would be looked for in every memory.
+    const did = JSON.parse(await memory.execute({ action: 'forget', query: key })) as { status?: unknown };
+    if (did.status !== 'success') return no(`I could not take "${thing}" off ${your}.`);
+  }
+  return `Taken off ${your}: ${what(its[0])}`;
+}
+
+const MACHINE = '(?:my|this|the) (?:computer|mac|macbook|pc|laptop|machine)';
+/** What people say of their computer, and which look answers it. Each only looks. With an AI there, it can ask further. */
+const USUAL: [RegExp, string][] = [
+  [new RegExp(`^(?:is ${MACHINE} (?:doing )?(?:ok|okay|well|healthy|fine|all right|alright)|is everything (?:ok|okay|fine|all right|alright)(?: with ${MACHINE})?|why is ${MACHINE} (?:so |running )*slow(?: today| now| right now)?|check ${MACHINE})$`, 'i'), 'Health'],
+  [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
+];
+const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words))?.[1]; };
+
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text); };
+/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
+ * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
+export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
+  const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
+  if (agent) { const did = readable(await agent.execute({ action: 'look' }).catch(() => '{"status":"error"}')).replace(/\nwell: (?:true|false)$/, ''); return /^\s*(?:status|error): error/im.test(did) ? undefined : did; }
+  if (!agents.has('Memory')) return;
+  const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
+  if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }
   const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
-  if (!isListed(text) || !agents.has('Memory')) return;
+  if (!thing || NOT_LISTED.test(thing)) return;
   const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: `on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}` }));
   return /^\s*(?:status|error): error/im.test(did) ? undefined : did;
 }

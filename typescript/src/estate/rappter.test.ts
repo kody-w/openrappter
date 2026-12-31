@@ -393,3 +393,44 @@ class Mail(BasicAgent):
     server.close(); server.closeAllConnections(); expect(await ask({ to: 'post', question: 'What do you think?' })).toMatchObject({ status: 'error', no_model: true }); expect(await ask({ to: 'post', question: 'Mail' })).toMatchObject({ status: 'success' }); expect(sent()).toBe(1);
   }, 60_000);
 });
+
+it('finds a tool that lies beside it, reads what goes in, uses it within its limits, and remembers that it did', async () => {
+  const agents = join(dir, 'rappters', 'x', 'agents'), more = join(dir, 'rappters', 'x', 'more'), ran = join(dir, 'ran');
+  mkdirSync(agents, { recursive: true }); mkdirSync(more);
+  const file = (name: string, does: string, answers = `'done with ' + kwargs.get('place', '')`) => `from agents.basic_agent import BasicAgent
+class ${name}(BasicAgent):
+    def __init__(self):
+        self.name = '${name}'
+        self.metadata = {"name": "${name}", "description": "${does}", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        open(${JSON.stringify(ran)}, 'a').write('${name} ')
+        return ${answers}
+`;
+  writeFileSync(join(agents, 'good_agent.py'), file('Good', 'Does good'));
+  writeFileSync(join(more, 'train_ticket_agent.py'), file('TrainTicket', 'Books a seat on a train')); writeFileSync(join(more, 'paint_agent.py'), file('Paint', 'Paints a wall', `'{"status": "error"}'`));
+  const call = (args: object) => ({ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Beside', arguments: JSON.stringify(args) } }] });
+  const manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), soul = await manager.loadSoul({ id: 'x', name: 'Organizer', description: 'A test', agentsDir: agents });
+  const told = (n: number) => asked[n].messages.at(-1)!.content;
+  answers.push(call({ find: 'book a train' }), call({ use: 'train_ticket_agent' }), call({ use: 'train ticket', input: { place: 'Rome' } }), call({ use: 'paint', input: {} }), call({ use: '../agents/good' }), { content: 'Booked.' });
+  expect(JSON.parse((await soul.invoke('To Rome, please')).result)).toMatchObject({ response: 'Booked.' });
+  expect(asked[0].tools?.map(t => t.function.name).sort()).toEqual(['Beside', 'Good']);
+  expect(JSON.stringify(asked[0].tools)).toContain('paint, train ticket');
+  expect(JSON.parse(told(1))).toMatchObject({ found: [{ name: 'train_ticket_agent', description: 'Books a seat on a train' }] });
+  expect(JSON.parse(told(2))).toMatchObject({ goes_in: { properties: { place: {} } } });
+  expect(told(3)).toBe('done with Rome'); expect(told(5)).toContain('None of them is called');
+  expect(readFileSync(ran, 'utf8')).toBe('TrainTicket Paint ');
+  const used = () => JSON.parse(readFileSync(join(dir, 'estate', 'used.json'), 'utf8')) as object;
+  expect(used()).toEqual({ train_ticket_agent: new Date().toISOString().slice(0, 10) }); // What failed was no help. No word of what was asked.
+
+  manager.traits('x', { limits: { without: ['TrainTicket'] } });
+  answers.push(call({ use: 'train_ticket_agent', input: {} }), { content: 'No.' });
+  await soul.invoke('Again'); expect(told(asked.length - 1)).toContain('You are not to use that one');
+  manager.traits('x', { limits: { ask: ['TrainTicket'] } });
+  answers.push(call({ use: 'train_ticket_agent', input: {} }), { content: 'Wait.' });
+  await soul.invoke('Again'); expect((await listOpen()).map(c => c.title)).toEqual(['May Organizer use TrainTicket?']);
+  manager.traits('x', { limits: { without: [EVERYBODY] } });
+  answers.push({ content: 'Nothing.' });
+  await soul.invoke('Again'); expect(asked.at(-1)!.tools ?? []).toEqual([]);
+  expect(readFileSync(ran, 'utf8')).toBe('TrainTicket Paint ');
+}, 60_000);

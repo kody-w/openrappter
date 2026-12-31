@@ -276,8 +276,8 @@ export class RappterSoul {
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
   private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
-    const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
-    const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
+    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent }, { noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const own = this.config.agentsDir ? noting(await agentsIn(this.config.agentsDir), this.home) : new Map<string, BasicAgent>();
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
@@ -285,7 +285,8 @@ export class RappterSoul {
     // Only to those that are here, and never back to one that is waiting for this answer.
     const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
     const handOff = ways.length ? new HandOffAgent(ways, (to, question) => this.handOver(to, question, chain)) : undefined;
-    const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
+    const beside = this.config.agentsDir ? BesideAgent.of(this.config.agentsDir, this.home, agents => within(noting(agents, this.home), traits.limits, this.asker)) : undefined;
+    const tools = within(new Map([...own, ...(beside && !own.has(beside.name) ? [[beside.name, beside] as const] : []), ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
     const name = traits.name ?? this.config.name, character = { name, character: inWords({ ...traits, handoffs: ways }), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
@@ -320,8 +321,10 @@ export class RappterSoul {
   }
   /** Basic work goes on: what is named is done, by the same tools within the same limits. What needs thinking is not made up. */
   private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
+    const { BesideAgent } = await import('../estate/beside-agent.js');
     const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
     if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
+    tools = new Map([...tools].filter(([, agent]) => !(agent instanceof BesideAgent))); // To look for something takes thinking.
     const did = await plainly(message, tools);
     if (did) return did;
     const usual = basic ? await plainly(basic, tools) : undefined;

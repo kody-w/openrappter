@@ -6,9 +6,12 @@ import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import type { Found, Search } from './find.js';
 import { alone, loaded, unload, within } from './over-brainstem.js';
 import { codeIn, makeRoom } from './rooms.js';
+import { lastUsed } from './use.js';
 
-/** A model picks well among this many tools. More are kept in the rappter's `more` folder. */
+/** A model picks well among this many tools. More are kept in the rappter's `more` folder, where it finds them when it needs one (beside-agent.ts). */
 export const MOST_TOOLS = 24;
+/** So many of them are for the newest, or what was never at hand would hardly be tried. */
+const FOR_NEW = 6;
 const themes = [
   { id: 'builder', name: 'Builder', emoji: '🛠️', what: 'writing, testing and shipping software', is: /devtool|software|platform|infrastruct|\b(?:code|coding|git|github|repo|deploy|debug|test|api|plugin|sdk|mcp|frontend|web ?site|html)\b/i },
   { id: 'maker', name: 'Maker', emoji: '🎨', what: 'pictures, film, sound, stories and design', is: /creative|\b(?:video|film|image|picture|photo|music|audio|voice|song|art|design|animation|story|book|game|shader|slide|deck)s?\b/i },
@@ -156,12 +159,17 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
     rmSync(`${path}.new`, { force: true }); writeFileSync(`${path}.new`, bytes, { flag: 'wx', mode: 0o600 }); renameSync(`${path}.new`, path);
     ours.set(path, sha256);
   };
+  // What was used is at hand, the latest first, and then the newest. What never ran makes room for it.
+  const day = lastUsed(home), byUse = (agents: Found[]) => {
+    const some = agents.filter(f => day(f.name)).sort((a, b) => day(a.name) < day(b.name) ? 1 : day(a.name) > day(b.name) ? -1 : 0).slice(0, MOST_TOOLS - FOR_NEW);
+    return [...some, ...agents.filter(f => !some.includes(f))];
+  };
   const rappters = p.rappters.map(r => { const id = idIn(home, r.id); return { ...r, id, name: r.name + id.slice(r.id.length).replace('-', ' ') }; });
   const removed = new Set<string>();
   for (const r of rappters) {
     const dir = join(home, 'rappters', r.id);
     if (away.has(join(home, 'souls', `${r.id}.json`))) { if (byItself) { removed.add(r.id); continue; } for (const one of taken) if (one.startsWith(`${r.id}:`)) taken.delete(one); }
-    r.agents.forEach((f, n) => copy(f, join(dir, n < MOST_TOOLS ? 'agents' : 'more', `${f.name}.py`)));
+    byUse(r.agents).forEach((f, n) => copy(f, join(dir, n < MOST_TOOLS ? 'agents' : 'more', `${f.name}.py`)));
     r.skills.forEach(f => copy(f, join(dir, 'skills', f.name, 'SKILL.md')));
     const config: RappterSoulConfig = { id: r.id, name: r.name, emoji: r.emoji, description: `A rappter for ${r.what}, made from what was on ${p.search.found.some(f => f.on) ? 'your computers' : 'this computer'}.`,
       agentsDir: join(dir, 'agents'), skillsDir: join(dir, 'skills') };
@@ -170,10 +178,10 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   // What now has its place elsewhere leaves the old one.
   const names = new Set([...wanted].filter(path => print(path)).map(called));
   for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && names.has(called(path)) && untouched(path)) shift(path);
-  // And what an earlier build put at hand makes room, the oldest first.
+  // And what an earlier build put at hand makes room: first what was not used, the oldest first.
   for (const { id } of rappters) {
     const dir = join(home, 'rappters', id, 'agents'), here = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.py')) : [];
-    const old = here.map(n => join(dir, n)).filter(path => !wanted.has(path) && untouched(path)).sort((a, b) => lstatSync(a).mtimeMs - lstatSync(b).mtimeMs);
+    const old = here.map(n => join(dir, n)).filter(path => !wanted.has(path) && untouched(path)).sort((a, b) => day(a) === day(b) ? lstatSync(a).mtimeMs - lstatSync(b).mtimeMs : day(a) < day(b) ? -1 : 1);
     for (const path of old.slice(0, Math.max(0, here.length - MOST_TOOLS))) {
       const to = join(home, 'rappters', id, 'more', basename(path));
       if (!lstatSync(to, { throwIfNoEntry: false })) shift(path, to);

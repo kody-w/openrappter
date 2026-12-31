@@ -128,5 +128,7 @@ it('sees a table with a note behind it in a file with the line ends of Windows, 
   writeFileSync(at('.codex', 'config.toml'), text('.codex', 'config.toml') + own); disconnect(home);
   expect(text('.codex', 'config.toml')).toMatch(/^model = "x"\r\n\s*\[/); expect(text('.codex', 'config.toml').endsWith(own)).toBe(true);
   expect(() => withEntry('[mcp_servers.openrappter] # mine\r\ncommand = "a"\r\n', start, true)).toThrow('has it already');
+  mkdirSync(at('.gemini')); writeFileSync(at('.codex', 'config.toml'), ''); connect(home, user, start); writeFileSync(at('.codex', 'config.toml'), `${text('.codex', 'config.toml')}\r\n# my note\r\n[z]\r\na = 1\r\n`);
+  disconnect(home); expect(text('.codex', 'config.toml')).toContain('# my note\r\n[z]');
   const began = performance.now(); withEntry(`[${' '.repeat(50_000)}x`, start, true); expect(performance.now() - began).toBeLessThan(1000);
 });

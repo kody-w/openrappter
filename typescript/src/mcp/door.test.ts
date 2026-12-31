@@ -104,6 +104,25 @@ it('nor does a session that still remembers the card bring it back', async () =>
   rmSync(may); expect((await first.call('use', read)).text).not.toContain('Heron'); expect(existsSync(may)).toBe(false);
 });
 
+it('of two that wait at once each has its own answer, and one Always is enough for all', async () => {
+  const at = (path: string) => ({ tool: 'Shell', input: { action: 'read', path } }), other = join(home, 'other.txt'); writeFileSync(other, 'The car is Finch');
+  for (const [second, sees] of [[1, true], [2, false], [0, true]] as const) {
+    const name = `ai-${second}`, ai = await client(name, 6), one = ai.call('use', at(secret)), two = ai.call('use', at(other));
+    await vi.waitFor(async () => expect(await listOpen()).toHaveLength(2)); const cards = await listOpen(), card = (word: string) => cards.find(it => it.ctx?.includes(word))!.id;
+    await answer(card('talk.txt'), 3, 'cli'); expect((await one).text).toContain('Heron');
+    if (second) { await answer(card('other.txt'), second, 'cli'); expect((await two).text.includes('Finch')).toBe(sees); }
+    else { expect((await (await client(name)).call('use', at(other))).text).toContain('Finch'); await answer(card('other.txt'), 1, 'cli'); expect((await two).text).toContain('Finch'); }
+    expect(await listOpen()).toEqual([]);
+  }
+}, 30_000);
+
+it('goes on when another session of the same AI heard its Always first', async () => {
+  const read = { tool: 'Shell', input: { action: 'read', path: secret } }, going = (await client('claude-code', 6)).call('use', read);
+  await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1)); const [card] = await listOpen();
+  writeFileSync(join(home, 'chats-that-may.json'), '["mcp:claude-code"]'); rmSync(join(home, 'asked-by-ais', card.id)); await answer(card.id, 3, 'cli');
+  expect((await going).text).toContain('Heron'); expect(await listOpen()).toEqual([]);
+}, 15_000);
+
 it('a yes for this session to one without a name is none for the others', async () => {
   const read = { tool: 'Shell', input: { action: 'read', path: secret } };
   await (await client('')).call('use', read); await answer((await listOpen())[0].id, 3, 'cli');

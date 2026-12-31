@@ -203,7 +203,7 @@ function withoutTable(now: string): string {
       if (ours && !were) { let at = keep.length; while (at && !keep[at - 1].trim()) at--; if (at && keep[at - 1].trim() === TOML) keep.length = at - 1; }
       loose = [];
     }
-    if (!ours) keep.push(line); else if (/^\s*(?:#.*)?$/.test(line)) loose.push(line); else loose = [];
+    if (!ours) keep.push(line); else if (/^(?:#.*)?$/.test(line.trim())) loose.push(line); else loose = [];
   }
   const left = [...keep, ...ours ? loose : []].join('\n');
   if (names(left)) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`);

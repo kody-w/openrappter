@@ -21,9 +21,9 @@ import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
 import { isCommand, Line, type Key } from './line.js';
-import { BESIDE, change, isChange, lasted, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
+import { BESIDE, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
 import { markdownLine } from './markdown.js';
-import { branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
+import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
 
 export interface InteractiveChatOptions {
@@ -102,7 +102,7 @@ export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'(
 
 const OWN: Record<string, string> = {
   help: 'What you can type here', new: 'Begin a new conversation', resume: 'Go on with an earlier conversation', compact: 'Sum up what was said, to have room again',
-  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
+  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', init: 'Let the AI write those notes (AGENTS.md), or mend them', context: 'How long this conversation has become', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
 };
 const HELP = `${chalk.bold('Type')}
   @name            a file or folder goes along with your question
@@ -116,6 +116,7 @@ ${chalk.bold('Keys')}
   Up, Down         what you sent before
   Tab              complete a file or command
   Shift+Tab        plan only: it looks, and changes nothing; again: back
+  Ctrl+O           all that came of what it did for your last question
   Ctrl+R           find what you sent before, also in earlier sessions
   Ctrl+C           empty the line; again: leave
 
@@ -127,7 +128,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
   const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })()), waiting: { said: string; plain: boolean }[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
-  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
+  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0, /** What came of all it did for the last question. */ got: Call[] = [];
   /** Shift+Tab: it looks and plans, and changes nothing. */
   const plan = { on: false }; let finding = false, todo: Step[] = [];
   /** The files each question changed, the newest last. */
@@ -294,6 +295,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
       case 'model': if (told) { assistant.setModel(told); say(chalk.dim(`${told} answers from now on, in this conversation.`)); } else say(`${COPILOT_DEFAULT_MODELS.map(one => `  ${one === assistant.getModel() ? '●' : '○'} ${one}`).join('\n')}\n${chalk.dim('Choose: /model gpt-4.1   Your own sign-in may have others.')}`); return false;
       case 'notes': { const found = notes(cwd); say(found.length ? found.map(({ path, text }) => `  ${short(path)} ${chalk.dim(`${text.split('\n').length} lines`)}`).join('\n') : 'None. Write an AGENTS.md in this folder, and every AI knows how to work here.'); return false; }
+      case 'init': await ask(typed, askForNotes(cwd, told)); return false;
+      case 'context': {
+        const { asked, answered, found, rules, most } = assistant.size(chat.id), all = asked + answered + found + rules;
+        if (!asked) { say(chalk.dim('Nothing is said yet. What is said goes along with every question.')); return false; }
+        const row = (n: number, what: string) => `  ${letters(n).padStart(11)}  ${what}`;
+        say([`  About ${chalk.bold(letters(all))} letters go along with every question, some ${letters(Math.ceil(all / 4))} tokens:`, row(found, 'what it read and ran'), row(answered, 'what it said and did'), row(asked, 'what you asked, with files'), row(rules, 'how it works here, with the notes of this project'),
+          chalk.dim(`  ${all > most / 2 ? 'Soon the oldest goes. ' : ''}/compact sums it up, /new begins anew.`)].join('\n')); return false;
+      }
       case 'tools': say([...(opts.agents ?? new Map<string, BasicAgent>()).values()].map(agent => cut(`  ${agent.name.padEnd(18)} ${chalk.dim(clean(agent.metadata.description))}`, screen.wide - 1)).join('\n') || 'None.'); return false;
       case 'voice': voice = told ? told === 'on' : !voice; setVoice(home, voice); assistant.setCharacter({ voice }); say(chalk.dim(voice ? process.platform === 'darwin' ? 'Answers are said aloud.' : 'On, but only a Mac can say them aloud here.' : 'Answers are not said aloud.')); return false;
       default:
@@ -302,12 +311,12 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
   };
 
-  const ask = async (typed: string) => {
+  const ask = async (typed: string, told = typed) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
-    held = 0; questions++; todo = []; asked ||= typed;
-    const { text, read } = withFiles(typed, cwd), code = { in: false };
+    held = 0; questions++; got = []; todo = []; asked ||= typed;
+    const { text, read } = withFiles(told, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = `${beside ? `${beside}\n` : ''}${text}${plan.on ? `\n\n${PLAN}` : ''}`;
     let whole = '', out = 0, begun = false, spoke = '';
@@ -326,7 +335,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
-        const it = one ?? calls.at(-1)!;
+        const it = one ?? calls.at(-1)!; got.push(it);
         if (notRun(it) && !saidNo(it)) held++;
         // A change is shown at once and whole, after what was done before it.
         if (isChange(it) && !failed && !calls.some(other => other.result === undefined)) {
@@ -417,6 +426,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       card.answer(said < 2); return;
     }
     if (!into && key.name === 'tab' && key.shift) { plan.on = !plan.on; hint = ''; draw(); return; }
+    if (!into && key.ctrl && key.name === 'o') {
+      const all = got; got = [];
+      if (all.length) say(all.map(one => `\n  ${mint('●')} ${cut(asLine(one), (screen.wide - 7) * 3)}\n${allOf(one).flatMap(text => wrap(text, screen.wide - 5)).map(text => `    ${text}`).join('\n')}`).join('\n')); else hint = 'Nothing more to show';
+      draw(); return;
+    }
     if (!into && key.ctrl && key.name === 'r') { finding = !finding; chosen = 0; hint = ''; draw(); return; }
     if (!into && finding && (key.name === 'escape' || (key.ctrl && key.name === 'c') || (key.name === 'return' && !menu.length))) { finding = false; draw(); return; }
     const again = hint === LEAVE; // Only while it stands there.

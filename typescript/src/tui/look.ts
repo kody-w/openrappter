@@ -22,6 +22,19 @@ const WORDS: Record<string, [doing: string, did: string, what: (n: number) => st
   run: ['running', 'ran', n => many(n, 'shell command')], read: ['reading', 'read', n => many(n, 'file')], list: ['listing', 'listed', n => many(n, 'folder')],
   search: ['searching', 'searched', n => many(n, 'time')], edit: ['changing', 'changed', n => many(n, 'file')], write: ['writing', 'wrote', n => many(n, 'file')],
 };
+/** All that came of one call, as the AI got it. */
+export function whole({ tool, args, result }: Call, most = 400): string[] {
+  let body = result ?? '(it did not come to an end)';
+  try {
+    const it = JSON.parse(body) as Record<string, unknown> | null, part = ['output', 'content', 'message', 'summary', 'answer', 'error'].map(name => it?.[name]).find(one => typeof one === 'string' && one.trim());
+    body = tool === 'Shell' && isChange({ tool, args }) ? String(args.content ?? args.new_text ?? '') : typeof part === 'string' ? part : JSON.stringify(it, null, 2);
+  } catch { /* It is told as it is. */ }
+  const lines = clean(body).trimEnd().split('\n'), end = Math.floor(most / 4), start = most - end;
+  return lines.length <= most ? lines : [...lines.slice(0, start), chalk.dim(`… ${lines.length - most} more lines …`), ...lines.slice(-end)];
+}
+/** Letters as people count them: 950, 12,000, 1.2 million. */
+export const letters = (n: number) => n < 1000 ? String(n) : n < 1e6 ? (Math.round(n / 1000) * 1000).toLocaleString('en-US') : `${(n / 1e6).toFixed(1)} million`;
+
 /** "Ran 2 shell commands, read 1 file, did not run 1 other call". */
 export function tally(calls: Call[], now = false): string {
   const counts = new Map<string, number>(); let left = 0, bad = 0, stopped = 0;

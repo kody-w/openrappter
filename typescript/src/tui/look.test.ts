@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { stripVTControlCharacters as bare } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ShellAgent } from '../agents/ShellAgent.js';
-import { BESIDE, change, changed, lasted, lastLines, printing, theEnd, painted, raptor, tally, thousands, type Call } from './look.js';
+import { BESIDE, change, changed, lasted, lastLines, printing, theEnd, painted, raptor, tally, thousands, type Call, letters, whole } from './look.js';
 import { width } from './screen.js';
 
 let dir: string;
@@ -74,4 +74,12 @@ it('says of two commands which printed what, and cuts at a line', () => {
   expect(printing(new Map([one, two]), 5, 40).map(bare)).toEqual(['  ⎿ $ npm test', '    c', '  ⎿ $ make', '    d']);
   expect(printing(new Map([one, two]), 2, 40)).toEqual([]); expect(printing(new Map(), 5, 40)).toEqual([]);
   expect(theEnd('\x1b[38;5;200mred\nnext', 12)).toBe('next'); expect(theEnd('abc', 5)).toBe('abc'); expect(theEnd('abcdef', 3)).toBe('def');
+});
+
+it('tells all that came of a call, and cuts only the middle', () => {
+  const of = (result: string | undefined, args: Record<string, unknown> = { action: 'bash', command: 'x' }, tool = 'Shell') => whole({ tool, args, result }, 8).map(bare);
+  expect(of('{"status":"success","output":"a\\u001b[2Jb\\nc\\n"}')).toEqual(['ab', 'c']); expect(of('plain')).toEqual(['plain']); expect(of(undefined)).toEqual(['(it did not come to an end)']);
+  expect(of(JSON.stringify({ output: Array.from({ length: 12 }, (_, n) => n).join('\n') }))).toEqual(['0', '1', '2', '3', '4', '5', '… 4 more lines …', '10', '11']);
+  expect(of('{"status":"success"}', { action: 'write', path: 'a', content: 'all\nof it' })).toEqual(['all', 'of it']); expect(of('{"degrees":3}', {}, 'Oven')).toEqual(['{', '  "degrees": 3', '}']); expect(of('null')).toEqual(['null']);
+  expect([950, 1000, 12_345, 1_250_000].map(letters)).toEqual(['950', '1,000', '12,000', '1.3 million']);
 });

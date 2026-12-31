@@ -639,6 +639,13 @@ const now = learn.getLoadedAgents();
     return history.length - 1;
   }
 
+  /** How much of what is in a conversation, in letters: it all goes along with every question. */
+  size(key: string): { asked: number; answered: number; found: number; rules: number; most: number } {
+    const all = { asked: 0, answered: 0, found: 0, rules: 0, most: this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES };
+    for (const { role, content, tool_calls: calls } of this.conversations.get(key) ?? []) all[role === 'user' ? 'asked' : role === 'assistant' ? 'answered' : role === 'tool' ? 'found' : 'rules'] += (content?.length ?? 0) + (calls ? JSON.stringify(calls).length : 0);
+    return all;
+  }
+
   /** Clear a single conversation's history */
   clearConversation(key: string): void {
     this.conversations.delete(key);

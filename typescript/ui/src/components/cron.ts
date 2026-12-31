@@ -10,7 +10,8 @@ import { gateway } from '../services/gateway.js';
 
 interface CronJob { id: string; name: string; schedule: string; message?: string; enabled: boolean; agentId?: string; lastRun?: string | null; nextRun?: string | null }
 interface CronRun { startedAt: string; status: string; result?: string; error?: string; durationMs?: number }
-interface PresetJob { id: string; name: string; emoji: string; description: string; schedule: string; message: string }
+/** With `agent` the job names its step: it runs without an AI, where that agent is. */
+interface PresetJob { agent?: string; id: string; name: string; emoji: string; description: string; schedule: string; message: string }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const WHEN = { daily: 'Every day', weekdays: 'Monday to Friday', weekly: 'Once a week', hours: 'Every few hours', minutes: 'Every few minutes', cron: 'Cron expression' };
@@ -43,10 +44,34 @@ export function inWords(schedule: string): string {
 const formatMs = (when: string) => new Date(when).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const formatDurationMs = (ms: number) => ms < 1000 ? 'under a second' : ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`;
 
-const PRESET_JOBS: PresetJob[] = [
+export const PRESET_JOBS: PresetJob[] = [
+  {
+    id: 'computer-well', agent: 'Health',
+    name: 'Is this computer well?',
+    emoji: '🩺',
+    description: 'Room on the disk, load, memory, and background jobs that fail. It only looks.',
+    schedule: '0 9 * * *',
+    message: 'Health look',
+  },
+  {
+    id: 'what-can-go', agent: 'CleanUp',
+    name: 'What can go from the disk?',
+    emoji: '🧹',
+    description: 'What takes room for nothing, and how much it is. It only looks and clears nothing.',
+    schedule: '0 12 * * 6',
+    message: 'CleanUp look',
+  },
+  {
+    id: 'the-week', agent: 'WeekNote',
+    name: 'The week on this computer',
+    emoji: '🗓️',
+    description: 'What OpenRappter did here in the last seven days, and what waits for you.',
+    schedule: '0 16 * * 5',
+    message: 'WeekNote tell',
+  },
   {
     id: 'inbox-zero',
-    name: 'Inbox Zero Digest',
+    name: 'Downloads and Desktop Digest',
     emoji: '📬',
     description: 'Scans your Downloads folder and Desktop for clutter, summarizes what\'s piling up, and generates cleanup commands to organize or trash old files.',
     schedule: '0 9 * * 1',
@@ -266,6 +291,7 @@ export class OpenRappterCron extends LitElement {
       margin-bottom: 1rem;
     }
 
+    .presets-kind { font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.5rem; }
     .presets-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -540,23 +566,26 @@ export class OpenRappterCron extends LitElement {
   }
 
   private renderPresets() {
-    const names = new Set(this.jobs.map(j => j.name));
-    return html`
-      <section style="margin-top: 2rem;">
-        <div class="presets-header"><h3>Ready-made jobs</h3></div>
-        <div class="presets-sub">They are added paused, so that you can read them first.</div>
-        <div class="presets-grid">
-          ${PRESET_JOBS.map(preset => html`
-            <div class="preset-card ${names.has(preset.name) ? 'added' : ''}">
+    const there = (preset: PresetJob) => this.jobs.some(job => job.name === preset.name || job.message === preset.message);
+    const plain = PRESET_JOBS.filter(preset => preset.agent && this.agents.includes(preset.agent));
+    const card = (preset: PresetJob) => html`
+            <div class="preset-card ${there(preset) ? 'added' : ''}">
               <div class="preset-card-header"><span class="preset-emoji">${preset.emoji}</span><span class="preset-name">${preset.name}</span></div>
               <div class="preset-desc">${preset.description}</div>
               <div class="preset-meta">
                 <span class="preset-schedule">${inWords(preset.schedule)}</span>
-                ${names.has(preset.name) ? html`<span class="muted">✓ Added</span>` : html`<button class="btn-enable" ?disabled=${this.busy} @click=${() => this.act('The job was not added', 'cron.add',
+                ${there(preset) ? html`<span class="muted">✓ Added</span>` : html`<button class="btn-enable" ?disabled=${this.busy} @click=${() => this.act('The job was not added', 'cron.add',
                   { name: preset.name, enabled: false, schedule: preset.schedule, message: preset.message })}>Add</button>`}
               </div>
-            </div>`)}
-        </div>
+            </div>`;
+    return html`
+      <section style="margin-top: 2rem;">
+        <div class="presets-header"><h3>Ready-made jobs</h3></div>
+        <div class="presets-sub">They are added paused, so that you can read them first.</div>
+        ${plain.length ? html`<h4 class="presets-kind">These need no AI</h4>
+          <div class="presets-grid">${plain.map(card)}</div>
+          <h4 class="presets-kind">These need an AI</h4>` : nothing}
+        <div class="presets-grid">${PRESET_JOBS.filter(preset => !preset.agent).map(card)}</div>
       </section>
     `;
   }

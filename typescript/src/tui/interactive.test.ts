@@ -9,6 +9,7 @@ import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat } from '../terminal/chats.js';
+import { width } from './screen.js';
 import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
 /** A terminal that is none: what is written to it, without the steering. */
@@ -41,7 +42,7 @@ describe('the conversation in the terminal', () => {
       onDelta('**Do'); onDelta('ne** now'); return answer('**Done** now');
     });
     const { out, it: assistant } = await talk(async type => { await type('make it polite'); await type('\r'); }, { getResponseStreaming });
-    for (const part of ['● I look.', '● Edit(a.txt)', '- hi', '+ good day', '● Done now', 'raptr -c']) expect(out).toContain(part);
+    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '1 -hi', '1 +good day', '● Done now', 'raptr -c', 'OpenRappter', '\\VVv']) expect(out).toContain(part);
     expect(assistant.setCharacter).toHaveBeenCalledWith({ voice: false });
     const kept = Chat.open(home, process.cwd())!;
     expect(kept.messages.map(({ content }) => content)).toEqual(['make it polite', '**Done** now']);
@@ -109,6 +110,19 @@ describe('the conversation in the terminal', () => {
     expect(assistant.setModel).toHaveBeenCalledWith('gpt-4o');
     expect(assistant.condense).toHaveBeenCalled(); expect(assistant.clearConversation).toHaveBeenCalled();
     expect(out).toContain('7 messages are now one summary'); expect(out).toContain('There is no /nonsense'); expect(out).toContain('● yes');
+  });
+
+  it('tells what it did in a few words, what was not run, and draws nothing wider than the window', async () => {
+    const getResponseStreaming = vi.fn(async (...[, onDelta, , , hear]: Streams) => {
+      const did = (args: object, result: string, bad = false) => { hear!({ tool: 'Shell', args: args as never }); hear!({ tool: 'Shell', args: args as never, result, failed: bad }); };
+      onDelta('First.\n'); did({ action: 'bash', command: 'git status' }, '{"status":"success","output":"clean"}'); did({ action: 'read', path: 'a.txt' }, '{"status":"success","content":"hi"}');
+      did({ action: 'bash', command: 'npm test' }, '{"status":"error","approval_required":true}', true); onDelta('Then.\n'); return answer('x');
+    });
+    const { out } = await talk(async type => { await type('go\r'); await type(''); }, { getResponseStreaming });
+let at = -1; // In this order; what is drawn anew stands between them.
+    for (const part of ['● First.', 'Ran 1 shell command, read 1 file, did not run 1 other call', '⎿ $ git status', '⎿ Read(a.txt)', '⎿ $ npm test', 'Not run: this one needs a person', '● Then.']) { const next = out.indexOf(part, at + 1); expect(next, part).toBeGreaterThan(at); at = next; }
+    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ safe commands only · gpt-4.1');
+    for (const line of out.split(/[\r\n]/)) expect(width(line), line).toBeLessThanOrEqual(80);
   });
 
   it('never lets an answer or a tool steer the terminal', async () => {

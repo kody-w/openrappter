@@ -39,7 +39,7 @@ export class ReminderAgent extends BasicAgent {
     if (day) {
       const those = onDay(here, day === 'today' ? 0 : 1), [first] = here.filter(one => !those.some(it => it.one.id === one.id)); // Sorted by when they come.
       const time = (at: Date) => at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      return say('success', { message: those.length ? `${day === 'today' ? 'Today' : 'Tomorrow'} I will remind you:\n${those.map(({ one, when: at }) => `- at ${time(at)}: ${one.what} (${one.id})`).join('\n')}`
+      return say('success', { message: those.length ? `${day === 'today' ? 'Today' : 'Tomorrow'} I will remind you:\n${those.map(({ one, when: at }) => `- ${at.getTime() <= Date.now() ? `was due ${spoken(at)}, not said yet` : `at ${time(at)}`}: ${one.what} (${one.id})`).join('\n')}`
         : `No reminder is set for ${day === 'today' ? 'the rest of today' : 'tomorrow'}.${first ? ` The next one: ${spoken(new Date(first.due))}, ${first.what}` : ''}` });
     }
     if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spokenOf(it)}: ${it.what} (${it.id})`).join('\n')}\n\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });

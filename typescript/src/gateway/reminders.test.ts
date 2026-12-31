@@ -346,12 +346,18 @@ describe('a reminder', () => {
     expect(await ask('what reminders do I have today?')).toBe('No reminder is set for the rest of today.');
     for (const query of ['remind me every day at 8pm to take the pill', 'remind me tomorrow at 9 am to call the bank', 'remind me at 4pm to feed the cat', 'remind me every Friday at 7 am to water the plants']) await say({ action: 'set', query });
     const id = (what: string) => reminders().find(it => it.what.includes(what))!.id, pill = `take the pill (${id('pill')})`, cat = `feed the cat (${id('cat')})`, bank = `call the bank (${id('bank')})`;
-    for (const words of ['what reminders do I have today?', 'any reminders today?', 'my reminders for today', 'show me my reminders today', 'are there any reminders set for today', 'which reminders come today']) expect(await ask(words), words).toBe(`Today I will remind you:\n- at 4:00 PM: ${cat}\n- at 8:00 PM: ${pill}`);
+    for (const words of ['what reminders do I have today?', 'any reminders today?', 'my reminders for today', 'show me my reminders today', 'are there any reminders set for today', 'which reminders come today', 'Please list my reminders for today', 'my reminders for today, please']) expect(await ask(words), words).toBe(`Today I will remind you:\n- at 4:00 PM: ${cat}\n- at 8:00 PM: ${pill}`);
     expect(await ask('what reminders do I have tomorrow?')).toBe(`Tomorrow I will remind you:\n- at 9:00 AM: ${bank}\n- at 8:00 PM: ${pill}`);
     await ask('pause my pill reminder until Monday'); expect(await ask('my reminders tomorrow')).not.toContain('pill');
     vi.setSystemTime(new Date(2026, 11, 29, 22)); await say({ action: 'remove', id: id('cat') }); expect(await ask('any reminders today?')).toBe('No reminder is set for the rest of today. The next one: tomorrow at 9:00 AM, call the bank');
     for (const words of ["What's on today?", 'what do I have to do today', 'what do I have planned for tomorrow?', 'do I have anything on tomorrow?', 'how does my day look?', 'my day']) { expect(isBasic(words), words).toBe(true); expect(await ask(words), words).toBeUndefined(); expect(await basics(words, tools), words).toContain('bank'); }
-    for (const words of ["what's on tv today?", 'what do I have in my fridge today', 'what reminders do people use today', 'what is on my mind today', 'reminders app today']) { expect(isBasic(words), words).toBe(false); expect(await ask(words), words).toBeUndefined(); }
+    // Due while the gateway was off: said late, and not forgotten here.
+    vi.setSystemTime(new Date(2026, 11, 30, 10)); expect(await ask('any reminders today?')).toBe(`Today I will remind you:\n- was due today at 9:00 AM, not said yet: ${bank}`);
+    vi.setSystemTime(new Date(2027, 0, 5, 7)); expect(await ask('my reminders today')).toContain('- was due Wednesday, December 30, 2026 at 9:00 AM, not said yet: call the bank'); expect(await ask('my reminders today')).toContain('- at 8:00 PM: take the pill'); expect(await ask('my reminders tomorrow')).not.toContain('bank');
+    const list = new Map([...tools, ['Memory', { metadata: {}, execute: async () => JSON.stringify({ matches: [{ message: 'on my to-do list: call Bob', relevance: 1 }, { message: 'the to-do list is long', relevance: 1 }], words: 2 }) }]] as never) as typeof tools;
+    expect(await basics('what do I have to do today?', list)).toMatch(/pill \([0-9a-f]{6}\)\n\nOn your to-do list:\n- call Bob$/); expect(await basics("what's on tomorrow?", list)).not.toContain('Bob');
+    const from = performance.now(); await ask(`${' '.repeat(200_000)}x`); await ask(`${'\n'.repeat(200_000)}my reminders`); expect(performance.now() - from).toBeLessThan(1000);
+    for (const words of ["what's up today", "what is happening today", "what's on tv today?", 'what do I have in my fridge today', 'what reminders do people use today', 'what is on my mind today', 'reminders app today']) { expect(isBasic(words), words).toBe(false); expect(await ask(words), words).toBeUndefined(); }
   });
 
   it('leaves out only the one that is meant', async () => {

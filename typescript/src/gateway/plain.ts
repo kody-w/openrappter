@@ -196,23 +196,41 @@ export function said(text: string): string {
 const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i;
 const ON_FOR = /^(?:how long (?:has|have) (?:this|the|my) (?:computer|mac|pc|laptop) been (?:on|up|running)|when was (?:this|the|my) (?:computer|mac|pc|laptop) (?:last )?(?:restarted|started|switched on)|(?:what(?:'s|’s| is) (?:the|my) )?uptime)$/i;
 const MEMORY = /^how much (?:ram|memory) (?:do i have|does (?:this|the|my) (?:computer|mac|pc|laptop) have)$/i;
+const HOW = /^how(?:'s|’s| is) (?:this|the|my) (?:computer|mac|pc|laptop)(?: doing)?$/i;
+type Facts = { system?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown }; battery?: { percent?: unknown; state?: unknown } | string; memory?: { total_gb?: unknown }; on_for_hours?: unknown };
+const onFor = (hours: number) => {
+  const minutes = Math.round(hours * 60), n = (count: number, what: string) => count ? [`${count} ${what}${count === 1 ? '' : 's'}`] : [];
+  return { minutes, words: (minutes < 60 ? n(minutes || 1, 'minute') : [...n(Math.floor(minutes / 1440), 'day'), ...n(Math.floor(minutes % 1440 / 60), 'hour')]).join(' and ') };
+};
+const power = (it: Facts['battery']) => typeof it === 'object' && typeof it?.percent === 'number' ? `${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}` : undefined;
+/** The whole of it, for a person: what may need them first. Only what is known is said. */
+function wholly(it: Facts): string | undefined {
+  const { free_gb: free, total_gb: total } = it.disk ?? {}, room = typeof free === 'number' && typeof total === 'number' && free >= 0 && total > 0 ? { free, total } : undefined, full = room && room.free < 10 && room.free < room.total * 0.1;
+  const lines = [
+    ...room ? [`Disk: ${room.free} GB of ${room.total} GB are free`] : [], ...power(it.battery) ? [`Battery: ${power(it.battery)}`] : [],
+    ...typeof it.memory?.total_gb === 'number' ? [`Memory: ${it.memory.total_gb} GB in all`] : [],
+    ...typeof it.on_for_hours === 'number' ? [`On for: about ${onFor(it.on_for_hours).words}`] : [], ...typeof it.system === 'string' ? [`System: ${it.system}`] : [],
+  ];
+  if (!room || lines.length < 2) return; // Somebody's own agent of that name can answer in another way.
+  return `${full ? 'The disk of this computer is nearly full. Everything needs some room to work.' : 'This computer has enough room on its disk.'}\n${lines.map(line => `- ${line}`).join('\n')}`;
+}
 /** What this computer knows of itself, in a sentence: battery, how long it has been on, how much memory is in it. */
 async function ofThisComputer(text: string, agents: Tools): Promise<string | undefined> {
   const words = said(text);
+  if (HOW.test(words)) try { return wholly(JSON.parse(await agents.get('ThisComputer')!.execute({})) as Facts); } catch { return; }
   if (ON_FOR.test(words) || MEMORY.test(words)) try {
     const it = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { on_for_hours?: unknown; memory?: { total_gb?: unknown } };
     if (MEMORY.test(words)) return typeof it.memory?.total_gb === 'number' ? `This computer has ${it.memory.total_gb} GB of memory.` : undefined;
     if (typeof it.on_for_hours !== 'number') return;
-    const minutes = Math.round(it.on_for_hours * 60), n = (count: number, what: string) => count ? [`${count} ${what}${count === 1 ? '' : 's'}`] : [];
-    const parts = minutes < 60 ? n(minutes || 1, 'minute') : [...n(Math.floor(minutes / 1440), 'day'), ...n(Math.floor(minutes % 1440 / 60), 'hour')];
-    return `This computer has been on for about ${parts.join(' and ')}, since ${spoken(new Date(Date.now() - minutes * 60_000))}.`;
+    const { minutes, words: long } = onFor(it.on_for_hours);
+    return `This computer has been on for about ${long}, since ${spoken(new Date(Date.now() - minutes * 60_000))}.`;
   } catch { return; }
   if (!BATTERY.test(words)) return;
   try {
     // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
-    const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { battery?: { percent?: unknown; state?: unknown } | string };
+    const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as Facts;
     if (typeof it === 'string') return it.startsWith('none') ? 'I cannot see a battery here.' : undefined;
-    return typeof it?.percent === 'number' ? `The battery is at ${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}.` : undefined;
+    return power(it) && `The battery is at ${power(it)}.`;
   } catch { return; }
 }
 

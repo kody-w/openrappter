@@ -26,6 +26,18 @@ it('answers a question from memory without an AI, and only when the memory is ab
   expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
 });
 
+it('says in words how this computer is, what needs somebody first', async () => {
+  const facts = { status: 'success', now: 'today', system: 'macOS arm64', disk: { free_gb: 22.1, total_gb: 245.1 }, battery: { percent: 80, state: 'charging' }, memory: { total_gb: 17.2, unused_gb: 1.6 }, on_for_hours: 58.8 };
+  const known = (more: object = {}) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ ...facts, ...more })) } as unknown as BasicAgent]]);
+  for (const words of ['How is this computer?', 'how is my mac doing', "how's my computer?"]) expect(await asked(words, known()), words).toBe(
+    'This computer has enough room on its disk.\n- Disk: 22.1 GB of 245.1 GB are free\n- Battery: 80%, and charging\n- Memory: 17.2 GB in all\n- On for: about 2 days and 10 hours\n- System: macOS arm64');
+  expect(await asked('how is this computer?', known({ disk: { free_gb: 3, total_gb: 245.1 }, battery: 'none, or not known here' }))).toMatch(/^The disk of this computer is nearly full\.[^]*\n- Disk: 3 GB of 245\.1 GB are free\n- Memory/);
+  for (const [free_gb, total_gb, full] of [[6, 8, false], [9, 16, false], [100, 4000, false], [22.1, 245.1, false], [9.9, 245, true], [0, 245, true], [0.3, 8, true]] as const)
+    expect([free_gb, total_gb, (await asked('how is this computer?', known({ disk: { free_gb, total_gb } })))!.includes('nearly full')]).toEqual([free_gb, total_gb, full]);
+  expect(await asked('how is this computer?', known({ disk: 'not known here' }))).toContain('system: macOS arm64'); // Better plain facts than none.
+  expect(await asked('how is the computer game?', known())).toBeUndefined();
+});
+
 it('says honestly that one sentence does not take every memory away', async () => {
   const typedIn = (words: string) => matchAndExecuteAgent(words, agents, true).then(it => it === null ? null : JSON.parse(it).message as string); // At the command line, without an AI.
   expect(await typedIn('forget everything')).toContain('There is nothing to forget');

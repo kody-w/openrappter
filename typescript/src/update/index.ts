@@ -168,7 +168,7 @@ export interface Deps {
   stop: () => Promise<void>;
   restart: () => Promise<void>;
   /** Have the gateway started again should this updater die on the way. -> say that it is done. */
-  guard?: (installed?: string) => () => void;
+  guard?: (installed?: string, /** The gateway is off, and stays so. */ filesOnly?: boolean) => () => void;
   /** Tell the paired members that this machine goes silent for a restart. */
   announce: () => Promise<void>;
   pause: (ms: number) => Promise<unknown>;
@@ -706,11 +706,11 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     },
     stop: () => stopGateway(),
     restart: () => restartGateway(withoutLan),
-    guard(installed = join(installRoot(), 'typescript')) {
+    guard(installed = join(installRoot(), 'typescript'), filesOnly = false) {
       const file = join(folder(home), 'guard'), id = randomUUID();
       mkdirSync(folder(home), { recursive: true, mode: 0o700 });
       save(file, id);
-      detach(home, 'finish-update', [String(process.pid), id, installed], ['OPENRAPPTER_PORT'], undefined, guardian);
+      detach(home, 'finish-update', [String(process.pid), id, installed, ...(filesOnly ? ['files'] : [])], ['OPENRAPPTER_PORT'], undefined, guardian);
       return () => { try { if (readFileSync(file, 'utf8') === id) rmSync(file); } catch { /* Gone already. */ } };
     },
     async announce() {

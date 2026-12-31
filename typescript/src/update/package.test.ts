@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -111,4 +111,46 @@ it('asks once for a release, takes it after a yes, and leaves it after a no', as
   lies(root, '5.2.0');
   await pass(later + 7 * 3_600_000, '5.3.0');
   expect(started).toEqual(['5.2.0', '5.3.0']);
+});
+
+it('never gives up a copy that works for a kept one that is not whole', async () => {
+  await update();
+  rmSync(join(root, '../.openrappter-previous/dist'), { recursive: true });
+  expect(await rollbackPackage(home, deps(), { root, shop: shop() })).toMatchObject({ status: 'refused' });
+  expect([here(), runs, existsSync(join(root, 'dist/index.js'))]).toEqual(['5.1.0', '5.1.0', true]);
+});
+
+it('keeps both folders when the old release does not answer either', async () => {
+  expect(await update(shop({ running: async () => undefined }))).toMatchObject({ status: 'rolled-back', healthy: false });
+  expect([here(), existsSync(join(root, '../.openrappter-failed/dist/index.js'))]).toEqual(['5.0.0', true]);
+});
+
+it('starts the gateway again also when nothing can be written down', async () => {
+  // A folder where the notes' file belongs: every write of it fails, for root too.
+  const full = deps({ restart: async () => { calls.push('restart'); runs = here(); }, guard: () => { rmSync(join(home, 'update/state.json'), { force: true }); mkdirSync(join(home, 'update/state.json/x'), { recursive: true }); return () => {}; } });
+  expect(await update(shop({ running: async () => runs === '5.1.0' ? undefined : runs }), full)).toMatchObject({ status: 'rolled-back', healthy: true });
+  expect([here(), runs]).toEqual(['5.0.0', '5.0.0']);
+});
+
+it('looks at its version again once it is its turn', async () => {
+  const late = shop({ latest: async () => { queueMicrotask(() => {}); return '5.1.0'; } });
+  const both = await Promise.all([update(late), update(late)]);
+  expect(both.map(d => d.status).sort()[1]).toBe('updated');
+  expect(JSON.parse(readFileSync(join(root, '../.openrappter-previous/package.json'), 'utf8')).version).toBe('5.0.0');
+});
+
+it('does not take a kept release for the one before when npm put in another by hand', async () => {
+  await update();
+  lies(root, '5.4.0');
+  expect(await rollbackPackage(home, deps(), { root, shop: shop() })).toMatchObject({ status: 'refused' });
+  expect(here()).toBe('5.4.0');
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('asks nobody for a yes where this user may not write', async () => {
+  chmodSync(join(root, '..'), 0o555);
+  try {
+    expect((await followPackage(home, () => 1, async () => '5.1.0', true, Date.now(), root))[0]).toContain('may not write');
+    expect(await listOpen(home)).toEqual([]);
+    expect(await update()).toMatchObject({ status: 'refused' });
+  } finally { chmodSync(join(root, '..'), 0o755); }
 });

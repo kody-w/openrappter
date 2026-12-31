@@ -74,6 +74,18 @@ export function realShop(database: Shop['database']): Shop {
   };
 }
 
+/** What a folder says it is when it is started. A half one says nothing. */
+async function says(root: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await exec(process.execPath, [join(root, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
+    return stdout.trim().split('\n').pop();
+  } catch { return undefined; }
+}
+/** Once files have moved, a note that cannot be written (a full disk) never keeps the gateway from being started. */
+function note(deps: Deps, write: () => void) { try { write(); } catch (error) { deps.say(`This could not be written down: ${first(error)}`); } }
+const mayWrite = (root: string) => { try { accessSync(dirname(root), constants.W_OK); return true; } catch { return false; } };
+const locked = (root: string, to: string) => `${to} is out. OpenRappter lies in ${dirname(root)}, where this user may not write, so it cannot be taken. The installer puts it in your own folder.`;
+
 const first = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
 const busy = (error: unknown) => ['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '');
 
@@ -102,14 +114,12 @@ export async function updatePackage(home: string, deps: Deps, opts: PackageOptio
   const root = opts.root ?? packageRoot()!, shop = opts.shop ?? realShop(deps.database);
   try { return await attempt(home, deps, root, shop, opts); }
   finally {
-    const s = updateState(home);
-    delete s.running;
-    storeState(home, s);
+    note(deps, () => { const s = updateState(home); delete s.running; storeState(home, s); });
   }
 }
 
 async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts: PackageOptions): Promise<Outcome> {
-  const from = versionIn(root);
+  let from = versionIn(root);
   if (opts.to !== undefined && !VERSION.test(opts.to)) return { status: 'refused', from, message: `${opts.to} is not a release. This copy came from npm and takes releases, such as ${from}.` };
   const to = opts.to ?? await shop.latest();
   if (!newer(to, from)) return { status: 'current', from, to, message: opts.to ? `This copy has ${from} already.` : `Already on the newest release (${from}).` };
@@ -117,8 +127,7 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
   if (prior && !prior.own && !opts.force) {
     return { status: 'bad', from, to, message: `${to} was tried here and put back: ${prior.reason}. It is tried again ${again(prior)}, or now with --force.` };
   }
-  try { accessSync(dirname(root), constants.W_OK); }
-  catch { return { status: 'refused', from, to, message: `${to} is out. OpenRappter lies in ${dirname(root)}, where this user may not write, so it was not taken. The installer puts it in your own folder.` }; }
+  if (!mayWrite(root)) return { status: 'refused', from, to, message: locked(root, to) };
 
   const who = `update-${process.pid}`;
   const held = await free(home, root, who, opts.force);
@@ -126,13 +135,15 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
   if (!takeLease('install', who, 90, `updating to ${to}`, opts.force)) return { status: 'refused', from, to, message: 'Another update or install is running here. Try again when it is done.' };
   let guarded: (() => void) | undefined;
   try {
+    from = versionIn(root); // Another updater may have ended just before this one's turn.
+    if (!newer(to, from)) return { status: 'current', from, to, message: `This copy has ${from} already.` };
     let incoming: string;
     try {
       deps.say(`Fetching ${to} beside the running copy (${from}).`);
       rmSync(stage(root), { recursive: true, force: true });
       incoming = await shop.fetch(to, stage(root));
-      const { stdout } = await exec(process.execPath, [join(incoming, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
-      if (stdout.trim().split('\n').pop() !== to) throw new Error(`it says it is ${stdout.trim().slice(0, 40)}`);
+      const said = await says(incoming);
+      if (said !== to) throw new Error(said ? `it says it is ${said.slice(0, 40)}` : 'it does not start');
       if (await shop.database(root) === 'opens' && await shop.database(incoming) !== 'opens') throw new Error('it cannot open a database here');
     } catch (error) {
       // The network, the disk, npm: nothing yet that says the release is bad.
@@ -144,7 +155,7 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
     }
     const wasRunning = await deps.running(), before = wasRunning ? await deps.reach() : [];
     if (!takeLease('gateway', who, 40 + (opts.soak ?? 90) / 60, `updating to ${to}`, opts.force)) return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
-    if (wasRunning) guarded = deps.guard?.(root);
+    guarded = deps.guard?.(root, !wasRunning);
     try {
       try { swap(root, incoming, kept(root)); }
       catch (error) {
@@ -163,8 +174,10 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
       if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
       return { status: 'build-failed', from, to, message: `${to} was not installed: ${reason}. This computer is still on ${from}.` };
     }
-    storeState(home, { ...updateState(home), packaged: { from, to, at: Date.now() } });
-    journal(home, { event: 'applied', from, to });
+    note(deps, () => {
+      storeState(home, { ...updateState(home), packaged: { from, to, at: Date.now() } });
+      journal(home, { event: 'applied', from, to });
+    });
     if (!wasRunning) return { status: 'updated', from, to, message: `Updated ${from} to ${to}. The gateway was not running, so nothing was restarted.` };
 
     deps.say('Restarting the gateway on the new release.');
@@ -183,10 +196,12 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
       why ??= lost[0];
     } catch (error) { why = `the gateway did not come back (${first(error)})`; }
     if (!why) {
-      journal(home, { event: 'verified', from, to });
-      const s = updateState(home);
-      delete s.bad[to];
-      storeState(home, s);
+      note(deps, () => {
+        journal(home, { event: 'verified', from, to });
+        const s = updateState(home);
+        delete s.bad[to];
+        storeState(home, s);
+      });
       await settled(home, to).catch(() => {});
       return { status: 'updated', from, to, message: `Updated ${from} to ${to}. The gateway answers. The previous release is kept: raptr update --rollback` };
     }
@@ -194,9 +209,7 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
     const done = await putBack(home, deps, root, shop, why, true);
     // Still so on the old release, which answers: then it was those members. It may be tried again soon.
     if (lost.length && done.healthy && regressions(before, await deps.reach().catch(() => [])).some(line => lost.includes(line))) {
-      const s = updateState(home);
-      s.bad[to] = { ...s.bad[to], until: Date.now() + 2 * 3_600_000 };
-      storeState(home, s);
+      note(deps, () => { const s = updateState(home); s.bad[to] = { ...s.bad[to], until: Date.now() + 2 * 3_600_000 }; storeState(home, s); });
     }
     return done;
   } finally {
@@ -211,6 +224,11 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
 async function putBack(home: string, deps: Deps, root: string, shop: Shop, reason: string, ran: boolean): Promise<Outcome> {
   const to = versionIn(root), from = existsSync(kept(root)) ? versionIn(kept(root)) : undefined;
   if (!from) return { status: 'refused', message: 'There is no previous release kept here to return to.' };
+  if (await says(kept(root)) !== from) {
+    const message = `The kept ${from} is not whole, so ${to} stays${reason === ASKED_BACK ? '.' : `, although ${reason}. The installer can put a whole one here.`}`;
+    if (reason !== ASKED_BACK) await deps.notify(`Update to ${to} needs you on ${config(home).lan.name}`, message).catch(() => {});
+    return { status: reason === ASKED_BACK ? 'refused' : 'rolled-back', from, to, message, healthy: false };
+  }
   const wasRunning = ran || await deps.running();
   try { swap(root, kept(root), failed(root)); }
   catch (error) {
@@ -218,11 +236,7 @@ async function putBack(home: string, deps: Deps, root: string, shop: Shop, reaso
     await deps.stop();
     swap(root, kept(root), failed(root));
   }
-  const s = updateState(home);
-  s.bad[to] = { reason, at: Date.now() };
-  delete s.packaged;
-  storeState(home, s);
-  journal(home, { event: 'rolled-back', from, to, reason });
+  // The gateway first: nothing that is only written down may keep it waiting.
   let after = 'The gateway was not running.', healthy = false;
   if (wasRunning) {
     try {
@@ -232,7 +246,14 @@ async function putBack(home: string, deps: Deps, root: string, shop: Shop, reaso
       after = why ? `The previous release is back, but ${why}.` : 'The previous release is back and answering.';
     } catch { after = 'The previous release is back on disk, but the gateway did not start: run raptr gateway start.'; }
   }
-  try { rmSync(failed(root), { recursive: true, force: true }); } catch { /* The next one takes it away. */ }
+  note(deps, () => {
+    const s = updateState(home);
+    s.bad[to] = { reason, at: Date.now() };
+    delete s.packaged;
+    storeState(home, s);
+    journal(home, { event: 'rolled-back', from, to, reason });
+  });
+  if (healthy || !wasRunning) try { rmSync(failed(root), { recursive: true, force: true }); } catch { /* The next one takes it away. */ }
   const message = `${to} was put back to ${from}: ${reason}. ${after}`;
   await deps.notify(`Update to ${to} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
@@ -240,10 +261,13 @@ async function putBack(home: string, deps: Deps, root: string, shop: Shop, reaso
 
 export async function rollbackPackage(home: string, deps: Deps, opts: PackageOptions = {}): Promise<Outcome> {
   const root = opts.root ?? packageRoot()!, who = `update-${process.pid}`;
-  const held = await free(home, root, who, opts.force);
+  const held = await free(home, root, who, opts.force), put = updateState(home).packaged;
   if (held) return { status: 'refused', message: held };
+  if (put && put.to !== versionIn(root) && existsSync(kept(root)) && !opts.force) {
+    return { status: 'refused', message: `This copy became ${versionIn(root)} by other means, and the kept ${versionIn(kept(root))} is from before that. Nothing changed. --force puts it back all the same.` };
+  }
   if (!takeLease('gateway', who, 20, 'returning to the previous release', opts.force)) return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
-  const guarded = await deps.running() ? deps.guard?.(root) : undefined;
+  const guarded = deps.guard?.(root, !await deps.running());
   try { return await putBack(home, deps, root, opts.shop ?? realShop(deps.database), ASKED_BACK, false); }
   finally { guarded?.(); releaseLease('gateway', who); }
 }
@@ -272,8 +296,9 @@ export async function followPackage(home: string, start: (home: string, to: stri
   }
   const to = s.release.version, from = versionIn(root), card = `update-${to}`;
   const wanted = newer(to, from) && !tried(s, to, now) && !s.declined.includes(to);
-  for (const old of await listOpen(home)) if (old.source === 'update' && old.id.startsWith('update-') && old.opts.length > 1 && !(wanted && old.id === card)) await withdraw(old.id, home);
+  for (const old of await listOpen(home)) if (old.source === 'update' && old.id.startsWith('update-') && old.opts.length > 1 && !(wanted && mayWrite(root) && old.id === card)) await withdraw(old.id, home);
   if (!wanted) return [];
+  if (!mayWrite(root)) return [locked(root, to)]; // Nobody is asked for a yes that leads nowhere.
   const answer = await readAnswer(card, home);
   if (answer?.choice === notNow) {
     s = updateState(home); s.declined.push(to); storeState(home, s);

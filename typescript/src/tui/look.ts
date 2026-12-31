@@ -125,6 +125,12 @@ export function listed(all: Step[], most: number, wide: number): string[] {
 }
 const firstRow = (text: string) => clean(text).split('\n')[0];
 
+/** The last lines a command printed so far. Of a line that is written over again and again, as it stands now. */
+export function lastLines(text: string, most: number, wide: number): string[] {
+  const rows = clean(text.replace(/\r\n/g, '\n').split('\n').map(row => row.replace(/\r+$/, '').split('\r').at(-1)).join('\n')).split('\n').filter(row => row.trim());
+  return rows.slice(Math.max(0, rows.length - Math.max(0, most))).map(row => chalk.dim(cut(`    ${row}`, wide)));
+}
+
 /** The raptor. It blinks now and then, and runs while it works. */
 export const BESIDE = 16;
 export function raptor(turn: number, works: boolean, name: string): string[] {

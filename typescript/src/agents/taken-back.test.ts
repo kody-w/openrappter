@@ -66,4 +66,12 @@ it.skipIf(!posix)('keeps links as they are, and does not follow a new one', asyn
   expect((await takeBack(list)).kept).toEqual([at('a.txt')]); expect(read('moved')).toBe('1 two');
 });
 
+it.skipIf(!posix || process.getuid?.() === 0)('takes back a good change before one that was refused, and a file with two names', async () => {
+  symlinkSync(dir, at('here'));
+  const list = await turn(async () => { await edit('a.txt', 'one', '1'); await edit('here/a.txt', 'two', '2'); chmodSync(at('a.txt'), 0o444); await write('a.txt', 'refused'); });
+  expect(list).toHaveLength(2); chmodSync(at('a.txt'), 0o640); const { ino } = statSync(at('a.txt'));
+  expect(await takeBack(list)).toEqual({ ...nothing, back: [at('here/a.txt')] });
+  expect(read('a.txt')).toBe('one two'); expect(statSync(at('a.txt')).ino).toBe(ino); expect(statSync(at('a.txt')).mode & 0o777).toBe(0o640);
+});
+
 it('keeps nothing where nobody can take it back', async () => { await edit('a.txt', 'one', '1'); expect(read('a.txt')).toBe('1 two'); });

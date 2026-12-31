@@ -178,7 +178,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
   /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
-  const wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
+  let since = Date.now(); const wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
   /** The settings let it ask nobody, so nothing that would ask runs. */
   const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
@@ -187,7 +187,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (fine.has(command)) return true;
     if (auto.on && !never) {
       const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
-      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
       if (busy?.doing === 'Looking it over') busy.doing = was;
       if (turn.over) return undefined;
       if (stop.aborted) return false;
@@ -297,7 +297,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; // What was allowed there is not allowed here.
+  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; since = Date.now(); // What was allowed there is not allowed here.
     asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */

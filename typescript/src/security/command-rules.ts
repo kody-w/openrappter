@@ -122,7 +122,7 @@ const CODE = /rmtree|unlink|\.remove\(|\brm(?:dir)?(?:Sync)?\(|environ|getenv|\b
 const AGAIN = /^(?:\.\/)?(?:[\w-][\w.-]*\/)*(?:node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.next|\.turbo|\.parcel-cache|\.nyc_output|coverage|dist|build|target|\.venv|venv)(?:\/|$)/;
 
 /** What is known besides the command: where it runs, what the person typed, and which files the AI made. */
-export interface About { folder: string; person: string; made: Set<string> }
+export interface About { folder: string; person: string; made: Set<string>; /** When they began to talk. What came to be since then is no file of before. */ since?: number }
 interface Here { about?: About; /** Where it is by now. Undefined: that is not sure. */ at?: string; deep: number; /** More words come in that do not stand here. */ unseen?: boolean }
 
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
@@ -138,7 +138,7 @@ function touches(file: string, how: string, { about, at }: Here): string | undef
   if (/[*?[{$~]/.test(file) || (at === undefined && !isAbsolute(file))) return `it would ${how} something, and which file cannot be read off it`;
   if (!about || !file) return undefined;
   const path = resolve(at!, file); if (/^\/(?:usr|bin|sbin|opt|Applications|System|Library)\//.test(path)) return THIS;
-  if (!there(path) || about.made.has(path) || spoken(path, about)) return undefined;
+  if (!there(path) || about.made.has(path) || (about.since && lstatSync(path).birthtimeMs > about.since) || spoken(path, about)) return undefined;
   const own = relative(about.folder, path); return AGAIN.test(own) && own.includes('/') && !kept(path, about.folder) ? undefined : `it would ${how} ${file.slice(0, 60)}`;
 }
 /** Whether a folder may go because tools make it again, and really lies below the one it works in. */
@@ -296,6 +296,7 @@ function textAsks(text: string, here: Here): string | undefined {
   const all = parts(text); if (!all?.length) return READ;
   // Where it is stays known only outside of loops and the like, and is lost with whatever a `cd` may not reach.
   let { at } = here, sure = true, moves = false, group = false; const plain = !all.some(({ words }) => /^(?:if|then|else|elif|for|while|until|do|case|[{}!]|function)$/.test(words[0] ?? ''));
+  const outside: { at: string | undefined; sure: boolean; moves: boolean }[] = [];
   for (const [n, one] of all.entries()) {
     const looked = [...telling(one), ...one.into.map(({ file }) => file), ...one.from, one.given ?? ''].join(' ');
     for (const [sign, why] of ANYWHERE) if (sign.test(looked)) return why;
@@ -303,7 +304,12 @@ function textAsks(text: string, here: Here): string | undefined {
     // `cat <<'EOF' | python3` is the same as `python3 <<'EOF'`.
     const before = all[n - 1]; if (one.fed && before?.given !== undefined && before.words.length === 1 && before.words[0] === 'cat' && !before.into.length) one.given ??= before.given;
     if (one.fed && (/\(/.test(one.before) || /^(?:if|while|until|for|do|then|[{!])$/.test(one.words[0] ?? ''))) group = true; if (group) one.fed = true;
-    if (moves && (/[()]|(?<!&)&(?!&)/.test(one.before) || (!sure && !/^(?:&&|\|)\n*$/.test(one.before)))) at = undefined;
+    // What is done within ( and ) moves nobody outside.
+    for (const sign of one.before.split(/([()])/).filter(Boolean)) {
+      if (sign === '(') outside.push({ at, sure, moves });
+      else if (sign === ')') ({ at, sure, moves } = outside.pop() ?? { at: undefined, sure: false, moves: true });
+      else if (moves && (/(?<!&)&(?!&)/.test(sign) || (!sure && !/^(?:&&|\|)\n*$/.test(sign)))) at = undefined;
+    }
     const now = { ...here, at }, why = programAsks(one, now); if (why) return why;
     for (const { file, adds } of one.into) { const it = adds ? /[*?[{$~]/.test(file) ? touches(file, 'write to', now) : undefined : touches(file, 'write over', now); if (it) return it; }
     const [name, to = ''] = one.words;

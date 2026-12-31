@@ -30,8 +30,8 @@ export type Judge = (messages: Message[], signal: AbortSignal) => Promise<string
 const SECONDS = 30;
 
 /** Whether it may run without the person. `true`, or why they are asked. */
-export async function mayRunAlone(command: string, about: { folder: string; person: string[]; pasted?: string[]; done: string[] }, judge: Judge, stop: AbortSignal): Promise<true | string> {
-  const rule = alwaysAsks(command, { folder: about.folder, person: about.person.join('\n'), made: madeBy(about.done, about.folder) }); if (rule) return rule;
+export async function mayRunAlone(command: string, about: { folder: string; person: string[]; pasted?: string[]; done: string[]; since?: number }, judge: Judge, stop: AbortSignal): Promise<true | string> {
+  const rule = alwaysAsks(command, { folder: about.folder, person: about.person.join('\n'), made: madeBy(about.done, about.folder), since: about.since }); if (rule) return rule;
   const done: string[] = []; let room = 24_000;
   for (const one of [...about.done].reverse()) { if (one.length > room) { done.unshift('[more was done before this, and is not shown]'); break; } room -= one.length; done.unshift(one); }
   const short = (all: string[]) => all.slice(-6).map(one => one.length > 4000 ? `${one.slice(0, 4000)} [cut here]` : one), person = short(about.person), pasted = short(about.pasted ?? []);

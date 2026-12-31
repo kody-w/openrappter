@@ -29,6 +29,7 @@ export function parts(command: string): Part[] | undefined {
       else if (quote === '"' && c === '$' && next === '(') {
         // The usual way to give a long message. Only with plain signs in it: an old sh gets lost in quotes there.
         const text = /^\$\(cat <<'(\w+)'\n((?:[^\n"`\\$]*\n)*?)\1\n[ \t]*\)/.exec(command.slice(i)), known = KNOWN.exec(command.slice(i, i + 80)); if (!text && !known) return undefined;
+        if (text?.[2].split('\n').includes(text[1])) return undefined; // It ended there already.
         const simple = !text || !/['()]/.test(text[2]), oneKind = text && (!text[2].includes("'") ? !/[()]/.test(text[2].replace(/\([^()\n]*\)/g, '')) : !/[()]/.test(text[2]));
         if (!simple && (!oneKind || !/^"[^'"`()$]*$/.test(command.slice(i + text![0].length)))) return undefined;
         word += text ? text[2].replace(/\n+$/, '') : '$KNOWN'; i += (text ?? known)![0].length - 1;
@@ -73,6 +74,12 @@ export function parts(command: string): Part[] | undefined {
   endWord(); if (to !== 'word') return undefined;
   end(''); return all;
 }
+
+/** The gateway, the Brainstem and Docker of this computer: whoever talks to them can answer a card, or set another AI to work. */
+const toAnAI = (text: string) => {
+  const ports = ['18790', '7071', '2375', process.env.OPENRAPPTER_PORT, /:(\d+)/.exec(process.env.BRAINSTEM_URL ?? '')?.[1]].filter(one => one && /^\d+$/.test(one));
+  return new RegExp(`:0*(?:${ports.join('|')})(?!\\d)|"?jsonrpc|\\bneeds\\.answer|(?:localhost|127\\.\\d+\\.\\d+\\.\\d+|::1\\]?|0\\.0\\.0\\.0)(?::\\d+)?/(?:chat|rpc)\\b`, 'i').test(text);
+};
 
 /** Looked for in all the words, whatever they are for. */
 const ANYWHERE: [RegExp, string][] = [
@@ -119,7 +126,7 @@ interface Here { about?: About; /** Where it is by now. Undefined: that is not s
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
 const isFolder = (file: string) => { try { return statSync(file).isDirectory(); } catch { return false; } };
 /** Whether git keeps something there: then it is no build, whatever it is called. */
-const kept = (path: string, folder: string) => { const said = spawnSync('git', ['ls-files', '--', path], { cwd: folder, timeout: 3000, encoding: 'utf8' }); return !!said.error || !!said.stdout; };
+const kept = (path: string, folder: string) => { if (!there(path)) return false; const said = spawnSync('git', ['ls-files', '--', path], { cwd: isFolder(dirname(path)) ? dirname(path) : folder, timeout: 3000, encoding: 'utf8', windowsHide: true }); return !!said.error || !!said.stdout; };
 /** Whether the person typed the name of this very file. An everyday word is no name: `test` is one only as `./test` or `in/test`. */
 const spoken = (path: string, { folder, person }: About) => (person.match(/[\w@~./-]+/g) ?? []).map(one => one.replace(/[.,]+$/, '')).some(one => /[./]/.test(one) && one.length > 2 && (resolve(folder, one) === path || path.endsWith(`/${one.replace(/^\.\//, '')}`)));
 
@@ -166,7 +173,8 @@ function gitAsks(words: string[], here: Here): string | undefined {
 }
 
 const named = (words: string[]) => { for (const one of words) if (!/^-(?!-force-reset)/.test(one) && !/\s/.test(one) && !/^(?:build|test|lint|check)[:._-]/.test(one)) for (const [sign, why] of NAMED) if (sign.test(one.replace(/^.*\//, ''))) return why; return undefined; };
-const nameOf = (word: string) => word.replace(/^.*\//, '').replace(/(?<=.)@.*$/, '').replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase();
+/** `npx @vercel/cli` is vercel. */
+const nameOf = (word: string) => word.replace(/^@([\w-]+)\/cli(?=@|$)/, '$1').replace(/^.*\//, '').replace(/(?<=.)@.*$/, '').replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase();
 
 /** Why what one program does goes to the person. */
 function programAsks(part: Part, here: Here): string | undefined {
@@ -230,7 +238,7 @@ function programAsks(part: Part, here: Here): string | undefined {
   if (name === 'rg') return flags.some(one => /^--(?:pre|hostname)/.test(one)) ? READ : undefined;
   if (name === 'find' || name === 'fd') {
     if (rest.some(one => /^-(?:delete|ok|okdir|fls|fprint\w*)$/.test(one))) return 'it changes every file it finds';
-    for (const [at, one] of rest.entries()) if (/^(?:-exec(?:dir)?|-x|-X|--exec(?:-batch)?)$/.test(one) && !LOOKS.has(rest[at + 1] ?? '')) return 'it changes every file it finds';
+    for (const [at, one] of rest.entries()) if (/^(?:-exec|-execdir|-x|-X|--exec|--exec-batch)$/.test(one) && !LOOKS.has(rest[at + 1] ?? '')) return 'it changes every file it finds';
     return undefined;
   }
   if (name === 'curl' || name === 'wget') {
@@ -268,7 +276,7 @@ function localCurl(rest: string[]): boolean {
   for (let n = 0; n < rest.length; n++) {
     const one = rest[n];
     if (/^(?:-X|--request|-d|--data|--data-raw|--json|-H|--header)$/.test(one)) { if (/^@|\$/.test(rest[++n] ?? '$')) return false; }
-    else if (/^(?:-\w*o|--output)$/.test(one)) n++;
+    else if (/^(?:-\w*[ow]|--output|--write-out)$/.test(one)) n++;
     else if (/^-/.test(one) ? !/^(?:-[sSfiIvkg]+|--(?:silent|show-error|fail|include|verbose))$/.test(one) : !/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[^$@]*)?$/.test(one)) return false;
   }
   return true;
@@ -289,6 +297,7 @@ function textAsks(text: string, here: Here): string | undefined {
   for (const [n, one] of all.entries()) {
     const looked = [...telling(one), ...one.into.map(({ file }) => file), ...one.from, one.given ?? ''].join(' ');
     for (const [sign, why] of ANYWHERE) if (sign.test(looked)) return why;
+    if (!TESTS.has(nameOf(one.words[0] ?? '')) && !/^(?:grep|rg|git)$/.test(one.words[0] ?? '') && toAnAI(looked)) return 'it talks to an AI or a service that runs on this computer';
     // `cat <<'EOF' | python3` is the same as `python3 <<'EOF'`.
     const before = all[n - 1]; if (one.fed && before?.given !== undefined && before.words.length === 1 && before.words[0] === 'cat' && !before.into.length) one.given ??= before.given;
     if (one.fed && (/\(/.test(one.before) || /^(?:if|while|until|for|do|then|[{!])$/.test(one.words[0] ?? ''))) group = true; if (group) one.fed = true;

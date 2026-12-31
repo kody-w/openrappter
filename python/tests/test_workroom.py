@@ -25,7 +25,7 @@ def top(tmp_path, monkeypatch):
     at = tmp_path / "project"
     at.mkdir()
     git(at, "init", "-q", "-b", "main")
-    git(at, "remote", "add", "origin", "https://someone@github.com/Example/Project.git")  # Never asked.
+    git(at, "remote", "add", "origin", "https://" + "someone@" + "github.com/Example/Project.git")  # Never asked. The name must not get into a room.
     (at / "src").mkdir()
     (at / "src/a.txt").write_text("".join(f"line {n}\n" for n in range(20)))
     (at / "src/b.txt").write_text("b\n")

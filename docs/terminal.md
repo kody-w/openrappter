@@ -17,7 +17,9 @@ It looks at your files, changes them and says what it does while it does it. Bef
 | `/rars` `/claude` `/pi` | [The other AIs](rars.md). One of them has the terminal until you leave it. |
 | `/status` `/doctor` … | Every other command of raptr. |
 
-**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent, also in earlier sessions in this folder, and Ctrl+R finds it by its words. Shift+Tab switches to planning: it looks and answers with a plan, and nothing it could change runs until you press Shift+Tab again. What already runs when you press it goes on. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
+**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent, also in earlier sessions in this folder, and Ctrl+R finds it by its words. Shift+Tab switches to planning: it looks and answers with a plan, and nothing it could change runs until you press Shift+Tab again. What already runs when you press it goes on.
+
+`/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
 
 ## For scripts and other AIs
 

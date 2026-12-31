@@ -140,6 +140,12 @@ it('stays on only when the person says so', async () => {
 
 it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });
 
+it('never takes a model of a cloud for one that runs on this computer', async () => {
+  const ollama = { name: 'Ollama', url: 'http://127.0.0.1:11434/v1', models: ['gpt-oss:120b-cloud', 'qwen3.5:cloud', 'qwen3:4b'] };
+  expect((await go({ found: { here: [ollama] }, say: ['hi'] })).local?.model).toBe('qwen3:4b');
+  expect((await go({ found: { here: [{ ...ollama, models: ollama.models.slice(0, 2) }] }, say: ['later'] })).local).toBeUndefined();
+});
+
 it('keeps "only my own model" and the sharing when that model fails and another steps in', async () => {
   const { local, lines } = await go({ found: { here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
   expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.

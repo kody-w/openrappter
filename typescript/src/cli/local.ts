@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { PACK, sharedModels } from '../lan/model.js';
+import { inCloud } from '../providers/local-model.js';
 import { localHome, localSettings, saveLocal } from '../providers/local-settings.js';
 import { download, find, first, getOllama, hasOllama, MODELS, pick, PLACES, test, thisComputer } from '../local-setup.js';
 
@@ -62,7 +63,7 @@ export function registerLocalCommand(program: Command): void {
   cmd.command('setup').description('Choose a model that fits this computer, download it with Ollama and use it').option('--model <name>', 'Another of Ollama\'s models')
     .option('--only', 'Never ask the cloud: no account needed').option('--yes', 'Download without asking').action(told(async (o: { model?: string; only?: boolean; yes?: boolean }) => {
       // Our copy of it would have a name that says nothing of a cloud.
-      if (o.model && /[:-]cloud$/i.test(o.model)) throw new Error(`${o.model} runs in Ollama's cloud, so there is nothing to download. To send your questions there: raptr local use --model ${o.model}`);
+      if (o.model && inCloud(o.model)) throw new Error(`${o.model} runs in Ollama's cloud, so there is nothing to download. To send your questions there: raptr local use --model ${o.model}`);
       const { memoryGb, freeGb } = thisComputer(), choice = o.model ? MODELS.find(m => m.model === o.model) ?? { model: o.model, gb: undefined } : pick(memoryGb, freeGb);
       if (!choice) throw new Error(`no model fits: ${freeGb.toFixed(0)} GB are free, and the smallest needs ${MODELS[0].gb} GB with 10 GB left over`);
       if (!await hasOllama()) throw new Error(`Ollama is not running. Install it first: ${getOllama}`);

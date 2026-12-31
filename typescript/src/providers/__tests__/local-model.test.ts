@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotProvider, ModelClosedError } from '../copilot.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel } from '../local-model.js';
+import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel, talkers } from '../local-model.js';
 import { localSettings, saveLocal } from '../local-settings.js';
 import { modelUnavailable } from '../../gateway/later.js';
 import { download, pick } from '../../local-setup.js';
@@ -35,7 +35,14 @@ it('with only an address, takes a model that runs there and can talk, and no clo
   };
   expect(await asks(['gpt-oss:120b-cloud', 'nomic-embed-text', 'qwen3:4b'])).toBe('qwen3:4b');
   expect(await asks(['gpt-oss:120b-cloud', 'qwen3:4b'], 'gpt-oss:120b-cloud')).toBe('gpt-oss:120b-cloud');
-  await expect(asks(['gpt-oss:120b-cloud'])).rejects.toThrow('it offers only gpt-oss:120b-cloud. To use one of these, name it');
+  await expect(asks(['gpt-oss:120b-cloud'])).rejects.toThrow(`To send your questions there: raptr local use ${url} --model gpt-oss:120b-cloud`);
+  expect(await asks(['gpt-oss:120b-cloud', 'deepseek-ocr:3b'])).toBe('deepseek-ocr:3b'); // The only one that runs there.
+});
+
+it('knows by its name what cannot hold a conversation, by whole words and not by folders', () => {
+  const no = ['nomic-embed-text', 'mxbai-embed-large:latest', 'bge-reranker-v2-m3', 'whisper-large-v3', 'olmOCR-7b', 'deepseek-ocr:3b', 'me/kokoro-tts', 'clip-vit', 'text-embedding-3', 'qwen3.5:cloud', 'gpt-oss:120b-cloud'];
+  const yes = ['eclipse-7b', 'democracy-7b', 'socratic-llama-3:8b', '/Users/me/clips/qwen3-4b.gguf', 'D:\\ocr\\llama.gguf', 'x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS', 'cloud-llama:7b', 'qwen3:4b'];
+  expect(talkers(no)).toEqual([]); expect(talkers(yes)).toEqual(yes);
 });
 
 describe('a local model as the backup', () => {

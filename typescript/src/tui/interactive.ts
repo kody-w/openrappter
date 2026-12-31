@@ -396,8 +396,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
     // Somebody else may have written what was pasted.
-    let own = typed; for (const text of [...line.pasted].sort((a, b) => b.length - a.length)) if (own.includes(text)) { own = own.replaceAll(text, '[pasted text]'); pasted.push(text); }
-    wishes.push(own); held = 0; questions++; got = []; todo = []; asked ||= typed;
+    const own = line.typedIn(typed); pasted.push(...own.pasted); wishes.push(own.typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
     const { text, read } = withFiles(told, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = `${beside ? `${beside}\n` : ''}${text}${plan.on ? `\n\n${PLAN}` : ''}`;

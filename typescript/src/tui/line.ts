@@ -13,6 +13,7 @@ export class Line {
   private at = 0;
   private back: number | undefined;
   private draft: string[] = [];
+  private draftPastes: string[] = [];
   private pasting: string | undefined;
   private killed: string[] = [];
   /** Long pastes: what stands in the line for each, as one letter, and the text itself. */
@@ -25,7 +26,7 @@ export class Line {
   }
 
   get value() { return this.text.join(''); }
-  set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; }
+  set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; this.pastes = this.heldBefore(text); }
   /** It begins with a long paste: so what that begins with was not typed, and cannot be seen. */
   get pastedFirst() { return this.folded.has(this.text.find(one => one.trim()) ?? ''); }
   /** What stands before the cursor. */
@@ -33,12 +34,21 @@ export class Line {
   /** What was sent before and holds these words, the newest first. */
   sent(words: string): string[] { return [...new Set([...this.earlier].reverse())].filter(one => one.toLowerCase().includes(words.toLowerCase())).slice(0, 50); }
   insert(text: string) { this.put(graphemes(text)); }
-  private put(letters: string[]) { this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
-  /** All that was pasted, for whoever has to tell it from what was typed. */
-  readonly pasted = new Set<string>();
+  private put(letters: string[]) { if (!this.text.length) this.pastes = []; this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
+  /** What was pasted into the line as it is now, and into those sent before. Somebody else may have written it. */
+  private pastes: string[] = [];
+  private killedPastes: string[] = [];
+  private readonly sentPastes = new Map<string, string[]>();
+  private heldBefore(text: string): string[] { return /^\s*(?:\/\S*)?\s*$/.test(text) ? [] : this.sentPastes.get(text.trim()) ?? [text]; } // Of a session before nobody knows any more.
+  /** What of a line that was sent the person typed, and what was pasted. A line whose paste was changed is all pasted: nobody can tell any more. */
+  typedIn(said: string): { typed: string; pasted: string[] } {
+    let typed = said.trim(); const pasted = [...new Set(this.sentPastes.get(typed) ?? [])].map(one => one.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const one of pasted) { if (!typed.includes(one)) return { typed: '[pasted text]', pasted: [said.trim()] }; typed = typed.replaceAll(one, '\0'); }
+    return { typed: typed.replaceAll('\0', '[pasted text]'), pasted };
+  }
   private paste(text: string) {
-    if (text.trim().length >= 12) this.pasted.add(text.trim());
     if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
+    this.pastes = [...this.pastes, text];
   }
   private fold(text: string): string {
     const lines = text.split('\n').length;
@@ -51,6 +61,7 @@ export class Line {
   take(): string {
     const said = this.text.map(one => this.folded.get(one) ?? one).join('');
     if (this.text.some(one => this.folded.has(one))) for (const one of [said, said.trim()]) this.asShown.set(one, this.text); else { this.asShown.delete(said); this.asShown.delete(said.trim()); }
+    this.sentPastes.set(said.trim(), this.pastes);
     if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
 
   private word(step: -1 | 1) {
@@ -63,12 +74,12 @@ export class Line {
   }
   private start() { const at = this.text.lastIndexOf('\n', this.at - 1); return this.at ? at + 1 : 0; }
   private end() { const at = this.text.indexOf('\n', this.at); return at < 0 ? this.text.length : at; }
-  private kill(from: number, to: number) { this.killed = this.text.splice(from, to - from); this.at = from; }
+  private kill(from: number, to: number) { this.killed = this.text.splice(from, to - from); this.killedPastes = this.pastes; this.at = from; }
   private older(step: -1 | 1): boolean {
-    if (this.back === undefined) { if (step > 0 || !this.earlier.length) return false; this.draft = this.text; this.back = this.earlier.length; }
+    if (this.back === undefined) { if (step > 0 || !this.earlier.length) return false; this.draft = this.text; this.draftPastes = this.pastes; this.back = this.earlier.length; }
     const next = this.back + step;
     if (next < 0) return false;
-    if (next >= this.earlier.length) { this.back = undefined; this.text = this.draft; this.at = this.text.length; return true; }
+    if (next >= this.earlier.length) { this.back = undefined; this.text = this.draft; this.pastes = this.draftPastes; this.at = this.text.length; return true; }
     this.back = next; this.value = this.earlier[next]; return true;
   }
   /** A line up or down in what is written; at its edge, what was sent before. */
@@ -105,7 +116,7 @@ export class Line {
       case 'u': this.kill(this.start(), this.at); return 'redraw';
       case 'k': { const from = this.at; this.kill(from, this.end()); return 'redraw'; }
       case 'w': this.kill(this.word(-1), this.at); return 'redraw';
-      case 'y': this.put(this.killed); return 'redraw';
+      case 'y': this.put(this.killed); this.pastes = [...this.pastes, ...this.killedPastes]; return 'redraw';
       case 'b': this.at = Math.max(0, this.at - 1); return 'redraw';
       case 'f': this.at = Math.min(this.text.length, this.at + 1); return 'redraw';
       case 'p': this.vertical(-1); return 'redraw';

@@ -28,8 +28,9 @@ const oneOf = (all: string[]) => all.sort((a, b) => b.length - a.length).join('|
 const inWords = (from: number, to: number, step = 1) => oneOf(Object.keys(NUMBERS).filter(word => !/^(?:an?|half)\b/.test(word) && NUMBERS[word] >= from && NUMBERS[word] <= to && NUMBERS[word] % step === 0));
 const HOUR = inWords(1, 12);
 /** What is left begins with a time in words: "nine to five pm" is a stretch, not nine o'clock to do "five pm". */
-const TIME_LEFT = new RegExp(String.raw`^(?:(?:${HOUR})(?: (?:${inWords(10, 55, 5)}|to)(?![\w-])| ?o'?clock| ?[ap]\.?m\b|$)|half past |(?:a )?quarter (?:past|to) )`, 'i');
-const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|(?:\d{1,2}|${inWords(5, 25, 5)}) (?:past|to)) (?:(?<bare2>\d{1,2}|${HOUR})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?|at (?<spoken>${HOUR})(?: (?<minutes>${inWords(10, 55, 5)})| ?o'?clock)?(?: ?(?<half3>[ap]\.?m\b\.?))?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
+const TIME_LEFT = new RegExp(String.raw`^(?!one to one\b)(?:(?:${HOUR})(?: (?:${inWords(10, 55, 5)}|to)(?![\w-])| ?o'?clock| ?[ap]\.?m\b|$)|(?:half|(?:a )?quarter|${inWords(5, 25, 5)}) (?:past|to) |(?:noon|midnight)\b)`, 'i');
+// Figures and words are not mixed around "to": "at 9 to one to one with Kim" is no nine minutes to one.
+const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)(?= (?:\d|noon|midnight))|(?:${inWords(5, 25, 5)}) (?:past|to)) (?:(?<bare2>\d{1,2}|${HOUR})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?|at (?<spoken>${HOUR})(?: (?<minutes>${inWords(10, 55, 5)})| ?o'?clock)?(?: ?(?<half3>[ap]\.?m\b\.?))?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
 const DAY = String.raw`(?:(?<near>today|tonight|tomorrow(?: (?<part>morning|afternoon|evening|night))?|this (?<now>morning|afternoon|evening))|(?:on |next |this )?(?<weekday>${DAYS.join('|')})(?: (?<part2>morning|afternoon|evening|night))?|(?:on )?(?:the )?(?:(?<m1>${month})\.? (?<d1>\d{1,2})(?:st|nd|rd|th)?|(?<d2>\d{1,2})(?:st|nd|rd|th)?(?: of)? (?<m2>${month})\b\.?)(?:,? (?<year>20\d{2}))?|(?:on )?(?<iso>20\d{2}-\d{2}-\d{2}))`;
 const SPAN = String.raw`in (?<count>\d{1,4}|${oneOf(Object.keys(NUMBERS))}) ?(?<unit>minutes?|mins?|m|hours?(?<plus> and a half)?|hrs?|h|days?|d|weeks?|w)(?: from now)?`;
 /** Each group can stand in only one place of one pattern, so there is one pattern for each order. */
@@ -128,9 +129,9 @@ export function timeOrHalf(words: string, now = new Date()): Date | 'half' | und
 export const timeFrom = (words: string, now = new Date()) => { const it = timeOrHalf(words, now); return it === 'half' ? undefined : it; };
 
 const ASKS = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*(?:remind me|set (?:me )?a reminder)\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i;
-const SPOKEN_AT = new RegExp(String.raw`\bat (?:(?:half|(?:a )?quarter|${inWords(5, 25, 5)}) (?:past|to) |(?:${HOUR})(?: (?:${inWords(10, 55, 5)})| ?o'?clock| ?[ap]\.?m\b\.?)?(?: in the \w+| at night)?[.!?]*$)`, 'i');
+const SPOKEN_AT = new RegExp(String.raw`\bat (?:(?:half|(?:a )?quarter|${inWords(5, 25, 5)}) (?:past|to) |(?:${HOUR})(?: (?:${inWords(10, 55, 5)})| ?o'?clock)?(?: ?[ap]\.?m\b\.?)?(?: in the \w+| at night)?[.!?]*$)`, 'i');
 /** "What Kim said at ten" is over: that is a question to the memory. */
-const REMEMBERED = /^(?:about|for) (?:what|who|when|where|how|why|which|whose)\b(?! to\b)|\b(?:yesterday|ago|last (?:night|week|month|\w+day)|said|told|happened|talked|(?:we|you|i|they|he|she|it) (?:had|did|was|were|made|saw|went))\b/i;
+const REMEMBERED = /^(?:about|for) (?:what|who|when|where|how|why|which|whose)\b(?! to\b)|\b(?:yesterday|ago|last (?:night|week|month|\w+day)|said|told|happened|talked|(?:we|you|i|they|he|she|it) (?:had|did|was|were|made|saw|went|\w+ed))\b/i;
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
  * wifi code": those ask the memory. */
 export function isReminder(message: string): boolean {
@@ -147,9 +148,12 @@ const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|bet
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
 const LEFT = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])(?<rest>[^]*)`, 'i');
 /** "Look at one of the houses" and "look at two houses" name no time; "at three and Ann at four" does. What comes after is looked at too. */
-const THING = /^ (?!(?:and|or|on|in|at|about|with|to|for|from|until|till|before|after|that|because|but|then|so|by|if|when|while|this|next|every|each)\b)[a-z]/i;
+const THING = /^ (?!(?:and|or|on|in|at|about|with|to|for|from|until|till|before|after|that|because|but|then|so|by|if|when|while|this|next|every|each|also|plus|as|since|sharp)\b)[a-z]/i;
 const ANOTHER = { test: (text: string): boolean => {
-  for (let g = LEFT.exec(text)?.groups; g; g = LEFT.exec(g.rest)?.groups) if (!g.spoken || g.minutes || g.half3 || !THING.test(g.rest)) return true;
+  for (let it = LEFT.exec(text); it; it = LEFT.exec(it.groups!.rest)) {
+    const g = it.groups!, said = it[0].slice(0, it[0].length - g.rest.length);
+    if (!g.spoken || g.minutes || g.half3 || /clock|\bin the |at night$/i.test(said) || !THING.test(g.rest)) return true;
+  }
   return false;
 } };
 
@@ -183,7 +187,6 @@ const LABEL = String.raw`(?: (?:to|for|called) (?<label>.+))?`;
 const TIMERS = [String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?|an? )?timer(?: (?:for|of|to|in))? ${LONG}${LABEL}`, String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the )?|an? )?${LONG} timer${LABEL}`].map(one => new RegExp(`${PLEASE}${one}$`, 'i'));
 /** An alarm goes off at a time of day, and somebody asks for it: "the alarm at 3 am" is a sentence about one. */
 const ALARM = new RegExp(String.raw`${PLEASE}(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?alarm(?: clock)?(?: to go off)?|(?<wake>wake me(?: up)?)) (?<rest>.+)$`, 'i');
-const ONE_TO = new RegExp(String.raw`\b(\d{1,2}) to (?:\d|noon|midnight|${HOUR})`, 'i');
 const OFTEN = /\b(?:every|each|daily|weekly|weekdays?|weekends?)\b/i;
 /** What is no name for a timer: a time that is left over, or a number that may be one. */
 const PARTS = 'morning|afternoon|evening|night';
@@ -219,7 +222,7 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
     const when = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
     if (!when) continue;
     if (all !== said) return 'again';
-    const before = ONE_TO.exec(said)?.[1]; // "7 to 8 am" is a stretch of time, "10 to 8" is not.
+    const before = /\b(\d{1,2}) to (?:\d|noon|midnight)/i.exec(said)?.[1]; // "7 to 8 am" is a stretch of time, "10 to 8" is not.
     const left = before && !['5', '10', '20', '25'].includes(before) || /^(?:at )?(?:5|10|five|ten) to (?:5|five|noon|midnight)$/i.test(said) ? 'unclear' : leftOver(label);
     if (left) return left;
     return when === 'half' ? when : { what: label || (it.wake ? 'wake up' : 'your alarm'), when, kind: 'alarm' };

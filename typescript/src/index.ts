@@ -471,7 +471,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       log(`${EMOJI} Telegram ← ${incoming.senderName}: ${incoming.content}`);
 
       let reply = await chatReply(assistant, {
-        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender,
+        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender, by: incoming.senderName,
       });
       // Strip |||VOICE||| delimiter — only send the formatted part
       const voiceIdx = reply.indexOf('|||VOICE|||');

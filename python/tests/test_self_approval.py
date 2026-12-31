@@ -15,7 +15,7 @@ from openrappter.agents.shell_agent import ShellAgent
 from openrappter.security.exec_safety import ExecSafety
 from openrappter.security.git_places import git_place
 from openrappter.security.git_safety import shell_words
-from openrappter.security.protected_files import is_protected_file
+from openrappter.security.protected_files import is_protected_file, one_spelling, unplaced
 
 
 @pytest.fixture
@@ -64,6 +64,17 @@ def test_no_file_the_settings_name_and_not_the_running_code(home, monkeypatch, t
     assert is_protected_file(needs.__file__)
     (home / "config.json").write_text("{ not json")
     assert write(outside / "later.md")["blocked"]
+
+
+def test_one_place_has_one_spelling_and_what_has_none_is_protected():
+    assert one_spelling("\\\\?\\C:\\a\\b") == "C:\\a\\b"
+    assert one_spelling("\\\\?\\UNC\\nas\\work\\b") == "\\\\nas\\work\\b"
+    for path in ["C:\\a", "\\\\nas\\work\\b", "/home/x", "/a/\\\\?\\C:\\b"]:
+        assert one_spelling(path) == path and not unplaced(path), path
+    for path in ["\\\\?\\Volume{1}\\a", "\\\\.\\C:\\a", "\\\\localhost\\C$\\a", "\\\\nas\\d$", "C:\\$Extend\\$Deleted\\1"]:
+        assert unplaced(one_spelling(path)), path
+    for path in ["\\\\nas\\work$\\a", "C:\\$Extended\\a"]:
+        assert not unplaced(path), path
 
 
 def test_loaded_alone_it_writes_nothing_in_the_home(home, monkeypatch, tmp_path_factory):

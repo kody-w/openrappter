@@ -18,9 +18,19 @@ if _CODE.name == 'python' and (_CODE.parent / 'typescript').is_dir():
     _CODE = _CODE.parent  # A checkout: the other runtime beside this one is code too.
 
 
+def one_spelling(path: str) -> str:
+    """Windows writes one place in several ways, and realpath can give back the long one. Paths of other systems stay as they are."""
+    return re.sub(r'^\\\\\?\\(?:(UNC\\)|(?=[A-Za-z]:))', lambda m: '\\\\' if m[1] else '', path, flags=re.I)
+
+
+def unplaced(path: str) -> bool:
+    """A path of Windows that does not say where in the person's folders it lies: a device, a whole drive as a share, a file on its way out."""
+    return re.match(r'\\\\[?.]\\|\\\\[^\\]+\\[a-z]\$(\\|$)|[a-z]:\\\$extend(\\|$)', path, re.I) is not None
+
+
 def _real(path) -> str:
     # realpath follows links, also when the file itself does not exist yet.
-    text = os.path.realpath(os.path.expanduser(str(path)))
+    text = one_spelling(os.path.realpath(os.path.expanduser(str(path))))
     return text.lower() if sys.platform in ('win32', 'darwin') else text
 
 
@@ -55,6 +65,8 @@ def holds_protected(folder) -> bool:
     """Whether the OpenRappter home, its cards or the running code lie somewhere below a folder."""
     try:
         at = _real(folder)
+        if unplaced(at):
+            return True
         places = [home_dir(), _CODE] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
         return any(_within(_real(place), at) for place in places)
     except Exception:
@@ -65,7 +77,7 @@ def is_protected_file(path) -> bool:
     """Whether a file is one an assistant's file tool must not write. What cannot be checked counts as protected."""
     try:
         at = _real(path)
-        if in_git_folder(at) or in_git_folder(path):
+        if unplaced(at) or in_git_folder(at) or in_git_folder(path):
             return True
         home = home_dir()
         root = _real(home)

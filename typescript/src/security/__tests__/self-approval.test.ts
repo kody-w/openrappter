@@ -9,7 +9,8 @@ import { create, readAnswer } from '../../needs/index.js';
 import { ExecSafety } from '../exec-safety.js';
 import { gitPlace } from '../git-places.js';
 import { shellWords } from '../git-safety.js';
-import { isProtectedFile } from '../protected-files.js';
+import { isProtectedFile, unplaced } from '../protected-files.js';
+import { agentPython } from '../../agents/python.js';
 
 let home: string;
 beforeEach(() => {
@@ -44,6 +45,27 @@ it('writes nothing in the home but the workspace', async () => {
   const cards = join(home, 'elsewhere');
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', cards);
   expect(await write(join(cards, 'a.answer.json'))).toMatchObject({ blocked: true });
+});
+
+it('counts what does not say where it lies as protected', () => {
+  for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\nas\\d$', 'c:\\$extend\\$deleted\\1']) expect(unplaced(path), path).toBe(true);
+  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\work$\\a', '/home/x', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
+});
+
+it('knows a file by every spelling Windows has for it, in both runtimes', async () => {
+  if (process.platform !== 'win32') return;
+  const outside = mkdtempSync(join(tmpdir(), 'outside-')), files = ['config.json', 'needs\\a.answer.json'].map(name => join(home, name));
+  try {
+    mkdirSync(join(home, 'needs')); for (const file of files) writeFileSync(file, '{}');
+    const spelt = [...files, join(home, 'needs', 'new.answer.json')].flatMap(file => [file, file.toUpperCase(), `\\\\?\\${file}`, `//?/${file.replaceAll('\\', '/')}`, `\\\\.\\${file}`, `\\\\localhost\\${file[0]}$${file.slice(2)}`]);
+    const free = [join(outside, 'a.md'), `\\\\?\\${join(outside, 'a.md')}`];
+    for (const path of spelt) expect(await isProtectedFile(path), path).toBe(true);
+    for (const path of free) expect(await isProtectedFile(path), path).toBe(false);
+    const [python, ...args] = agentPython()!, package_ = fileURLToPath(new URL('../../../../python', import.meta.url));
+    const said = execFileSync(python, [...args, '-c', 'import sys, json\nfrom openrappter.security.protected_files import is_protected_file\nprint(json.dumps([is_protected_file(p) for p in json.loads(sys.argv[1])]))', JSON.stringify([...spelt, ...free])],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: package_ } });
+    expect(JSON.parse(said)).toEqual([...spelt.map(() => true), false, false]);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
 it('does not write a file the settings name, wherever it is, nor the code that is running', async () => {

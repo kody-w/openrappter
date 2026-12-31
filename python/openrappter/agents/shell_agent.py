@@ -20,6 +20,7 @@ If no explicit action is provided, the agent infers intent from the query:
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -42,11 +43,14 @@ except ModuleNotFoundError:
     def is_protected_file(path) -> bool:
         """Loaded alone, without the rules: nothing in the OpenRappter home may be written, the workspace included."""
         def real(p):
-            return os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            text = os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            return text[4:] if re.match(r'\\\\\?\\[a-z]:', text) else text  # Windows can give the long spelling back.
         homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]
         if os.getenv("OPENRAPPTER_NEEDS_DIR"):
             homes.append(real(os.environ["OPENRAPPTER_NEEDS_DIR"]))
         at = real(path)
+        if re.match(r'\\\\[?.]\\|\\\\[^\\]+\\[a-z]\$(\\|$)|[a-z]:\\\$extend(\\|$)', at):
+            return True  # It does not say where it lies.
         return any(at == home or at.startswith(home + os.sep) for home in homes)
 
 

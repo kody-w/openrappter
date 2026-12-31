@@ -12,6 +12,9 @@ const same = process.platform === 'win32' || process.platform === 'darwin' ? (p:
 const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const tilde = (p: string) => p.replace(/^~(?=[/\\]|$)/, os.homedir());
 
+/** A path of Windows that does not say where in the person's folders it lies: a device, a whole drive as a share, a file on its way out. */
+export const unplaced = (file: string) => /^(?:\\\\[?.]\\|\\\\[^\\]+\\[a-z]\$(?:\\|$)|[a-z]:\\\$extend(?:\\|$))/i.test(file);
+
 /** The real place a path leads to, links included, also when the file itself does not exist yet. */
 async function real(file: string): Promise<string> {
   try { return await fs.realpath(file); }
@@ -39,6 +42,7 @@ export const inGitFolder = (file: string) => file.split(/[/\\]/).some(part => /^
 export async function holdsProtected(folder: string): Promise<boolean> {
   try {
     const at = same(await real(path.resolve(folder)));
+    if (unplaced(at)) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const places = [home, code, ...(process.env.OPENRAPPTER_NEEDS_DIR ? [path.resolve(tilde(process.env.OPENRAPPTER_NEEDS_DIR))] : [])];
     return (await Promise.all(places.map(real))).some(place => within(same(place).replace(/[/\\]$/, ''), at));
@@ -49,7 +53,7 @@ export async function holdsProtected(folder: string): Promise<boolean> {
 export async function isProtectedFile(file: string): Promise<boolean> {
   try {
     const at = same(await real(path.resolve(file)));
-    if (inGitFolder(at) || inGitFolder(path.resolve(file))) return true;
+    if (unplaced(at) || inGitFolder(at) || inGitFolder(path.resolve(file))) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const root = same(await real(home));
     const { OPENRAPPTER_NEEDS_DIR: needs, OPENRAPPTER_NEEDS_NOTIFY: notify } = process.env;

@@ -59,7 +59,7 @@ it('reads only plain commands on Windows, whose shell has other quotes', () => {
 describe.skipIf(process.platform === 'win32')('what the AI left, and what is the person\'s', () => {
   let folder: string, left: LeftByAI; const at = (name: string) => join(folder, name), put = (name: string, text: string) => writeFileSync(at(name), text), sh = (command: string) => spawnSync('sh', ['-c', command], { cwd: folder });
   /** The AI does it, by the same way the terminal goes. */
-  const ai = (command: string, ran = true) => { left.before({ action: 'bash', command }); if (ran) sh(command); left.after(ran); };
+  const ai = (command: string, ran = true) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); left.before({ action: 'bash', command }); if (ran) sh(command); left.after(ran); };
   const free = async (command: string) => await mayRunAlone(command, { folder, person: ['Mend it'], done: [], left }, says('RUN'), never) === true;
   beforeEach(() => {
     folder = realpathSync(mkdtempSync(join(tmpdir(), 'left-'))); left = new LeftByAI(folder); put('a.py', 'x\n'); put('b.py', 'x\n');
@@ -90,6 +90,10 @@ describe.skipIf(process.platform === 'win32')('what the AI left, and what is the
     left.before({ action: 'bash', command: 'echo 2 > out.txt' }); put('out.txt', 'mine now'); left.starts('echo 2 > out.txt'); sh('echo 2 >> out.txt'); left.after(true); expect(await free('rm out.txt')).toBe(false);
     put('own.txt', 'only copy'); ai('git stash -u'); ai('python3 -c "import subprocess; subprocess.run([\\"git\\",\\"stash\\",\\"pop\\"])"'); expect(readFileSync(at('own.txt'), 'utf8')).toBe('only copy'); expect(await free('rm own.txt')).toBe(false);
   });
+  it('looks through no home folder, nor what lies above it', () => {
+    vi.stubEnv('HOME', folder); vi.stubEnv('USERPROFILE', folder); try { for (const at of [folder, tmpdir()]) { left = new LeftByAI(at); ai(`echo 1 > ${join(folder, 'new.txt')}`); expect(left.has(join(folder, 'new.txt'))).toBe(false); rmSync(join(folder, 'new.txt')); } } finally { vi.unstubAllEnvs(); }
+  });
+  it('a setting in front hides no program', async () => { put('own.txt', 'only copy'); sh('git stash -u'); ai('LC_ALL=C git stash pop'); expect(readFileSync(at('own.txt'), 'utf8')).toBe('only copy'); expect(await free('rm own.txt')).toBe(false); ai('X=1 python3 -c "print(1)" > out.txt'); expect(await free('rm out.txt')).toBe(true); });
   it('believes no flag and no filter, and starts nothing the repository names', async () => {
     sh('git update-index --assume-unchanged a.py'); put('a.py', 'mine'); expect(await free('rm a.py')).toBe(false);
     sh("git config filter.f.clean 'echo x' && echo 'b.py filter=f' > .gitattributes"); put('b.py', 'mine'); expect(await free('rm b.py')).toBe(false);

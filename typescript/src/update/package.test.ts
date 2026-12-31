@@ -9,7 +9,7 @@ vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>();
   return { ...fs, renameSync: (from: string, to: string) => { if (from.endsWith('openrappter')) stuck.is?.(); fs.renameSync(from, to); } };
 });
-import { listOpen } from '../needs/index.js';
+import { create, listOpen } from '../needs/index.js';
 import type { Deps, Reach } from './index.js';
 import { followPackage, newer, packageNews, packageRoot, rollbackPackage, updatePackage, type Shop } from './package.js';
 import { updateState } from './state.js';
@@ -191,3 +191,13 @@ it('has a guard that needs nothing from the folder that moves', async () => {
   expect(existsSync(join(home, 'update/finish-update.cjs'))).toBe(true);
   await vi.waitFor(() => expect(existsSync(join(at, 'dist/index.js')) && !existsSync(join(home, 'update/guard'))).toBe(true), 20_000);
 }, 40_000);
+
+it('leaves one notice where one release after the other fails, and none once one works', async () => {
+  const put = async (title: string) => { await create(title, ['Got it'], { class: 'other', source: 'update', gateway: false }, home); };
+  await put('Update to 4.9.0 was undone on here'); await put('Update to 4.8.0 needs you on here');
+  const titles = async () => (await listOpen(home)).map(card => card.title).sort();
+  expect(await update(shop({ running: async () => runs === '5.1.0' ? undefined : runs }), deps({ notify: put }))).toMatchObject({ status: 'rolled-back' });
+  expect(await titles()).toEqual(['Update to 4.8.0 needs you on here', expect.stringMatching(/^Update to 5\.1\.0 was undone on /)]);
+  expect(await update(shop(), deps(), undefined, true)).toMatchObject({ status: 'updated' });
+  expect(await titles()).toEqual([]);
+});

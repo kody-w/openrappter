@@ -84,12 +84,9 @@ export function registerLeaseCommand(program: Command) {
   cmd.command('release <thing>').description('Give it back (with --who: only if it is yours)').option('--who <worker>', 'Only release this worker’s lease')
     .action((thing: string, opts) => { change(thing, undefined, opts.who); });
   cmd.command('list').description('What is reserved, by whom and until when').action(() => {
-    if (!existsSync(folder())) return;
-    for (const file of readdirSync(folder()).sort()) {
-      if (!file.endsWith('.json')) continue;
-      const l = held(file.slice(0, -5));
-      if (l) line(reason(l));
-    }
+    const all = existsSync(folder()) ? readdirSync(folder()).sort().filter(file => file.endsWith('.json')).map(file => held(file.slice(0, -5))).filter(l => !!l) : [];
+    for (const l of all) line(reason(l));
+    if (!all.length) console.error('Nothing is reserved.'); // Beside the list, which a script finds empty.
   });
   cmd.command('wait <thing>').description('Wait until it is free, or the time is up').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
     const deadline = Date.now() + z.coerce.number().nonnegative().parse(opts.timeout) * 1000;

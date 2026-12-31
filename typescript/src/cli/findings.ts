@@ -45,7 +45,7 @@ export function registerFindingsCommand(program: Command): void {
         if (!item) {
           process.exitCode = 1;
           const theirs = packFindings(home).find(f => f.id.startsWith(id));
-          return console.error(theirs ? `That one is on ${theirs.from.join(', ')}. Close it there.` : 'No open finding with that id.');
+          return console.error(theirs ? `That one is on ${theirs.from.join(', ')}. Close it there.` : `There is no open finding ${id}. Those there are: raptr findings`);
         }
         return console.log(`Closed ${item.id}.`);
       }

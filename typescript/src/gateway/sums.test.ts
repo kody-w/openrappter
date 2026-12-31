@@ -55,3 +55,15 @@ describe('the time elsewhere', () => {
 });
 
 it('is one of the things that work without an AI', async () => expect(await asked('what is 12 * 7', new Map())).toBe('12 × 7 = 84.'));
+
+describe('units', () => {
+  it.each([
+    ['10 miles to km', '10 miles is about 16.0934 kilometers.'], ['what is 72 °F in celsius?', '72°F is about 22.2222°C.'], ['-40 C to F', '-40°C = -40°F.'], ['36.6 c to f', '36.6°C = 97.88°F.'],
+    ['how many feet are in 3 meters', '3 meters is about 9.8425 feet.'], ['how many inches in a foot', '1 foot = 12 inches.'], ['please convert 5.5 lbs to kg', '5.5 pounds is about 2.4948 kilograms.'],
+    ['1 inch in mm', '1 inch = 25.4 millimeters.'], ['how many kilometers is 10 miles', '10 miles is about 16.0934 kilometers.'], ['1 mm to miles', '1 millimeter is about 0.0000006214 miles.'], ['3,000 m to km', '3,000 meters = 3 kilometers.'],
+  ])('%s', (text, said) => expect(reckon(text, now)).toBe(said));
+
+  // Another kind, money, millions, "1.000" that is a thousand to many, a length below nothing, a gallon that is not the same everywhere.
+  it.each(['100 pounds in dollars', '5 M to ft', '2 kg to km', '1.000 km to miles', '-5 km to miles', '5 gallons to liters', '10 km to km', 'what is 10 in to do', 'move 10 miles to km', 'how many c in 10 f', 'how many days in 3 weeks'])(
+    'leaves "%s" to the AI', text => expect(reckon(text, now)).toBeUndefined());
+});

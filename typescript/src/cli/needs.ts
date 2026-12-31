@@ -64,6 +64,7 @@ export function registerNeedsCommand(program: Command): void {
     .option('--by <name>', 'Who answered', 'cli')
     .action(async (id: string, choice: string, opts: { by: string }) => {
       if (!/^\d+$/.test(choice.trim())) {
+        if (!await get(id)) throw new Error(`There is no card ${id}. Those that wait: raptr needs`);
         await recordText(id, choice);
         return console.log(`Recorded text for ${id}; no option selected.`);
       }

@@ -1,3 +1,4 @@
+import { askedIn } from './reminders.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -115,6 +116,10 @@ it('looks at the computer for an everyday question, only without an AI, and only
   for (const words of ['is everything ok with Sam?', 'clean up my code', 'why is my website slow?', 'clean my computer screen, how?', 'make room for a second user in the app', 'is my computer science paper ok?', 'delete everything on my computer']) expect(await basics(words, tools), words).toBeUndefined();
   expect(await basics('is my computer ok?', new Map([['Health', { metadata: {}, execute: async () => { throw new Error('x'); } } as unknown as BasicAgent]]))).toBeUndefined();
   expect(await basics('is my computer ok?', new Map())).toBeUndefined();
+  // Somebody in a chat outside may mean something else, and it is not theirs to know.
+  vi.mocked(health.execute).mockClear();
+  await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 't1' }, async () => { for (const words of ['is everything ok?', 'is my computer ok?', 'make room']) expect(await plainChat(words, tools), words).toBeUndefined(); });
+  expect(health.execute).not.toHaveBeenCalled();
 });
 
 it('says what it remembers, and forgets one thing at a time', async () => {

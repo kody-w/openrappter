@@ -681,6 +681,16 @@ describe('one sentence, with an AI that has its tools', () => {
     } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); vi.doUnmock('../../providers/copilot-auth.js'); }
   });
 
+  it('counts as not done what a list does not hold, also when the AI is set up and fails', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      const { chat, unanswered } = await load(true), tools = agents();
+      vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute).mockResolvedValue(JSON.stringify({ status: 'success', matches: [{ key: 'mem_1', message: 'on my shopping list: almond milk' }] }));
+      expect(await chat('take milk off my shopping list', { getAllAgents: async () => tools } as never, '', false, async () => { throw new Error('HTTP 503'); })).toContain('does not stand');
+      expect(unanswered()).toBe(true);
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+  });
+
   it.each(['cat food', 'a run with Kim', 'a memory card'])('no word in a thing for a list calls an agent: %s', async thing => {
     const { chat } = await load(false), tools = agents();
     expect(await chat(`add ${thing} to my shopping list`, { getAllAgents: async () => tools } as never)).toBe('Memory ran');

@@ -1,3 +1,4 @@
+import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { askedIn, cancels, isReminder, reminders, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
@@ -274,7 +275,7 @@ export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim()
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
-  const look = usual(text), agent = look && agents.get(look);
+  const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
   if (agent) { const did = readable(await agent.execute({ action: 'look' }).catch(() => '{"status":"error"}')).replace(/\nwell: (?:true|false)$/, ''); return /^\s*(?:status|error): error/im.test(did) ? undefined : did; }
   if (!agents.has('Memory')) return;
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;

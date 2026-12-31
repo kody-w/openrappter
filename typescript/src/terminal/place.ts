@@ -19,6 +19,19 @@ export function notes(cwd: string): { path: string; text: string }[] {
   return found;
 }
 
+/** The folder a project begins in: the top of its repository, or this one. What lies above it, such as a person's own rules in their home, is not the project's. */
+function topOf(cwd: string): string {
+  for (let dir = resolve(cwd); dir !== dirname(dir) && dir !== homedir(); dir = dirname(dir)) if (existsSync(join(dir, '.git'))) return dir;
+  return resolve(cwd);
+}
+/** Asks an AI for the notes of a project, or for better ones. */
+export function askForNotes(cwd: string, more = ''): string {
+  const top = topOf(cwd), there = notes(cwd).find(({ path }) => dirname(path) === top)?.path;
+  return `Write the notes that tell any AI how to work in this project. ${there ? `They stand in ${there}. Read that file first. Keep every rule a person wrote there, correct only what the project shows to be wrong, add what is missing, and change it with edit.` : `Put them into ${join(top, 'AGENTS.md')}, a new file, and into no other.`} Change nothing else, above all no notes outside ${top}.
+Look before you write: the README, the files that say how it is built and what it needs, the checks that run by themselves, and enough of the code to know how the parts fit together.
+Write down only what you found here: the exact commands to build it, to run it, to test all of it and to test one thing; which part does what, where that takes more than one file to see; and the customs of this project that an AI would get wrong. Leave out what every programmer knows, lists of files, and anything secret. ${there ? 'Add no more than it needs.' : 'At most 60 short lines.'} Say afterwards in two sentences what you wrote, and what you could not find out.${more ? `\nThe person adds: ${more}` : ''}`;
+}
+
 const git = (cwd: string, ...args: string[]) => new Promise<string>(done => execFile('git', args, { cwd, timeout: 3000, windowsHide: true }, (error, out) => done(error ? '' : out.trim())));
 export const branch = (cwd: string) => git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD');
 

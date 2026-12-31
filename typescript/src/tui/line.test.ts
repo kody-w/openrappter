@@ -102,3 +102,8 @@ it('folds a long paste, but not the names that many dragged files stand for', ()
   const names = '@"/a/b.png" '.repeat(200), line = new Line([], text => text === 'files' ? names : text), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
   paste('files'); expect(line.written).toBe(names); paste('x'.repeat(2000)); expect(line.written.trim()).toBe(names.trim()); expect(line.value).toContain('[Pasted text #1');
 });
+
+it('knows /init from an earlier session for the command it was, and nothing else', () => {
+  const line = new Line(['/init now', '/init a\n!rm x', '!ls']), up = () => { line.key(undefined, { name: 'up' }); return line.pastedFirst; };
+  expect([up(), up(), up()]).toEqual([true, true, false]); expect(line.value).toBe('/init now');
+});

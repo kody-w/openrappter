@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { look, unwell } from '../device/index.js';
+import { broken, type Broken } from '../estate/broken.js';
 import { entries } from '../estate/build.js';
 import { joinedIn } from '../estate/connect.js';
 import { listOpen } from '../needs/index.js';
@@ -12,18 +13,24 @@ import { story, type Being } from './index.js';
  * anyway and asks no AI. A week in which nothing of that happened has no note.
  */
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
-export interface Asks { cards: () => Promise<{ title: string }[]>; /** How many background jobs fail or hang, and whether all could be looked at. */ device: () => Promise<{ bad: number; all: boolean }> }
-const real = (home: string): Asks => ({ cards: () => listOpen(home), device: async () => { const { jobs, unseen } = await look(); return { bad: unwell(jobs).length, all: !unseen.length }; } });
+export interface Asks { cards: () => Promise<{ title: string }[]>; /** How many background jobs fail or hang, and whether all could be looked at. */ device: () => Promise<{ bad: number; all: boolean }>; /** The agents that cannot start. */ broken?: () => Promise<Broken[]> }
+const real = (home: string): Asks => ({ cards: () => listOpen(home), device: async () => { const { jobs, unseen } = await look(); return { bad: unwell(jobs).length, all: !unseen.length }; }, broken: () => broken(home) });
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 
-/** What waits for the person. */
-async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[]): Promise<{ waits: string[]; titles: string[] }> {
-  let titles: string[] = [];
+const MOST_NAMED = 5;
+/** What waits for the person. `known`: broken agents that they were told of before. */
+async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[], known: string[] = []): Promise<{ waits: string[]; titles: string[]; bad?: string[] }> {
+  let titles: string[] = [], bad: string[] | undefined;
   const waits: string[] = [];
   await from('the questions for you', async () => { titles = (await asks.cards()).map(card => card.title); const open = titles.length; if (open) waits.push(`${count(open, 'question waits', 'questions wait')} for your answer: raptr needs`); });
   await from('the background jobs of this computer', async () => { const { bad, all } = await asks.device(); if (!all) blind.push('some background jobs of this computer'); if (bad) waits.push(`${count(bad, 'background job fails or hangs', 'background jobs fail or hang')}: raptr device`); });
-  return { waits, titles };
+  await from('whether your agents can start', async () => {
+    if (!asks.broken) return;
+    const all = await asks.broken(), fresh = all.filter(one => !known.includes(one.id)); bad = all.map(one => one.id);
+    if (fresh.length) waits.push(`${count(fresh.length, 'agent')} cannot start. ${fresh.slice(0, MOST_NAMED).map(one => `${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('; ')}${fresh.length > MOST_NAMED ? `; and ${fresh.length - MOST_NAMED} more` : ''}. Ask me to mend ${fresh.length === 1 ? 'it' : 'them'}`);
+  });
+  return { waits, titles, bad };
 }
 /** Only that, with what is asked. It says so when it could not look: "nothing" would be a guess then. */
 export async function needsYou(home: string, asks = real(home)): Promise<string> {
@@ -35,7 +42,7 @@ export async function needsYou(home: string, asks = real(home)): Promise<string>
 }
 
 /** `worth`: something in it is news for the person. That it renewed itself, as it always does, is none. */
-export async function week(home: string, now = new Date(), asks = real(home), since = now.getTime() - WEEK): Promise<{ text: string; worth: boolean }> {
+export async function week(home: string, now = new Date(), asks = real(home), since = now.getTime() - WEEK, known: string[] = []): Promise<{ text: string; worth: boolean; /** All broken agents; undefined when nobody could look. */ bad?: string[] }> {
   const until = now.getTime(), lines: string[] = [], blind: string[] = [];
   const within = (at: number) => at > since && at <= until;
   let worth = false;
@@ -74,14 +81,14 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     const known = (n: number) => Object.keys((frames[n]?.payload.is as unknown as Being | undefined)?.learned ?? {}), before = known(Math.max(0, first - 1)), learned = known(frames.length - 1).filter(name => !before.includes(name));
     if (learned.length) news(`Learned: ${learned.slice(0, 5).map(name => name.replace(/_/g, ' ')).join(', ')}${learned.length > 5 ? ` and ${learned.length - 5} more` : ''}.`);
   });
-  const { waits } = await waiting(from, asks, blind);
+  const { waits, bad } = await waiting(from, asks, blind, known);
   if (waits.length) news(`Needs you:\n${waits.map(one => `- ${one}`).join('\n')}`);
   if (blind.length) lines.push(`Could not be read this time: ${blind.join(', ')}.`);
-  return { worth, text: lines.length ? `What happened on this computer, ${day(since)} to ${day(until)}\n\n${lines.join('\n')}` : 'Nothing was sorted, mended or learned this week, and nothing waits for you.' };
+  return { worth, bad, text: lines.length ? `What happened on this computer, ${day(since)} to ${day(until)}\n\n${lines.join('\n')}` : 'Nothing was sorted, mended or learned this week, and nothing waits for you.' };
 }
 
 const file = (home: string) => join(home, 'week.json');
-interface Kept { last?: string; off?: boolean }
+interface Kept { last?: string; off?: boolean; /** The broken agents that were told: each once, or a mess of old ones would come every week. */ told?: string[] }
 /** Undefined when it is there and cannot be read: then nothing is said, as it may hold a "no". */
 const kept = (home: string): Kept | undefined => {
   if (!existsSync(file(home))) return {};
@@ -105,10 +112,11 @@ export async function noteDue(home: string, now = new Date(), asks?: Asks): Prom
   const first = !Number.isFinite(last) || last > at;
   if (!first && (at - last < WEEK || (now.getHours() < 9 || now.getHours() >= 20) && at - last < WEEK + 3 * DAY)) return; // Some computers are only on at night.
   rest = at + HOUR;
+  const told = Array.isArray(it.told) ? it.told : [];
   if (first) { keep(home, { last: now.toISOString() }); return; }
-  const { text, worth } = await week(home, now, asks, last);
+  const { text, worth, bad } = await week(home, now, asks, last, told);
   const still = kept(home);
   if (!still || still.off || still.last !== it.last) return; // Turned off meanwhile, or another one told it.
-  keep(home, { last: now.toISOString() }); // Before it is sent: one that is lost is better than one that comes again and again.
+  keep(home, { last: now.toISOString(), told: bad ?? told }); // Before it is sent: one that is lost is better than one that comes again and again.
   return worth ? `${text}\n\nThis comes once a week. To stop it, say: no weekly note` : undefined;
 }

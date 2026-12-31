@@ -60,6 +60,12 @@ export async function inlineAuth(): Promise<string | null> {
   }
 }
 
+/** An AI model that runs on this computer already helps sooner than signing in does. */
+async function modelHere(): Promise<string> {
+  const here = await import('./local-setup.js').then(setup => setup.ready()).catch(() => undefined);
+  return here ? 'An AI model runs on this computer already. To use it, with no account: raptr local use' : '';
+}
+
 /** One question to the AI, with its tools. It throws what the AI throws. */
 export type Think = (message: string) => Promise<string>;
 
@@ -166,18 +172,20 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     const known = await recollect(message, agents);
     if (known) return from(known)!;
     if (ALONE.test(message)) return `${alone(agents)}\nTo sign in, so that an AI answers: raptr login`;
+    const here = await modelHere();
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
+      if (here) console.error(here);
       const token = await inlineAuth();
       if (token) {
         // Retry the chat with the new token
         return chatWithProvider(message, context, undefined, undefined, think);
       }
       // Auth failed — fall back to agents-only response
-      return failed('You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
+      return failed(here ? `I have no AI to think with yet. ${here}` : 'You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed('I have no AI to think with yet. To give me one: raptr onboard. What works without: raptr "what can you do?"', 'response');
+    return failed(here ? `I have no AI to think with yet. ${here}. Or sign in: raptr onboard` : 'I have no AI to think with yet. To give me one: raptr onboard. What works without: raptr "what can you do?"', 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);

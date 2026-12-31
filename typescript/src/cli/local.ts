@@ -2,10 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
-import { talkers } from '../opening/opening.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { localHome, localSettings, saveLocal } from '../providers/local-settings.js';
-import { download, find, getOllama, hasOllama, MODELS, pick, test, thisComputer } from '../local-setup.js';
+import { download, find, first, getOllama, hasOllama, MODELS, pick, PLACES, test, thisComputer } from '../local-setup.js';
 
 
 const packaged = fileURLToPath(new URL('../organs/on-device-ai/on_device_ai_agent.py', import.meta.url));
@@ -45,13 +44,18 @@ export function registerLocalCommand(program: Command): void {
     } else console.log('No local model is set.');
     for (const place of found) console.log(`Running: ${place.name} at ${place.url} with ${place.models.join(', ')}`);
     for (const member of pack) console.log(`In the pack: ${member.name} shares ${member.models.join(', ')}`);
-    const talks = found.flatMap(place => talkers(place.models).map(model => ({ url: place.url, model })))[0], plain = (word: string, or: string) => /^\w[\w.:/@+-]*$/.test(word) ? word : or;
-    if (!set) console.log(talks ? `Use ${found.flatMap(place => place.models).length > 1 ? talks.model.split(/[\\/]/).pop() : 'it'} with: raptr local use ${talks.url} --model ${plain(talks.model, '<name>')}`
+    const talks = first(found)?.model, plain = (word: string, or: string) => /^\w[\w.:/@+-]*$/.test(word) ? word : or;
+    if (!set) console.log(talks ? `Use ${found.flatMap(place => place.models).length > 1 ? talks.split(/[\\/]/).pop() : 'it'} with: raptr local use`
       : found.some(place => !place.models.length) ? `Use it with: raptr local use ${found.find(place => !place.models.length)!.url}`
       : pack.length ? `Use it with: raptr local use ${plain(pack[0].name, `"${pack[0].name}"`)}` : 'Set one up with: raptr local setup');
   }));
-  cmd.command('use <where>').description('Use a server that is running already (http://127.0.0.1:8090/v1), or the model that a member of the pack shares (RAPPTER-2)').option('--model <name>', 'Which of its models')
-    .option('--only', 'Never ask the cloud: no account needed').action(told((where: string, o: { model?: string; only?: boolean }) => {
+  cmd.command('use [where]').description('Use the model that runs on this computer already, the one at an address (http://127.0.0.1:8090/v1), or the one a member of the pack shares (RAPPTER-2)').option('--model <name>', 'Which of its models')
+    .option('--only', 'Never ask the cloud: no account needed').action(told(async (where: string | undefined, o: { model?: string; only?: boolean }) => {
+      if (where === undefined) {
+        const places = await find(PLACES, undefined, 5000), here = first(places, o.model);
+        if (!here) throw new Error(o.model && places.length ? 'no model of that name runs here. Which do: raptr local' : 'no model that can talk runs on this computer. Set one up with: raptr local setup');
+        return keep(here, !!o.only);
+      }
       const url = /^https?:\/\//.test(where) ? where : `${PACK}${where.replace(/^pack:/, '')}`;
       return keep({ url, model: o.model }, !!o.only);
     }));

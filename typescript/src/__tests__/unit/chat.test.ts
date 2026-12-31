@@ -596,13 +596,14 @@ describe('one sentence, with an AI that has its tools', () => {
     name, metadata: { name, description: 'skills files computer messages memory', parameters: { type: 'object', properties: {}, required: [] } },
     execute: vi.fn(async () => JSON.stringify({ status: 'success', message: `${name} ran` })),
   } as never]));
-  const load = async (signedIn: boolean) => {
+  const load = async (signedIn: boolean, here?: { url: string; model: string }) => {
     vi.resetModules();
+    vi.doMock('../../local-setup.js', async importOriginal => ({ ...await importOriginal<object>(), ready: async () => here }));
     vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(signedIn), resolveGithubToken: vi.fn().mockResolvedValue(null) }));
     vi.doMock('../../providers/local-model.js', async importOriginal => ({ ...await importOriginal<object>(), localSettings: () => undefined }));
     return import('../../chat.js');
   };
-  afterEach(() => { vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
+  afterEach(() => { vi.doUnmock('../../local-setup.js'); vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
   const guessed = ['delete the old files on my desktop', 'how do I store potatoes?', 'what does the cat eat?', 'send my boss a message that I am ill', 'can you read file a.txt and fix the typo', 'explain the memory of this computer', 'save my marriage', 'store potatoes in the dark', 'cat food is cheap', 'run a marathon with me'];
 
   it.each(guessed)('goes to the AI and calls no agent for a word in it: %s', async sentence => {
@@ -618,6 +619,16 @@ describe('one sentence, with an AI that has its tools', () => {
     try { expect(await chat(sentence, { getAllAgents: async () => tools } as never, '', false, think)).toContain('raptr onboard'); } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
     expect(think).not.toHaveBeenCalled(); expect(unanswered()).toBe(true);
     for (const [name, tool] of tools) if (name !== 'Memory') expect((tool as { execute: unknown }).execute).not.toHaveBeenCalled();
+  });
+
+  it('names the model that runs here already before the sign-in', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      for (const here of [{ url: 'http://127.0.0.1:11434/v1', model: 'qwen3:4b' }, undefined]) {
+        const { chat } = await load(false, here), said = await chat('write a poem', { getAllAgents: async () => agents() } as never, '', false, vi.fn());
+        expect(said.includes('raptr local use')).toBe(!!here); expect(said).toContain('raptr onboard');
+      }
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
   });
 
   it('does not begin again when the AI breaks off after it used a tool', async () => {

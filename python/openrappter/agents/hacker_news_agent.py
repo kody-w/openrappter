@@ -209,6 +209,7 @@ class HackerNewsAgent(BasicAgent):
             self.waiting = (asked, time.time() + 300, posts)
         posts = self.waiting[2]
         if not posts:
+            self.waiting = None
             return json.dumps({"status": "error", "message": "There are no stories to post."})
         what = "a story" if len(posts) == 1 else f"{len(posts)} stories"
         decision = self.approvals.ask_first(

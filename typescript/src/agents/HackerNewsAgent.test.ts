@@ -56,8 +56,11 @@ it('posts nothing when the answer is no', async () => {
 
 it('asks for nothing when there is nothing to post', async () => {
   top = [];
-  expect(JSON.parse(await new HackerNewsAgent().perform(post))).toMatchObject({ status: 'error', message: 'There are no stories to post.' });
+  const agent = new HackerNewsAgent();
+  expect(JSON.parse(await agent.perform(post))).toMatchObject({ status: 'error', message: 'There are no stories to post.' });
   expect(await listOpen()).toEqual([]);
+  top = [1]; // They are back.
+  expect(JSON.parse(await agent.perform(post)).approval).toBe('pending');
 });
 
 it('goes on by itself in a chat once the card is approved', async () => {

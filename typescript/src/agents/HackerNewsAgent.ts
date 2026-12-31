@@ -254,7 +254,8 @@ export class HackerNewsAgent extends BasicAgent {
         return { story, channel: Object.hasOwn(RAPPTERBOOK_CATEGORIES, wanted) ? wanted : 'general', title: `[HN] ${story.title}`, body: this.buildDiscussionBody(story) };
       }) };
     }
-    if (!this.waiting.posts.length) return JSON.stringify({ status: 'error', message: 'There are no stories to post.' });
+    if (!this.waiting.posts.length) this.waiting = undefined;
+    if (!this.waiting) return JSON.stringify({ status: 'error', message: 'There are no stories to post.' });
     return this.approve(this.waiting.posts);
   }
 

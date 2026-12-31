@@ -76,7 +76,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
@@ -149,10 +149,11 @@ export class PythonAgent extends BasicAgent {
     return go();
   }
   private async once(args: Record<string, unknown>, context: unknown, longer?: number, outside = false): Promise<string> {
+    const began = Date.now();
     const usual = seconds('OPENRAPPTER_AGENT_SECONDS', 120), most = typeof longer === 'number' && longer > 0 ? Math.max(usual, Math.min(longer, 7200) * 1000) : usual;
     const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most, outside);
     if (error) throw new Error(error);
-    if (result && this.name === 'WhatTheyKnow' && !outside && !forMember()) return withOthers(this.file, args, result);
+    if (result && this.name === 'WhatTheyKnow' && !outside && !forMember()) return withOthers(this.file, args, result, began);
     return result ?? 'Agent completed successfully';
   }
 
@@ -179,8 +180,10 @@ export class RememberAgent extends BasicAgent {
   }
 }
 
+/** Some AIs give up on a tool after a minute, and would lose what was found here too. */
+const ALL_TOLD = 50_000;
 /** What the person's other computers know goes under what was found here. */
-async function withOthers(file: string, { action = 'find', query, skill }: Record<string, unknown>, result: string): Promise<string> {
+async function withOthers(file: string, { action = 'find', query, skill }: Record<string, unknown>, result: string, began: number): Promise<string> {
   const { knownFile, noCards, others } = await import('../estate/known.js');
   if (resolve(file) !== knownFile(homeDir())) return result;
   if (action === 'stop') await noCards(homeDir());
@@ -188,7 +191,7 @@ async function withOthers(file: string, { action = 'find', query, skill }: Recor
   let said: { status?: unknown; message?: unknown };
   try { said = JSON.parse(result) as typeof said; } catch { return result; }
   if (said?.status !== 'success' || typeof said.message !== 'string') return result; // Not allowed here: then nobody else is asked either.
-  try { return JSON.stringify({ ...said, message: said.message + await others(homeDir(), query) }); }
+  try { return JSON.stringify({ ...said, message: said.message + await others(homeDir(), query, Math.max(5000, ALL_TOLD - (Date.now() - began))) }); }
   catch (error) { console.warn(`The other computers were not asked: ${error instanceof Error ? error.message : String(error)}`); return result; }
 }
 /** Run an agent file for another computer of the person's. It hears which one, and says itself what that one may know. */

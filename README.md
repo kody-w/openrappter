@@ -2,9 +2,11 @@
 
 # openrappter
 
-### An assistant that lives on your computers
+### The AI that eats other AIs.
 
-**It looks after them, remembers what you tell it, and does jobs on a schedule. It goes on working when the AI is out.**
+**Specialization is for insects.**
+
+**One raptr lives on your computers and does it all. It takes in the agents and skills of your other AIs as plain files, and lets go of them just as easily. It looks after your computers, remembers what you tell it, and does jobs on a schedule. It goes on working when the AI is out.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-20+-22c55e.svg)](https://nodejs.org)

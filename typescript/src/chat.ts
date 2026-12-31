@@ -69,6 +69,9 @@ export async function modelHere(): Promise<string> {
 /** What is said when there is no AI at all: the nearest way to one. */
 export const noAi = (here: string) => `I have no AI to think with yet. ${here ? `${here}. Or sign in: raptr onboard` : 'To give me one: raptr onboard.'}`;
 
+/** The way on from there: much works anyway, and nobody would guess what. */
+export const WITHOUT = '\nWhat works without an AI: raptr "what can you do?"';
+
 /** One question to the AI, with its tools. It throws what the AI throws. */
 export type Think = (message: string) => Promise<string>;
 
@@ -112,7 +115,7 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
 }
 
 /** What it says of itself when no AI answers. Each line is something to type that works then. */
-const ALONE = /^\s*(?:help|help me|i need help|what can you do|what do you do|who are you|what are you)[?.!\s]*$/i;
+const ALONE = /^\s*(?:help|help me|i need help|what can you do(?: (?:without|with no) (?:an )?(?:ai|a\.i\.|model))?|what works without (?:an )?ai|what do you do|who are you|what are you)[?.!\s]*$/i;
 /** The same for these, but only while the AI service is closed: who is not signed in is better helped by signing in. */
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,
@@ -196,10 +199,10 @@ export async function chat(message: string, registry: AgentRegistry, context = '
         return chatWithProvider(message, context, undefined, undefined, think);
       }
       // Auth failed — fall back to agents-only response
-      return failed(here ? `I have no AI to think with yet. ${here}` : 'You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
+      return failed(here ? `I have no AI to think with yet. ${here}${WITHOUT}` : 'You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed(here ? noAi(here) : `${noAi('')} What works without: raptr "what can you do?"`, 'response');
+    return failed(noAi(here) + WITHOUT, 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);

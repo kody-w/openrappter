@@ -7,7 +7,8 @@ import { doing, outcome, shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
 import { typed } from '../security/ask-first.js';
 import { clean, tame } from '../tui/screen.js';
-import { didIt, withoutAi } from '../chat.js';
+import { didIt, withoutAi, WITHOUT } from '../chat.js';
+import { modelUnavailable } from '../gateway/later.js';
 
 /** What another program pipes in. The pipe of a shell is read to its end, however long that takes: an answer without it would be a wrong one.
  * One that another program holds open and says nothing in (Node gives such a one to whatever it starts) is not waited for. */
@@ -56,7 +57,7 @@ export async function printAnswer({ assistant, agents, task, given = '', chat, j
     // A timer, or a memory: done for good without an AI. A script that is told it failed would do it twice.
     const did = steps?.length || given.trim() || !agents ? undefined : await withoutAi(task, agents, error, false, false).catch(() => undefined);
     if (did && didIt()) { write(json ? `${JSON.stringify({ status: 'success', answer: tame(did).trim(), steps: [], model: null, ms: Date.now() - from })}\n` : `${tame(did).trim()}\n`); return true; }
-    const message = clean(did ?? await whenNoAnswer(task, error)).trim();
+    const message = clean(did ?? await whenNoAnswer(task, error) + (modelUnavailable(error) && agents?.size && !steps?.length ? WITHOUT : '')).trim();
     if (json) write(`${JSON.stringify({ status: 'error', message, ...(steps ? { steps } : {}), ms: Date.now() - from })}\n`); else console.error(message);
     return false;
   }

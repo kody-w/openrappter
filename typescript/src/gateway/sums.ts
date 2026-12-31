@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { MONTHS } from './reminders.js';
 
 /** Sums and days on the calendar, done without an AI. Only what can be read in one way: "9/11" and "24/7" are no sums. */
@@ -110,9 +111,18 @@ function calendar(text: string, now: Date): string | undefined {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const near = /^(?:what(?:'s|’s| is| was) the (?:date|day)(?: of)?|what (?:day|date)(?: of the week)? (?:is|was|will it be|was it)(?: it)?) (tomorrow|yesterday)$/i.exec(text)?.[1];
   if (near) { const other = new Date(today); other.setDate(other.getDate() + (/^t/i.test(near) ? 1 : -1)); return `${/^t/i.test(near) ? 'Tomorrow is' : 'Yesterday was'} ${long(other)}.`; }
+  // "Next Friday" is the coming one to some and the one after to others: both are told.
+  const named = new RegExp(`^(?:what(?:'s|’s| is) the date(?: (?:on|of|for))?|what date is(?: it(?: on)?)?|when is) (?:(this|next|the coming) )?(${WEEKDAYS.join('|')})$`, 'i').exec(text);
+  if (named) {
+    const at = (weeks: number) => { const it = new Date(today); it.setDate(it.getDate() + ((WEEKDAYS.indexOf(named[2].toLowerCase()) - it.getDay() + 7) % 7 || 7) + 7 * weeks); return it.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); };
+    const name = named[2][0].toUpperCase() + named[2].slice(1).toLowerCase();
+    if (WEEKDAYS[today.getDay()] === name.toLowerCase()) return `Today is ${long(today)}. The next ${name} is ${at(0)}.`;
+    return `The coming ${name} is ${at(0)}${/^next$/i.test(named[1] ?? '') ? `, the one after that ${at(1)}` : ''}.`;
+  }
   const which = /^(?:what|which) (?:day|weekday|day of the week) (is|was|does|did) (.+?)(?: fall on)?$/i.exec(text), day = which && dayOf(which[2], today, /^(?:was|did)$/i.test(which[1]));
   if (day) return `${long(day).replace(/^(\w+), (.*)$/, `$2 ${day < today ? 'was' : 'is'} a $1`)}.`;
-  const until = /^how many days (?:are (?:there |left )?)?(?:is it )?(?:left )?(?:until|till|til|to) (.+)$/i.exec(text)?.[1], then = until && dayOf(until, today);
+  // Only such a name: "the day before my exam on March 3" and "the trial I started on March 3" mean another day.
+  const until = /^how many days (?:are (?:there |left )?)?(?:is it )?(?:left )?(?:until|till|til|to) (?:(?:my|our|the) (?:next )?(?:birthday|anniversary|wedding|party|exam|test|trip|flight|holidays?|vacation|appointment|interview|concert|game|race|deadline|meeting|move|graduation) on )?(.+)$/i.exec(text)?.[1], then = until && dayOf(until, today);
   if (!then || then < today) return;
   // By the calendar: a day on which the clocks change has 23 or 25 hours.
   const days = Math.round((Date.UTC(then.getFullYear(), then.getMonth(), then.getDate()) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / DAY);
@@ -172,8 +182,22 @@ function convert(text: string): string | undefined {
   return `${shown(much)}${one(much, a)}${said.slice(0, -1)}${one(result, b)}.`;
 }
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+/** "Flip a coin", "roll two dice", "pick a number between 1 and 10": real chance, which an AI has none of. */
+function chance(text: string): string | undefined {
+  if (/^(?:flip|toss) a coin$|^heads or tails$/i.test(text)) return randomInt(2) ? 'Heads.' : 'Tails.';
+  const dice = /^(?:roll|throw) (?:(a|one|1|two|2|three|3) )?(?:die|dice)$/i.exec(text);
+  if (dice) {
+    const rolled = Array.from({ length: /^(?:two|2)$/i.test(dice[1] ?? '') ? 2 : /^(?:three|3)$/i.test(dice[1] ?? '') ? 3 : 1 }, () => randomInt(1, 7));
+    return rolled.length === 1 ? `You rolled a ${rolled[0]}.` : `You rolled ${rolled.join(' + ')} = ${rolled.reduce((a, b) => a + b)}.`;
+  }
+  const between = /^(?:pick|choose|give me|say) (?:a|any) (?:random )?number (?:between|from) (\d{1,9}) (?:and|to) (\d{1,9})$/i.exec(text);
+  if (between) { const [a, b] = [Number(between[1]), Number(between[2])].sort((x, y) => x - y); return `${randomInt(a, b + 1)}.`; }
+  return;
+}
+
 export function reckon(message: string, now = new Date()): string | undefined {
   if (message.length > 200 || /[\r\n]/.test(message.trim()) || /[\d)]\s*!/.test(message)) return; // "3!" is 6, or only loud.
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '').replace(/\s+/g, ' ');
-  return sum(text) ?? convert(text) ?? calendar(text, now) ?? elsewhere(text, now);
+  return sum(text) ?? convert(text) ?? calendar(text, now) ?? elsewhere(text, now) ?? chance(text);
 }

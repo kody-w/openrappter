@@ -77,6 +77,7 @@ it('says that it did what needs no AI, and that it did not when it did not', asy
   expect(await run('remember that tea is out', 'success')).toBe(true); expect(JSON.parse(said[0])).toMatchObject({ status: 'success', answer: 'told' });
   expect(await run('remember that tea is out', 'error')).toBe(false); expect(JSON.parse(said[1])).toMatchObject({ status: 'error' });
   expect(await run('remember this is bad', 'success', 'a log')).toBe(false); expect(done).toBe(2); // It was about the log, and nothing was done.
+  expect((JSON.parse(said[2]) as { message: string }).message).toMatch(/What works without an AI: raptr "what can you do\?"$/);
   await run('what can you do?', 'success'); expect((JSON.parse(said[3]) as { message: string }).message).toMatch(/ {2}raptr "remember: [^]*have: raptr tools$/); // What to type is a command here.
   out.mockRestore();
 });

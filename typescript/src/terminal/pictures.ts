@@ -80,7 +80,7 @@ function bareGif(bytes: Buffer): Buffer | undefined {
     if (kind === 0x2c) drawn = true;
     if (kind === 0x2c || bytes[from + 1] === 0xf9 || /^(?:NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(bytes.toString('latin1', from + 3, from + 14))) parts.push(bytes.subarray(from, at)); // How long each is shown, and how often. Not the words.
   }
-  return undefined;
+  return drawn ? Buffer.concat([...parts, Buffer.from([0x3b])]) : undefined; // Some lack the last sign.
 }
 /** Its longer side. A model's service refuses one with very many points in a row, however few bytes it has. */
 export function longSide(bytes: Buffer, type: Picture['type']): number {

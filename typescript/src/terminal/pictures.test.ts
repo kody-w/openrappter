@@ -58,7 +58,8 @@ it('knows pictures that were dragged into the window, and leaves every other pas
 it('takes the words out of a GIF, and takes no other file for one', () => {
   const gif = (...more: string[]) => Buffer.from(['474946383961', '01000100800000', '000000ffffff', ...more].join(''), 'hex'), frame = '2c000000000100010000' + '02' + '024401' + '00', slow = '21f9040500000000', again = '21ff0b' + Buffer.from('NETSCAPE2.0').toString('hex') + '0301000000', words = '21fe03' + Buffer.from('GPS').toString('hex') + '00';
   expect(bare(gif(words, again, slow, frame, words, '3b', '475053'), 'image/gif')).toEqual(gif(again, slow, frame, '3b'));
-  for (const wrong of [Buffer.from('GIF89a my diary, and what I think of GPS'), gif('3b'), gif(frame), gif(words, frame).subarray(0, 40), Buffer.from('GIF89a')]) expect(bare(wrong, 'image/gif')).toBeUndefined();
+  expect(bare(gif(words, frame), 'image/gif')).toEqual(gif(frame, '3b'));
+  for (const wrong of [Buffer.from('GIF89a my diary, and what I think of GPS'), gif('3b'), gif(words, frame).subarray(0, 40), Buffer.from('GIF89a')]) expect(bare(wrong, 'image/gif')).toBeUndefined();
 });
 
 it('knows how long a picture is, and shows none that a service would refuse for that', async () => {

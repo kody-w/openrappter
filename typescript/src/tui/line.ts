@@ -6,6 +6,13 @@ export type Did = 'send' | 'stop' | 'leave' | 'redraw' | undefined;
 /** What the person runs, and not the AI: `!ls` or `/help`. A path is no command. */
 export const isCommand = (text: string) => text[0] === '!' || (text[0] === '/' && !/^\/\S*\//.test(text));
 
+/** Nothing but names with an @. Straight through, one after the other: a pasted text can hold thousands of them. */
+function onlyNames(text: string): boolean {
+  const one = /\s*@(?:"[^"\n]+"|[^\s"]\S*)(?=\s|$)/y, all = text.trimEnd();
+  do if (!one.test(all)) return false; while (one.lastIndex < all.length);
+  return true;
+}
+
 /** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
 export class Line {
   /** One entry for each character as a person sees it. */
@@ -32,9 +39,14 @@ export class Line {
   /** Without what was pasted, unless that is nothing but names: only what is written here names a file. */
   get written() {
     let left = this.text.map(one => this.folded.has(one) ? ' ' : one).join('');
-    for (const one of this.pastes) if (one.trim() && !this.unsure.has(one) && !/^\s*(?:@(?:"[^"\n]+"|\S+)\s*)+$/.test(one)) left = left.replaceAll(one, ' ');
+    const held = this.pastes.filter(one => one.includes('@') && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
+    for (const one of held) if (!names.includes(one) && !this.isFolded(one)) {
+      if (!left.includes(one)) return names.filter(name => left.includes(name.trim())).join(' '); // It was changed, and nobody can tell it from the rest any more.
+      left = left.replaceAll(one, ' ');
+    }
     return left;
   }
+  private isFolded(text: string) { return this.text.some(one => this.folded.get(one) === text); }
   /** Sent in a session before: how much of it was pasted, nobody knows any more. */
   private readonly unsure = new Set<string>();
   /** What stands before the cursor. */
@@ -56,7 +68,7 @@ export class Line {
   }
   private paste(text: string) {
     if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
-    this.pastes = [...this.pastes, text];
+    this.unsure.delete(text); this.pastes = [...this.pastes, text];
   }
   private fold(text: string): string {
     const lines = text.split('\n').length;

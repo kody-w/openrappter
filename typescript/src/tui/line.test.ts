@@ -146,3 +146,14 @@ it('takes no name for typed that came in with a paste', () => {
   line.value = ''; paste('@b.txt @"c d.txt"'); expect(line.written).toBe('@b.txt @"c d.txt"');
   const later = new Line(['look at @a.txt']); later.value = 'look at @a.txt'; expect(later.written).toBe('look at @a.txt'); expect(later.typedIn('look at @a.txt').typed).toContain('look');
 });
+
+it('is not held up by what was pasted, and a changed paste names no file either', () => {
+  const start = (earlier: string[] = []) => { const line = new Line(earlier, text => text === '/p/one.png' ? '@"/p/one.png" ' : text); return { line, paste: (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); } }; };
+  for (const text of [`${'@'.repeat(900)}\nx`, `${'@ab'.repeat(300)} and more`, `${'@a '.repeat(300)}x`, `${'@"a" '.repeat(190)}"`]) { const { line, paste } = start(), from = Date.now(); paste(text); expect(line.written.trim()).toBe(''); expect(Date.now() - from).toBeLessThan(300); }
+  const article = 'An article.\nSee @secret.txt for more.';
+  for (const change of [(it: ReturnType<typeof start>) => it.line.key('', { name: 'backspace' }), (it: ReturnType<typeof start>) => it.line.key('', { name: 'w', ctrl: true })]) { const it = start(); it.paste(article); change(it); expect(it.line.written).toBe(''); it.paste('/p/one.png'); expect(it.line.written.trim()).toBe('@"/p/one.png"'); }
+  const see = start(); see.paste('See'); see.line.insert(' '); see.paste(article); expect(see.line.written.trim()).toBe('See');
+  const again = start([article]); again.line.value = article; expect(again.line.written).toContain('@secret.txt'); again.line.value = ''; again.paste(article); expect(again.line.written.trim()).toBe('');
+  const own = start(); own.line.insert('look at @'); own.paste('a.txt'); expect(own.line.written).toBe('look at @a.txt');
+  const odd = start(); odd.paste('@"a @b.png" @c.png'); expect(odd.line.written).toBe('@"a @b.png" @c.png');
+});

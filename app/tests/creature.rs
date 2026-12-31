@@ -620,11 +620,26 @@ fn a_mind_that_comes_back_takes_its_card_away() {
     // Back and signed in: the card goes. Back and signed out: it stays, with the next step.
     let mut out = lost.clone();
     lost.send(Ev::Found(look, Ok(fed())));
-    assert!(lost.presentation.ready && lost.presentation.need.is_none(), "{:?}", lost.presentation.need);
-    assert_eq!(lost.presentation.line, "I'm ready now.");
-    assert!(waits(&out.send(Ev::Found(look, Ok(self::hungry())))).is_some());
+    assert!(lost.presentation.ready);
+    let over = lost.presentation.need.clone().unwrap();
+    assert_eq!((over.id.as_str(), over.title.as_str()), (card.id.as_str(), "I'm ready now."), "in its own place, or the Mac's small window keeps the old words");
+    lost.send(Ev::Answer(over.clone(), over.opts[0].clone()));
+    assert!(lost.presentation.need.is_none());
+    let later = waits(&out.send(Ev::Found(look, Ok(self::hungry())))).unwrap();
     let next = out.presentation.need.clone().unwrap();
     assert!(next.id == card.id && next.title.starts_with("My mind is back"), "{next:?}");
+    // Signed in somewhere else meanwhile: it asks for no sign-in any more.
+    let mut elsewhere = out.clone();
+    let look = looks(&elsewhere.send(Ev::Wake(W::Retry(later)))).unwrap();
+    elsewhere.send(Ev::Found(look, Ok(fed())));
+    assert_eq!(elsewhere.presentation.need.as_ref().map(|n| n.title.as_str()), Some("I'm ready now."));
+    // With somebody's question in front, nothing is said about it later.
+    let mut busy = out.clone();
+    busy.send(Ev::NeedsChanged(vec![Need::new("choice", "Can I write a note?", vec![NeedOption::new("Yes")])]));
+    let look = looks(&busy.send(Ev::Wake(W::Retry(later)))).unwrap();
+    busy.send(Ev::Found(look, Ok(fed())));
+    busy.send(Ev::NeedsChanged(vec![]));
+    assert!(busy.presentation.need.is_none() && busy.presentation.ready);
     assert!(out.send(Ev::Answer(next.clone(), next.opts[0].clone())).iter().any(|e| matches!(e, E::StartLogin(_))));
     // Pressed while it looks behind the card: their look is the one that counts.
     let mut pressed = CreatureStateMachine::new();

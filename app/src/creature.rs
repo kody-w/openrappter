@@ -296,22 +296,17 @@ impl CreatureStateMachine {
                 let recheck = self.rechecking && matches!(self.mind, M::Hungry | M::NoCopilot | M::Missing);
                 if id != self.lookup_id || (self.mind != M::Finding && !recheck) { return vec![]; }
                 self.rechecking = false;
-                if recheck && self.mind == M::Missing {
-                    // A quiet look behind a card: once the mind is back, a card that says it is gone goes, or says what is next.
-                    let Ok(health) = &result else { return self.schedule_recheck(); };
-                    self.mind = if health.copilot == "no_access" { M::NoCopilot } else if health.is_hungry() { M::Hungry } else { M::Ready };
-                    let gone = self.blocked_is("creature:sign-in");
-                    if self.mind != M::Ready {
-                        if gone { self.blocked = Some(card("sign-in", if self.mind == M::NoCopilot { COPILOT_WORDS } else { "My mind is back. Press Sign in to get your code." }, "Sign in", "creature:sign-in", true, None)); }
-                        return self.schedule_recheck();
-                    }
-                    if gone { self.blocked = None; }
-                    if gone && self.turn.is_none() { self.notice = Some("I'm ready now.".into()); }
-                    return vec![];
-                }
                 if recheck {
-                    // A quiet look while signed out: only a signed-in answer changes anything.
-                    if let Ok(health) = &result { if !health.is_hungry() { self.mind = M::Ready; return vec![]; } }
+                    // A quiet look: as long as nothing has changed, nothing on the screen does.
+                    let Ok(health) = &result else { return self.schedule_recheck(); };
+                    let was_gone = self.mind == M::Missing;
+                    if !health.is_hungry() { self.mind = M::Ready; self.say_ready(); return vec![]; }
+                    if was_gone {
+                        self.mind = if health.copilot == "no_access" { M::NoCopilot } else { M::Hungry };
+                        if self.blocked_is("creature:sign-in") {
+                            self.blocked = Some(card("sign-in", if self.mind == M::NoCopilot { COPILOT_WORDS } else { "My mind is back. Press Sign in to get your code." }, "Sign in", "creature:sign-in", true, None));
+                        }
+                    }
                     return self.schedule_recheck();
                 }
                 match result {
@@ -728,9 +723,20 @@ impl CreatureStateMachine {
         queued
     }
 
+    /// A card that asked for a sign-in, or said the mind is gone, is over. It says so in its own place: a window keeps the card
+    /// it shows until somebody acts, so one that only went away would stand there with its old words.
+    fn say_ready(&mut self) {
+        let shown = self.presentation.own.as_ref().map(|o| o.id.trim_start_matches("creature:").to_string()).filter(|id| id == "sign-in" || id == "mind");
+        if self.blocked_is("creature:sign-in") { self.blocked = None; }
+        let another = self.needs.iter().any(|n| !n.is_optional_permission());
+        if let Some(id) = shown.filter(|_| self.blocked.is_none() && self.login.is_none() && !another) {
+            self.blocked = Some(card(&id, "I'm ready now.", "Got it", "creature:dismiss", false, None));
+        }
+    }
+
     /// Signed out: look at the mind again later. A fresh id makes any older wait do nothing.
     fn schedule_recheck(&mut self) -> Vec<CreatureEffect> {
-        self.lookup_id = self.next_id();
+        self.lookup_id = self.next_id(); self.rechecking = false;
         vec![E::Wait(self.recheck_every, CreatureWake::Retry(self.lookup_id))]
     }
 

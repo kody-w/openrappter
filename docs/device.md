@@ -56,7 +56,7 @@ raptr --task "Health look" --on RAPPTER-3     # the same on another computer of 
 - **Network** tells apart whether this computer, your router or what lies behind it (the router itself or the provider) is the cause. To see
   whether somebody answers it opens a connection to `1.1.1.1`, `8.8.8.8` and `github.com` and closes it again. It remembers drops only when
   something looks regularly: add the ready-made job **Is the internet there?** on the Scheduled jobs page and switch it on. It looks every
-  minute and speaks up after a drop. Shorter ones than a minute can fall between two looks. `raptr "Network mend"` turns a Mac's Wi-Fi off
+  minute, during a drop every five seconds, and speaks up after it. Shorter ones than a minute can fall between two looks. `raptr "Network mend"` turns a Mac's Wi-Fi off
   and on after your yes, and only when that can help. It never touches the router.
 - **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
   everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
@@ -70,7 +70,7 @@ raptr --task "Health look" --on RAPPTER-3     # the same on another computer of 
   `Shell` takes that agent's place. Take the file out and the built-in one is back.
 
 An agent that watches by a schedule answers with `"quiet": true` when there is nothing to tell. That run then leaves no line in the list of runs
-and sends no message.
+and sends no message. In a job of several steps, all are told.
 
 For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
 and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.

@@ -51,6 +51,8 @@ describe('a scheduled job without a model', () => {
     expect(await service.executeJob(id, 'force', true)).toBe('All is well.');
     expect(service.getRunLogs(id)).toEqual([]); expect(told).toEqual([]); expect(service.getJob(id)!.lastRun).toBeTruthy();
     expect(await go(id)).toMatchObject({ status: 'success', result: 'All is well.' });
+    const own = await job('look', 'Network'); await service.executeJob(own.id, 'force', true); expect(service.getRunLogs(own.id)).toEqual([]); // Made for the agent itself.
+    told.length = 1;
     quiet = false; await service.executeJob(id, 'force', true);
     expect(service.getRunLogs(id).at(-1)).toMatchObject({ status: 'success', result: 'It was gone.' }); expect(told).toEqual(['job:executed', 'job:executed']);
   });

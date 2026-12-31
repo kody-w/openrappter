@@ -44,7 +44,7 @@ export function named(message: string, agents: Agents): Step[] | undefined {
 }
 
 /** An agent that watches has nothing to tell most of the time, and says so with `"quiet": true`. */
-const quiet = (result: string) => { try { return JSON.parse(result)?.quiet === true; } catch { return false; } };
+const quiet = (result: string) => { try { const it = JSON.parse(result); return it?.quiet === true && it.success !== false && [undefined, 'success', 'ok'].includes(it.status); } catch { return false; } };
 /** "I put up a card" is told like an error, and is none. */
 const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
 
@@ -127,7 +127,7 @@ export class Automation {
     if (card && card.for === words(job)) {
       if (!await this.answered(card.card)) throw new JobWaits('It waits for your answer on its card.');
       this.cards.delete(job.id);
-      return card.goOn();
+      return card.goOn().catch(error => { if (error instanceof JobQuiet) return error.message; throw error; }); // Somebody said yes to this and wants to know.
     }
     this.cards.delete(job.id); // It was about what the job said before.
     if (!main(job.agentId)) {
@@ -136,7 +136,7 @@ export class Automation {
       if (!agent) throw new Error(`There is no agent ${job.agentId} here.`);
       const it = command(`${job.agentId} ${job.message}`, new Map([[job.agentId, agent]]));
       const args = { query: job.message, ...(it && !it.missing && it.kwargs.action !== undefined ? it.kwargs : {}) };
-      return this.withCards(job, () => agent.execute(args), result => { if (failed(result)) throw new Error(readable(result)); return result; });
+      return this.withCards(job, () => agent.execute(args), result => { if (failed(result)) throw new Error(readable(result)); if (quiet(result)) throw new JobQuiet(readable(result)); return result; });
     }
     const steps = named(job.message, this.agents());
     if (steps) { over(); return this.take(job, steps); }

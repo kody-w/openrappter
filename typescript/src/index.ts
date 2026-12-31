@@ -629,6 +629,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setInterval(() => void tend(), 20_000).unref();
 
   // ── Cron Service — load jobs and start scheduler ──
+  const quietJobs = new Set<string>();
   const { JobQuiet, JobWaits } = await import('./cron/types.js');
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
   setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
@@ -637,14 +638,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   try {
     await cronService.start({
       execute: async (agentId, message, job) => {
-        console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
+        if (!quietJobs.has(job.id)) console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
           const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
           const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
           console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
           return content;
         } catch (err) {
-          if (err instanceof JobQuiet) { /* Every minute would fill the log. */ }
+          if (err instanceof JobQuiet) quietJobs.add(job.id); // Every minute would fill the log.
           else if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
           else console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
           throw err;

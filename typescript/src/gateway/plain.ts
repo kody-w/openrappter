@@ -388,8 +388,9 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
       if (it?.status === 'error' || it?.error || it?.ok === false) return;
       return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
     };
-    const also = (look?.[3] ?? []).flatMap(name => agents.get(name) ?? []), all = (await Promise.all([...also, agent].map(told))).filter(it => it !== undefined);
-    if (!all.length) return;
+    const every = [...(look?.[3] ?? []).flatMap(name => agents.get(name) ?? []), agent], came = await Promise.all(every.map(told));
+    if (came.every(it => it === undefined)) return;
+    const all = came.map((it, n) => it ?? `${every[n].name ?? 'One of them'} did not answer, so that part was not looked at.`);
     // "What do I have to do today?" means the to-do list too.
     const list = look?.[2]?.when === 'today' ? await listOf('to-do list', agents) : undefined, todo = list?.things.length ? `\n\nOn your to-do list:\n${list.things.map(one => `- ${one}`).join('\n')}${list.all ? '' : '\nThere may be more.'}` : '';
     return all.join('\n\n') + todo;

@@ -39,12 +39,14 @@ KEPT, DAYS = 200, 7
 
 WHERE = {
     "here": "This computer was in no network.",
+    "link": "This computer was connected, but not over a router that I could ask. That is how a VPN looks.",
     "router": "This computer was in a network, but the router did not answer.",
     "beyond": "The router answered, the internet behind it did not.",
     "names": "The internet answered, but no names were found (DNS).",
 }
 HELP = {
     "here": "Is Wi-Fi on, or the cable in?",
+    "link": "Is a VPN on? Try once without it.",
     "router": "Then it is the Wi-Fi, the cable or the router. See whether the router has power, and go closer to it.",
     "beyond": "Then this computer and its Wi-Fi are not the cause: it is the router or your provider. Look into the router's own log soon after a drop, many keep only "
               "minutes. If it speaks of a flood or DoS limit from the start of the drop, the router shut the door itself. If the line went first, call the provider.",
@@ -85,7 +87,7 @@ def way_out():
     if sys.platform == "win32":
         gate = re.search(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d\S+)", said("route", "print", "-4", "0.0.0.0") or "", re.M)
         return gate and gate[1], None
-    text = said("ip", "route", "show", "default") or ""
+    text = ((said("ip", "route", "show", "default") or "").splitlines() or [""])[0]  # The first is the one that is used.
     gate, link = re.search(r"via (\S+)", text), re.search(r"dev (\S+)", text)
     return gate and gate[1], link and link[1]
 
@@ -127,8 +129,8 @@ def see():
         return "ok"
     if numbers:
         return "names"
-    gate, _ = way_out()
-    return "here" if not gate else "beyond" if router_answers(gate) else "router"
+    gate, link = way_out()
+    return ("link" if link else "here") if not gate else "beyond" if router_answers(gate) else "router"
 
 
 # ---- what was noted
@@ -137,12 +139,22 @@ def note_file():
     return Path(os.environ.get("OPENRAPPTER_HOME") or Path.home() / ".openrappter") / "network" / "drops.json"
 
 
+def number(it):
+    return isinstance(it, (int, float)) and not isinstance(it, bool)
+
+
 def load():
+    """What does not fit, damaged or from a later version, is left out: a file that cannot be read must not stop every look from now on."""
     try:
         kept = json.loads(note_file().read_text("utf8"))
-        return kept if isinstance(kept, dict) and isinstance(kept.get("drops"), list) else {"drops": []}
     except (OSError, ValueError):
-        return {"drops": []}
+        kept = None
+    kept = kept if isinstance(kept, dict) else {}
+    spans = lambda key: [d for d in kept[key] if isinstance(d, dict) and number(d.get("from")) and number(d.get("to"))] if isinstance(kept.get(key), list) else []
+    gone = kept.get("open")
+    fits = isinstance(gone, dict) and number(gone.get("from")) and isinstance(gone.get("kinds"), dict) and gone["kinds"] and all(k in WHERE and number(n) for k, n in gone["kinds"].items())
+    return {**{k: kept[k] for k in ("since", "last") if number(kept.get(k))}, "seen": kept.get("seen") is True, "open": gone if fits else None,
+            "drops": [d for d in spans("drops") if d.get("kind") in WHERE], "blind": spans("blind")}
 
 
 def save(kept):
@@ -150,7 +162,7 @@ def save(kept):
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     handle, name = tempfile.mkstemp(dir=file.parent)
     with os.fdopen(handle, "w", encoding="utf8") as out:
-        json.dump({**kept, "drops": kept["drops"][-KEPT:]}, out)
+        json.dump({**kept, "drops": kept["drops"][-KEPT:], "blind": kept["blind"][-KEPT:]}, out)
     os.replace(name, file)
 
 
@@ -172,6 +184,9 @@ def history(kept, now):
     drops = [d for d in kept["drops"] if d["to"] > now - DAYS * 86400]
     lines = [] if now - kept.get("last", 0) <= GAP else [f"Nobody has watched since {moment(kept['last'])}: is that job still on?"]
     begun = max(kept["since"], now - DAYS * 86400)
+    blind = sum(max(0, g["to"] - max(g["from"], begun)) for g in kept["blind"])
+    if blind > 3600:
+        lines.insert(0, f"For about {lasted(blind)} of that nobody looked: this computer slept or was off, or the job was.")
     if not drops:
         return [f"No drop was noted since {moment(begun)}.", *lines]
     kinds = {}
@@ -183,19 +198,21 @@ def history(kept, now):
 
 
 def watch():
-    kept, until = load(), time.time() + STAY
+    kept, until = load(), time.monotonic() + STAY  # The clock of the day can be set while this waits.
     while True:
         kind, now = see(), time.time()
         kept.setdefault("since", now)
         gone, before = kept.get("open"), kept.get("last", now)
-        if gone and now - before > GAP:
+        if not 0 <= now - before <= GAP:
             gone = None
+            if now > before:
+                kept["blind"].append({"from": before, "to": now})
         kept["last"] = now
         if kind == "ok":
             kept.update(open=None, seen=True)
             if gone and now - gone["from"] >= SHORTEST:
                 drop = {"from": gone["from"], "to": now, "kind": mostly(gone["kinds"])}
-                kept["drops"].append(drop)
+                kept["drops"] = [*(d for d in load()["drops"] if d["from"] != drop["from"]), drop]  # Another watch may have written meanwhile.
                 save(kept)
                 return answer(f"The internet is back. It was gone for about {lasted(now - gone['from'])}, from {moment(gone['from'])}. {WHERE[drop['kind']]} {HELP[drop['kind']]}")
             save(kept)
@@ -207,7 +224,7 @@ def watch():
         gone["kinds"][kind] = gone["kinds"].get(kind, 0) + 1
         kept["open"] = gone
         save(kept)
-        if time.time() + PAUSE >= until:
+        if time.monotonic() + PAUSE >= until:
             return answer(f"The internet is gone since {moment(gone['from'])}.", quiet=True)
         time.sleep(PAUSE)
 
@@ -234,6 +251,9 @@ def mend(approved):
     code, question = asks("Turn Wi-Fi off and on again?", "This computer is without a network for some seconds. Nothing else is changed.", "mend", card)
     if not code or approved != code:
         return question
+    # An agent can be ended at any moment, and this Mac may be reached only over its Wi-Fi. So a program of its own turns it on in any case.
+    subprocess.Popen(("/bin/sh", "-c", 'sleep 10; exec /usr/sbin/networksetup -setairportpower "$1" on', "sh", card), start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     said("/usr/sbin/networksetup", "-setairportpower", card, "off")
     try:
         time.sleep(3)
@@ -254,7 +274,7 @@ class NetworkAgent(BasicAgent):
         self.name = "Network"
         self.metadata = {"name": self.name, "description": "The internet and Wi-Fi of the computer you live on. look: whether it answers, which part of the way fails (this computer, the router, or the provider), "
                                                            "and when it dropped. mend: turns Wi-Fi off and on; it asks first. watch is for a schedule.",
-                         "asks_first": ["mend"],
+                         "asks_first": ["mend"], "takes_seconds": 240,
                          "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["look", "watch", "mend"], "description": "look changes nothing"},
                                         "approved": {"type": "string", "description": "The code from the first call, only after the person said yes."}}, "required": []}}
         super().__init__(self.name, self.metadata)

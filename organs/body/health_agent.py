@@ -44,9 +44,21 @@ def failing():
 
 
 def in_cron():
-    """How many jobs stand in cron. It keeps no record of how a run went, so they are only counted here."""
-    rows = (said("crontab", "-l") or "").splitlines() if sys.platform != "win32" else []
-    return sum(1 for r in rows if r.strip() and r.strip()[0] in "*@0123456789")
+    """How many jobs stand in cron; None when it cannot be read. It keeps no record of how a run went, so they are only counted here."""
+    if sys.platform == "win32" or not shutil.which("crontab"):
+        return 0
+    try:
+        out = subprocess.run(("crontab", "-l"), capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:  # Having none ends the same way as not being allowed to look.
+        return 0 if "no crontab" in out.stderr.lower() else None
+    return sum(1 for r in out.stdout.splitlines() if r.strip() and r.strip()[0] in "*@0123456789")
+
+
+def about_cron(hint=" raptr device looks there too."):
+    count = in_cron()
+    return "" if count == 0 else "Not looked at: cron, which could not be read." if count is None else f"Not looked at: {count} job{'s' if count > 1 else ''} in cron.{hint}"
 
 
 class HealthAgent(BasicAgent):
@@ -88,9 +100,9 @@ class HealthAgent(BasicAgent):
             unseen.append("background jobs")
         if unseen:  # "Nothing needs a hand" is only about what was looked at.
             lines.append(f"Not looked at, this computer does not tell me: {', '.join(unseen)}.")
-        cron = in_cron()
+        cron = about_cron()
         if cron:
-            lines.append(f"Not looked at: {cron} job{'s' if cron > 1 else ''} in cron. raptr device looks there too.")
+            lines.append(cron)
         return json.dumps({"status": "success", "message": "\n".join(lines + (todo or ["Nothing needs a hand."])), "well": not todo})
 
 

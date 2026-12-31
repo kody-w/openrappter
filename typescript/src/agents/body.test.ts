@@ -71,19 +71,26 @@ it('a file taken out, changed or put in counts for the next question, and an upd
   expect(readFileSync(health, 'utf8')).toContain('All is mine.');
 });
 
+/** Python lines that put a small program in the place of crontab: what the real one holds is not for a test. Nothing in cron, when left out. */
+const crontab = (program = 'sys.exit("crontab: no crontab for x")') => `import subprocess
+subprocess.real = getattr(subprocess, 'real', subprocess.run)
+subprocess.run = lambda cmd, **kw: subprocess.real([sys.executable, "-c", ${JSON.stringify(`import sys, time; ${program}`)}], **kw) if cmd[0] == "crontab" else subprocess.real(cmd, **kw)
+`;
+const inCron = (lines: string) => crontab(`sys.stdout.buffer.write(${JSON.stringify(lines)}.encode("latin-1"))`);
+
 it('Jobs does not call it well when this computer cannot be asked', () => {
   const look = (stdout: string, code: number, more = '') => { const r = spawnSync('python3', ['-c', `import sys, json, os, types; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
 import jobs_agent as j
 sys.platform = "linux"; j.shutil.which = lambda c: c
-cron = None
+${crontab()}
 ${more}
-j.run = lambda *a: types.SimpleNamespace(stdout=cron or '', returncode=0 if cron else 1) if a[0] == "crontab" else types.SimpleNamespace(stdout=${JSON.stringify(stdout)}, returncode=${code})
+j.run = lambda *a: types.SimpleNamespace(stdout=${JSON.stringify(stdout)}, returncode=${code})
 print(j.JobsAgent().perform())`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return JSON.parse(r.stdout) as { status: string; message: string }; };
   expect(look('', 1)).toMatchObject({ status: 'error', message: expect.stringMatching(/I do not know whether one fails\. This looks in more places: raptr device$/) });
   expect(look('', 0)).toMatchObject({ status: 'success', message: 'No background job is known to fail.' });
   expect(look('backup.service loaded failed failed Backup\n', 0).message).toBe('1 background job ended badly.\n- backup.service: systemd says it failed\nTo start one again: Jobs restart, with its name. It asks first.');
   // Cron keeps no record: that a job there was not looked at is said, and where it is.
-  const cron = 'cron = "# mine\\nMAILTO=x\\n\\n0 3 * * * a\\n@daily b\\n"';
+  const cron = inCron('# café\nMAILTO=x\n\n0 3 * * * a\n@daily b\n');
   expect(look('', 0, cron).message).toBe('No background job is known to fail.\nNot looked at: 2 jobs in cron. raptr device looks there too.');
   expect(look('a.service x\n', 0, `${cron}\nos.environ["OPENRAPPTER_FOR_MEMBER"] = "1"`).message).toBe('1 background job ended badly.\nNot looked at: 2 jobs in cron.');
   expect(look('a.service x\nb.service x\n', 0, 'os.environ["OPENRAPPTER_FOR_MEMBER"] = "1"').message).toBe('2 background jobs ended badly.'); // How many, not which.
@@ -263,6 +270,7 @@ posix('another computer of the pack hears how much, never what or where', async 
 it('Health names what this computer does not tell it, and leaves nothing out in silence', () => {
   const look = (before: string) => { const r = spawnSync('python3', ['-c', `import sys, json, os; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
 import health_agent as h
+${crontab()}
 h.said = lambda *a: None
 ${before}
 print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return r.stdout; };
@@ -270,7 +278,11 @@ print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' })
   const linux = 'sys.platform = "linux"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.shutil.which = lambda c: c\n';
   expect(look(linux)).toContain('does not tell me: memory, background jobs.'); // No session to ask.
   expect(look(`${linux}h.said = lambda *a: ""`)).toContain('Jobs: none known to fail.');
-  expect(look(`${linux}h.said = lambda c, *a: "# mine\\n*/5 * * * * a\\n" if c == "crontab" else ""`)).toContain('Not looked at: 1 job in cron. raptr device looks there too.\nNothing needs a hand.');
+  const quiet = `${linux}h.said = lambda *a: ""\n`;
+  expect(look(quiet)).not.toContain('cron'); // None there.
+  expect(look(quiet + inCron('# café\n*/5 * * * * a\n'))).toContain('Not looked at: 1 job in cron. raptr device looks there too.\nNothing needs a hand.');
+  for (const no of [crontab('sys.exit("you are not allowed to use this program")'), 'def late(*a, **kw): raise h.subprocess.TimeoutExpired("crontab", 5)\nh.subprocess.run = late'])
+    expect(look(quiet + no)).toContain('Not looked at: cron, which could not be read.');
   const mac = look('sys.platform = "darwin"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.said = lambda c, *a: "free percentage: 68%" if "pressure" in c else "PID\\tStatus\\tLabel\\n-\\t0\\tx"');
   expect(mac).toContain('Memory: 68% available.'); expect(mac).not.toContain('Not looked at');
 });

@@ -8,6 +8,7 @@ Keep in step with typescript/src/security/protected-files.ts."""
 import json
 import os
 import re
+import socket
 import sys
 from pathlib import Path
 
@@ -24,8 +25,37 @@ def one_spelling(path: str) -> str:
 
 
 def unplaced(path: str) -> bool:
-    """A path of Windows that does not say where in the person's folders it lies: a device, a whole drive as a share, a file on its way out."""
-    return re.match(r'\\\\[?.]\\|\\\\[^\\]+\\[a-z]\$(\\|$)|[a-z]:\\\$extend(\\|$)', path, re.I) is not None
+    """A path of Windows that does not say plainly where it lies: a device, a stream of a file, this same computer as if it were
+    another one, a file on its way out. No name there has a question mark, and only the drive has a colon."""
+    share = re.match(r'\\\\([^\\]*)', path)
+    if not share and not re.match(r'[a-z]:', path, re.I):
+        return False
+    if '?' in path or ':' in path[2:] or re.match(r'[a-z]:\\\$extend(\\|$)', path, re.I):
+        return True
+    names = ('.', 'localhost', socket.gethostname().lower())
+    return bool(share) and (share[1].lower() in names or share[1].startswith('127.'))
+
+
+def _is(path):
+    """Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers."""
+    try:
+        it = os.stat(path)
+        return (it.st_dev & 0xFFFFFFFF, it.st_ino & 0xFFFFFFFFFFFFFFFF) if it.st_ino else None
+    except (OSError, ValueError):
+        return None
+
+
+def _lies_in(path: str, folders) -> object:
+    """The nearest folder above a path that is one of these, or None."""
+    known = {_is(folder): folder for folder in reversed(folders)}
+    known.pop(None, None)
+    up = os.path.dirname(path)
+    while known:
+        if (found := known.get(_is(up))) is not None:
+            return found
+        if os.path.dirname(up) == up:
+            return None
+        up = os.path.dirname(up)
 
 
 def _real(path) -> str:
@@ -68,7 +98,8 @@ def holds_protected(folder) -> bool:
         if unplaced(at):
             return True
         places = [home_dir(), _CODE] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
-        return any(_within(_real(place), at) for place in places)
+        places = [_real(place) for place in places]
+        return any(_within(place, at) or _lies_in(os.path.join(place, '.'), [at]) for place in places)
     except Exception:
         return True
 
@@ -93,11 +124,16 @@ def is_protected_file(path) -> bool:
             if '\0' in word or not word.strip():
                 continue
             place = _real(home / os.path.expanduser(word))
-            if place == at and not os.path.isdir(place):
+            if (place == at or _is(place) and _is(place) == _is(at)) and not os.path.isdir(place):
                 return True
         if _within(at, root):
             workspace = os.path.join(root, 'workspace')
             return at == workspace or not _within(at, workspace)
-        return _within(at, _real(_CODE))
+        code = _real(_CODE)
+        if _within(at, code):
+            return True
+        workspace = os.path.join(root, 'workspace')
+        near = _lies_in(at, [root, code, workspace] + ([_real(needs)] if needs else []))
+        return near is not None and near != workspace
     except Exception:
         return True

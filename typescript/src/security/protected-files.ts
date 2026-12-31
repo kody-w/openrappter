@@ -12,8 +12,25 @@ const same = process.platform === 'win32' || process.platform === 'darwin' ? (p:
 const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const tilde = (p: string) => p.replace(/^~(?=[/\\]|$)/, os.homedir());
 
-/** A path of Windows that does not say where in the person's folders it lies: a device, a whole drive as a share, a file on its way out. */
-export const unplaced = (file: string) => /^(?:\\\\[?.]\\|\\\\[^\\]+\\[a-z]\$(?:\\|$)|[a-z]:\\\$extend(?:\\|$))/i.test(file);
+/** A path of Windows that does not say plainly where it lies: a device, a stream of a file, this same computer as if it were another one, a file
+ *  on its way out. No name there has a question mark, and only the drive has a colon. */
+export function unplaced(file: string): boolean {
+  const share = /^\\\\([^\\]*)/.exec(file)?.[1].toLowerCase();
+  if (share === undefined && !/^[a-z]:/i.test(file)) return false;
+  return /\?/.test(file) || file.slice(2).includes(':') || /^[a-z]:\\\$extend(?:\\|$)/i.test(file) || share !== undefined && (['.', 'localhost', os.hostname().toLowerCase()].includes(share) || share.startsWith('127.'));
+}
+/** Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers. */
+const which = (file: string) => fs.stat(file, { bigint: true }).then(s => s.ino ? `${BigInt.asUintN(32, s.dev)}:${BigInt.asUintN(64, s.ino)}` : undefined, () => undefined);
+/** The nearest folder above a path that is one of these. */
+async function liesIn(file: string, folders: string[]): Promise<string | undefined> {
+  const known = new Map<string, string>();
+  for (const folder of [...folders].reverse()) { const it = await which(folder); if (it) known.set(it, folder); }
+  for (let up = path.dirname(file); known.size; up = path.dirname(up)) {
+    const it = await which(up);
+    if (it && known.has(it)) return known.get(it);
+    if (path.dirname(up) === up) return;
+  }
+}
 
 /** The real place a path leads to, links included, also when the file itself does not exist yet. */
 async function real(file: string): Promise<string> {
@@ -45,7 +62,8 @@ export async function holdsProtected(folder: string): Promise<boolean> {
     if (unplaced(at)) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const places = [home, code, ...(process.env.OPENRAPPTER_NEEDS_DIR ? [path.resolve(tilde(process.env.OPENRAPPTER_NEEDS_DIR))] : [])];
-    return (await Promise.all(places.map(real))).some(place => within(same(place).replace(/[/\\]$/, ''), at));
+    for (const place of await Promise.all(places.map(real))) if (within(same(place).replace(/[/\\]$/, ''), at) || await liesIn(`${place}${path.sep}.`, [at])) return true;
+    return false;
   } catch { return true; }
 }
 
@@ -64,9 +82,13 @@ export async function isProtectedFile(file: string): Promise<boolean> {
     for (const word of named([settings, notify])) {
       if (word.includes('\0') || !word.trim()) continue;
       const place = await real(path.resolve(home, tilde(word)));
-      if (same(place) === at && !(await fs.stat(place).then(s => s.isDirectory(), () => false))) return true;
+      const one = same(place) === at ? '' : await which(place);
+      if ((one === '' || one && one === await which(at)) && !(await fs.stat(place).then(s => s.isDirectory(), () => false))) return true;
     }
     if (within(at, root)) return !within(at, path.join(root, 'workspace')) || at === path.join(root, 'workspace');
-    return within(at, same(await real(code)).replace(/[/\\]$/, ''));
+    const own = same(await real(code)).replace(/[/\\]$/, ''), workspace = path.join(root, 'workspace');
+    if (within(at, own)) return true;
+    const near = await liesIn(at, [root, own, workspace, ...(needs ? [await real(path.resolve(tilde(needs)))] : [])]);
+    return near !== undefined && near !== workspace;
   } catch { return true; }
 }

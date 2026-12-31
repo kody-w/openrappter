@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { linkSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { hostname, networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,23 +48,34 @@ it('writes nothing in the home but the workspace', async () => {
 });
 
 it('counts what does not say where it lies as protected', () => {
-  for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\nas\\d$', 'c:\\$extend\\$deleted\\1']) expect(unplaced(path), path).toBe(true);
-  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\work$\\a', '/srv/x', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
+  for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\127.0.0.1\\Users\\a', `\\\\${hostname().toUpperCase()}\\x`, 'c:\\$extend\\$deleted\\1', 'C:\\??\\C:\\a', 'C:\\a\\notify.cmd::$DATA']) expect(unplaced(path), path).toBe(true);
+  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\h$\\a', '/srv/x', '/a/what?:b', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
+});
+
+it('knows a program of the settings by what it is, also under another name', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'outside-'));
+  try {
+    writeFileSync(join(outside, 'notify.mjs'), 'x'); linkSync(join(outside, 'notify.mjs'), join(outside, 'again.mjs')); vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', join(outside, 'notify.mjs'));
+    expect(await isProtectedFile(join(outside, 'again.mjs'))).toBe(true); expect(await isProtectedFile(join(outside, 'other.mjs'))).toBe(false);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
 it('knows a file by every spelling Windows has for it, in both runtimes', async () => {
   if (process.platform !== 'win32') return;
   const outside = mkdtempSync(join(tmpdir(), 'outside-')), files = ['config.json', 'needs\\a.answer.json'].map(name => join(home, name));
+  // By its address in the network this computer looks like another one: only what the folder is tells that it is not.
+  const address = Object.values(networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).slice(0, 1).map(a => a!.address);
   try {
-    mkdirSync(join(home, 'needs')); for (const file of files) writeFileSync(file, '{}');
-    const spelt = [...files, join(home, 'needs', 'new.answer.json')].flatMap(file => [file, file.toUpperCase(), `\\\\?\\${file}`, `//?/${file.replaceAll('\\', '/')}`, `\\\\.\\${file}`, `\\\\localhost\\${file[0]}$${file.slice(2)}`]);
-    const free = [join(outside, 'a.md'), `\\\\?\\${join(outside, 'a.md')}`];
+    mkdirSync(join(home, 'needs')); mkdirSync(join(home, 'workspace')); for (const file of files) writeFileSync(file, '{}');
+    const spelt = [...files, join(home, 'needs', 'new.answer.json')].flatMap(file => [file, file.toUpperCase(), `\\\\?\\${file}`, `//?/${file.replaceAll('\\', '/')}`, `\\\\.\\${file}`, `\\??\\${file}`, ...['localhost', '127.0.0.1', ...address].map(host => `\\\\${host}\\${file[0]}$${file.slice(2)}`)]);
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', join(outside, 'notify.cmd')); writeFileSync(join(outside, 'notify.cmd'), 'x'); spelt.push(join(outside, 'notify.cmd'), `${join(outside, 'notify.cmd')}::$DATA`);
+    const free = [join(outside, 'a.md'), `\\\\?\\${join(outside, 'a.md')}`, join(home, 'workspace', 'a.md')];
     for (const path of spelt) expect(await isProtectedFile(path), path).toBe(true);
     for (const path of free) expect(await isProtectedFile(path), path).toBe(false);
     const [python, ...args] = agentPython()!, package_ = fileURLToPath(new URL('../../../../python', import.meta.url));
     const said = execFileSync(python, [...args, '-c', 'import sys, json\nfrom openrappter.security.protected_files import is_protected_file\nprint(json.dumps([is_protected_file(p) for p in json.loads(sys.argv[1])]))', JSON.stringify([...spelt, ...free])],
       { encoding: 'utf8', env: { ...process.env, PYTHONPATH: package_ } });
-    expect(JSON.parse(said)).toEqual([...spelt.map(() => true), false, false]);
+    expect(JSON.parse(said)).toEqual([...spelt.map(() => true), ...free.map(() => false)]);
   } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 

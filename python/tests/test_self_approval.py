@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from openrappter.agents.shell_agent import ShellAgent
 from openrappter.security.exec_safety import ExecSafety
 from openrappter.security.git_places import git_place
 from openrappter.security.git_safety import shell_words
+from openrappter.security import protected_files as guard
 from openrappter.security.protected_files import is_protected_file, one_spelling, unplaced
 
 
@@ -71,10 +73,26 @@ def test_one_place_has_one_spelling_and_what_has_none_is_protected():
     assert one_spelling("\\\\?\\UNC\\nas\\work\\b") == "\\\\nas\\work\\b"
     for path in ["C:\\a", "\\\\nas\\work\\b", "/srv/x", "/a/\\\\?\\C:\\b"]:
         assert one_spelling(path) == path and not unplaced(path), path
-    for path in ["\\\\?\\Volume{1}\\a", "\\\\.\\C:\\a", "\\\\localhost\\C$\\a", "\\\\nas\\d$", "C:\\$Extend\\$Deleted\\1"]:
+    for path in ["\\\\?\\Volume{1}\\a", "\\\\.\\C:\\a", "\\\\localhost\\C$\\a", "\\\\127.0.0.1\\Users\\a", "\\\\%s\\x" % socket.gethostname().upper(), "C:\\$Extend\\$Deleted\\1",
+                 "C:\\??\\C:\\a", "C:\\a\\notify.cmd::$DATA"]:
         assert unplaced(one_spelling(path)), path
-    for path in ["\\\\nas\\work$\\a", "C:\\$Extended\\a"]:
+    for path in ["\\\\nas\\h$\\a", "C:\\$Extended\\a", "/a/what?:b"]:
         assert not unplaced(path), path
+
+
+def test_a_file_is_known_by_what_it_is_however_it_is_reached(home, monkeypatch, tmp_path_factory):
+    # Another way to the same folder that no path tells, as a share or a second mount is: here the text says nothing at all.
+    monkeypatch.setattr(guard, "_within", lambda file, root: False)
+    (home / "needs").mkdir(exist_ok=True)
+    (home / "workspace").mkdir(exist_ok=True)
+    assert is_protected_file(home / "needs" / "new.answer.json") and is_protected_file(home / "config.json") and is_protected_file(needs.__file__)
+    assert not is_protected_file(home / "workspace" / "deep" / "notes.md")
+    assert guard.holds_protected(home.parent) and not guard.holds_protected(tmp_path_factory.mktemp("else"))
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "notify.py").write_text("x")
+    os.link(outside / "notify.py", outside / "again.py")
+    monkeypatch.setenv("OPENRAPPTER_NEEDS_NOTIFY", str(outside / "notify.py"))
+    assert is_protected_file(outside / "again.py") and not is_protected_file(outside / "other.py")
 
 
 def test_loaded_alone_it_writes_nothing_in_the_home(home, monkeypatch, tmp_path_factory):

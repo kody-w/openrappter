@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, againAt, lastSaid, movedTo, afterRest, isPaused, moves, nextOf, redate, rests, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, againAt, lastSaid, movedTo, afterRest, isPaused, moves, nextOf, onDay, redate, rests, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -20,7 +20,7 @@ export class ReminderAgent extends BasicAgent {
         properties: {
           action: { type: 'string', enum: ['set', 'move', 'snooze', 'pause', 'resume', 'list', 'remove'], description: 'What to do.' },
           what: { type: 'string', description: "What to remind of (for 'set'), such as 'call the bank'." },
-          when: { type: 'string', description: "When (for 'set', 'move' and 'snooze'), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm', 'every day at 8 am', 'every Monday and Thursday at 9 am'." },
+          when: { type: 'string', description: "When (for 'set', 'move' and 'snooze'; for 'list' today or tomorrow), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm', 'every day at 8 am', 'every Monday and Thursday at 9 am'." },
           id: { type: 'string', description: "Which one (for 'move', 'pause', 'resume' and 'remove'), as 'list' shows it." },
         },
         required: [],
@@ -35,6 +35,13 @@ export class ReminderAgent extends BasicAgent {
     // What a person wants to be reminded of is theirs. And a chat sees only its own; all of them only who sits at the command line.
     if (forMember()) return say('error', { message: 'Reminders stay on their own computer: another member of the pack neither sees nor sets them.' });
     const here = reminders(askedIn.getStore() ?? (scheduler.jobs ? OWN : undefined));
+    const day = action === 'list' && /^\s*(today|tomorrow)\s*$/i.exec(when ?? '')?.[1].toLowerCase();
+    if (day) {
+      const those = onDay(here, day === 'today' ? 0 : 1), [first] = here.filter(one => !those.some(it => it.one.id === one.id)); // Sorted by when they come.
+      const time = (at: Date) => at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      return say('success', { message: those.length ? `${day === 'today' ? 'Today' : 'Tomorrow'} I will remind you:\n${those.map(({ one, when: at }) => `- at ${time(at)}: ${one.what} (${one.id})`).join('\n')}`
+        : `No reminder is set for ${day === 'today' ? 'the rest of today' : 'tomorrow'}.${first ? ` The next one: ${spoken(new Date(first.due))}, ${first.what}` : ''}` });
+    }
     if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spokenOf(it)}: ${it.what} (${it.id})`).join('\n')}\n\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
     if (action === 'remove') {
       const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];

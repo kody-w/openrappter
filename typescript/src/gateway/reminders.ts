@@ -430,6 +430,14 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
   keep(it);
   return it;
 }
+/** Those that still come on that day, with the time: one that comes again too, unless it is paused until later. */
+export function onDay(all: Reminder[], more: number, now = new Date()): { one: Reminder; when: Date }[] {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more + 1);
+  return all.flatMap(one => {
+    const due = new Date(one.due), when = due >= start || !one.every ? due : nextOf(one.every, new Date(start.getTime() - 1));
+    return when >= start && when < end ? [{ one, when }] : [];
+  }).sort((a, b) => a.when.getTime() - b.when.getTime());
+}
 /** The same one, at another time. */
 export function redate(it: Reminder, when: Date, every?: Every, paused = it.paused): Reminder {
   const next: Reminder = { ...it, due: when.toISOString(), ...(every ? { every } : {}), paused };

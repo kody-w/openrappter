@@ -278,10 +278,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         return false;
       }
       case 'undo': {
-        const last = changes.pop();
-        if (!last) { say(chalk.dim('There is nothing to take back: the AI changed no file here, or it is taken back. What a command changed is not known.')); return false; }
-        const { back, gone, kept: left } = await takeBack(last), names = (all: string[]) => all.map(one => clean(near(one))).join(', ');
-        const told = [...back.length ? [`As before: ${names(back)}`] : [], ...gone.length ? [`Removed, because it was new: ${names(gone)}`] : [], ...left.length ? [`Left alone, because it was changed since: ${names(left)}`] : []];
+        const at = changes.map(one => !!one.length).lastIndexOf(true);
+        if (at < 0) { say(chalk.dim('There is nothing to take back: the AI changed no file here, or it is taken back. What a command changed is not known.')); return false; }
+        const [last] = changes.splice(at, 1), did = await takeBack(last), names = (all: string[]) => all.map(one => clean(near(one))).join(', ');
+        if (did.again.length) changes.splice(at, 0, did.again);
+        const told = [...did.back.length ? [`As before: ${names(did.back)}`] : [], ...did.gone.length ? [`Removed, because it was new: ${names(did.gone)}`] : [],
+          ...did.partly.length ? [`Back only to where somebody else changed it: ${names(did.partly)}`] : [], ...did.kept.length ? [`Left alone, because it is not as the AI left it: ${names(did.kept)}`] : [],
+          ...did.failed.map(({ path, why }) => `Did not work, so /undo can try again: ${names([path])}: ${clean(why)}`)];
         say(told.map(one => `  ${one}`).join('\n')); beside += `<the_person_took_back_your_changes>\n${told.join('\n')}\n</the_person_took_back_your_changes>\n`; return false;
       }
       case 'compact': {
@@ -301,7 +304,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   const ask = async (typed: string) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls }, { signal } = mine.stop;
-    const asks: { over?: boolean } = {}, files: Change[] = [];
+    const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
+    changes = [...changes, files].slice(-50); // Now, for something can still write when the answer is there.
     held = 0; questions++; todo = []; asked ||= typed;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
@@ -353,8 +357,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const had = !!whole.trim();
       flush(true); settle(calls);
       if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (asked === typed) asked = ''; if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
-      else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, plan.on ? undefined : opts.agents) + (plan.on ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
-    } finally { if (files.length) changes = [...changes, files].slice(-50); asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
+      else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, planned || plan.on ? undefined : opts.agents) + (planned ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
+    } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
 
   let working = false;

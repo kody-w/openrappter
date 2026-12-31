@@ -240,8 +240,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       if (i.kind !== 'memory-store' && i.description === 'too large') lines.push(`Large: ${i.name}, use there only`);
     }
     // A change on the other machine asks again. What the owner took back is theirs to decide then, not the pack's.
-    const back = takenBack(home);
-    for (const i of candidates) if (back.has(key(i))) lines.push(`Taken back before: ${i.name}`);
+    lines.push(...backLines(home, candidates));
     if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
     if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
     if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);
@@ -327,7 +326,7 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     }
     record(home, peer, next);
   } catch (error) {
-    restore(home, j.id);
+    restore(home, j.id, true);
     record(home, peer, {
       ...s, checkpoint: undefined, status: 'fold failed', selected: j.items.map(i => i.sha256),
       missing: [...new Set([...s.missing, ...j.items.map(key).filter(k => !s.versions.includes(k))])],
@@ -399,13 +398,31 @@ const backFile = (home: string) => join(home, 'absorb', 'taken-back.json');
 /** What the owner took back, by kind and name: another version of it is theirs to decide too. Tidy removes old checkpoints, not this. */
 function takenBack(home: string) {
   const file = backFile(home);
-  const noted = stat(file)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(file, 'utf8'))) : [];
-  return new Set([...noted, ...log(home).filter(j => j.restored).flatMap(j => j.items.map(key))]);
+  let noted: string[] = [], damaged = false;
+  try { if (stat(file)) noted = z.string().array().parse(JSON.parse(readFileSync(file, 'utf8'))); }
+  catch { damaged = true; }
+  return { damaged, keys: new Set([...noted, ...log(home).filter(j => j.restored && !j.failed).flatMap(j => j.items.map(key))]) };
+}
+
+const told = new Set<string>();
+/** What a card about these says of it. Either line leaves the card to the owner (needs/stand-in.ts): while the list cannot be read, that is every card. */
+export function backLines(home: string, items: Pick<Item, 'kind' | 'name'>[]) {
+  const { damaged, keys } = takenBack(home), file = backFile(home);
+  if (!damaged) told.delete(file);
+  else if (!told.has(file)) {
+    told.add(file);
+    console.warn(`Cannot read ${file}, the list of what you took back. Until it is repaired or removed, you are asked about everything.`);
+  }
+  return [...damaged ? ['Not known whether you took this back before: absorb/taken-back.json cannot be read'] : [],
+    ...items.filter(i => keys.has(key(i))).map(i => `Taken back before: ${i.name}`)];
 }
 
 export function undo(home: string, id?: string) {
   const j = restore(home, id);
-  save(backFile(home), JSON.stringify([...takenBack(home)]));
+  const { damaged, keys } = takenBack(home);
+  // Not written over: what it still says may be all that is left of an older no.
+  if (damaged) console.warn(`Taken back, but ${backFile(home)} cannot be read, so it is not noted there. Repair or remove that file.`);
+  else save(backFile(home), JSON.stringify([...keys]));
   const peer = peers(home).find(p => p.id === j.peer && p.paired_at === j.paired);
   const s = peer && scanned(home, peer);
   if (peer && s) {

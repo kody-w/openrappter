@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw, type Answer } from '../needs/index.js';
-import { policy, scanned } from './absorb.js';
+import { backLines, policy, scanned } from './absorb.js';
 import { choiceLog, choices, type Choice } from './choices.js';
 import { call } from './client.js';
 import { checkpoint, install, log } from './fold.js';
@@ -272,7 +272,7 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
         .map(s => `${s.sha256.slice(0, 4)}: ${s.notes.slice(0, 100) || `score ${s.score}`}`);
       if (!await get(card, home)) await create(title, ['Use it', 'Keep mine', 'Show why'].map(label => ({ label, action: id })), {
         id: card, class: 'collapse', source: 'absorb',
-        ctx: `Margin ${margin}\n${why.join('\n')}${next.item.large ? `\nLarge: ${name}` : ''}${current ? '' : '\nFirst version: there is none to go back to'}`,
+        ctx: `Margin ${margin}\n${[...why, ...backLines(home, [next.item])].join('\n')}${next.item.large ? `\nLarge: ${name}` : ''}${current ? '' : '\nFirst version: there is none to go back to'}`,
       }, home);
       return [...lines, 'Waiting for your answer'];
     }

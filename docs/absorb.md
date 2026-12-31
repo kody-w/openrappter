@@ -325,6 +325,11 @@ skill folds first. A restored inventory stays deferred until it changes
 or you explicitly fold again. Restore cannot reverse side effects of
 code that has already run.
 
+What you took back is remembered for good in `absorb/taken-back.json`, by kind and name. A later version of it, offered
+by a member or winning a collapse, waits for you: neither the pack nor auto-approve says yes to it. A fold that only
+failed to install isn't a no and isn't on that list. If the file can't be read, everything waits for you until you
+repair or remove it; `restore` still works, and the file is never written over.
+
 ## What travels
 
 Only paired, pinned HTTPS peers with the directional bearer can ask.

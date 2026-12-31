@@ -52,9 +52,9 @@ export function registerBuilderCommand(program: Command): void {
     }
     const { row, good, all, broke } = record(s);
     if (all) console.log(`In a row as it made them: ${row}. Of the last ${all}: ${good}.${broke ? ` Last that was not: #${broke.pr} (${broke.why}).` : ''}`);
-    const item = upNext(home, set, s, installRoot());
+    const item = await upNext(home, set, s, installRoot());
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
-    if (set.grow) for (const step of steps(installRoot())) if ('wrong' in step) console.log(`Not taken: ${step.file}: ${step.wrong}.`);
+    if (set.grow) for (const step of await steps(installRoot())) if ('wrong' in step) console.log(`Not taken: ${step.file}: ${step.wrong}.`);
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
     const work = !!item || openPulls(s).length > 0;

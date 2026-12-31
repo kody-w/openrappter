@@ -34,13 +34,14 @@ export async function find(places = PLACES, fetchImpl?: typeof fetch, within?: n
   return seen.filter(place => place.models.length);
 }
 
-const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
-/** Models of a server that can hold a conversation, by their names. */
+const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation|[:-]cloud$/i;
+/** Models of a server that can hold a conversation, by their names. Ollama lists models of its cloud among the others: whoever takes one
+ * sends questions out, so those are never taken unasked. */
 export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
 
-/** The one to use when none is named: the first that can hold a conversation. Ollama lists models of its cloud among the others; those are never it. */
+/** The one to use when none is named: the first that can hold a conversation. */
 export const first = (found: { url: string; models: string[] }[], wanted?: string) => found.flatMap(place =>
-  (wanted ? place.models.filter(m => m === wanted || m === `${wanted}:latest`) : talkers(place.models).filter(m => !/[:-]cloud$/i.test(m))).map(model => ({ url: place.url, model })))[0] as { url: string; model: string } | undefined;
+  (wanted ? place.models.filter(m => m === wanted || m === `${wanted}:latest`) : talkers(place.models)).map(model => ({ url: place.url, model })))[0] as { url: string; model: string } | undefined;
 
 /** The model that runs on this computer and can be used as it is. A place that takes the call and says nothing holds nobody up for longer than this. */
 export const ready = async (places = PLACES, within = 2000) => first(await find(places, undefined, within));

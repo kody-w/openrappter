@@ -853,6 +853,7 @@ describe('ExecSafety — single-use approval tokens', () => {
   it('takes off the blanks around a command and changes nothing inside', () => {
     expect(safety.normalizeCommand('  ls   -la \n')).toBe('ls   -la');
     expect(safety.normalizeCommand('echo a\ntouch b')).toBe('echo a\ntouch b');
+    const from = Date.now(); safety.normalizeCommand(`echo "a${' '.repeat(400_000)}b"`); expect(Date.now() - from).toBeLessThan(1000);
     expect(safety.normalizeCommand('ls -la')).toBe('ls -la');
   });
 
@@ -876,6 +877,12 @@ describe('ExecSafety — single-use approval tokens', () => {
 
     const result = safety.consumeApprovalToken(token.id, 'rm -rf /tmp/data');
     expect(result.ok).toBe(true);
+  });
+
+  it('a commit may have a message of several lines, and nothing after it', () => {
+    const asks = (cmd: string) => { const { safe, requiresApproval } = safety.checkCommand(cmd); return !safe || !!requiresApproval; };
+    expect(asks('git commit -m "Title\n\nWhy it was done"')).toBe(false);
+    for (const cmd of ['git status\ntouch x', 'git commit -m "a\nb"\ntouch x', 'git commit -m "a\nb', 'git commit -m "a\\"\ntouch x', 'echo "a\nb"']) expect(asks(cmd), cmd).toBe(true);
   });
 
   it('a yes is for the same words: blanks around them do not count, blanks inside do', () => {

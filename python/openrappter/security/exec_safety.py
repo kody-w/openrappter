@@ -10,6 +10,7 @@ tokens scoped to the exact normalized command.
 """
 
 import re
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -57,6 +58,15 @@ INJECTION_PATTERNS = [
     (re.compile(r'\$\{[^}]*\}'), 'brace-expansion'),
     (re.compile(r'[\r\n]'), 'newline-injection'),
 ]
+
+
+_QUOTED = re.compile(r'"[^"\\]*"' if sys.platform == 'win32' else r"'[^']*'|\"[^\"\\]*\"")
+
+
+def _without_quoted_breaks(cmd: str) -> str:
+    """The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within
+    quotes they are only text."""
+    return _QUOTED.sub(lambda quoted: re.sub(r'[\r\n]', ' ', quoted.group()), cmd)
 
 
 def _not_by_name(cmd: str, binary: str) -> Optional[str]:
@@ -136,8 +146,9 @@ class ExecSafety:
         checked first (regardless of binary), then binary allowlisting."""
         binary = self._parse_binary(cmd)
 
+        seen = _without_quoted_breaks(cmd) if binary == 'git' else cmd
         for pattern, injection_type in INJECTION_PATTERNS:
-            if pattern.search(cmd):
+            if pattern.search(seen):
                 result = SafetyCheckResult(
                     safe=False,
                     binary=binary,

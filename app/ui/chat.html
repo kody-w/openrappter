@@ -1430,7 +1430,7 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "jobs") { $("jobsBtn").hidden = !ev.n && !ev.planned; $("jobsBtn").textContent = ev.n ? ev.n + (ev.n > 1 ? " jobs" : " job") : (ev.planned || 0) + " planned"; }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
-      else if (ev.type === "shown") { looked = true; away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
+      else if (ev.type === "shown") { looked = true; asked.at = performance.now(); away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
     },
     state: function () { return { now: document.body.dataset.now, items: items.length, to: now.name }; }
   };

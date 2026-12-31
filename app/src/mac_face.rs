@@ -400,9 +400,11 @@ fn chat_hide(a: &App) {
     if !a.panel.isVisible() && openrappter::no_ui::allowed() { NSApplication::sharedApplication(mtm()).hide(None); }
 }
 
+/// What `chat_now` last told the page. Forgotten when the page says hello: one that was not loaded yet heard nothing.
+static TOLD: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
 /// What it is doing and the card that asks, for the window: told only when it changes.
 fn chat_now(a: &mut App) {
-    static TOLD: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
     let (seen, front) = chat_window(a).map_or((false, false), |w| (w.isVisible(), w.isVisible() && w.isKeyWindow()));
     CHAT_FRONT.store(front, std::sync::atomic::Ordering::SeqCst);
     let mut v = a.creature.view();
@@ -432,6 +434,7 @@ fn chat_js(a: &App, js: &str) { if let Some(c) = &a.chat { let _ = c.eval(js); }
 /// One message from ui/chat.html: thread_bridge.rs decides, the face only does what it is told.
 fn chat_msg(a: &mut App, raw: &str) {
     use openrappter::thread_bridge::Effect;
+    if serde_json::from_str::<serde_json::Value>(raw).is_ok_and(|m| m["t"] == "hello") { if let Ok(mut t) = TOLD.lock() { *t = Default::default(); } }
     for e in openrappter::thread_bridge::handle(&creature_home(), raw) {
         match e {
             Effect::Js(js) => chat_js(a, &js),

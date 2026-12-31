@@ -100,6 +100,9 @@ if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+# One folder has one name here: with a "\" at the end, or named from where one stands, it is the same home.
+$InstallDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+if ($InstallDir.Length -gt 3) { $InstallDir = $InstallDir.TrimEnd('\', '/') }
 $RequestedHome = $InstallDir
 $PackPort = $null
 # Git cannot clone over an existing npm user's settings.
@@ -1046,8 +1049,13 @@ function inspect(root) {
   if (!stat(root)) return;
   if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
   const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
-  const { running, uncertain } = jobs(root);
+  // The desktop app (4.x) keeps its own things in ~/.openrappter and is usually running. Nothing of it is moved: OpenRappter goes
+  // beside it, into source/, and only what runs from there is in the way.
+  const beside = root === primary && repo !== root && !stat(path.join(root, 'typescript')) &&
+    ['mind', 'controllers', 'still'].some(name => stat(path.join(root, name))?.isDirectory());
+  if (beside && !stat(repo)) return;
   if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  const { running, uncertain } = jobs(beside ? repo : root);
   if (!stat(path.join(repo, '.git'))) {
     const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
     const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();

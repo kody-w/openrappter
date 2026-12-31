@@ -155,6 +155,7 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .box.letter { margin-top: 10px; align-self: stretch; } .box.letter p { font-size: 15px; overflow-wrap: anywhere; }
 .box .preview { color: var(--muted); font-size: 14px; }
 .box.asks { border-color: var(--asks); box-shadow: inset 4px 0 0 var(--asks); }
+#askMore { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; } #askMore:empty { display: none; }
 .box.wrong { box-shadow: inset 4px 0 0 var(--asks); }
 .code { font: 600 24px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; color: var(--asks); }
 .chip { display: inline-block; background: var(--soft); border-radius: 7px; padding: 1px 9px; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1378,20 +1379,24 @@ body.dragging #drop { display: grid; }
   }
 
   // ---------- a card that asks (the Swift creature's): it waits above the box and takes nobody's keyboard ----------
-  var asked = { id: null, at: 0 };
+  var cardCame = { id: null, at: 0 }, drawnAsk = "";
   function asks(n) {
     here.asks = !!n; showNow();
     // A press in the first half second after another card came was meant for what stood there before.
-    if ((n && n.id) !== asked.id) asked = { id: n && n.id, at: performance.now() };
-    if (!n) { $("asking").replaceChildren(); return; }
+    if ((n && n.id) !== cardCame.id) cardCame = { id: n && n.id, at: performance.now() };
+    if (!n) { drawnAsk = ""; $("asking").replaceChildren(); return; }
+    // When only the number behind it changes, the card stays: a button they are on keeps the keyboard.
+    var more = n.more ? (n.more === 1 ? "One more question" : n.more + " more questions") + " after this one." : "", same = JSON.stringify([n.id, n.line, n.why, n.options]);
+    if (same === drawnAsk) { $("askMore").textContent = more; return; }
+    drawnAsk = same;
     var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: hidePaths(n.line) }), n.why ? el("p", { cls: "preview", text: clip(hidePaths(n.why), 5, 420) }) : null,
       el("div", { cls: "row" }, (n.options || []).map(function (o, i) { return btn(o, function () {
-        if (performance.now() - asked.at < 500) return;
+        if (performance.now() - cardCame.at < 500) return;
         // One press, one answer. A card that stays after it, as while they sign in on GitHub, can be pressed again.
         var all = b.querySelectorAll("button"), off = function (yes) { all.forEach(function (x) { x.disabled = yes; }); };
         off(true); setTimeout(off, 2000, false);
         send({ t: "need", need: n.id, label: o });
-      }, i ? "" : "primary"); }))]);
+      }, i ? "" : "primary"); })), el("small", { id: "askMore", text: more })]);
     $("asking").replaceChildren(b);
   }
 
@@ -1430,7 +1435,7 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "jobs") { $("jobsBtn").hidden = !ev.n && !ev.planned; $("jobsBtn").textContent = ev.n ? ev.n + (ev.n > 1 ? " jobs" : " job") : (ev.planned || 0) + " planned"; }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
-      else if (ev.type === "shown") { looked = true; asked.at = performance.now(); away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
+      else if (ev.type === "shown") { looked = true; cardCame.at = performance.now(); away(); if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
     },
     state: function () { return { now: document.body.dataset.now, items: items.length, to: now.name }; }
   };

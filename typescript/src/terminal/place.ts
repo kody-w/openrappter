@@ -21,7 +21,8 @@ export function notes(cwd: string): { path: string; text: string }[] {
 
 /** The folder a project begins in: the top of its repository, or this one. What lies above it, such as a person's own rules in their home, is not the project's. */
 function topOf(cwd: string): string {
-  for (let dir = resolve(cwd); dir !== dirname(dir) && dir !== homedir(); dir = dirname(dir)) if (existsSync(join(dir, '.git'))) return dir;
+  const real = (dir: string) => { try { return realpathSync(dir); } catch { return resolve(dir); } }, home = real(homedir()); // Either may be reached through a link.
+  for (let dir = resolve(cwd); dir !== dirname(dir) && real(dir) !== home; dir = dirname(dir)) if (existsSync(join(dir, '.git'))) return dir;
   return resolve(cwd);
 }
 /** Asks an AI for the notes of a project, or for better ones. */

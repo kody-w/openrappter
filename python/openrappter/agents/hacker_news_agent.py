@@ -11,7 +11,6 @@ import subprocess
 import time
 import urllib.request
 from openrappter.agents.basic_agent import BasicAgent
-from openrappter.security.ask_first import ApprovalSession, blocked
 
 # Rappterbook discussion category IDs (kody-w/rappterbook)
 RAPPTERBOOK_CATEGORIES = {
@@ -28,7 +27,7 @@ class HackerNewsAgent(BasicAgent):
     def __init__(self, policy=None):
         self.name = "HackerNews"
         self.policy = policy
-        self.approvals = ApprovalSession()
+        self.approvals = None
         self.waiting = None  # What the open card names: (asked, until, posts).
         self.metadata = {
             "name": self.name,
@@ -195,6 +194,10 @@ class HackerNewsAgent(BasicAgent):
         })
 
     def _fetch_and_post(self, count: int, default_channel: str) -> str:
+        # Imported here: a Brainstem has no such cards. There it reads, and posts nothing.
+        from openrappter.security.ask_first import ApprovalSession, blocked
+
+        self.approvals = self.approvals or ApprovalSession()
         asked = (count, default_channel)
         # Asked again in the same words it is what the card names, though the top stories have changed since.
         if not self.waiting or self.waiting[0] != asked or self.waiting[1] < time.time():
@@ -205,10 +208,12 @@ class HackerNewsAgent(BasicAgent):
                               f"[HN] {story.get('title', 'Untitled')}", self._build_discussion_body(story)))
             self.waiting = (asked, time.time() + 300, posts)
         posts = self.waiting[2]
+        if not posts:
+            return json.dumps({"status": "error", "message": "There are no stories to post."})
         what = "a story" if len(posts) == 1 else f"{len(posts)} stories"
         decision = self.approvals.ask_first(
             "publish", f"Post {what} on Rappterbook?",
-            "\n".join(["Public: anyone can see it, under your GitHub name.",
+            "\n".join(["Public: anyone can see it, under your GitHub name. With each: its points, its author and a line that asks for opinions.",
                        *(f"{channel}: {story.get('title', 'Untitled')} ({story.get('url') or 'https://news.ycombinator.com/item?id=' + str(story['id'])})"
                          for story, channel, _, _ in posts)]),
             policy=self.policy, request=json.dumps([[channel, title, body] for _, channel, title, body in posts]))

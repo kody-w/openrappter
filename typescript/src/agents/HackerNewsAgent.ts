@@ -254,12 +254,13 @@ export class HackerNewsAgent extends BasicAgent {
         return { story, channel: Object.hasOwn(RAPPTERBOOK_CATEGORIES, wanted) ? wanted : 'general', title: `[HN] ${story.title}`, body: this.buildDiscussionBody(story) };
       }) };
     }
+    if (!this.waiting.posts.length) return JSON.stringify({ status: 'error', message: 'There are no stories to post.' });
     return this.approve(this.waiting.posts);
   }
 
   private async approve(posts: Post[]): Promise<string> {
     const decision = await askFirst('publish', `Post ${posts.length === 1 ? 'a story' : `${posts.length} stories`} on Rappterbook?`, [
-      'Public: anyone can see it, under your GitHub name.',
+      'Public: anyone can see it, under your GitHub name. With each: its points, its author and a line that asks for opinions.',
       ...posts.map((p) => `${p.channel}: ${p.story.title} (${p.story.url || `https://news.ycombinator.com/item?id=${p.story.id}`})`),
     ].join('\n'), {
       session: this.approvals, approvalPolicy: this.policy, waitSeconds: WAIT,

@@ -86,6 +86,33 @@ it('puts things on an everyday list, and tells the list', async () => {
     'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await basics(words, agents), words).toBeUndefined();
 });
 
+it('keeps a note without an AI, and reminds when a time is in it', async () => {
+  const kept = vi.fn(async ({ message }: { message: string }) => JSON.stringify({ status: 'success', message: `Remembered: "${message}"` }));
+  const remind = vi.fn(async ({ query }: { query: string }) => JSON.stringify(/\d/.test(query) ? { status: 'success', message: `I will remind you: ${query}` } : /before/.test(query) ? { status: 'error', message: 'I am not sure which time you mean' } : { status: 'error', message: 'When? Nothing was set yet.' }));
+  const tools = new Map([['Memory', { metadata: {}, execute: kept }], ['Reminder', { metadata: {}, execute: remind }]] as never) as Map<string, BasicAgent>;
+  expect(await basics('Note: buy stamps', tools)).toBe('Remembered: "buy stamps"'); expect(await basics('make a note that Sam is away', tools)).toBe('Remembered: "Sam is away"'); expect(remind).not.toHaveBeenCalled();
+  expect(await basics("don't forget that Kim likes tea", tools)).toBe('Remembered: "Kim likes tea"');
+  expect(await basics('Don’t forget to water the plants!', tools, true)).toBe('Remembered: "water the plants!"\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 to water the plants');
+  kept.mockClear(); expect(await basics("don't forget to call Kim at 5pm", tools)).toBe('I will remind you: remind me to call Kim at 5pm'); expect(kept).not.toHaveBeenCalled();
+  expect(await basics("don't forget to call Kim before lunch", tools)).toBe('I am not sure which time you mean'); expect(kept).not.toHaveBeenCalled();
+  // In a chat it may be work, and is kept for the AI. So is what holds more than one thing.
+  expect(await basics("don't forget to add tests", tools)).toBeUndefined();
+  for (const words of ['note that the build fails. Fix it', 'note that the server is down, please restart it', "don't forget to call Kim at 5pm and then write me a poem", "don't forget to call Kim at 5pm. Tell me a joke"]) expect(await basics(words, tools, true), words).toBeUndefined();
+  expect(kept).not.toHaveBeenCalled(); expect(await basics('note: Dr. Miller is away', tools)).toBe('Remembered: "Dr. Miller is away"');
+  for (const [words, asks] of [["don't forget to call Kim at 5 p.m. tomorrow", 'call Kim at 5 p.m. tomorrow'], ["don't forget to call Prof. Miller at 5pm, please", 'call Prof. Miller at 5pm'], ["don't forget to pay No. 5 at 5pm", 'pay No. 5 at 5pm'], ["don't forget to meet J. Smith at 5pm", 'meet J. Smith at 5pm']])
+    expect(await basics(words, tools)).toBe(`I will remind you: remind me to ${asks}`);
+  remind.mockResolvedValueOnce('I set it.'); expect(await basics("don't forget to call Kim at 6", tools, true)).toBe('I set it.');
+  for (const words of ["don't forget me", "don't forget the milk", 'note the difference between a and b', "don't forget to ask: what is it?", 'notes: a']) expect(await basics(words, tools), words).toBeUndefined();
+  for (const words of ['note: buy stamps', "don't forget to water the plants"]) expect(await asked(words, tools), words).toBeUndefined(); // With an AI, it is the AI's.
+});
+
+it('lists for "my next reminder" and for what it was told', async () => {
+  const did = (name: string) => ({ metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: name })) }) as unknown as BasicAgent;
+  const tools = new Map([['Memory', did('Memory')], ['Reminder', did('Reminder')]]);
+  for (const words of ["what's my next reminder?", 'when is my next alarm']) { expect(await asked(words, tools), words).toBe('Reminder'); expect(tools.get('Reminder')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+  for (const words of ['what did I ask you to remember?', 'what have I told you to remember']) { expect(await asked(words, tools), words).toBe('Memory'); expect(tools.get('Memory')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+});
+
 it('tells in a chat what works without an AI, and does every line of it', async () => {
   const did = (name: string) => [name, { metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: `${name} did it`, disk: { free_gb: 50, total_gb: 100 } })) } as unknown as BasicAgent] as const;
   const tools = new Map(['ThisComputer', 'WeekNote', 'Memory', 'Reminder', 'Weather'].map(did)), list = (await plainChat('What can you do?', tools))!;

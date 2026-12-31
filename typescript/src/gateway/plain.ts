@@ -220,7 +220,7 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
 }
 
 /** "My timers", "what reminders do I have?", "are there any alarms set". */
-const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
+const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms)|(?:what(?:'s|’s| is)|when(?:'s|’s| is)) my next (?:reminder|timer|alarm))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
@@ -324,7 +324,13 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
 ];
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 
-export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text); };
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text); };
+/** "Note: buy stamps", "don't forget that Kim is away". Without a time it is no reminder; kept, it can be asked for. */
+const NOTE = /^(?:please\s+)?(?:(?:make a |take a )?note(?: to self)?(?:\s*:\s*|\s+that\s+)|(?:do not|don['’]t) forget\s+(?:that\s+|(?=to\s)))(\S[^\n]{1,300})$/i;
+const DO = /^(?:please\s+)?(?:do not|don['’]t) forget\s+to\s/i;
+/** With more in it than one thing to keep, it is a task: "note that the build fails. Fix it", "…, please restart it". */
+const MORE = /(?<!\b(?:Dr|Mr|Mrs|Ms|St|Prof|No|[a-z]|[ap]\.m))[.!;]\s+\S|\bplease\b|\band then\b|,\s*then\b/i;
+const noteOf = (text: string) => { const note = text.includes('?') ? undefined : NOTE.exec(text.trim())?.[1].replace(/,? please[.!]?$/i, ''); return note && !MORE.test(note) ? note : undefined; };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
@@ -337,6 +343,20 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
     return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
   }
   if (!agents.has('Memory')) return;
+  const note = noteOf(text);
+  if (note) {
+    // "Don't forget to call Kim at 5pm" wants to be reminded, and only a time can do that. What Reminder asks back ("Morning or evening?") is told: later could be too late.
+    const todo = DO.test(text.trim());
+    if (todo) {
+      const did = await reminded(`remind me ${note}`, agents);
+      let it: { status?: unknown; message?: unknown } | undefined;
+      try { it = JSON.parse(did ?? '') as typeof it; } catch { if (did) return did; } // A person's own Reminder may answer in plain words.
+      if (it?.message && !(it.status === 'error' && /^When\?/.test(String(it.message)))) return String(it.message);
+      if (!mayTake) return; // No time in it. "Don't forget to add tests" may be work: a chat keeps it for the AI.
+    }
+    const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: todo ? note.replace(/^to\s+/i, '') : note }));
+    return /^\s*(?:status|error): error/im.test(did) ? undefined : todo ? `${did}\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 ${note.replace(/[.!\s]+$/, '')}` : did;
+  }
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
   if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }
   const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
@@ -355,7 +375,7 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(/^what do you remember(?: about me)?(?: so far)?\s*\??$/i, 'Memory list')
+    .replace(/^(?:what do you remember(?: about me)?(?: so far)?|what (?:did|have) i (?:ask|asked|tell|told) you to remember)\s*\??$/i, 'Memory list')
     .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
   const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);

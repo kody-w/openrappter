@@ -54,14 +54,25 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     // So is what stays on this computer whatever happens: a private line, one about such a line, and every one of somebody who is careful.
     let there = crate::gateway::in_use(home) && !crate::gateway::careful(home);
     let book = FactBook::for_this_mind(home);
-    if !there || stays(home, asked) { if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); } }
+    if !there || stays(home, &book, asked) { if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); } }
     if there { return Turn::Mind(format!("{}{message}", crate::name::line(home))); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))
 }
 
-/// Words about remembering that may not leave this computer. Only for such words the gate is asked at all.
-fn stays(home: &Path, asked: &str) -> bool {
+/// Whether these words would write, change or strike a line of the book that may not leave this computer. They are tried on a
+/// copy: the book knows many ways to say it ("that's wrong, it's 5522"), and each of them counts.
+fn stays(home: &Path, book: &FactBook, asked: &str) -> bool {
+    if crate::bring::about_what_stayed(home, asked) { return true; }
+    let nth = { static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0); N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) };
+    let (before, copy) = (book.facts(), FactBook { path: book.path.with_extension(format!("try-{}-{nth}", std::process::id())) });
+    let after = if copy.write(&before) { crate::factbook::from_words(&copy, asked); Some(copy.facts()) } else { None };
+    let _ = std::fs::remove_file(&copy.path);
+    let Some(after) = after else { return true };
+    let lines: Vec<&str> = before.iter().filter(|l| !after.contains(l)).chain(after.iter().filter(|l| !before.contains(l))).map(String::as_str).collect();
+    // "It" is the last thing that was noted: here, or by the gateway since.
     let low = asked.to_lowercase();
-    ["remember", "remind", "forget", "note", "jot"].iter().any(|w| low.contains(w))
-        && (crate::bring::about_what_stayed(home, asked) || crate::one_mind::each_plain(&[asked], &crate::brainstem::python()) != Some(vec![true])) // The rule for what is kept for good.
+    let it = [", it's ", ", it is ", ", its ", "wrong it's "].iter().any(|w| low.contains(w)) && low.starts_with("that");
+    let when = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if lines.is_empty() || (it && when(&home.join("memory.json")) > when(&book.path)) { return false; }
+    crate::one_mind::each_plain(&lines, &crate::brainstem::python()).is_none_or(|v| v.contains(&false))
 }

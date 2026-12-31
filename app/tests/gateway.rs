@@ -261,6 +261,16 @@ fn what_is_to_be_remembered_here_is_written_down_here() {
     assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Mind(_)));
     assert!(matches!(before_ask(&r.home, "Remember that my alarm code is 4411."), Turn::Local(_)));
     assert!(book(&r.home).contains("alarm code is 4411") && !book(&r.home).contains("coffee"), "{}", book(&r.home));
+    // Corrected and struck where it stands, however that is said, and also as the very next words.
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 5522"), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 5522") && !book(&r.home).contains("4411"), "{}", book(&r.home));
+    assert!(matches!(before_ask(&r.home, "that's wrong, my alarm code is 6633"), Turn::Local(_)) && book(&r.home).contains("6633"));
+    // The gateway has noted something since: then "it" is that.
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(r.home.join("memory.json"), "{}").unwrap();
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's green"), Turn::Mind(_)) && book(&r.home).contains("6633"));
+    assert!(matches!(before_ask(&r.home, "Forget my alarm code"), Turn::Local(_)) && !book(&r.home).contains("alarm"), "{}", book(&r.home));
+    assert_eq!(std::fs::read_dir(r.home.join("memory")).unwrap().count(), 1, "no copy is left behind");
     // Whoever is careful keeps all of it here, beside a gateway too.
     std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();
     assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Local(_)));

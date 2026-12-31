@@ -47,8 +47,8 @@ export function parts(command: string): Part[] | undefined {
       endWord(); waits.push({ mark: mark[2] ?? mark[3] ?? mark[4], tabs: !!mark[1], plain: mark[4] === undefined, part: now }); i += mark[0].length - 1;
     } else if (c === '>' || c === '<' || (c === '&' && next === '>')) {
       if (c !== '&' && /^\d+$/.test(word ?? '')) { if (word!.length > 1 || !new RegExp(`(?:^|[\\s;|&()])${word}$`).test(command.slice(0, i))) return undefined; word = undefined; } endWord(); if (to !== 'word') return undefined;
-      // On Linux `a &>b c` is `a &` and then `>b c`. It is the same everywhere only where nothing follows.
-      if (c === '&') { if (!/^&>>?[ \t]*[\w./-]+[ \t]*(?=$|\n|;|&&|\|\|)/.test(command.slice(i))) return undefined; i++; }
+      // On Linux `a &>b c` is `a &` and then `>b c`. It is the same everywhere only where nothing follows, and no `cd` before it goes to the background too.
+      if (c === '&') { if (/\b(?:cd|pushd|popd|chdir)\b/.test(command) || !/^&>>?[ \t]*[\w./-]+[ \t]*(?=$|\n|;|&&|\|\|)/.test(command.slice(i))) return undefined; i++; }
       let adds = false; if (c !== '<' && command[i + 1] === '>') { adds = true; i++; } else if (c !== '<' && command[i + 1] === '|') i++; else if (command[i + 1] === '<' || (c === '<' && command[i + 1] === '>')) return undefined;
       if (command[i + 1] === '&') { const same = /^&(?:\d+|-)(?=[\s;|&()<>]|$)/.exec(command.slice(i + 1, i + 20)); if (same) { i += same[0].length; continue; } return undefined; }
       to = c === '<' ? 'from' : adds ? 'adds' : 'into';

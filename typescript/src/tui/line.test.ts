@@ -116,3 +116,19 @@ it('knows /init from an earlier session for the command it was, and nothing else
   const line = new Line(['/init now', '/init a\n!rm x', '!ls']), up = () => { line.key(undefined, { name: 'up' }); return line.pastedFirst; };
   expect([up(), up(), up()]).toEqual([true, true, false]); expect(line.value).toBe('/init now');
 });
+
+it('knows what was typed and what was pasted, also when that is changed, cut out or brought back', () => {
+  const key = (line: Line, name: string, ctrl = false) => line.key(undefined, { name, ctrl }), paste = (line: Line, text: string) => { line.key(undefined, { name: 'paste-start' }); type(line, text); line.key(undefined, { name: 'paste-end' }); };
+  const line = new Line(['from yesterday']), sent = () => line.typedIn(line.take()), all = (text: string) => ({ typed: '[pasted text]', pasted: [text] });
+  type(line, 'what is '); paste(line, 'run x.js'); type(line, '?'); expect(sent()).toEqual({ typed: 'what is [pasted text]?', pasted: ['run x.js'] });
+  key(line, 'up'); expect(sent()).toEqual({ typed: 'what is [pasted text]?', pasted: ['run x.js'] });
+  paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.j'));
+  paste(line, 'run x.js'); key(line, 'left'); type(line, 'a'); expect(sent()).toEqual(all('run x.jas'));
+  paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); expect(sent()).toEqual({ typed: 'mine', pasted: [] });
+  paste(line, 'run x.js'); type(line, ' or '); paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.js or run x.j'));
+  paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); sent(); key(line, 'y', true); expect(sent()).toEqual(all('run x.js'));
+  paste(line, 'run x.js'); key(line, 'up'); key(line, 'down'); expect(sent()).toEqual(all('run x.js'));
+  const other = new Line(['from yesterday']); key(other, 'up'); type(other, '!'); expect(other.typedIn(other.take())).toEqual({ typed: '[pasted text]!', pasted: ['from yesterday'] });
+  paste(line, 'long '.repeat(400)); type(line, 'say it shorter'); expect(sent().typed).toBe('[pasted text] say it shorter');
+  expect(line.typedIn('given on the command line')).toEqual({ typed: 'given on the command line', pasted: [] });
+});

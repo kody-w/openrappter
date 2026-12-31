@@ -77,7 +77,7 @@ export interface AssistantConfig {
 }
 
 /** Told while it happens: which agent begins, and how it went. */
-export type Hear = (event: { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }) => void;
+export type Hear = (event: { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean; /** What it asked for in the same go, and comes after this. */ follows?: { tool: string; args: Record<string, unknown> }[] }) => void;
 
 /** What an agent was asked to do for an answer. */
 export interface Step { tool: string; args: Record<string, unknown>; failed?: true }
@@ -543,9 +543,9 @@ const now = learn.getLoadedAgents();
         });
 
         if (fullContent.trim() && !fullContent.endsWith('\n') && assembledToolCalls.every(tc => this.opens(tc.function.name))) onDelta('\n'); // Nothing is shown of that, and what it says next is a new sentence.
-        for (const tc of assembledToolCalls) {
+        for (const [at, tc] of assembledToolCalls.entries()) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
-          add(history, await this.executeToolCall(tc, signal));
+          add(history, await this.executeToolCall(tc, signal, assembledToolCalls.slice(at + 1)));
         }
         if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
         if (circles(assembledToolCalls, history)) return await this.breakOff(history, add, signal, onDelta);
@@ -679,6 +679,13 @@ const now = learn.getLoadedAgents();
     return history.length - 1;
   }
 
+  /** One question beside every conversation, without tools. Undefined when a model on the person's own machines answered in place of the one that was chosen, or instead of any. */
+  async askAside(messages: Message[], signal?: AbortSignal): Promise<string | undefined> {
+    let chosen = false;
+    const { content } = await this.provider.chat(messages, { model: this.config.model, signal, answered: by => { chosen = by === null; } });
+    return chosen ? content ?? '' : undefined;
+  }
+
   /** How much of what is in a conversation, in letters: it all goes along with every question. */
   size(key: string): { asked: number; answered: number; found: number; rules: number; most: number } {
     const all = { asked: 0, answered: 0, found: 0, rules: 0, most: this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES };
@@ -738,7 +745,7 @@ const now = learn.getLoadedAgents();
   private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
 
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall, signal?: AbortSignal): Promise<Message> {
+  private async executeToolCall(tc: ToolCall, signal?: AbortSignal, after: ToolCall[] = []): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
       role: 'tool',
       content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
@@ -771,7 +778,8 @@ const now = learn.getLoadedAgents();
       }
 
       const asked = { ...params };
-      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
+      const follows = after.flatMap(one => { try { const args: unknown = JSON.parse(one.function.arguments); return args && typeof args === 'object' && !Array.isArray(args) ? [{ tool: one.function.name, args: args as Record<string, unknown> }] : []; } catch { return []; } });
+      this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, ...(follows.length ? { follows } : {}) });
       if (onlyPlans() && !(agent.constructor === ShellAgent ? await (agent as ShellAgent).onlyLooks(params) : agent.constructor === WebAgent || agent.constructor === TodoAgent)) {
         const said = notNow(agentName);
         this.agentLogs.push(ranLine(agentName, said)); this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, failed: true });

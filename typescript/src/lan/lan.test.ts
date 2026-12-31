@@ -2246,6 +2246,22 @@ process.exit(${code});
     expect(config(a.local.home).data.absorb).toBeUndefined();
   });
 
+  it('names the paired machine that cannot be reached, and says nothing once it answers', async () => {
+    vi.spyOn(presence, 'idleSeconds').mockResolvedValue(300);
+    await pair(a.local, target(), await show());
+    put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: true, name: 'A', port: a.local.port }, homeostasis: { minFreeGB: 0.001 } }));
+    const file = join(a.local.home, 'peers.json'), good = readFileSync(file, 'utf8');
+    const waits = () => JSON.parse(readFileSync(join(a.local.home, 'homeostasis', 'state.json'), 'utf8')).waiting.heal?.map((w: { text: string }) => w.text);
+    writeFileSync(file, JSON.stringify(JSON.parse(good).map((p: object) => ({ ...p, host: '127.0.0.1', port: 1 }))));
+    const day = Date.now() + 86_400_000, clock = vi.spyOn(Date, 'now').mockImplementation(() => day);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()).toContainEqual('B cannot be reached. Is it on, and in the same network?');
+    clock.mockRestore();
+    writeFileSync(file, good);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()?.join() ?? '').not.toContain('reached');
+  });
+
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {
     await pair(a.local, target(), await show());
     vi.spyOn(bonjour, 'find').mockImplementation(fake.find);

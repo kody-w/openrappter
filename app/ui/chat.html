@@ -1378,12 +1378,18 @@ body.dragging #drop { display: grid; }
   }
 
   // ---------- a card that asks (the Swift creature's): it waits above the box and takes nobody's keyboard ----------
+  var asked = { id: null, at: 0 };
   function asks(n) {
     here.asks = !!n; showNow();
+    // A press in the first half second after another card came was meant for what stood there before.
+    if ((n && n.id) !== asked.id) asked = { id: n && n.id, at: performance.now() };
     if (!n) { $("asking").replaceChildren(); return; }
     var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: hidePaths(n.line) }), n.why ? el("p", { cls: "preview", text: clip(hidePaths(n.why), 5, 420) }) : null,
       el("div", { cls: "row" }, (n.options || []).map(function (o, i) { return btn(o, function () {
-        b.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+        if (performance.now() - asked.at < 500) return;
+        // One press, one answer. A card that stays after it, as while they sign in on GitHub, can be pressed again.
+        var all = b.querySelectorAll("button"), off = function (yes) { all.forEach(function (x) { x.disabled = yes; }); };
+        off(true); setTimeout(off, 2000, false);
         send({ t: "need", need: n.id, label: o });
       }, i ? "" : "primary"); }))]);
     $("asking").replaceChildren(b);

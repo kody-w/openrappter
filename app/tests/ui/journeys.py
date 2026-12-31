@@ -616,7 +616,8 @@ def which_cards_each_raptr_has(ctx):
 def a_card_that_asks_waits_and_takes_nothing(ctx):
     pg = page(ctx); pg.focus("#box"); pg.keyboard.type("half a sen"); tell(pg, {"type": "need", "need": NEED}); pg.keyboard.type("tence")
     assert pg.input_value("#box") == "half a sentence" and pg.inner_text("#now") == "Needs you"; shot(pg, "12-asks")
-    pg.click("text=Send it"); assert sent(pg, "need")[0]["need"] == "n1" and sent(pg, "need")[0]["label"] == "Send it"
+    pg.click("text=Send it"); early = len(sent(pg, "need")); pg.wait_for_timeout(600)
+    pg.click("text=Send it"); assert early == 0 and sent(pg, "need")[0]["need"] == "n1" and sent(pg, "need")[0]["label"] == "Send it"
     tell(pg, {"type": "need", "need": None}); assert pg.inner_text("#now") == "Awake" and pg.is_hidden(".asks")
 
 @journey

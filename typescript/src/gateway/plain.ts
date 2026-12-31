@@ -249,7 +249,7 @@ async function takenOff(thing: string, whose: string, list: string, agents: Tool
   const there = matches.filter(m => same(m.message).startsWith(same(on))), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim(), it = there.find(m => same(what(m)) === same(thing));
   if (!there.length) return; // It may stand in a memory of another shape, or nowhere.
   const your = `${whose === 'my' ? 'your' : 'our'} ${list}`;
-  if (!it) return `"${thing}" does not stand on ${your} in these words. These do:\n${there.map(m => `- ${what(m)}`).join('\n')}`;
+  if (!it) return `"${thing}" does not stand on ${your} in these words. These do:\n${there.map(what).sort((a, b) => a.localeCompare(b)).map(one => `- ${one}`).join('\n')}`;
   const did = JSON.parse(await agents.get('Memory')!.execute({ action: 'forget', query: it.key })) as { status?: unknown };
   return did.status === 'success' ? `Taken off ${your}: ${what(it)}` : undefined;
 }

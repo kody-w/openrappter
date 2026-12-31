@@ -90,7 +90,7 @@ it('takes one thing off a list, and only what stands there in these words', asyn
   await listed('add call Bob to my to-do list', agents); await tell({ action: 'remember', message: 'the shopping list app is called Bring' });
   const off = (words: string) => listed(words, agents, true), left = async () => (JSON.parse(await agents.get('Memory')!.execute({ action: 'list' })) as { count: number }).count;
   expect(await off('take milk off my shopping list')).toBe('Taken off your shopping list: milk'); expect(await left()).toBe(4);
-  expect(await off('remove milk from my shopping list')).toBe('"milk" does not stand on your shopping list in these words. These do:\n- eggs and bread\n- almond milk');
+  expect(await off('remove milk from my shopping list')).toBe('"milk" does not stand on your shopping list in these words. These do:\n- almond milk\n- eggs and bread');
   expect(await off('Remove eggs from my shopping list.')).toContain('does not stand'); expect(await left()).toBe(4);
   expect(await off('cross Call Bob off my todo list, please')).toBe('Taken off your todo list: call Bob'); expect(await left()).toBe(3);
   for (const words of ['take everything off my packing list', 'check almond milk on my shopping list', 'remove the header from my list component', 'take milk off the table']) expect(await off(words), words).toBeUndefined();

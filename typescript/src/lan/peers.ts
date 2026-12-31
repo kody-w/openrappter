@@ -1,5 +1,5 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
@@ -78,12 +78,14 @@ export function setCallsign(home: string, requested?: string, minimum?: string) 
 }
 
 export function save(path: string, value: string | Buffer) {
-  const tmp = `${path}.${randomUUID()}.tmp`, stood = basename(path) === 'config.json' ? asItStood(path) : undefined;
+  const stood = basename(path) === 'config.json' ? asItStood(path) : undefined;
   if (stood?.foreign) return writeFileSync(path, value);
+  // A link stays a link, as in saveConfig: a stand-in's command does not count from one.
+  const file = stood ? realpathSync(path) : path, tmp = `${file}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
     if (stood) chmodSync(tmp, stood.mode);
-    renameSync(tmp, path);
+    renameSync(tmp, file);
   } catch (error) { rmSync(tmp, { force: true }); throw error; } // On a full disk an empty one would stay behind each time.
 }
 

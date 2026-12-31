@@ -175,6 +175,8 @@ describe('configFault', () => {
     await fs.writeFile(file, '{ // mine\n}');
     expect(await changeConfig(() => ({ a: 1 }), file)).toBe('it is not valid JSON');
     expect(await fs.readFile(file, 'utf8')).toBe('{ // mine\n}');
+    await fs.rm(file); await fs.mkdir(file); // It is there and cannot be read: a reason, never an error in the middle of setup.
+    expect(await changeConfig(() => ({ a: 1 }), file)).toMatch(/^E[A-Z]+$/);
   });
 
   it.skipIf(process.platform === 'win32')('never makes a file look private that was not, or open that was', async () => {
@@ -186,6 +188,11 @@ describe('configFault', () => {
       await saveConfig({ m }, file); expect(await mode()).toBe(m.toString(8));
       save(file, '{}'); expect(await mode()).toBe(m.toString(8));
     }
+    const real = path.join(tmpDir, 'real.json'); // A link stays a link: a stand-in's command does not count from one.
+    await fs.rename(file, real); await fs.symlink(real, file);
+    save(file, '{"by":"save"}'); expect(await loadConfig(real)).toEqual({ by: 'save' });
+    await saveConfig({ by: 'saveConfig' }, file); expect(await loadConfig(real)).toEqual({ by: 'saveConfig' });
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true);
     const other = path.join(tmpDir, 'peers.json');
     await fs.writeFile(other, '[]'); await fs.chmod(other, 0o644); save(other, '[]');
     expect((await fs.stat(other)).mode & 0o777).toBe(0o600);

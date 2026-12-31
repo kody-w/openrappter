@@ -103,7 +103,9 @@ export async function saveConfig(config: Record<string, unknown>, filePath: stri
 
 /** Change the settings, read once. Settings that cannot be read stay as they are, and the reason comes back. */
 export async function changeConfig(change: (now: Record<string, unknown>) => Record<string, unknown>, filePath: string = CONFIG_FILE): Promise<string | undefined> {
-  const text = await fs.readFile(filePath, 'utf-8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; });
+  let text = '';
+  try { text = await fs.readFile(filePath, 'utf-8'); }
+  catch (error) { const { code } = error as NodeJS.ErrnoException; if (code !== 'ENOENT') return code ?? 'it cannot be opened'; }
   const { data, fault } = text.trim() ? readSettings(text) : { data: {}, fault: undefined }; // An empty file holds nothing to lose.
   if (fault) return fault;
   await saveConfig({ ...data, ...change(data) }, filePath);

@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
@@ -68,7 +68,7 @@ const terminated = (signal: NodeJS.Signals) => {
 };
 
 /** One run of one file. Past its time it is stopped, with everything it started. */
-function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false): Promise<Reply> {
+function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false, computer?: string): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
   const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
@@ -76,7 +76,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
@@ -152,6 +152,7 @@ export class PythonAgent extends BasicAgent {
     const usual = seconds('OPENRAPPTER_AGENT_SECONDS', 120), most = typeof longer === 'number' && longer > 0 ? Math.max(usual, Math.min(longer, 7200) * 1000) : usual;
     const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most, outside);
     if (error) throw new Error(error);
+    if (result && this.name === 'WhatTheyKnow' && !outside && !forMember()) return withOthers(this.file, args, result);
     return result ?? 'Agent completed successfully';
   }
 
@@ -176,6 +177,25 @@ export class RememberAgent extends BasicAgent {
     if (error) throw new Error(error);
     return result!;
   }
+}
+
+/** What the person's other computers know goes under what was found here. */
+async function withOthers(file: string, { action = 'find', query, skill }: Record<string, unknown>, result: string): Promise<string> {
+  const { knownFile, noCards, others } = await import('../estate/known.js');
+  if (resolve(file) !== knownFile(homeDir())) return result;
+  if (action === 'stop') await noCards(homeDir());
+  if (action !== 'find' || skill || typeof query !== 'string' || !query.trim()) return result;
+  let said: { status?: unknown; message?: unknown };
+  try { said = JSON.parse(result) as typeof said; } catch { return result; }
+  if (said?.status !== 'success' || typeof said.message !== 'string') return result; // Not allowed here: then nobody else is asked either.
+  try { return JSON.stringify({ ...said, message: said.message + await others(homeDir(), query) }); }
+  catch (error) { console.warn(`The other computers were not asked: ${error instanceof Error ? error.message : String(error)}`); return result; }
+}
+/** Run an agent file for another computer of the person's. It hears which one, and says itself what that one may know. */
+export async function forComputer(agent: PythonAgent, args: Record<string, unknown>, computer: string): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 25_000, false, computer);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
 }
 
 interface Looked { sha256: string; at: number; agents: PythonAgent[]; wrong: string[] }

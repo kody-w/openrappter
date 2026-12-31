@@ -38,6 +38,7 @@ import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from 
 import { vouch } from './vouch.js';
 import { lendModel, modelRequestBytes } from './model.js';
 import { receiveTrade, tradeRequest } from '../estate/everywhere.js';
+import { knownRequest, receiveKnown } from '../estate/known.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -513,6 +514,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.estate') {
       const input = tradeRequest.safeParse(params);
       return input.success ? reply(await receiveTrade(home, peer, input.data)) : deny();
+    }
+    if (method === 'peer.known') {
+      const input = knownRequest.safeParse(params);
+      return input.success ? reply(await receiveKnown(home, peer, input.data)) : deny();
     }
     if (method === 'peer.vouch') {
       const input = z.object({ id: z.string().regex(/^[\w-]{43}$/) }).safeParse(params);

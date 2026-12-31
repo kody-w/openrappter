@@ -3,8 +3,7 @@
 import { plan, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
-import { cloudIsOut } from '../providers/local-model.js';
-import { talkers } from '../local-setup.js';
+import { cloudIsOut, talkers } from '../providers/local-model.js';
 
 export type Place = { name: string; url: string; models: string[] };
 export type Found = { token: string | null; here: Place[]; pack: Place[]; /** Until when the account's service said it takes no questions. */ closed?: string };

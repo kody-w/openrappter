@@ -43,6 +43,12 @@ fn rig(name: &str, running: bool) -> Rig {
     let at = l.local_addr().unwrap().port();
     std::fs::write(home.join("gateway-run.json"), json!({"id": "x", "port": at}).to_string()).unwrap();
     std::fs::write(home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
+    // It is installed here, whether it runs or not.
+    std::fs::create_dir_all(home.join("node/bin")).unwrap();
+    // It says its version, as the real one does.
+    let its = home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" });
+    std::fs::write(&its, if cfg!(windows) { "@echo 5.0.0\r\n" } else { "#!/bin/sh\necho 5.0.0\n" }).unwrap();
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&its, std::fs::Permissions::from_mode(0o755)).unwrap(); }
     if running {
         let (off, called) = mpsc::channel::<()>();
         let called = Arc::new(Mutex::new(called));
@@ -216,4 +222,32 @@ fn what_stays_here_is_told_what_is_known_here() {
     let kept: Value = serde_json::from_slice(&std::fs::read(r.home.join("mind/synapse/talks/private/transcripts/s1.json")).unwrap()).unwrap();
     let theirs: Vec<_> = kept["turns"].as_array().unwrap().iter().filter(|t| t["role"] == "user").map(|t| &t["content"]).collect();
     assert_eq!(theirs, ["what is my alarm code?"], "{kept}");
+}
+
+#[test]
+fn before_there_is_a_gateway_it_answers_by_itself() {
+    let r = rig("none", false);
+    std::fs::remove_dir_all(r.home.join("node")).unwrap();
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "plan my week"}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("you said plan my week")), "{a}");
+}
+
+struct GitHub;
+impl openrappter::premium::Net for GitHub {
+    fn get(&self, _: &str, _: &str, _: Option<&str>) -> Result<(u16, Vec<u8>), String> { Err("not asked".into()) }
+    fn post_form(&self, _: &str, _: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+        Ok((200, json!({"device_code": "d", "user_code": "CD-34", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5}).to_string().into_bytes()))
+    }
+}
+#[test]
+fn a_sign_in_begun_here_is_not_asked_of_the_gateway_that_came_meanwhile() {
+    let r = rig("sign-in", true);
+    let polls = || r.seen.lock().unwrap().iter().filter(|(p, _)| p == "/login/poll").count();
+    assert_eq!(r.door.sign_in(&GitHub)["user_code"], "CD-34");
+    post(r.port, "/login/poll", json!({}));
+    assert_eq!(polls(), 0);
+    // The next one begins at the gateway, and ends there.
+    assert_eq!(post(r.port, "/login", json!({})).1["user_code"], "AB-12");
+    assert_eq!(post(r.port, "/login/poll", json!({})).1["status"], "ok");
+    assert_eq!(polls(), 1);
 }

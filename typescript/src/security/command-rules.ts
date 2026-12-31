@@ -129,7 +129,7 @@ interface Here { about?: About; /** Where it is by now. Undefined: that is not s
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
 const isFolder = (file: string) => { try { return statSync(file).isDirectory(); } catch { return false; } };
 /** Whether git keeps something there: then it is no build, whatever it is called. */
-const kept = (path: string, folder: string) => { if (!there(path)) return false; const said = spawnSync('git', ['ls-files', '--', path], { cwd: isFolder(dirname(path)) ? dirname(path) : folder, timeout: 3000, encoding: 'utf8', windowsHide: true }); return !!said.error || !!said.stdout; };
+const kept = (path: string, folder: string) => { if (!there(path)) return false; const said = spawnSync('git', ['ls-files', '--', path], { cwd: isFolder(dirname(path)) ? dirname(path) : folder, env: gitEnv('git ls-files'), timeout: 3000, encoding: 'utf8', windowsHide: true }); return !!said.error || !!said.stdout; };
 /** Whether the person typed the name of this very file. An everyday word is no name: `test` is one only as `./test` or `in/test`. */
 const spoken = (path: string, { folder, person }: About) => (person.match(/[\w@~./-]+/g) ?? []).map(one => one.replace(/[.,]+$/, '')).some(one => /[./]/.test(one) && one.length > 2 && (resolve(folder, one) === path || path.endsWith(`/${one.replace(/^\.\//, '')}`)));
 
@@ -342,13 +342,16 @@ const ONLY_LOOKS = new Set(['cat', 'ls', 'grep', 'egrep', 'fgrep', 'head', 'tail
 function plainGit(folder?: string): boolean {
   if (!folder) return false;
   const said = spawnSync('git', ['config', '--list', '--show-scope', '--name-only'], { cwd: folder, env: gitEnv('git status'), timeout: 3000, encoding: 'utf8', windowsHide: true });
-  return !said.error && !said.status && !said.stdout.split('\n').some(line => /^(?:local|worktree)\s+(?:diff|filter|include|includeif|pager|alias|gpg|core\.(?:fsmonitor|pager|hookspath|worktree|attributesfile))\b/i.test(line));
+  if (said.error || said.status || said.stdout.split('\n').some(line => /^(?:local|worktree)\s+(?:diff|filter|include|includeif|pager|alias|gpg|core\.(?:fsmonitor|pager|hookspath|worktree|attributesfile))\b/i.test(line))) return false;
+  // A repository within it has settings of its own.
+  const files = spawnSync('git', ['ls-files', '--stage'], { cwd: folder, env: gitEnv('git ls-files'), timeout: 3000, encoding: 'utf8', windowsHide: true });
+  return !files.error && !files.status && !/^160000 /m.test(files.stdout);
 }
 /** Whether it does nothing but look, at names in the folder. Asked only after `alwaysAsks` had nothing to say. Then nobody needs to think about it. */
 export function onlyLooks(command: string, folder?: string, windows = process.platform === 'win32'): boolean {
   const all = windows ? undefined : parts(command); // The names there mean other programs.
   if (!all?.length || !all.every(({ words: [name = '', ...rest], into, from, given }) => given === undefined && !from.length && into.every(({ file }) => file === '/dev/null')
-    && !rest.some(one => /^\/|~|\.\.(?:\/|$)|[$=,{]\/|\$/.test(one)) && (name !== 'cd' || (rest.length === 1 && /^[\w.]/.test(rest[0]))) && !(name === 'tail' && rest.some(one => /^-\w*[fF]|^--[fr]/.test(one)))
+    && !rest.some(one => /^\/|^-[^=]*\/|~|\.\.(?:\/|$)|[$=,{]\/|\$/.test(one)) && (name !== 'cd' || (rest.length === 1 && /^[\w.]/.test(rest[0]))) && !(name === 'tail' && rest.some(one => /^-\w*[fF]|^--[fr]/.test(one)))
     && (ONLY_LOOKS.has(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files|blame|rev-parse)$/.test(rest[0] ?? ''))))) return false;
   return !all.some(({ words }) => words[0] === 'git') || (!all.some(({ words }) => words[0] === 'cd') && plainGit(folder));
 }

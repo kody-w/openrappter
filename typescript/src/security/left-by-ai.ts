@@ -35,7 +35,7 @@ export class LeftByAI {
   private readonly left = new Map<string, string>();
   /** Every file that was ever there before the AI did something: one that goes and comes back is no new one. */
   private readonly seen = new Set<string>();
-  private now?: { files: string[]; there?: Set<string>; since: number };
+  private now?: { command?: string; files: string[]; there?: Set<string>; since: number };
   constructor(private readonly folder: string) {}
   clear(): void { this.left.clear(); this.seen.clear(); this.now = undefined; }
   /** Nothing of the person's is lost with it as it is now. */
@@ -44,11 +44,14 @@ export class LeftByAI {
     this.now = undefined; const { action, path, command } = args;
     if ((action === 'edit' || action === 'write') && typeof path === 'string') { const file = resolve(this.folder, path); if (!exists(file) || this.has(file)) this.now = { files: [file], since: Date.now() }; return; }
     if (action !== 'bash' || typeof command !== 'string' || process.platform === 'win32') return;
-    const all = parts(command); if (!all?.length) return;
-    const named = [...new Set(all.flatMap(({ words, into }) => [...words.slice(1), ...into.map(({ file }) => file)]))].map(one => resolve(this.folder, one)).filter(one => state(one)).slice(0, 30);
-    const there = startsOnly(all) ? below(this.folder) : undefined; for (const one of there ?? []) this.seen.add(one);
-    this.now = { files: all.some(({ words }) => words[0] === 'cd') ? [] : named.filter(one => this.has(one)), there, since: Date.now() };
+    const there = below(this.folder); for (const one of there ?? []) this.seen.add(one);
+    const all = parts(command); if (!all?.length || !startsOnly(all)) return; // What git, tar or mv put there can be the person's.
+    // Only what the command itself writes, and nothing it reads: whoever changes that meanwhile is not the AI.
+    const writes = all.some(({ words }) => words[0] === 'cd') ? [] : all.flatMap(({ words: [name = '', ...rest], into }) => [...into.map(({ file }) => file), ...(name === 'tee' || (name === 'sed' && rest.some(one => /^-\w*i|^-I|^--in/.test(one))) ? rest : [])]);
+    this.now = { command, files: [...new Set(writes)].map(one => resolve(this.folder, one)).filter(one => state(one) && this.has(one)).slice(0, 30), there, since: Date.now() };
   }
+  /** The person or the second look said yes, and it starts only now. What was changed while that took is not the AI's. */
+  starts(command: string): void { if (this.now?.command === command) this.before({ action: 'bash', command }); }
   /** `ran`: it was done, also where it then ended badly. */
   after(ran: boolean): void {
     const { now } = this; this.now = undefined; if (!now || !ran || Date.now() - now.since > WITHIN) return;

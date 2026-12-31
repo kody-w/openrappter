@@ -186,7 +186,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const ahead = new Map<string, { said: Promise<string | undefined>; wishes: number; mishaps: number }>(); let mishaps = 0;
   const judged = (messages: Parameters<Assistant['askAside']>[0], signal: AbortSignal) => assistant.askAside(messages, signal);
   const unfinished = (but?: string) => (busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== but && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }));
-  const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
+  const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => { const asks = decide(turn, stop); return async (command: string, why: string) => { const yes = await asks(command, why); if (yes) byAI.starts(command); return yes; }; };
+  const decide = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
     if (fine.has(command)) return true;

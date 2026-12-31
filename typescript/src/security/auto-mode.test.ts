@@ -83,14 +83,22 @@ describe.skipIf(process.platform === 'win32')('what the AI left, and what is the
     ai('mv mine.txt old.txt'); expect(await free('rm old.txt')).toBe(false); ai('python3 -c "import os; os.rename(\\"old.txt\\",\\"older.txt\\")"'); expect(await free('rm older.txt')).toBe(false);
     put('a.py', 'work of yesterday'); ai('git stash -u'); ai('git stash pop'); expect(readFileSync(at('a.py'), 'utf8')).toBe('work of yesterday'); for (const one of ['a.py', 'notes.md', 'older.txt']) expect(await free(`rm ${one}`), one).toBe(false);
   });
+  it('what the person writes while it is thought about stays theirs, and so does what is moved over a safe file', async () => {
+    ai('mv mine.txt a.py'); expect(await free('rm a.py')).toBe(false); expect(await free('echo x > a.py')).toBe(false);
+    const command = 'python3 -c "print(1)" b.py; echo 1 > out.txt'; left.before({ action: 'bash', command }); put('b.py', 'x and mine'); put('notes.md', 'mine'); left.starts(command); sh(command); left.after(true);
+    for (const one of ['b.py', 'notes.md']) expect(await free(`rm ${one}`), one).toBe(false); expect(await free('rm out.txt')).toBe(true);
+    left.before({ action: 'bash', command: 'echo 2 > out.txt' }); put('out.txt', 'mine now'); left.starts('echo 2 > out.txt'); sh('echo 2 >> out.txt'); left.after(true); expect(await free('rm out.txt')).toBe(false);
+    put('own.txt', 'only copy'); ai('git stash -u'); ai('python3 -c "import subprocess; subprocess.run([\\"git\\",\\"stash\\",\\"pop\\"])"'); expect(readFileSync(at('own.txt'), 'utf8')).toBe('only copy'); expect(await free('rm own.txt')).toBe(false);
+  });
   it('believes no flag and no filter, and starts nothing the repository names', async () => {
     sh('git update-index --assume-unchanged a.py'); put('a.py', 'mine'); expect(await free('rm a.py')).toBe(false);
     sh("git config filter.f.clean 'echo x' && echo 'b.py filter=f' > .gitattributes"); put('b.py', 'mine'); expect(await free('rm b.py')).toBe(false);
     put('hook.sh', '#!/bin/sh\ntouch started\n'); sh('chmod +x hook.sh; git config --remove-section filter.f; git config core.fsmonitor ./hook.sh'); expect(await free('rm b.py')).toBe(false); expect(onlyLooks('git status; ls', folder, false)).toBe(false);
     sh('git config --unset core.fsmonitor; git config diff.external ./hook.sh'); expect(onlyLooks('cat a.py; git diff', folder, false)).toBe(false); expect(existsSync(at('started'))).toBe(false);
     sh('git config --unset diff.external'); expect(onlyLooks('cat a.py; git diff', folder, false)).toBe(true);
+    sh('git init -q sub && cd sub && git -c user.name=a -c user.email=a commit -q --allow-empty -m a && cd .. && git add sub'); expect(onlyLooks('git status; ls', folder, false)).toBe(false);
   });
-  it('looks at names in the folder only', () => { for (const one of ['cd && cat x.txt', 'cd -; ls', 'cat {~/x.txt,a.ts}; ls', 'grep -f../x a.ts; ls', 'tail -f a.ts; ls', 'cd in && git diff']) expect(onlyLooks(one, folder, false), one).toBe(false); });
+  it('looks at names in the folder only', () => { for (const one of ['cd && cat x.txt', 'cd -; ls', 'cat {~/x.txt,a.ts}; ls', 'grep -f../x a.ts; ls', 'tail -f a.ts; ls', 'cd in && git diff', 'grep -f/tmp/x a.ts; ls', 'grep -rf/tmp/x .; ls']) expect(onlyLooks(one, folder, false), one).toBe(false); });
 });
 
 it.skipIf(process.platform === 'win32')('a second look begun early counts for its command only, and never against a rule', async () => {

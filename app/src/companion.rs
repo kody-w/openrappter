@@ -22,7 +22,7 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     // Some questions about a line are answered before the book is opened ("what is my alarm code?"). Then the answer has its value.
     if let (None, Turn::Local(said)) = (&line, &turn) {
         if crate::gateway::in_use(home) && !crate::gateway::careful(home) {
-            line = crate::bring::which_stayed(home, asked).filter(|l| parts(l).is_some_and(|(_, v)| said.contains(v)));
+            line = crate::bring::which_stayed(home, asked).filter(|l| parts(l).is_some_and(|(_, v)| has_words(said, v)));
         }
     }
     match line {
@@ -35,6 +35,10 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
 /// "my alarm code is 4411", "the wifi password: abc": what comes before the value, and the value.
 fn parts(line: &str) -> Option<(&str, &str)> {
     [" is ", ": "].iter().filter_map(|m| line.rfind(m).map(|i| i + m.len())).max().map(|i| line.split_at(i)).filter(|(_, v)| !v.is_empty() && !v.contains(" (due "))
+}
+/// The value as words of their own: "2" is not in "It's 3:52".
+fn has_words(said: &str, value: &str) -> bool {
+    said.match_indices(value).any(|(i, _)| !said[..i].ends_with(|c: char| c.is_alphanumeric() || c == ':') && !said[i + value.len()..].starts_with(|c: char| c.is_alphanumeric() || c == ':'))
 }
 fn only_polite(asked: &str) -> bool {
     let low = asked.to_lowercase();
@@ -89,7 +93,7 @@ fn turn(home: &Path, message: &str, it: Option<&str>, line: &mut Option<String>)
         let mut list = book.facts();
         if let (Some(i), Some((what, _))) = (list.iter().rposition(|f| f == spoken), parts(spoken).filter(|_| !value.is_empty() && !value.starts_with("done"))) {
             list[i] = format!("{what}{value}");
-            if !book.write(&list) { return Turn::Local("I couldn't write that down.".into()); }
+            if !crate::bring::keep_here(home, &list[i]) || !book.write(&list) { return Turn::Local("I couldn't write that down.".into()); }
             *line = Some(list[i].clone());
             return Turn::Local(format!("Fixed. Now I remember: {}.", list[i]));
         }
@@ -102,7 +106,7 @@ fn turn(home: &Path, message: &str, it: Option<&str>, line: &mut Option<String>)
 
 /// "That's wrong, it's 5522": the words do not say what is wrong. -> what it is.
 fn says_it(asked: &str) -> Option<String> {
-    let words = asked.trim().replace('\u{2019}', "'");
+    let words = asked.replace('\u{2019}', "'").split_whitespace().collect::<Vec<_>>().join(" ");
     let after = |words: &str, starts: &[&str]| starts.iter().find(|p| words.get(..p.len()).is_some_and(|w| w.eq_ignore_ascii_case(p)))
         .map(|p| words[p.len()..].trim_start_matches([',', '.', ' ']).to_string());
     let rest = after(&words, &["that's wrong", "that is wrong", "that's not right"])?;

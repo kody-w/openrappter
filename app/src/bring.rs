@@ -88,6 +88,15 @@ pub fn bring(home: &Path, plain: impl Fn(&[&str]) -> Option<Vec<bool>>) -> Resul
     Ok(go.len())
 }
 
+/// A line that stays here stays when it is corrected, whatever the new words look like. Said before the book is written.
+pub fn keep_here(home: &Path, line: &str) -> bool {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen: Map<String, Value> = match std::fs::read(record(home)) { Ok(b) => match serde_json::from_slice(&b) { Ok(m) => m, Err(_) => return false }, Err(_) => Map::new() };
+    for w in [line.to_string(), theirs(line)] { seen.insert(mark(&w), json!("stays here")); }
+    if let Some(d) = record(home).parent() { let _ = std::fs::create_dir_all(d); }
+    crate::kept::write_private(&record(home), &serde_json::to_vec_pretty(&seen).unwrap_or_default()).is_ok()
+}
+
 /// Whether they ask about something that stayed here ("what is my alarm code?"): the gateway does not know it, and must not
 /// be told that there is one. Two words of the line in common are enough, or all that the question has.
 pub fn about_what_stayed(home: &Path, asked: &str) -> bool { which_stayed(home, asked).is_some() }

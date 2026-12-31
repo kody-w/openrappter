@@ -283,6 +283,11 @@ fn what_is_to_be_remembered_here_is_written_down_here() {
     assert!(matches!(before_ask(&r.home, "Remember that the wifi password: abc"), Turn::Local(_)));
     assert!(matches!(before_ask(&r.home, "That's wrong, it's def"), Turn::Local(_)));
     assert!(book(&r.home).contains("wifi password: def") && book(&r.home).contains("color is blue") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
+    // One line, and it stays here with its new words too, though nothing in them says that it is private.
+    assert!(matches!(before_ask(&r.home, "What is my locker code?"), Turn::Local(_)) && matches!(before_ask(&r.home, "That's wrong, it's green\nhouse"), Turn::Local(_)));
+    assert!(book(&r.home).contains("locker code is green house"), "{}", book(&r.home));
+    openrappter::bring::bring(&r.home, |w| Some(vec![true; w.len()])).unwrap();
+    assert!(!std::fs::read_to_string(r.home.join("memory.json")).unwrap().contains("green house"));
     b.add("the time of my chemo appointment is 3 pm");
     assert!(matches!(before_ask(&r.home, "What time is it?"), Turn::Local(_)));
     before_ask(&r.home, "That's wrong, it's 5 pm");

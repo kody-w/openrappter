@@ -96,7 +96,8 @@ it('leaves out passwords as people and programs write them, and they cannot be g
   may();
   const forms = ['password:\nX', 'my secret is\nX', '## Wifi password\n\nX', '{"password":\n "X"}', 'DB_PASS=X', 'PASS: X', 'pwd=X', 'pw: X', 'login: kody / X', 'mysql -u root -pX', 'curl -u admin:X https://h', 'Authorization: Basic X', 'run --token X', 'client_secret X',
     'clave: X', 'пароль: X', '密码 X', 'パスワード X', 'wachtwoord X', 'hasło X', 'Lösenord X', 'Zugangsdaten: X', 'https://u:X@h/x', 'my pin is 4711 X',
-    'the password manager master is X', 'password field X', "PGPASS='X'", 'AWS_SECRET_ACCESS_KEY X', 'API_KEY\n= X', 'recovery phrase: X', 'the wifi key is X', 'X\nthat was the password', 'la clave es X'];
+    'the password manager master is X', 'password field X', "PGPASS='X'", 'AWS_SECRET_ACCESS_KEY X', 'API_KEY\n= X', 'recovery phrase: X', 'the wifi key is X', 'X\nthat was the password', 'la clave es X',
+    '"dbPassword": "X"', 'userPassword=X', 'adminpassword=X', 'Wifipasswort: X', 'Datenbankpasswort: X', 'DBPASS=X', 'la clave del wifi es X', 'a senha do wifi é X'];
   said(...forms.map((form, n) => `zeppelin ${n}\n${form.replace('X', 'Tr0ub4dorQ7zz')}`));
   put('.claude/CLAUDE.md', 'zeppelin\n\n## Wifi password\n\nTr0ub4dorQ7zz\n\nThe rest');
   for (let n = 0; n < forms.length; n++) { const { message } = await ask({ query: `zeppelin ${n}` }); expect(message, forms[n]).toContain('zeppelin'); expect(message, forms[n]).not.toContain('Tr0ub4dor'); }

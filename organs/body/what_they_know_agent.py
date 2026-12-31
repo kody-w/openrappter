@@ -198,18 +198,18 @@ def talk(path, wanted, until):
 KEY = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_\w{20,255}|sk-[\w-]{16,255}|[sr]k_live_\w{16,255}|gsk_\w{20,255}|hf_\w{20,255}|xox[abeprs]-[\w-]{10,255}|AIza[\w-]{30,60}|(?:AKIA|ASIA)[A-Z0-9]{16}"
                  r"|glpat-[\w-]{16,255}|npm_\w{30,255}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{1,1000}|\d{8,10}:AA[\w-]{30,60}|[\da-fA-F]{64,512})|(?:Bearer|Basic)\s{1,4}[\w.~+/=-]{12,4000}|(?<=://)[^\s/@:]{1,200}:[^\s/@]{1,200}(?=@)")
 # Words that mean a password, and those that also mean something else and count only with a value.
-WORD = (r"(?:(?<![^\W\d_])(?:pass(?:word|code|phrase|wd)(?!less)s?|passwort|contrase\w{1,8}|mot de passe|kenn?wort|has[lł]o|wachtwoord|l[oö]senord|adgangskode|zugangsdaten|(?:recovery|seed|backup) (?:phrase|code|word)s?)"
+WORD = (r"(?:(?:pass(?:word|code|phrase|wd)(?!less)s?|passwort|contrase\w{1,8}|mot de passe|kenn?wort|has[lł]o|wachtwoord|l[oö]senord|adgangskode|zugangsdaten|parola d['’]ordine|(?:recovery|seed) (?:phrase|word)s?)"
         r"|пароль|парол|密码|密碼|口令|暗号(?!化)|パスワード|비밀번호|كلمة السر|סיסמה)")
 VALUE = r"[\"'`]?\s{0,4}(?:[:=]|\b(?:is|es|è|é|e)\b)"
 KEYS = r"(?:secret|token|credentials?|(?:api|access|client|private)[ _-]?(?:key|secret))s?"
 SECRET = re.compile("|".join((
     # "the password reset page" is none, as long as nothing after it can be one.
     WORD + r"(?!\s+(?:reset|fields?|pages?|managers?|forms?|polic(?:y|ies)|inputs?|prompts?|checks?|protect\w*|hash\w*|strength|rules?)\b(?![^\n]{0,300}(?:[:=\d]|\bis\b)))",
-    r"(?<![^\W\d_])(?:senha|clave|parola)" + VALUE, r"PRIVATE KEY", r"\bcvv\b", r"(?:\b|_|\bpg)(?:pass|pwd|pw|pin)[\"'`]?\s{0,4}[:=](?!\s*\d{1,3}(?!\S*\w))", r"\bpin(?: code| number)?\b.{0,20}\d{3}",
+    r"(?<![^\W\d_])(?:senha|clave|parola)(?: d[eoa]l? [\w-]{1,30}){0,2}" + VALUE, r"PRIVATE KEY", r"\bcvv\b", r"(?:\b|_|\bpg|\bdb)(?:pass|pwd|pw|pin)[\"'`]?\s{0,4}[:=](?!\s*\d{1,3}(?!\S*\w))", r"\bpin(?: code| number)?\b.{0,20}\d{3}",
     r"\blog-?in\b.{0,3}[:=].{1,60}[/ ]\S", r"\bmysql\b.{0,80}\s-p(?!ort\b)\S", r"\s-u\s{0,3}[A-Za-z][^\s:]{0,80}:\S", r"\bauthorization\b[\"']?\s{0,4}[:=]", r"--(?:password|token|secret|api-?key|pass)\b[ =]\S",
     r"\btokens?\s{1,4}is\s{1,4}\S{0,200}\d", KEYS.replace("|token|", "|") + VALUE, r"token[\"'`]?\s{0,4}[:=]", KEYS + r"\s{1,4}(?=\S{6})\S{0,200}\d", r"client[ _-]?secret\s\S", r"^\W*\w{0,40}(?:api|access|secret)_?key\W*$",
-    r"\b(?:wi-?fi|door|safe|alarm|gate|licen[cs]e|encryption|recovery)\s(?:key|code)\b.{0,10}(?:[:=]|\bis\b)")), re.I)
-BEFORE = re.compile(r"^\W*(?:that|this|it|which|above)\b", re.I)  # "that was the password" speaks of the line before.
+    r"\b(?:wi-?fi|door|safe|alarm|gate|licen[cs]e|encryption|recovery|backup)\s(?:key|code)\b.{0,10}(?:[:=]|\bis\b)")), re.I)
+BEFORE = re.compile(r"^\W*(?:that|this|it|which|above)(?:\s(?:was|is)|['’]s)\b", re.I)  # "that was the password" speaks of the line before.
 LEFT_OUT = "[a line that may hold a password is left out]"
 
 

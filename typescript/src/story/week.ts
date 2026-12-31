@@ -6,7 +6,7 @@ import { agentPython } from '../agents/python.js';
 import { broken, type Broken } from '../estate/broken.js';
 import { entries } from '../estate/build.js';
 import { joinedIn } from '../estate/connect.js';
-import { listOpen } from '../needs/index.js';
+import { answered, listOpen } from '../needs/index.js';
 import { ASKED_BACK } from '../update/state.js';
 import { story, type Being } from './index.js';
 
@@ -20,6 +20,13 @@ const real = (home: string): Asks => ({ cards: () => listOpen(home), device: asy
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 
+/** What a question was about, by who put it. */
+const ABOUT: Record<string, string> = { update: 'updates', lan: 'your other computers', pack: 'your other computers', absorb: 'your other computers', doors: 'programs that want in', estate: 'putting your agents in order', 'github-login': 'signing in' };
+const often = (all: { source: string }[]) => {
+  const by = new Map<string, number>();
+  for (const { source } of all) { const about = Object.hasOwn(ABOUT, source) ? ABOUT[source] : 'what an AI wanted to do'; by.set(about, (by.get(about) ?? 0) + 1); }
+  return [...by].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([about, n]) => `${about} (${n})`).join(', ');
+};
 const MOST_NAMED = 5;
 /** What waits for the person. `known`: broken agents that they were told of before. */
 async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[], known: string[] = [], most = MOST_NAMED): Promise<{ waits: string[]; titles: string[]; bad?: string[] }> {
@@ -83,6 +90,11 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     if (first < 0) return;
     const known = (n: number) => Object.keys((frames[n]?.payload.is as unknown as Being | undefined)?.learned ?? {}), before = known(Math.max(0, first - 1)), learned = known(frames.length - 1).filter(name => !before.includes(name));
     if (learned.length) news(`Learned: ${learned.slice(0, 5).map(name => name.replace(/_/g, ' ')).join(', ')}${learned.length > 5 ? ` and ${learned.length - 5} more` : ''}.`);
+  });
+  // The one number of docs/product.md. It is no news by itself, or the note about being asked less would be one more thing to read.
+  await from('how often you were asked', async () => {
+    const all = await answered(home), now = all.filter(one => within(one.at)), before = all.filter(one => one.at > since - (until - since) && one.at <= since).length;
+    if (now.length || before) lines.push(`You answered ${count(now.length, 'question')}${before ? `, after ${before} in the same time before` : ''}${now.length ? `. About: ${often(now)}` : ''}.`);
   });
   const { waits, bad } = await waiting(from, asks, blind, known);
   if (waits.length) news(`Needs you:\n${waits.map(one => `- ${one}`).join('\n')}`);

@@ -36,6 +36,8 @@ Each line is tried on a computer with a real mess on it, not argued. *Today* is 
 
 **How often somebody had to do something in the first 30 days, apart from asking for things.** One is perfect: the yes. An approval that protects them counts too, so each must be worth it. Of two changes, take the one that lowers this number more.
 
+The note of the week counts the questions that somebody answered on a card, says what they were about, and how many there were in the time before. What they had to do without being asked, such as a command that was needed, nobody counts yet.
+
 It goes with the measure in [Growth](growth.md#what-it-must-still-do): seven days in which nobody has to touch it.
 
 ## What never gives way

@@ -239,6 +239,21 @@ export async function listOpen(home?: string): Promise<Card[]> {
   return (await listUnanswered(home)).filter(card => !expired(card));
 }
 
+/** What a person answered on a card of this computer, and when: not what a stand-in answered, nor a card that another computer passed on, which counts there. */
+export async function answered(home?: string): Promise<{ at: number; source: string }[]> {
+  const dir = await needsDir(home), all = new Map<string, { at: number; source: string }>();
+  for (const from of [dir, join(dir, 'archive')]) {
+    const names = await readdir(from).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[]; throw error; });
+    for (const name of names) {
+      const id = /^(.+)\.answer\.json$/.exec(name)?.[1];
+      if (!id || all.has(id)) continue;
+      const said = await read(join(from, name)).catch(() => null), card = await read(join(from, `${id}.json`)).catch(() => null), source = typeof card?.source === 'string' ? card.source : '';
+      if (isAnswer(said, id) && said.standIn !== true && !source.startsWith('relay:')) all.set(id, { at: said.answered * 1000, source });
+    }
+  }
+  return [...all.values()];
+}
+
 /** Retire a question without inventing an answer on the owner's behalf. */
 export async function expire(id: string, reason: string, home?: string): Promise<void> {
   const card = await get(id, home);

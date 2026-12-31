@@ -54,6 +54,21 @@ it('blames no build that was put back for another reason, and forgets what was s
   put('update/journal.jsonl', JSON.stringify({ at: at(1), event: 'rollback-failed', to: 'c' })); expect((await week(home, now, none)).text).toContain('raptr doctor');
 });
 
+it('tells how often somebody had to answer something, and that alone is no note', async () => {
+  const card = (days: number, id: string, source: string, more: object = {}, from = 'needs') => {
+    put(`${from}/${id}.json`, JSON.stringify({ v: 1, id, title: 'May I?', opts: [{ label: 'Yes' }], source, created: 1 }));
+    put(`${from}/${id}.answer.json`, JSON.stringify({ v: 1, id, choice: 1, label: 'Yes', by: 'cli', answered: ago(days).getTime() / 1000, ...more }));
+  };
+  const said = async () => { const { text, worth } = await week(home, now, none); expect(worth).toBe(false); return text; };
+  expect(await said()).not.toContain('You answered');
+  card(1, 'a', 'approval'); card(2, 'b', 'constructor'); card(3, 'c', 'update', {}, 'needs/archive'); card(3, 'c', 'update');
+  card(1, 'by-twin', 'approval', { standIn: true }); card(1, 'passed-on', 'relay:Desk'); card(1, 'note', 'approval', { choice: undefined }); put('needs/cut.answer.json', '{"v":');
+  expect(await said()).toContain('You answered 3 questions. About: what an AI wanted to do (2), updates (1).');
+  card(8, 'd', 'lan'); card(9, 'e', 'lan'); card(20, 'long ago', 'lan'); expect(await said()).toContain('You answered 3 questions, after 2 in the same time before. About: ');
+  for (const id of ['a', 'b', 'c']) card(30, id, 'lan'); rmSync(join(home, 'needs/archive'), { recursive: true });
+  expect(await said()).toContain('You answered 0 questions, after 2 in the same time before.');
+});
+
 it('says when not all background jobs could be looked at', async () => {
   const it = await week(home, now, { ...none, device: async () => ({ bad: 0, all: false }) });
   expect(it.worth).toBe(false); expect(it.text).toContain('Could not be read this time: some background jobs'); expect(it.text).not.toContain('nothing waits');

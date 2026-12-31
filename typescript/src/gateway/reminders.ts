@@ -143,7 +143,9 @@ export function isReminder(message: string): boolean {
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 
-const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?(?: (?:day|night|morning|afternoon|evening|noon|weekday|weekend|week|month|year|hour))?|daily|weekly|monthly|yearly|nightly)$/i;
+const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
+/** "Take the pill every day | at 8". Not "tomorrow at 9 | to write down what I eat every day", nor "a room for each night | on Friday": there it belongs to the thing. */
+const EACH_DAY = /(?<!\b(?:for|after|about|before|of|on|from) )\b(?:every|each) (?:(?:other|single|second) )?(?:day|night|morning|afternoon|evening|noon|weekday|weekend|week|month|year|hour)$/i;
 const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
 const LEFT = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])(?<rest>[^]*)`, 'i');
@@ -166,11 +168,11 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   if (/^(?:every|each|daily|weekly|monthly)\b/i.test(rest)) return 'again';
   const first = found(one => new RegExp(`^(?:for )?${one}(?=[\\s,:]+(?:to|about|that)\\b|:\\s)`, 'i'));
   const it = first ?? found(one => new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i'));
-  if (!it) return AGAIN.test(rest) ? 'again' : undefined;
+  if (!it) return AGAIN.test(rest) || EACH_DAY.test(rest) ? 'again' : undefined;
   const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
   if (!what) return;
   if (!when) return;
-  if (AGAIN.test(what)) return 'again';
+  if (AGAIN.test(what) || !first && EACH_DAY.test(what)) return 'again';
   if (first && TIME_LEFT.test(what)) return 'unclear';
   if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';

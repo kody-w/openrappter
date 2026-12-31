@@ -329,8 +329,8 @@ export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim()
 const NOTE = /^(?:please\s+)?(?:(?:make a |take a )?note(?: to self)?(?:\s*:\s*|\s+that\s+)|(?:do not|don['’]t) forget\s+(?:that\s+|(?=to\s)))(\S[^\n]{1,300})$/i;
 const DO = /^(?:please\s+)?(?:do not|don['’]t) forget\s+to\s/i;
 /** With more in it than one thing to keep, it is a task: "note that the build fails. Fix it", "…, please restart it". */
-const MORE = /(?<!\b(?:Dr|Mr|Mrs|Ms|St))[.!;]\s+\S|\bplease\b|\band then\b|,\s*then\b/i;
-const noteOf = (text: string) => { const note = text.includes('?') ? undefined : NOTE.exec(text.trim())?.[1]; return note && !MORE.test(note) ? note : undefined; };
+const MORE = /(?<!\b(?:Dr|Mr|Mrs|Ms|St|Prof|No|[a-z]|[ap]\.m))[.!;]\s+\S|\bplease\b|\band then\b|,\s*then\b/i;
+const noteOf = (text: string) => { const note = text.includes('?') ? undefined : NOTE.exec(text.trim())?.[1].replace(/,? please[.!]?$/i, ''); return note && !MORE.test(note) ? note : undefined; };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {

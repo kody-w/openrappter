@@ -99,6 +99,8 @@ it('keeps a note without an AI, and reminds when a time is in it', async () => {
   expect(await basics("don't forget to add tests", tools)).toBeUndefined();
   for (const words of ['note that the build fails. Fix it', 'note that the server is down, please restart it', "don't forget to call Kim at 5pm and then write me a poem", "don't forget to call Kim at 5pm. Tell me a joke"]) expect(await basics(words, tools, true), words).toBeUndefined();
   expect(kept).not.toHaveBeenCalled(); expect(await basics('note: Dr. Miller is away', tools)).toBe('Remembered: "Dr. Miller is away"');
+  for (const [words, asks] of [["don't forget to call Kim at 5 p.m. tomorrow", 'call Kim at 5 p.m. tomorrow'], ["don't forget to call Prof. Miller at 5pm, please", 'call Prof. Miller at 5pm'], ["don't forget to pay No. 5 at 5pm", 'pay No. 5 at 5pm'], ["don't forget to meet J. Smith at 5pm", 'meet J. Smith at 5pm']])
+    expect(await basics(words, tools)).toBe(`I will remind you: remind me to ${asks}`);
   remind.mockResolvedValueOnce('I set it.'); expect(await basics("don't forget to call Kim at 6", tools, true)).toBe('I set it.');
   for (const words of ["don't forget me", "don't forget the milk", 'note the difference between a and b', "don't forget to ask: what is it?", 'notes: a']) expect(await basics(words, tools), words).toBeUndefined();
   for (const words of ['note: buy stamps', "don't forget to water the plants"]) expect(await asked(words, tools), words).toBeUndefined(); // With an AI, it is the AI's.

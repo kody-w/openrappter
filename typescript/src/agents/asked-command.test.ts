@@ -37,6 +37,7 @@ it.skipIf(process.platform === 'win32')('ends with the program that started it',
 it.skipIf(process.platform === 'win32')('keeps what a command nobody was asked about had printed, and lets a person stop it', async () => {
   const shell = new ShellAgent(), run = async (command: string) => JSON.parse(await shell.execute({ action: 'bash', command })) as Record<string, string>;
   const failed = await run('ls /usr /no-such-folder'); expect(failed.status).toBe('error'); expect(failed.message).toContain('no-such-folder'); expect(failed.output).toContain('bin');
+  const read = Date.now(); expect((await run('cat')).status).toBe('success'); expect(Date.now() - read).toBeLessThan(5000); // Nothing to read from.
   const stop = new AbortController(), from = Date.now(); setTimeout(() => stop.abort(), 300);
   const stopped = await asksHere.run({ ask: async () => false, signal: stop.signal }, () => run('tail -f /etc/hosts'));
   expect(stopped).toMatchObject({ status: 'error', message: 'The person stopped it.' }); expect(Date.now() - from).toBeLessThan(5000);

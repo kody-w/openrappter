@@ -1015,6 +1015,9 @@ describe('Assistant (direct Copilot API)', () => {
     // Should have called chat exactly 3 times (the max)
     expect(mockChat).toHaveBeenCalledTimes(3);
     expect(result.content).toMatch(/I stopped here, after \d+ steps in a row\..*Say "go on"/);
+    for (let n = 0; n < 4; n++) mockChat.mockResolvedValueOnce({ content: 'Half of it.\n|||VOICE|||\nHalf.', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: '{"query":"ls"}' } }] });
+    expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop')).content).toBe('Half of it.\n\nI stopped here, after 2 steps in a row. It may not be finished. Say "go on", and I do.\n\n|||VOICE|||\nHalf.');
+    expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop', undefined, undefined, 'cron_x')).content).not.toContain('go on');
   });
 
   // ── Workspace integration tests ──────────────────────────────────────────

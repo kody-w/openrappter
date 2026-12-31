@@ -228,7 +228,7 @@ export class ShellAgent extends BasicAgent {
         ? execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
         // Windows looks in the folder before it looks where its programs are.
         : execAsync(command, process.platform === 'win32' && !asked ? { ...options, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } } : options);
-      if (git) running.child.stdin?.end(); // Some git commands read a list from there and would wait for it.
+      running.child.stdin?.on('error', () => {}).end(); // Nobody types there: what reads from it ends, instead of waiting for its time to run out.
       const { stdout, stderr } = await running;
 
       const output = stdout || stderr;

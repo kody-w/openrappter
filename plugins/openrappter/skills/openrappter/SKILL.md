@@ -1,6 +1,6 @@
 ---
 name: openrappter
-description: Use when the person speaks of something they told another AI or said in an earlier chat, asks to remember something for all their AIs, or wants one of their own agents to do something. Also use to set up OpenRappter, and when its tools are missing or do not start.
+description: Use when the person speaks of something they told another AI or said in an earlier chat, asks to remember something for all their AIs, or wants one of their own agents to do something. Also use to set up or install OpenRappter, and when its tools are missing.
 ---
 
 # OpenRappter
@@ -15,13 +15,11 @@ Look things up with `recall` and `find` before you ask the person to say somethi
 
 Some calls wait for the person's yes on a card in OpenRappter. When a result says that a card waits, tell the person so and go on with something else. Never answer the card for them, and never work around it.
 
-## When its tools are missing
+## When there is only the tool `install`
 
-Ask the person before you install or renew anything.
+OpenRappter is not on this computer yet, or too old.
 
-1. Run `openrappter --version`.
-2. When there is none, install it. On a Mac, Linux or WSL: `curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --method git`. In PowerShell: `irm https://kody-w.github.io/openrappter/install.ps1 | iex`.
-3. When there is one, it is too old. Run `openrappter update`. A copy that came from npm may not get newer that way: then use the installer of step 2.
-4. Then tell the person to type `/mcp`, choose openrappter and reconnect.
+1. Tell the person in a sentence what it is, that it takes a few minutes, and that it goes into their own folders without an administrator. Ask whether you may install it.
+2. After a yes, call `install`. The other tools are there right after it. Never install it another way when this fails: say what the installer said.
 
-When it still does not start, `openrappter doctor` says what is wrong. The plugin itself needs `node` on PATH.
+When there are no tools at all, the plugin did not start. It needs `node` on PATH. The person can look at it with `/mcp`.

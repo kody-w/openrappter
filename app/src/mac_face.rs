@@ -97,7 +97,7 @@ struct App {
     opening: opening::State,
 }
 #[derive(Default)]
-struct Steady { shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
+struct Steady { writing: openrappter::steady::Writing, shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1088,6 +1088,8 @@ fn refresh(a: &mut App, focus: bool) {
     let behind = v.need.as_ref().map(|n| n.id.clone());
     let kept = openrappter::steady::keep(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
     if kept == openrappter::steady::Kept::Stays { held_back(a, &behind); }
+    let words = a.input.as_ref().filter(|t| t.window().is_some()).map_or_else(|| a.draft.clone(), |t| t.stringValue().to_string());
+    let writing = a.steady.writing.look(&words, Instant::now());
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
@@ -1098,6 +1100,9 @@ fn refresh(a: &mut App, focus: bool) {
         held_back(a, &next);
         return;
     }
+    // Nor does a card take the place of the box while they write in it.
+    if writing && !focus && a.panel.isVisible() && a.input.is_some() && a.steady.card.is_none() && v.need.is_some() && a.perm.is_none() { held_back(a, &next); return; }
+    if a.steady.held > 0 && a.steady.held_key == format!("{next:?}") { a.steady.held = 0; a.steady.held_key.clear(); a.shown_title.clear(); }   // It comes now.
     let card = v.need.clone().filter(|_| a.perm.is_none());   // A permission is drawn over it.
     if a.steady.card.as_ref().map(|c| &c.id) != card.as_ref().map(|c| &c.id) || !a.panel.isVisible() { a.steady.came = Some(Instant::now()); }
     a.steady.shown_need = next; a.steady.card = card;

@@ -7,7 +7,7 @@
 use crate::creature::CreaturePresentation;
 use crate::needs::Need;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long after the person acted a swap still counts as theirs (the answer to a press arrives a moment later).
 pub const ACTED_GRACE: Duration = Duration::from_secs(3);
@@ -17,6 +17,21 @@ pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: boo
     if !visible || asked_for_it || acted_recently || shown == next { return false; }
     // A different card would take the place of one on screen, or of anything the person pinned.
     shown.is_some() || pinned
+}
+
+/// How long a pause may be before somebody with words in the box no longer counts as writing.
+pub const WRITING: Duration = Duration::from_secs(20);
+
+/// The words in the box and when they last changed. While they write, no card takes the place of the box; after a pause it
+/// does, or half a sentence left behind would keep every question away.
+#[derive(Default)]
+pub struct Writing { words: String, at: Option<Instant> }
+impl Writing {
+    /// Are they writing now? Asked at every look, with the words that stand in the box.
+    pub fn look(&mut self, words: &str, now: Instant) -> bool {
+        if words != self.words { self.words = words.into(); self.at = Some(now); }
+        !words.trim().is_empty() && self.at.is_some_and(|t| now.duration_since(t) < WRITING)
+    }
 }
 
 /// The card a press or a "not now" is meant for: the one that was drawn, never the one that took its place meanwhile.
@@ -126,6 +141,15 @@ mod tests {
     fn a_press_right_after_a_card_came_is_not_meant_for_it() {
         assert!(unread(Some(Duration::ZERO)) && unread(Some(Duration::from_millis(499))));
         assert!(!unread(Some(UNREAD)) && !unread(None));
+    }
+    #[test]
+    fn who_writes_is_not_interrupted_and_who_left_is_asked() {
+        let (mut w, t) = (Writing::default(), Instant::now());
+        assert!(!w.look("", t) && !w.look("  ", t));
+        assert!(w.look("half", t) && w.look("half", t + WRITING / 2));
+        assert!(!w.look("half", t + WRITING), "a pause");
+        assert!(w.look("half a", t + WRITING) && w.look("half a", t + WRITING + WRITING / 2), "they go on");
+        assert!(!w.look("", t + WRITING), "sent");
     }
     #[test]
     fn the_questions_behind_a_card_are_counted_and_a_sign_in_is_one() {

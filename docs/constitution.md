@@ -46,10 +46,13 @@ remember.
 
 ### 4. One AI, one room, one memory
 
-When a call names an AI, what its agents keep lies in the room of its guid, as plain files, and is the same whichever engine was asked. What
-OpenRappter hands an agent to store things with does not reach into another room. A guid says who is meant, and is no password; a room keeps things apart, and is no lock.
+What the agents of an AI keep lies in the room of its guid, as plain files, and is the same whichever engine was asked, and whoever asked: a call
+that names it, the main chat, a job or another AI. Somebody else in a chat app has a room of their own with it, and is told nothing of the owner's.
+What OpenRappter hands an agent to store things with does not reach into another room. A guid says who is meant, and is no password; a room keeps things apart, and is no lock.
 
 *Check:* `typescript/src/gateway/__tests__/named.test.ts`, "each has a memory of its own, where the Brainstem keeps it, and no agent reaches another one"
+*Check:* `typescript/src/gateway/__tests__/named.test.ts`, "whoever asks it, it works in its own room: what the main chat had it keep, it knows when it is named, and the other way round"
+*Check:* `typescript/src/gateway/__tests__/named.test.ts`, "somebody else in a chat app has a room of their own with it, and hears nothing of the owner's, also when it is handed on"
 
 ### 5. The work goes on without a model
 
@@ -89,7 +92,6 @@ second check from an article, or switched off the test that runs the others. Tha
 What the owner wants and the articles therefore do not claim. Work that brings one of these closer goes before new things.
 
 - **The Python edition** (`python/`) has a `/chat` too, and gives 6 of the Grail's 25 answers. It is not at parity, and nobody may call it so.
-- **An AI that OpenRappter asks by itself**, with its Rappter tool, still uses the memory that all agents share, not its own room.
 - **Group rooms** answer over the Python Brainstem only.
 - **A real Grail in the test suite.** The suite holds our answers against those the pinned Grail gave. Asking one takes `convene.py same`, by hand.
 - **A card before everything that leaves this computer.** Sending a message asks only when somebody else wanted it: another

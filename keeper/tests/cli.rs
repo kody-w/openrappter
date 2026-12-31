@@ -574,6 +574,7 @@ fn a_rappter_comes_along_with_its_soul_agents_skills_and_memory() {
     for old in ["kept/abc.gz", "story/1.json", "pending/x", "rappid.json"] {
         write(&theirs.join("rappters/maker").join(old), "do-not-carry");
     }
+    write(&theirs.join("rappters/maker/skills/story/more.ZIP"), "do-not-carry");
     rappter(&a, "spy", "g-spy");
     let key = ["ghp", "_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
     write(&theirs.join("souls/spy.json"), &json!({"id": "spy", "systemPrompt": key}).to_string());
@@ -593,6 +594,7 @@ fn a_rappter_comes_along_with_its_soul_agents_skills_and_memory() {
     assert_eq!(code, 0, "{ex}");
     assert_eq!(ex["data"]["rappters"], 9, "{ex}");
     assert!(ex["data"]["left_behind"].to_string().contains("agents or skills of far"), "{ex}");
+    assert!(ex["data"]["left_behind"].to_string().contains("story/more.ZIP"), "{ex}");
     let mut b1: Value = serde_json::from_str(&std::fs::read_to_string(&bundle).unwrap()).unwrap();
     let text = b1["rappters"].to_string() + &b1["memory"].to_string();
     assert!(
@@ -628,6 +630,8 @@ fn a_rappter_comes_along_with_its_soul_agents_skills_and_memory() {
     let or = b.dir.join(".openrappter");
     write(&or.join("rappters/cook/agents/soup_agent.py"), GOOD_AGENT);
     write(&or.join("rappters/cook/agents/song_agent.py"), "# further on here\n");
+    let remembers = b.kernel().join(".brainstem_data/rooms/g-cook/data/memory.json");
+    write(&remembers, "{\"song\": \"the woods\"}\n");
     std::fs::remove_file(or.join("rappters/cook/skills/story/SKILL.md")).unwrap();
     rappter(&b, "singer", "g-other-singer");
     let files = |dir: &Path| {
@@ -649,7 +653,12 @@ fn a_rappter_comes_along_with_its_soul_agents_skills_and_memory() {
     assert_eq!(code, 0, "{r}");
     assert_eq!(r["data"]["rappters"], json!(["cook", "far", "maker", "spy", "thief"]), "{r}");
     assert_eq!(r["data"]["other_rappters"], json!(["film-room", "singer", "stage", "twin"]));
-    assert_eq!(r["data"]["kept_yours"], json!(["rappters/cook/agents/song_agent.py"]), "the same one keeps what it has");
+    assert_eq!(
+        r["data"]["kept_yours"],
+        json!([".brainstem_data/rooms/g-cook/data/memory.json", "rappters/cook/agents/song_agent.py"]),
+        "the same one keeps what it has"
+    );
+    assert!(std::fs::read_to_string(&remembers).unwrap().contains("the woods"), "and what it remembers");
     assert!(or.join("rappters/cook/skills/story/SKILL.md").is_file(), "and takes in what it lacks");
     for one in ["far", "thief"] {
         let soul: Value = serde_json::from_str(&std::fs::read_to_string(or.join("souls").join(format!("{one}.json"))).unwrap()).unwrap();

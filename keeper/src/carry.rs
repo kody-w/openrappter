@@ -141,7 +141,13 @@ fn soul_paths(home: &Path, id: &str, data: &[u8], out: bool) -> Option<(Vec<u8>,
 /// them would lie.
 fn history(rel: &str) -> bool {
     let within = rel.splitn(4, '/').nth(2).unwrap_or("");
-    rel.starts_with("rappters/") && (matches!(within, "kept" | "story" | "pending" | "rappid.json") || rel.ends_with(".gz"))
+    rel.starts_with("rappters/") && (matches!(within, "kept" | "story" | "pending" | "rappid.json"))
+}
+
+/// Packed files hide what is in them, a key too.
+fn packed(rel: &str) -> bool {
+    let rel = rel.to_lowercase();
+    [".gz", ".tgz", ".zip", ".tar", ".7z", ".rar", ".xz", ".bz2", ".zst"].iter().any(|end| rel.ends_with(end))
 }
 
 /// A path that stays in the folder it is joined to, on every system.
@@ -164,7 +170,7 @@ fn rappters(ctx: &Ctx, left: &mut Vec<String>) -> Files {
     for p in ["rappters", "souls"].iter().flat_map(|d| walk(&home.join(d))) {
         let rel = p.strip_prefix(&home).unwrap_or(&p).to_string_lossy().replace('\\', "/");
         let Some(id) = rappter_of(&rel).filter(|_| !history(&rel)) else { continue };
-        let data = std::fs::read(&p).ok().filter(|d| carryable(&p, d));
+        let data = std::fs::read(&p).ok().filter(|d| carryable(&p, d) && !packed(&rel));
         match if rel.starts_with("souls/") { data.and_then(|d| soul_paths(&home, id, &d, true)) } else { data.map(|d| (d, false)) } {
             Some((d, elsewhere)) => {
                 if elsewhere {
@@ -290,7 +296,7 @@ fn stayed(left: &[String]) -> String {
     match left.len() {
         0 => String::new(),
         n => format!(
-            " These stayed behind, because they may hold a key or can't be read: {}{}.",
+            " These stayed behind, because they may hold a key, can't be checked or are not kept with the rappter: {}{}.",
             left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
             if n > 5 { format!(" and {} more", n - 5) } else { String::new() }
         ),
@@ -508,10 +514,18 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             }
         };
     let mut n_mem = 0;
+    let mut yours: Vec<String> = vec![];
     for m in &memory {
         let rel = m["path"].as_str().unwrap_or("");
         if rel.contains("..") || !rel.starts_with(".brainstem_data/") {
             bad.push(rel.into());
+            continue;
+        }
+        // What a rappter remembers lives on in its room: an older copy never replaces it.
+        if let (true, Some(d), Ok(here)) = (rel.starts_with(".brainstem_data/rooms/"), dec(m), std::fs::read(k.join(rel))) {
+            if here != d {
+                yours.push(rel.to_string());
+            }
             continue;
         }
         if dec(m).map(|d| put(k.join(rel), d, &mut kept)).unwrap_or(false) {
@@ -561,10 +575,9 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
         }
     }
     let mut back = BTreeSet::new();
-    let mut yours: Vec<String> = vec![];
     for f in &own {
         let rel = f["path"].as_str().unwrap_or("");
-        let Some(id) = rappter_of(rel).filter(|_| inside(rel) && !history(rel)) else {
+        let Some(id) = rappter_of(rel).filter(|_| inside(rel) && !history(rel) && !packed(rel)) else {
             bad.push(rel.into());
             continue;
         };
@@ -654,7 +667,7 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
         if bad.is_empty() { String::new() } else { format!(" Left alone, because I couldn't read or replace them: {}.", bad.join(", ")) };
     if !others.is_empty() {
         let names = others.iter().cloned().collect::<Vec<_>>().join(", ");
-        skipped += &format!(" Another rappter already has this name here, so I didn't bring it: {names}.");
+        skipped += &format!(" Another rappter already has this name here, or the name of one in this room, so I didn't bring it: {names}.");
     }
     if !yours.is_empty() {
         skipped += &format!(" {} files of your rappters are different here, and I kept the ones that were here.", yours.len());

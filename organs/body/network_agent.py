@@ -140,29 +140,33 @@ def note_file():
 
 
 def number(it):
-    return isinstance(it, (int, float)) and not isinstance(it, bool)
+    """A moment or a count that can be: Python reads NaN and Infinity from such a file, too."""
+    return isinstance(it, (int, float)) and not isinstance(it, bool) and 0 <= it < 1e11
 
 
 def load():
     """What does not fit, damaged or from a later version, is left out: a file that cannot be read must not stop every look from now on."""
     try:
         kept = json.loads(note_file().read_text("utf8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         kept = None
     kept = kept if isinstance(kept, dict) else {}
     spans = lambda key: [d for d in kept[key] if isinstance(d, dict) and number(d.get("from")) and number(d.get("to"))] if isinstance(kept.get(key), list) else []
     gone = kept.get("open")
     fits = isinstance(gone, dict) and number(gone.get("from")) and isinstance(gone.get("kinds"), dict) and gone["kinds"] and all(k in WHERE and number(n) for k, n in gone["kinds"].items())
-    return {**{k: kept[k] for k in ("since", "last") if number(kept.get(k))}, "seen": kept.get("seen") is True, "open": gone if fits else None,
-            "drops": [d for d in spans("drops") if d.get("kind") in WHERE], "blind": spans("blind")}
+    since = {"since": kept["since"], "last": kept["last"] if number(kept.get("last")) else kept["since"]} if number(kept.get("since")) else {}
+    return {**since, "seen": kept.get("seen") is True, "open": gone if fits else None,
+            "drops": [d for d in spans("drops") if isinstance(d.get("kind"), str) and d["kind"] in WHERE], "blind": spans("blind")}
 
 
-def save(kept):
+def save(kept, *new):
+    """The drops are read again each time: another watch may have written one meanwhile."""
+    kept["drops"] = [*(d for d in load()["drops"] if d["from"] not in [n["from"] for n in new]), *new]
     file = note_file()
     file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     handle, name = tempfile.mkstemp(dir=file.parent)
     with os.fdopen(handle, "w", encoding="utf8") as out:
-        json.dump({**kept, "drops": kept["drops"][-KEPT:], "blind": kept["blind"][-KEPT:]}, out)
+        json.dump({**kept, "drops": kept["drops"][-KEPT:], "blind": kept["blind"][-10 * KEPT:]}, out)
     os.replace(name, file)
 
 
@@ -212,8 +216,7 @@ def watch():
             kept.update(open=None, seen=True)
             if gone and now - gone["from"] >= SHORTEST:
                 drop = {"from": gone["from"], "to": now, "kind": mostly(gone["kinds"])}
-                kept["drops"] = [*(d for d in load()["drops"] if d["from"] != drop["from"]), drop]  # Another watch may have written meanwhile.
-                save(kept)
+                save(kept, drop)
                 return answer(f"The internet is back. It was gone for about {lasted(now - gone['from'])}, from {moment(gone['from'])}. {WHERE[drop['kind']]} {HELP[drop['kind']]}")
             save(kept)
             return answer("The internet answers.", quiet=True)

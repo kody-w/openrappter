@@ -86,6 +86,8 @@ export class Automation {
     this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
+    // Somebody said yes to this and wants to know what came of it, also when that is nothing much.
+    const told = async (done: string) => { try { return await then(done); } catch (error) { if (error instanceof JobQuiet) return error.message; throw error; } };
     let came = '', asked = false; // Whether it put up a card that the job goes on from. A click in a browser has none.
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
@@ -93,11 +95,11 @@ export class Automation {
       const hear = waitsForCard.getStore();
       return came = await waitsForCard.run(one => { asked = true; hear?.(one); }, first.again).catch((error: Error) => JSON.stringify({ status: 'error', message: error.message }));
     }, async done => {
-      if (done === came) return await then(done) + cut;
+      if (done === came) return await told(done) + cut;
       // It put up a card of its own: no failure, and what came of that is told by `done`.
-      if (asked && waits(came)) return await then(done) + cut;
+      if (asked && waits(came)) return await told(done) + cut;
       if (failed(came)) throw new Error([readable(came), readable(done)].join('\n\n')); // One no among several is told, not covered by the last yes.
-      return more.length ? [readable(came), await then(done) + cut].join('\n\n') : await then(done) + cut;
+      return more.length ? [readable(came), await told(done) + cut].join('\n\n') : await told(done) + cut;
     }, before) });
     throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
   }
@@ -127,7 +129,7 @@ export class Automation {
     if (card && card.for === words(job)) {
       if (!await this.answered(card.card)) throw new JobWaits('It waits for your answer on its card.');
       this.cards.delete(job.id);
-      return card.goOn().catch(error => { if (error instanceof JobQuiet) return error.message; throw error; }); // Somebody said yes to this and wants to know.
+      return card.goOn();
     }
     this.cards.delete(job.id); // It was about what the job said before.
     if (!main(job.agentId)) {

@@ -366,7 +366,8 @@ try: ask("mend", approved=code)
 except KeyboardInterrupt: print(power())`)).toBe("['off', 'on']\n");
 });
 
-it.each(['{"drops": [], "open": "x", "seen": true}', '{"drops": [], "open": {"from": 5}, "seen": true}', '{"drops": [5, {"from": 1, "to": 2}, {"from": 1, "to": 2, "kind": "later"}], "since": "x", "last": null}', '{"drops": 7, "blind": "x"}', '[]'])('Network goes on from a damaged note: %s', note => {
+it.each(['{"drops": [], "open": "x", "seen": true}', '{"drops": [], "open": {"from": 5}, "seen": true}', '{"drops": [5, {"from": 1, "to": 2}, {"from": 1, "to": 2, "kind": "later"}], "since": "x", "last": null}', '{"drops": 7, "blind": "x"}', '[]', '{"drops": [{"from": 1, "to": 2, "kind": ["here"]}], "since": 1799999000, "last": null}',
+  '{"drops": [{"from": 1e30, "to": 1e30, "kind": "here"}], "since": Infinity, "last": NaN}', '['.repeat(100_000)])('Network goes on from a damaged note: %.90s', note => {
   mkdirSync(join(home, 'net/network'), { recursive: true }); writeFileSync(join(home, 'net/network/drops.json'), note);
   expect(network('print(ask("look")["status"], minute("beyond", "ok")["status"], ask("look")["status"], len(n.load()["drops"]))')).toBe('success success success 0\n');
 });
@@ -378,4 +379,13 @@ def back():
     if len(looks) == 3: n.time.time = lambda: clock[0] - 3600
     clock[0] += 1; return "beyond"
 n.see = back; print(ask("watch")["quiet"], len(looks) < 15)`)).toBe('True True\n');
+});
+
+it('Network keeps a drop that another watch wrote meanwhile', () => {
+  expect(network(`minute(); other = {"from": clock[0] - 500, "to": clock[0] - 400, "kind": "here"}; looks = []
+def during():
+    looks.append(1); clock[0] += 1
+    if len(looks) == 2: kept = n.load(); n.save(kept, other)
+    return "beyond" if len(looks) < 6 else "ok"
+n.see = during; print(ask("watch").get("quiet"), [d["kind"] for d in n.load()["drops"]])`)).toBe("None ['here', 'beyond']\n");
 });

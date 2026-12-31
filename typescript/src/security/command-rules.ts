@@ -356,7 +356,7 @@ export function onlyLooks(command: string, folder?: string, windows = process.pl
   return !all.some(({ words }) => words[0] === 'git') || (!all.some(({ words }) => words[0] === 'cd') && plainGit(folder));
 }
 /** Whether what is new after it was made by it: it starts programs and writes, but brings back nothing from elsewhere, as git, tar or mv do. */
-export const startsOnly = (all: Part[]) => all.every(({ words: [name = '', ...rest] }) => ONLY_LOOKS.has(name) || LANGUAGE.test(name) || TESTS.has(name) || /^(?:printf|touch|mkdir|sed|rm|sort|tee)?$/.test(name) || /^\w+=/.test(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files)$/.test(rest[0] ?? '')));
+export const startsOnly = (all: Part[]) => all.every(({ words }) => { const [name = '', ...rest] = words.slice(words.findIndex(one => !/^[A-Za-z_]\w*\+?=/.test(one)) >>> 0); return ONLY_LOOKS.has(name) || LANGUAGE.test(name) || TESTS.has(name) || /^(?:printf|touch|mkdir|sed|rm|sort|tee)?$/.test(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files)$/.test(rest[0] ?? '')); });
 
 /** The files the AI made by what it did, as full paths: written anew by its own tool or by a plain command that worked. */
 export function madeBy(done: string[], folder: string): Set<string> {

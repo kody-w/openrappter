@@ -5,7 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parts, startsOnly } from './command-rules.js';
 import { gitEnv } from './git-places.js';
 
@@ -24,6 +25,8 @@ export function gitHasIt(path: string): boolean {
 
 /** Every file below, or undefined where there are too many. */
 function below(folder: string): Set<string> | undefined {
+  // Nobody asked to look through all that somebody has, and a Mac would ask them for it folder by folder.
+  if (!relative(folder, homedir()).startsWith('..')) return undefined;
   const all = new Set<string>(), open = [folder];
   for (let at; (at = open.pop());) try {
     for (const one of readdirSync(at, { withFileTypes: true })) { if (one.name === '.git' || one.name === 'node_modules') continue; const path = join(at, one.name); if (one.isDirectory()) open.push(path); else all.add(path); if (all.size > FILES) return undefined; }

@@ -172,7 +172,7 @@ async function pass(home: string, opts: Options) {
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     const spare = v.memoryGB >= updateSettings(home).minFreeGB;
     record('update', [...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
-      ...await keepWindow(home, spare).catch(() => ['Check the window: raptr window'])]);
+      ...await keepWindow(home, () => spare && !v.active && !busy() && !opts.stopped?.()).catch(() => ['Check the window: raptr window'])]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {

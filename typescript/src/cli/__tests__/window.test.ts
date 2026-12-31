@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { keepWindow, put, source, useGateway, windowCommand, windowPath, type Place } from '../window.js';
 
 /** A window is a file here that says its version, on a Mac beside the name of the program it is. */
-let base: string, ran: string[], served: Record<string, string>, open: boolean;
+let base: string, ran: string[], served: Record<string, string>, open: boolean | undefined;
 beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; open = false; });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
@@ -28,7 +28,7 @@ function place(platform: 'darwin' | 'win32', came: { version: string; id?: strin
     }
     if (args[0] === '-xf') { if (platform === 'darwin') mac(join(args[3], args[4]), came.version, came.id); else writeFileSync(join(args[3], args[4]), came.version); }
     if (file === 'plutil') return readFileSync(args[3], 'utf8');
-    if (/is running$|^\[bool\]/.test(args.at(-1)!)) return `${open}\n`;
+    if (/^\[bool\]/.test(args.at(-1)!)) return open === undefined ? '' : `${open}\n`;
     if (file === 'codesign' && args[0] === '-d') return existsSync(join(args[2], 'apple')) ? 'designated => identifier "x" and anchor apple generic\n' : '# designated => cdhash H"00"\n';
     if (file === 'codesign' && args[1].startsWith('-R=')) { if (!came.apple) throw new Error('not that one'); return ''; }
     if (file === 'codesign' && came.signed === false) throw new Error('changed');
@@ -143,36 +143,80 @@ it('never exchanges a window signed by Apple\u2019s certificate for one that is 
   expect((await put(signed)).did).toBe('installed');
 });
 
-for (const platform of ['darwin', 'win32'] as const) {
-  const opened = () => ran.filter(l => l.startsWith('open ') || l.startsWith('powershell.exe')).length;
-  it(`keeps pace with the gateway, once, and opens only a window that was open (${platform})`, async () => {
-    const p = { ...place(platform, { version: '5.1.0' }), version: '5.1.0' }, day = 86_400_000;
-    old(p, '5.0.0');
-    expect(await keepWindow(p.home, false, p, day)).toEqual([]); // Not while the computer is busy.
-    expect(await keepWindow(p.home, true, p, day)).toEqual(['The window was brought from 5.0.0 to 5.1.0']);
-    expect(inPlace(p)).toBe('5.1.0');
-    const shut = opened();
-    expect(readdirSync(join(p.home, 'backups'))).toHaveLength(1);
-    old(p, '5.0.5'); open = true; ran = [];
-    expect(await keepWindow(p.home, true, p, 2 * day)).toEqual(['The window was brought from 5.0.5 to 5.1.0']);
-    expect(opened()).toBeGreaterThan(shut);
-    expect(readdirSync(join(p.home, 'backups'))).toHaveLength(1); // The one from before, and no pile of them.
-    ran = [];
-    expect(await keepWindow(p.home, true, p, 2 * day + 1)).toEqual([]);
-    expect(ran).toEqual([]);
-  });
-
-  it(`leaves other windows alone, and one that cannot be renewed as it is (${platform})`, async () => {
-    const p = { ...place(platform, { version: '5.1.0' }), version: '5.1.0' };
-    expect(await keepWindow(p.home, true, p, 1e9)).toEqual([]); // There is none, and none is brought.
-    expect(existsSync(p.apps)).toBe(false);
-    for (const has of ['4.27.0', '5.2.0', '5.1.0']) { old(p, has); expect(await keepWindow(p.home, true, p, 1e9)).toEqual([]); expect(inPlace(p)).toBe(has); }
-    old(p, '5.0.0'); served = {};
-    const lost = (await keepWindow(p.home, true, p, 1e9))[0];
-    expect(lost).toMatch(/^The window stays on 5.0.0: There is no window for version 5.1.0 yet/);
-    expect(inPlace(p)).toBe('5.0.0');
-    expect(await keepWindow(p.home, true, p, 1e9 + 3_600_000)).toEqual([]); // It does not ask every few minutes.
-    mkdirSync(p.home, { recursive: true }); writeFileSync(join(p.home, 'config.json'), '{"update":{"mode":"off"}}');
-    expect(await keepWindow(p.home, true, p, 2e9)).toEqual([]);
-  });
+const day = 86_400_000, now = 100 * day;
+const started = () => ran.filter(l => l === 'Start-Process').length;
+/** A window of 5.0.0 beside a gateway of 5.1.0, and each question to Windows by its first word. */
+function behind(came: Parameters<typeof place>[1] = { version: '5.1.0' }) {
+  const p = { ...place('win32', came), version: '5.1.0' }, run = p.run;
+  p.run = async (file, args, wait) => {
+    const words = args.at(-1)!;
+    if (words.startsWith('Start-Process')) { ran.push('Start-Process'); open = true; }
+    if (words.includes('Stop-Process')) open = false;
+    return run(file, args, wait);
+  };
+  old(p, '5.0.0');
+  return p;
 }
+const keep = (p: Place, at = now, still = () => true, installed = true) => keepWindow(p.home, still, p, at, installed);
+const fetches = (p: Place) => { const got: string[] = [], real = p.fetch; p.fetch = (async (url: string) => { got.push(url.split('/').pop()!); return real(url); }) as typeof fetch; return got; };
+
+it('keeps pace with the gateway, and leaves the window open or closed as it was', async () => {
+  const p = behind();
+  expect(await keep(p, now, () => false)).toEqual([]); // Not while the computer is in use.
+  expect(await keep(p, now, undefined, false)).toEqual([]); // Not from a copy run from source.
+  expect(await keep(p)).toEqual(['The window was brought from 5.0.0 to 5.1.0']);
+  expect([inPlace(p), started(), readdirSync(join(p.home, 'backups')).length]).toEqual(['5.1.0', 0, 1]);
+  old(p, '5.0.5'); open = true;
+  expect(await keep(p, now + day)).toEqual(['The window was brought from 5.0.5 to 5.1.0']);
+  expect([started(), readdirSync(join(p.home, 'backups')).length]).toEqual([1, 1]); // The one from before, and no pile of them.
+  ran = [];
+  expect(await keep(p, now + day + 1)).toEqual([]);
+  expect(ran).toEqual([]);
+});
+
+it('steps back when somebody is there again after the fetch, or when it cannot tell', async () => {
+  const p = behind();
+  let asked = 0; open = true;
+  expect((await keep(p, now, () => asked++ < 1))[0]).toContain('in use again');
+  open = undefined;
+  expect((await keep(p, now + day))[0]).toContain('cannot be told');
+  expect([inPlace(p), started(), ran.filter(l => l.includes('Stop')).length]).toEqual(['5.0.0', 0, 0]);
+  // Renewed by another hand meanwhile: that one stays.
+  open = false;
+  const real = p.fetch; p.fetch = (async (url: string) => { old(p, '5.2.0'); return real(url); }) as typeof fetch;
+  await keep(p, now + 2 * day);
+  expect(inPlace(p)).toBe('5.2.0');
+});
+
+it('opens it again when it cannot be replaced, and does not fetch a bad one twice', async () => {
+  const p = behind({ version: '5.1.0', breaks: true }), run = p.run;
+  let starts = 0; // It says its version where it lies until the new one has taken the place.
+  p.run = async (file, args, wait) => args[0] === '--version' && file === windowPath(p) ? (inPlace(p) === '5.0.0' ? 'openrappter 5.0.0' : (starts++, Promise.reject(new Error('no')))) : run(file, args, wait);
+  open = true;
+  const got = fetches(p);
+  expect((await keep(p))[0]).toMatch(/^The window stays on 5.0.0: The window did not start in its place/);
+  expect([inPlace(p), open, starts, got.length]).toEqual(['5.0.0', true, 1, 2]);
+  expect((await keep(p, now + day))[0]).toContain('not good here before');
+  expect(got.length).toBe(3); // Only the checksum.
+});
+
+it('puts a window back that was cut short between its two moves', async () => {
+  const p = behind();
+  const aside = join(p.home, 'backups', 'window-x.exe');
+  mkdirSync(join(p.home, 'backups'), { recursive: true }); mkdirSync(join(p.home, 'update'), { recursive: true });
+  writeFileSync(aside, '5.0.0'); rmSync(windowPath(p));
+  writeFileSync(join(p.home, 'update', 'state.json'), JSON.stringify({ window: { version: '5.1.0', at: now, moving: aside } }));
+  expect(await keep(p, now, () => false)).toEqual([]);
+  expect(inPlace(p)).toBe('5.0.0');
+});
+
+it('brings none where there is none, and leaves a newer one, a Mac and switched off updates alone', async () => {
+  const p = behind(), got = fetches(p);
+  rmSync(windowPath(p)); expect(await keep(p)).toEqual([]);
+  for (const has of ['5.2.0', '5.1.0']) { old(p, has); expect(await keep(p)).toEqual([]); }
+  old(p, '5.0.0');
+  expect(await keep({ ...p, platform: 'darwin' })).toEqual([]);
+  mkdirSync(p.home, { recursive: true }); writeFileSync(join(p.home, 'config.json'), '{"update":{"mode":"off"}}');
+  expect(await keep(p)).toEqual([]);
+  expect([inPlace(p), got]).toEqual(['5.0.0', []]);
+});

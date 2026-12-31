@@ -1,3 +1,3 @@
 ### Added
 
-- When OpenRappter updates itself, the window that `raptr window` put there follows to the same version while the computer is idle. A closed one stays closed. If the new one does not start, the old one comes back.
+- On Windows the window that `raptr window` put there follows when OpenRappter updates itself, while nobody needs the computer. A closed one stays closed, and if the new one does not start, the old one comes back. On a Mac the app renews itself, as before.

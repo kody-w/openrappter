@@ -40,7 +40,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, tur
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion, verify } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, inventory, key, listDigest, localAbilities, quickHoldings, release, serveHoldings, useVersion, verify, type Inventory } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
@@ -496,6 +496,8 @@ describe('LAN peers', () => {
     const { home } = b.local, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
     put(home, 'agents/slack.py', text); put(home, 'skills/chat/SKILL.md', 'description: chat'); put(home, 'skills/chat/run.py', text); put(home, 'workspace/USER.md', `Me\n${text}`);
     put(home, 'agents/plain.py', 'print(1)');
+    put(home, 'agents/told.py', `x = {"description": "Posts with ${text.slice(5, -2)} to the room"}`); put(home, 'skills/say/SKILL.md', `description: ${'long '.repeat(36)}${text}`);
+    expect(JSON.stringify(holdings(home, 'peer'))).not.toContain(text.slice(5, 20)); // Not in the line about it either, also not half of it.
     const { items } = holdings(home), of = (name: string) => items.find(i => i.name === name)!;
     for (const name of ['slack.py', 'chat', 'USER.md']) {
       expect(of(name), name).toMatchObject({ inPlace: true });
@@ -1007,6 +1009,32 @@ describe('LAN peers', () => {
     expect(scanned(home, peer)?.status).toBe('approved');
     await receive(home, peer, { id, payloads: batch() });
     expect(readdirSync(join(home, 'agents')).sort()).toEqual([...names].sort());
+  });
+
+  it('takes in the good ones when an older version offers one with a key among them, also when the batch arrives twice', async () => {
+    const { home } = a.local, there = b.local.home, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    for (let n = 0; n < 10; n++) put(there, `agents/m${n}.py`, `print(${n})`);
+    put(there, 'agents/a_slack.py', text);
+    await pair(a.local, target(), await show()); const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    const older = (): Inventory => { const all = holdings(there), items = all.items.map(i => ({ ...i, inPlace: undefined })); return inventory.parse({ ...all, items, digest: listDigest(items) }); };
+    const batch = () => wanted(home, peer).map(i => i.name === 'a_slack.py' ? { bytes: Buffer.from(text).toString('base64') } : fetchHolding(there, i));
+    const here = () => readdirSync(join(home, 'agents')).sort();
+    await scan(home, peer, older()); const first = batch(), id = scanned(home, peer)!.checkpoint!;
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py');
+    await receive(home, peer, { id, payloads: first }); expect(here()).toHaveLength(first.length - 1);
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in'); expect(here()).toHaveLength(first.length - 1);
+    await receive(home, peer, { id, payloads: batch() }); expect(here()).toEqual(Array.from({ length: 10 }, (_, n) => `m${n}.py`));
+    expect(scanned(home, peer)).toMatchObject({ status: 'used in place', selected: [] }); expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    await scan(home, peer, older()); expect(wanted(home, peer)).toEqual([]); // The same list asks for it no more, nor does a longer one.
+    // By itself: nothing comes in, and no checkpoint is left to take back.
+    put(there, 'agents/new.py', 'print("new")'); await scan(home, peer, older()); expect(wanted(home, peer).map(i => i.name)).toEqual(['new.py']);
+    expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    await scan(home, peer, older(), ['agent:a_slack.py']);
+    const alone = batch(), folds = log(home).filter(j => !j.restored).length; expect(alone).toHaveLength(1);
+    await receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: alone });
+    expect(here()).toHaveLength(10); expect(log(home).filter(j => !j.restored)).toHaveLength(folds - 1);
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {

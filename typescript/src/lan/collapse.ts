@@ -218,6 +218,7 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
   const before = snapshot(home, rows);
   const allowed = rows.filter(v => canFold(home, v.item));
   if (rows.some(v => v.active && !allowed.includes(v) && v.item.description !== 'Undeclared version')) {
+    if (rows.some(v => v.active && !v.peer && v.item.inPlace)) throw new Error(`The version of ${name} in use holds a key, or belongs to somebody you did not allow, so it is not given to a judge`);
     throw new Error('Version in use is not available for judging');
   }
   const candidates: Candidate[] = [];

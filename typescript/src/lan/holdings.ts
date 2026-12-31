@@ -93,6 +93,12 @@ function fingerprint(payload: Payload) {
     [path, hash(Buffer.from(payload.files[path], 'base64'))])));
 }
 
+/** It is what was asked for, whole, and has a key in it. */
+export class KeyHeld extends Error { constructor(name: string) { super(`${name} holds a key, so it stays where it is`); } }
+export function carriesKey(payload: unknown) {
+  const { bytes, files } = z.object({ bytes: z.string().optional(), files: z.record(z.string(), z.string()).optional() }).safeParse(payload).data ?? {};
+  return [...(bytes === undefined ? [] : [bytes]), ...Object.values(files ?? {})].some(b => holdsKey(Buffer.from(b, 'base64').toString()));
+}
 export function verify(i: Item, input: unknown) {
   const payload = i.kind !== 'skill' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);
@@ -108,11 +114,11 @@ export function verify(i: Item, input: unknown) {
         (i.kind !== 'skill' && i.kind !== 'agent' && (text.includes('\0') || !Buffer.from(text).equals(bytes))) ||
         (i.kind === 'brainstem-agent' && !declaresAgent(text)) ||
         (i.kind === 'memory-store' && entryCount(text) !== i.entries)) throw new Error('Unsafe holding');
-    // A computer with an older version still offers these.
-    if (holdsKey(text)) throw new Error(`${i.name} holds a key, so it stays where it is`);
     files.set(path, bytes);
   }
   if (size !== i.size || fingerprint(payload) !== i.sha256) throw new Error('Holding hash mismatch');
+  // A computer with an older version still offers these.
+  if ([...files.values()].some(bytes => holdsKey(bytes.toString()))) throw new KeyHeld(i.name);
   return files;
 }
 
@@ -159,7 +165,8 @@ export function inspect(home: string, kind: 'agent' | 'skill', file: string) {
   if (!ok || !files.size) return;
   const payload: Payload = kind === 'agent' ? { bytes: files.get(name)! } : { files: Object.fromEntries(files) };
   const source = Buffer.from(files.get(kind === 'agent' ? name : 'SKILL.md') ?? '', 'base64').toString();
-  const description = (/description["']?\s*:\s*["']?([^"'\r\n]{1,200})/i.exec(source)?.[1] ?? name)
+  // What it says of itself goes to every paired computer, and the key can stand in that line.
+  const description = inPlace ? name : (/description["']?\s*:\s*["']?([^"'\r\n]{1,200})/i.exec(source)?.[1] ?? name)
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ');
   const big = kind === 'agent' && size > MB;
   return { item: { kind, name, description, large: big || undefined, inPlace: inPlace || undefined,

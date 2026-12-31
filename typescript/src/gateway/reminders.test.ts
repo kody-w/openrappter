@@ -254,6 +254,15 @@ describe('a reminder', () => {
     ['5 minute timer', 'time is up (5 minutes)', '2026-12-29 14:25'], ['set a timer for an hour and a half', 'time is up (an hour and a half)', '2026-12-29 15:50'], ['set a timer for 1.5 hours', 'time is up (1.5 hours)', '2026-12-29 15:50'], ['set an alarm for 5 to 9', 'your alarm', '2026-12-29 20:55'], ['set an alarm for 10 to 7 pm', 'your alarm', '2026-12-29 18:50'], ['set an alarm for 20 minutes', 'your alarm', '2026-12-29 14:40'], ['set an alarm for monday at 7 am to catch the bus', 'catch the bus', '2027-1-4 7:00'],
   ])('%s', (words, what, when) => { const it = timerFrom(words, now) as { what: string; when: Date }; expect([it.what, at(it.when)]).toEqual([what, when]); });
 
+  it('takes a time to wake up for the morning, and a near one for a nap', () => {
+    const wake = (words: string, h: number, m = 0) => { const it = timerFrom(`wake me up ${words}`, new Date(2026, 11, 29, h, m)); return typeof it === 'object' ? at(it.when) : it; };
+    for (const [words, h, m, when] of [['at 7', 7, 19, '2026-12-30 7:00'], ['at 7', 18, 30, '2026-12-30 7:00'], ['at 7', 23, 0, '2026-12-30 7:00'], ['at 7', 2, 0, '2026-12-29 7:00'], ['at six thirty', 8, 0, '2026-12-30 6:30'],
+      ['at 5 tomorrow', 14, 0, '2026-12-30 5:00'], ['tomorrow at 5', 14, 0, '2026-12-30 5:00'], ['tomorrow at 6:30', 14, 0, '2026-12-30 6:30'], ['at 6 tomorrow', 14, 0, '2026-12-30 6:00'], ['on friday at 6', 14, 0, '2027-1-1 6:00'], ['at 6 on friday', 14, 0, '2027-1-1 6:00'],
+      ['at 4', 14, 0, '2026-12-29 16:00'], ['at 5', 15, 30, '2026-12-29 17:00'], ['at 3', 8, 0, '2026-12-29 15:00'], ['at 7 pm', 8, 0, '2026-12-29 19:00'], ['at 19:00', 8, 0, '2026-12-29 19:00'], ['tonight at 9', 8, 0, '2026-12-29 21:00'],
+      ['tomorrow evening at 7', 8, 0, '2026-12-30 19:00'], ['today at 7', 8, 0, '2026-12-29 19:00'], ['on january 5 at 5', 8, 0, '2027-1-5 5:00'], ['at 5 on january 5', 8, 0, '2027-1-5 5:00'], ['in 2 days at 5', 8, 0, '2026-12-31 5:00'], ['in 20 minutes', 19, 0, '2026-12-29 19:20'], ['at 7:30 pm', 19, 0, '2026-12-29 19:30'], ['at 19:30', 19, 0, '2026-12-29 19:30'], ['at 11 tonight', 19, 0, '2026-12-29 23:00'], ['in 8 hours', 8, 0, '2026-12-29 16:00'], ['at noon', 7, 0, '2026-12-29 12:00']] as const) expect([words, h, wake(words, h, m)]).toEqual([words, h, when]);
+    expect(wake('at 7 to 8', 14)).toBe('unclear');
+  });
+
   it('sets nothing where a time is left over or could be two', () => {
     const is = (sentences: string[]) => sentences.map(words => { const it = timerFrom(words, now); return [words, typeof it === 'object' ? at(it.when) : it]; });
     const unclear = ['set an alarm for tomorrow for 7 am', 'set an alarm for friday for 7', 'set an alarm for january 5 for 9 am', 'set an alarm for 7 for tomorrow', 'set an alarm for 7 for tomorrow morning', 'set an alarm for 7 am for monday', 'set an alarm for monday to friday at 7', 'set an alarm for monday to friday at 7 am', 'set an alarm for 7 am monday to friday',

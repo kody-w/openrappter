@@ -41,7 +41,7 @@ const EVERYTHING = /^(?:everything|it all|all|(?:(?:all|every) )?(?:of )?(?:my |
 const ASKING = new Set('please thanks thank kindly told said saved stored learned learnt noted heard now ok okay just'.split(' '));
 
 /** The words that say what a text is about. */
-const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+const wordsOf = (text: string) => new Set((text.replace(/\bto(?:-| (?=do lists?\b))do\b/gi, 'todo').match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
 
 export class MemoryAgent extends BasicAgent {
@@ -284,11 +284,15 @@ export class MemoryAgent extends BasicAgent {
       });
     }
 
+    // Five are enough of what only touches on it. What has every word, such as each thing on a shopping list, is told up to fifty, or 6,000 letters.
+    let long = 0;
+    const told = matches.filter((m, i) => (long += m.message.length) && i < 5 || (queryWords.size > 1 && m.relevance === 1 && i < 50 && long <= 6000)), more = matches.filter(m => m.relevance === 1).length - told.length;
     return JSON.stringify({
       status: 'success',
       // Whoever asks without a model sees only this.
-      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${matches.slice(0, 5).map(m => `• ${m.message}`).join('\n')}`,
-      matches: matches.slice(0, 5),
+      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${told.map(m => `• ${m.message}`).join('\n')}${matches.length > told.length ? `\nand ${matches.length - told.length} more` : ''}`,
+      matches: told,
+      ...(more > 0 ? { more } : {}),
       words: queryWords.size,
     });
   }

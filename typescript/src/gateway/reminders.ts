@@ -196,6 +196,14 @@ const leftOver = (label = '') => OFTEN.test(label) || AGAINST.test(label) ? 'aga
 /** "Set a timer for 5 minutes in my app" is work for the AI. */
 const CODE = /\b(?:app|code|script|function|component|callback|website|web ?page|server|python|javascript|react)\b/i;
 
+/** "Wake me up at 7", said at 8 in the morning or at 6 in the evening, is for the next morning. A nap is short and by day, and nobody means three at night by "at 3". */
+function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
+  const nap = when !== 'half' && when.getTime() - now.getTime() < (now.getHours() < 18 ? 4 : 0) * 3_600_000;
+  if (nap || /^in\b(?!.* at )|\b(?:min|minutes?|mins|h|hours?|hrs?)$/i.test(said)) return when;
+  const early = `${said.replace(/^(?:at )?(.+?),? ((?:(?:on|this|next) )?(?:tomorrow|\w+day)|on \w.*)$/i, '$2 at $1')} in the morning`, at = timeOrHalf(early, now) ?? timeOrHalf(`at ${early}`, now);
+  return at instanceof Date && at > now && at.getHours() >= 4 ? at : when;
+}
+
 export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
 /** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
 export function timerFrom(message: string, now = new Date()): Timed | 'when' | 'short' | 'again' | 'unclear' | 'half' | undefined {
@@ -219,8 +227,9 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
   const rest = it.rest.trim(), cuts = [rest.length, ...[...rest.matchAll(/ (?:to|for|called) /gi)].map(cut => cut.index).reverse()];
   for (const cut of cuts) {
     const all = rest.slice(0, cut).replace(/^for /i, ''), said = all.replace(/ (?:every (?:day|morning|evening|night|week|\w+day)|daily|on weekdays|on weekends)$/i, ''), label = rest.slice(cut).replace(/^ (?:to|for|called) /i, '');
-    const when = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
-    if (!when) continue;
+    const read = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
+    if (!read) continue;
+    const when = it.wake ? wakes(said, read, now) : read;
     if (all !== said) return 'again';
     const before = /\b(\d{1,2}) to (?:\d|noon|midnight)/i.exec(said)?.[1]; // "7 to 8 am" is a stretch of time, "10 to 8" is not.
     const left = before && !['5', '10', '20', '25'].includes(before) || /^(?:at )?(?:5|10|five|ten) to (?:5|five|noon|midnight)$/i.test(said) ? 'unclear' : leftOver(label);

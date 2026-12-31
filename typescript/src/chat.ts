@@ -7,7 +7,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
+import { asked, command, own, readable, isListed, listed, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -145,7 +145,8 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   if (said) return run(said);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
-  return from(await recollect(message, agents));
+  const kept = await listed(message, agents);
+  return kept ? told(kept) : from(await recollect(message, agents));
 }
 
 /**
@@ -172,7 +173,10 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const said = forMember ? undefined : own(message.trim(), agents);
   if (said) return run(said);
   const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
-  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)), think);
+  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)), think);
+  // Before a word in the thing itself ("cat food") calls an agent.
+  const kept = !forMember && isListed(message) && !localSettings() && !(sure ? hasCopilot : await hasCopilotAvailable()) ? await listed(message, agents) : undefined;
+  if (kept) return kept;
   const result = await matchAndExecuteAgent(message, agents, sure);
   if (result) { found = true; without = isError(result); return result; }
 
@@ -199,7 +203,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
@@ -221,23 +225,25 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
     if (used.length) return failed(`${err.message}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`);
     if (forMember) return noModel(forMember);
-    const fromMemory = modelUnavailable(error) ? await fallback?.(error) : undefined;
-    if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
+    // It may keep something, so it runs only where its answer is told. With somebody here, signing in again comes first.
+    const alone = async () => modelUnavailable(error) ? fallback?.(error) : undefined, signIn = !!process.stdin.isTTY && signInRefused(err);
+    const did = signIn ? undefined : await alone();
+    if (did) return did;
     if (err.message.includes('timeout')) {
       return failed('The AI did not answer in time. Look whether this computer is online, or ask again.');
     }
     if (signInRefused(err)) {
       // Auth error — try inline re-auth if TTY available
-      if (process.stdin.isTTY) {
+      if (signIn) {
         const token = await inlineAuth();
         if (token) {
           return chatWithProvider(message, context, undefined, undefined, think);
         }
+        const still = await alone();
+        if (still) return still;
       }
-      if (fromMemory) return fromMemory;
       return failed('GitHub did not accept your sign-in, or that account has no Copilot. Sign in again: raptr login', 'response');
     }
-    if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: raptr local setup\nWhat works without any: raptr "what can you do?"`
       : `That did not work: ${err.message}${/^(?!.*local model).*\bHTTP 404\b/i.test(err.message.split(' \u2014 ')[0]) && process.env.OPENRAPPTER_MODEL ? `\nThe model you set may be gone: ${process.env.OPENRAPPTER_MODEL} (OPENRAPPTER_MODEL). Without it I choose one myself.` : ''}`);

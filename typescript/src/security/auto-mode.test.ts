@@ -59,7 +59,7 @@ it('reads only plain commands on Windows, whose shell has other quotes', () => {
 describe.skipIf(process.platform === 'win32')('what the AI left, and what is the person\'s', () => {
   let folder: string, left: LeftByAI; const at = (name: string) => join(folder, name), put = (name: string, text: string) => writeFileSync(at(name), text), sh = (command: string) => spawnSync('sh', ['-c', command], { cwd: folder });
   /** The AI does it, by the same way the terminal goes. */
-  const ai = (command: string, ran = true) => { left.before({ action: 'bash', command }); if (ran) sh(command); left.after(ran); };
+  const ai = (command: string, ran = true) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); left.before({ action: 'bash', command }); if (ran) sh(command); left.after(ran); };
   const free = async (command: string) => await mayRunAlone(command, { folder, person: ['Mend it'], done: [], left }, says('RUN'), never) === true;
   beforeEach(() => {
     folder = realpathSync(mkdtempSync(join(tmpdir(), 'left-'))); left = new LeftByAI(folder); put('a.py', 'x\n'); put('b.py', 'x\n');

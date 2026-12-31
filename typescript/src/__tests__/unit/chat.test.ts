@@ -532,13 +532,13 @@ describe('plain sentences, with no AI asked', () => {
     expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
   });
 
-  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ['weather tomorrow in Atlanta', 'Atlanta', 7], ["what's the weather on Friday in Oslo?", 'Oslo', 7], ['weather tonight in Oslo', 'Oslo'], ['weather for tomorrow in Paris', 'Paris', 7], ['weather for today in Oslo', 'Oslo'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ['weather tomorrow in Atlanta', 'Atlanta', 7], ["what's the weather on Friday in Oslo?", 'Oslo', 7], ['weather tonight in Oslo', 'Oslo'], ['weather for tomorrow in Paris', 'Paris', 7], ['weather for today in Oslo', 'Oslo'], ['weather in Oslo for tomorrow', 'Oslo', 7], ['weather in Friday Harbor', 'Friday Harbor'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
   });
 
-  it.each(['weather tomorrow in the morning', 'what is the weather tomorrow in the afternoon?', 'weather this weekend for hiking', 'weather tomorrow for my trip', 'weather on Friday for the party', 'weather in the morning', 'weather for tomorrow', 'what is the weather for today?'])('takes no time and no purpose for a place: %s', async words => {
+  it.each(['weather tomorrow in the morning', 'what is the weather tomorrow in the afternoon?', 'weather this weekend for hiking', 'weather tomorrow for my trip', 'weather on Friday for the party', 'weather in the morning', 'weather for tomorrow', 'weather for Friday', 'weather for Sunday morning', 'weather for Tomorrow night in Oslo', 'what is the weather for today?'])('takes no time and no purpose for a place: %s', async words => {
     expect(await meant(words, agents())).toBeUndefined();
   });
 

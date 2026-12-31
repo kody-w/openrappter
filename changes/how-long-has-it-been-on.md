@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- "Weather for tomorrow" is no longer looked up as a place called Tomorrow, and "weather for tomorrow in Paris" is understood.
+- "Weather for tomorrow" and "weather for Friday" are no longer taken for a place, and "weather for tomorrow in Paris" is understood.

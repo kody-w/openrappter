@@ -1,0 +1,33 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { runAsked } from './asked-command.js';
+
+const run = (command: string, more = {}) => runAsked(command, { cwd: tmpdir(), signal: new AbortController().signal, timeout: 20_000, ...more });
+
+it('gives what came out, whole letters only, and how it ended', async () => {
+  expect(await run(`node -e "console.log('hi'); console.error('oh'); process.exit(3)"`)).toMatchObject({ code: 3, output: expect.stringMatching(/hi[^]*oh|oh[^]*hi/) });
+  const { output } = await run(`node -e "process.stdout.write('x' + String.fromCodePoint(0x1f995).repeat(9000))"`);
+  expect(output).toContain('letters left out'); expect(output.length).toBeLessThan(8100); expect(Buffer.from(output).toString()).toBe(output);
+  expect(await run(`node -e "process.stdin.on('data', () => {}).on('end', () => console.log('over'))"`)).toMatchObject({ code: 0, output: 'over\n' }); // Nobody types anything: it does not wait.
+  expect(process.listenerCount('SIGHUP')).toBe(0);
+});
+
+it('stops at its time, also what does not listen', async () => {
+  expect((await run(`node -e "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"`, { timeout: 700 })).stopped).toBe('time');
+});
+
+it.skipIf(process.platform === 'win32')('ends with the program that started it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'asked-')), up = join(dir, 'up'), late = join(dir, 'late');
+  try {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+      rmSync(up, { force: true });
+      const code = `import { runAsked } from ${JSON.stringify(new URL('./asked-command.ts', import.meta.url).href)}; void runAsked(${JSON.stringify(`touch ${up}; sleep 1.5; touch ${late}`)}, { cwd: ${JSON.stringify(dir)}, signal: new AbortController().signal, timeout: 20000 });`;
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { stdio: 'ignore' }), ended = new Promise(done => { child.on('exit', done); });
+      while (!existsSync(up)) await new Promise(done => { setTimeout(done, 30); });
+      child.kill(signal); await ended; await new Promise(done => { setTimeout(done, 1700); }); expect(existsSync(late), signal).toBe(false);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 40_000);

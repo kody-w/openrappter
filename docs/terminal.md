@@ -17,7 +17,9 @@ It looks at your files, changes them and says what it does while it does it. Bef
 | `/rars` `/claude` `/pi` | [The other AIs](rars.md). One of them has the terminal until you leave it. |
 | `/status` `/doctor` … | Every other command of raptr. |
 
-**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent. Ctrl+C empties the line, and twice leaves.
+**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent, also in earlier sessions in this folder, and Ctrl+R finds it by its words. Shift+Tab switches to planning: it looks and answers with a plan, and nothing it could change runs until you press Shift+Tab again. What already runs when you press it goes on.
+
+`/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
 
 ## For scripts and other AIs
 
@@ -25,6 +27,6 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 ## What it does not do by itself
 
-Commands that can change something outside a file, such as `npm` or `node`, are not run for the AI here. It says so, and you can run them yourself with `!`. It can write files wherever you can, except where OpenRappter keeps its own settings, approvals and code, and in a repository's `.git` folder.
+Before a command that can change something outside a file, such as `npm test`, it asks you: yes, yes for exactly this one until you leave, or no. "Exactly this one" goes by its words: `npm test` stays allowed also when the AI has changed what `npm test` starts. You choose with a number or the arrows and then press Enter. While the command runs, Esc stops it and all it started. With `raptr -p` nobody is there to ask, so it is not run, and the answer says so. It can write files wherever you can, except where OpenRappter keeps its own settings, approvals and code, and in a repository's `.git` folder.
 
 Conversations stay on this computer, in `~/.openrappter/transcripts`.

@@ -1,22 +1,24 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Assistant } from '../agents/Assistant.js';
-import type { BasicAgent } from '../agents/BasicAgent.js';
+import { BasicAgent } from '../agents/BasicAgent.js';
+import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat } from '../terminal/chats.js';
+import { onlyPlans } from '../security/plan-only.js';
 import { width } from './screen.js';
 import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
 /** A terminal that is none: what is written to it, without the steering. */
-async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}) {
+async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}, rows = 30) {
   let out = '', raw = false;
   const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: (on: boolean) => { raw = on; } });
-  const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 80, rows: 30, write: (text: string) => { out += text; return true; } });
+  const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 80, rows, write: (text: string) => { out += text; return true; } });
   const it = { getModel: () => 'gpt-4.1', setModel: vi.fn(), setCharacter: vi.fn(), recall: vi.fn(), clearConversation: vi.fn(), condense: vi.fn(async () => 7), getResponseStreaming: vi.fn(), ...assistant };
   const over = startInteractiveChat({ assistant: it as never, home, input: input as never, output: output as never, ...more });
   const wait = (ms = 60) => new Promise<void>(done => { setTimeout(done, ms); });
@@ -25,7 +27,8 @@ async function talk(keys: (type: (text: string) => Promise<void>, seen: () => st
   await keys(async text => { input.write(text); await wait(90); }, () => stripVTControlCharacters(out));
   input.write('\x03\x03\x03\x03'); await over;
   expect(raw).toBe(false); // The terminal is given back as it was.
-  return { it, out: stripVTControlCharacters(out) };
+  const name = /\x1b\]0;([^\x07]*)\x07/g; // Of the window. Node leaves some of it standing.
+  return { it, out: stripVTControlCharacters(out.replace(name, '')), names: [...out.matchAll(name)].map(([, one]) => one) };
 }
 type Streams = Parameters<Assistant['getResponseStreaming']>;
 const answer = (content: string) => ({ content, agentLogs: [], steps: [] });
@@ -121,16 +124,163 @@ describe('the conversation in the terminal', () => {
     const { out } = await talk(async type => { await type('go\r'); await type(''); }, { getResponseStreaming });
 let at = -1; // In this order; what is drawn anew stands between them.
     for (const part of ['● First.', 'Ran 1 shell command, read 1 file, did not run 1 other call', '⎿ $ git status', '⎿ Read(a.txt)', '⎿ $ npm test', 'Not run: this one needs a person', '● Then.']) { const next = out.indexOf(part, at + 1); expect(next, part).toBeGreaterThan(at); at = next; }
-    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ safe commands only · gpt-4.1');
+    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ asks first (shift+tab) · gpt-4.1');
     for (const line of out.split(/[\r\n]/)) expect(width(line), line).toBeLessThanOrEqual(80);
   });
 
+  describe('a command that is not safe', () => {
+    const wait = (ms: number) => new Promise(done => { setTimeout(done, ms); }), print = (what: string) => `node -p "'${what}'+40"`;
+    /** Each question of the person is the commands the AI then runs, one after the other. */
+    const asking = async (commands: Record<string, string[]>, script: (it: { type: (text: string) => Promise<unknown>; open: () => Promise<void>; done: (n: number) => Promise<unknown>; seen: () => string; came: string[] }) => Promise<void>, rows?: number) => {
+      const shell = new ShellAgent(), came: string[] = [];
+      const getResponseStreaming = vi.fn(async (asked: string) => { for (const command of commands[asked]) came.push(await shell.execute({ action: 'bash', command })); return answer('ok'); });
+      const { out } = await talk(async (type, seen) => {
+        let before = 1; const count = () => seen().split('Esc stops everything').length;
+        await script({ type, seen, came, open: async () => { await vi.waitFor(() => { expect(count()).toBeGreaterThan(before); }, 4000); await wait(650); before = count(); }, done: async n => { await vi.waitFor(() => { expect(came).toHaveLength(n); }, 8000); before = count(); } });
+      }, { getResponseStreaming }, {}, rows);
+      return { out, came: came.map(said => JSON.parse(said) as Record<string, string>) };
+    };
+
+    it('is asked about, and what the person says holds for exactly that one', async () => {
+      const { out, came } = await asking({ a: [print('A')], b: [print('B'), print('B')], c: [print('C')], hidden: [`${print('H')} # a\u202eb\x1b[2Jc\u3164\ufe0f\u00a0`], long: [`${print('L')} ${'# more\n'.repeat(9)}`] }, async ({ type, open, done }) => {
+        await type('a\r'); await open(); await type('1'); await type('\r'); await done(1);
+        await type('b\r'); await open(); await type('2'); await type('\r'); await done(3); // Asked once.
+        await type('c\r'); await open(); await type('\x1b[A'); await type('\r'); await done(4);
+        await type('hidden\r'); await open(); await type('3'); await type('\r'); await done(5);
+        await type('long\r'); await open(); await type('\x1b'); await done(6); await wait(100);
+      });
+      expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', 'B40', 'B40', true, true, true]);
+      for (const part of ['node can change things on this computer or start other programs.', 'What should it do instead?', 'a\\u{202e}b\\u{1b}[2Jc\\u{3164}\\u{fe0f}\\u{a0}', 'It wants to run:', 'Stopped.']) expect(out).toContain(part);
+      expect(out).toMatch(/all \d+ lines of it stand above/);
+    }, 40_000);
+
+    it('only an answer is an answer: not what was being typed, not Enter alone, not a paste', async () => {
+      const { came } = await asking({ a: [print('A')], b: [print('B')] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await vi.waitFor(() => { expect(seen()).toContain('Esc stops everything'); }); await type('1'); await type('\x1b[B'); await type('\r'); // Before anybody can have read it.
+        await open(); await type('\r'); await type('\x1b[200~line one\r1\r\x1b[201~'); await wait(650); await type('\r'); expect(now).toEqual([]);
+        for (const letter of 'wait 1 hour\r') await type(letter); await wait(650); await type('1'); await type('\r'); expect(now).toEqual([]);
+        for (const taken of ['no, use pnpm', '\x7f', '\x1b[200~no\x1b[201~']) { await type('\x1b[B'); await type(taken); await type('\r'); await wait(650); await type('\r'); expect(now, taken).toEqual([]); }
+        await type('\x1b[B'); await type('\r'); await done(1); // The arrows are meant.
+        await type('b'); await type('\x1b[200~'); await type('\x1b[201~'); await type('\r'); await open(); await type('3'); await type('\r'); await done(2);
+      });
+      expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', true]);
+    }, 40_000);
+
+    it('a number that begins or ends a sentence is no answer, and Down stops at No', async () => {
+      const { came } = await asking({ a: [print('A')] }, async ({ type, open, done, came: now }) => {
+        await type('a\r'); await open(); await type('2'); await type(' things first'); await type('\r'); expect(now).toEqual([]);
+        for (let n = 0; n < 5; n++) await type('\x1b[B'); await type('\r'); await done(1);
+      });
+      expect(came[0].said_no).toBe(true);
+    }, 20_000);
+
+    it('a line that was begun before the question can be ended without an answer', async () => {
+      const { came } = await asking({ a: [`${print('A')} && sleep 1`, print('B')], b: [print('C')] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run'); }); await type('option '); await open(); await type('1'); await type('\r'); expect(now).toEqual([]); // Typed on while it came.
+        await type('\x1b[B'); await type('\r'); await wait(300); await type('use version '); await wait(2200); expect(now).toHaveLength(1); await type('2'); await type('\r'); await wait(200); expect(now).toHaveLength(1); // Begun before it came.
+        await type('\x1b[A'); await type('\r'); await done(2);
+      });
+      expect(came[1].said_no).toBe(true);
+    }, 30_000);
+
+    it('a Ctrl+C within a paste is part of it', async () => {
+      const { came } = await asking({ a: [print('A')] }, async ({ type, open, done, came: now }) => { await type('a\r'); await open(); await type('\x1b[200~x'); await wait(700); await type('\x03y\x1b[B\r'); await wait(700); expect(now).toEqual([]); await type('\x1b[201~'); await type('3'); await wait(650); await type('\x1b[A'); await type('\r'); await done(1); });
+      expect(came[0].said_no).toBe(true);
+    }, 20_000);
+
+    it('Ctrl+C gives the keys back when the end of a paste got lost', async () => {
+      const { out } = await asking({ a: [print('A')], ok: [] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('\x1b[200~lost'); await wait(400); await type('\x03'); await type('\x1b'); await done(1); await wait(100); });
+      expect(out).toContain('Stopped.');
+    }, 20_000);
+
+    it('stands there whole in a small window', async () => {
+      const { out } = await asking({ a: [`touch first && ${print('A')}`] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('3'); await type('\r'); await done(1); }, 8);
+      expect(out).toMatch(/It wants to run:\s+touch first && node/);
+    }, 20_000);
+
+    it('Esc ends it with all it started, and what goes on after the turn asks nobody', async () => {
+      const late = join(tmpdir(), `late-${process.pid}-${Date.now()}`), shell = new ShellAgent(); let after: Promise<string> | undefined;
+      const { out, came } = await asking({ a: [`node -e "setTimeout(() => require('fs').writeFileSync('${late.replaceAll('\\', '/')}', ''), 1500)" ; echo end`], b: [] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await open(); await type('1'); await type('\r'); await wait(500); expect(now).toEqual([]); await type('\x1b'); await done(1);
+        await wait(1700); expect(existsSync(late)).toBe(false);
+        const cards = seen().split('May it run').length;
+        await type('b\r'); await wait(100); after = shell.execute({ action: 'bash', command: 'npm test' }); await after; expect(seen().split('May it run').length).toBe(cards);
+      });
+      expect(came[0].message).toBe('The person stopped it.'); expect(out).toContain('Stopped.'); expect(JSON.parse(await after!).approval_required).toBe(true);
+    }, 30_000);
+  });
+
+  it('names the window after what the conversation is about, and gives the name back', async () => {
+    const { names } = await talk(async type => { await type('make the \x07page polite\r'); await type('and shorter\r'); await type('/new\r'); }, { getResponseStreaming: vi.fn(async () => { await new Promise(done => { setTimeout(done, 40); }); return answer('ok'); }) });
+    expect(names[0]).toMatch(/^🦖 raptr · /); expect(names).toContain('🦖 make the page polite'); expect(names.some(one => /^[⠂⠐] make the page polite$/u.test(one))).toBe(true);
+    expect(names.join()).not.toContain('shorter'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names.at(-1)).toBe('');
+  });
+
+  it('names no window after a key, nor after what was stopped, and shows of a long paste that it is there', async () => {
+    const getResponseStreaming = vi.fn((asked: string, ...[, , stop]: [unknown, unknown, AbortSignal]) => asked === 'stop me' ? new Promise((_, no) => { stop.addEventListener('abort', () => no(new Error('aborted'))); }) : Promise.resolve(answer('ok')));
+    const { names, out } = await talk(async type => {
+      await type('stop me\r'); await type('\x1b'); await type('\x03'); await type(`\x1b[200~${Array.from({ length: 40 }, (_, n) => `row ${n}`).join('\n')}\x1b[201~`); await type('\r');
+      await type('/new\r'); await type('my password: hunter2hunter2\r');
+    }, { getResponseStreaming });
+    expect(names.join('\n')).not.toContain('hunter2'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names).toContain('🦖 row 0'); expect(names.slice(names.indexOf('🦖 row 0')).join()).not.toContain('stop me');
+    expect(out).toContain('[Pasted text #1, 40 lines]'); expect(out).toContain('… 30 more lines'); expect(out).not.toContain('row 25'); expect(getResponseStreaming.mock.calls[1][0]).toContain('row 39');
+  });
+
+  it('plans with Shift+Tab, lists its steps, and finds what was sent in an earlier session', async () => {
+    const plans: boolean[] = [], questions: string[] = [];
+    const getResponseStreaming = vi.fn(async (...[asked, , , , hear]: Streams) => {
+      plans.push(onlyPlans()); questions.push(asked);
+      const args = { steps: [{ text: 'Read it', state: 'done' }, { text: 'Change it\x1b[2J', state: 'doing' }, { text: 'Test it', state: 'open' }] };
+      hear!({ tool: 'Todo', args }); hear!({ tool: 'Todo', args, result: '{"status":"success"}' }); await new Promise(done => { setTimeout(done, 50); }); return answer('A plan');
+    });
+    const { out } = await talk(async type => { await type('\x1b[Z'); await type('mend the oven\r'); await type(''); await type('\x1b[Z'); await type('go\r'); }, { getResponseStreaming });
+    expect(plans).toEqual([true, false]); expect(questions[0]).toContain('<plan_only>'); expect(questions[1]).toBe('go');
+    for (const part of ['‖ plans, changes nothing (shift+tab)', '▸▸ asks first (shift+tab)', 'Shift+Tab, then say go', '✔ Read it', '◼ Change it', '☐ Test it']) expect(out).toContain(part);
+    expect(out).not.toMatch(/Used Todo/);
+    const later = vi.fn(async () => answer('ok'));
+    await talk(async type => { await type('\x12'); await type('OVEN'); await type('\r'); await type(' again\r'); await type('\x12'); await type('nowhere'); await type('\x1b'); await type('\x03'); await type('\x1b[A'); await type('\x1b[A'); await type('\x1b[A'); await type('\r'); }, { getResponseStreaming: later });
+    expect(later.mock.calls.map(([asked]: unknown[]) => asked)).toEqual(['mend the oven again', 'mend the oven']);
+  });
+
+  it('runs nothing out of a paste, and no key in one switches anything', async () => {
+    const getResponseStreaming = vi.fn(async () => { plans.push(onlyPlans()); return answer('ok'); }), plans: boolean[] = [];
+    const { out } = await talk(async type => {
+      await type(`\x1b[200~!echo ran-$((40+2)) #${'\nx'.repeat(13)}\x1b[201~`); await type('\r');
+      await type(`\x1b[200~/quit${'\nx'.repeat(13)}\x1b[201~`); await type('\r');
+      await type('\x1b[Z'); await type('\x1b[200~one\x1b[Ztwo\x12\x1b[201~'); await type('\r');
+      await type('\x12'); await type('\x1b[200~one\ttwo\x1b[201~'); await type('\x1b'); await type('\r');
+    }, { getResponseStreaming });
+    const later = vi.fn(async () => answer('ok')), again = await talk(async type => { // In a new session it is still no command.
+      await type('\x12'); await type('ran-'); await type('\r'); await type('\r'); await type('\x12'); await type('/quit'); await type('\r'); await type('\r'); await type('\x1b[A'); await type('\r');
+    }, { getResponseStreaming: later });
+    expect(later.mock.calls.map(([asked]: unknown[]) => String(asked).slice(0, 5))).toEqual(['!echo', '/quit', '/quit']); expect(again.out).not.toContain('ran-42');
+    expect(out).not.toContain('ran-42'); expect(plans).toEqual([false, false, true, true]);
+    expect(getResponseStreaming.mock.calls.map(([asked]: unknown[]) => String(asked).slice(0, 5))).toEqual(['!echo', '/quit', expect.stringMatching(/^one/), 'one\tt']);
+  });
+
+  it('does nothing itself either when no AI answers a wish for a plan', async () => {
+    let ran = 0, before = -1; class Oven extends BasicAgent { constructor() { super('Oven', { name: 'Oven', description: 'x', parameters: { type: 'object', properties: { action: { type: 'string', description: 'x', enum: ['heat'] } }, required: [] } }); } async perform() { ran++; return '{"status":"success"}'; } }
+    const { out } = await talk(async type => { await type('\x1b[Z'); await type('Oven heat\r'); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
+    expect(before).toBe(0); expect(ran).toBe(1); expect(out).toContain('Nothing was done');
+  });
+
+  it('takes back with /undo what the AI changed, question by question, and tells the AI', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'undo-')), path = join(dir, 'a.txt'), shell = new ShellAgent(), seen: unknown[] = []; const now = () => existsSync(path) ? readFileSync(path, 'utf8') : null;
+    const getResponseStreaming = vi.fn(async (asked: string) => { if (asked === 'one') await shell.execute({ action: 'write', path, content: 'one' }); if (asked === 'two') await shell.execute({ action: 'edit', path, old_text: 'one', new_text: 'two' }); return answer('ok'); });
+    try {
+      const { out } = await talk(async type => { for (const text of ['one', 'two', 'three', '/undo', '/undo', '/undo', 'go on']) { await type(`${text}\r`); await new Promise(done => { setTimeout(done, 60); }); seen.push(now()); } }, { getResponseStreaming });
+      expect(seen).toEqual(['one', 'two', 'two', 'one', null, null, null]); expect(out).toContain('nothing to take back');
+      expect(getResponseStreaming.mock.calls.at(-1)![0]).toMatch(/took_back_your_changes>\nAs before: .*a\.txt.*Removed, because it was new: .*a\.txt.*go on$/s);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('never lets an answer or a tool steer the terminal', async () => {
-    const { out } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
+    const { out, names } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
       hear!({ tool: 'Shell', args: { action: 'bash', command: 'ls\x1b]0;owned\x07' } }); hear!({ tool: 'Shell', args: { action: 'bash' }, result: '{"status":"success","output":"\x1b[2Jgone\x07"}' });
       onDelta('a\x1b[2J\x1b]52;c;aGk=\x07b\n'); return answer('ab');
     } });
     expect(out).not.toContain('owned'); expect(out).not.toContain('\x07'); expect(out).toContain('ab');
+    expect(names.join()).not.toContain('owned');
   });
 
   it('says which command waits for a person, and does not run it', () => {

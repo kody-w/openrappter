@@ -62,8 +62,7 @@ export async function inlineAuth(): Promise<string | null> {
 
 /** An AI model that runs on this computer already helps sooner than signing in does. */
 async function modelHere(): Promise<string> {
-  const { ready } = await import('./local-setup.js');
-  const here = await Promise.race([ready().catch(() => undefined), new Promise<undefined>(done => setTimeout(done, 3000, undefined).unref())]);
+  const here = await import('./local-setup.js').then(setup => setup.ready()).catch(() => undefined);
   return here ? 'An AI model runs on this computer already. To use it, with no account: raptr local use' : '';
 }
 

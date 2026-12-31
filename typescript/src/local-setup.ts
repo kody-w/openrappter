@@ -29,8 +29,8 @@ export function pick(memoryGb: number, freeGb: number) {
 }
 export const thisComputer = () => { const d = statfsSync(os.homedir()); return { memoryGb: os.totalmem() / GB, freeGb: (d.bavail * d.bsize) / GB }; };
 
-export async function find(places = PLACES, fetchImpl?: typeof fetch) {
-  const seen = await Promise.all(places.map(async place => ({ ...place, models: await new LocalModel({ url: place.url, fetchImpl }).models().then(l => l.map(m => m.id), () => []) })));
+export async function find(places = PLACES, fetchImpl?: typeof fetch, within?: number) {
+  const seen = await Promise.all(places.map(async place => ({ ...place, models: await new LocalModel({ url: place.url, fetchImpl }).models(within).then(l => l.map(m => m.id), () => []) })));
   return seen.filter(place => place.models.length);
 }
 
@@ -38,10 +38,12 @@ const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
 /** Models of a server that can hold a conversation, by their names. */
 export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
 
-/** The model that runs on this computer and can be used as it is: the first one that can hold a conversation. */
-export async function ready(places = PLACES, fetchImpl?: typeof fetch): Promise<{ url: string; model: string } | undefined> {
-  return (await find(places, fetchImpl)).flatMap(place => talkers(place.models).map(model => ({ url: place.url, model })))[0];
-}
+/** The one to use when none is named: the first that can hold a conversation. Ollama lists models of its cloud among the others; those are never it. */
+export const first = (found: { url: string; models: string[] }[], wanted?: string) => found.flatMap(place =>
+  (wanted ? place.models.filter(m => m === wanted || m === `${wanted}:latest`) : talkers(place.models).filter(m => !/[:-]cloud$/i.test(m))).map(model => ({ url: place.url, model })))[0] as { url: string; model: string } | undefined;
+
+/** The model that runs on this computer and can be used as it is. A place that takes the call and says nothing holds nobody up for longer than this. */
+export const ready = async (places = PLACES, within = 2000) => first(await find(places, undefined, within));
 
 /** One real question that needs a tool: OpenRappter can do little with a model that only talks. */
 export async function test(options: LocalModelOptions): Promise<{ model: string; tools: boolean; seconds: number }> {

@@ -23,7 +23,7 @@ it('has a tip for each of 30 days, and names no command and no agent that is gon
     if (word) expect(['--web', '--help', ...commands], command).toContain(word);
     // "Cron list" names an agent. What begins otherwise is a sentence.
     else if (/^[A-Z]/.test(said)) expect(agents, command).toContain(said.split(' ')[0]);
-    if (/%|miles|time is it/.test(said ?? '')) expect(reckon(said), command).toBeDefined();
+    if (/%|miles|time is it|how many days/.test(said ?? '')) expect(reckon(said), command).toBeDefined();
   }
 }, 60_000);
 

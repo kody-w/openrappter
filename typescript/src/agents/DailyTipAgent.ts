@@ -23,7 +23,7 @@ interface Tip {
   command: string;
 }
 
-/** Each command does what its tip says, also with no AI. Before you change one, type it. */
+/** Each command does what its tip says, also with no AI, and none sends anything out or deletes. Before you change one, type it. */
 export const TIPS: Tip[] = [
   { day: 1, title: 'Welcome! 🦖', body: 'I run in the background of this computer. Ask me what I can do:', command: 'raptr "what can you do?"' },
   { day: 2, title: 'I remember things 🧠', body: 'Tell me something once, and it stays on this computer.', command: 'raptr "remember that I prefer dark mode"' },
@@ -32,11 +32,11 @@ export const TIPS: Tip[] = [
   { day: 5, title: 'Timers and reminders ⏰', body: 'Say it as you would to a person. I tell you when it is time.', command: 'raptr "set a timer for 5 minutes"' },
   { day: 6, title: 'The weather 🌦️', body: 'For any town, now and for the next days.', command: 'raptr "weather in Paris, France"' },
   { day: 7, title: 'One week 📅', body: 'What happened on this computer, and what needs you.', command: 'raptr "what did you do this week?"' },
-  { day: 8, title: 'Is this computer well? 🩺', body: 'Space, battery and how busy it is.', command: 'raptr "how is this computer?"' },
+  { day: 8, title: 'Is this computer well? 🩺', body: 'Space, battery and memory, and how long it has been on.', command: 'raptr "how is this computer?"' },
   { day: 9, title: 'I also work by myself ⏱️', body: 'This tip is a scheduled job. No more tips: raptr onboard --more. All jobs:', command: 'raptr "Cron list"' },
   { day: 10, title: 'Quick sums 🧮', body: 'Exact, and without asking an AI.', command: 'raptr "what is 15% of 80?"' },
   { day: 11, title: 'A tidy memory 🧹', body: 'I can take out what is saved twice. This only shows what I would do.', command: 'raptr "Dream audit"' },
-  { day: 12, title: 'What others read 📰', body: 'The top stories of Hacker News, without a browser.', command: 'raptr "HackerNews top 5"' },
+  { day: 12, title: 'Days to go 🎄', body: 'Until any day you name.', command: 'raptr "how many days until christmas?"' },
   { day: 13, title: 'My page 🖥️', body: 'Chat, agents, memory and jobs in your browser.', command: 'raptr --web' },
   { day: 14, title: 'Two weeks! 🎉', body: 'Miles, pounds, degrees: just ask.', command: 'raptr "10 miles to km"' },
   { day: 15, title: 'Agents you already have 🔎', body: 'I look for agents and skills on this computer and ask before I make anything of them.', command: 'raptr estate' },
@@ -44,8 +44,8 @@ export const TIPS: Tip[] = [
   { day: 17, title: 'A model of your own 🏠', body: 'With one on this computer I need no account, and keep thinking when the cloud is out.', command: 'raptr local' },
   { day: 18, title: 'The time elsewhere 🌍', body: 'Before you call somebody far away:', command: 'raptr "what time is it in Tokyo?"' },
   { day: 19, title: 'What runs here by itself 🔧', body: 'The background jobs of this computer, and which of them fail.', command: 'raptr device' },
-  { day: 20, title: 'Skills 📦', body: 'Instructions for one kind of work each. Which there are, and what they need:', command: 'raptr "Skills list"' },
-  { day: 21, title: 'Three weeks! 🌟', body: 'Everything you asked me to remember:', command: 'raptr "Memory list"' },
+  { day: 20, title: 'Room for more? 💾', body: 'How much of the disk is free.', command: 'raptr "how much space is left?"' },
+  { day: 21, title: 'Three weeks! 🌟', body: 'The newest of what you asked me to remember:', command: 'raptr "Memory list"' },
   { day: 22, title: 'I notice my own mistakes 📋', body: 'What went wrong with me, and what became of it.', command: 'raptr findings' },
   { day: 23, title: 'Other AIs 🤝', body: 'Claude Code, Copilot and others you have met on this computer.', command: 'raptr rars' },
   { day: 24, title: 'More than one computer? 🖧', body: 'They can share the work, and I show how to connect them.', command: 'raptr pack' },

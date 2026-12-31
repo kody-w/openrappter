@@ -239,3 +239,14 @@ class TestShellAgentSafetyWiring:
         result = json.loads(agent.perform(query='run rm -rf /'))
         assert result['status'] == 'error'
         assert result.get('blocked') is True
+
+
+def test_a_commit_may_have_a_message_of_several_lines_and_nothing_after_it():
+    safety = create_exec_safety()
+
+    def asks(cmd):
+        result = safety.check_command(cmd)
+        return not result.safe or bool(result.requires_approval)
+    assert not asks('git commit -m "Title\n\nWhy it was done"')
+    for cmd in ['git status\ntouch x', 'git commit -m "a\nb"\ntouch x', 'git commit -m "a\nb', 'git commit -m "a\\"\ntouch x', 'echo "a\nb"']:
+        assert asks(cmd), cmd

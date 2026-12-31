@@ -111,6 +111,9 @@ export const DUAL_USE_BINS = new Set([
 const notByName = (cmd: string, binary: string) =>
   /^(?:(?:\/usr)?\/bin\/)?([\w.+-]+)(?=[ \t]|$)/.exec(cmd.replace(/^[ \t]+/, ''))?.[1] === binary ? undefined : `this may not be the usual ${binary}`;
 
+/** The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within quotes they are only text. */
+const withoutQuotedBreaks = (cmd: string) => cmd.replace(process.platform === 'win32' ? /"[^"\\]*"/g : /'[^']*'|"[^"\\]*"/g, quoted => quoted.replace(/[\r\n]/g, ' '));
+
 // Injection detection patterns
 // ORDER MATTERS: more specific patterns must come before general ones
 // (e.g. || before |, && checked separately)
@@ -171,7 +174,10 @@ export class ExecSafety {
    * same words. A line break that was turned into a blank here once hid a second command.
    */
   normalizeCommand(cmd: string): string {
-    return cmd.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+    let from = 0, to = cmd.length;
+    while (from < to && ' \t\r\n'.includes(cmd[from])) from++;
+    while (to > from && ' \t\r\n'.includes(cmd[to - 1])) to--;
+    return cmd.slice(from, to);
   }
 
   /**
@@ -182,8 +188,9 @@ export class ExecSafety {
     const binary = this.parseBinary(cmd);
 
     // Check injection patterns first (regardless of binary)
+    const seen = binary === 'git' ? withoutQuotedBreaks(cmd) : cmd;
     for (const { pattern, type } of INJECTION_PATTERNS) {
-      if (pattern.test(cmd)) {
+      if (pattern.test(seen)) {
         const result: SafetyCheckResult = {
           safe: false,
           binary,

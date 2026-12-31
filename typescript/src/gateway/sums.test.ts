@@ -86,4 +86,10 @@ describe('a weekday, and chance', () => {
   it.each(['flip a coin and tell me a story', 'roll a dice in python', 'pick a number', 'pick a number between 1 and 10 that is prime', 'when is friday prayer', 'when is Friday the 13th', 'what date is next friday in the hebrew calendar', 'how many days until the 3 kings on January 6', 'how many days until the day before my exam on March 3', 'how many days until my visa expires if I entered on March 3',
     'how many days until the end of my trip that starts on March 3', 'how many days until the sale that ended on December 24', 'how many days to my goal if I start on March 3', 'how many days until my next payday, not the one on January 15'])(
     'leaves "%s" to the AI', text => expect(reckon(text, now)).toBeUndefined());
+
+  it.each([ // It is 4:30 PM.
+    ['how long until 5pm?', '30 minutes, until 5:00 PM.'], ['How many hours until midnight', '7 hours and 30 minutes, until 12:00 AM.'], ['how long is it until 17:00', '30 minutes, until 5:00 PM.'], ['how much time do I have until 6:15 pm?', '1 hour and 45 minutes, until 6:15 PM.'],
+    ['how long until 9 am', '16 hours and 30 minutes, until 9:00 AM tomorrow.'], ['how long until tomorrow at 9am', '16 hours and 30 minutes, until 9:00 AM tomorrow.'], ['how many minutes until 4:31 pm', '1 minute, until 4:31 PM.'], ['how long till noon', '19 hours and 30 minutes, until 12:00 PM tomorrow.'],
+  ])('%s', (text, is) => expect(reckon(text, now)).toBe(is));
+  it.each(['how long until 5', 'how long until lunch', 'how long until the meeting at 5pm', 'how long until 25:00', 'how many tests until midnight', 'how long until 5pm in Tokyo', 'how many days until 5pm'])('leaves "%s" to the AI', text => expect(reckon(text, now)).toBeUndefined());
 });

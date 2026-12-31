@@ -109,9 +109,9 @@ it('takes a build with less free memory than the other steps need, by a limit of
 });
 
 it('lets the builder see a task that began while it looked for something to do', async () => {
-  const tendBuilder = vi.spyOn(building, 'tendBuilder').mockResolvedValue([]);
+  const tendAll = vi.spyOn(building, 'tendAll').mockResolvedValue([]);
   await tend({ gateway: true });
-  const ready = tendBuilder.mock.calls[0][5]!;
+  const ready = tendAll.mock.calls[0][5]!;
   expect(ready()).toBe(true);
   await duringTask(async () => expect(ready()).toBe(false));
 });

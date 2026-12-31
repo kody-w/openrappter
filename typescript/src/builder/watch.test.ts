@@ -9,7 +9,7 @@ import { checkBuilder } from '../cli/doctor.js';
 import { closeFinding, note } from '../findings/index.js';
 import { steps, upNext } from './growth.js';
 import { buildSettings, buildState, storeState } from './state.js';
-import { ownPath, tendBuilder } from './watch.js';
+import { ownPath, tendAll, tendBuilder } from './watch.js';
 
 describe('the builder that starts by itself', () => {
   let home: string, id: string;
@@ -85,7 +85,7 @@ describe('the builder that starts by itself', () => {
     it('does not start beside a task that began while it read them, and does at the next pass', async () => {
       let free = true;
       const start = vi.fn(), now = Date.now();
-      const pass = () => tendBuilder(home, start, now, true, () => installed, () => free);
+      const pass = () => tendAll(home, start, now, true, () => installed, () => free);
       const looking = pass();
       free = false;
       await looking;

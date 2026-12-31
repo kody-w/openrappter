@@ -23,7 +23,7 @@ import { heal as healPacks, healers } from './healers.js';
 import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
 import { updateSettings } from '../update/state.js';
-import { askPack, tendBuilder } from '../builder/watch.js';
+import { askPack, tendAll } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -176,7 +176,7 @@ async function pass(home: string, opts: Options) {
     let lines: string[];
     try {
       await askPack(home, local);
-      lines = await tendBuilder(home, undefined, undefined, undefined, undefined, ready);
+      lines = await tendAll(home, undefined, undefined, undefined, undefined, ready);
     } catch { lines = ['Check the builder: raptr builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.

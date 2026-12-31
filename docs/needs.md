@@ -44,6 +44,8 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 
 - `choice` is 1-based.
 - `by` names the channel that answered: `imessage`, `menubar`, `cli` or `gateway`.
+  An [app of the owner's](apps.md) takes an unmarked answer by any other name for a stand-in's, so a notifier passes one of
+  these, or `<name>-imessage`.
 
 ## Rules
 

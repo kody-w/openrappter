@@ -730,7 +730,7 @@ describe('merging its own', () => {
   const head = 'a'.repeat(40);
   const green = { number: 7, state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'CLEAN',
     files: [{ path: 'typescript/src/tui/a.ts' }], reviews: [{ state: 'APPROVED' }], comments: [], statusCheckRollup: [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'Mac', conclusion: 'SKIPPED' }] };
-  const open = (f: Finding) => storeState(home, { score: [], runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'], based: Date.now() } } });
+  const open = (f: Finding) => storeState(home, { score: [], runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'], based: Date.now() } }, apps: {} });
 
   it('merges exactly the commit that was read, closes the finding, and only when switched on', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;

@@ -24,6 +24,13 @@ pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Op
     shown.filter(|s| now.is_some_and(|n| n.id == s.id) || waiting.contains(&s.id)).cloned()
 }
 
+/// The app's own card says something else now than when it was drawn: a sign-in without its code helps nobody, so it is
+/// not held on the screen for the sake of stillness.
+pub fn outdated(shown: Option<&Need>, own: Option<&Need>) -> bool {
+    let words = |n: &Need| (n.title.clone(), n.opts.iter().map(|o| (o.label.clone(), o.action.clone())).collect::<Vec<_>>());
+    shown.zip(own).is_some_and(|(s, o)| s.id == o.id && words(s) != words(o))
+}
+
 /// The card that Escape or the X puts away. None while no card asks to be shown, as during a talk: then only the panel
 /// closes, and the card that stood there comes back after it.
 pub fn put_away(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {

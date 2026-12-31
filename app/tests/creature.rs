@@ -529,3 +529,27 @@ fn a_card_still_waits_while_it_talks_and_behind_another() {
     signing.send(Ev::NeedsChanged(vec![card("b")]));
     assert_eq!(signing.presentation.waiting, ["b", "creature:signing-in"], "its own card can be pressed too");
 }
+
+#[test]
+fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed() {
+    use openrappter::steady::{meant, outdated};
+    let other = Need::new("b", "b", vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
+    // "I can't think yet": Sign in works, whatever came before it meanwhile.
+    let mut hungry = ready_with(self::hungry());
+    let drawn = hungry.presentation.need.clone().unwrap();
+    assert_eq!(drawn.id, "creature:mind");
+    hungry.send(Ev::NeedsChanged(vec![other.clone()]));
+    let now = &hungry.presentation;
+    assert_eq!(now.need.as_ref().unwrap().id, "b");
+    assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
+    assert!(!outdated(Some(&drawn), now.own.as_ref()));
+    assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
+    // The card without a code is not kept on the screen once the code is there.
+    let mut state = ready_with(self::hungry());
+    let id = effect_id(&state.send(Ev::SignIn));
+    let early = state.presentation.need.clone().unwrap();
+    state.send(Ev::NeedsChanged(vec![other]));
+    assert!(!outdated(Some(&early), state.presentation.own.as_ref()));
+    state.send(Ev::LoginStarted(id, Ok(code())));
+    assert!(outdated(Some(&early), state.presentation.own.as_ref()));
+}

@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { statSync } from 'fs';
 import path from 'path';
 import os from 'os';
 import { randomUUID } from 'crypto';
@@ -37,15 +38,23 @@ export function parseEnv(data: string): Record<string, string> {
   return env;
 }
 
+/** Who may write in the settings, and whose they are, is what the stand-in's command is judged by (needs/stand-in.ts). Saving
+ *  something else must not make a file look private that was not: it keeps its mode, and one of another user stays theirs. */
+export function asItStood(file: string): { mode: number; foreign: boolean } | undefined {
+  const info = statSync(file, { throwIfNoEntry: false });
+  return info && { mode: info.mode & 0o7777, foreign: !!process.getuid && info.uid !== process.getuid() };
+}
+
 /** Whole or not at all: whoever reads it meanwhile finds the old file or the new one, and never half of one. */
-async function writeWhole(content: string, filePath: string): Promise<void> {
+async function writeWhole(content: string, filePath: string, stood?: { mode: number; foreign: boolean }): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const file = await fs.realpath(filePath).catch(() => filePath), next = `${file}.${randomUUID()}.tmp`;
   // A folder that takes no new file, one file given to a container, or one held open by another program on Windows: such a
   // file cannot be replaced, only written.
   const refused = (error: NodeJS.ErrnoException) => ['EBUSY', 'EXDEV', 'EPERM', 'EACCES', 'EROFS'].includes(error.code ?? '');
   const inPlace = () => fs.writeFile(file, content, { mode: 0o600 });
-  try { await fs.writeFile(next, content, { mode: 0o600 }); }
+  if (stood?.foreign) return inPlace();
+  try { await fs.writeFile(next, content, { mode: 0o600 }); if (stood) await fs.chmod(next, stood.mode); }
   catch (error) {
     await fs.rm(next, { force: true }).catch(() => undefined);
     if (!refused(error as NodeJS.ErrnoException)) throw error;
@@ -89,12 +98,20 @@ export async function loadConfig(filePath: string = CONFIG_FILE): Promise<Record
 }
 
 export async function saveConfig(config: Record<string, unknown>, filePath: string = CONFIG_FILE): Promise<void> {
-  await writeWhole(JSON.stringify(config, null, 2), filePath);
+  await writeWhole(JSON.stringify(config, null, 2), filePath, asItStood(filePath));
 }
 
-/** Settings as they stand in the file, or why they are none. An empty file holds nothing to lose. */
+/** Change the settings, read once. Settings that cannot be read stay as they are, and the reason comes back. */
+export async function changeConfig(change: (now: Record<string, unknown>) => Record<string, unknown>, filePath: string = CONFIG_FILE): Promise<string | undefined> {
+  const text = await fs.readFile(filePath, 'utf-8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; });
+  const { data, fault } = text.trim() ? readSettings(text) : { data: {}, fault: undefined }; // An empty file holds nothing to lose.
+  if (fault) return fault;
+  await saveConfig({ ...data, ...change(data) }, filePath);
+}
+
+/** Settings as they stand in the file, or why they are none. */
 export function readSettings(text: string): { data: Record<string, unknown>; fault?: string } {
-  if (!text.trim()) return { data: {} };
+  if (!text.trim()) return { data: {}, fault: 'it is empty' };
   try {
     const data = JSON.parse(text);
     return data && typeof data === 'object' && !Array.isArray(data) ? { data } : { data: {}, fault: 'it holds no settings' };

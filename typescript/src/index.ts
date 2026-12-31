@@ -1158,7 +1158,9 @@ program
 // Status command
 async function statusCommand(): Promise<void> {
   const signIn = await resolveGithubToken(), closed = closedNow(signIn);
-  const config = await loadConfig(), fault = await configFault();
+  const config = await loadConfig();
+  let fault = await configFault();
+  if (!fault) try { (await import('./lan/peers.js')).config(HOME_DIR); } catch { fault = 'a value in it does not fit'; } // The JSON itself is good.
   const agents = await registry.listAgents();
   const env = await loadEnv();
 

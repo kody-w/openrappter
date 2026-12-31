@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
-import { CONFIG_FILE, configFault, loadConfig, loadEnv, saveConfig } from '../env.js';
+import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
 import { build } from '../estate/build.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
@@ -111,11 +111,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {
-      const fault = await configFault();
-      // Written over, everything they had set would be gone.
-      if (fault) { if (!told) terminal.say(`I cannot read your settings (${CONFIG_FILE}): ${fault}. I left them as they are. Mend that file, then: raptr onboard`); told = true; return; }
-      const config = await loadConfig();
-      await saveConfig({ ...config, setupComplete: true, onboardedAt: config.onboardedAt ?? new Date().toISOString() });
+      const fault = await changeConfig(now => ({ setupComplete: true, onboardedAt: now.onboardedAt ?? new Date().toISOString() }));
+      if (fault && !told) { told = true; terminal.say(`I cannot read your settings (${CONFIG_FILE}): ${fault}. I left them as they are. Mend that file, then: raptr onboard`); }
     },
   };
 }

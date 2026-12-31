@@ -18,7 +18,7 @@ pub const THERE: &str = "gateway:";
 static ONE: Mutex<()> = Mutex::new(());
 
 fn record(home: &Path) -> PathBuf { home.join("mind").join("brought.json") }
-fn mark(words: &str) -> String { crate::premium::sha256_hex(words.trim().as_bytes())[..16].to_string() }
+pub fn mark(words: &str) -> String { crate::premium::sha256_hex(words.trim().as_bytes())[..16].to_string() }
 fn key(words: &str) -> String { format!("window_{}", mark(words)) }
 
 /// The gateway's memory. Err when there is one that cannot be read: it is never written over.
@@ -88,15 +88,38 @@ pub fn bring(home: &Path, plain: impl Fn(&[&str]) -> Option<Vec<bool>>) -> Resul
     Ok(go.len())
 }
 
+/// A line that stays here stays when it is corrected, whatever the new words look like. Said before the book is written.
+pub fn keep_here(home: &Path, line: &str) -> bool {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen: Map<String, Value> = match std::fs::read(record(home)) { Ok(b) => match serde_json::from_slice(&b) { Ok(m) => m, Err(_) => return false }, Err(_) => Map::new() };
+    for w in [line.to_string(), theirs(line)] { seen.insert(mark(&w), json!("stays here")); }
+    if let Some(d) = record(home).parent() { let _ = std::fs::create_dir_all(d); }
+    crate::kept::write_private(&record(home), &serde_json::to_vec_pretty(&seen).unwrap_or_default()).is_ok()
+}
+
+/// Whether it was looked at before and stayed.
+pub fn is_kept_here(home: &Path, line: &str) -> bool { looked_at(home).get(&mark(&theirs(line))).is_some_and(|v| v == "stays here") }
+
 /// Whether they ask about something that stayed here ("what is my alarm code?"): the gateway does not know it, and must not
 /// be told that there is one. Two words of the line in common are enough, or all that the question has.
-pub fn about_what_stayed(home: &Path, asked: &str) -> bool {
+pub fn about_what_stayed(home: &Path, asked: &str) -> bool { which_stayed(home, asked).is_some() }
+/// That line, as the book has it when it is in the book: the one with the most words in common, and of those the newest.
+pub fn which_stayed(home: &Path, asked: &str) -> Option<String> {
     let seen = looked_at(home);
-    if !seen.values().any(|v| v == "stays here") { return false; }
     let asks = |w: &String| !["what", "what's", "whats", "who", "where", "when", "which", "how", "tell", "do", "you", "your", "know", "can", "please", "person"].contains(&w.as_str());
     let q: std::collections::BTreeSet<String> = crate::factbook::stems(asked).into_iter().filter(asks).collect();
-    !q.is_empty() && here(home).iter().filter(|k| seen.get(&mark(&k.words)).is_some_and(|v| v == "stays here"))
-        .any(|k| { let n = crate::factbook::stems(&k.words).intersection(&q).count(); n >= 2 || n == q.len() })
+    if q.is_empty() { return None; }
+    let mut near: Vec<(usize, String)> = here(home).into_iter().map(|k| (crate::factbook::stems(&k.words).intersection(&q).count(), k.words))
+        .filter(|(n, w)| (*n >= 2 || *n == q.len()) && seen.get(&mark(w)).is_none_or(|v| v == "stays here")).collect();
+    // One noted just now was not looked at yet (bring): it is looked at here, all of them in one go.
+    let new: Vec<&str> = near.iter().map(|(_, w)| w.as_str()).filter(|w| !seen.contains_key(&mark(w))).collect();
+    if !new.is_empty() {
+        let goes: Vec<String> = crate::one_mind::each_plain(&new, &crate::brainstem::python()).unwrap_or_default()
+            .iter().zip(&new).filter(|(v, _)| **v).map(|(_, w)| w.to_string()).collect();
+        near.retain(|(_, w)| !goes.contains(w));
+    }
+    let words = near.into_iter().max_by_key(|(n, _)| *n)?.1;
+    Some(FactBook::for_this_mind(home).facts().into_iter().rfind(|f| theirs(f) == words).unwrap_or(words))
 }
 
 // ---- the page "What I remember": the gateway's lines first, then what stayed here ----
@@ -238,7 +261,7 @@ mod tests {
     fn a_question_about_what_stayed_stays_too() {
         let h = home("about");
         note(&h, json!({"b": {"message": "The person's alarm code is 4411."}, "c": {"message": "Sam has the spare key."}}));
-        assert!(!about_what_stayed(&h, "what is my alarm code?"), "nothing was looked at yet");
+        assert!(about_what_stayed(&h, "what is my alarm code?") && !about_what_stayed(&h, "who has the spare key?"), "noted just now: it is looked at here");
         bring(&h, plain).unwrap();
         for q in ["what is my alarm code?", "Tell me the code for the alarm", "what's the code?"] { assert!(about_what_stayed(&h, q), "{q}"); }
         for q in ["who has the spare key?", "plan my week", "write a small program that prints a code page", ""] { assert!(!about_what_stayed(&h, q), "{q}"); }

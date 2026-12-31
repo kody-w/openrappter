@@ -140,6 +140,7 @@ fn kept(home: &Path, who: &str) -> Vec<(&'static str, &'static str, PathBuf)> {
     let mine = who.is_empty() || who == crate::herd::me(home); let me = crate::herd::me(home); let who = if mine { me.as_str() } else { who };
     let talk = if mine { home.to_owned() } else { crate::herd::talks(home, who) };
     [("talk", "Our talk", crate::transcript::folder(&talk)),
+        ("talk-here", "What we said only on this computer", if mine { crate::transcript::apart(home) } else { PathBuf::new() }),
         ("known", "What I remember", crate::notebook::of_home(&home.join("mind").join("homes").join(who)).parent().map(Path::to_path_buf).unwrap_or_default()),
         ("made", "What I made for you", home.join("given").join("filled")),
         ("before", "Your files as they were before I changed them", home.join("given").join("before")),

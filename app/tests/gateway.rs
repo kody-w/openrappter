@@ -182,7 +182,7 @@ fn what_the_gateway_was_told_of_before_is_shown_once() {
 #[test]
 fn switched_off_nothing_goes_there() {
     let r = rig("off", true);
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     assert_eq!(post(r.port, "/chat", json!({"user_input": "hello"})).1["response"], "you said hello");
     assert!(r.seen.lock().unwrap().is_empty());
 }
@@ -193,7 +193,7 @@ fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
     let r = rig("apart", true);
     let old = r.home.join("transcripts/s1.json");
     // From before the switch, a private word in it.
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     post(r.port, "/chat", json!({"user_input": "my password is hunter2-Tr0ub4dor", "session_id": "s1"}));
     let before = std::fs::read(&old).unwrap();
     std::fs::write(r.home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
@@ -207,7 +207,7 @@ fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
     assert_eq!(std::fs::read(&old).unwrap(), before, "the old file stays as it was");
     for f in std::fs::read_dir(r.home.join("transcripts")).unwrap().flatten() { assert!(!std::fs::read_to_string(f.path()).unwrap().contains("sw0rdfish"), "{:?} is the gateway's", f.path()); }
     // Switched off again, the older talk is all there.
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     assert_eq!(transcript::said_before(&r.home, "s1", 40).len(), 2);
 }
 
@@ -250,4 +250,83 @@ fn a_sign_in_begun_here_is_not_asked_of_the_gateway_that_came_meanwhile() {
     assert_eq!(post(r.port, "/login", json!({})).1["user_code"], "AB-12");
     assert_eq!(post(r.port, "/login/poll", json!({})).1["status"], "ok");
     assert_eq!(polls(), 1);
+}
+
+#[test]
+fn what_is_to_be_remembered_here_is_written_down_here() {
+    use openrappter::{companion::{before_ask, Turn}, factbook::FactBook};
+    let r = rig("notes", true);
+    let book = |h: &Path| FactBook::for_this_mind(h).facts().join("\n");
+    // The gateway remembers what may go there; what may not is written down here.
+    assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Mind(_)));
+    assert!(matches!(before_ask(&r.home, "Remember that my alarm code is 4411."), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 4411") && !book(&r.home).contains("coffee"), "{}", book(&r.home));
+    // Corrected and struck where it stands, however that is said, and also as the very next words.
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 5522"), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 5522") && !book(&r.home).contains("4411"), "{}", book(&r.home));
+    assert!(matches!(before_ask(&r.home, "that's wrong, my alarm code is 6633"), Turn::Local(_)) && book(&r.home).contains("6633"));
+    // "It" is what was spoken of last. After a question for the gateway that is nothing here, and no line of the book is touched.
+    assert!(matches!(before_ask(&r.home, "What day is the match?"), Turn::Mind(_)));
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's Friday"), Turn::Mind(_)) && book(&r.home).contains("6633"));
+    // Asked about here, it is that line again, also when a newer one stands below it.
+    assert!(matches!(before_ask(&r.home, "Remember that my locker code is 9900."), Turn::Local(_)));
+    let Turn::Local(l) = before_ask(&r.home, "What is my alarm code?") else { panic!("it is known here") };
+    assert!(l.contains("6633"), "{l}");
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 7744"), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 7744") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
+    assert!(matches!(before_ask(&r.home, "thanks"), Turn::Mind(_)) && matches!(before_ask(&r.home, "That\u{2019}s wrong. It\u{2019}s 8855."), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 8855"), "{}", book(&r.home));
+    assert!(matches!(before_ask(&r.home, "Forget my alarm code"), Turn::Local(_)) && !book(&r.home).contains("alarm"), "{}", book(&r.home));
+    // Only the line that was spoken of is touched, however it is written, and never because of one word in common.
+    let b = FactBook::for_this_mind(&r.home);
+    b.add("my favorite color is blue");
+    assert!(matches!(before_ask(&r.home, "Remember that the wifi password: abc"), Turn::Local(_)));
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's def"), Turn::Local(_)));
+    assert!(book(&r.home).contains("wifi password: def") && book(&r.home).contains("color is blue") && book(&r.home).contains("locker code is 9900"), "{}", book(&r.home));
+    // One line, and it stays here with its new words too, though nothing in them says that it is private.
+    assert!(matches!(before_ask(&r.home, "What is my locker code?"), Turn::Local(_)) && matches!(before_ask(&r.home, "That's wrong, it's green\nhouse"), Turn::Local(_)));
+    assert!(book(&r.home).contains("locker code is green house"), "{}", book(&r.home));
+    // Said whole, as the app itself advises, and once more: the line before had nothing private in its words by then.
+    for word in ["swordfish", "tuna"] { assert!(matches!(before_ask(&r.home, &format!("That's wrong, my locker code is {word}")), Turn::Local(_)), "{word}"); }
+    assert!(book(&r.home).contains("locker code is tuna") && !book(&r.home).contains("green house"), "{}", book(&r.home));
+    openrappter::bring::bring(&r.home, |w| Some(vec![true; w.len()])).unwrap();
+    assert!(!std::fs::read_to_string(r.home.join("memory.json")).unwrap().contains("tuna"));
+    assert!(!std::fs::read_to_string(r.home.join("memory.json")).unwrap().contains("green house"));
+    b.add("the time of my chemo appointment is 3 pm");
+    assert!(matches!(before_ask(&r.home, "What time is it?"), Turn::Local(_)));
+    before_ask(&r.home, "That's wrong, it's 5 pm");
+    assert!(book(&r.home).contains("appointment is 3 pm"), "{}", book(&r.home));
+    // The mark says nothing about the line, and one that is gone is not corrected.
+    before_ask(&r.home, "Remember that my door code is 12.");
+    let kept: String = std::fs::read_dir(r.home.join("memory")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "it")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(!kept.is_empty() && !kept.contains("door") && !kept.contains("12."), "{kept}");
+    b.write(&b.facts().into_iter().filter(|f| !f.contains("door")).collect::<Vec<_>>());
+    assert!(matches!(before_ask(&r.home, "That's wrong, it's 13"), Turn::Mind(_)));
+    assert_eq!(std::fs::read_dir(r.home.join("memory")).unwrap().count(), 1, "no copy is left behind");
+    // Whoever is careful keeps all of it here, beside a gateway too.
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();
+    assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Local(_)));
+    assert!(book(&r.home).contains("coffee black"));
+    let Turn::Local(l) = before_ask(&r.home, "What do you remember?") else { panic!("it is known here") };
+    assert!(l.contains("coffee"), "{l}");
+}
+
+#[test]
+fn the_facts_go_along_once() {
+    use openrappter::{companion::{before_ask, Turn}, factbook::FactBook};
+    let r = rig("facts-once", true);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();
+    FactBook::for_this_mind(&r.home).add("the van is due in May");
+    let Turn::Mind(said) = before_ask(&r.home, "plan my week") else { panic!("it is a question") };
+    for words in [said.as_str(), "plan my week"] {
+        let a = post(r.port, "/chat", json!({"user_input": words})).1["response"].as_str().unwrap().to_string();
+        assert_eq!(a.matches("the van is due in May").count(), 1, "{a}");
+    }
+}
+
+#[test]
+fn a_setting_that_cannot_be_read_joins_nothing() {
+    let r = rig("unreadable", true);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": fal"#).unwrap();
+    assert!(!openrappter::gateway::on(&r.home));
 }

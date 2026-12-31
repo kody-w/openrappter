@@ -32,7 +32,9 @@ fn read(home: &Path, id: &str) -> Option<Value> {
 
 /// Where this program writes. With the gateway as the one mind (gateway.rs) the shared folder is the gateway's: it keeps
 /// there what it was asked, and may read all of it. What was answered here, so also every private word, lies apart from it.
-fn mine(home: &Path) -> PathBuf { if crate::gateway::on(home) { home.join("mind").join("synapse").join("talks").join("private") } else { home.into() } }
+fn mine(home: &Path) -> PathBuf { if crate::gateway::on(home) { away(home) } else { home.into() } }
+fn away(home: &Path) -> PathBuf { home.join("mind").join("synapse").join("talks").join("private") }
+pub fn apart(home: &Path) -> PathBuf { folder(&away(home)) }
 
 /// A talk as the person had it: from before the gateway, what stayed here, and what the gateway answered, in the order it was said.
 fn whole(home: &Path, id: &str) -> Vec<Value> {

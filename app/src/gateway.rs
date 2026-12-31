@@ -1,7 +1,7 @@
 //! OpenRappter's gateway as the one mind (docs/one-product.md, step 3): what the person asks in the window goes to the
 //! same assistant that answers in the terminal and on their other computers.
 //!
-//! Off until `settings.json` says `"gateway": true`. What is private never goes there: this program's own gate decides
+//! So from version 5 on, unless `settings.json` says `"gateway": false`; before that only with `"gateway": true`. What is private never goes there: this program's own gate decides
 //! that first, and such a question stays with the AI on this computer. So does what the gateway cannot take yet: a
 //! picture of the window, files handed over, another raptr's home, and the long jobs.
 use crate::mind::{MindClient, MindError};
@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// The setting that switches it on.
+/// The setting that switches it on or off.
 pub const SETTING: &str = "gateway";
 /// The longest a question may take there.
 const ANSWER: Duration = Duration::from_secs(600);
@@ -24,7 +24,13 @@ const AWAY: &str = "OpenRappter's gateway isn't running, and I couldn't start it
 /// one, and the window's older ones may hold what was only said to the AI on this computer.
 pub fn talk(id: &str) -> String { format!("window-{id}") }
 
-pub fn on(home: &Path) -> bool { crate::settings::get(home, SETTING) == Some(Value::Bool(true)) }
+/// The talks of one other dino (herd.rs, `talks`) are a folder of their own: never the gateway's.
+pub fn on(home: &Path) -> bool {
+    if home.parent().and_then(Path::file_name).is_some_and(|n| n == "talks") { return false; }
+    if crate::settings::unreadable(home) { return false; } // It may say no in there.
+    on_in(crate::settings::get(home, SETTING), env!("CARGO_PKG_VERSION"))
+}
+fn on_in(chosen: Option<Value>, ours: &str) -> bool { chosen.and_then(|v| v.as_bool()).unwrap_or_else(|| ours.split('.').next().and_then(|n| n.parse::<u32>().ok()) >= Some(5)) }
 
 /// Where it answers: `gateway-run.json`, which a running gateway keeps in the shared home, else its usual port.
 fn port(home: &Path) -> u16 {
@@ -351,6 +357,10 @@ mod tests {
         std::fs::write(home.join("update/state.json"), r#"{"declined":["5.1.0"]}"#).unwrap();
         assert!(declined(&home, "5.1.0") && !declined(&home, "5.2.0"));
         let _ = std::fs::remove_dir_all(&home);
+    }
+    #[test]
+    fn it_is_on_from_five_unless_somebody_chose() {
+        for (chosen, ours, is) in [(None, "4.71.0", false), (None, "5.0.0", true), (None, "10.0.0", true), (Some(json!(false)), "5.0.0", false), (Some(json!(true)), "4.71.0", true)] { assert_eq!(on_in(chosen.clone(), ours), is, "{chosen:?} {ours}"); }
     }
     #[test]
     fn an_older_gateway_is_left_alone() {

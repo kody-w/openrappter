@@ -157,7 +157,7 @@ it('tells what is on a list, without an AI', async () => {
   await tell({ action: 'remember', message: 'the shopping list is on the fridge' }); expect(await basics('my shopping list', agents)).toBe('On your shopping list:\n- eggs\n- milk\n\nI also remember:\n- the shopping list is on the fridge');
   for (const words of ['my todo list', 'my to do list', 'what is on our to-do list?']) expect(await basics(words, agents), words).toMatch(/^On (?:y)?our (?:todo|to do|to-do) list:\n- call Bob$/);
   for (const words of ["what's on the shopping list page?", 'show my shopping list component', 'what is on my list', 'sort my shopping list']) expect(isBasic(words), words).toBe(false);
-  expect(await askedIn.run({ channel: 'telegram', conversationId: '-5', sessionId: 't5', from: '7' }, () => basics('what is on my shopping list?', agents))).toBeUndefined();
+  expect(await askedIn.run({ channel: 'telegram', conversationId: '-5', sessionId: 't5', from: '7' }, () => basics('what is on my shopping list?', agents))).toMatch(/^Nothing is on your shopping list\..*say: this is me\)$/s); // They have a memory of their own.
   for (const answer of ['{"status":"error","message":"damaged"}', 'null', 'busy', '{"ok":false}', '{"status":"success","matches":[],"more":3}']) expect(await basics('my shopping list', new Map([['Memory', { metadata: {}, execute: vi.fn().mockResolvedValue(answer) }]] as never))).toBeUndefined();
 });
 
@@ -220,7 +220,8 @@ describe('a day it remembers', () => {
   it('that has gone by is not next year, but a birthday is; and "my" is not somebody else\'s', async () => {
     const gone = new Date(Date.now() - 5 * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }), guest = { channel: 'telegram', conversationId: '-5', sessionId: 'telegram_-5', from: '7' };
     expect(await recollect('when is the exam?', await kept(`the exam is on ${gone}`))).toBe(`This is what I remember about that:\n- the exam is on ${gone}`); expect(await recollect("when is Kim's birthday?", await kept(`Kim's birthday is ${gone}`))).toMatch(/^3\d\d days/);
-    const tools = await kept(concert, 'my birthday is March 3'); expect(await askedIn.run(guest, () => recollect('when is my birthday?', tools)) ?? '').not.toMatch(/^\d/); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toContain(days);
+    const tools = await kept(concert, 'my birthday is March 3'); expect(await askedIn.run(guest, () => recollect('when is my birthday?', tools)) ?? '').not.toMatch(/^\d/); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toBeUndefined();
+    await askedIn.run(guest, () => tools.get('Memory')!.execute({ action: 'remember', message: concert })); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toContain(days); // Told by themselves.
   });
 });
 

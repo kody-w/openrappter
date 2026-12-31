@@ -16,8 +16,9 @@ const rule = vi.hoisted(() => ({ is: 'allowlist' }));
 vi.mock('../security/ask-first.js', async original => { const all = await original<typeof import('../security/ask-first.js')>(); return { ...all, approvalPolicy: () => rule.is,
   askFirst: (...[kind, title, detail, opts]: Parameters<typeof all.askFirst>) => all.askFirst(kind, title, detail, { ...opts, approvalPolicy: opts.approvalPolicy ?? rule.is as 'full' }) }; });
 /** The model of this test: it does the one step it is told to, and gives back what came of it. */
-let step: { tool: string; args: object };
+let step: { tool: string; args: object }, heard = '';
 vi.mock('../providers/copilot.js', async original => ({ ...await original<object>(), CopilotProvider: vi.fn(() => ({ chat: async (messages: { role: string; content: string }[]) => {
+  heard = messages.map(m => m.content).join('\n');
   const last = messages.at(-1)!;
   return last.role === 'tool' ? { content: last.content, tool_calls: null } : { content: null, tool_calls: [{ id: '1', type: 'function', function: { name: step.tool, arguments: JSON.stringify(step.args) } }] };
 } })) }));
@@ -149,4 +150,12 @@ it('no page keeps the web tool busy', () => {
   const at = Date.now();
   for (const bad of ['<!--', '<script>', '<style ', '<', '</script', '<script></script', ' ']) wordsOf(bad.repeat(5_000_000 / bad.length));
   expect(Date.now() - at).toBeLessThan(10_000);
+});
+
+it('the AI is told nothing of what the owner told, when somebody else asks', async () => {
+  const tell = (message: string) => new MemoryAgent().execute({ action: 'remember', message });
+  await tell('The key is under the blue pot'); await askedIn.run({ channel: 'telegram', conversationId: me, sessionId: me, from: me }, () => tell('The user likes tea'));
+  step = { tool: 'Memory', args: { action: 'recall', query: 'pot' } };
+  await says('where is the key?'); expect(heard).not.toContain('blue pot'); expect(heard).not.toContain('## USER.md'); expect(heard).toContain('likes tea'); expect(heard).toContain('<who_is_asking>');
+  await says('where is the key?', me, 'webchat'); expect(heard).toContain('blue pot'); expect(heard).toContain('## USER.md'); expect(heard).not.toContain('likes tea'); expect(heard).not.toContain('<who_is_asking>');
 });

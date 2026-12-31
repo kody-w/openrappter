@@ -4,6 +4,7 @@ import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { OWN, askedIn, cancels, isReminder, lastSaid, moves, rests, reminders, snoozes, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
+import { ownHere, somebodyElse } from './whose-memory.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
 type Tools = Map<string, BasicAgent>;
@@ -209,7 +210,7 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
   // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
   const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
-  if (it && !(fromElsewhere() && /\b(?:my|our)\b/i.test(it.thing))) { // "My birthday", asked by somebody else in a chat, is not the owner's.
+  if (it) { // "My birthday", asked by somebody else in a chat, is looked for in what they told themselves (whose-memory.ts).
     const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the user's|the|my|our) /, '').trim();
     // All that is about it, not only the day: "the concert is moved" or "cancelled" may have come later.
     // "My birthday" is not Bob's. Only for these: "tomorrow's exam is cancelled" may well be about mine.
@@ -387,12 +388,12 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
   }
   if (!agents.has('Memory')) return;
   const [, ours, which] = onList(text) ?? [];
-  if (which && !fromElsewhere()) {
+  if (which) {
     const { things, others, all } = await listOf(which, agents), your = `${ours.toLowerCase() === 'our' ? 'our' : 'your'} ${which.toLowerCase()}`;
     if (things.length) return `On ${your}:\n${things.map(one => `- ${one}`).join('\n')}${others.length ? `\n\nI also remember:\n${others.map(one => `- ${one}`).join('\n')}` : ''}${all ? '' : '\nThere may be more.'}`;
     if (others.length) return `I remember:\n${others.map(one => `- ${one}`).join('\n')}${all ? '' : '\nThere may be more.'}`;
     // Said only when it is certain.
-    return all ? `Nothing is on ${your}. To put something on it: add ${/shop|groc/i.test(which) ? 'milk' : 'call Kim'} to my ${which.toLowerCase()}` : undefined;
+    return all ? `Nothing is on ${your}. To put something on it: add ${/shop|groc/i.test(which) ? 'milk' : 'call Kim'} to my ${which.toLowerCase()}${ownHere()}` : undefined;
   }
   const note = noteOf(text);
   if (note) {
@@ -426,6 +427,7 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
 
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
+  if (agents.has('Memory') && somebodyElse() && /^(?:it(?:'s|’s| is) me|this is me|this is my (?:own )?(?:chat|account|number|openrappter)|i(?:'m|’m| am) (?:the|your) owner)$/i.test(said(text))) return readable(await agents.get('Memory')!.execute({ action: 'mine' }));
   const reminder = await reminded(text, agents);
   if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });

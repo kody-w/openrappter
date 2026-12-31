@@ -107,9 +107,12 @@ it.skipIf(process.platform === 'win32')('asks Windows seldom, and takes nobody f
     at(0); writeFileSync(said, '3\r\n'); expect(await idleSeconds()).toBe(3);
     at(4); writeFileSync(said, '400\r\n'); expect(await idleSeconds()).toBe(3);
     at(5); expect(await idleSeconds()).toBe(400);
-    at(7); expect(await idleSeconds()).toBe(520);
-    at(10); writeFileSync(said, ''); expect(await idleSeconds()).toBeNull();
-    expect(readFileSync(asked, 'utf8').split('x')).toHaveLength(4);
+    at(5.5); expect(await idleSeconds()).toBe(430);
+    at(6); writeFileSync(said, '2\r\n'); expect(await idleSeconds()).toBe(2); // Only a short pause.
+    at(11); writeFileSync(said, '1000\r\n'); expect(await idleSeconds()).toBe(1000);
+    at(14); expect(await idleSeconds()).toBe(1180);
+    at(16); writeFileSync(said, ''); expect(await idleSeconds()).toBeNull();
+    expect(readFileSync(asked, 'utf8').split('x')).toHaveLength(6);
   } finally {
     vi.useRealTimers();
     Object.defineProperty(process, 'platform', platform);

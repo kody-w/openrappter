@@ -99,16 +99,18 @@ export function finishVisit(id: string): Visit | null {
 export const WINDOWS_IDLE = `Add-Type -Namespace R -Name I -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct L { public uint s; public uint t; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);'
 $l = New-Object R.I+L; $l.s = 8
 if ([R.I]::GetLastInputInfo([ref]$l)) { [math]::Floor((([Environment]::TickCount -band 0xffffffffL) - $l.t + 0x100000000L) % 0x100000000L / 1000) }`;
-let windows: { at: number; idle: Promise<number | null> } | undefined;
-/** It takes Windows about a second of work to say, so it is asked every five minutes. In between, somebody who was there still
- * is, and somebody who was away stays away. */
+let windows: { at: number; last?: number; idle: Promise<number | null> } | undefined;
+/** It takes Windows about a second of work to say, so it is asked every five minutes: in between, somebody who was there still
+ * is. Somebody who only just stopped may be back in a moment, so then it is asked every minute for a quarter of an hour. */
 async function windowsIdle(): Promise<number | null> {
   const now = Date.now();
-  if (!windows || now - windows.at >= 5 * 60_000 || now < windows.at) {
+  const last = windows?.last, pause = last !== undefined && last >= 60 && last < 900 ? 60_000 : 5 * 60_000;
+  if (!windows || now - windows.at >= pause || now < windows.at) {
     windows = { at: now, idle: promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_IDLE], { timeout: 30_000, windowsHide: true })
       .then(({ stdout }) => /^\s*\d+\s*$/.test(stdout) ? Number(stdout) : null, () => null) };
   }
-  const { at } = windows, idle = await windows.idle;
+  const asked = windows, { at } = asked, idle = await asked.idle;
+  asked.last = idle ?? undefined;
   return idle === null || idle < 60 ? idle : idle + (now - at) / 1000;
 }
 

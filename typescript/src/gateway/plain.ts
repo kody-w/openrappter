@@ -270,7 +270,7 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
   [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
   [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
   [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
-  [new RegExp(`^(?:am i|are we|is ${MACHINE}) (?:online|offline|connected(?: to the internet)?)$|^(?:is|does) (?:the|my) (?:internet|wi-?fi|connection) (?:working|work|down|up|ok|okay)$|^(?:do i|do we) have (?:an )?internet(?: connection)?$|^is there (?:an )?internet(?: connection)?$`, 'i'), 'ThisComputer', { action: 'online' }],
+  [new RegExp(`^(?:am i|are we|is ${MACHINE}) (?:still )?(?:online|offline|connected(?: to the internet)?)$|^(?:is|does) (?:the|my) (?:internet|wi-?fi|(?:internet )?connection) (?:working|work|down|up|ok|okay)$|^(?:do i|do we) have (?:an )?internet(?: connection)?$|^is there (?:an )?internet(?: connection)?$`, 'i'), 'ThisComputer', { action: 'online' }],
 ];
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 

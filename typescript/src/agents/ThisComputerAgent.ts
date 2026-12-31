@@ -23,26 +23,26 @@ const ASKED = ['https://github.com', 'https://api.open-meteo.com'];
 const answers = (url: string) => fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
 /** Whether the internet can be reached, and else which half of the way is missing. */
 export async function online(reach = answers, nets = networkInterfaces): Promise<string> {
-  const there = await Promise.all(ASKED.map(async url => await reach(url) ? new URL(url).hostname : ''));
-  const [who] = there.filter(Boolean);
+  const who = await Promise.any(ASKED.map(async url => { if (await reach(url)) return new URL(url).hostname; throw new Error('no answer'); })).catch(() => undefined);
   if (who) return `The internet answers (I asked ${who}).`;
   // 169.254… is what a computer gives itself when no network gave it an address.
   const linked = Object.values(nets()).some(list => list?.some(net => !net.internal && !/^(?:169\.254\.|fe80:)/i.test(net.address)));
-  return linked ? 'The internet does not answer me. This computer is in a network, so look at the router, or whether this Wi-Fi wants you to sign in on a page.' : 'The internet does not answer, as this computer is in no network. Is Wi-Fi on, or the cable in?';
+  return linked ? 'The internet does not answer me. This computer is in a network, though. Is Wi-Fi on, does it want you to sign in on a page, or is it the router?' : 'The internet does not answer, as this computer is in no network. Is Wi-Fi on, or the cable in?';
 }
 
 export class ThisComputerAgent extends BasicAgent {
   constructor() {
     const metadata: AgentMetadata = {
       name: 'ThisComputer',
-      description: 'Facts about the computer you run on, read right now: the current date, day, time and time zone, free and total disk space, battery, memory, how long it has been on. online: whether the internet can be reached. '
+      description: 'Facts about the computer you run on, read right now: the current date, day, time and time zone, free and total disk space, battery, memory, how long it has been on. '
         + 'Use it for every such question instead of a shell command: it needs no approval.',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['facts', 'online'], description: 'facts when left out' } }, required: [] },
+      parameters: { type: 'object', properties: {}, required: [] },
     };
     super('ThisComputer', metadata);
   }
 
   async perform(kwargs: Record<string, unknown> = {}): Promise<string> {
+    // Not among the parameters: with an action named there, "ThisComputer" alone would be no whole command any more, and jobs say just that.
     if (kwargs.action === 'online') return JSON.stringify({ status: 'success', message: await online() });
     const now = new Date();
     const disk = await statfs(homedir()).then(d => ({ free_gb: gb(d.bavail * d.bsize), total_gb: gb(d.blocks * d.bsize) }), () => undefined);

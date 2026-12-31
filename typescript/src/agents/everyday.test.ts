@@ -68,6 +68,13 @@ it('tells whether the internet answers, and else which half of the way is missin
   expect(await online(async url => { asked.push(url); return url.includes('github'); }, net('10.0.0.5'))).toBe('The internet answers (I asked github.com).');
   expect(asked).toEqual(['https://github.com', 'https://api.open-meteo.com']); // Nobody else hears of it.
   expect(await online(async url => url.includes('meteo'), net('10.0.0.5'))).toContain('api.open-meteo.com');
+  // The first yes is enough: the other one may hang.
+  expect(await online(url => url.includes('github') ? new Promise<boolean>(() => {}) : Promise.resolve(true), net('10.0.0.5'))).toContain('api.open-meteo.com');
   expect(await online(no, net('10.0.0.5'))).toMatch(/does not answer me\. This computer is in a network/);
   for (const nets of [net('127.0.0.1', true), net('169.254.3.4'), net('fe80::1'), () => ({})]) expect(await online(no, nets)).toMatch(/in no network/);
+});
+
+it('is a whole command by its bare name, as jobs say it', async () => {
+  const { command } = await import('../gateway/plain.js');
+  expect(command('Run ThisComputer', new Map([['ThisComputer', new ThisComputerAgent()]]) as never)).toEqual({ tool: 'ThisComputer', kwargs: {} });
 });

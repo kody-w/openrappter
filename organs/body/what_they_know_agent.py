@@ -414,7 +414,7 @@ class WhatTheyKnowAgent(BasicAgent):
             return answer("I found no talks or memories of another AI here.")
         if not [name for name in may if name in there]:
             title = f"May your AIs look up what {' and '.join([', '.join(list(there)[:-1])] * (len(there) > 1) + [list(there)[-1]])} {'know' if len(there) > 1 else 'knows'}?"
-            detail = ("Then one question finds what was said to any of them. I read their old talks, memories and instruction files on this computer when you ask, and the files named CLAUDE.md, AGENTS.md or alike in the projects you talked about, those to come as well. "
+            detail = ("Then one question finds what was said to any of them. I read their old talks, memories, instruction files and skills on this computer when you ask, and the files named CLAUDE.md, AGENTS.md or alike in the projects you talked about, those to come as well. "
                       "What fits goes to the model that answers you, and to other AIs and programs on this computer that use OpenRappter's tools. Nobody is told in a chat such as Telegram, or on another computer. Lines that may hold a password are left out, as well as that can be seen. Nothing is copied or changed. "
                       "This yes stays until you say stop: WhatTheyKnow stop.")
             code = hashlib.sha256(json.dumps(sorted(there)).encode()).hexdigest()[:16]

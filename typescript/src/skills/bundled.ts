@@ -198,7 +198,7 @@ export function parseBundledFrontmatter(
 }
 
 /** Larger than that is no page of instructions. The largest that comes with this copy has 3 KB. */
-const largest = 200_000;
+export const LARGEST = 200_000;
 
 /** `own`: from ~/.openrappter/skills. `member`: it got there from another member of the pack. */
 export type MySkill = BundledSkillInfo & { own: boolean; member: boolean };
@@ -225,7 +225,7 @@ export async function mySkills(): Promise<MySkill[]> {
     if (!picked && active !== name && !isSent(name) && existsSync(join(dir, name, 'SKILL.md'))) active = name;
     if (active !== entry.name || !existsSync(path)) continue;
     if (picked) chosen.add(entry.name);
-    try { if (entry.isDirectory() && readRegular(path, largest)) { good.push(entry.name); continue; } } catch { /* listed as not readable */ }
+    try { if (entry.isDirectory() && readRegular(path, LARGEST)) { good.push(entry.name); continue; } } catch { /* listed as not readable */ }
     bad.push({ name: entry.name, description: '', metadata: null, eligibility: { eligible: 'blocked', blocked: true, missing: ['file:'] }, installInstructions: [], path, category: 'other', own: true, member: isSent(entry.name) });
   }
   const [came, own] = await Promise.all([listBundledSkills(undefined, config), listBundledSkills(dir, config, good)]);
@@ -239,7 +239,7 @@ export async function mySkills(): Promise<MySkill[]> {
 }
 
 /** The whole page. What came with this copy is read as it is: a package manager may have linked it. */
-export const instructions = (skill: MySkill) => (skill.own ? readRegular(skill.path, largest) : readFileSync(skill.path))?.toString();
+export const instructions = (skill: MySkill) => (skill.own ? readRegular(skill.path, LARGEST) : readFileSync(skill.path))?.toString();
 
 /** What a skill still needs here, in words. */
 export function needs({ eligibility: { missing }, metadata, installInstructions }: BundledSkillInfo): string[] {

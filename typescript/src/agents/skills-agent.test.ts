@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { byItself, fromOutside } from '../gateway/elsewhere.js';
+import { askedIn } from '../gateway/reminders.js';
 import { SkillsAgent } from './SkillsAgent.js';
 
 const { fold } = vi.hoisted(() => ({ fold: vi.fn((): unknown[] => []) }));
@@ -70,4 +72,20 @@ it('reads a head with the line ends of Windows to its last line', async () => {
   put('yak', 'description: Zzcounts yaks');
   writeFileSync(join(home, 'skills', 'yak', 'SKILL.md'), '\uFEFF---\r\nname: yak\r\ndescription: Zzcounts yaks\r\nmetadata: {"openclaw":{"requires":{"bins":["no-such-yak"]}}}\r\n---\r\n\r\nCount.\r\n');
   expect(await ask({ name: 'yak' })).toMatchObject({ ready: false, needs: ['The program no-such-yak'], instructions: expect.stringContaining('Count.') });
+});
+
+it('has what the person wrote for their other AIs, after the one yes, and not for others', async () => {
+  const claude = join(home, 'claude'); vi.stubEnv('CLAUDE_CONFIG_DIR', claude); vi.stubEnv('CODEX_HOME', join(home, 'codex'));
+  const give = (at: string, name: string, text: string) => { mkdirSync(join(home, at, 'skills', name), { recursive: true }); writeFileSync(join(home, at, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: zztheirs\n---\n${text}\n`); };
+  give('claude', 'letters', 'Write kindly.'); give('codex', 'letters', 'The other.'); give('codex', 'secret', `token: ghp_${'aB3dE6gH9k'.repeat(4).slice(0, 36)}`); give('claude', 'weather', 'Not this one.');
+  const list = async () => (await ask({ action: 'list', query: 'zztheirs' })).ready;
+  expect(await list()).toEqual([]);
+  writeFileSync(join(home, 'what-they-know.json'), '{"may":["Claude Code","Codex"]}');
+  expect(await list()).toEqual([{ name: 'letters', description: 'zztheirs', from: 'their Claude Code' }]);
+  expect(await ask({ name: 'letters' })).toMatchObject({ from: 'their Claude Code', folder: join(claude, 'skills', 'letters'), instructions: expect.stringContaining('Write kindly.') });
+  expect((await ask({ name: 'weather' })).instructions).not.toContain('Not this one.');
+  expect(await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 's' }, list)).toEqual([]);
+  expect(await askedIn.run({ channel: 'mcp', conversationId: 'codex', sessionId: 's' }, list)).toHaveLength(1);
+  expect(await byItself.run(true, list)).toEqual([]); expect(await fromOutside.run(true, () => askedIn.run({ channel: 'mcp', conversationId: 'x', sessionId: 's' }, list))).toEqual([]);
+  writeFileSync(join(home, 'what-they-know.json'), '{"may":[]}'); expect(await list()).toEqual([]);
 });

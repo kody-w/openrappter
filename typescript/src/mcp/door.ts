@@ -10,7 +10,7 @@ type Tools = Map<string, BasicAgent>;
 const SECONDS = 50;
 const SAYS = 'OpenRappter keeps what all AIs of this person know in one place, on this computer. '
   + 'find: when they refer to something said or decided before, or with another AI. recall and remember: what every AI of theirs should know, such as a preference; remember only what they want kept. '
-  + 'tools and use: the agents they have here, when one does what is needed and you have nothing of your own for it. '
+  + 'tools and use: the agents they have here, when one does what is needed and you have nothing of your own for it. The one named Skills has the instructions they wrote for any of their AIs. '
   + 'Some of it asks the person first, on a card. Only they can answer that. Say so, and call again once they have.';
 
 /** What the other AIs on this computer get: five tools, and behind them everything. Not a list of forty in every conversation. */

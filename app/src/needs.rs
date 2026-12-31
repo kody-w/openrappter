@@ -94,6 +94,11 @@ impl Need {
         if self.is_door() { 1 } else { 2 }
     }
     /// Shows only when the person opens the box (quiet suggestions and decisions).
+    /// One of the app's own cards with nothing to decide: all it can be is read.
+    pub fn only_tells(&self) -> bool {
+        self.source.as_deref() == Some("openrappter") && self.id.starts_with("creature:")
+            && !self.opts.is_empty() && self.opts.iter().all(|o| o.action.as_deref() == Some("creature:dismiss"))
+    }
     pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
     /// A choice of the app's own that does something when it is pressed (give the skills, try again). Silence presses nothing,

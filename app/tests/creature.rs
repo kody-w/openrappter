@@ -599,3 +599,55 @@ fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed()
     assert!(state.send(Ev::Found(find, Ok(self::hungry()))).iter().any(|e| matches!(e, E::StartLogin(_))));
     assert!(seen(&state, &again).0.title.starts_with("Getting your sign-in code"));
 }
+
+/// "I can't find my mind" stood until somebody pressed something, also long after the mind was back.
+#[test]
+fn a_mind_that_comes_back_takes_its_card_away() {
+    let looks = |effects: &[E]| effects.iter().find_map(|e| if let E::FindMind(id) = e { Some(*id) } else { None });
+    let waits = |effects: &[E]| effects.iter().find_map(|e| if let E::Wait(_, W::Retry(id)) = e { Some(*id) } else { None });
+    let mut lost = CreatureStateMachine::new();
+    let first = looks(&lost.send(Ev::SignIn)).unwrap();
+    let again = waits(&lost.send(Ev::Found(first, Err(CreatureFailure::Unavailable)))).unwrap();
+    let card = lost.presentation.need.clone().unwrap();
+    assert!(card.title.starts_with("I can't find my mind"), "{card:?}");
+    // It looks behind the card, and as long as the mind is gone nothing on the screen changes.
+    let look = looks(&lost.send(Ev::Wake(W::Retry(again)))).expect("it looks with a card in front");
+    assert_eq!(lost.presentation.need.as_ref(), Some(&card));
+    assert_eq!(looks(&lost.send(Ev::Wake(W::Retry(look)))), None, "one look at a time");
+    let next = waits(&lost.send(Ev::Found(look, Err(CreatureFailure::Unavailable)))).expect("and again later");
+    assert_eq!(lost.presentation.need.as_ref(), Some(&card));
+    let look = looks(&lost.send(Ev::Wake(W::Retry(next)))).unwrap();
+    // Back and signed in: the card goes. Back and signed out: it stays, with the next step.
+    let mut out = lost.clone();
+    lost.send(Ev::Found(look, Ok(fed())));
+    assert!(lost.presentation.ready);
+    let over = lost.presentation.need.clone().unwrap();
+    assert_eq!((over.id.as_str(), over.title.as_str()), (card.id.as_str(), "I'm ready now."), "in its own place, or the Mac's small window keeps the old words");
+    assert!(over.only_tells() && !card.only_tells());
+    lost.send(Ev::Answer(over.clone(), over.opts[0].clone()));
+    assert!(lost.presentation.need.is_none());
+    let later = waits(&out.send(Ev::Found(look, Ok(self::hungry())))).unwrap();
+    let next = out.presentation.need.clone().unwrap();
+    assert!(next.id == card.id && next.title.starts_with("My mind is back"), "{next:?}");
+    // Signed in somewhere else meanwhile: it asks for no sign-in any more.
+    let mut elsewhere = out.clone();
+    let look = looks(&elsewhere.send(Ev::Wake(W::Retry(later)))).unwrap();
+    elsewhere.send(Ev::Found(look, Ok(fed())));
+    assert_eq!(elsewhere.presentation.need.as_ref().map(|n| n.title.as_str()), Some("I'm ready now."));
+    // With somebody's question in front, nothing is said about it later.
+    let mut busy = out.clone();
+    busy.send(Ev::NeedsChanged(vec![Need::new("choice", "Can I write a note?", vec![NeedOption::new("Yes")])]));
+    let look = looks(&busy.send(Ev::Wake(W::Retry(later)))).unwrap();
+    busy.send(Ev::Found(look, Ok(fed())));
+    busy.send(Ev::NeedsChanged(vec![]));
+    assert!(busy.presentation.need.is_none() && busy.presentation.ready);
+    assert!(out.send(Ev::Answer(next.clone(), next.opts[0].clone())).iter().any(|e| matches!(e, E::StartLogin(_))));
+    // Pressed while it looks behind the card: their look is the one that counts.
+    let mut pressed = CreatureStateMachine::new();
+    let first = looks(&pressed.send(Ev::SignIn)).unwrap();
+    let again = waits(&pressed.send(Ev::Found(first, Err(CreatureFailure::Unavailable)))).unwrap();
+    let quiet = looks(&pressed.send(Ev::Wake(W::Retry(again)))).unwrap();
+    let theirs = looks(&pressed.send(Ev::Answer(card.clone(), card.opts[0].clone()))).unwrap();
+    assert!(pressed.send(Ev::Found(quiet, Ok(self::hungry()))).is_empty());
+    assert!(pressed.send(Ev::Found(theirs, Ok(self::hungry()))).iter().any(|e| matches!(e, E::StartLogin(_))));
+}

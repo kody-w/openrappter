@@ -49,7 +49,7 @@ class HealthAgent(BasicAgent):
         super().__init__(self.name, self.metadata)
 
     def perform(self, **kwargs):
-        lines, todo = [], []
+        lines, todo, unseen = [], [], []
         disk = shutil.disk_usage(Path.home())
         lines.append(f"Disk: {disk.free / GB:.0f} of {disk.total / GB:.0f} GB free.")
         if disk.free < TIGHT * GB:
@@ -59,18 +59,27 @@ class HealthAgent(BasicAgent):
             lines.append(f"Load: {load:.1f} for {cores} cores.")
             if load > 2 * cores:
                 todo.append("It is very busy.")
+        else:
+            unseen.append("load")
+        free = []
         if sys.platform == "darwin":
             free = [w for w in said("/usr/bin/memory_pressure", "-Q").split() if w.endswith("%")]
             if free:
                 lines.append(f"Memory: {free[-1]} available.")
                 if int(free[-1][:-1]) < 15:
                     todo.append("Memory is short: close what is not needed.")
+        if not free:
+            unseen.append("memory")
         bad = failing()
         if bad:
             lines.append(f"Jobs: {bad} ended badly.")
             todo.append("Jobs look says which.")
         elif bad == 0:
             lines.append("Jobs: none known to fail.")
+        else:
+            unseen.append("background jobs")
+        if unseen:  # "Nothing needs a hand" is only about what was looked at.
+            lines.append(f"Not looked at, this computer does not tell me: {', '.join(unseen)}.")
         return json.dumps({"status": "success", "message": "\n".join(lines + (todo or ["Nothing needs a hand."])), "well": not todo})
 
 

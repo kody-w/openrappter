@@ -49,7 +49,7 @@ export const PRESET_JOBS: PresetJob[] = [
     id: 'computer-well', agent: 'Health',
     name: 'Is this computer well?',
     emoji: '🩺',
-    description: 'Room on the disk, load, memory, and background jobs that fail. It only looks.',
+    description: 'Room on the disk, and where this computer tells it: load, memory, and background jobs that fail. It only looks.',
     schedule: '0 9 * * *',
     message: 'Health look',
   },

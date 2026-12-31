@@ -83,6 +83,13 @@ describe('a scheduled job without a model', () => {
     expect(did).toEqual([]);
   });
 
+  it('says which agent is missing when a job that named its step waits for an AI', async () => {
+    think = () => { throw gone(); };
+    const lost = await go((await job('Gardener look')).id), poem = await go((await job('write a poem')).id);
+    expect(lost).toMatchObject({ status: 'waiting', result: expect.stringContaining('If Gardener is meant as an agent: there is none of that name here now.') });
+    expect(lost!.result).not.toContain('needs none'); expect(poem!.result).toContain('needs none');
+  });
+
   it('waits when it needs judgment, stays on, and is done once a model answers', async () => {
     const events: string[] = []; service.onEvent(e => events.push(e.type));
     const one = await job('write a poem'), two = await job('write another');

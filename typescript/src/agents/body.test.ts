@@ -241,3 +241,14 @@ posix('another computer of the pack hears how much, never what or where', async 
     expect(said).not.toMatch(/diary|letters|token/); expect(said).not.toContain(home);
   }
 }, 60_000);
+
+it('Health names what this computer does not tell it, and leaves nothing out in silence', () => {
+  const look = (before: string) => { const r = spawnSync('python3', ['-c', `import sys, json, os; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+import health_agent as h
+h.said = lambda *a: ""
+${before}
+print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return r.stdout; };
+  expect(look('sys.platform = "win32"\nif hasattr(os, "getloadavg"): del os.getloadavg')).toMatch(/^Disk: [^]*Not looked at, this computer does not tell me: load, memory, background jobs\./);
+  const mac = look('sys.platform = "darwin"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.said = lambda c, *a: "free percentage: 68%" if "pressure" in c else "PID\\tStatus\\tLabel\\n-\\t0\\tx"');
+  expect(mac).toContain('Memory: 68% available.'); expect(mac).not.toContain('Not looked at');
+});

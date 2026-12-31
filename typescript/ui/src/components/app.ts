@@ -6,10 +6,12 @@ import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 import { address, type View } from './sidebar.js';
+import { listCards, type Card } from './waiting.js';
 
 const TITLES: Record<View, string> = {
   chat: 'Chat', pack: 'Pack', channels: 'Channels', sessions: 'Past chats', cron: 'Scheduled jobs', config: 'Settings', logs: 'Logs',
   agents: 'Agents', skills: 'Skills', devices: 'Connections', presence: 'Health', debug: 'Debug', showcase: 'Showcase', accounts: 'GitHub accounts',
+  waiting: 'Waiting for you',
 };
 const here = (): View => {
   const name = location.hash.slice(1);
@@ -71,6 +73,12 @@ export class OpenRappterApp extends LitElement {
       background: var(--accent);
     }
 
+    .asks {
+      font: inherit; font-size: 0.875rem; padding: 0.375rem 0.75rem; cursor: pointer; border-radius: 0.375rem;
+      color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--accent);
+    }
+    .asks:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
     .view-container {
       flex: 1;
       overflow: auto;
@@ -110,6 +118,19 @@ export class OpenRappterApp extends LitElement {
   @state()
   private status: { since: number; version?: string } | null = null;
 
+  /** The questions only the person may answer. */
+  @state()
+  private cards?: Card[];
+  private asked = 0;
+
+  private readonly look = async () => {
+    const turn = ++this.asked;
+    try {
+      const cards = await listCards();
+      if (turn === this.asked) this.cards = cards; // An older answer never replaces a newer one.
+    } catch { /* Then the ones shown stay; the next connection asks again. */ }
+  };
+
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener('popstate', this.onPopState);
@@ -122,7 +143,8 @@ export class OpenRappterApp extends LitElement {
   }
 
   private async listen() {
-    await gateway.subscribe(['chat', 'agent', 'presence', 'heartbeat']);
+    await gateway.subscribe(['chat', 'agent', 'presence', 'heartbeat', 'needs.changed']);
+    void this.look();
     try {
       const { uptime = 0, version } = await gateway.call<{ uptime?: number; version?: string }>('status');
       this.status = { since: Date.now() - uptime * 1000, version };
@@ -133,6 +155,7 @@ export class OpenRappterApp extends LitElement {
     try {
       // Every new connection, after a drop too, hears nothing until it asks.
       gateway.on('connected', () => { void this.listen().catch(() => { /* It dropped again; the next one asks. */ }); });
+      gateway.on('needs.changed', () => { void this.look(); });
       gateway.on('heartbeat', () => this.requestUpdate()); // The time it has been running moves on.
       await gateway.connect();
       this.connected = true;
@@ -193,6 +216,8 @@ export class OpenRappterApp extends LitElement {
         return html`<openrappter-debug></openrappter-debug>`;
       case 'showcase':
         return html`<openrappter-showcase></openrappter-showcase>`;
+      case 'waiting':
+        return html`<openrappter-waiting .cards=${this.cards} @answered=${this.look}></openrappter-waiting>`;
       case 'accounts':
         return html`<openrappter-accounts></openrappter-accounts>`;
       default:
@@ -204,6 +229,7 @@ export class OpenRappterApp extends LitElement {
     return html`
       <openrappter-sidebar
         .currentView=${this.currentView}
+        .waiting=${this.cards?.length ?? 0}
         .version=${this.status?.version ?? ''}
         @navigate=${this.handleNavigation}
       ></openrappter-sidebar>
@@ -211,6 +237,9 @@ export class OpenRappterApp extends LitElement {
       <div class="main-content">
         <header class="header">
           <h1>${TITLES[this.currentView]}</h1>
+          ${this.cards?.length && this.currentView !== 'waiting' ? html`<button class="asks" @click=${() =>
+            this.handleNavigation(new CustomEvent('navigate', { detail: { view: 'waiting' as View } }))}>${
+            this.cards.length === 1 ? '1 question waits for you' : `${this.cards.length} questions wait for you`}</button>` : ''}
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
             ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: raptr gateway start'}

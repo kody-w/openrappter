@@ -1,0 +1,129 @@
+/**
+ * Waiting for you: the questions only the person may answer (docs/needs.md), with their buttons.
+ * Nothing moves under the pointer: a question that is over stays where it was, and a new one comes last.
+ */
+
+import { LitElement, html, css, nothing } from 'lit';
+import { customElement, property, state } from 'lit/decorators.js';
+import { gateway } from '../services/gateway.js';
+
+export interface Card {
+  id: string;
+  title: string;
+  ctx?: string | null;
+  opts: { label: string; rec?: boolean }[];
+  created: number;
+  expires?: number | null;
+}
+interface Shown { key: number; card: Card; over?: string; busy?: boolean; note?: string }
+
+/** What the person reads and presses. When this differs, it is another question, also under the same id. */
+const same = (a: Card, b: Card) => a.id === b.id && a.created === b.created && a.title === b.title && (a.ctx ?? '') === (b.ctx ?? '')
+  && JSON.stringify(a.opts) === JSON.stringify(b.opts);
+
+export const listCards = async (): Promise<Card[]> =>
+  [...(await gateway.call<{ needs?: Card[] }>('needs.list')).needs ?? []].sort((a, b) => a.created - b.created);
+
+@customElement('openrappter-waiting')
+export class OpenRappterWaiting extends LitElement {
+  static styles = css`
+    :host { display: block; padding: 1.5rem; max-width: 48rem; }
+    h2 { font-size: 1.0625rem; font-weight: 600; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+    p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
+    article { border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-secondary); padding: 1rem; margin-bottom: 1rem; }
+    pre {
+      margin: 0.5rem 0; font: inherit; font-size: 0.875rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+      max-height: 16rem; overflow: auto;
+    }
+    small { display: block; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.5; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0 0.5rem; }
+    button {
+      font: inherit; font-size: 0.875rem; padding: 0.5rem 0.875rem; cursor: pointer; border-radius: 0.375rem;
+      color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border);
+    }
+    button:hover:enabled { border-color: var(--accent); }
+    button:disabled { cursor: default; opacity: 0.55; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wrong { color: var(--error); }
+  `;
+
+  /** The open questions, oldest first; undefined until OpenRappter has said. */
+  @property({ attribute: false }) cards?: Card[];
+  @state() private shown: Shown[] = [];
+  private keys = 0;
+
+  protected willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('cards') && this.cards) this.take(this.cards);
+  }
+
+  private take(cards: Card[]) {
+    const left = [...cards];
+    const kept = this.shown.map(row => {
+      if (row.over) return row;
+      const at = left.findIndex(card => same(card, row.card));
+      if (at >= 0) return { ...row, card: left.splice(at, 1)[0] };
+      return row.busy ? row : { ...row, over: 'This question is closed: it was answered somewhere else, taken back, or its time ran out.' };
+    });
+    // One being answered right now is still the same question, whatever the list says meanwhile.
+    this.shown = [...kept, ...left.filter(card => !kept.some(row => !row.over && same(row.card, card))).map(card => ({ key: ++this.keys, card }))];
+  }
+
+  private set({ key }: Shown, change: Partial<Shown>) {
+    this.shown = this.shown.map(r => r.key === key ? { ...r, ...change } : r);
+  }
+
+  private async press({ key }: Shown, choice: number) {
+    const row = this.shown.find(r => r.key === key); // As it is now, not as it was when the button was drawn.
+    if (!row || row.busy || row.over) return;
+    this.set(row, { busy: true, note: undefined });
+    let sent = false;
+    try {
+      // The answer goes by the id alone. Look once more, so that it never lands on a question nobody read.
+      const now = await listCards();
+      if (now.some(card => same(card, row.card))) {
+        sent = true;
+        const { label } = await gateway.call<{ label: string }>('needs.answer', { id: row.card.id, choice });
+        this.set(row, { busy: false, over: `You answered: ${label}` });
+      } else {
+        this.set(row, { busy: false });
+        this.take(now);
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.set(row, { busy: false, note: /already answered/i.test(why) ? undefined
+        : sent ? `OpenRappter did not confirm this answer: ${why}. If the question is still open below, press again.`
+          : `Nothing was sent: ${why}` });
+      await listCards().then(now => this.take(now), () => { /* The list comes again with the connection. */ });
+    }
+    this.dispatchEvent(new CustomEvent('answered', { bubbles: true, composed: true }));
+  }
+
+  private until({ expires }: Card) {
+    if (!expires) return nothing;
+    const end = new Date(expires * 1000), today = end.toDateString() === new Date().toDateString();
+    return html`<small>Open until ${end.toLocaleString([], today ? { timeStyle: 'short' } : { dateStyle: 'medium', timeStyle: 'short' })}</small>`;
+  }
+
+  render() {
+    if (!this.cards) return html`<p>Looking for questions…</p>`;
+    const open = this.shown.filter(row => !row.over).length;
+    return html`
+      <p role="status">${open ? `${open === 1 ? 'One question waits' : `${open} questions wait`} for you. The first answer counts, here or on your phone.`
+        : 'Nothing waits for you. When OpenRappter needs your yes or no, the question comes here.'}</p>
+      ${this.shown.map(row => html`<article>
+        <h2>${row.card.title}</h2>
+        ${row.card.ctx ? html`<pre>${row.card.ctx}</pre>` : nothing}
+        <div class="row">${row.card.opts.map((opt, i) => html`<button ?disabled=${row.busy || !!row.over}
+          @click=${() => this.press(row, i + 1)}>${opt.label}${opt.rec ? ' (suggested)' : ''}</button>`)}</div>
+        ${row.over ? html`<small>${row.over}</small>` : this.until(row.card)}
+        ${row.note ? html`<small class="wrong" role="alert">${row.note}</small>` : nothing}
+      </article>`)}
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'openrappter-waiting': OpenRappterWaiting;
+  }
+}

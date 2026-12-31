@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, lastSaid, movedTo, moves, redate, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, againAt, lastSaid, movedTo, moves, redate, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -63,9 +63,8 @@ export class ReminderAgent extends BasicAgent {
       return say('success', { message: `I will remind you ${spokenOf(redate(one, to.when, to.every))} instead: ${one.what}`, id: one.id });
     }
     if (action === 'snooze') {
-      const last = lastSaid(askedIn.getStore() ?? OWN), said = (query ? snoozes(query) : undefined) ?? when ?? true;
+      const last = lastSaid(askedIn.getStore() ?? OWN), again = (query ? snoozes(query) : undefined) ?? againAt(when ?? '10');
       if (!last) return say('error', { message: 'No reminder came here since I was started, so there is none to say again.' });
-      const again = said === true ? new Date(Date.now() + 10 * 60_000) : timeOrHalf(said.replace(/^(?:for|until|till) /i, '')) ?? timeOrHalf(`in ${said.replace(/^for /i, '')}`) ?? timeOrHalf(`at ${said.replace(/^(?:until|till) /i, '')}`);
       if (again === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: snooze until 6:30 am' });
       if (!again || again.getTime() <= Date.now()) return say('error', { message: 'I did not understand for how long, so nothing was set. For example: snooze for 20 minutes' });
       if (here.length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });

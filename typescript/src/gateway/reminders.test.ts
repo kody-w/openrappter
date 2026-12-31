@@ -7,7 +7,7 @@ import { scheduler } from '../agents/CronAgent.js';
 import { asked, reminded } from './plain.js';
 import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { alarmFrom, askedIn, everyFrom, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
+import { alarmFrom, askedIn, everyFrom, movedTo, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
 const pack = vi.hoisted(() => ({ asks: false }));
@@ -289,11 +289,11 @@ describe('a reminder', () => {
     expect(await ask('move the reminder about the bank to in 20 minutes')).toContain('today at 2:40 PM instead');
     expect(await ask('change my pill reminder to 9')).toBe('I will remind you every day at 9:00 AM instead: take the pill');
     expect(await ask('move the pill reminder to every weekday at 7am')).toContain('every weekday at 7:00 AM instead');
-    expect(await ask('move the pill reminder to 6:30')).toContain('Morning or evening?'); expect(await ask('move the pill reminder to the moon')).toContain('stays as it was: every weekday at 7:00 AM');
+    expect((await say({ action: 'move', id: reminders().find(it => it.every)!.id })).message).toContain('stays as it was: every weekday at 7:00 AM');
     expect(await ask('move my reminder to 5pm')).toContain('Which one?'); expect(await ask('move the bank reminder to today at 1pm')).toContain('is over');
     expect(reminders().map(it => [it.what, spokenOf(it)])).toEqual([['call the bank', 'today at 2:40 PM'], ['take the pill', 'every weekday at 7:00 AM']]);
     const [{ id }] = reminders(); expect((await say({ action: 'move', id, when: 'tomorrow at 9' })).message).toContain('tomorrow at 9:00 AM instead');
-    for (const words of ['move my car to the garage', 'change the reminder text in my app to blue', 'set the alarm component to red', 'move the reminders to the top']) expect(await reminded(words, tools), words).toBeUndefined();
+    for (const words of ['move my car to the garage', 'change the reminder text in my app to blue', 'set the alarm component to red', 'move the reminders to the top', 'move the pill reminder to the moon', 'change the reminder to something louder', 'move my bank reminder to call the insurance', 'set my alarm to go off when it rains']) expect(await reminded(words, tools), words).toBeUndefined();
   });
 
   it('is said again after a while, in the chat where it came', async () => {
@@ -302,8 +302,23 @@ describe('a reminder', () => {
     await askedIn.run(kim, () => say({ action: 'set', what: 'call', when: 'in 5 minutes' })); vi.setSystemTime(now.getTime() + 5 * 60_000 + 1000); await remind(assistant, there(), page());
     const ask = async (words: string) => { const did = await askedIn.run(kim, () => reminded(words, tools)); return did && JSON.parse(did).message as string; };
     expect(await ask('Snooze')).toBe('I will remind you again today at 2:35 PM: call'); expect(await ask('snooze it for 20 minutes, please')).toContain('today at 2:45 PM'); expect(await ask('remind me again in an hour')).toContain('today at 3:25 PM'); expect(await ask('snooze until 5')).toContain('today at 5:00 PM');
-    expect(await ask('snooze for ever')).toContain('for how long'); expect(await there99()).toBeUndefined(); // Another chat.
-    expect(reminders(kim)).toHaveLength(4);
+    expect(await ask('snooze 5')).toContain('today at 2:30 PM'); expect((await askedIn.run(kim, () => say({ action: 'snooze', when: 'in a while' }))).message).toContain('for how long');
+    for (const words of ['snooze for ever', 'again in French', 'tell me again in simple words', 'snooze button is broken']) expect(await ask(words), words).toBeUndefined();
+    expect(await ask('remind me again tomorrow at 9 to call Kim')).toContain('tomorrow at 9:00 AM: call Kim'); expect(await there99()).toBeUndefined(); // Another chat.
+    expect(reminders(kim)).toHaveLength(6);
+  });
+
+  it.each([ // Set for tomorrow, Wednesday 30 December.
+    ['20:00', '9', '2026-12-30 21:00'], ['20:00', '7', '2026-12-30 19:00'], ['20:00', '9:30', '2026-12-30 21:30'], ['20:00', '5', '2026-12-30 17:00'], ['8:00', '9', '2026-12-30 9:00'], ['8:00', '1', '2026-12-30 13:00'], ['8:00', '6:30', '2026-12-30 6:30'], ['8:00', 'quarter to 9', '2026-12-30 8:45'],
+    ['15:00', '4', '2026-12-30 16:00'], ['15:00', '9', 'half'], ['23:00', '1', 'half'], ['20:00', '9 am', '2026-12-30 9:00'], ['20:00', '21:15', '2026-12-30 21:15'], ['20:00', 'midnight', '2026-12-31 0:00'], ['20:00', 'Friday', '2027-1-1 20:00'], ['20:00', '', undefined],
+  ])('moves one at %s to "%s"', (from, to, then) => { const [h, m] = from.split(':').map(Number), it = movedTo({ due: new Date(2026, 11, 30, h, m).toISOString() }, to, now); expect(typeof it === 'object' ? at(it.when) : it).toBe(then); });
+  it.each([['midnight', 'every Saturday at 12:00 AM'], ['1 at night', 'every Saturday at 1:00 AM'], ['9', 'every Friday at 9:00 PM'], ['every Monday', 'every Monday at 8:00 PM'], ['every Monday to Friday at 7am', 'every weekday at 7:00 AM']])('moves one that comes every Friday at 8 PM to "%s"', (to, then) => {
+    const it = movedTo({ due: new Date(2027, 0, 1, 20).toISOString(), every: { days: [5], at: 1200 } }, to, now); expect(typeof it === 'object' && it.every ? spokenOf({ due: '', every: it.every }) : it).toBe(then); });
+
+  it('sets a new one where a new one is meant, also beside others', async () => {
+    await say({ action: 'set', query: 'set an alarm for 6am' }); const ask = async (words: string) => JSON.parse((await reminded(words, tools))!).message as string;
+    expect(await ask('set the alarm for 9am tomorrow to go to the airport')).toContain('I will remind you tomorrow at 9:00 AM: go to the airport'); expect(await ask('set my alarm for quarter to 9')).toContain('I will remind you'); expect(reminders()).toHaveLength(3);
+    await say({ action: 'set', query: 'remind me tomorrow at 3pm to go to the gym' }); expect(await ask('change the reminder to go to the gym to 5pm')).toContain('tomorrow at 5:00 PM instead: go to the gym');
   });
 
   it('is set to come again in one sentence, listed so, and taken away', async () => {

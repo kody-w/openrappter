@@ -221,10 +221,11 @@ const LISTED = /^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(
 /** Two wishes in one sentence, and work on a program. */
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
+export const isListed = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing); };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them. */
 export async function listed(text: string, agents: Tools): Promise<string | undefined> {
   const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
-  if (!thing || NOT_LISTED.test(thing) || !agents.has('Memory')) return;
+  if (!isListed(text) || !agents.has('Memory')) return;
   const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: `on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}` }));
   return /^\s*(?:status|error): error/im.test(did) ? undefined : did;
 }

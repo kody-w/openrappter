@@ -666,6 +666,28 @@ describe('one sentence, with an AI that has its tools', () => {
     } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
   });
 
+  it('keeps nothing in silence when somebody is here: after a new sign-in the AI does it, else it is kept and told', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    const go = async (signsIn: boolean, why: string) => {
+      vi.doMock('../../providers/copilot-auth.js', async importOriginal => ({ ...await importOriginal<object>(), deviceCodeLogin: async () => { if (!signsIn) throw new Error('no'); return 'ghu_x'; } }));
+      const { chat } = await load(true), tools = agents(); let asked = 0;
+      const said = await chat('add milk to my shopping list', { getAllAgents: async () => tools } as never, '', false, async () => { if (!asked++) throw new Error(why); return 'The AI added it.'; });
+      return { said, kept: vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute).mock.calls.length };
+    };
+    try {
+      expect(await go(true, 'HTTP 401')).toEqual({ said: 'The AI added it.', kept: 0 });
+      expect(await go(false, 'HTTP 401')).toEqual({ said: 'Memory ran', kept: 1 });
+      expect(await go(false, 'The operation was aborted due to timeout')).toEqual({ said: 'Memory ran', kept: 1 });
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); vi.doUnmock('../../providers/copilot-auth.js'); }
+  });
+
+  it.each(['cat food', 'a run with Kim', 'a memory card'])('no word in a thing for a list calls an agent: %s', async thing => {
+    const { chat } = await load(false), tools = agents();
+    expect(await chat(`add ${thing} to my shopping list`, { getAllAgents: async () => tools } as never)).toBe('Memory ran');
+    expect((tools.get('Memory') as unknown as BasicAgent).execute).toHaveBeenCalledWith({ action: 'remember', message: `on my shopping list: ${thing}` });
+    expect((tools.get('Shell') as unknown as BasicAgent).execute).not.toHaveBeenCalled();
+  });
+
   it('does not begin again when the AI breaks off after it used a tool', async () => {
     const { chat, unanswered } = await load(true), think = vi.fn(async () => { throw Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Message', args: {} }] }); });
     expect(await chat('tell Sam I am late', { getAllAgents: async () => agents() } as never, '', false, think)).toContain('Before that the AI used Message');

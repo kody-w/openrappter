@@ -1061,25 +1061,33 @@ fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool) -> Retained<N
     unsafe { Retained::cast_unchecked(web) }
 }
 
+/// Another card waits behind the one on screen: counted once, and the icon says so.
+fn held_back(a: &mut App, next: &Option<String>) {
+    let held_key = format!("{next:?}");
+    if a.steady.held_key == held_key { return; }
+    a.steady.held_key = held_key; a.steady.held += 1;
+    openrappter::trace::note("held", serde_json::json!({"shown": a.steady.shown_need, "next": next, "held": a.steady.held}));
+    println!("held: {:?} waits behind {:?} ({} held)", next, a.steady.shown_need, a.steady.held);
+    a.shown_title.clear(); set_icon(a);
+}
+
+/// Draw the same card again after a press that changes only how it looks (Pin, Record, Details): no other one comes for it.
+fn redraw(a: &mut App) { a.shown.clear(); let none = a.steady.card.is_none(); refresh(a, none); }
+
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
     let mut v = a.creature.view();
-    openrappter::steady::renew(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
+    let behind = v.need.as_ref().map(|n| n.id.clone());
+    let kept = openrappter::steady::keep(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
+    if kept == openrappter::steady::Kept::Stays { held_back(a, &behind); }
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
     // U1: a different card never replaces the one the person is looking at by itself; it waits for their next act.
     let next = v.need.as_ref().map(|n| n.id.clone());
-    let acted = a.steady.acted.map(|t| t.elapsed() < openrappter::steady::ACTED_GRACE).unwrap_or(false)
-        && !(a.perm.is_none() && openrappter::steady::stands(a.steady.card.as_ref().map(|c| c.id.as_str()), &v));
-    if openrappter::steady::hold(a.panel.isVisible(), focus, acted, a.pinned, a.steady.shown_need.as_deref(), next.as_deref()) {
-        let held_key = format!("{next:?}");
-        if a.steady.held_key != held_key {
-            a.steady.held_key = held_key; a.steady.held += 1;
-            openrappter::trace::note("held", serde_json::json!({"shown": a.steady.shown_need, "next": next, "held": a.steady.held}));
-            println!("held: {:?} waits behind {:?} ({} held)", next, a.steady.shown_need, a.steady.held);
-            a.shown_title.clear(); set_icon(a);
-        }
+    let acted = a.steady.acted.map(|t| t.elapsed() < openrappter::steady::ACTED_GRACE).unwrap_or(false);
+    if openrappter::steady::hold(a.panel.isVisible(), focus || kept == openrappter::steady::Kept::GoesOn, acted, a.pinned, a.steady.shown_need.as_deref(), next.as_deref()) {
+        held_back(a, &next);
         return;
     }
     a.steady.shown_need = next; a.steady.card = v.need.clone().filter(|_| a.perm.is_none()); // A permission is drawn over it.
@@ -1711,7 +1719,7 @@ fn engaged(a: &mut App) {
 /// A button or box on the card, by its tag (the native card's buttons and the HTML card's both come here).
 fn press(a: &mut App, tag: isize) {
     acted(a);
-    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == TILE { opening::tile_later(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); refresh(a, true) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
+    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == TILE { opening::tile_later(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; redraw(a) } else if tag == PIN { a.pinned = !a.pinned; openrappter::trace::note("pin", serde_json::json!({"pinned": a.pinned})); redraw(a) } else if tag == REC { record_toggle(a) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
 }
 
 /// The app's own actions (the right-click menu's items), asked in words or tapped on the Ask home. True when done.
@@ -1785,7 +1793,7 @@ fn record_toggle(a: &mut App) {
             None => a.rec_saved = Some(("The recording could not be saved.".into(), Instant::now())),
         }
     } else { openrappter::trace::start(); }
-    a.shown.clear(); refresh(a, true);
+    redraw(a);
 }
 
 fn close(a: &mut App) {

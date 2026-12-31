@@ -609,7 +609,7 @@ impl CreatureStateMachine {
                         Some("creature:install-login") => self.reduce(InstallAtLogin),
                         Some("creature:show-code") => self.login.as_ref().and_then(|l| l.code.clone()).map(|c| vec![E::ShowCode(c)]).unwrap_or_default(),
                         Some("creature:cancel-login") => {
-                            self.login = None; self.quiet = true; self.blocked = None;
+                            self.login = None; self.quiet = true; self.blocked = None; self.sign_in_after_finding = false;
                             vec![E::Cancel(CreatureLane::Login), E::RestoreClipboard]
                         }
                         Some("creature:install-tools") => vec![E::InstallTools],
@@ -872,6 +872,9 @@ impl CreatureStateMachine {
                         _ => optional.or(startup),
                     }
                 } else { optional.or(startup) };
+            // They pressed Sign in and the mind is looked for first: that is their sign-in too, whatever else waits.
+            let own = own.or_else(|| (top.is_some() && self.sign_in_after_finding && self.mind == M::Finding && !self.quiet)
+                .then(|| card("signing-in", "Finding my mind, then I get your sign-in code. Choose Cancel sign-in to stop waiting.", "Cancel sign-in", "creature:cancel-login", false, None)));
             if let Some(o) = own.as_ref().filter(|o| !view.waiting.contains(&o.id)) { view.waiting.push(o.id.clone()); }
             view.own = own.clone();
             let attention = if self.blocked_is("creature:sleep") { own } else { top.cloned().or(own) };

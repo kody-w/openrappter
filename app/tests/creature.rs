@@ -532,7 +532,7 @@ fn a_card_still_waits_while_it_talks_and_behind_another() {
 
 #[test]
 fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed() {
-    use openrappter::steady::{hold, meant, renew};
+    use openrappter::steady::{keep, meant, Kept};
     let other = Need::new("b", "b", vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
     // "I can't think yet": Sign in works, whatever came before it meanwhile.
     let mut hungry = ready_with(self::hungry());
@@ -543,26 +543,33 @@ fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed()
     assert_eq!(now.need.as_ref().unwrap().id, "b");
     assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
     assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
-    // After "Sign in" comes the sign-in, not the other card's "Allow", and it stays there while its code is fetched.
-    let mut pressed = ready_with(self::hungry());
-    pressed.send(Ev::NeedsChanged(vec![other.clone()]));
-    pressed.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone()));
-    let mut v = pressed.presentation.clone();
-    assert_eq!(v.need.as_ref().unwrap().id, "b");
-    renew(&mut v, Some(&drawn), true);
-    assert_eq!(v.need.as_ref().unwrap().id, "creature:signing-in");
-    assert!(openrappter::steady::stands(Some("creature:signing-in"), &pressed.presentation));
-    // A card drawn before its code came is drawn again with it, in its own place: nothing else comes under the pointer.
+    // What stands in the window, refresh after refresh, as both windows do it.
+    let seen = |state: &CreatureStateMachine, shown: &Need| { let mut v = state.presentation.clone(); let k = keep(&mut v, Some(shown), true); (v.need.unwrap(), k) };
+    // After "Sign in" comes the sign-in, not the other card's "Allow"; then its code, in the same place.
     let mut state = ready_with(self::hungry());
-    let id = effect_id(&state.send(Ev::SignIn));
-    let early = state.presentation.need.clone().unwrap();
-    state.send(Ev::NeedsChanged(vec![other]));
-    let seen = |state: &CreatureStateMachine, shown: &Need, looking| { let mut v = state.presentation.clone(); renew(&mut v, Some(shown), looking); v.need.unwrap() };
-    assert_eq!(seen(&state, &early, true).id, "b", "nothing changed yet, so stillness decides");
+    state.send(Ev::NeedsChanged(vec![other.clone()]));
+    let id = effect_id(&state.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())));
+    let (early, k) = seen(&state, &drawn);
+    assert_eq!((early.id.as_str(), k), ("creature:signing-in", Kept::GoesOn));
+    assert_eq!(seen(&state, &early), (early.clone(), Kept::Stays), "drawn once, then still");
     state.send(Ev::LoginStarted(id, Ok(code())));
-    let late = seen(&state, &early, true);
-    assert!(late.id == early.id && late.title.contains("ABCD-1234"), "{late:?}");
-    assert_eq!(seen(&state, &early, false).id, "b", "nobody looks: the first in line is shown");
-    let next = seen(&state, &late, true);
-    assert!(next.id == "b" && hold(true, false, false, false, Some(&late.id), Some(&next.id)), "drawn once, then still");
+    let (late, k) = seen(&state, &early);
+    assert!(late.id == early.id && late.title.contains("ABCD-1234") && k == Kept::Stays, "{late:?}");
+    let mut away = state.presentation.clone();
+    assert_eq!(keep(&mut away, Some(&late), false), Kept::No, "nobody looks: the first in line is shown");
+    assert_eq!(away.need.unwrap().id, "b");
+    // It fails: why, in the same place. Sign in again looks for the mind first, and that is their sign-in too.
+    state.send(Ev::Wake(CreatureWake::GiveUp(id)));
+    let (failed, k) = seen(&state, &late);
+    assert_eq!((failed.id.as_str(), k), ("creature:sign-in", Kept::GoesOn));
+    let find = effect_id(&state.send(Ev::Answer(failed.clone(), failed.opts[0].clone())));
+    let (again, _) = seen(&state, &failed);
+    assert!(again.id == "creature:signing-in" && again.title.starts_with("Finding my mind"), "{again:?}");
+    // Its Cancel is a real one: no sign-in starts once the mind is found, and the other card may come.
+    let mut cancelled = state.clone();
+    cancelled.send(Ev::Answer(again.clone(), again.opts[0].clone()));
+    assert_eq!(seen(&cancelled, &again).0.id, "b");
+    assert!(!cancelled.send(Ev::Found(find, Ok(self::hungry()))).iter().any(|e| matches!(e, E::StartLogin(_))));
+    assert!(state.send(Ev::Found(find, Ok(self::hungry()))).iter().any(|e| matches!(e, E::StartLogin(_))));
+    assert!(seen(&state, &again).0.title.starts_with("Getting your sign-in code"));
 }

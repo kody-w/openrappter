@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ThisComputerAgent, battery } from './ThisComputerAgent.js';
 import { WeatherAgent, sky } from './WeatherAgent.js';
+import { readable } from '../gateway/plain.js';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -29,6 +30,7 @@ it('tells the weather of the place that was meant, in the units used there', asy
   const asked = net([town('Île-de-France', 'France', 48.8), town('Texas', 'United States', 33.6)]);
   const said = JSON.parse(await new WeatherAgent().perform({ place: 'Paris, Texas', days: 99 }));
   expect(said).toMatchObject({ status: 'success', place: 'Paris, Texas, United States', units: '°F, mph', now: { sky: 'clear', temperature: 51.2 }, days: [{ sky: 'rain', chance_of_rain: '0%' }] });
+  expect(said.message).toBe('Paris, Texas, United States: 51°F and clear now, feels like 49°F, wind 5 mph, humidity 60%.\n- Today: rain, 41°F to 55°F, chance of rain 0%');
   expect(asked[0]).toMatch(/name=Paris$/);
   expect(asked[1]).toMatch(/latitude=33\.6.*forecast_days=7.*fahrenheit/);
   expect(JSON.parse(await new WeatherAgent().perform({ place: 'Paris, TX, USA' }))).toMatchObject({ place: 'Paris, Texas, United States' });
@@ -47,4 +49,15 @@ it('says so when there is no such place, none was named, or nobody answers', asy
 
 it('has a word for every kind of sky', () => {
   expect([0, 2, 3, 45, 53, 61, 73, 81, 86, 95].map(sky)).toEqual(['clear', 'partly cloudy', 'overcast', 'fog', 'drizzle', 'rain', 'snow', 'rain showers', 'snow showers', 'thunderstorm']);
+});
+
+it('names the days of that place in words, and a person reads only the words', async () => {
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('geocoding') ? { results: [town('Texas', 'United States', 33.6)] }
+    : { current: { ...now, temperature_2m: -0.3 }, daily: { time: ['2026-12-31', '2027-01-01'], weather_code: [0, 61], temperature_2m_max: [53.3, 55], temperature_2m_min: [25.7, 41], precipitation_probability_max: [0, 57] } }));
+  const said = await new WeatherAgent().perform({ place: 'Paris, Texas' });
+  expect(readable(said)).toBe('Paris, Texas, United States: 0°F and clear now, feels like 49°F, wind 5 mph, humidity 60%.\n- Today: clear, 26°F to 53°F, chance of rain 0%\n- Friday: rain, 41°F to 55°F, chance of rain 57%');
+  // Only an agent that says so, and when it went well.
+  expect(readable(JSON.stringify({ status: 'success', message: 'Fine', message_has_all: true, error: 'boom' }))).toContain('boom');
+  expect(readable(JSON.stringify({ status: 'error', message: 'No', message_has_all: true, why: 'closed' }))).toContain('closed');
+  expect(readable(JSON.stringify({ status: 'success', message: 'Two songs', count: 2 }))).toContain('count: 2');
 });

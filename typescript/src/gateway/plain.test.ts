@@ -18,6 +18,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retry
 it('answers a question from memory without an AI, and only when the memory is about all of it', async () => {
   expect(await asked('remember that the spare key is with Sam', agents)).toContain('Remembered: "the spare key is with Sam"');
   await tell({ action: 'remember', message: 'dinner time is seven' });
+  expect(await asked('what do you remember?', agents)).toMatch(/^\d memories:\n[^]*• the spare key is with Sam/); expect(await asked('What do you remember about me', agents)).toContain('spare key');
   expect(await recollect('where is the spare key?', agents)).toBe('This is what I remember about that:\n- the spare key is with Sam');
   for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
   expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
@@ -46,6 +47,7 @@ it("says what Memory found once, without what only programs need", () => {
   expect(readable(JSON.stringify({ status: 'success', message: 'I remember: "milk is out"', matches: [{ key: 'mem_1', message: 'milk is out', relevance: 1 }], words: 1 }))).toBe('I remember: "milk is out"');
   expect(readable(JSON.stringify({ status: 'success', message: 'Remembered: "milk is out"', theme: 'general', key: 'mem_1' }))).toBe('Remembered: "milk is out"');
   // What is not said yet stays, also under the same names.
+  expect(readable(JSON.stringify({ status: 'info', message: 'No memories stored yet.', count: 0, memories: [] }))).toBe('No memories stored yet.');
   expect(readable(JSON.stringify({ message: 'Two songs', count: 2, theme: 'blue', key: 'C minor' }))).toBe('Two songs\ncount: 2\ntheme: blue\nkey: C minor');
   expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
 });

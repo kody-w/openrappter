@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { keepWindow, put, source, useGateway, windowCommand, windowPath, type Place } from '../window.js';
 
 /** A window is a file here that says its version, on a Mac beside the name of the program it is. */
-let base: string, ran: string[], served: Record<string, string>, open: boolean | undefined;
-beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; open = false; });
+let base: string, ran: string[], served: Record<string, string>, open: boolean | undefined, idle: number;
+beforeEach(() => { base = mkdtempSync(join(tmpdir(), 'window-')); ran = []; served = {}; open = false; idle = 900; });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 const mac = (at: string, version: string, id = 'com.airaptr.openrappter') => {
   mkdirSync(join(at, 'Contents', 'MacOS'), { recursive: true });
@@ -28,7 +28,7 @@ function place(platform: 'darwin' | 'win32', came: { version: string; id?: strin
     }
     if (args[0] === '-xf') { if (platform === 'darwin') mac(join(args[3], args[4]), came.version, came.id); else writeFileSync(join(args[3], args[4]), came.version); }
     if (file === 'plutil') return readFileSync(args[3], 'utf8');
-    if (/^\[bool\]/.test(args.at(-1)!)) return open === undefined ? '' : `${open}\n`;
+    if (args.at(-1)!.startsWith('$o =')) { ran.push('look'); return open === undefined ? '' : open ? `open ${idle}\r\n` : 'closed\r\n'; }
     if (file === 'codesign' && args[0] === '-d') return existsSync(join(args[2], 'apple')) ? 'designated => identifier "x" and anchor apple generic\n' : '# designated => cdhash H"00"\n';
     if (file === 'codesign' && args[1].startsWith('-R=')) { if (!came.apple) throw new Error('not that one'); return ''; }
     if (file === 'codesign' && came.signed === false) throw new Error('changed');
@@ -174,39 +174,49 @@ it('keeps pace with the gateway, and leaves the window open or closed as it was'
   expect(ran).toEqual([]);
 });
 
-it('steps back when somebody is there again after the fetch, or when it cannot tell', async () => {
-  const p = behind();
-  let asked = 0; open = true;
-  expect((await keep(p, now, () => asked++ < 1))[0]).toContain('in use again');
-  open = undefined;
-  expect((await keep(p, now + day))[0]).toContain('cannot be told');
-  expect([inPlace(p), started(), ran.filter(l => l.includes('Stop')).length]).toEqual(['5.0.0', 0, 0]);
+it('does not even fetch it for an open window that somebody uses, and steps back when they return meanwhile', async () => {
+  const p = behind(), got = fetches(p);
+  for (const [is, since] of [[true, 20], [undefined, 900]] as const) { open = is; idle = since; expect(await keep(p, now)).toEqual([]); }
+  expect(got).toEqual([]);
+  open = true; idle = 900;
+  const real = p.fetch; p.fetch = (async (url: string) => { idle = 1; return real(url); }) as typeof fetch;
+  expect((await keep(p, now + day))[0]).toContain('somebody is there');
+  let asked = 0; p.fetch = real; idle = 900;
+  expect((await keep(p, now + 2 * day, () => asked++ < 1))[0]).toContain('in use again');
+  expect([inPlace(p), open, started()]).toEqual(['5.0.0', true, 0]);
   // Renewed by another hand meanwhile: that one stays.
-  open = false;
-  const real = p.fetch; p.fetch = (async (url: string) => { old(p, '5.2.0'); return real(url); }) as typeof fetch;
-  await keep(p, now + 2 * day);
+  p.fetch = (async (url: string) => { old(p, '5.2.0'); return real(url); }) as typeof fetch;
+  await keep(p, now + 9 * day);
   expect(inPlace(p)).toBe('5.2.0');
 });
 
-it('opens it again when it cannot be replaced, and does not fetch a bad one twice', async () => {
+it('opens it again when it cannot be replaced, and tries less and less often', async () => {
   const p = behind({ version: '5.1.0', breaks: true }), run = p.run;
-  let starts = 0; // It says its version where it lies until the new one has taken the place.
-  p.run = async (file, args, wait) => args[0] === '--version' && file === windowPath(p) ? (inPlace(p) === '5.0.0' ? 'openrappter 5.0.0' : (starts++, Promise.reject(new Error('no')))) : run(file, args, wait);
+  // It says its version where it lies until the new one has taken the place.
+  p.run = async (file, args, wait) => args[0] === '--version' && file === windowPath(p) && inPlace(p) === '5.0.0' ? 'openrappter 5.0.0' : run(file, args, wait);
   open = true;
   const got = fetches(p);
   expect((await keep(p))[0]).toMatch(/^The window stays on 5.0.0: The window did not start in its place/);
-  expect([inPlace(p), open, starts, got.length]).toEqual(['5.0.0', true, 1, 2]);
-  expect((await keep(p, now + day))[0]).toContain('not good here before');
-  expect(got.length).toBe(3); // Only the checksum.
-});
+  expect([inPlace(p), open, got.length]).toEqual(['5.0.0', true, 2]);
+  for (let h = 1; h <= 30 * 24; h++) await keep(p, now + h * 3_600_000);
+  expect(got.length / 2).toBe(9); // At once, and after 6, 18, 42, 90, 186, 354, 522 and 690 hours; not 120 times in a month.
+  expect([inPlace(p), open]).toEqual(['5.0.0', true]);
+}, 60_000);
 
-it('puts a window back that was cut short between its two moves', async () => {
-  const p = behind();
-  const aside = join(p.home, 'backups', 'window-x.exe');
-  mkdirSync(join(p.home, 'backups'), { recursive: true }); mkdirSync(join(p.home, 'update'), { recursive: true });
-  writeFileSync(aside, '5.0.0'); rmSync(windowPath(p));
-  writeFileSync(join(p.home, 'update', 'state.json'), JSON.stringify({ window: { version: '5.1.0', at: now, moving: aside } }));
-  expect(await keep(p, now, () => false)).toEqual([]);
+it('brings a window back that was cut short between its two moves, also when it could not be put back then', async () => {
+  const p = behind({ version: '5.1.0' }), run = p.run;
+  // The new one does not start, and something stands in the way of the old one.
+  p.run = async (file, args, wait) => {
+    if (args[0] !== '--version' || file !== windowPath(p)) return run(file, args, wait);
+    if (inPlace(p) === '5.0.0') return 'openrappter 5.0.0';
+    for (const f of readdirSync(join(p.home, 'backups'))) renameSync(join(p.home, 'backups', f), join(base, 'held'));
+    throw new Error('no');
+  };
+  expect((await keep(p))[0]).toContain('stays on');
+  expect(existsSync(windowPath(p))).toBe(false);
+  const { moving } = JSON.parse(readFileSync(join(p.home, 'update', 'state.json'), 'utf8')).window;
+  renameSync(join(base, 'held'), moving);
+  expect(await keep(p, now + 1, () => false)).toEqual([]);
   expect(inPlace(p)).toBe('5.0.0');
 });
 

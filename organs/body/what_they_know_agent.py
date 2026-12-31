@@ -486,13 +486,13 @@ def table(value):
 def told_to(had, pairing):
     """The AIs that a card named and a yes allowed this computer. A no goes before every yes."""
     names = had.get("computers")
-    return [] if pairing in texts(had.get("no")) or not isinstance(names, dict) else [name for name in texts(names.get(pairing)) if name in allowed()]
+    return [] if pairing in texts(had.get("no")) or not isinstance(had.get("no", []), list) or not isinstance(names, dict) else [name for name in texts(names.get(pairing)) if name in allowed()]
 
 
 def stands(pairing):
     had, there, may = kept(), list(here()), allowed()
     return answer("", there=there, may=[name for name in may if name in there], never="may" not in had, stopped="may" in had and not may, no=pairing in texts(had.get("no")), open=bool(told_to(had, pairing)),
-                  cards={key: {"id": str(card.get("id")), "names": texts(card.get("names")), "pairings": texts(card.get("pairings"))} for key, card in table(had.get("cards")).items()})
+                  cards={key: {"id": str(card.get("id")), "names": texts(card.get("names")), "pairings": texts(card.get("pairings"))} for key, card in table(had.get("cards")).items() if re.fullmatch(r"known-[0-9a-f-]{36}", str(card.get("id")))})
 
 
 def for_computer(pairing, action, query, more):
@@ -515,7 +515,8 @@ def for_computer(pairing, action, query, more):
                 computers.update({one: names for one in theirs if one not in no})
                 if "may" not in had:  # The card said that it counts here too.
                     had.update(may=sorted(name for name in names if name in places()), skills=texts(had.get("skills")))
-        write({**had, "cards": cards, "computers": computers, "no": no})
+        # A no ends an earlier yes for good: it does not wait there until the no is forgotten.
+        write({**had, "cards": cards, "computers": {one: names for one, names in computers.items() if one not in no}, "no": no})
     elif action == "find":
         there = here()
         may = [name for name in told_to(had, pairing) if name in there]

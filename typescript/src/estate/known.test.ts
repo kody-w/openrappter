@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { BasicAgent } from '../agents/BasicAgent.js';
@@ -135,4 +135,18 @@ it('leaves nobody stuck: a card that was put away counts, and one for AIs that a
   rmSync(join(root, 'studio/.claude'), { recursive: true }); mkdirSync(join(root, 'studio/.codex/sessions'), { recursive: true });
   writeFileSync(join(root, 'studio/.codex/sessions/a.jsonl'), '{}\n'); writeFileSync(note(), JSON.stringify({ ...kept(), may: ['Codex'] }));
   expect(await asks()).toBe('asked'); const card = await yes(2); expect(card.ctx).toMatch(/^About Codex\./); expect(await asks()).toBe('open');
+});
+
+it('does not bring an earlier yes back after a no, and a note that somebody broke lets nobody in', async () => {
+  const claude = join(root, 'studio/.claude'), codex = join(root, 'studio/.codex'), away = join(root, 'away'), here = await own(), me = pairOf(0);
+  await ask(); await yes(2); expect(await asks()).toBe('open');
+  renameSync(claude, away); mkdirSync(join(codex, 'sessions'), { recursive: true }); writeFileSync(join(codex, 'sessions/a.jsonl'), '{}\n');
+  await here.perform({ query: 'hull' }); await yes(1); await here.perform({ query: 'hull' }); expect(await asks()).toBe('asked'); await yes(3); expect(await asks()).toBe('no');
+  renameSync(away, claude); rmSync(codex, { recursive: true });
+  await here.perform({ query: 'hull' }); await yes(1); expect(await here.perform({ query: 'hull' })).toContain('Epoxy');
+  expect(await asks()).toBe('asked'); expect(kept().computers).toEqual({});
+  const good = { may: ['Claude Code'], skills: [], computers: { [me]: ['Claude Code'] } };
+  for (const [broken, state] of [[{ ...good, no: me }, 'asked'], [{ ...good, computers: 'all' }, 'asked'], [{ ...good, computers: { [me]: 'Claude Code' } }, 'asked'], [{ may: ['Claude Code'], cards: { [me]: { id: '../x' } } }, 'asked'], [good, 'open']] as const) {
+    writeFileSync(note(), JSON.stringify(broken)); expect(await asks()).toBe(state);
+  }
 });

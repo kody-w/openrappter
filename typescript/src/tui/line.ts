@@ -12,16 +12,30 @@ export class Line {
   private draft = '';
   private pasting: string | undefined;
   private killed: string[] = [];
+  /** Long pastes: what stands in the line for each, as one letter, and the text itself. */
+  private readonly folded = new Map<string, string>();
   constructor(private readonly earlier: string[] = []) {}
 
   get value() { return this.text.join(''); }
-  set value(text: string) { this.text = graphemes(text); this.at = this.text.length; }
+  set value(text: string) {
+    let parts = [text];
+    for (const [sign, body] of this.folded) parts = parts.flatMap(part => this.folded.has(part) ? [part] : part.split(sign).flatMap((one, n) => [...n ? [sign] : [], ...one.split(body).flatMap((bit, m) => [...m ? [sign] : [], bit])]));
+    this.text = parts.flatMap(part => this.folded.has(part) ? [part] : graphemes(part)); this.at = this.text.length;
+  }
   /** What stands before the cursor. */
   get before() { return this.text.slice(0, this.at).join(''); }
-  insert(text: string) { const letters = graphemes(text); this.text.splice(this.at, 0, ...letters); this.at += letters.length; }
+  insert(text: string) { this.put(graphemes(text)); }
+  private put(letters: string[]) { this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
+  private paste(text: string) {
+    const lines = text.split('\n').length;
+    if (lines <= 10 && text.length <= 1000) { this.insert(text); return; }
+    const sign = [...this.folded].find(([, body]) => body === text)?.[0] ?? `[Pasted text #${this.folded.size + 1}, ${lines > 1 ? `${lines} lines` : `${text.length} letters`}]`;
+    this.folded.set(sign, text); this.put([sign]);
+  }
   /** Puts `text` in the place of the last `count` characters before the cursor. */
   complete(count: number, text: string) { this.text.splice(this.at - count, count); this.at -= count; this.insert(text); }
-  take(): string { const said = this.value; if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
+  /** What is sent, with every paste in full. */
+  take(): string { const said = this.text.map(one => this.folded.get(one) ?? one).join(''); if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
 
   private word(step: -1 | 1) {
     const space = (at: number) => /^\s*$/.test(this.text[step < 0 ? at - 1 : at] ?? 'x');
@@ -58,7 +72,7 @@ export class Line {
 
   key(typed: string | undefined, key: Key): Did {
     if (key.name === 'paste-start') { this.pasting = ''; return undefined; }
-    if (key.name === 'paste-end') { this.insert((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')); this.pasting = undefined; return 'redraw'; }
+    if (key.name === 'paste-end') { this.paste((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')); this.pasting = undefined; return 'redraw'; }
     if (this.pasting !== undefined) { this.pasting += key.sequence ?? typed ?? ''; return undefined; } // Enter in a paste sends nothing.
     const { name, ctrl, meta } = key;
     if (name === 'return' && !meta && !key.shift) {
@@ -75,7 +89,7 @@ export class Line {
       case 'u': this.kill(this.start(), this.at); return 'redraw';
       case 'k': { const from = this.at; this.kill(from, this.end()); return 'redraw'; }
       case 'w': this.kill(this.word(-1), this.at); return 'redraw';
-      case 'y': this.insert(this.killed.join('')); return 'redraw';
+      case 'y': this.put(this.killed); return 'redraw';
       case 'b': this.at = Math.max(0, this.at - 1); return 'redraw';
       case 'f': this.at = Math.min(this.text.length, this.at + 1); return 'redraw';
       case 'p': this.vertical(-1); return 'redraw';
@@ -95,7 +109,7 @@ export class Line {
       case 'delete': this.text.splice(this.at, 1); return 'redraw';
     }
     if (meta) { if (name === 'b') this.at = this.word(-1); else if (name === 'f') this.at = this.word(1); else return undefined; return 'redraw'; }
-    if (!typed || /[\x00-\x1f\x7f]/.test(typed)) return undefined;
+    if (!typed || /[\x00-\x1f\x7f-\x9f]/.test(typed)) return undefined;
     this.insert(typed);
     return 'redraw';
   }

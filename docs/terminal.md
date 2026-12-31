@@ -17,7 +17,7 @@ It looks at your files, changes them and says what it does while it does it. Bef
 | `/rars` `/claude` `/pi` | [The other AIs](rars.md). One of them has the terminal until you leave it. |
 | `/status` `/doctor` … | Every other command of raptr. |
 
-**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent. Ctrl+C empties the line, and twice leaves.
+**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
 
 ## For scripts and other AIs
 

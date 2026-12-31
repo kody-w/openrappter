@@ -66,3 +66,17 @@ it('draws the lines below anew, and leaves what stands above', () => {
 it('shows a block of code as it is', () => {
   expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
 });
+
+it('keeps a long paste as one sign, and sends all of it', () => {
+  const line = new Line(), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
+  const long = Array.from({ length: 30 }, (_, n) => `line ${n}`).join('\n');
+  type(line, 'sum up: '); paste(long); type(line, ' please'); paste('short\none');
+  expect(line.value).toBe('sum up: [Pasted text #1, 30 lines] pleaseshort\none');
+  const said = line.take(); expect(said).toBe(`sum up: ${long} pleaseshort\none`);
+  line.key(undefined, { name: 'up' }); expect(line.value).toContain('[Pasted text #1, 30 lines]'); expect(line.take()).toBe(said); // Sent before, and stopped: the same.
+  line.value = said; expect(line.value).toContain('up: [Pasted text #1, 30 lines] p');
+  line.value = 'a'; paste(long); paste('x'.repeat(200_000)); expect(line.value).toBe('a[Pasted text #1, 30 lines][Pasted text #2, 200000 letters]');
+  line.key(undefined, { name: 'backspace' }); line.key(undefined, { name: 'backspace' }); expect(line.value).toBe('a'); // One key takes all of it.
+  line.key(undefined, { name: 'y', ctrl: true }); paste('b\x9b2Jc\x85'); expect(line.value).toBe('ab2Jc');
+  expect(line.view(40, 5).lines).toEqual(['ab2Jc']);
+});

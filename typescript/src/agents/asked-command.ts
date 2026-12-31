@@ -13,6 +13,9 @@ class Ends {
   get text(): string { const left = this.size - this.head.length - this.tail.length; return left ? `${this.head.replace(/[\uD800-\uDBFF]$/, '')}\n… ${left} letters left out …\n${this.tail.replace(/^[\uDC00-\uDFFF]/, '')}` : this.head + this.tail; }
 }
 
+/** A long text as an AI gets it, with a word about what is left out. */
+export const ends = (text: string) => { const it = new Ends(); it.add(text); return it.text; };
+
 export interface Ended { output: string; code: number | null; stopped?: 'person' | 'time' }
 export function runAsked(command: string, { cwd, signal, timeout }: { cwd: string; signal: AbortSignal; timeout: number }): Promise<Ended> {
   return new Promise((done, fail) => {

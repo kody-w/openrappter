@@ -17,7 +17,7 @@ import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
 import { gitEnv, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
-import { runAsked } from './asked-command.js';
+import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
@@ -224,7 +224,7 @@ export class ShellAgent extends BasicAgent {
       return JSON.stringify({
         status: 'success',
         command,
-        output: output ? output.slice(0, 2000) : '(no output)',
+        output: output ? ends(output) : '(no output)',
         return_code: 0,
       });
     } catch (error) {

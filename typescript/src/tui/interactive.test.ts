@@ -215,6 +215,16 @@ let at = -1; // In this order; what is drawn anew stands between them.
     expect(names.join()).not.toContain('shorter'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names.at(-1)).toBe('');
   });
 
+  it('names no window after a key, nor after what was stopped, and shows of a long paste that it is there', async () => {
+    const getResponseStreaming = vi.fn((asked: string, ...[, , stop]: [unknown, unknown, AbortSignal]) => asked === 'stop me' ? new Promise((_, no) => { stop.addEventListener('abort', () => no(new Error('aborted'))); }) : Promise.resolve(answer('ok')));
+    const { names, out } = await talk(async type => {
+      await type('stop me\r'); await type('\x1b'); await type('\x03'); await type(`\x1b[200~${Array.from({ length: 40 }, (_, n) => `row ${n}`).join('\n')}\x1b[201~`); await type('\r');
+      await type('/new\r'); await type('my password: hunter2hunter2\r');
+    }, { getResponseStreaming });
+    expect(names.join('\n')).not.toContain('hunter2'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names).toContain('🦖 row 0'); expect(names.slice(names.indexOf('🦖 row 0')).join()).not.toContain('stop me');
+    expect(out).toContain('[Pasted text #1, 40 lines]'); expect(out).toContain('… 30 more lines'); expect(out).not.toContain('row 25'); expect(getResponseStreaming.mock.calls[1][0]).toContain('row 39');
+  });
+
   it('never lets an answer or a tool steer the terminal', async () => {
     const { out, names } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
       hear!({ tool: 'Shell', args: { action: 'bash', command: 'ls\x1b]0;owned\x07' } }); hear!({ tool: 'Shell', args: { action: 'bash' }, result: '{"status":"success","output":"\x1b[2Jgone\x07"}' });

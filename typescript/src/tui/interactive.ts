@@ -11,6 +11,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { forSpeech, speakAloud } from '../channels/speak.js';
 import { modelHere, noAi, withoutAi } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
+import { secret } from '../lan/holding-files.js';
 import { homeDir } from '../lan/peers.js';
 import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
@@ -174,7 +175,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** The window is named after what this conversation is about, so that one finds it among others. A sign before it turns while it works. */
   let named = '';
   const nameWindow = () => {
-    const about = clean(chat.messages.find(one => one.role === 'user')?.content ?? asked).trim().split('\n')[0], text = `${busy ? '⠂⠐'[(turn >> 2) % 2] : emoji} ${cut(about || `${name} · ${folderName(cwd)}`, 60)}`;
+    const first = clean((chat.messages.find(one => one.role === 'user')?.content ?? asked).slice(0, 2000)).trim().split('\n')[0], about = secret.test(first) ? '' : first; // Others see the names of windows.
+    const text = `${busy ? '⠂⠐'[(turn >> 2) % 2] : emoji} ${cut(about || `${name} · ${folderName(cwd).replace(/\s+/g, ' ')}`, 60)}`;
     if (text !== named) output.write(`\x1b]0;${named = text}\x07`);
   };
   const draw = () => {
@@ -329,7 +331,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     } catch (error) {
       const had = !!whole.trim();
       flush(true); settle(calls);
-      if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
+      if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (asked === typed) asked = ''; if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
       else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, opts.agents));
     } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
@@ -339,7 +341,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (working) { waiting.push(typed); draw(); return; }
     working = true;
     for (let next: string | undefined = typed; next !== undefined; next = waiting.shift()) {
-      hint = ''; say(`\n${mint('❯')} ${chalk.bold(clean(next))}`);
+      hint = ''; const lines = clean(next).split('\n'); say(`\n${mint('❯')} ${chalk.bold(cut(lines.slice(0, 10).join('\n'), 4000))}${lines.length > 10 ? chalk.dim(`\n  … ${lines.length - 10} more lines`) : ''}`);
       try {
         if (next[0] === '/' && !/^\/\S*\//.test(next)) { if (await slash(next)) { leave(); return; } } // A path is no command.
         else if (next[0] === '!') {

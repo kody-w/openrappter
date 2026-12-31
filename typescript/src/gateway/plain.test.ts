@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
 import { matchAndExecuteAgent } from '../chat.js';
-import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed } from './plain.js';
+import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed, isBasic } from './plain.js';
 import { reckon } from './sums.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
@@ -141,6 +141,26 @@ it('knows the time, the disk and the weather in a chat, but no folder', async ()
   vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'success', message: 'Oslo: snow' })); expect(await first('weather in Oslo')).toBe('Oslo: snow'); expect(weather.execute).toHaveBeenCalledOnce();
   expect(await plainChat('who are you?', tools)).toBeUndefined();
   expect(await plainChat('list my downloads', tools)).toBeUndefined(); expect(shell.execute).not.toHaveBeenCalled();
+});
+
+it('tells the notes and takes one away, without an AI', async () => {
+  expect(await basics('what are my notes?', agents, true)).toBe('No memories stored yet.');
+  for (const message of ['the milk is in the garage', 'Sam is allergic to milk', 'the spare key is with Sam']) await tell({ action: 'remember', message });
+  for (const words of ['what are my notes?', 'Show me my notes, please', 'my notes', 'list my notes', 'read my notes', 'what did I note?', 'what have I told you?', 'do I have any notes?', 'what notes do I have']) { expect(isBasic(words), words).toBe(true); expect(await basics(words, agents), words).toMatch(/^3 memories:\n/); }
+  expect(await basics('delete my note about milk', agents, true)).toContain('I forgot none yet'); expect((await tell({ action: 'list' })).count).toBe(3);
+  expect(await basics('delete my note about the spare key', agents)).toBeUndefined(); // In a chat nothing is taken away.
+  expect(await basics('Please delete my note about the spare key.', agents, true)).toBe('Forgotten: "the spare key is with Sam"'); expect((await tell({ action: 'list' })).count).toBe(2);
+  expect(await basics('remove the note about the bike', agents, true)).toContain('No memories found');
+  expect(await basics('Can you delete the note that says the milk is in the garage, please?', agents, true)).toBe('Forgotten: "the milk is in the garage"');
+  // A place or a day of the note is not what it says.
+  for (const words of ['remove the note on the fridge', 'remove the note on Friday', 'delete the note with the red car', 'delete the note that Kim wrote', 'delete the note about the deploy from the README and push', 'delete the note about milk. Then restart']) { expect(isBasic(words), words).toBe(false); expect(await basics(words, agents, true), words).toBeUndefined(); }
+  for (const [answer, told] of [['{"status":"error","error":"unknown action"}', 'unknown action'], ['{"status":"error","message":"locked"}', 'locked'], [new Error('db locked'), 'Memory did not work: db locked']] as const) {
+    const own = new Map([['Memory', { metadata: {}, execute: answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer) }]] as never) as Map<string, BasicAgent>;
+    expect(JSON.parse((await basics('delete my note about milk', own, true))!)).toEqual({ status: 'error', message: told });
+  }
+  const other = new Map([['Memory', { metadata: {}, execute: vi.fn().mockResolvedValue('{"status":"success","result":"gone"}') }]] as never) as Map<string, BasicAgent>; expect(await basics('delete my note about milk', other, true)).toBe('gone');
+  for (const words of ['delete my notes', 'delete all my notes', 'what are my notes about?', 'what are my notes on Kim', 'show my notes app', 'read my notes to Sam', 'delete the note in the README', 'what have I told you about Kim?']) expect(isBasic(words), words).toBe(false);
+  expect(await askedIn.run({ channel: 'telegram', conversationId: '-5', sessionId: 't5', from: '7' }, () => basics('what are my notes?', agents))).toBeUndefined();
 });
 
 describe('a day it remembers', () => {

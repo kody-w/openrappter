@@ -336,10 +336,14 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
   [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
   [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
   [new RegExp(`^(?:am i|are we|is ${MACHINE}) (?:still )?(?:online|offline|connected(?: to the internet)?)$|^(?:is|does) (?:the|my) (?:internet|wi-?fi|(?:internet )?connection) (?:working|work|down|up|ok|okay)$|^(?:do i|do we) have (?:an )?internet(?: connection)?$|^is there (?:an )?internet(?: connection)?$`, 'i'), 'ThisComputer', { action: 'online' }],
+  [/^(?:(?:what are|list|show(?: me)?|read(?: me)?|see) )?(?:all )?my (?:notes|memories)$|^what (?:did i|have i) (?:note|noted|written down|write down)(?: so far)?$|^what (?:did i tell|have i told) you(?: so far)?$|^do i have (?:any )?notes$|^what notes do i have$/i, 'Memory', { action: 'list' }],
 ];
+/** "Delete my note about the milk": what "forget the milk" does, which asks when more than one fits. Not "on" or "with": the note on the fridge is a place, and gone is gone. */
+const NOTE_OFF = /^(?:(?:can|could) you )?(?:please )?(?:delete|remove|erase) (?:my|the|that) (?:note|memory) (?:about|saying|that says) (\S.{0,200})$/i;
+const noteOff = (text: string) => { const words = NOTE_OFF.exec(said(text).replace(/,? (?:please|now|again|thanks|thank you)$/i, ''))?.[1]; return words && !MORE.test(words) && !/\band (?:push|commit|run|restart|deploy|send|update|fix|write|add)\b/i.test(words) ? words : undefined; };
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 
-export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text); };
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text) || !!noteOff(text); };
 /** "Note: buy stamps", "don't forget that Kim is away". Without a time it is no reminder; kept, it can be asked for. */
 const NOTE = /^(?:please\s+)?(?:(?:make a |take a )?note(?: to self)?(?:\s*:\s*|\s+that\s+)|(?:do not|don['’]t) forget\s+(?:that\s+|(?=to\s)))(\S[^\n]{1,300})$/i;
 const DO = /^(?:please\s+)?(?:do not|don['’]t) forget\s+to\s/i;
@@ -371,6 +375,14 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
     }
     const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: todo ? note.replace(/^to\s+/i, '') : note }));
     return /^\s*(?:status|error): error/im.test(did) ? undefined : todo ? `${did}\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 ${note.replace(/[.!\s]+$/, '')}` : did;
+  }
+  const gone = mayTake ? noteOff(text) : undefined;
+  if (gone) {
+    const did = await agents.get('Memory')!.execute({ action: 'forget', query: gone }).catch((error: unknown) => JSON.stringify({ status: 'error', message: `Memory did not work: ${error instanceof Error ? error.message : String(error)}` }));
+    let it: Record<string, unknown> | null | undefined;
+    try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
+    const text = [it?.message, it?.error].find(one => typeof one === 'string' && one.trim()) as string | undefined ?? readable(did);
+    return it?.status === 'error' || it?.error || it?.ok === false ? JSON.stringify({ status: 'error', message: text }) : text; // What failed says so, also to a program that asked.
   }
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
   if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }

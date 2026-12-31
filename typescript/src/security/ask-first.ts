@@ -84,7 +84,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   let pending = session.pending.get(key);
   if (!pending) {
     pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', opts.always && !peer ? 'Always' : 'Allow for this session'], {
-      class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
+      class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : kind.startsWith('chat.') ? 'other' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
     try {

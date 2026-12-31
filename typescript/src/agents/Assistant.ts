@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { asChat, forChat, may } from '../gateway/chat-may.js';
 import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -192,7 +193,7 @@ const now = learn.getLoadedAgents();
     try {
       if (this.config.homeAgents === false) return ''; // A rappter's agents run when they are picked, and never before.
       await takeInPython(this.agents);
-      return await pythonContext(this.agents);
+      return may() ? await pythonContext(this.agents) : ''; // What a file tells comes from this computer, as when it is called.
     } catch (error) {
       console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
       return '';
@@ -223,12 +224,12 @@ const now = learn.getLoadedAgents();
 
   /** What can be done for this message without a model, if anything (gateway/plain.ts). */
   plain(message: string): Promise<string | undefined> {
-    return plainChat(message, this.agents);
+    return plainChat(message, forChat(this.agents));
   }
 
   /** What its memory holds about this question, if it is all in there. */
   recollect(message: string): Promise<string | undefined> {
-    return recollect(message, this.agents);
+    return recollect(message, forChat(this.agents));
   }
 
   /** Who it is from now on, in a conversation that goes on. */
@@ -714,7 +715,7 @@ const now = learn.getLoadedAgents();
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
       // A rappter thinks with what this chat thinks with, and stops with it.
       // What the window can do is for this chat to give back, not for whoever is asked in turn.
-      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
+      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, () => agent.execute(params)));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

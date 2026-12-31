@@ -9,6 +9,28 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { publicGet } from '../infra/public-get.js';
+
+/** The words of a page, without its tags, scripts and styles. It goes through once, so no page can keep it busy: as patterns, one of 5 MB took hours. */
+export function wordsOf(html: string): string {
+  const words: string[] = [];
+  for (let at = 0; at < html.length;) {
+    const tag = html.indexOf('<', at);
+    words.push(html.slice(at, tag < 0 ? undefined : tag));
+    if (tag < 0) break;
+    if (html.startsWith('<!--', tag)) {
+      const note = html.indexOf('-->', tag);
+      if (note < 0) break;
+      words.push(' '); at = note + 3; continue;
+    }
+    const hidden = /^(?:script|style)\b/i.exec(html.slice(tag + 1, tag + 8))?.[0], end = new RegExp(`</${hidden}`, 'gi');
+    end.lastIndex = tag;
+    const shut = hidden && !end.test(html) ? -1 : html.indexOf('>', hidden ? end.lastIndex : tag);
+    if (shut < 0) { if (!hidden) words.push(html.slice(tag)); break; } // Never closed: a script goes on to the end, as in a browser.
+    words.push(' '); at = shut + 1;
+  }
+  return words.join('').replace(/\s+/g, ' ').trim();
+}
 
 export class WebAgent extends BasicAgent {
   constructor() {
@@ -79,39 +101,8 @@ export class WebAgent extends BasicAgent {
     }
   }
 
-  private validateUrl(url: string): void {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname;
-
-    // Block private IP ranges (SSRF protection)
-    const privatePatterns = [
-      /^10\./,
-      /^172\.(1[6-9]|2[0-9]|3[01])\./,
-      /^192\.168\./,
-      /^127\./,
-      /^0\./,
-      /^169\.254\./,
-      /^::1$/,
-      /^fc00:/,
-      /^fe80:/,
-    ];
-
-    for (const pattern of privatePatterns) {
-      if (pattern.test(hostname)) {
-        throw new Error(`Access to private IP range blocked: ${hostname}`);
-      }
-    }
-
-    // Block localhost
-    if (hostname === 'localhost' || hostname.endsWith('.local')) {
-      throw new Error(`Access to localhost blocked: ${hostname}`);
-    }
-  }
-
   private async fetchUrl(url: string): Promise<string> {
-    this.validateUrl(url);
-
-    const response = await fetch(url);
+    const response = await publicGet(url);
     if (!response.ok) {
       return JSON.stringify({
         status: 'error',
@@ -120,13 +111,7 @@ export class WebAgent extends BasicAgent {
       });
     }
 
-    let content = await response.text();
-
-    // Strip HTML tags with regex
-    content = content.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-    content = content.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
-    content = content.replace(/<[^>]+>/g, ' ');
-    content = content.replace(/\s+/g, ' ').trim();
+    let content = wordsOf(response.text);
 
     // Limit to 5000 characters
     const truncated = content.length > 5000;

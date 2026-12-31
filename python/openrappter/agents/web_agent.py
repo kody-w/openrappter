@@ -20,6 +20,38 @@ from urllib.parse import urlparse, quote
 from openrappter.agents.basic_agent import BasicAgent
 
 
+MOST = 5_000_000
+
+
+def words_of(html):
+    """The words of a page, without its tags, scripts and styles. It goes through once, so no page can keep it busy."""
+    words, at = [], 0
+    while at < len(html):
+        tag = html.find('<', at)
+        words.append(html[at:tag] if tag >= 0 else html[at:])
+        if tag < 0:
+            break
+        if html.startswith('<!--', tag):
+            note = html.find('-->', tag)
+            if note < 0:
+                break
+            words.append(' ')
+            at = note + 3
+            continue
+        hidden = re.match(r'(?:script|style)\b', html[tag + 1:tag + 8], re.IGNORECASE)
+        shut = html.find('>', tag)
+        if hidden:
+            end = re.compile(f'</{hidden[0]}', re.IGNORECASE).search(html, tag)
+            shut = html.find('>', end.end()) if end else -1
+        if shut < 0:  # Never closed: a script goes on to the end, as in a browser.
+            if not hidden:
+                words.append(html[tag:])
+            break
+        words.append(' ')
+        at = shut + 1
+    return re.sub(r'\s+', ' ', ''.join(words)).strip()
+
+
 class WebAgent(BasicAgent):
     def __init__(self):
         self.name = 'Web'
@@ -92,23 +124,35 @@ class WebAgent(BasicAgent):
         if hostname == 'localhost' or hostname.endswith('.local'):
             raise ValueError(f"Access to localhost blocked: {hostname}")
 
-        # Resolve hostname and check IP
-        try:
-            ip_str = socket.gethostbyname(hostname)
-            ip = ipaddress.ip_address(ip_str)
+        if parsed.scheme not in ('http', 'https'):
+            raise ValueError(f"Only http and https are opened: {parsed.scheme}")
 
-            if ip.is_private or ip.is_loopback or ip.is_link_local:
-                raise ValueError(f"Access to private IP range blocked: {hostname}")
+        # Every address the name leads to, IPv6 as well
+        try:
+            found = {info[4][0].split('%')[0] for info in socket.getaddrinfo(hostname, None)}
         except socket.gaierror:
             # If DNS resolution fails, let the fetch fail naturally
-            pass
+            return
+        for address in found:
+            ip = ipaddress.ip_address(address)
+            ip = getattr(ip, 'ipv4_mapped', None) or ip
+            if not ip.is_global or ip.is_multicast:
+                raise ValueError(f"Access to private IP range blocked: {hostname}")
 
     def _fetch_url(self, url):
         """Fetch a URL and return stripped text content."""
         self._validate_url(url)
 
+        judge = self._validate_url
+
+        class Onward(urllib.request.HTTPRedirectHandler):
+            # A page can send on to an address of this computer.
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                judge(newurl)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
         req = urllib.request.Request(url, headers={'User-Agent': 'OpenRappter/1.0'})
-        response = urllib.request.urlopen(req, timeout=10)
+        response = urllib.request.build_opener(Onward).open(req, timeout=10)
 
         if response.status != 200:
             return json.dumps({
@@ -117,13 +161,9 @@ class WebAgent(BasicAgent):
                 "url": url,
             })
 
-        content = response.read().decode('utf-8', errors='replace')
+        content = response.read(MOST).decode('utf-8', errors='replace')
 
-        # Strip HTML tags
-        content = re.sub(r'<script\b[^<]*(?:(?!</script>)<[^<]*)*</script>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<style\b[^<]*(?:(?!</style>)<[^<]*)*</style>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<[^>]+>', ' ', content)
-        content = re.sub(r'\s+', ' ', content).strip()
+        content = words_of(content)
 
         # Limit to 5000 characters
         truncated = len(content) > 5000

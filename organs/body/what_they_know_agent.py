@@ -208,7 +208,7 @@ SECRET = re.compile("|".join((
     r"(?<![^\W\d_])(?:senha|clave|parola)(?: d[eoa]l? [\w-]{1,30}){0,2}" + VALUE, r"PRIVATE KEY", r"\bcvv\b", r"(?:\b|_|\bpg|\bdb)(?:pass|pwd|pw|pin)[\"'`]?\s{0,4}[:=](?!\s*\d{1,3}(?!\S*\w))", r"\bpin(?: code| number)?\b.{0,20}\d{3}",
     r"\blog-?in\b.{0,3}[:=].{1,60}[/ ]\S", r"\bmysql\b.{0,80}\s-p(?!ort\b)\S", r"\s-u\s{0,3}[A-Za-z][^\s:]{0,80}:\S", r"\bauthorization\b[\"']?\s{0,4}[:=]", r"--(?:password|token|secret|api-?key|pass)\b[ =]\S",
     r"\btokens?\s{1,4}is\s{1,4}\S{0,200}\d", KEYS.replace("|token|", "|") + VALUE, r"token[\"'`]?\s{0,4}[:=]", KEYS + r"\s{1,4}(?=\S{6})\S{0,200}\d", r"client[ _-]?secret\s\S", r"^\W*\w{0,40}(?:api|access|secret)_?key\W*$",
-    r"\b(?:wi-?fi|door|safe|alarm|gate|licen[cs]e|encryption|recovery|backup)\s(?:key|code)\b.{0,10}(?:[:=]|\bis\b)")), re.I)
+    r"\b(?:wi-?fi|door|safe|alarm|gate|licen[cs]e|encryption|recovery|backup)\s(?:key|code)s?\b.{0,10}(?:[:=]|\bis\b)")), re.I)
 BEFORE = re.compile(r"^\W*(?:that|this|it|which|above)(?:\s(?:was|is)|['’]s)\b", re.I)  # "that was the password" speaks of the line before.
 LEFT_OUT = "[a line that may hold a password is left out]"
 

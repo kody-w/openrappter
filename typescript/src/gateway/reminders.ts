@@ -10,7 +10,7 @@ import { homeDir } from '../lan/peers.js';
  * say it. Each is a small file of its own, so another process (the command line) can add one while the gateway runs.
  * When one is due it goes the way of every later answer (later.ts), which knows how to wait for a chat that is not connected.
  */
-export interface Where { channel: string; conversationId: string; sessionId: string; from?: string }
+export interface Where { channel: string; conversationId: string; sessionId: string; from?: string; /** What they call themselves there */ by?: string }
 export interface Reminder extends Where { id: string; due: string; what: string; text: string; set: string; kind?: 'timer' | 'alarm' }
 
 /** The chat that is being answered just now. Outside of one, such as on the command line, a reminder goes to a chat of its own. */

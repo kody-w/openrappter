@@ -25,6 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
+import { asChat } from './chat-may.js';
 import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
@@ -396,13 +397,13 @@ export class RappterSoul {
       const results: Record<string, unknown> = {};
       for (const [name, agent] of agentEntries) {
         const no = asksFor(limits, name) || asksFor(limits, agent.metadata?.name ?? name) ? await permit(this.asker, name, { query: message }) : undefined;
-        const agentResult = no ?? await withAgentLock(agent, () =>
+        const agentResult = no ?? await asChat(name, { query: message }, () => withAgentLock(agent, () =>
           agent.execute({
             query: message,
             upstream_slush: { soul_identity: this.identity },
             _soul: this.buildSoulHandle(chain),
           }),
-        );
+        ));
         try {
           results[name] = JSON.parse(agentResult);
         } catch {

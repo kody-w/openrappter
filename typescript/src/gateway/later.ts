@@ -19,7 +19,7 @@ export const offlineReply = "I can't think right now: no AI is connected. I save
 /** Whether a reply is one of ours for a question that was put aside, and no answer. What the memory holds about it can stand before that. */
 export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This is what I remember about that:\n[^]*\n\n)?I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
-type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
+type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string; by?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number; /** A reminder that is due (reminders.ts). It has its words already, and does not wait behind questions. */ reminder?: true };
 /** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
@@ -159,7 +159,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
   }));
 }
 
-const from = ({ channel, conversationId, sessionId, from }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}) });
+const from = ({ channel, conversationId, sessionId, from, by }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}), ...(by ? { by } : {}) });
 
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {

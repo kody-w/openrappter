@@ -19,9 +19,9 @@ export class Line {
   private readonly folded = new Map<string, string>();
   /** How what was sent looked in the line. */
   private readonly asShown = new Map<string, string[]>();
-  /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. */
+  /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. Only /init is kept as it was typed, and does the same again. */
   constructor(private readonly earlier: string[] = []) {
-    for (const text of earlier) if (isCommand(text.trim())) this.asShown.set(text, [this.fold(text)]);
+    for (const text of earlier) if (isCommand(text.trim()) && !/^\/init(?: [^\n]{0,200})?$/.test(text.trim())) this.asShown.set(text, [this.fold(text)]);
   }
 
   get value() { return this.text.join(''); }

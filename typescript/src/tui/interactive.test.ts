@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
+import { askedHere } from '../terminal/chats.js';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Assistant } from '../agents/Assistant.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
@@ -271,7 +272,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('does nothing itself either when no AI answers a wish for a plan', async () => {
     let ran = 0, before = -1; class Oven extends BasicAgent { constructor() { super('Oven', { name: 'Oven', description: 'x', parameters: { type: 'object', properties: { action: { type: 'string', description: 'x', enum: ['heat'] } }, required: [] } }); } async perform() { ran++; return '{"status":"success"}'; } }
-    const { out } = await talk(async type => { await type('\x1b[Z'); await type('Oven heat\r'); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
+    const { out } = await talk(async (type, seen) => { await type('\x1b[Z'); await type('Oven heat\r'); await vi.waitFor(() => { expect(seen()).toContain('Nothing was done'); }, 5000); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); await vi.waitFor(() => { expect(ran).toBe(1); }, 5000); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
     expect(before).toBe(0); expect(ran).toBe(1); expect(out).toContain('Nothing was done');
   });
 
@@ -288,6 +289,21 @@ let at = -1; // In this order; what is drawn anew stands between them.
       expect(getResponseStreaming.mock.calls.at(-1)![0]).toMatch(/took_back_your_changes>\nAs before: .*a\.txt.*Removed, because it was new: .*a\.txt.*go on$/s);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 30_000);
+
+  it('has the notes of a project written with /init, and keeps the short word in the conversation', async () => {
+    const getResponseStreaming = vi.fn(async () => answer('Written.')); await talk(async type => { await type('/init in German\r'); }, { getResponseStreaming });
+    const [said] = getResponseStreaming.mock.calls[0] as unknown[] as string[]; expect(said).toMatch(/^Write the notes that tell any AI how to work in this project\. They stand in .*(?:AGENTS|CLAUDE)\.md\. Read that file first/); expect(said).toMatch(/The person adds: in German$/);
+    expect(askedHere(home, process.cwd())).toEqual(['/init in German']);
+  });
+
+  it('shows all that came of its work with Ctrl+O, once, and how long the conversation is with /context', async () => {
+    const lines = Array.from({ length: 30 }, (_, n) => `line ${n}`).join('\n'), sizes = [{ asked: 0, answered: 0, found: 0, rules: 0, most: 1000 }, { asked: 100, answered: 40_000, found: 160_000, rules: 9000, most: 300_000 }];
+    const { out } = await talk(async type => { await type('/context\r'); await type('go\r'); await type('\x0f'); await type('\x0f'); await type('/context\r'); }, { size: () => sizes.shift(), getResponseStreaming: async (...[, , , , hear]: Streams) => {
+      const args = { action: 'bash', command: 'ls' }; hear!({ tool: 'Shell', args }); hear!({ tool: 'Shell', args, result: JSON.stringify({ status: 'success', output: lines }) }); return answer('done');
+    } });
+    expect(out.split('line 17').length).toBe(2); expect(out).toContain('Nothing more to show'); expect(out).toContain('Nothing is said yet');
+    expect(out).toContain('About 209,000 letters go along with every question, some 52,000 tokens'); expect(out).toMatch(/160,000 {2}what it read and ran/); expect(out).toContain('Soon the oldest goes. /compact');
+  });
 
   it('never lets an answer or a tool steer the terminal', async () => {
     const { out, names } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {

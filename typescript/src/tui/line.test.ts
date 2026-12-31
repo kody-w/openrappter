@@ -97,3 +97,8 @@ it('keeps a long paste as one sign, and sends all of it', () => {
   line.key(undefined, { name: 'y', ctrl: true }); paste('b\x9b2Jc\x85'); expect(line.value).toBe('ab2Jc');
   expect(line.view(40, 5).lines).toEqual(['ab2Jc']);
 });
+
+it('knows /init from an earlier session for the command it was, and nothing else', () => {
+  const line = new Line(['/init now', '/init a\n!rm x', '!ls']), up = () => { line.key(undefined, { name: 'up' }); return line.pastedFirst; };
+  expect([up(), up(), up()]).toEqual([true, true, false]); expect(line.value).toBe('/init now');
+});

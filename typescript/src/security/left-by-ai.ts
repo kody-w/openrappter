@@ -5,7 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { parts, startsOnly } from './command-rules.js';
 import { gitEnv } from './git-places.js';
 
@@ -24,6 +25,8 @@ export function gitHasIt(path: string): boolean {
 
 /** Every file below, or undefined where there are too many. */
 function below(folder: string): Set<string> | undefined {
+  // Nobody asked to look through all that somebody has, and a Mac would ask them for it folder by folder.
+  if (!relative(folder, homedir()).startsWith('..')) return undefined;
   const all = new Set<string>(), open = [folder];
   for (let at; (at = open.pop());) try {
     for (const one of readdirSync(at, { withFileTypes: true })) { if (one.name === '.git' || one.name === 'node_modules') continue; const path = join(at, one.name); if (one.isDirectory()) open.push(path); else all.add(path); if (all.size > FILES) return undefined; }
@@ -57,7 +60,7 @@ export class LeftByAI {
     const { now } = this; this.now = undefined; if (!now || !ran || Date.now() - now.since > WITHIN) return;
     const keep = (path: string) => { const is = state(path); if (is) this.left.set(path, is); };
     for (const one of now.files) keep(one);
-    // Born meanwhile, too: a file that was only given another name is older.
-    if (now.there) for (const one of below(this.folder) ?? []) if (!this.seen.has(one)) try { const born = lstatSync(one).birthtimeMs; if (born >= now.since - 20) keep(one); } catch { /* It is gone again. */ }
+    // Born meanwhile, too (Linux reads that off a clock that is up to 4 ms behind): a file that was only given another name is older.
+    if (now.there) for (const one of below(this.folder) ?? []) if (!this.seen.has(one)) try { const born = lstatSync(one).birthtimeMs; if (born >= now.since - 5) keep(one); } catch { /* It is gone again. */ }
   }
 }

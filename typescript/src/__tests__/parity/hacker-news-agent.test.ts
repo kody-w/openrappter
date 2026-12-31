@@ -11,10 +11,9 @@ const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
 // Mock child_process exec to prevent real gh CLI calls
-vi.mock('child_process', () => ({
-  exec: vi.fn((_cmd: string, cb: Function) =>
-    cb(new Error('exec should not be called in dry-run mode'), '', '')
-  ),
+vi.mock('child_process', async (importOriginal) => ({
+  ...((await importOriginal()) as Record<string, unknown>),
+  execFile: vi.fn(() => { throw new Error('nothing is posted in dry-run mode'); }),
 }));
 vi.mock('util', async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;

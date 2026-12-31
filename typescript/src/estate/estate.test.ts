@@ -7,7 +7,7 @@ import { search } from './find.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
-import { told } from '../cli/estate.js';
+import { estateTour, told } from '../cli/estate.js';
 import { askedIn } from '../gateway/reminders.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
@@ -235,4 +235,17 @@ it('the same rappter has other agents in another room: what that project uses, i
   for (const at of readdirSync(join(home, 'rappters')).filter(id => id.includes('-room'))) rmSync(join(home, 'rappters', at), { recursive: true }); for (const at of readdirSync(join(home, 'souls')).filter(id => id.includes('-room'))) rmSync(join(home, 'souls', at));
   build(home, await look()); expect(text(`shop-room.${who}`)).toBe('mine'); expect(text(`film-room.${who}`)).toContain('# film');
   for (const id of readdirSync(join(home, 'rappters')).filter(one => one.startsWith(`film-room.`) && one.endsWith(who))) expect(has(id)).not.toContain('film_video_agent.py');
+});
+
+it.skipIf(process.platform === 'win32')('names the folder that was looked in when it says how to build', async () => {
+  const root = join(mkdtempSync(join(tmpdir(), 'estate-in-')), "Kim's notes"), lines: string[] = [], tty = process.stdin.isTTY;
+  mkdirSync(join(root, 'tea'), { recursive: true });
+  writeFileSync(join(root, 'tea', 'SKILL.md'), '---\nname: tea\ndescription: How long tea has to draw\n---\n# Tea\n');
+  const log = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+  Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+  try {
+    await estateTour(root);
+    expect(lines.at(-1)).toBe(`\nMake them: raptr estate build --in '${root.replace("'", "'\\''")}' --yes`);
+    await expect(estateTour(join(root, 'gone'))).rejects.toThrow('There is no folder ');
+  } finally { log.mockRestore(); Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); rmSync(join(root, '..'), { recursive: true, force: true }); }
 });

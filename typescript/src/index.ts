@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, configFault, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
@@ -51,7 +51,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { placeNames } from './names.js';
 import { plainHelp, sayWhatIsMissing } from './help.js';
-import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
+import { apart, registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
@@ -1082,9 +1082,12 @@ registerLanCommand(program);
 registerLoginCommand(program);
 registerGatewayCommand(program);
 registerDoctorCommand(program);
-program.command('status').description('Show status').action(async () => {
-  await registry.discoverAgents();
-  await statusCommand();
+program.command('status').description('Show status').option('--json', 'Print it as JSON, for a script or another AI').action(async (options: { json?: boolean }) => {
+  if (!options.json) { await registry.discoverAgents(); return statusCommand(); }
+  // Somebody's own agent can print while it loads.
+  let said = '';
+  await apart(async () => { await registry.discoverAgents(); await statusCommand(text => { said = text; }); });
+  process.stdout.write(`${said}\n`, () => process.exit()); // An agent can have left something running.
 });
 
 program
@@ -1157,27 +1160,36 @@ program
   });
 
 // Status command
-async function statusCommand(): Promise<void> {
+/** `json`: takes it as JSON. Without, it is printed for a person. */
+async function statusCommand(json?: (text: string) => void): Promise<void> {
   const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
+  let fault = await configFault();
+  if (!fault) try { (await import('./lan/peers.js')).config(HOME_DIR); } catch { fault = 'a value in it does not fit'; } // The JSON itself is good.
   const agents = await registry.listAgents();
   const env = await loadEnv();
 
   const hasTelegram = !!(env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
+  const { running, sure, lines } = fault ? { running: false, sure: false, lines: ['not known: the settings cannot be read'] } : await gatewayStatus();
+  const local = localSettings();
+  if (json) {
+    // An address can hold a key, so of a local model only its name is told.
+    return json(JSON.stringify({ version: VERSION, machine: fault ? null : thisMachine(), home: HOME_DIR, running: sure ? running : null, gateway: `${lines[0]}${running && !sure ? '. This home has no note of it, so it can be the one of another home' : ''}`,
+      signed_in: !!signIn, ai_closed_until: closed && closed.until <= 8.64e15 ? new Date(closed.until).toISOString() : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
+      telegram: hasTelegram, setup_complete: !fault && !!config.setupComplete, settings_fault: fault ?? null, agents: agents.map((a: AgentInfo) => a.name) }, null, 2));
+  }
 
   console.log(`\n${EMOJI} ${NAME} Status\n`);
   console.log(`  Version:  ${VERSION}`);
-  console.log(`  Machine:  ${thisMachine()}`);
+  if (!fault) console.log(`  Machine:  ${thisMachine()}`);
   console.log(`  Home:     ${HOME_DIR}`);
-  const older = olderBody(HOME_DIR);
+  const older = fault ? undefined : olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  const { running, lines } = await gatewayStatus();
   console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
   console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
-  const local = localSettings();
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
+  console.log(`  Setup:    ${fault ? chalk.yellow(`Settings cannot be read: ${fault} (${CONFIG_FILE})`) : config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);
@@ -1231,75 +1243,6 @@ program
   });
 
 registerWindowCommand(program);
-
-// Channel command — release channel switching (stable / experimental)
-const channelCmd = program
-  .command('channel', { hidden: true })
-  .description('Manage release channels (stable / experimental digital twin)');
-
-channelCmd
-  .command('status')
-  .description('Show current channel, branch, and drift from stable')
-  .action(async () => {
-    const { channelStatus } = await import('./infra/channel.js');
-    try {
-      const s = channelStatus();
-      console.log('');
-      console.log(`  ${EMOJI} Release Channel`);
-      console.log(`  ──────────────────────────`);
-      console.log(`  Current:       ${s.current === 'stable' ? '🟢 stable' : '🟡 experimental'}`);
-      console.log(`  Branch:        ${s.branch}`);
-      console.log(`  Stable:        ${s.stableBranch}`);
-      console.log(`  Experimental:  ${s.experimentalBranch}`);
-      if (s.current === 'experimental') {
-        console.log(`  Ahead/Behind:  +${s.commitsAheadStable} / -${s.commitsBehindStable}`);
-      }
-      console.log(`  Dirty:         ${s.dirty ? '⚠️  uncommitted changes' : '✅ clean'}`);
-      console.log(`  Promote:       ${s.promoteEnabled ? '🔓 enabled' : '🔒 disabled'}`);
-      console.log('');
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
-
-channelCmd
-  .command('switch <target> [branch]')
-  .description('Switch to stable or experimental <branch>')
-  .action(async (target: string, branch?: string) => {
-    if (target !== 'stable' && target !== 'experimental') {
-      console.error('Target must be "stable" or "experimental"');
-      process.exit(1);
-    }
-    const { switchChannel } = await import('./infra/channel.js');
-    try {
-      const msg = switchChannel(target as 'stable' | 'experimental', branch);
-      console.log(`\n  ✅ ${msg}\n`);
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
-
-channelCmd
-  .command('promote')
-  .description('Cherry-pick experimental commits to stable (must enable first)')
-  .option('--enable', 'Enable promote (safety gate)')
-  .option('--disable', 'Disable promote')
-  .option('--count <n>', 'Number of commits to promote', '1')
-  .action(async (options: { enable?: boolean; disable?: boolean; count?: string }) => {
-    const { enablePromote, promoteToStable } = await import('./infra/channel.js');
-    try {
-      if (options.enable) { console.log(`\n  ${enablePromote(true)}\n`); return; }
-      if (options.disable) { console.log(`\n  ${enablePromote(false)}\n`); return; }
-      const n = parseInt(options.count ?? '1', 10);
-      const msg = promoteToStable(n);
-      console.log(`\n  ✅ ${msg}\n`);
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
 
 // The Mac app starts its gateway with these words, also one installed long ago. A `--port` of the whole program would take the one of `gateway --port` away.
 const args = process.argv.slice(2);

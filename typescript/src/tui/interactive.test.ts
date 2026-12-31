@@ -156,6 +156,17 @@ describe('while no AI answers', () => {
     expect(await whenNoAnswer('write me a poem', closed, agents())).toMatch(/takes no more questions[^]*what can you do\?/);
   });
 
+  it('says what to do first when there is no AI at all, and names the model that runs here', async () => {
+    const setup = await import('../local-setup.js'), nobody = new Error('No GitHub token found. Set GITHUB_TOKEN, or run `raptr onboard`.');
+    const ready = vi.spyOn(setup, 'ready').mockResolvedValue(undefined);
+    try {
+      const said = await whenNoAnswer('write me a poem', nobody, agents());
+      expect(said).toContain('I have no AI to think with yet. To give me one: raptr onboard.\nWhat works without an AI'); expect(said).not.toMatch(/Error|GITHUB_TOKEN/);
+      ready.mockResolvedValue({ url: 'http://127.0.0.1:11434/v1', model: 'qwen3:4b' });
+      expect(await whenNoAnswer('write me a poem', nobody)).toBe('I have no AI to think with yet. An AI model runs on this computer already. To use it, with no account: raptr local use. Or sign in: raptr onboard');
+    } finally { ready.mockRestore(); }
+  });
+
   it('does nothing of this when something else went wrong', async () => {
     const all = agents();
     expect(await whenNoAnswer('weather in Oslo', new Error('bad picture'), all)).toContain('Error: bad picture');

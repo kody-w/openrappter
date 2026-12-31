@@ -9,7 +9,7 @@ import chalk from 'chalk';
 import type { Assistant, Hear } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { forSpeech, speakAloud } from '../channels/speak.js';
-import { withoutAi } from '../chat.js';
+import { modelHere, noAi, withoutAi } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
 import { homeDir } from '../lan/peers.js';
 import { typed as byHand } from '../security/ask-first.js';
@@ -47,7 +47,9 @@ export async function whenNoAnswer(message: string, error: unknown, agents: Map<
   if (used.length) return `${chalk.red(`Error: ${why}`)}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`;
   const said = await withoutAi(message, agents, error).catch(() => undefined);
   if (said) return said;
-  return chalk.red(`Error: ${why}`) + (modelUnavailable(error) && agents.size ? '\nWhat works without an AI: ask me "what can you do?"' : '');
+  // Nobody is signed in, and there is no other AI: no error, but the first thing to do.
+  const first = /No GitHub token found/.test(why) && !localSettings();
+  return (first ? noAi(await modelHere()) : chalk.red(`Error: ${why}`)) + (modelUnavailable(error) && agents.size ? '\nWhat works without an AI: ask me "what can you do?"' : '');
 }
 
 /** What is shown, and what is said aloud, of an answer that has both. While it still comes in, the beginning of the mark is held back. */

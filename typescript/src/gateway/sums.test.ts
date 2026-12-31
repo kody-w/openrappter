@@ -47,4 +47,23 @@ describe('days', () => {
   it.each(['what day was October 12, 1492', 'what day is January 1 0050', 'what day is February 30', 'how many days until January 3 2020', 'what day is my birthday', 'how many days until the party', 'what is tomorrow', 'what day is it', "what's the date tomorrow in Tokyo"])('leaves %s to somebody who thinks', text => expect(reckon(text, now)).toBeUndefined());
 });
 
+describe('the time elsewhere', () => {
+  const noon = new Date('2026-12-30T17:00:00Z');
+  it.each([['what time is it in Tokyo?', 'It is Thursday, December 31 at 2:00 AM in Tokyo (Asia/Tokyo).'], ["What's the time in new york right now", 'It is Wednesday, December 30 at 12:00 PM in New York (America/New_York).'],
+    ['what time is it now in Kolkata', 'It is Wednesday, December 30 at 10:30 PM in Kolkata (Asia/Kolkata).'], ['what time is it in Port-au-Prince', 'It is Wednesday, December 30 at 12:00 PM in Port-Au-Prince (America/Port-au-Prince).'], ['what time is it in Apia', 'It is Thursday, December 31 at 6:00 AM in Apia (Pacific/Apia).']])('%s', (text, said) => expect(reckon(text, noon)).toBe(said));
+  it.each(['what time is it in Samoa', 'what time is it in North', 'what time is it in Springfield', 'what time is it in the kitchen', 'what time is it in Tokyo when it is noon here', 'what time is it', 'what is the time in ../Tokyo', 'what time is it in Indiana/Knox'])('leaves to the AI: %s', text => expect(reckon(text, noon)).toBeUndefined());
+});
+
 it('is one of the things that work without an AI', async () => expect(await asked('what is 12 * 7', new Map())).toBe('12 × 7 = 84.'));
+
+describe('units', () => {
+  it.each([
+    ['10 miles to km', '10 miles is about 16.0934 kilometers.'], ['what is 72 °F in celsius?', '72°F is about 22.2222°C.'], ['-40 C to F', '-40°C = -40°F.'], ['36.6 c to f', '36.6°C = 97.88°F.'], ['-273.15 C to F', '-273.15°C = -459.67°F.'],
+    ['how many feet are in 3 meters', '3 meters is about 9.8425 feet.'], ['how many inches in a foot', '1 foot = 12 inches.'], ['please convert 5.5 lbs to kg', '5.5 pounds is about 2.4948 kilograms.'],
+    ['1 inch in mm', '1 inch = 25.4 millimeters.'], ['how many kilometers is 10 miles', '10 miles is about 16.0934 kilometers.'], ['1 mm to miles', '1 millimeter is about 0.0000006214 miles.'], ['3,000 m to km', '3,000 meters = 3 kilometers.'],
+  ])('%s', (text, said) => expect(reckon(text, now)).toBe(said));
+
+  // Another kind, money, millions, "1.000" that is a thousand to many, a length below nothing, a gallon that is not the same everywhere.
+  it.each(['100 pounds in dollars', '5 M to ft', '2 kg to km', '1.000 km to miles', '-5 km to miles', '5 gallons to liters', '-500 C to F', '-273.16 C to F', '-460 F to C', '10 km to km', 'what is 10 in to do', 'move 10 miles to km', 'how many c in 10 f', 'how many days in 3 weeks'])(
+    'leaves "%s" to the AI', text => expect(reckon(text, now)).toBeUndefined());
+});

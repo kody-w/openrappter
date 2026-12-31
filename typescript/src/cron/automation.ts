@@ -185,7 +185,10 @@ export class Automation {
   }
   private waitForAI(job: CronJob): never {
     this.change(k => { const since = k.waiting[job.id] ?? new Date().toISOString(); delete k.waiting[job.id]; k.waiting[job.id] = since; }); // To the end: one that never gets an answer holds up no other.
-    throw new JobWaits('No AI answers right now, and this job needs one. It waits and is done as soon as one answers. A job that names its steps, such as "Health look", needs none.');
+    // "Health look", and Health is not here (any more): the job was made to need no AI, so say what it lacks.
+    const here = new Set([...this.agents().keys()].map(name => name.toLowerCase()));
+    const gone = job.message.split('\n').map(line => /^\s*([A-Z][A-Za-z]+) [a-z]+\s*$/.exec(line)?.[1]).find(name => name && !here.has(name.toLowerCase()));
+    throw new JobWaits(`No AI answers right now, and this job needs one. It waits and is done as soon as one answers. ${gone ? `If ${gone} is meant as an agent: there is none of that name here now.` : 'A job that names its steps, such as "Health look", needs none.'}`);
   }
 
   /** Answered, or too late to be. */

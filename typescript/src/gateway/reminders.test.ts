@@ -7,7 +7,7 @@ import { scheduler } from '../agents/CronAgent.js';
 import { asked } from './plain.js';
 import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { askedIn, handOver, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timerFrom, dropReminder } from './reminders.js';
+import { askedIn, handOver, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
 const pack = vi.hoisted(() => ({ asks: false }));
@@ -61,6 +61,14 @@ describe('the time in a sentence', () => {
   it.each([['on december 31 at quarter to 12 at night', '2026-12-31 23:45'], ['in 2 days at 12 at night', '2027-1-1 0:00'], ['on december 31 at 12 at night', '2027-1-1 0:00'], ['2027-01-05 at 3 in the afternoon', '2027-1-5 15:00'], ['2027-01-05 at 9 at night', '2027-1-5 21:00'], ['2027-01-05 15:00', '2027-1-5 15:00'],
     ['tonight at 1 in the morning', '2026-12-30 1:00'], ['tomorrow at quarter to 12 pm', '2026-12-30 11:45'], ['tonight at 5', '2026-12-29 17:00'], ['tonight at 9', '2026-12-29 21:00'], ['tomorrow night at midnight', '2026-12-31 0:00'], ['Friday night', '2027-1-1 20:00']])('%s', (words, is) => expect(at(timeFrom(words, new Date(2026, 11, 29, 10, 30)))).toBe(is));
 
+  // A microphone writes numbers down as words: each of these is the same as with figures.
+  it.each([['at nine', 'at 9'], ['at ten to nine', 'at 10 to 9'], ['at twenty-five past seven', 'at 25 past 7'], ['at twenty five to six', 'at 25 to 6'], ['at half past nine', 'at half past 9'], ['tomorrow at a quarter to twelve', 'tomorrow at quarter to 12'],
+    ['at five past midnight', 'at 5 past midnight'], ["at nine o'clock", "at 9 o'clock"], ['at seven pm', 'at 7 pm'], ['tomorrow at nine thirty', 'tomorrow at 9:30'], ['at seven forty-five pm', 'at 7:45 pm'], ['at Eight in the morning', 'at 8 in the morning'], ['on Friday at six fifteen', 'on Friday at 6:15'],
+    ['in fifteen minutes', 'in 15 minutes'], ['in thirty five minutes', 'in 35 minutes'], ['in a couple of hours', 'in 2 hours'], ['in six hours', 'in 6 hours'], ['in twelve days at eight', 'in 12 days at 8']])('%s is %s', (words, figures) => {
+    expect(timeOrHalf(figures, now)).toBeDefined();
+    expect(timeOrHalf(words, now)).toEqual(timeOrHalf(figures, now));
+  });
+  it.each(['at thirteen', 'at nine five', 'at seven to eight', 'at one hundred', 'at nine or ten', 'at half nine', 'in nine', 'in half a day'])('no time: "%s"', words => expect(timeFrom(words, now)).toBeUndefined());
   it('keeps the time of day over a change of the clocks', () => expect(timeFrom('in 200 days', now)!.getHours()).toBe(14));
 
   it.each([
@@ -72,17 +80,20 @@ describe('the time in a sentence', () => {
     ['remind me to call the bank at 9:30 tomorrow', 'call the bank', '2026-12-30 9:30'], ['remind me at 5 that the movie starts tomorrow', 'the movie starts tomorrow', '2026-12-29 17:00'], ['remind me at 9 to call about the trip in 2 days', 'call about the trip in 2 days', '2026-12-29 21:00'],
     ['remind me at 8 pm to set the alarm for tomorrow at 6', 'set the alarm for tomorrow at 6', '2026-12-29 20:00'], ['remind me to go to bed tonight at 12', 'go to bed', '2026-12-30 0:00'], ['remind me at 5 to pay Bob 12.50', 'pay Bob 12.50', '2026-12-29 17:00'], ['remind me to pay Bob 12.50 at 5', 'pay Bob 12.50', '2026-12-29 17:00'],
     ['set a reminder for 5pm to feed the cat', 'feed the cat', '2026-12-29 17:00'], ['Remind me to call Kim at home tomorrow', 'call Kim at home', '2026-12-30 9:00'], ['remind me at 10:30 to call', 'call', '2026-12-29 22:30'],
+    ['remind me at ten to nine to call Kim', 'call Kim', '2026-12-29 20:50'], ['remind me at ten to call Kim', 'call Kim', '2026-12-29 22:00'], ['remind me to look at one of the houses tomorrow at nine', 'look at one of the houses', '2026-12-30 9:00'], ['remind me in fifteen minutes to feed five cats', 'feed five cats', '2026-12-29 14:35'],
+    ['remind me about the dentist at ten to nine', 'the dentist', '2026-12-29 20:50'], ['remind me about the dentist at nine', 'the dentist', '2026-12-29 21:00'], ['remind me to buy two tickets at five', 'buy two tickets', '2026-12-29 17:00'], ['remind me at 9 to one to one with Kim', 'one to one with Kim', '2026-12-29 21:00'], ['remind me tomorrow at nine to one to one with Kim', 'one to one with Kim', '2026-12-30 9:00'], ['remind me to look at two houses tomorrow', 'look at two houses', '2026-12-30 9:00'], ['remind me about the dentist at one ten', 'the dentist', '2026-12-30 1:10'],
   ])('%s', (words, what, when) => {
     expect(isReminder(words)).toBe(true);
     const it = reminderFrom(words, now);
     expect(it).toBeTypeOf('object');
     if (typeof it === 'object') expect([it.what, at(it.when)]).toEqual([what, when]);
   });
-  it.each(['to call Bob on Monday about the meeting at 3', 'to call Bob before 5 pm', 'to send the report by friday', 'to read chapter 3 of May in an hour', 'to call at 5 or at 6', 'to be there from 3 to 5 pm', 'to call last friday', 'to say hi to Sunday', 'to watch the show called Tomorrow'])('asks back: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('unclear'));
+  it.each(['to call Bob on Monday about the meeting at 3', 'to call Bob before 5 pm', 'to send the report by friday', 'to read chapter 3 of May in an hour', 'to call at 5 or at 6', 'to call at five or at six', 'at six to nine', 'at nine to noon', 'at nine to ten past ten', 'at 9 to two to three', 'to be in the shop at 9 to five tomorrow', "to call at three o'clock sharp tomorrow at four", 'to pick Tom up at three also Ann at four', 'at nine to five pm', 'at one to two pm', 'at six to nine thirty', 'at nine to half past ten', 'to look at one of the houses on friday about the offer tomorrow', 'to look at one of the houses at 7 pm and call Kim tomorrow', 'to pick Tom up at three and Ann at four', 'to call at five on friday about the trip tomorrow at nine', 'to be there at nine thirty tomorrow at eight', 'to be there from 3 to 5 pm', 'to call last friday', 'to say hi to Sunday', 'to watch the show called Tomorrow'])('asks back: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('unclear'));
   it.each(['to water the plants every monday at 9', 'every day at 9 to stretch', 'daily to stretch', 'to stretch every other friday', 'to take the pill daily at 9'])('sees that it comes again: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('again'));
+  it.each(['what Kim said at ten', 'the meeting we had at nine', 'what happened at half past five', 'the talk yesterday at nine', 'the plan we agreed at nine'])('leaves to the memory: remind me about %s', words => expect(isReminder(`remind me about ${words}`)).toBe(false));
   it('is quick with long input', () => {
     const start = performance.now();
-    for (const c of [',', '!', ' ', 'at 3 ', '1', 'in ']) { isReminder(`remind me ${c.repeat(50_000)}`); reminderFrom(`remind me to ${c.repeat(50_000)}x`, now); timeFrom(c.repeat(50_000), now); }
+    for (const c of [',', '!', ' ', 'at 3 ', '1', 'in ', 'at one of ', 'at two houses ']) { isReminder(`remind me ${c.repeat(50_000)}`); reminderFrom(`remind me to ${c.repeat(50_000)}x`, now); timeFrom(c.repeat(50_000), now); }
     expect(performance.now() - start).toBeLessThan(1500);
   });
   it.each(['remind me', 'remind me to call the bank', 'remind me when I get home to feed the cat', 'remind me tomorrow', 'remind me to pay Bob 12.50', 'remind me to install version 2.10'])('takes nothing from: %s', words => expect(reminderFrom(words, now)).toBeUndefined());
@@ -209,7 +220,9 @@ describe('a reminder', () => {
     });
     scheduler.jobs = undefined; // The owner, at the command line.
     expect((await say({ action: 'list' })).message).toContain(`- tomorrow at 9:00 AM: call (${id})`);
-    expect(await asked('what are my reminders?', tools)).toContain('- tomorrow at 9:00 AM: call');
+    for (const words of ['what are my reminders?', 'What reminders do I have?', 'show me my timers', 'which alarms are set', 'do I have any reminders', 'are there any reminders set right now?', 'list all my reminders'])
+      expect(await asked(words, tools), words).toContain('- tomorrow at 9:00 AM: call');
+    for (const words of ['what reminders do I have to send to customers', 'do I have any reminders from the bank', 'are there any reminders on paper', 'the reminders are wrong', 'the alarms', 'which alarms are on']) expect(await asked(words, tools), words).toBeUndefined();
     expect((await askedIn.run(kim, () => say({ action: 'remove', id }))).message).toContain('will not remind you');
     expect(reminders()).toEqual([]);
   });
@@ -241,10 +254,19 @@ describe('a reminder', () => {
     ['5 minute timer', 'time is up (5 minutes)', '2026-12-29 14:25'], ['set a timer for an hour and a half', 'time is up (an hour and a half)', '2026-12-29 15:50'], ['set a timer for 1.5 hours', 'time is up (1.5 hours)', '2026-12-29 15:50'], ['set an alarm for 5 to 9', 'your alarm', '2026-12-29 20:55'], ['set an alarm for 10 to 7 pm', 'your alarm', '2026-12-29 18:50'], ['set an alarm for 20 minutes', 'your alarm', '2026-12-29 14:40'], ['set an alarm for monday at 7 am to catch the bus', 'catch the bus', '2027-1-4 7:00'],
   ])('%s', (words, what, when) => { const it = timerFrom(words, now) as { what: string; when: Date }; expect([it.what, at(it.when)]).toEqual([what, when]); });
 
+  it('takes a time to wake up for the morning, and a near one for a nap', () => {
+    const wake = (words: string, h: number, m = 0) => { const it = timerFrom(`wake me up ${words}`, new Date(2026, 11, 29, h, m)); return typeof it === 'object' ? at(it.when) : it; };
+    for (const [words, h, m, when] of [['at 7', 7, 19, '2026-12-30 7:00'], ['at 7', 18, 30, '2026-12-30 7:00'], ['at 7', 23, 0, '2026-12-30 7:00'], ['at 7', 2, 0, '2026-12-29 7:00'], ['at six thirty', 8, 0, '2026-12-30 6:30'],
+      ['at 5 tomorrow', 14, 0, '2026-12-30 5:00'], ['tomorrow at 5', 14, 0, '2026-12-30 5:00'], ['tomorrow at 6:30', 14, 0, '2026-12-30 6:30'], ['at 6 tomorrow', 14, 0, '2026-12-30 6:00'], ['on friday at 6', 14, 0, '2027-1-1 6:00'], ['at 6 on friday', 14, 0, '2027-1-1 6:00'],
+      ['at 4', 14, 0, '2026-12-29 16:00'], ['at 5', 15, 30, '2026-12-29 17:00'], ['at 3', 8, 0, '2026-12-29 15:00'], ['at 7 pm', 8, 0, '2026-12-29 19:00'], ['at 19:00', 8, 0, '2026-12-29 19:00'], ['tonight at 9', 8, 0, '2026-12-29 21:00'],
+      ['tomorrow evening at 7', 8, 0, '2026-12-30 19:00'], ['today at 7', 8, 0, '2026-12-29 19:00'], ['on january 5 at 5', 8, 0, '2027-1-5 5:00'], ['at 5 on january 5', 8, 0, '2027-1-5 5:00'], ['in 2 days at 5', 8, 0, '2026-12-31 5:00'], ['in 20 minutes', 19, 0, '2026-12-29 19:20'], ['at 7:30 pm', 19, 0, '2026-12-29 19:30'], ['at 19:30', 19, 0, '2026-12-29 19:30'], ['at 11 tonight', 19, 0, '2026-12-29 23:00'], ['in 8 hours', 8, 0, '2026-12-29 16:00'], ['at noon', 7, 0, '2026-12-29 12:00']] as const) expect([words, h, wake(words, h, m)]).toEqual([words, h, when]);
+    expect(wake('at 7 to 8', 14)).toBe('unclear');
+  });
+
   it('sets nothing where a time is left over or could be two', () => {
     const is = (sentences: string[]) => sentences.map(words => { const it = timerFrom(words, now); return [words, typeof it === 'object' ? at(it.when) : it]; });
     const unclear = ['set an alarm for tomorrow for 7 am', 'set an alarm for friday for 7', 'set an alarm for january 5 for 9 am', 'set an alarm for 7 for tomorrow', 'set an alarm for 7 for tomorrow morning', 'set an alarm for 7 am for monday', 'set an alarm for monday to friday at 7', 'set an alarm for monday to friday at 7 am', 'set an alarm for 7 am monday to friday',
-      'set an alarm for 5 minutes to 9', 'set an alarm for 10 minutes to 7 pm', 'set a 10 minute timer for tomorrow at 9', 'set an alarm for 7 to 8 am', 'set an alarm for 9 to 5', 'set an alarm for 9 to noon', 'wake me up at 7 to 8', 'set a timer for 5 minutes to 10 minutes', 'set an alarm for 7 am to call Kim on friday', 'set an alarm for 7 for the morning', 'set an alarm for 7 for morning', 'set a timer for 20 minutes to nine', 'set an alarm for 9 to six', 'set an alarm for 7 am to nine'];
+      'set an alarm for 5 minutes to 9', 'set an alarm for 10 minutes to 7 pm', 'set a 10 minute timer for tomorrow at 9', 'set an alarm for 7 to 8 am', 'set an alarm for 9 to 5', 'set an alarm for 9 to noon', 'wake me up at 7 to 8', 'set a timer for 5 minutes to 10 minutes', 'set an alarm for 7 am to call Kim on friday', 'set an alarm for 7 for the morning', 'set an alarm for 7 for morning', 'set a timer for 20 minutes to nine', 'set an alarm for 9 to six', 'set an alarm for seven to eight', 'set an alarm for seven to twenty past eight', 'set an alarm for seven to eight thirty', 'wake me up at seven to eight fifteen', 'set a timer for 5 minutes to look at one of the houses at 7 pm', 'set an alarm for 7 am to look at one of the houses on friday', 'set an alarm for ten to five', 'set an alarm for nine to five', 'set an alarm for 7 am to nine'];
     expect(is(unclear)).toEqual(unclear.map(words => [words, 'unclear']));
     const again = ['set an alarm for 7 am every day', 'set an alarm for 7 am for every day', 'set an alarm for 7 am for weekdays', 'set an alarm for 7 am to take pills every day', 'set an alarm for every day at 7', 'set a timer for 5 minutes for each egg', 'set an alarm for 7 am for mondays', 'set an alarm for 7 am for all days', 'set an alarm for 7 am for mornings', 'set an alarm for 7 am for the week', 'set an alarm for 7 am for the next 3 days'];
     expect(is(again)).toEqual(again.map(words => [words, 'again']));
@@ -255,6 +277,32 @@ describe('a reminder', () => {
   it('leaves to the AI what only sounds like a timer', () => {
     for (const words of ['set a timer in Python', 'what is a timer?', 'set a timer for 5 minutes in my React app', 'set a timer for 5 minutes to run in my app', 'set a 5 minute timer to fire the callback in my code', 'timer', 'timer 5', 'alarm systems for a house', 'the alarm at 3 am', 'alarm on Friday', 'start the timer function', 'set an alarm system up at 5 houses',
       'give me a timer for the web', 'wake me when it is done', 'set the timer of the oven', 'set a timer for 5 to 10 minutes', 'set a timer for 7 am', 'how do I set a timer for 5 minutes', 'the 5 minute timer did not work', 'the 5 minute timer', 'the timer for 5 minutes']) expect([words, timerFrom(words, now)]).toEqual([words, undefined]);
+  });
+
+  it('takes all of them away when the sentence says so', async () => {
+    const say = (words: string) => asked(words, tools), left = () => reminders().map(it => it.what).sort();
+    for (const words of ['delete all reminders', 'cancel all my reminders', 'remove all of my reminders please']) {
+      await say('remind me tomorrow at 9 to call Sam'); await say('set a timer for 5 minutes');
+      const said = await say(words);
+      expect(said, words).toContain('I will not remind you of these:'); expect(said).toContain('call Sam'); expect(said).toContain('time is up');
+      expect(left()).toEqual([]);
+    }
+    expect(await say('delete all reminders')).toContain('There is no such reminder');
+    await say('remind me tomorrow at 9 to call Sam'); await say('remind me tomorrow at 10 to call the bank'); await say('set a timer for 5 minutes'); await say('set a timer for 9 minutes');
+    await say('cancel all timers'); expect(left()).toEqual(['call Sam', 'call the bank']);
+    await askedIn.run(kim, async () => { await say('delete all reminders'); }); // Another chat has none of these.
+    expect(left()).toEqual(['call Sam', 'call the bank']);
+    for (const words of ['delete all reminders from the code', 'remove all the reminder emails', 'do not delete all reminders', 'stop all reminders for an hour', 'turn off all timers for today']) expect(await say(words), words).toBeUndefined();
+    expect(await say('delete all reminders?')).toContain('Which one?'); expect(left()).toEqual(['call Sam', 'call the bank']);
+    await say('cancel all reminders about the bank'); expect(left()).toEqual(['call Sam']);
+    // Who sits at the command line sees those of every chat, and takes only their own away with one sentence.
+    await askedIn.run(kim, async () => { await say('remind me tomorrow at 9 to feed the cat'); });
+    const jobs = scheduler.jobs; scheduler.jobs = undefined;
+    try {
+      expect(await say('delete all reminders')).toMatch(/^I will not remind you of that: call Sam\nOne was set in another chat and stays\./);
+      expect(await say('delete all reminders')).toMatch(/^Nothing was taken away\.\nOne was/);
+    } finally { scheduler.jobs = jobs; }
+    expect(left()).toEqual(['feed the cat']);
   });
 
   it('sets and cancels a timer in plain words, and takes nothing away that is not certain', async () => {

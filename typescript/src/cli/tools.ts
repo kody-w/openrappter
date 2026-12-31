@@ -138,7 +138,7 @@ async function onMember(name: string, given: string[], on: string, seconds: numb
 const stdin = async () => { let all = ''; for await (const part of process.stdin) all += part; return all; };
 
 /** Nothing but the answer may stand on stdout: agents and what they use write there as they like. */
-async function apart<T>(work: () => Promise<T>): Promise<T> {
+export async function apart<T>(work: () => Promise<T>): Promise<T> {
   const { write } = process.stdout;
   process.stdout.write = process.stderr.write.bind(process.stderr) as typeof write;
   try { return await work(); } finally { process.stdout.write = write; }

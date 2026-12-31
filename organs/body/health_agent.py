@@ -25,19 +25,21 @@ TIGHT = 10  # Under this much room an update or a night of logs can fail.
 
 def said(*cmd):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+        it = subprocess.run(cmd, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+        return it.stdout if it.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
-        return ""
+        return None
 
 
 def failing():
     """How many background jobs of this person ended badly; None when nobody can say."""
     if sys.platform == "darwin":
         own = {p.stem for p in (Path.home() / "Library/LaunchAgents").glob("*.plist")}
-        rows = [line.split("\t") for line in said("/bin/launchctl", "list").splitlines()[1:]]
+        rows = [line.split("\t") for line in (said("/bin/launchctl", "list") or "").splitlines()[1:]]
         return sum(1 for r in rows if len(r) == 3 and r[2] in own and r[0] == "-" and r[1].isdigit() and r[1] != "0") if rows else None
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
-        return len(said("systemctl", "--user", "--failed", "--plain", "--no-legend").splitlines())
+        rows = said("systemctl", "--user", "--failed", "--plain", "--no-legend")  # A server may have no session to ask.
+        return None if rows is None else len(rows.splitlines())
     return None
 
 
@@ -49,7 +51,7 @@ class HealthAgent(BasicAgent):
         super().__init__(self.name, self.metadata)
 
     def perform(self, **kwargs):
-        lines, todo = [], []
+        lines, todo, unseen = [], [], []
         disk = shutil.disk_usage(Path.home())
         lines.append(f"Disk: {disk.free / GB:.0f} of {disk.total / GB:.0f} GB free.")
         if disk.free < TIGHT * GB:
@@ -59,18 +61,27 @@ class HealthAgent(BasicAgent):
             lines.append(f"Load: {load:.1f} for {cores} cores.")
             if load > 2 * cores:
                 todo.append("It is very busy.")
+        else:
+            unseen.append("load")
+        free = []
         if sys.platform == "darwin":
-            free = [w for w in said("/usr/bin/memory_pressure", "-Q").split() if w.endswith("%")]
+            free = [w for w in (said("/usr/bin/memory_pressure", "-Q") or "").split() if w.endswith("%")]
             if free:
                 lines.append(f"Memory: {free[-1]} available.")
                 if int(free[-1][:-1]) < 15:
                     todo.append("Memory is short: close what is not needed.")
+        if not free:
+            unseen.append("memory")
         bad = failing()
         if bad:
             lines.append(f"Jobs: {bad} ended badly.")
             todo.append("Jobs look says which.")
         elif bad == 0:
             lines.append("Jobs: none known to fail.")
+        else:
+            unseen.append("background jobs")
+        if unseen:  # "Nothing needs a hand" is only about what was looked at.
+            lines.append(f"Not looked at, this computer does not tell me: {', '.join(unseen)}.")
         return json.dumps({"status": "success", "message": "\n".join(lines + (todo or ["Nothing needs a hand."])), "well": not todo})
 
 

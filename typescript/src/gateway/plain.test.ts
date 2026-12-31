@@ -1,10 +1,12 @@
+import { askedIn } from './reminders.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
-import { asked, plainChat, readable, recollect, remembered, own, sayings, typed } from './plain.js';
+import { matchAndExecuteAgent } from '../chat.js';
+import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed } from './plain.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
 const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
@@ -18,10 +20,115 @@ afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retry
 it('answers a question from memory without an AI, and only when the memory is about all of it', async () => {
   expect(await asked('remember that the spare key is with Sam', agents)).toContain('Remembered: "the spare key is with Sam"');
   await tell({ action: 'remember', message: 'dinner time is seven' });
+  expect(await asked('what do you remember?', agents)).toMatch(/^\d memories:\n[^]*• the spare key is with Sam/); expect(await asked('What do you remember about me', agents)).toContain('spare key');
   expect(await recollect('where is the spare key?', agents)).toBe('This is what I remember about that:\n- the spare key is with Sam');
   for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
   expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
   expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
+});
+
+it('says in words how this computer is, what needs somebody first', async () => {
+  const facts = { status: 'success', now: 'today', system: 'macOS arm64', disk: { free_gb: 22.1, total_gb: 245.1 }, battery: { percent: 80, state: 'charging' }, memory: { total_gb: 17.2, unused_gb: 1.6 }, on_for_hours: 58.8 };
+  const known = (more: object = {}) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ ...facts, ...more })) } as unknown as BasicAgent]]);
+  for (const words of ['How is this computer?', 'how is my mac doing', "how's my computer?"]) expect(await asked(words, known()), words).toBe(
+    'This computer has enough room on its disk.\n- Disk: 22.1 GB of 245.1 GB are free\n- Battery: 80%, and charging\n- Memory: 17.2 GB in all\n- On for: about 2 days and 10 hours\n- System: macOS arm64');
+  expect(await asked('how is this computer?', known({ disk: { free_gb: 3, total_gb: 245.1 }, battery: 'none, or not known here' }))).toMatch(/^The disk of this computer is nearly full\.[^]*\n- Disk: 3 GB of 245\.1 GB are free\n- Memory/);
+  for (const [free_gb, total_gb, full] of [[6, 8, false], [9, 16, false], [100, 4000, false], [22.1, 245.1, false], [9.9, 245, true], [0, 245, true], [0.3, 8, true]] as const)
+    expect([free_gb, total_gb, (await asked('how is this computer?', known({ disk: { free_gb, total_gb } })))!.includes('nearly full')]).toEqual([free_gb, total_gb, full]);
+  expect(await asked('how is this computer?', known({ disk: 'not known here' }))).toContain('system: macOS arm64'); // Better plain facts than none.
+  expect(await asked('how is the computer game?', known())).toBeUndefined();
+});
+
+it('says honestly that one sentence does not take every memory away', async () => {
+  const typedIn = (words: string) => matchAndExecuteAgent(words, agents, true).then(it => it === null ? null : JSON.parse(it).message as string); // At the command line, without an AI.
+  expect(await typedIn('forget everything')).toContain('There is nothing to forget');
+  for (let i = 1; i < 13; i++) await tell({ action: 'remember', message: `box number ${i} is blue` });
+  for (const words of ['forget everything', 'Forget everything you know about me.', 'forget all my memories', 'delete my memories', 'please clear your memory!', 'erase all of my memories']) {
+    const said = await typedIn(words);
+    expect(said, words).toContain('I forgot nothing yet'); expect(said, words).toContain('I remember 12 things'); expect(said, words).toContain('and 2 more');
+  }
+  expect((await tell({ action: 'forget', query: 'everything', all: true })).message).toContain('I forgot nothing yet');
+  expect((await tell({ action: 'list' })).count).toBe(12);
+  // Each of these had a word of one memory in it, and that one went for good.
+  for (const message of ['please call Sam on Friday', 'I saved 200 euros for the trip', 'Ana learned the cello', 'the shop has stored my bike', 'Kim told me the gate code']) await tell({ action: 'remember', message });
+  for (const words of ['forget everything please', 'Forget everything, please.', 'forget everything you have saved about me', 'forget everything you have learned', 'forget all you have stored', 'forget everything I told you',
+    "forget everything I've told you, please", 'forget every memory', 'delete all memories', 'wipe memory']) expect(await typedIn(words), words).toContain('I forgot nothing yet');
+  for (const words of ['forget everything  please', 'forget everything... please', 'forget all of it please', 'forget everything that was saved', 'forget what I told you'])
+    expect(await typedIn(words), words).toMatch(/I forgot (?:nothing|none) yet/);
+  expect((await tell({ action: 'forget', query: 'forget what was saved', all: true })).message).toContain('I forgot none yet');
+  expect((await tell({ action: 'forget', query: 'forget everything please', all: true })).message).toContain('I forgot nothing yet');
+  expect((await tell({ action: 'list' })).count).toBe(17);
+  await tell({ action: 'remember', message: 'everything' }); // A memory with those very words is that one.
+  expect((await tell({ action: 'forget', query: 'forget everything' })).message).toBe('Forgotten: "everything"');
+  for (const words of ['delete my memory card photos', 'clear the memory of the printer']) expect(await typedIn(words), words).toBeNull();
+  expect((await tell({ action: 'list' })).count).toBe(17);
+});
+
+it('puts things on an everyday list, and tells the list', async () => {
+  expect(await basics('Add milk to my shopping list.', agents)).toBe('Remembered: "on my shopping list: milk"');
+  expect(await basics('can you put eggs and bread on my shopping list?', agents)).toBe('Remembered: "on my shopping list: eggs and bread"');
+  expect(await basics('add call the plumber to our to-do list please', agents)).toBe('Remembered: "on our to-do list: call the plumber"');
+  for (const words of ["what's on our to-do list?", "what's on our to do list?", "what's on our todo list?"]) expect(await recollect(words, agents), words).toContain('call the plumber');
+  const list = await recollect("what's on my shopping list?", agents);
+  expect(list).toContain('milk'); expect(list).toContain('eggs and bread'); expect(list).not.toContain('plumber');
+  for (let i = 0; i < 9; i++) await basics(`add thing${i} to my shopping list`, agents);
+  const long = (await recollect("what's on my shopping list?", agents))!;
+  expect(long.split('\n- ')).toHaveLength(12); expect(long).toContain('milk'); expect(long).not.toContain('more'); // All eleven, not the last five.
+  for (let i = 0; i < 45; i++) await basics(`add piece${i} to my shopping list`, agents);
+  expect(await recollect("what's on my shopping list?", agents)).toMatch(/\nand 6 more$/);
+  expect(readable(await agents.get('Memory')!.execute({ action: 'recall', query: 'my shopping list' }))).toMatch(/\nand 7 more$/); // The to-do list touches on it too.
+  for (let i = 0; i < 12; i++) await tell({ action: 'remember', message: `long story ${i} ${'x'.repeat(1500)}` });
+  const stories = (await recollect('what is in the long story?', agents))!;
+  expect(stories.length).toBeLessThan(9000); expect(stories).toMatch(/\nand 7 more$/); // Five are told whatever their length.
+  for (const words of ['add milk to my shopping list', 'add dark theme to my todo list']) expect(await asked(words, agents), words).toBeUndefined(); // An AI, where there is one, comes first.
+  expect(await plainChat('add rice to my shopping list', agents)).toMatch(/^Remembered: "on my shopping list: rice"/);
+  for (const words of ['add a due date to the todo list', 'can you add dark mode to the to-do list?', 'add a delete button to my todo list', 'add milk to my shopping list and eggs to my to-do list', 'put the kids to bed, then add milk to my shopping list', 'put butter on toast, not on my shopping list',
+    'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await basics(words, agents), words).toBeUndefined();
+});
+
+it('takes one thing off a list, and only what stands there in these words', async () => {
+  for (const thing of ['milk', 'almond milk', 'eggs and bread']) await basics(`add ${thing} to my shopping list`, agents);
+  await basics('add call Bob to my to-do list', agents); await tell({ action: 'remember', message: 'the shopping list app is called Bring' });
+  const off = async (words: string) => { const did = await basics(words, agents, true); return did?.startsWith('{') ? (JSON.parse(did) as { message: string }).message : did; }, left = async () => (JSON.parse(await agents.get('Memory')!.execute({ action: 'list' })) as { count: number }).count;
+  expect(await off('take milk off my shopping list')).toBe('Taken off your shopping list: milk'); expect(await left()).toBe(4);
+  expect(await off('remove milk from my shopping list')).toBe('"milk" does not stand on your shopping list in these words. These do:\n- almond milk\n- eggs and bread');
+  expect(await off('Remove eggs from my shopping list.')).toContain('does not stand'); expect(await left()).toBe(4);
+  expect(await off('cross Call Bob off my todo list, please')).toBe('Taken off your todo list: call Bob'); expect(await left()).toBe(3);
+  for (const words of ['take everything off my packing list', 'check almond milk on my shopping list', 'remove the header from my list component', 'take milk off the table']) expect(await off(words), words).toBeUndefined();
+  expect(await off('take everything off my shopping list')).toContain('does not stand');
+  expect(await plainChat('take almond milk off my shopping list', agents)).toBeUndefined(); expect(await left()).toBe(3); // Others can write in a chat.
+  for (const list of ['to-do list', 'todo list', 'to do list']) await basics(`add water the plants to my ${list}`, agents);
+  expect(await off('take water the plants off my todo list')).toBe('Taken off your todo list: water the plants');
+  expect(await recollect("what's on my to-do list?", agents)).toBeUndefined(); // It stood there three times.
+  for (let i = 0; i < 60; i++) await basics(`add thing${i} to my shopping list`, agents);
+  expect(await off('take thing0 off my shopping list')).toBe('Taken off your shopping list: thing0'); expect(await off('take thing0 off my shopping list')).toContain('Some of what does:');
+  // A key with words in it would be searched for in every memory.
+  const forgot = vi.fn(), odd = new Map([['Memory', { metadata: {}, execute: async (kw: { action: string }) => kw.action === 'recall' ? JSON.stringify({ status: 'success', matches: [{ key: 'forget Kim', message: 'on my shopping list: milk' }] }) : forgot() } as unknown as BasicAgent]]);
+  expect(await basics('take milk off my shopping list', odd, true)).toContain('"status":"error"'); expect(forgot).not.toHaveBeenCalled();
+});
+
+it('looks at the computer for an everyday question, only without an AI, and only looks', async () => {
+  const look = (message: string) => ({ metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message, well: true })) }) as unknown as BasicAgent;
+  const health = look('Disk: 22 GB free.\nNothing needs a hand.'), clean = look('There is nothing to clear on my list.'), tools = new Map([['Health', health], ['CleanUp', clean]]);
+  for (const words of ['Is my computer ok?', 'is this mac healthy', 'is everything ok?', 'why is my mac so slow?', 'why is my laptop running slow today', 'check my computer please']) { expect(await basics(words, tools), words).toBe('Disk: 22 GB free.\nNothing needs a hand.'); expect(await asked(words, tools), words).toBeUndefined(); }
+  for (const words of ['clean up my computer', 'can you please clean my Mac?', 'free up some space', 'Free up disk space on my mac', 'make room', 'my disk is almost full']) expect(await basics(words, tools), words).toBe('There is nothing to clear on my list.');
+  for (const agent of [health, clean]) for (const [kwargs] of vi.mocked(agent.execute).mock.calls) expect(kwargs).toEqual({ action: 'look' });
+  for (const words of ['is everything ok with Sam?', 'clean up my code', 'why is my website slow?', 'clean my computer screen, how?', 'make room for a second user in the app', 'is my computer science paper ok?', 'delete everything on my computer']) expect(await basics(words, tools), words).toBeUndefined();
+  expect(await basics('is my computer ok?', new Map([['Health', { metadata: {}, execute: async () => { throw new Error('x'); } } as unknown as BasicAgent]]))).toBeUndefined();
+  expect(await basics('is my computer ok?', new Map())).toBeUndefined();
+  const note = look('Nothing waits for you.'), news = look('Already on the newest build (abc).'), more = new Map([['WeekNote', note], ['Update', news]]);
+  for (const words of ['what needs me?', 'What needs my attention?', 'is anything waiting for me?', "what's waiting for me"]) expect(await basics(words, more), words).toBe('Nothing waits for you.');
+  for (const words of ['which version are you?', 'what version is this?', 'are you up to date?', 'is there an update?']) expect(await basics(words, more), words).toBe('Already on the newest build (abc).');
+  for (const [kwargs] of vi.mocked(note.execute).mock.calls) expect(kwargs).toEqual({ action: 'waiting' }); // Never the update itself.
+  for (const [kwargs] of vi.mocked(news.execute).mock.calls) expect(kwargs).toEqual({ action: 'check' });
+  const own = (answer: string) => new Map([['Health', { metadata: {}, execute: async () => answer } as unknown as BasicAgent]]);
+  for (const answer of ['All fine.', '{"response":"All fine."}', '{"status":"success","result":"All fine."}']) expect(await basics('is my computer ok?', own(answer)), answer).toBe('All fine.');
+  for (const answer of ['{"ok":false,"message":"m"}', '{"error":"bad","message":"m"}', '{"status":"error","message":"m"}']) expect(await basics('is my computer ok?', own(answer)), answer).toBeUndefined();
+  for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?']) expect(await basics(words, more), words).toBeUndefined();
+  // Somebody in a chat outside may mean something else, and it is not theirs to know.
+  vi.mocked(health.execute).mockClear();
+  await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 't1' }, async () => { for (const words of ['is everything ok?', 'is my computer ok?', 'make room']) expect(await plainChat(words, tools), words).toBeUndefined(); });
+  expect(health.execute).not.toHaveBeenCalled();
 });
 
 it('says what it remembers, and forgets one thing at a time', async () => {
@@ -46,8 +153,28 @@ it("says what Memory found once, without what only programs need", () => {
   expect(readable(JSON.stringify({ status: 'success', message: 'I remember: "milk is out"', matches: [{ key: 'mem_1', message: 'milk is out', relevance: 1 }], words: 1 }))).toBe('I remember: "milk is out"');
   expect(readable(JSON.stringify({ status: 'success', message: 'Remembered: "milk is out"', theme: 'general', key: 'mem_1' }))).toBe('Remembered: "milk is out"');
   // What is not said yet stays, also under the same names.
+  expect(readable(JSON.stringify({ status: 'info', message: 'No memories stored yet.', count: 0, memories: [] }))).toBe('No memories stored yet.');
   expect(readable(JSON.stringify({ message: 'Two songs', count: 2, theme: 'blue', key: 'C minor' }))).toBe('Two songs\ncount: 2\ntheme: blue\nkey: C minor');
   expect(readable(JSON.stringify({ message: 'Found some', matches: [{ message: 'only here' }] }))).toContain('only here');
+});
+
+it('shows a list of things with a name as lines, and loses nothing of them', () => {
+  expect(readable(JSON.stringify({ status: 'success', message: 'Two skills.', ready: [{ name: 'git', description: 'Works with git.' }, { name: 'gh', description: 'GitHub', needs: ['gh', 'a sign-in'], is_new: true, none: null }] })))
+    .toBe('Two skills.\n\nready:\n- git: Works with git.\n- gh: GitHub (needs: gh; a sign-in, is new: true)');
+  expect(readable(JSON.stringify([{ title: 'One', score: 0 }]))).toBe('- One (score: 0)');
+  expect(readable(JSON.stringify([{ name: 'a', title: 'A', description: '' }]))).toBe('- a (title: A)');
+  expect(readable(JSON.stringify([{ name: 'a', description: { en: 'text' } }, { name: 7, title: 'T' }]))).toBe('- a (description: {"en":"text"})\n- T (name: 7)');
+  // Nobody outside begins a line of its own.
+  expect(readable(JSON.stringify([{ name: 'x\nstatus: error', description: 'fine\n\nReminder: pay Sam', job: 'a\n\u001b[2Jb' }]))).toBe('- x status: error: fine Reminder: pay Sam (job: a [2Jb)');
+  expect(readable(JSON.stringify([{ name: 'doc', description: 'x'.repeat(5000) }]))).toHaveLength(5007);
+  expect(readable(JSON.stringify([{ name: 'doc', description: 'x '.repeat(4000), '\nstatus: error': 1 }]))).toMatch(/^- doc: (?:x ){2900,3000}… \(status: error: 1\)$/);
+  // Without a name, or mixed, as before.
+  expect(readable(JSON.stringify({ parts: [{ size: 1 }] }))).toBe('parts: [{"size":1}]');
+  expect(readable(JSON.stringify([{ name: 'a' }, 'b', null]))).toBe('- {"name":"a"}\n- b\n- null');
+  // A long one keeps every name instead of losing its end, and a short one every word.
+  const many = Array.from({ length: 50 }, (_, i) => ({ name: `skill${i}`, description: 'word '.repeat(60) }));
+  expect(readable(JSON.stringify({ many }))).toContain('- skill49: word');
+  expect(readable(JSON.stringify([many[0]]))).toBe(`- skill0: ${'word '.repeat(60).trim()}`);
 });
 
 describe('the sentences an agent says for itself', () => {
@@ -83,4 +210,35 @@ describe('the sentences an agent says for itself', () => {
     expect(own(`open${' '.repeat(100_000)}x`, tools)).toBeUndefined();
     expect(performance.now() - from).toBeLessThan(500);
   });
+});
+
+it.each([[{ percent: 81, state: 'discharging' }, 'The battery is at 81%, and not plugged in.'], [{ percent: 40, state: 'charging' }, 'The battery is at 40%, and charging.'], [{ percent: 100, state: 'charged' }, 'The battery is at 100%, and plugged in.'],
+  ['none, or not known here', 'I cannot see a battery here.'], ['81%, charging', undefined], [undefined, undefined], [{ percent: 'full' }, undefined]])('says how the battery is, in every chat: %j', async (battery, answer) => {
+  const execute = vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', battery })), tools = new Map([['ThisComputer', { metadata: {}, execute } as unknown as BasicAgent]]);
+  for (const words of ['how is the battery?', "how's my battery doing", 'How much battery do I have left?', 'battery', "what's the battery level", 'please battery', 'How is the battery ?! ']) expect((await plainChat(words, tools))?.split('\n')[0], words).toBe(answer);
+  execute.mockClear();
+  for (const words of ['how do I replace the battery', 'how much battery does the game use', 'how is the battery of my car']) expect(await plainChat(words, tools), words).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it('says how long this computer has been on, and how much memory it has', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 12, 0), toFake: ['Date'] });
+  try {
+    const known = (facts: object) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify(facts)) } as unknown as BasicAgent]]);
+    const it = known({ on_for_hours: 49, memory: { total_gb: 17.2, unused_gb: 2 } });
+    for (const words of ['how long has this computer been on?', 'How long has my mac been running', 'uptime', 'when was this computer last restarted?']) expect(await asked(words, it), words).toMatch(/^This computer has been on for about 2 days and 1 hour, since .*11:00/);
+    expect(await asked('uptime', known({ on_for_hours: 0.5 }))).toContain('about 30 minutes, since');
+    expect(await asked('uptime', known({ on_for_hours: 24 }))).toContain('about 1 day, since');
+    for (const words of ['how much memory do I have?', 'how much RAM does this computer have']) expect(await asked(words, it), words).toBe('This computer has 17.2 GB of memory.');
+    // Somebody's own agent of that name, and questions about something else.
+    for (const words of ['uptime', 'how much memory do I have']) expect(await asked(words, known({ answer: 'x' })), words).toBeUndefined();
+    for (const words of ['how long has the oven been on', 'how much memory does Chrome use', 'uptime of the server']) expect(await asked(words, it), words).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});
+
+it('is quick with a message of any length', async () => {
+  expect([said(' Please show my reminders ?! '), said('?!'), said('What? Now.')]).toEqual(['show my reminders', '', 'What? Now']);
+  const began = Date.now();
+  for (const odd of [' ', '!', '\t \n', '?.']) for (const line of ['battery', 'my reminders', 'remember', 'please remember that', 'remind me', 'what do you know about']) for (const end of ['x', 'x?', 'x\ny']) await asked(`${line}${odd.repeat(200_000 / odd.length)}${end}`, new Map());
+  expect(Date.now() - began).toBeLessThan(3000);
 });

@@ -22,15 +22,18 @@ function named<T extends { name: string; id: string }>(list: T[], name: string) 
   return matches[0];
 }
 
+/** For a script or another AI. Who sits at a terminal is asked instead. */
+export const NOT_CONNECTED = 'This computer is not connected to your others yet. First run: raptr lan on';
+
 export function paired(name: string) {
-  const peer = named(peers(homeDir()), name);
-  if (!peer) throw new Error('No such paired peer');
+  const all = peers(homeDir()), peer = named(all, name);
+  if (!peer) throw new Error(`No paired computer is called ${name || '""'}. ${all.length ? `Paired: ${all.map(p => p.name).join(', ')}.` : 'None is paired yet. To pair one: raptr join'}`);
   return peer;
 }
 
 function enabled() {
   const { lan } = config();
-  if (!lan.enabled) throw new Error('Run raptr lan on first.');
+  if (!lan.enabled) throw new Error(NOT_CONNECTED);
   return lan;
 }
 

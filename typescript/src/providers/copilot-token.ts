@@ -20,6 +20,14 @@ const TOKEN_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 
 export class CopilotAccessDenied extends Error {}
 
+/** Was it the sign-in that was refused? Only then does a new one help: not when GitHub is out, a model is gone, or a number such as 403
+ * stands in what the service sent back with it. */
+export function signInRefused(error: unknown): boolean {
+  if (error instanceof CopilotAccessDenied) return true;
+  const said = (error instanceof Error ? error.message : String(error)).split(' \u2014 ')[0];
+  return !/local model/i.test(said) && /\bHTTP 40[13]\b|does not have Copilot/.test(said);
+}
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface CachedCopilotToken {

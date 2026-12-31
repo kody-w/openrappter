@@ -71,6 +71,19 @@ it('a file taken out, changed or put in counts for the next question, and an upd
   expect(readFileSync(health, 'utf8')).toContain('All is mine.');
 });
 
+it('Jobs does not call it well when this computer cannot be asked', () => {
+  const look = (stdout: string, code: number, more = '') => { const r = spawnSync('python3', ['-c', `import sys, json, os, types; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+import jobs_agent as j
+sys.platform = "linux"; j.shutil.which = lambda c: c
+${more}
+j.run = lambda *a: types.SimpleNamespace(stdout=${JSON.stringify(stdout)}, returncode=${code})
+print(j.JobsAgent().perform())`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return JSON.parse(r.stdout) as { status: string; message: string }; };
+  expect(look('', 1)).toMatchObject({ status: 'error', message: expect.stringMatching(/I do not know whether one fails\. This looks in more places: raptr device$/) });
+  expect(look('', 0)).toMatchObject({ status: 'success', message: 'No background job is known to fail.' });
+  expect(look('backup.service loaded failed failed Backup\n', 0).message).toBe('1 background job ended badly.\n- backup.service: systemd says it failed\nTo start one again: Jobs restart, with its name. It asks first.');
+  expect(look('a.service x\nb.service x\n', 0, 'os.environ["OPENRAPPTER_FOR_MEMBER"] = "1"').message).toBe('2 background jobs ended badly.'); // How many, not which.
+});
+
 it('a file can take the place of an agent that came with OpenRappter, which comes back when the file goes', async () => {
   class Shell extends BasicAgent { constructor() { super('Shell', { name: 'Shell', description: 'built in', parameters: { type: 'object', properties: {}, required: [] } }); } async perform() { return 'built in'; } }
   const shell = new Shell(), file = join(rapp, 'agents', 'shell_agent.py');
@@ -241,3 +254,17 @@ posix('another computer of the pack hears how much, never what or where', async 
     expect(said).not.toMatch(/diary|letters|token/); expect(said).not.toContain(home);
   }
 }, 60_000);
+
+it('Health names what this computer does not tell it, and leaves nothing out in silence', () => {
+  const look = (before: string) => { const r = spawnSync('python3', ['-c', `import sys, json, os; sys.path.insert(0, ${JSON.stringify(join(__dirname, '../../../organs/body'))})
+import health_agent as h
+h.said = lambda *a: None
+${before}
+print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return r.stdout; };
+  expect(look('sys.platform = "win32"\nif hasattr(os, "getloadavg"): del os.getloadavg')).toMatch(/^Disk: [^]*Not looked at, this computer does not tell me: load, memory, background jobs\./);
+  const linux = 'sys.platform = "linux"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.shutil.which = lambda c: c\n';
+  expect(look(linux)).toContain('does not tell me: memory, background jobs.'); // No session to ask.
+  expect(look(`${linux}h.said = lambda *a: ""`)).toContain('Jobs: none known to fail.');
+  const mac = look('sys.platform = "darwin"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.said = lambda c, *a: "free percentage: 68%" if "pressure" in c else "PID\\tStatus\\tLabel\\n-\\t0\\tx"');
+  expect(mac).toContain('Memory: 68% available.'); expect(mac).not.toContain('Not looked at');
+});

@@ -49,7 +49,7 @@ export function registerNeedsCommand(program: Command): void {
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list', { isDefault: true }).description('Open approval cards').action(async () => {
     const open = await listOpen();
-    if (!open.length) return console.log('No open cards.');
+    if (!open.length) return console.log('Nothing waits for your answer.');
     for (const c of open) {
       console.log(`${c.id}  ${c.title}${c.ctx ? `  (${c.ctx.replace(/\s+/g, ' ').slice(0, 80)})` : ''}`);
       c.opts.forEach((o, i) => console.log(`    ${i + 1}. ${o.label}`));
@@ -57,13 +57,14 @@ export function registerNeedsCommand(program: Command): void {
   });
   needs.command('show <id>').description('One card as JSON').action(async (id: string) => {
     const card = await get(id);
-    if (!card) { process.exitCode = 1; return console.error('No such card'); }
+    if (!card) { process.exitCode = 1; return console.error(`There is no card ${id}. Those that wait: raptr needs`); }
     console.log(JSON.stringify(card));
   });
   needs.command('answer <id> <choice>').description('Choose an option number or record a text reply')
     .option('--by <name>', 'Who answered', 'cli')
     .action(async (id: string, choice: string, opts: { by: string }) => {
       if (!/^\d+$/.test(choice.trim())) {
+        if (!await get(id)) throw new Error(`There is no card ${id}. Those that wait: raptr needs`);
         await recordText(id, choice);
         return console.log(`Recorded text for ${id}; no option selected.`);
       }

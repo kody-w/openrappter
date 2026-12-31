@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig } from '../../env.js';
+import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig, configFault, changeConfig } from '../../env.js';
 
 let tmpDir: string;
 
@@ -146,6 +146,56 @@ describe('saveConfig', () => {
     await saveConfig(original, file);
     const loaded = await loadConfig(file);
     expect(loaded).toEqual(original);
+  });
+
+  it('leaves nothing half written beside it', async () => {
+    const file = path.join(tmpDir, 'config.json');
+    await Promise.all([1, 2, 3].map(n => saveConfig({ n }, file)));
+    expect(await fs.readdir(tmpDir)).toEqual(['config.json']);
+    expect([1, 2, 3]).toContain((await loadConfig(file)).n);
+  });
+});
+
+describe('configFault', () => {
+  it('tells settings that cannot be read from none', async () => {
+    const file = path.join(tmpDir, 'config.json');
+    expect(await configFault(file)).toBeUndefined();
+    for (const [text, fault] of [['', 'it is empty'], ['{"a":1}', undefined], ['{"a":1', 'it is not valid JSON'], ['{"key":"hidden" // mine\n}', 'it is not valid JSON'], ['[]', 'it holds no settings'], ['null', 'it holds no settings']] as const) {
+      await fs.writeFile(file, text);
+      expect(await configFault(file), text).toBe(fault);
+    }
+  });
+
+  it('changes one thing, begins anew in an empty file, and leaves what it cannot read', async () => {
+    const file = path.join(tmpDir, 'config.json');
+    await fs.writeFile(file, ' ');
+    expect(await changeConfig(() => ({ a: 1 }), file)).toBeUndefined();
+    expect(await changeConfig(now => ({ b: now.a }), file)).toBeUndefined();
+    expect(await loadConfig(file)).toEqual({ a: 1, b: 1 });
+    await fs.writeFile(file, '{ // mine\n}');
+    expect(await changeConfig(() => ({ a: 1 }), file)).toBe('it is not valid JSON');
+    expect(await fs.readFile(file, 'utf8')).toBe('{ // mine\n}');
+    await fs.rm(file); await fs.mkdir(file); // It is there and cannot be read: a reason, never an error in the middle of setup.
+    expect(await changeConfig(() => ({ a: 1 }), file)).toMatch(/^E[A-Z]+$/);
+  });
+
+  it.skipIf(process.platform === 'win32')('never makes a file look private that was not, or open that was', async () => {
+    const { save } = await import('../../lan/peers.js');
+    const file = path.join(tmpDir, 'config.json'), mode = async () => ((await fs.stat(file)).mode & 0o777).toString(8);
+    await saveConfig({}, file); expect(await mode()).toBe('600');
+    for (const m of [0o666, 0o644, 0o600]) {
+      await fs.chmod(file, m);
+      await saveConfig({ m }, file); expect(await mode()).toBe(m.toString(8));
+      save(file, '{}'); expect(await mode()).toBe(m.toString(8));
+    }
+    const real = path.join(tmpDir, 'real.json'); // A link stays a link: a stand-in's command does not count from one.
+    await fs.rename(file, real); await fs.symlink(real, file);
+    save(file, '{"by":"save"}'); expect(await loadConfig(real)).toEqual({ by: 'save' });
+    await saveConfig({ by: 'saveConfig' }, file); expect(await loadConfig(real)).toEqual({ by: 'saveConfig' });
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true);
+    const other = path.join(tmpDir, 'peers.json');
+    await fs.writeFile(other, '[]'); await fs.chmod(other, 0o644); save(other, '[]');
+    expect((await fs.stat(other)).mode & 0o777).toBe(0o600);
   });
 });
 

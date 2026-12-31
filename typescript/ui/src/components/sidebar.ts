@@ -4,6 +4,7 @@
 
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { fields } from './fields.js';
 
 export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'accounts' | 'waiting';
 
@@ -18,7 +19,7 @@ interface NavItem {
 
 @customElement('openrappter-sidebar')
 export class OpenRappterSidebar extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host {
       position: fixed;
       left: 0;
@@ -132,7 +133,7 @@ export class OpenRappterSidebar extends LitElement {
     .footer a:hover {
       text-decoration: underline;
     }
-  `;
+  `, fields];
 
   @property({ type: String })
   currentView: View = 'chat';

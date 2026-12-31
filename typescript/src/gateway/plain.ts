@@ -1,5 +1,6 @@
+import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
+import { askedIn, cancels, isReminder, reminders, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
@@ -91,19 +92,44 @@ export function typed(line: string, tools: Tools): Command | undefined {
 
 const line = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) && value.every(v => typeof v !== 'object') ? value.join('; ') : JSON.stringify(value);
 const plain = (name: string) => name.replace(/_/g, ' ');
+/** The most that readable() shows. */
+const MOST = 6000;
+/** Words from outside on one line: a break or a control sign in them could look like a line of OpenRappter's own. */
+const flat = (value: unknown) => line(value).replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+const short = (text: string, most: number) => text.length > most ? `${text.slice(0, most).replace(/\s+\S*$/, '')} …` : text;
+/** "- git: Work with git (needs: gh)". Undefined for a list whose things have no name. */
+function named(list: unknown, most = Infinity): string | undefined {
+  if (!Array.isArray(list) || !list.length) return;
+  const lines = list.map(one => {
+    if (!one || typeof one !== 'object' || Array.isArray(one)) return;
+    const { description, ...more } = one as Record<string, unknown>, key = ['name', 'title'].find(k => typeof more[k] === 'string' && flat(more[k]));
+    if (!key) return;
+    const called = flat(more[key]), told = typeof description === 'string' ? flat(description) : '';
+    delete more[key];
+    if (!told) more.description = description;
+    const rest = Object.entries(more).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${flat(plain(k))}: ${flat(v)}`).join(', ');
+    return `- ${called}${told ? `: ${short(told, most)}` : ''}${rest ? ` (${rest})` : ''}`;
+  });
+  if (!lines.every(Boolean)) return;
+  // Too long as a whole, its end would be cut off. Then rather the descriptions, each by its share, so that every name stays.
+  const text = lines.join('\n');
+  return text.length > MOST && most === Infinity ? named(list, Math.max(90, Math.floor(MOST / list.length) - 100)) : text;
+}
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {
   const text = String(result ?? '').trim();
   let it: unknown;
   try { it = JSON.parse(text); } catch { return text || 'Done.'; }
   if (!it || typeof it !== 'object') return line(it);
-  if (Array.isArray(it)) return it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.';
+  if (Array.isArray(it)) return named(it) ?? (it.map(v => `- ${line(v)}`).join('\n') || 'Nothing.');
   const o = it as Record<string, unknown>, said = ['message', 'response', 'answer', 'result', 'output', 'content'].map(k => o[k]).find(v => typeof v === 'string' && v.trim());
+  // An agent that told all of it in words. The parts are for programs then.
+  if (o.message_has_all === true && said === o.message && o.status === 'success' && !o.error && o.ok !== false) return String(said).slice(0, MOST);
   // What Memory found stands in its words already; the rest is for programs.
   const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
-  const forPrograms = String(o.key).startsWith('mem_') || o.duplicate === true || Object.values(o).some(again);
-  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
-  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000) || 'Done.';
+  const forPrograms = String(o.key).startsWith('mem_') || Array.isArray(o.memories) && !o.memories.length && o.count === 0 || o.duplicate === true || Object.values(o).some(again);
+  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'more', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : named(v) ? `\n${plain(k)}:\n${named(v)}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MOST) || 'Done.';
 }
 
 /** Do what was named. Undefined when nothing was. */
@@ -124,52 +150,162 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  const did = await asked(text, agents);
+  const did = await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 
 /** A question is answered from memory only when all it is about stands in one memory. That need not be the answer, so whoever
  * asked in a chat still gets one from the AI later. */
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
-  const found = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? (await remembered(text, agents)).filter(m => m.all) : [];
-  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}` : undefined;
+  const known = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? await remembered(text, agents) : [], found = known.filter(m => m.all), more = found[0]?.more;
+  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}${more ? `\nand ${more} more` : ''}` : undefined;
 }
 
 /** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
-export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean }[]> {
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; more?: number }[]> {
   try {
-    const { matches = [], words = 0 } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number };
-    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1 }));
+    const { matches = [], words = 0, more } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number; more?: number };
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, ...(more ? { more } : {}) }));
   } catch { return []; }
 }
 
+/** "My timers", "what reminders do I have?", "are there any alarms set". */
+const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
   const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
-    : /^\s*(?:(?:what are|list|show(?: me)?) )?my (?:reminders|timers|alarms)[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+    : LIST.test(text) ? { action: 'list' } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 
 /** About its own week, and the note that tells it: for whoever sits here, not for a chat that others can write in. */
 function ofTheWeek(text: string): string | undefined {
   if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return;
-  const words = text.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  const words = said(text);
   return /^what (?:happened|did you do|have you done) (?:this|in the (?:last|past)|the (?:last|past)) week$/i.test(words) ? 'tell'
     : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
 }
 
+/** A sentence without "please" and the marks at its end. From the end, letter by letter: as a pattern it took 30 seconds for a message with 200,000 spaces. */
+export function said(text: string): string {
+  let end = text.length;
+  while (end && /[?.!\s]/.test(text[end - 1])) end--;
+  return text.slice(0, end).trimStart().replace(/^please\s+/i, '');
+}
+
+const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i;
+const ON_FOR = /^(?:how long (?:has|have) (?:this|the|my) (?:computer|mac|pc|laptop) been (?:on|up|running)|when was (?:this|the|my) (?:computer|mac|pc|laptop) (?:last )?(?:restarted|started|switched on)|(?:what(?:'s|’s| is) (?:the|my) )?uptime)$/i;
+const MEMORY = /^how much (?:ram|memory) (?:do i have|does (?:this|the|my) (?:computer|mac|pc|laptop) have)$/i;
+const HOW = /^how(?:'s|’s| is) (?:this|the|my) (?:computer|mac|pc|laptop)(?: doing)?$/i;
+type Facts = { system?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown }; battery?: { percent?: unknown; state?: unknown } | string; memory?: { total_gb?: unknown }; on_for_hours?: unknown };
+const onFor = (hours: number) => {
+  const minutes = Math.round(hours * 60), n = (count: number, what: string) => count ? [`${count} ${what}${count === 1 ? '' : 's'}`] : [];
+  return { minutes, words: (minutes < 60 ? n(minutes || 1, 'minute') : [...n(Math.floor(minutes / 1440), 'day'), ...n(Math.floor(minutes % 1440 / 60), 'hour')]).join(' and ') };
+};
+const power = (it: Facts['battery']) => typeof it === 'object' && typeof it?.percent === 'number' ? `${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}` : undefined;
+/** The whole of it, for a person: what may need them first. Only what is known is said. */
+function wholly(it: Facts): string | undefined {
+  const { free_gb: free, total_gb: total } = it.disk ?? {}, room = typeof free === 'number' && typeof total === 'number' && free >= 0 && total > 0 ? { free, total } : undefined, full = room && room.free < 10 && room.free < room.total * 0.1;
+  const lines = [
+    ...room ? [`Disk: ${room.free} GB of ${room.total} GB are free`] : [], ...power(it.battery) ? [`Battery: ${power(it.battery)}`] : [],
+    ...typeof it.memory?.total_gb === 'number' ? [`Memory: ${it.memory.total_gb} GB in all`] : [],
+    ...typeof it.on_for_hours === 'number' ? [`On for: about ${onFor(it.on_for_hours).words}`] : [], ...typeof it.system === 'string' ? [`System: ${it.system}`] : [],
+  ];
+  if (!room || lines.length < 2) return; // Somebody's own agent of that name can answer in another way.
+  return `${full ? 'The disk of this computer is nearly full. Everything needs some room to work.' : 'This computer has enough room on its disk.'}\n${lines.map(line => `- ${line}`).join('\n')}`;
+}
+/** What this computer knows of itself, in a sentence: battery, how long it has been on, how much memory is in it. */
+async function ofThisComputer(text: string, agents: Tools): Promise<string | undefined> {
+  const words = said(text);
+  if (HOW.test(words)) try { return wholly(JSON.parse(await agents.get('ThisComputer')!.execute({})) as Facts); } catch { return; }
+  if (ON_FOR.test(words) || MEMORY.test(words)) try {
+    const it = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { on_for_hours?: unknown; memory?: { total_gb?: unknown } };
+    if (MEMORY.test(words)) return typeof it.memory?.total_gb === 'number' ? `This computer has ${it.memory.total_gb} GB of memory.` : undefined;
+    if (typeof it.on_for_hours !== 'number') return;
+    const { minutes, words: long } = onFor(it.on_for_hours);
+    return `This computer has been on for about ${long}, since ${spoken(new Date(Date.now() - minutes * 60_000))}.`;
+  } catch { return; }
+  if (!BATTERY.test(words)) return;
+  try {
+    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
+    const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as Facts;
+    if (typeof it === 'string') return it.startsWith('none') ? 'I cannot see a battery here.' : undefined;
+    return power(it) && `The battery is at ${power(it)}.`;
+  } catch { return; }
+}
+
+/** "Add milk to my shopping list": the everyday lists of a person, kept as memories. "The" to-do list is often one in a program. */
+const LISTS = '(?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list';
+const LISTED = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
+/** "Take milk off my shopping list", "remove milk from my shopping list". */
+const TAKEN = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:take|remove|delete|cross|tick|check)\s+(?:off\s+)?(\S[^\n]{0,200}?)\s+(?:off(?: of)?|from)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
+/** Two wishes in one sentence, and work on a program. */
+const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
+
+const same = (text: string) => text.toLowerCase().replace(/\bto[- ]do\b/g, 'todo').replace(/\s+/g, ' ').trim();
+/** Takes off only what stands there in just these words, and else says what does: "milk" is not "almond milk". What did not work is said as an error. */
+async function takenOff(thing: string, whose: string, list: string, agents: Tools): Promise<string | undefined> {
+  const memory = agents.get('Memory')!, on = same(`on ${whose} ${list}: `), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim();
+  const look = async (query: string) => { const { matches = [], more = 0 } = JSON.parse(await memory.execute({ action: 'recall', query })) as { matches?: { key: string; message: string }[]; more?: number }; return { there: matches.filter(m => same(m.message).startsWith(on)), more }; };
+  const your = `${whose === 'my' ? 'your' : 'our'} ${list}`, no = (message: string) => JSON.stringify({ status: 'error', message });
+  // Asked for with its own words, it is among the first, however long the list is. Written "to-do" and "todo", it can stand there twice.
+  const its = (await look(`${whose} ${list} ${thing}`)).there.filter(m => same(what(m)) === same(thing));
+  if (!its.length) {
+    const { there, more } = await look(`${whose} ${list}`);
+    return there.length ? no(`"${thing}" does not stand on ${your} in these words. ${more ? 'Some of what does' : 'These do'}:\n${there.map(what).sort((a, b) => a.localeCompare(b)).map(one => `- ${one}`).join('\n')}`) : undefined; // It may stand in a memory of another shape, or nowhere.
+  }
+  for (const { key } of its) {
+    if (!/^[\w-]+$/.test(key)) return no(`I could not take "${thing}" off ${your}.`); // Other words would be looked for in every memory.
+    const did = JSON.parse(await memory.execute({ action: 'forget', query: key })) as { status?: unknown };
+    if (did.status !== 'success') return no(`I could not take "${thing}" off ${your}.`);
+  }
+  return `Taken off ${your}: ${what(its[0])}`;
+}
+
+const MACHINE = '(?:my|this|the) (?:computer|mac|macbook|pc|laptop|machine)';
+/** What people say of their computer, and which look answers it. Each only looks. With an AI there, it can ask further. */
+const USUAL: [RegExp, string, Record<string, unknown>?][] = [
+  [new RegExp(`^(?:is ${MACHINE} (?:doing )?(?:ok|okay|well|healthy|fine|all right|alright)|is everything (?:ok|okay|fine|all right|alright)(?: with ${MACHINE})?|why is ${MACHINE} (?:so |running )*slow(?: today| now| right now)?|check ${MACHINE})$`, 'i'), 'Health'],
+  [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
+  [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
+  [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
+];
+const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
+
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text); };
+/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
+ * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
+export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
+  const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look[1]); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
+  if (agent) {
+    const did = await agent.execute(look?.[2] ?? { action: 'look' }).catch(() => '{"status":"error"}');
+    let it: Record<string, unknown> | null | undefined;
+    try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
+    if (it?.status === 'error' || it?.error || it?.ok === false) return;
+    return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
+  }
+  if (!agents.has('Memory')) return;
+  const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
+  if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }
+  const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
+  if (!thing || NOT_LISTED.test(thing)) return;
+  const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: `on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}` }));
+  return /^\s*(?:status|error): error/im.test(did) ? undefined : did;
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
-  const said = await reminded(text, agents);
-  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const reminder = await reminded(text, agents);
+  if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
   if (told) return readable(told);
-  const sum = reckon(text);
+  const sum = reckon(text) ?? await ofThisComputer(text, agents);
   if (sum) return sum;
   const words = text.trim()
-    .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
+    .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
+    .replace(/^what do you remember(?: about me)?(?: so far)?\s*\??$/i, 'Memory list')
+    .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
   const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);
   if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;

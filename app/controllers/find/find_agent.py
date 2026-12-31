@@ -127,7 +127,8 @@ def signed_in():
         out.append({"tool": "copilot", "name": "brainstem", "own_folder": H(".brainstem"), "token_file": g, "rank": 2})
     try:   # an Ollama already here: its small helpers are on-device accounts. Read-only: nothing is downloaded or started.
         host = "http://" + os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").replace("http://", "")
-        fit = [m for m in json.load(urllib.request.urlopen(host + "/api/tags", timeout=3)).get("models", []) if (m.get("size") or 0) <= 6e9]
+        fit = [m for m in json.load(urllib.request.urlopen(host + "/api/tags", timeout=3)).get("models", []) if (m.get("size") or 0) <= 6e9
+               and not re.search(r"[:-]cloud$", m.get("name") or "", re.I)]   # one of Ollama's cloud is tiny here, and is no helper on this computer
         if fit:   # one helper: the biggest one that fits, not every model it has
             m = max(fit, key=lambda m: m.get("size") or 0)
             out.append({"tool": "ollama", "name": m["name"], "own_folder": "", "helper": m["name"], "rank": 3})

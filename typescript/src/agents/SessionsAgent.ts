@@ -106,7 +106,7 @@ export class SessionsAgent extends BasicAgent {
     if (!this.sessionAccessor) {
       return JSON.stringify({
         status: 'error',
-        message: 'Session accessor not available',
+        message: 'I cannot read the saved chats from here. They are on the Chat page: raptr --web',
       });
     }
 
@@ -124,7 +124,7 @@ export class SessionsAgent extends BasicAgent {
     if (!this.sessionAccessor) {
       return JSON.stringify({
         status: 'error',
-        message: 'Session accessor not available',
+        message: 'I cannot read the saved chats from here. They are on the Chat page: raptr --web',
       });
     }
 
@@ -153,7 +153,7 @@ export class SessionsAgent extends BasicAgent {
     if (!this.sessionAccessor) {
       return JSON.stringify({
         status: 'error',
-        message: 'Session accessor not available',
+        message: 'I cannot read the saved chats from here. They are on the Chat page: raptr --web',
       });
     }
 
@@ -183,7 +183,7 @@ export class SessionsAgent extends BasicAgent {
     if (!this.sessionAccessor) {
       return JSON.stringify({
         status: 'error',
-        message: 'Session accessor not available',
+        message: 'I cannot read the saved chats from here. They are on the Chat page: raptr --web',
       });
     }
 
@@ -201,7 +201,7 @@ export class SessionsAgent extends BasicAgent {
     if (!this.sessionAccessor) {
       return JSON.stringify({
         status: 'error',
-        message: 'Session accessor not available',
+        message: 'I cannot read the saved chats from here. They are on the Chat page: raptr --web',
       });
     }
 

@@ -16,6 +16,23 @@ const real = (home: string): Asks => ({ cards: () => listOpen(home), device: asy
 const count = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 
+/** What waits for the person. */
+async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[]): Promise<{ waits: string[]; titles: string[] }> {
+  let titles: string[] = [];
+  const waits: string[] = [];
+  await from('the questions for you', async () => { titles = (await asks.cards()).map(card => card.title); const open = titles.length; if (open) waits.push(`${count(open, 'question waits', 'questions wait')} for your answer: raptr needs`); });
+  await from('the background jobs of this computer', async () => { const { bad, all } = await asks.device(); if (!all) blind.push('some background jobs of this computer'); if (bad) waits.push(`${count(bad, 'background job fails or hangs', 'background jobs fail or hang')}: raptr device`); });
+  return { waits, titles };
+}
+/** Only that, with what is asked. It says so when it could not look: "nothing" would be a guess then. */
+export async function needsYou(home: string, asks = real(home)): Promise<string> {
+  const blind: string[] = [], from = async (what: string, tell: () => void | Promise<void>) => { try { await tell(); } catch { blind.push(what); } };
+  const { waits, titles } = await waiting(from, asks, blind), asked = titles.slice(0, 5).map(title => `    ${title.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 120) || '(no title)'}`);
+  if (titles.length > 5) asked.push(`    and ${titles.length - 5} more`);
+  const lines = waits.flatMap((one, n) => [`- ${one}`, ...n === 0 ? asked : []]);
+  return [lines.length ? `Needs you:\n${lines.join('\n')}` : blind.length ? '' : 'Nothing waits for you.', blind.length ? `Could not be read this time: ${blind.join(', ')}.` : ''].filter(Boolean).join('\n');
+}
+
 /** `worth`: something in it is news for the person. That it renewed itself, as it always does, is none. */
 export async function week(home: string, now = new Date(), asks = real(home), since = now.getTime() - WEEK): Promise<{ text: string; worth: boolean }> {
   const until = now.getTime(), lines: string[] = [], blind: string[] = [];
@@ -55,9 +72,7 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     const known = (n: number) => Object.keys((frames[n]?.payload.is as unknown as Being | undefined)?.learned ?? {}), before = known(Math.max(0, first - 1)), learned = known(frames.length - 1).filter(name => !before.includes(name));
     if (learned.length) news(`Learned: ${learned.slice(0, 5).map(name => name.replace(/_/g, ' ')).join(', ')}${learned.length > 5 ? ` and ${learned.length - 5} more` : ''}.`);
   });
-  const waits: string[] = [];
-  await from('the questions for you', async () => { const open = (await asks.cards()).length; if (open) waits.push(`${count(open, 'question waits', 'questions wait')} for your answer: raptr needs`); });
-  await from('the background jobs of this computer', async () => { const { bad, all } = await asks.device(); if (!all) blind.push('some background jobs of this computer'); if (bad) waits.push(`${count(bad, 'background job fails or hangs', 'background jobs fail or hang')}: raptr device`); });
+  const { waits } = await waiting(from, asks, blind);
   if (waits.length) news(`Needs you:\n${waits.map(one => `- ${one}`).join('\n')}`);
   if (blind.length) lines.push(`Could not be read this time: ${blind.join(', ')}.`);
   return { worth, text: lines.length ? `What happened on this computer, ${day(since)} to ${day(until)}\n\n${lines.join('\n')}` : 'Nothing was sorted, mended or learned this week, and nothing waits for you.' };

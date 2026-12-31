@@ -8,6 +8,11 @@ import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 import type { ConnectionInfo } from '../types.js';
 
+/** What OpenRappter's own programs call themselves when they connect. */
+const known: Record<string, string> = {
+  'openrappter-ui': 'The dashboard, in another window', 'openrappter-bar': 'The menu bar app', tui: 'raptr in a terminal',
+};
+
 @customElement('openrappter-devices')
 export class OpenRappterDevices extends LitElement {
   static styles = css`
@@ -144,6 +149,15 @@ export class OpenRappterDevices extends LitElement {
     this.loading = false;
   }
 
+  /** Who it is, in words: what it calls itself, or what kind of program it says it is. */
+  private name({ id, client, deviceId, deviceType }: ConnectionInfo): string {
+    if (id === gateway.connId) return 'This page';
+    const said = client?.id ?? '';
+    if (Object.hasOwn(known, said)) return known[said];
+    const other = client?.name ?? deviceId ?? deviceType ?? said;
+    return other ? `A program that calls itself "${other}"` : 'A page or program that gives no name';
+  }
+
   private formatAgo(ts: string): string {
     const diff = Date.now() - new Date(ts).getTime();
     const sec = Math.round(diff / 1000);
@@ -175,7 +189,7 @@ export class OpenRappterDevices extends LitElement {
                 (d) => html`
                   <div class="device-card">
                     <div class="device-main">
-                      <div class="device-title">${d.deviceId ?? d.deviceType ?? 'A page or program that gives no name'}</div>
+                      <div class="device-title">${this.name(d)}</div>
                       <div class="device-sub">${d.id}</div>
                       <div class="chip-row">
                         <span class="chip ${d.authenticated ? 'auth' : 'unauth'}">

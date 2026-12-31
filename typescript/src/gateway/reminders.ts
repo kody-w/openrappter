@@ -21,14 +21,26 @@ export const MOST = 100;
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 export const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const month = MONTHS.map(m => m === 'may' ? m : `${m.slice(0, 3)}(?:${m.slice(3)})?`).join('|').replace('sep(?:tember)?', 'sep(?:t(?:ember)?)?');
-const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)) (?:(?<bare2>\d{1,2})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
+/** Numbers as people say them, and as a microphone often writes them down. */
+const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, 'twenty-five': 25, 'twenty five': 25, thirty: 30, 'thirty-five': 35, 'thirty five': 35, forty: 40, 'forty-five': 45, 'forty five': 45, fifty: 50, 'fifty-five': 55, 'fifty five': 55, sixty: 60, ninety: 90, 'half an': 0.5, 'half a': 0.5, 'a quarter of an': 0.25, 'a couple of': 2 };
+const number = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word);
+const oneOf = (all: string[]) => all.sort((a, b) => b.length - a.length).join('|');
+const inWords = (from: number, to: number, step = 1) => oneOf(Object.keys(NUMBERS).filter(word => !/^(?:an?|half)\b/.test(word) && NUMBERS[word] >= from && NUMBERS[word] <= to && NUMBERS[word] % step === 0));
+const HOUR = inWords(1, 12);
+/** What is left begins with a time in words: "nine to five pm" is a stretch, not nine o'clock to do "five pm". */
+const TIME_LEFT = new RegExp(String.raw`^(?!one to one\b)(?:(?:${HOUR})(?: (?:${inWords(10, 55, 5)}|to)(?![\w-])| ?o'?clock| ?[ap]\.?m\b|$)|(?:half|(?:a )?quarter|${inWords(5, 25, 5)}) (?:past|to) |(?:noon|midnight)\b)`, 'i');
+// Figures and words are not mixed around "to": "at 9 to one to one with Kim" is no nine minutes to one.
+const TIME = String.raw`(?:(?:at |@ ?)?(?:(?<hour>\d{1,2})(?:[:.](?<minute>\d{2}))? ?(?<half>[ap]\.?m\b\.?)|(?<hour24>\d{1,2})[:.](?<minute24>\d{2})(?: ?h)?|(?<word>noon|midnight))|at (?<past>half past|(?:a )?quarter (?:past|to)|\d{1,2} (?:past|to)(?= (?:\d|noon|midnight))|(?:${inWords(5, 25, 5)}) (?:past|to)) (?:(?<bare2>\d{1,2}|${HOUR})(?: ?(?<half2>[ap]\.?m\b\.?))?|(?<word2>noon|midnight))|at (?<bare>\d{1,2})(?: ?o'?clock)?|at (?<spoken>${HOUR})(?: (?<minutes>${inWords(10, 55, 5)})| ?o'?clock)?(?: ?(?<half3>[ap]\.?m\b\.?))?)(?: in the (?<part3>morning|afternoon|evening)| at (?<late>night))?`;
 const DAY = String.raw`(?:(?<near>today|tonight|tomorrow(?: (?<part>morning|afternoon|evening|night))?|this (?<now>morning|afternoon|evening))|(?:on |next |this )?(?<weekday>${DAYS.join('|')})(?: (?<part2>morning|afternoon|evening|night))?|(?:on )?(?:the )?(?:(?<m1>${month})\.? (?<d1>\d{1,2})(?:st|nd|rd|th)?|(?<d2>\d{1,2})(?:st|nd|rd|th)?(?: of)? (?<m2>${month})\b\.?)(?:,? (?<year>20\d{2}))?|(?:on )?(?<iso>20\d{2}-\d{2}-\d{2}))`;
-const SPAN = String.raw`in (?<count>\d{1,4}|an?|one|half an|a quarter of an|two|three|four|five|ten) ?(?<unit>minutes?|mins?|m|hours?(?<plus> and a half)?|hrs?|h|days?|d|weeks?|w)(?: from now)?`;
+const SPAN = String.raw`in (?<count>\d{1,4}|${oneOf(Object.keys(NUMBERS))}) ?(?<unit>minutes?|mins?|m|hours?(?<plus> and a half)?|hrs?|h|days?|d|weeks?|w)(?: from now)?`;
 /** Each group can stand in only one place of one pattern, so there is one pattern for each order. */
 const WHEN = [SPAN, `${SPAN} ${TIME}`, `${DAY}(?:,? ${TIME})?`, `${TIME}(?:,? ${DAY})?`, String.raw`(?<iso>20\d{2}-\d{2}-\d{2})[T ](?<hour24>\d{2}):(?<minute24>\d{2})(?::\d{2})?`];
 
-const AMOUNT: Record<string, number> = { a: 1, an: 1, one: 1, 'half an': 0.5, 'a quarter of an': 0.25, two: 2, three: 3, four: 4, five: 5, ten: 10 };
 const PART: Record<string, number> = { morning: 9, afternoon: 15, evening: 19, night: 20 };
+
+/** The same groups with figures where words stood. */
+const figures = (g: Record<string, string | undefined>): Record<string, string | undefined> => ({ ...g, bare: g.bare ?? (g.spoken && `${number(g.spoken)}`), minute: g.minute ?? (g.minutes && `${number(g.minutes)}`), half: g.half ?? g.half3,
+  bare2: g.bare2 && `${NUMBERS[g.bare2] ?? g.bare2}`, past: g.past?.replace(/^(?!a |half|quarter)[a-z -]+(?= (?:past|to)$)/, word => `${number(word)}`) });
 
 const NOON = 12 * 60, FULL = 24 * 60;
 /** The minutes after the midnight a day begins with; more than a day's when it is "at night" and past the next one. `next`: only what a clock face
@@ -68,12 +80,12 @@ function minutesOf(g: Record<string, string | undefined>, now: Date): { at: numb
   return { at: face < 6 * 60 ? face + NOON : face }; // Nobody means three at night by "tomorrow at 3".
 }
 
-const timeOf = (g: Record<string, string | undefined>, now: Date) => { const it = found(g, now); return it?.half ? 'half' as const : it?.when; };
+const timeOf = (g: Record<string, string | undefined>, now: Date) => { const it = found(figures(g), now); return it?.half ? 'half' as const : it?.when; };
 /** The time these words name, by this computer's clock. Undefined when they name none that exists or could mean two; it can lie in the past. */
 function found(g: Record<string, string | undefined>, now: Date): { when: Date; half?: boolean } | undefined {
   let [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   if (g.count) {
-    const n = (AMOUNT[g.count] ?? Number(g.count)) + (g.plus ? 0.5 : 0), unit = g.unit![0], days = unit === 'd' || unit === 'w', timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
+    const n = number(g.count) + (g.plus ? 0.5 : 0), unit = g.unit![0], days = unit === 'd' || unit === 'w', timed = g.word ?? g.half ?? g.hour24 ?? g.bare ?? g.past;
     if (!n || days && n < 1 || !days && timed) return;
     if (!days) return { when: new Date(now.getTime() + n * (unit === 'h' ? 3_600_000 : 60_000)) };
     d += n * (unit === 'w' ? 7 : 1);
@@ -117,6 +129,9 @@ export function timeOrHalf(words: string, now = new Date()): Date | 'half' | und
 export const timeFrom = (words: string, now = new Date()) => { const it = timeOrHalf(words, now); return it === 'half' ? undefined : it; };
 
 const ASKS = /^\s*(?:(?:hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*(?:remind me|set (?:me )?a reminder)\b[\s,]*(?:(?:please|again)\b[\s,]*)*([^]*)$/i;
+const SPOKEN_AT = new RegExp(String.raw`\bat (?:(?:half|(?:a )?quarter|${inWords(5, 25, 5)}) (?:past|to) |(?:${HOUR})(?: (?:${inWords(10, 55, 5)})| ?o'?clock)?(?: ?[ap]\.?m\b\.?)?(?: in the \w+| at night)?[.!?]*$)`, 'i');
+/** "What Kim said at ten" is over: that is a question to the memory. */
+const REMEMBERED = /^(?:about|for) (?:what|who|when|where|how|why|which|whose)\b(?! to\b)|\b(?:yesterday|ago|last (?:night|week|month|\w+day)|said|told|happened|talked|(?:we|you|i|they|he|she|it) (?:had|did|was|were|made|saw|went|\w+ed))\b/i;
 /** "Remind me to call the bank", "can you remind me about the dentist tomorrow". Not "remind me what the code was" or "remind me the
  * wifi code": those ask the memory. */
 export function isReminder(message: string): boolean {
@@ -124,14 +139,23 @@ export function isReminder(message: string): boolean {
   if (rest === undefined) return false;
   if (!rest || /^(?:not )?to\b/i.test(rest) || /\bset (?:me )?a reminder\b/i.test(message.slice(0, 200))) return true;
   if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
-  if (/^(?:about|for)\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest);
+  if (/^(?:about|for)\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ |a couple of )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest) || SPOKEN_AT.test(rest) && !REMEMBERED.test(rest);
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 
 const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
 const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
-const ANOTHER = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])`, 'i');
+const LEFT = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])(?<rest>[^]*)`, 'i');
+/** "Look at one of the houses" and "look at two houses" name no time; "at three and Ann at four" does. What comes after is looked at too. */
+const THING = /^ (?!(?:and|or|on|in|at|about|with|to|for|from|until|till|before|after|that|because|but|then|so|by|if|when|while|this|next|every|each|also|plus|as|since|sharp)\b)[a-z]/i;
+const ANOTHER = { test: (text: string): boolean => {
+  for (let it = LEFT.exec(text); it; it = LEFT.exec(it.groups!.rest)) {
+    const g = it.groups!, said = it[0].slice(0, it[0].length - g.rest.length);
+    if (!g.spoken || g.minutes || g.half3 || /clock|\bin the |at night$/i.test(said) || !THING.test(g.rest)) return true;
+  }
+  return false;
+} };
 
 /** What to say, and when, from such a sentence. What stands before "to" counts first; else what stands last, as much of it as names a time.
  * One in the middle can belong to the thing itself. `again` and `unclear`: why it is not certain. */
@@ -147,17 +171,17 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   if (!what) return;
   if (!when) return;
   if (AGAIN.test(what)) return 'again';
+  if (first && TIME_LEFT.test(what)) return 'unclear';
   if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';
   return when === 'half' ? when : { what, when };
 }
 
 const PLEASE = String.raw`^(?:(?:ok|okay|hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*`;
-const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, 'twenty-five': 25, 'twenty five': 25, thirty: 30, forty: 40, 'forty-five': 45, 'forty five': 45, fifty: 50, sixty: 60, ninety: 90, 'half an': 0.5, 'half a': 0.5, 'a quarter of an': 0.25 };
-const N = String.raw`\d{1,4}(?:\.5)?|${Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|')}`;
+const N = String.raw`\d{1,4}(?:\.5)?|${oneOf(Object.keys(NUMBERS))}`;
 const LONG = String.raw`(?:(?<h>${N})[ -]?(?:hours?|hrs?|h)\b(?<more> and a half)?(?:,? (?:and )?(?<hm>${N})[ -]?(?:minutes?|mins?|m)\b)?|(?<m>${N})[ -]?(?:minutes?|mins?|m)\b(?<more2> and a half)?|(?<s>${N}|a few)[ -]?(?:seconds?|secs?|s)\b)`;
 /** How many minutes that is. */
-const lasts = (g: Record<string, string | undefined>) => { const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word); return g.h ? (n(g.h) + (g.more ? 0.5 : 0)) * 60 + n(g.hm) : n(g.m) + (g.more2 ? 0.5 : 0); };
+const lasts = (g: Record<string, string | undefined>) => { const n = number; return g.h ? (n(g.h) + (g.more ? 0.5 : 0)) * 60 + n(g.hm) : n(g.m) + (g.more2 ? 0.5 : 0); };
 const LABEL = String.raw`(?: (?:to|for|called) (?<label>.+))?`;
 /** A timer runs for a while: "set a timer for 5 minutes", "a 10 minute timer for the pasta", "timer 20 min". */
 const TIMERS = [String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the |my )?|an? )?timer(?: (?:for|of|to|in))? ${LONG}${LABEL}`, String.raw`(?:(?:set|start|give)(?: me| up)? (?:an? |the )?|an? )?${LONG} timer${LABEL}`].map(one => new RegExp(`${PLEASE}${one}$`, 'i'));
@@ -168,9 +192,17 @@ const OFTEN = /\b(?:every|each|daily|weekly|weekdays?|weekends?)\b/i;
 const PARTS = 'morning|afternoon|evening|night';
 const AGAINST = new RegExp(String.raw`^(?:the |all |all the )?(?:next \w+ )?(?:(?:${[...DAYS, PARTS].join('|')})s|days|weeks?|months?)$`, 'i');
 const TIMELIKE = new RegExp(String.raw`^\W*\d|^(?:noon|midnight)\b|^(?:the |this )?(?:${PARTS})$|^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: ?(?:[ap]\.?m\.?|o'?clock))?$`, 'i');
-const leftOver = (label = '') => OFTEN.test(label) || AGAINST.test(label) ? 'again' as const : TIMELIKE.test(label) || ANOTHER.test(label) ? 'unclear' as const : undefined;
+const leftOver = (label = '') => OFTEN.test(label) || AGAINST.test(label) ? 'again' as const : TIMELIKE.test(label) || TIME_LEFT.test(label) || ANOTHER.test(label) ? 'unclear' as const : undefined;
 /** "Set a timer for 5 minutes in my app" is work for the AI. */
 const CODE = /\b(?:app|code|script|function|component|callback|website|web ?page|server|python|javascript|react)\b/i;
+
+/** "Wake me up at 7", said at 8 in the morning or at 6 in the evening, is for the next morning. A nap is short and by day, and nobody means three at night by "at 3". */
+function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
+  const nap = when !== 'half' && when.getTime() - now.getTime() < (now.getHours() < 18 ? 4 : 0) * 3_600_000;
+  if (nap || /^in\b(?!.* at )|\b(?:min|minutes?|mins|h|hours?|hrs?)$/i.test(said)) return when;
+  const early = `${said.replace(/^(?:at )?(.+?),? ((?:(?:on|this|next) )?(?:tomorrow|\w+day)|on \w.*)$/i, '$2 at $1')} in the morning`, at = timeOrHalf(early, now) ?? timeOrHalf(`at ${early}`, now);
+  return at instanceof Date && at > now && at.getHours() >= 4 ? at : when;
+}
 
 export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
 /** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
@@ -184,7 +216,7 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
     if (timer.s) return 'short';
     const left = leftOver(timer.label);
     if (left) return left;
-    const n = (word = '0') => NUMBERS[word.toLowerCase()] ?? Number(word), minutes = lasts(timer);
+    const n = number, minutes = lasts(timer);
     if (!(minutes >= 1)) return 'short';
     const said = [timer.h && `${timer.h} ${n(timer.h) > 1 ? 'hours' : 'hour'}${timer.more ?? ''}`, (timer.hm ?? timer.m) && `${timer.hm ?? timer.m} ${n(timer.hm ?? timer.m) > 1 ? 'minutes' : 'minute'}${timer.more2 ?? ''}`].filter(Boolean).join(' ').toLowerCase();
     return { what: timer.label ?? `time is up (${said})`, when: new Date(now.getTime() + minutes * 60_000), kind: 'timer' };
@@ -195,11 +227,12 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
   const rest = it.rest.trim(), cuts = [rest.length, ...[...rest.matchAll(/ (?:to|for|called) /gi)].map(cut => cut.index).reverse()];
   for (const cut of cuts) {
     const all = rest.slice(0, cut).replace(/^for /i, ''), said = all.replace(/ (?:every (?:day|morning|evening|night|week|\w+day)|daily|on weekdays|on weekends)$/i, ''), label = rest.slice(cut).replace(/^ (?:to|for|called) /i, '');
-    const when = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
-    if (!when) continue;
+    const read = timeOrHalf(said, now) ?? timeOrHalf(`at ${said}`, now) ?? timeOrHalf(`in ${said}`, now);
+    if (!read) continue;
+    const when = it.wake ? wakes(said, read, now) : read;
     if (all !== said) return 'again';
     const before = /\b(\d{1,2}) to (?:\d|noon|midnight)/i.exec(said)?.[1]; // "7 to 8 am" is a stretch of time, "10 to 8" is not.
-    const left = before && !['5', '10', '20', '25'].includes(before) || /^(?:at )?(?:5|10) to (?:5|noon|midnight)$/i.test(said) ? 'unclear' : leftOver(label);
+    const left = before && !['5', '10', '20', '25'].includes(before) || /^(?:at )?(?:5|10|five|ten) to (?:5|five|noon|midnight)$/i.test(said) ? 'unclear' : leftOver(label);
     if (left) return left;
     return when === 'half' ? when : { what: label || (it.wake ? 'wake up' : 'your alarm'), when, kind: 'alarm' };
   }
@@ -207,21 +240,23 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
 }
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of|is|it)$/.test(word));
-/** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant. Undefined when it is no such sentence. */
-export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[] } | undefined {
+/** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant, and whether the sentence says "all". Undefined when it is no such sentence. */
+export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[]; every: boolean } | undefined {
   // "Cancel the 5 minute timer" is "cancel the timer for 5 minutes".
   const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, '').replace(new RegExp(`\\b(the|my|that) (${LONG}) timer$`, 'i'), '$1 timer for $2');
-  const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off)(?: (?:all )?(?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
+  const it = new RegExp(String.raw`${PLEASE}(?<verb>cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
   if (!it) return;
   const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
   if (it.rest && !wanted.length) return; // "The timer from firing twice".
+  // "Stop all reminders for an hour" is a pause.
+  if (it.every && about && /^(?:stop|turn off)$/i.test(it.verb)) return;
   const time = about && /[ap]\.?m\b|:\d/i.test(about) ? timeFrom(about, now) ?? timeFrom(`at ${about}`, now) : undefined;
   const long = about && new RegExp(`^${LONG}$`, 'i').exec(about)?.groups, minutes = long && !long.s ? lasts(long) : undefined;
   const ofKind = all.filter(one => kind === 'reminder' || one.kind === kind);
   const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); 
     if (minutes) return Math.abs((due.getTime() - Date.parse(one.set)) / 60_000 - minutes) < 0.5; // For how long it was set, not a number that stands in it.
     return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && due.getTime() === time.getTime(); });
-  return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant }; // None of that kind is set, so it is about something else.
+  return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant, every: !!it.every && (!/\?\s*$/.test(message) || /^\s*(?:can|could|would|will) you\b/i.test(message)) }; // "All reminders?" can be a question back. // None of that kind is set, so it is about something else.
 }
 
 /** Of "remind me to call the bank", with no time in it: what to do. */
@@ -255,9 +290,9 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
 export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`), { force: true });
 
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
-export function onScreen(text: string, title = 'Reminder') {
+export function onScreen(text: string, title = 'Reminder', sound = true) {
   const [program, args] = process.platform === 'darwin'
-    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Glass"', '-e', 'end run', '--', title, text]] // Without the -- a text that begins with -e would be run as a script.
+    ? ['/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)' + (sound ? ' sound name "Glass"' : ''), '-e', 'end run', '--', title, text]] // Without the -- a text that begins with -e would be run as a script.
     : ['notify-send', ['--', title, text]];
   if (process.platform !== 'win32') execFile(program as string, args as string[], { timeout: 10_000, windowsHide: true }, () => {});
 }
@@ -265,7 +300,7 @@ export function onScreen(text: string, title = 'Reminder') {
 /** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */
 const handed = new Set<string>();
 /** What is due now goes to `send`, which keeps it until it is sent and takes none twice. Kept there first, then gone here: a stop in between loses none. */
-export function handOver(send: (it: Reminder, says: string) => boolean, show = onScreen, now = new Date()): void {
+export function handOver(send: (it: Reminder, says: string) => boolean, show: (text: string) => void = onScreen, now = new Date()): void {
   for (const it of reminders()) {
     if (Date.parse(it.due) > now.getTime()) continue;
     if (!handed.has(it.id)) {

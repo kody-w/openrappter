@@ -3,7 +3,7 @@
 import { plan, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
-import { cloudIsOut } from '../providers/local-model.js';
+import { cloudIsOut, talkers } from '../providers/local-model.js';
 
 export type Place = { name: string; url: string; models: string[] };
 export type Found = { token: string | null; here: Place[]; pack: Place[]; /** Until when the account's service said it takes no questions. */ closed?: string };
@@ -49,9 +49,6 @@ export interface Hands {
 
 /** What Enter asks. Safe on every computer, needs no permission, and is about something of theirs. */
 export const FIRST = 'How is this computer doing?';
-const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
-/** Models of a server that can hold a conversation, by their names. */
-export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
 /** `OpenferenceLabs/Qwen4-35B-A3B-GGUF:IQ3_XXS` is no name to greet somebody with. */
 export const short = (model: string) => model.split('/').at(-1)!.replace(/:latest$/, '').replace(/[-_]?gguf(?::\S+)?$/i, '').replace(/[-_](?:uncensored|instruct|it|chat|q\d\w*)(?=[-_:]|$)/gi, '') || model;
 const from = (p: Place, pack: Place[]) => pack.includes(p) ? `from ${p.name}` : 'on this computer';

@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
-import { loadConfig, loadEnv, saveConfig } from '../env.js';
+import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
 import { build } from '../estate/build.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
@@ -58,7 +58,7 @@ const doing: Record<string, string> = { Shell: 'Looking at this computer', Memor
 const said = ({ content, model }: { content: string; model?: string }) => ({ text: content.split('|||VOICE|||')[0].trim(), by: model });
 
 export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands {
-  let assistant: Assistant | undefined, at: (text: string) => void = () => {};
+  let assistant: Assistant | undefined, at: (text: string) => void = () => {}, told = false;
   return {
     find: async () => {
       const set = localSettings();
@@ -111,8 +111,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {
-      const config = await loadConfig();
-      await saveConfig({ ...config, setupComplete: true, onboardedAt: config.onboardedAt ?? new Date().toISOString() });
+      const fault = await changeConfig(now => ({ setupComplete: true, onboardedAt: now.onboardedAt ?? new Date().toISOString() }));
+      if (fault && !told) { told = true; terminal.say(`I cannot read your settings (${CONFIG_FILE}): ${fault}. I left them as they are. Mend that file, then: raptr onboard`); }
     },
   };
 }

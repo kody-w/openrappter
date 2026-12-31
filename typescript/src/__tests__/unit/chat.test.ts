@@ -299,7 +299,7 @@ describe('chat auto-auth', () => {
     expect([await chat('Cron list', mockRegistry), unanswered()]).toEqual([expect.stringContaining('not running'), true]);
   });
 
-  it('should re-auth on 404 auth error when TTY available', async () => {
+  it('should re-auth when the sign-in is refused and somebody is there', async () => {
     const mockDeviceCodeLogin = vi.fn().mockResolvedValue('ghu_new_token');
     const mockChangeEnv = vi.fn().mockResolvedValue(undefined);
     const mockLoadEnv = vi.fn().mockResolvedValue({});
@@ -319,7 +319,7 @@ describe('chat auto-auth', () => {
       CopilotProvider: class {
         async chat() {
           callCount++;
-          if (callCount === 1) throw new Error('HTTP 404 - not found');
+          if (callCount === 1) throw new Error('HTTP 401 unauthorized');
           return { content: 'Success after re-auth!' };
         }
       },
@@ -365,7 +365,7 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('expired or invalid');
+      expect(parsed.response).toContain('did not accept your sign-in');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
@@ -396,10 +396,36 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('raptr onboard');
+      expect(parsed.response).toContain('raptr login');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
+  });
+
+  it('does not ask for a sign-in when a model is gone', async () => {
+    const login = vi.fn();
+    vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: login }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(true), resolveGithubToken: vi.fn().mockResolvedValue('ghu_good') }));
+    vi.doMock('../../providers/copilot.js', () => ({ CopilotProvider: class { async chat() { throw new Error('Copilot API error: HTTP 404 \u2014 no such model'); } } }));
+    vi.stubEnv('OPENRAPPTER_MODEL', 'old-model');
+    const origIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    try {
+      const { chat } = await import('../../chat.js');
+      const said = await chat('hello', mockRegistry);
+      expect(login).not.toHaveBeenCalled();
+      expect(said).toContain('HTTP 404'); expect(said).toContain('old-model');
+    } finally {
+      vi.unstubAllEnvs();
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
+    }
+  });
+
+  it('knows a refused sign-in from everything else', async () => {
+    const { CopilotAccessDenied, signInRefused } = await import('../../providers/copilot-token.js');
+    for (const [error, is] of [[new CopilotAccessDenied('x'), true], [new Error('Copilot API error: HTTP 401 \u2014 bad'), true], [new Error('Copilot API error: HTTP 403'), true],
+      [new Error('Copilot token exchange failed: HTTP 503'), false], [new Error('Copilot API error: HTTP 500 \u2014 upstream said HTTP 401'), false], [new Error('Copilot API error: HTTP 404'), false],
+      [new Error('The local model did not answer: HTTP 401'), false], [new Error('file 403.txt is missing'), false], ['HTTP 401', true]] as const) expect([String(error), signInRefused(error)]).toEqual([String(error), is]);
   });
 
   it('greets with what works meanwhile, while the AI service is closed', async () => {
@@ -506,10 +532,22 @@ describe('plain sentences, with no AI asked', () => {
     expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
   });
 
-  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ['weather tomorrow in Atlanta', 'Atlanta', 7], ["what's the weather on Friday in Oslo?", 'Oslo', 7], ['weather tonight in Oslo', 'Oslo'], ['weather for tomorrow in Paris', 'Paris', 7], ['weather for today in Oslo', 'Oslo'], ['weather in Oslo for tomorrow', 'Oslo', 7], ['weather in Friday Harbor', 'Friday Harbor'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });
+  });
+
+  it.each(['weather tomorrow in the morning', 'what is the weather tomorrow in the afternoon?', 'weather this weekend for hiking', 'weather tomorrow for my trip', 'weather on Friday for the party', 'weather in the morning', 'weather for tomorrow', 'weather for Friday', 'weather for Sunday morning', 'weather for Tomorrow night in Oslo', 'what is the weather for today?'])('takes no time and no purpose for a place: %s', async words => {
+    expect(await meant(words, agents())).toBeUndefined();
+  });
+
+  it.each(['The Hague', 'the hague', 'the Bronx', 'Reading', 'Beijing'])('knows %s as a place, and is quick with many spaces', async where => {
+    const all = agents();
+    await meant(`weather tomorrow in ${where}`, all);
+    expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place: where, days: 7 });
+    const since = performance.now(); await meant(`weather tomorrow in a${' '.repeat(200_000)}1`, all);
+    expect(performance.now() - since).toBeLessThan(1000);
   });
 
   it('asks which place', async () => {
@@ -555,6 +593,10 @@ describe('plain sentences, with no AI asked', () => {
       await chat('weather in Oslo', registry(all));
       displayResult('{"status":"success","sky":"clear"}');
       expect(String(log.mock.calls.at(-1)).trim()).toBe('sky: clear');
+      const told = '{"status":"success","message":"Oslo: clear","message_has_all":true,"now":{"temperature":1}}';
+      displayResult(told); expect(String(log.mock.calls.at(-1)).trim()).toMatch(/raptr: Oslo: clear$/);
+      process.stdout.isTTY = false; // A program reads this.
+      displayResult(told); expect(JSON.parse(String(log.mock.calls.at(-1))).now.temperature).toBe(1);
     } finally { process.stdout.isTTY = was; log.mockRestore(); }
   });
 
@@ -570,13 +612,14 @@ describe('one sentence, with an AI that has its tools', () => {
     name, metadata: { name, description: 'skills files computer messages memory', parameters: { type: 'object', properties: {}, required: [] } },
     execute: vi.fn(async () => JSON.stringify({ status: 'success', message: `${name} ran` })),
   } as never]));
-  const load = async (signedIn: boolean) => {
+  const load = async (signedIn: boolean, here?: { url: string; model: string }) => {
     vi.resetModules();
+    vi.doMock('../../local-setup.js', async importOriginal => ({ ...await importOriginal<object>(), ready: async () => here }));
     vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(signedIn), resolveGithubToken: vi.fn().mockResolvedValue(null) }));
     vi.doMock('../../providers/local-model.js', async importOriginal => ({ ...await importOriginal<object>(), localSettings: () => undefined }));
     return import('../../chat.js');
   };
-  afterEach(() => { vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
+  afterEach(() => { vi.doUnmock('../../local-setup.js'); vi.doUnmock('../../copilot-check.js'); vi.doUnmock('../../providers/local-model.js'); vi.resetModules(); });
   const guessed = ['delete the old files on my desktop', 'how do I store potatoes?', 'what does the cat eat?', 'send my boss a message that I am ill', 'can you read file a.txt and fix the typo', 'explain the memory of this computer', 'save my marriage', 'store potatoes in the dark', 'cat food is cheap', 'run a marathon with me'];
 
   it.each(guessed)('goes to the AI and calls no agent for a word in it: %s', async sentence => {
@@ -592,6 +635,67 @@ describe('one sentence, with an AI that has its tools', () => {
     try { expect(await chat(sentence, { getAllAgents: async () => tools } as never, '', false, think)).toContain('raptr onboard'); } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
     expect(think).not.toHaveBeenCalled(); expect(unanswered()).toBe(true);
     for (const [name, tool] of tools) if (name !== 'Memory') expect((tool as { execute: unknown }).execute).not.toHaveBeenCalled();
+  });
+
+  it('names the model that runs here already before the sign-in', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      for (const here of [{ url: 'http://127.0.0.1:11434/v1', model: 'qwen3:4b' }, undefined]) {
+        const { chat } = await load(false, here), said = await chat('write a poem', { getAllAgents: async () => agents() } as never, '', false, vi.fn());
+        expect(said.includes('raptr local use')).toBe(!!here); expect(said).toContain('raptr onboard');
+      }
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+  });
+
+  it('gives a thing for a list to the AI first, and keeps it only when none answers', async () => {
+    const words = 'add milk to my shopping list', kept = { action: 'remember', message: 'on my shopping list: milk' };
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    const go = async (signedIn: boolean, think: () => Promise<string>) => {
+      const { chat, unanswered } = await load(signedIn), tools = agents(), said = await chat(words, { getAllAgents: async () => tools } as never, '', false, think);
+      return { said, unanswered: unanswered(), memory: vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute) };
+    };
+    try {
+      const there = await go(true, async () => 'thought');
+      expect(there.said).toBe('thought'); expect(there.memory).not.toHaveBeenCalled();
+      const none = await go(false, async () => 'never');
+      expect(none).toMatchObject({ said: 'Memory ran', unanswered: false }); expect(none.memory.mock.calls).toEqual([[kept]]);
+      const silent = await go(true, async () => { throw new Error('HTTP 401'); });
+      expect(silent.said).toContain('Memory ran'); expect(silent.memory.mock.calls).toEqual([[kept]]);
+      const half = await go(true, async () => { throw Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Memory', args: kept }] }); });
+      expect(half.said).toContain('Before that the AI used Memory'); expect(half.memory).not.toHaveBeenCalled(); // The AI has kept it already.
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+  });
+
+  it('keeps nothing in silence when somebody is here: after a new sign-in the AI does it, else it is kept and told', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    const go = async (signsIn: boolean, why: string) => {
+      vi.doMock('../../providers/copilot-auth.js', async importOriginal => ({ ...await importOriginal<object>(), deviceCodeLogin: async () => { if (!signsIn) throw new Error('no'); return 'ghu_x'; } }));
+      const { chat } = await load(true), tools = agents(); let asked = 0;
+      const said = await chat('add milk to my shopping list', { getAllAgents: async () => tools } as never, '', false, async () => { if (!asked++) throw new Error(why); return 'The AI added it.'; });
+      return { said, kept: vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute).mock.calls.length };
+    };
+    try {
+      expect(await go(true, 'HTTP 401')).toEqual({ said: 'The AI added it.', kept: 0 });
+      expect(await go(false, 'HTTP 401')).toEqual({ said: 'Memory ran', kept: 1 });
+      expect(await go(false, 'The operation was aborted due to timeout')).toEqual({ said: 'Memory ran', kept: 1 });
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); vi.doUnmock('../../providers/copilot-auth.js'); }
+  });
+
+  it('counts as not done what a list does not hold, also when the AI is set up and fails', async () => {
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      const { chat, unanswered } = await load(true), tools = agents();
+      vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute).mockResolvedValue(JSON.stringify({ status: 'success', matches: [{ key: 'mem_1', message: 'on my shopping list: almond milk' }] }));
+      expect(await chat('take milk off my shopping list', { getAllAgents: async () => tools } as never, '', false, async () => { throw new Error('HTTP 503'); })).toContain('does not stand');
+      expect(unanswered()).toBe(true);
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+  });
+
+  it.each(['cat food', 'a run with Kim', 'a memory card'])('no word in a thing for a list calls an agent: %s', async thing => {
+    const { chat } = await load(false), tools = agents();
+    expect(await chat(`add ${thing} to my shopping list`, { getAllAgents: async () => tools } as never)).toBe('Memory ran');
+    expect((tools.get('Memory') as unknown as BasicAgent).execute).toHaveBeenCalledWith({ action: 'remember', message: `on my shopping list: ${thing}` });
+    expect((tools.get('Shell') as unknown as BasicAgent).execute).not.toHaveBeenCalled();
   });
 
   it('does not begin again when the AI breaks off after it used a tool', async () => {

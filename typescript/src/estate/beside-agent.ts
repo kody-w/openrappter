@@ -26,10 +26,12 @@ export function besideIn(agentsDir: string, home: string): { folder: string; fil
   const ours = agentsDir.startsWith(join(home, 'rappters') + sep) && basename(agentsDir) === 'agents' && existsSync(folder);
   return { folder, files: ours ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).sort() : [] };
 }
-/** Those of them that have the tool this line begins with, as in "Price red boat": what a rappter does without AI is always there. */
-export function namedIn(folder: string, files: string[], line = ''): string[] {
+/** The tool this line begins with, as in "Price red boat", from one of these files: what a rappter does without AI is always there. */
+export async function namedIn(folder: string, files: string[], line = ''): Promise<BasicAgent | undefined> {
   const tool = /^\s*(?:(?:please|run|use|call)\s+)*([\w-]+)/i.exec(line)?.[1].toLowerCase();
-  return tool ? files.filter(file => { try { const text = readFileSync(join(folder, file), 'utf8').toLowerCase(); return text.includes(`'${tool}'`) || text.includes(`"${tool}"`); } catch { return false; } }) : [];
+  if (!tool) return;
+  const may = files.filter(file => { try { const text = readFileSync(join(folder, file), 'utf8').toLowerCase(); return text.includes(`'${tool}'`) || text.includes(`"${tool}"`); } catch { return false; } });
+  return [...(await agentsIn(folder, may)).values()].find(agent => agent.metadata.name.toLowerCase() === tool);
 }
 
 export class BesideAgent extends BasicAgent {

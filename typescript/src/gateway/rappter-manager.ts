@@ -25,7 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
-import { howTo, plainly, readable } from './plain.js';
+import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -282,8 +282,10 @@ export class RappterSoul {
     const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
     const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
     // What it used lately comes along from what lies beside it. The files stay where they are.
-    const late = beside ? [...new Set([...namedIn(beside.folder, beside.files, this.traitsNow().basic), ...lately(this.home, beside.files, MOST_LATELY)])] : [];
+    const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
     if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !['Beside', 'Skill', 'HandOff'].includes(key)) own.set(key, agent);
+    const { basic } = this.traitsNow(), usual = basic && beside && !command(basic, own) ? await namedIn(beside.folder, beside.files, basic) : undefined;
+    if (usual && !own.has(usual.name)) own.set(usual.name, usual);
     for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);

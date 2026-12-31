@@ -260,6 +260,7 @@ export function registerEstateCommand(program: Command): void {
       const unless = (l: string[]) => l.length === 1 && l[0] === 'none' ? [] : l.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
       // A limit on a tool that is spelled wrong would hold nothing back, and nobody would know.
       const tools = [...(o.without ? unless(o.without) : []), ...(o.askFirst ? unless(o.askFirst) : [])].filter(t => t !== EVERYBODY);
+      if (o.askFirst && unless(o.askFirst).some(t => t.toLowerCase() === 'beside')) throw new Error('To look for a tool asks for nothing: what is used there does. To turn it off: --without Beside.');
       if (tools.length) {
         const has = new Set(['Skill', 'HandOff']), { besideIn } = await import('../estate/beside-agent.js');
         for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) {

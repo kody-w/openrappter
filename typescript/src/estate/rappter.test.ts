@@ -448,6 +448,17 @@ class ${name}(BasicAgent):
     expect(existsSync(ran)).toBe(false); expect(existsSync(join(dir, 'estate', 'used.json'))).toBe(false);
   }, 60_000);
 
+  it('a yes for a tool is none for another file with a tool of that name', async () => {
+    const { manager, soul } = await make(), good = { content: null, tool_calls: [{ id: 'g', type: 'function', function: { name: 'Good', arguments: '{}' } }] };
+    writeFileSync(join(more, 'other_agent.py'), file('Good', 'x', `'the other'`)); manager.traits('x', { limits: { ask: ['Good'] } });
+    answers.push(good, { content: 'Wait.' }); await soul.invoke('Do it');
+    const [first] = await listOpen(); await answer(first.id, 1, 'test');
+    answers.push(call({ use: 'other', input: {} }), { content: 'Wait.' }); await soul.invoke('Do it');
+    expect(existsSync(ran)).toBe(false);
+    const [second] = await listOpen(); expect(second.ctx).toContain('From other_agent.py');
+    answers.push(good, { content: 'Done.' }); await soul.invoke('Do it'); expect(told(-1)).toBe('done with ');
+  }, 60_000);
+
   it('works for a model that does not get everything right, and for a file with two agents', async () => {
     const { soul } = await make();
     writeFileSync(join(more, 'qr_agent.py'), file('Qr', 'Codes')); writeFileSync(join(more, 'weather_agent.py'), file('Weather', 'The forecast for tomorrow')); writeFileSync(join(more, 'receipt_agent.py'), file('Receipt', 'Sorts 收据 by month'));
@@ -475,6 +486,8 @@ class ${name}(BasicAgent):
     expect(await say({ use: 'train_ticket_agent', reason: 'to read what goes in' })).toContain('Nothing was done yet');
     expect(await say({ use: 'train_ticket_agent', input: {}, place: 'Rome' })).toBe('done with Rome');
     writeFileSync(join(dir, 'estate', 'used.json'), '{}'); manager.traits('x', { basic: 'TrainTicket place=Oslo' });
+    const before = asked.length; answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
+    expect(offered(before)).toEqual(['Beside', 'Good', 'TrainTicket']); // Only that one, though the others have words in quotes too.
     process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
     expect((await soul.invoke('What now?')).result).toContain('done with Oslo');
   }, 90_000);

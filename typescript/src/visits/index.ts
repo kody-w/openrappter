@@ -95,6 +95,23 @@ export function finishVisit(id: string): Visit | null {
   return visit;
 }
 
+/** Windows PowerShell: the whole seconds since the last keyboard or mouse input, or nothing where Windows does not say. */
+export const WINDOWS_IDLE = `Add-Type -Namespace R -Name I -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct L { public uint s; public uint t; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);'
+$l = New-Object R.I+L; $l.s = 8
+if ([R.I]::GetLastInputInfo([ref]$l)) { [math]::Floor((([Environment]::TickCount -band 0xffffffffL) - $l.t + 0x100000000L) % 0x100000000L / 1000) }`;
+let windows: { at: number; idle: Promise<number | null> } | undefined;
+/** It takes Windows about a second of work to say, so it is asked every five minutes. In between, somebody who was there still
+ * is, and somebody who was away stays away. */
+async function windowsIdle(): Promise<number | null> {
+  const now = Date.now();
+  if (!windows || now - windows.at >= 5 * 60_000 || now < windows.at) {
+    windows = { at: now, idle: promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_IDLE], { timeout: 30_000, windowsHide: true })
+      .then(({ stdout }) => /^\s*\d+\s*$/.test(stdout) ? Number(stdout) : null, () => null) };
+  }
+  const { at } = windows, idle = await windows.idle;
+  return idle === null || idle < 60 ? idle : idle + (now - at) / 1000;
+}
+
 /** Seconds since the last keyboard or mouse input on this machine, or null where it can't be read. The gateway asks every
  * minute and a busy machine can take seconds to answer, so this must never block the event loop. */
 export async function idleSeconds(): Promise<number | null> {
@@ -104,6 +121,7 @@ export async function idleSeconds(): Promise<number | null> {
       const match = stdout.match(/"HIDIdleTime"\s*=\s*(\d+)/);
       return match ? Number(match[1]) / 1e9 : null;
     }
+    if (process.platform === 'win32') return await windowsIdle();
     if (process.platform === 'linux' && existsSync('/usr/bin/xprintidle')) {
       return Number((await promisify(execFile)('/usr/bin/xprintidle', { timeout: 5000 })).stdout) / 1000;
     }

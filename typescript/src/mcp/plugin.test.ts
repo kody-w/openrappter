@@ -102,6 +102,12 @@ it.skipIf(installed || windows)('two windows at the same moment start one instal
   await open(3, `--import ${pathToFileURL(join(dir, 'slow.mjs')).href}`); expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\nx\n');
 }, 60_000);
 
+it.skipIf(installed || windows)('writes down the number of its installer also where it cannot be renamed', async () => {
+  writeFileSync(join(dir, 'held.mjs'), "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; fs.renameSync = () => { throw Object.assign(new Error('held'), { code: 'EPERM' }); }; syncBuiltinESMExports();");
+  await talk('sleep 1; echo the end; exit 1', async ask => { expect(JSON.stringify(await ask('tools/call', { name: 'install' }))).toContain('the end'); }, [], `--import ${pathToFileURL(join(dir, 'held.mjs')).href}`);
+  expect(Number(readFileSync(join(dir, '.openrappter.installing', '1', 'pid'), 'utf8'))).toBeGreaterThan(0);
+}, 20_000);
+
 it.skipIf(installed || windows)('after a failed one it still finds what somebody put here since', async () => {
   const fail = async () => { await talk('exit 1', async ask => { expect((await ask('tools/call', { name: 'install' })).isError).toBe(true); }); };
   await fail(); expect(run([npm('good')])).toMatchObject({ status: 0, stdout: expect.stringContaining('good|') as string });

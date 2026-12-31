@@ -83,7 +83,8 @@ async function install(tell) {
     const child = spawn(command, args, { detached: true, stdio: ['ignore', log, log], windowsHide: true, cwd: homedir(), env: { ...process.env, FILE: file, DONE: noted('done'),
       FROM: process.env.OPENRAPPTER_INSTALLER || `https://raw.githubusercontent.com/kody-w/openrappter/main/install.${windows ? 'ps1' : 'sh'}`, ...windows ? {} : { PATH: `${next}${delimiter}${process.env.PATH}` } } });
     if (await new Promise(done => { child.once('error', () => done(true)).once('spawn', () => done(false)); })) return `${command} could not be started.`;
-    writeFileSync(join(next, 'pid.new'), String(child.pid)); renameSync(join(next, 'pid.new'), join(next, 'pid')); child.unref(); // Never there and empty.
+    child.unref(); const pid = join(next, 'pid'); // Never there and empty, unless Windows does not let it be renamed: without any number a second one would begin.
+    try { writeFileSync(`${pid}.new`, String(child.pid)); renameSync(`${pid}.new`, pid); } catch { writeFileSync(pid, String(child.pid)); }
   }
   const said = () => { try { return readFileSync(noted('log'), 'utf8').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().slice(-1500); } catch { return ''; } };
   while (working()) { await new Promise(next => { setTimeout(next, 500); }); const line = said().split('\n').at(-1).trim(); if (line) tell(line.slice(0, 200)); }

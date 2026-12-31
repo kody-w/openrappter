@@ -99,15 +99,22 @@ function makeReady(kind: Kind): void {
   try { const it = start(kind); keepsUs(it, false); const timer = setTimeout(() => drop(key), STAYS); timer.unref(); spare.set(key, { it, timer }); } catch { /* Then the next one starts anew. */ }
 }
 
-export async function* streamClaude(messages: Message[], options: ChatOptions = {}): AsyncGenerator<StreamDelta> {
+/** Which one it takes for this, if the person at this computer may have it at all. */
+async function kindFor(messages: Message[], options: ChatOptions): Promise<Kind> {
   // It is the plan of the person at this computer, and for nobody else.
   const [{ byItself, elsewhere }, { forMember }, { ownPath }] = await Promise.all([import('../gateway/elsewhere.js'), import('../security/ask-first.js'), import('../builder/watch.js')]);
   // An agent that works for somebody else can start `raptr -p`: its marks come along.
   if (!atTerminal.getStore() || process.env.OPENRAPPTER_NOT_HERE || process.env.OPENRAPPTER_FOR_MEMBER || byItself.getStore() || elsewhere() || forMember()) throw new Error('Claude Code answers only the person at this computer, in the terminal.');
-  options.signal?.throwIfAborted();
   const tools = options.tools ?? [];
   const system = [...messages.filter(one => one.role === 'system').map(one => one.content), ...(tools.length ? [HOW, `The tools:\n${tools.map(tool => JSON.stringify(tool.function)).join('\n')}`] : [])].join('\n\n') || 'You are a helpful assistant.';
-  const kind: Kind = { model: claudeModel(options.model) ?? 'opus', system, schema: tools.length ? JSON.stringify(schemaFor(tools)) : undefined, path: ownPath() };
+  return { model: claudeModel(options.model) ?? 'opus', system, schema: tools.length ? JSON.stringify(schemaFor(tools)) : undefined, path: ownPath() };
+}
+/** One stands ready before the question is there, while the person still writes it. Nothing of what they write goes to it. */
+export async function readyClaude(messages: Message[], options: ChatOptions = {}): Promise<void> { makeReady(await kindFor(messages.filter(one => one.role === 'system'), options)); }
+
+export async function* streamClaude(messages: Message[], options: ChatOptions = {}): AsyncGenerator<StreamDelta> {
+  const kind = await kindFor(messages, options), tools = options.tools ?? [];
+  options.signal?.throwIfAborted();
   const mine = ready(kind);
   try {
     const { child } = mine;

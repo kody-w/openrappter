@@ -28,7 +28,7 @@ import { ModelClosedError } from './model-closed.js';
 import { noteClosed, noteOpen } from './closed-note.js';
 import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
 import { localSettings } from './local-settings.js';
-import { chatClaude, claudeModel, streamClaude } from './claude-code.js';
+import { chatClaude, claudeModel, readyClaude, streamClaude } from './claude-code.js';
 
 export { ModelClosedError } from './model-closed.js';
 
@@ -457,6 +457,9 @@ export class CopilotProvider implements LLMProvider {
         : undefined,
     };
   }
+
+  /** Before the question is there. Only Claude Code has something to start. */
+  async getReady(messages: Message[], options?: ChatOptions): Promise<void> { if (claudeModel(options?.model) && !this.local?.only) await readyClaude(messages, options); }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
     if (claudeModel(options?.model) && !this.local?.only) { yield* streamClaude(messages, options); return; }

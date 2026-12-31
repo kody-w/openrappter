@@ -17,8 +17,11 @@ Some calls wait for the person's yes on a card in OpenRappter. When a result say
 
 ## When its tools are missing
 
-1. Run `openrappter --version`. When there is one, run `openrappter update`.
-2. When there is none, ask the person whether you may install it. After a yes, run `npm install -g openrappter`. It needs Node.js 20 or newer.
-3. Then tell the person to type `/mcp`, choose openrappter and reconnect.
+Ask the person before you install or renew anything.
 
-When it still does not start, `openrappter doctor` says what is wrong.
+1. Run `openrappter --version`.
+2. When there is none, install it. On a Mac, Linux or WSL: `curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --method git`. In PowerShell: `irm https://kody-w.github.io/openrappter/install.ps1 | iex`.
+3. When there is one, it is too old. Run `openrappter update`. A copy that came from npm may not get newer that way: then use the installer of step 2.
+4. Then tell the person to type `/mcp`, choose openrappter and reconnect.
+
+When it still does not start, `openrappter doctor` says what is wrong. The plugin itself needs `node` on PATH.

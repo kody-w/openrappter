@@ -18,7 +18,7 @@ In the status, `running` is `null` when nobody can know: something has the port 
 
 At the first setup OpenRappter asks once whether it may be at hand in the AIs it finds here: Claude Code, Claude Desktop, GitHub Copilot, Codex, Gemini and Cursor. By hand it is `raptr connect`, and `raptr disconnect` takes it back.
 
-- **As a plugin of Claude Code:** `/plugin marketplace add kody-w/openrappter`, then `/plugin install openrappter@openrappter`. It starts the OpenRappter that is installed here and brings a page for Claude on when to look something up. With the plugin there, `raptr connect` puts nothing into Claude Code.
+- **As a plugin of Claude Code:** `/plugin marketplace add kody-w/openrappter`, then `/plugin install openrappter@openrappter`. It starts the OpenRappter that is installed here and brings a page for Claude on when to look something up. With the plugin on, `raptr connect` puts no entry into Claude Code, and takes out one it had put there. The plugin needs `node` on PATH.
 - **What is written:** one entry named `openrappter` in the settings of each. The rest of the file stays letter for letter. Settings in a form it does not know are left alone, and it says so.
 - **Taking it back:** the file is as it was before. When it changed since, only that entry goes, with what somebody added to it.
 - **What they get:** five tools over MCP, not all of them in every conversation. `find` looks up what any of your AIs was told, `recall` and `remember` are what all of them should know, and `tools` and `use` reach the agents you have.

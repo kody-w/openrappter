@@ -205,7 +205,7 @@ const onFor = (hours: number) => {
 const power = (it: Facts['battery']) => typeof it === 'object' && typeof it?.percent === 'number' ? `${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}` : undefined;
 /** The whole of it, for a person: what may need them first. Only what is known is said. */
 function wholly(it: Facts): string | undefined {
-  const { free_gb: free, total_gb: total } = it.disk ?? {}, room = typeof free === 'number' && typeof total === 'number' && total > 0 ? { free, total } : undefined, full = room && (room.free < 10 || room.free < room.total * 0.03);
+  const { free_gb: free, total_gb: total } = it.disk ?? {}, room = typeof free === 'number' && typeof total === 'number' && free >= 0 && total > 0 ? { free, total } : undefined, full = room && room.free < 10 && room.free < room.total * 0.1;
   const lines = [
     ...room ? [`Disk: ${room.free} GB of ${room.total} GB are free`] : [], ...power(it.battery) ? [`Battery: ${power(it.battery)}`] : [],
     ...typeof it.memory?.total_gb === 'number' ? [`Memory: ${it.memory.total_gb} GB in all`] : [],

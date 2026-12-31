@@ -31,6 +31,8 @@ it('says in words how this computer is, what needs somebody first', async () => 
   for (const words of ['How is this computer?', 'how is my mac doing', "how's my computer?"]) expect(await asked(words, known()), words).toBe(
     'This computer has enough room on its disk.\n- Disk: 22.1 GB of 245.1 GB are free\n- Battery: 80%, and charging\n- Memory: 17.2 GB in all\n- On for: about 2 days and 10 hours\n- System: macOS arm64');
   expect(await asked('how is this computer?', known({ disk: { free_gb: 3, total_gb: 245.1 }, battery: 'none, or not known here' }))).toMatch(/^The disk of this computer is nearly full\.[^]*\n- Disk: 3 GB of 245\.1 GB are free\n- Memory/);
+  for (const [free_gb, total_gb, full] of [[6, 8, false], [9, 16, false], [100, 4000, false], [22.1, 245.1, false], [9.9, 245, true], [0, 245, true], [0.3, 8, true]] as const)
+    expect([free_gb, total_gb, (await asked('how is this computer?', known({ disk: { free_gb, total_gb } })))!.includes('nearly full')]).toEqual([free_gb, total_gb, full]);
   expect(await asked('how is this computer?', known({ disk: 'not known here' }))).toContain('system: macOS arm64'); // Better plain facts than none.
   expect(await asked('how is the computer game?', known())).toBeUndefined();
 });

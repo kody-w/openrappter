@@ -1,0 +1,145 @@
+{
+  "command": "orphans",
+  "data": {
+    "agents": {
+      "drifted": 1,
+      "in_rar": 7,
+      "noise": 0,
+      "orphan": 1,
+      "total": 9
+    },
+    "at": "2026-12-14T13:56:47Z",
+    "brainstem_list": [],
+    "brainstems": {
+      "kernels": 0,
+      "noise": 0,
+      "real": 0,
+      "synapse_homes": 0,
+      "total": 0
+    },
+    "files": [
+      {
+        "path": "~/.brainstem/src/rapp_brainstem/agents/rar_keeper_agent.py",
+        "status": "drifted"
+      },
+      {
+        "path": "~/.openrappter/rappter/deck/controller_shelf_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.openrappter/rappter/deck/shelf_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.openrappter/rappter/deck/show_page_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.rar-keeper/home-rar/agents/@me/rar_keeper_agent.py",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.rar-keeper/home-rar/orphans/@me/openrappter-rappter/controller_shelf_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.rar-keeper/home-rar/orphans/@me/openrappter-rappter/shelf_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/.rar-keeper/home-rar/orphans/@me/openrappter-rappter/show_page_agent.py.card.Hatchling",
+        "status": "in_rar"
+      },
+      {
+        "path": "~/projects/loose_agent.py",
+        "status": "orphan"
+      }
+    ],
+    "new": [
+      {
+        "name": "loose_agent.py",
+        "source": "projects"
+      }
+    ],
+    "new_since_last": 1,
+    "noise_rules": [
+      {
+        "files": 0,
+        "id": "generated",
+        "why": "made by a generator or a climb run (synth, gens, run1, round-2, worktrees, judged copies)"
+      },
+      {
+        "files": 0,
+        "id": "build-output",
+        "why": "build output or a packaged app (target, build, dist, *.app, DerivedData, per-commit builds)"
+      },
+      {
+        "files": 0,
+        "id": "climb-copy",
+        "why": "a working copy inside a climb or bench repo (the product it climbs keeps the real one)"
+      },
+      {
+        "files": 0,
+        "id": "tests",
+        "why": "a test, fixture or judge copy"
+      },
+      {
+        "files": 0,
+        "id": "ai-scratch",
+        "why": "an AI session's scratch space or sandbox"
+      },
+      {
+        "files": 0,
+        "id": "snapshot",
+        "why": "a snapshot, bundle, backup or experiment copy"
+      },
+      {
+        "files": 0,
+        "id": "git-worktree",
+        "why": "inside a linked git worktree: the main checkout holds the real copy"
+      },
+      {
+        "files": 0,
+        "id": "inside-rar-checkout",
+        "why": "inside a RAR checkout: the RAR itself accounts for its folder (see rar_unregistered)"
+      }
+    ],
+    "orphan_count": 1,
+    "orphans": [
+      {
+        "brainstem": null,
+        "copies": [
+          {
+            "path": "~/projects/loose_agent.py",
+            "sha256": "60644441aad22e952564cdc85ce8f15c55a262ca7ba5da1ee5e98b42daab3335"
+          }
+        ],
+        "has_manifest": false,
+        "name": "loose_agent.py",
+        "origin": "~/projects/loose_agent.py",
+        "rapp": false,
+        "rapp_problems": [
+          "it has no __manifest__"
+        ],
+        "secret": false,
+        "sha256": "60644441aad22e952564cdc85ce8f15c55a262ca7ba5da1ee5e98b42daab3335",
+        "shas": [
+          "60644441aad22e952564cdc85ce8f15c55a262ca7ba5da1ee5e98b42daab3335"
+        ],
+        "source": "projects"
+      }
+    ],
+    "rar_unregistered": {},
+    "rars_unreadable": [],
+    "roots": [
+      "~"
+    ],
+    "schema": "rar-orphans-report/1",
+    "where": {
+      "projects": 1
+    }
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

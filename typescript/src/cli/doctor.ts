@@ -20,6 +20,7 @@
  * Output: colored table of check results (pass/warn/fail)
  */
 
+import chalk from 'chalk';
 import { readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
 import { closedNow, saysClosed } from '../providers/closed-note.js';
 import { localSettings } from '../providers/local-settings.js';
@@ -49,13 +50,8 @@ export interface CheckResult {
   detail?: string;
 }
 
-// ---------------------------------------------------------------------------
-// ANSI color helpers
-// ---------------------------------------------------------------------------
-
-function green(s: string): string { return `\x1b[32m${s}\x1b[0m`; }
-function yellow(s: string): string { return `\x1b[33m${s}\x1b[0m`; }
-function red(s: string): string { return `\x1b[31m${s}\x1b[0m`; }
+/** Colours only at a terminal: a script or another AI reads this too. */
+const { green, yellow, red } = chalk;
 
 function colorStatus(status: CheckStatus): string {
   switch (status) {
@@ -187,7 +183,7 @@ export async function checkBuilder(home = homeDir()): Promise<CheckResult | unde
   const set = buildSettings(home);
   if (set.mode === 'off') return undefined;
   const s = buildState(home);
-  if (!(openPulls(s).length || upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
+  if (!(openPulls(s).length || await upNext(home, set, s, installRoot())) || !await stillSignedOut(s)) return undefined;
   return { name: 'Builder', status: 'warn', message: 'gh is not signed in to GitHub, so the builder cannot work', detail: 'On this machine run: gh auth login' };
 }
 
@@ -401,7 +397,7 @@ export function registerDoctorCommand(program: Command): void {
       const warnCount = results.filter((r) => r.status === 'warn').length;
       const failCount = results.filter((r) => r.status === 'fail').length;
 
-      console.log(`Results: ${green(String(passCount))} passed, ${yellow(String(warnCount))} warnings, ${red(String(failCount))} failed`);
+      console.log(`Results: ${green(String(passCount))} passed, ${yellow(String(warnCount))} ${warnCount === 1 ? 'warning' : 'warnings'}, ${red(String(failCount))} failed`);
       console.log('');
 
       if (failCount > 0) {

@@ -1,19 +1,20 @@
 import { expect, it, vi } from 'vitest';
 import type { Plan } from '../estate/build.js';
-import { FIRST, opening, short, talkers, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { FIRST, opening, short, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { talkers } from '../providers/local-model.js';
 
 const splash = { name: 'Splash', url: 'http://127.0.0.1:8090/v1', models: ['x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS'] };
 const member = { name: 'RAPPTER-2', url: 'pack:RAPPTER-2', models: ['qwen4:35b'] };
 const empty = { rappters: [], older: [], tidy: [], search: { whole: true } } as unknown as Plan;
 /** Goes through the opening with these answers. What is said and asked comes back as lines. */
-async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial<Found>; say?: (string | boolean | null)[]; hands?: Partial<Hands>; local?: Local }) {
+async function go({ found = {}, say = [], hands = {}, local, byDefault }: { byDefault?: (what: string, is: unknown) => void; found?: Partial<Found>; say?: (string | boolean | null)[]; hands?: Partial<Hands>; local?: Local }) {
   const lines: string[] = [], thought: { question: string; token: string | null; local?: Local }[] = [], did: string[] = [], left = [...say];
   const next = (message: string, otherwise: unknown) => { lines.push(`? ${message}`); const a = left.length ? left.shift() : otherwise; return Promise.resolve(a === '' ? otherwise : a) as Promise<never>; };
-  const ui: Ui = { hello: () => {}, say: t => { lines.push(t); }, ask: next, yes: (m, o = true) => next(m, o), pick: m => next(m, null), answer: (t, by) => { lines.push(`= ${t}${by ? ` (${by})` : ''}`); }, bye: t => { lines.push(`bye ${t}`); },
+  const ui: Ui = { hello: () => {}, say: t => { lines.push(t); }, ask: next, yes: (m, o = true) => { byDefault?.(m, o); return next(m, o); }, pick: m => next(m, null), answer: (t, by) => { lines.push(`= ${t}${by ? ` (${by})` : ''}`); }, bye: t => { lines.push(`bye ${t}`); },
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
   await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
-    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), kept: () => false, keep: () => { did.push('keep'); }, running: async () => true, comesBack: () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), kept: () => false, keep: () => { did.push('keep'); }, others: () => [], joinThem: () => { did.push('join'); return 'I am at hand there.'; }, notThem: () => { did.push('not'); return undefined; }, running: async () => true, comesBack: () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
 }
 
@@ -130,7 +131,7 @@ it('one yes finds, sorts, keeps in order and stays on; a no does none of it', as
   const no = await go({ found: { token: 't' }, say: ['hi', '', false, false], hands }); expect(seen).toEqual([]); expect(no.did).toEqual(['done', 'done']); expect(no.lines.at(-1)).toContain('Talk to me');
   const yes = await go({ found: { token: 't' }, say: ['hi', '', true], hands }); expect(seen).toEqual(['look', 'build']); expect(yes.did).toEqual(['done', 'keep', 'stay', 'done']);
   expect(yes.lines).toContain('You have 2 agents and 1 skill here.'); expect(yes.lines.join('\n')).toContain('raptr estate undo'); expect(yes.asked).toHaveLength(3);
-for (const said of ['stay on in the background', 'can then run', 'Your files stay', 'computers you pair', 'remind you']) expect(yes.lines.join('\n').split('? Shall I do all')[0]).toContain(said); // What the yes covers is said before the question.
+  for (const said of ['stay on in the background', 'an agent can run here', 'Your files stay', 'computers you pair', 'remind you', 'Downloads I leave out']) expect(yes.lines.join('\n').split('? Shall I do all')[0]).toContain(said); // What the yes covers is said before the question.
   const out = await go({ found: { token: 't' }, say: [null], hands }); expect(out.lines.at(-1)).toBe('bye Go on any time: raptr onboard'); expect(out.did).toEqual([]);
 });
 
@@ -163,6 +164,12 @@ it('stays on without the rest when only that is wanted', async () => {
 
 it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });
 
+it('never takes a model of a cloud for one that runs on this computer', async () => {
+  const ollama = { name: 'Ollama', url: 'http://127.0.0.1:11434/v1', models: ['gpt-oss:120b-cloud', 'qwen3.5:cloud', 'qwen3:4b'] };
+  expect((await go({ found: { here: [ollama] }, say: ['hi'] })).local?.model).toBe('qwen3:4b');
+  expect((await go({ found: { here: [{ ...ollama, models: ollama.models.slice(0, 2) }] }, say: ['later'] })).local).toBeUndefined();
+});
+
 it('keeps "only my own model" and the sharing when that model fails and another steps in', async () => {
   const { local, lines } = await go({ found: { here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
   expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.
@@ -176,4 +183,24 @@ it('keeps "only my own model" and the sharing when that model fails and another 
 it('names no backup that does not answer', async () => {
   const { lines, local } = await go({ found: { token: 't' }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { there: async () => false } });
   expect(lines[0]).toBe('I think with GitHub Copilot.'); expect(local?.model).toBe('mine');
+});
+
+it('says what it left in Downloads, and makes nothing of it', async () => {
+  const build = vi.fn(() => ({ names: ['Maker'], first: 'maker' })), look = (plan: Plan, left: number) => async () => ({ ...plan, search: { ...plan.search, left } }) as Plan;
+  const two = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { look: look(some, 2), build } }); expect(two.lines.join('\n')).toContain('2 more lie in Downloads');
+  const only = await go({ found: { token: 't' }, say: ['hi', '', true], hands: { look: look(empty, 1), build } }); expect(only.lines.join('\n')).toContain('None outside Downloads.'); expect(only.lines.join('\n')).toContain('1 more lies in Downloads'); expect(build).toHaveBeenCalledTimes(1);
+});
+
+it('Enter alone, or a question nobody can answer, switches nothing on', async () => {
+  const asked: [string, unknown][] = []; await go({ found: { token: 't' }, say: ['hi', '', false, false], byDefault: (what, is) => asked.push([what, is]) }); expect(asked[0]).toEqual([expect.stringContaining('all that'), false]);
+});
+
+it('is at hand in the other AIs after one yes, and never without it', async () => {
+  let joined = 0, no = 0; const hands = { others: () => ['Claude Code', 'Codex'], notThem: () => { no++; return 'It is not kept.'; }, joinThem: () => { joined++; return 'I am at hand in Claude Code and Codex.'; } };
+  const { asked, lines } = await go({ found: { token: 't' }, say: ['', '', true], hands });
+  expect(asked).toHaveLength(3); expect(lines.join('\n').split('? Shall I do all')[0]).toContain('I am at hand in Claude Code and Codex too'); expect(lines).toContain('I am at hand in Claude Code and Codex.'); expect(joined).toBe(1);
+  await go({ found: { token: 't' }, say: ['', '', false, false], hands }).then(told => { expect(told.lines).toContain('It is not kept.'); }); expect(no).toBe(1); await go({ found: { token: 't' }, say: ['', '', null], hands }); expect([joined, no]).toEqual([1, 1]);
+  // Who said yes to the rest earlier is asked only this.
+  const later = { ...hands, kept: () => true }; expect((await go({ found: { token: 't' }, say: ['', '', true], hands: later })).asked.at(-1)).toContain('You also use Claude Code and Codex.'); expect(joined).toBe(2);
+  await go({ found: { token: 't' }, say: ['', '', false], hands: later }); expect(no).toBe(2); await go({ found: { token: 't' }, say: ['', '', null], hands: later }); expect([joined, no]).toEqual([2, 2]);
 });

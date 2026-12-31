@@ -6,6 +6,7 @@
  * lan/model.ts). As a backup the cloud is asked first; when its credits are used up, it is closed for a while, cannot be
  * reached or was never signed in to, the same question goes here, tools included. The cloud's sign-in is never sent to it.
  */
+import { localSettings } from './local-settings.js';
 import { ModelClosedError } from './model-closed.js';
 
 export interface LocalModelOptions {
@@ -41,6 +42,16 @@ export function cloudIsOut(error: unknown): string | null {
   return null;
 }
 
+/** Whole words of the name only: "democracy" is no OCR. */
+const notForTalk = /(?:^|[-_.: @])(?:embed\w*|rerank\w*|whisper\w*|\w*clip\d*|\w*tts\d*|\w*ocr\d*|moderation)(?=$|[-_.: @])/i;
+/** Ollama lists models of its cloud among the others. Whoever takes one sends questions out. */
+export const inCloud = (model: string) => /[:-]cloud$/i.test(model);
+/** Models of a server that can hold a conversation, by their names, and run there. A name can be the path of a file: its folders say nothing. */
+export const talkers = (models: string[]) => models.filter(m => !inCloud(m) && !notForTalk.test(m.split(/[\\/]/).at(-1)!));
+
+/** For a shell: a computer can be called Kim's Mac. */
+const word = (text: string) => /^\w[\w.:/@+-]*$/.test(text) ? text : `"${text.replace(/["$`\\]/g, '\\$&')}"`;
+
 export class LocalModel {
   readonly only: boolean;
   private readonly url: string;
@@ -63,8 +74,8 @@ export class LocalModel {
     return send(`${this.url}/${path}`, init);
   }
 
-  async models(): Promise<Array<{ id: string; tokens?: number }>> {
-    const res = await this.send('models', { signal: AbortSignal.timeout(10_000) });
+  async models(within = 10_000): Promise<Array<{ id: string; tokens?: number }>> {
+    const res = await this.send('models', { signal: AbortSignal.timeout(within) });
     if (!res.ok) throw new Error(`HTTP ${res.status} for its list of models`);
     const list = ((await res.json()) as { data?: Array<{ id?: string; context_length?: number }> }).data ?? [];
     return list.flatMap(m => (m.id ? [{ id: m.id, tokens: m.context_length }] : []));
@@ -73,8 +84,11 @@ export class LocalModel {
   private async choose(): Promise<{ model: string; bytes: number }> {
     if (this.chosen) return this.chosen;
     const list = await this.models();
-    const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`) : list[0];
-    if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : 'it offers no model');
+    // At an address that was set, a name that looks like no talker is still what they meant. A cloud is not: that has to be said by its name.
+    const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`)
+      : list.find(m => talkers([m.id]).length) ?? list.find(m => !inCloud(m.id));
+    if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : !list.length ? 'it offers no model'
+      : `it offers only models of a cloud (${list.map(m => m.id).slice(0, 5).join(', ')}). To send your questions there: ${process.env.OPENRAPPTER_LOCAL_URL ? 'set OPENRAPPTER_LOCAL_MODEL to one of these' : `raptr local use ${word(this.url)} --model ${word(list[0].id)}${localSettings()?.only ? ' --only' : ''}`}`);
     return (this.chosen = { model: model.id, bytes: Math.min(MOST_BYTES, (model.tokens ?? USUAL_TOKENS) * BYTES_PER_TOKEN) });
   }
 

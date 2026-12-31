@@ -13,11 +13,12 @@ import { z } from 'zod';
 import { isCharacter } from '../gateway/traits.js';
 import { call, PeerError, unreachable } from '../lan/client.js';
 import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
+import { staysHome } from './keys.js';
 import { config, identity as pin, peers, save, type LocalPeer, type Peer } from '../lan/peers.js';
 import { hash, originLookup, ownerOf, permissions } from '../lan/repos.js';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { identity } from '../story/index.js';
-import { BUSY, plan, type Plan } from './build.js';
+import { BUSY, plan, withoutDownloads, type Plan } from './build.js';
 import { together, type Found, type Search } from './find.js';
 
 const MB = 1024 ** 2;
@@ -118,7 +119,7 @@ function take(home: string, peer: Peer, got: { list?: List; files: Record<string
   for (const [sha256, text] of Object.entries(got.files)) {
     const i = known.get(sha256), bytes = Buffer.from(text, 'base64'), words = bytes.toString();
     // Asked for, on their list, whole, and what it says it is. It is written as text and run by nobody.
-    if (!i || !asked.has(sha256) || bytes.length > MB || hash(bytes) !== sha256 || secret.test(words) || (i.kind === 'agent' && (!declaresAgent(words) || isCharacter(words)))) { if (i && asked.has(sha256)) not.push(sha256); continue; }
+    if (!i || !asked.has(sha256) || bytes.length > MB || hash(bytes) !== sha256 || staysHome(words) || (i.kind === 'agent' && (!declaresAgent(words) || isCharacter(words)))) { if (i && asked.has(sha256)) not.push(sha256); continue; }
     if ((size += bytes.length) > MOST_BYTES) break;
     mkdirSync(at(home, 'files'), { recursive: true, mode: 0o700 }); save(fileHere(home, sha256), bytes); came++;
   }
@@ -229,17 +230,18 @@ export async function round(home: string, run: () => Promise<void>): Promise<voi
   const over = () => { for (const what of ['began', 'failed']) rmSync(at(home, what), { force: true }); };
   try { await run(); over(); } catch (error) { if (error instanceof Error && error.message === BUSY) { over(); news(home); } else { write(at(home, 'failed'), Date.now()); throw error; } }
 }
-/** Look on all computers, fetch what the plan needs, and plan with what is here then. `went` says how it was with each of the others. */
-export async function gather(home: string, s: Search, local?: LocalPeer): Promise<{ plan: Plan; went: { name: string; went: Traded }[]; coming: number }> {
+/** Look on all computers, fetch what the plan needs, and plan with what is here then. `byItself`: nobody looks at the plan before it is built, so Downloads do not count. `went` says how it was with each of the others. */
+export async function gather(home: string, s: Search, local?: LocalPeer, byItself = false): Promise<{ plan: Plan; went: { name: string; went: Traded }[]; coming: number }> {
   // Half a search says nothing about what is missing: with it, another computer's version could take the place of the person's own.
   if (!s.whole) return { plan: plan(s), went: [], coming: 0 };
   takeStock(home, s);
   rmSync(at(home, 'news'), { force: true }); // What comes from here on is seen by the next look.
+  const all = () => byItself ? withoutDownloads(home, everywhere(home, s)) : everywhere(home, s);
   const parts = (p: Plan) => [...p.rappters.flatMap(r => [...r.agents, ...r.skills]), ...p.rooms.flatMap(r => [...r.brings.values()].flat())];
   /** What the plan would take. What lies on a computer that gives nothing now may never come, so also the best that the others can give, and the best of each such computer: it may be one that can only call here. */
   const takes = (away: string[] = []) => {
-    const all = everywhere(home, s), best = parts(plan(all, true));
-    const without = (names: string[]) => parts(plan({ ...all, found: all.found.filter(f => !f.missing || !names.includes(f.on!)) }, true));
+    const seen = all(), best = parts(plan(seen, true));
+    const without = (names: string[]) => parts(plan({ ...seen, found: seen.found.filter(f => !f.missing || !names.includes(f.on!)) }, true));
     want(home, [...best, ...away.length ? without(away) : [], ...away.flatMap(one => without(away.filter(name => name !== one)))]);
     return new Set(best.filter(f => f.missing).map(f => f.sha256)).size;
   };
@@ -247,7 +249,7 @@ export async function gather(home: string, s: Search, local?: LocalPeer): Promis
   const went = local ? await tradeAll(local) : [], away = went.filter(w => w.went !== 'open' && w.went !== 'soon').map(w => w.name);
   let coming = takes(away);
   if (local && wanted(home).length) { await tradeAll(local); coming = takes(away); }
-  const p = plan(everywhere(home, s)), used = new Set(parts(p).map(f => f.sha256));
+  const p = plan(all()), used = new Set(parts(p).map(f => f.sha256));
   // What the plan no longer takes is still on the computer it came from.
   if (existsSync(at(home, 'files'))) for (const name of readdirSync(at(home, 'files'))) if (!used.has(name)) rmSync(at(home, 'files', name), { force: true });
   return { plan: p, went, coming };

@@ -2,17 +2,21 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
+import { build, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
 import { search } from './find.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
-import { told } from '../cli/estate.js';
+import { estateTour, told } from '../cli/estate.js';
+import { askedIn } from '../gateway/reminders.js';
+import { used } from './use.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
 import { hash } from '../lan/repos.js';
 import { save } from '../lan/peers.js';
 
+const pack = vi.hoisted(() => ({ asks: false }));
+vi.mock('../security/ask-first.js', async real => ({ ...await real<object>(), forMember: () => pack.asks }));
 let root: string, home: string;
 const agent = (name: string, description: string, extra = '') => `from agents.basic_agent import BasicAgent\nclass ${name}(BasicAgent):\n    def __init__(self):\n        self.name = '${name}'\n        self.metadata = {"name": "${name}", "description": "${description}"}\n${extra}`;
 const put = (path: string, text: string, day = 1) => { const p = join(root, path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); utimesSync(p, day, day); return p; };
@@ -105,10 +109,10 @@ it('a second build takes the newer version, keeps the number at hand, moves what
   const newer = agent('V3', 'video, better'); put('b/video3_agent.py', newer, 90);
   for (let n = 0; n < 5; n++) put(`b/film${n}_agent.py`, agent(`F${n}`, 'film'), 80 + n);
   const { changed } = build(home, await look(), new Date(2));
-  expect(list('agents')).toHaveLength(MOST_TOOLS + 1); // The one the person changed stays at hand.
+  expect(list('agents')).toHaveLength(MOST_TOOLS); // The one the person changed stays at hand, and takes one of the places.
   expect(list('agents')).toEqual(expect.arrayContaining(['film0_agent.py', 'film4_agent.py', 'video5_agent.py']));
   expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(newer); expect(readFileSync(join(dir, 'agents/video5_agent.py'), 'utf8')).toBe('mine');
-  expect(changed).toEqual([]);
+  expect(changed).toEqual([join(dir, 'agents/video5_agent.py')]);
   expect(undo(home, new Date(3))).toMatchObject({ what: 'build', kept: [] });
   expect(list('agents')).toEqual(before); expect(list('more')).toEqual([]); expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(text);
   // A search of one folder only makes room too.
@@ -189,6 +193,11 @@ it('does all of it as an agent without a model, and changes something only after
     const yes = async () => { const [card] = await listOpen(); await answer(card.id, 1, 'test'); };
     expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them exact copies[\s\S]*Maker: 1 agents/);
     expect((await ask('map')).message).toContain('MAP.md');
+    put('work/login_agent.py', agent('Login', 'x', 'password = input()\n')); expect((await ask('look')).message).not.toContain('looks like a real one');
+    const real = put('work/pay_agent.py', agent('Pay', 'x', `api_key = "${[...'q7Rz9KdLw2Vx8Bn4Mc6Tf'].reverse().join('')}"\n`)); expect((await ask('look')).message).toContain('pay_agent.py:');
+    await ask('build'); const [shown] = await listOpen(); expect(JSON.stringify(shown)).toContain('may hold a password'); expect(JSON.stringify(shown)).not.toContain('pay_agent.py:'); await answer(shown.id, 2, 'test');
+    pack.asks = true; const member = (await ask('look')).message; pack.asks = false; expect(member).not.toContain('looks like a real one');
+    expect((await askedIn.run({ channel: 'telegram', conversationId: '7', sessionId: 't' }, () => ask('look'))).message).not.toContain('looks like a real one'); rmSync(real); rmSync(join(root, 'work/login_agent.py'));
     expect(await ask('build')).toMatchObject({ approval: 'pending' }); expect(existsSync(join(home, 'rappters'))).toBe(false);
     await yes(); expect(await ask('build')).toMatchObject({ status: 'success', message: expect.stringContaining('Maker') });
     expect(await ask('tidy')).toMatchObject({ approval: 'pending' }); await yes();
@@ -216,6 +225,13 @@ it('taken back, a room leaves nothing behind, also of who brought it no agent', 
   expect(build(home, await look()).rooms).toHaveLength(1); expect(readdirSync(join(home, 'rappters')).filter(id => id.startsWith('film-room.')).some(id => !readdirSync(join(home, 'rappters', id, 'agents')).length)).toBe(true);
   undo(home); expect(readdirSync(join(home, 'rappters'))).toEqual([]);
 });
+it('what lies only in Downloads stays out where nobody looks at the plan, until it was chosen', async () => {
+  put('work/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); put('Downloads/again/bill_agent.py', agent('Bill', 'Writes an invoice'));
+  const all = await search(root, { skip: [home], home: root }), names = (s: typeof all) => plan(s).rappters.flatMap(r => r.agents.map(a => a.name)).sort();
+  expect(names(all)).toEqual(['bill_agent', 'film_agent']); const calm = withoutDownloads(home, all); expect(names(calm)).toEqual(['film_agent']); expect(calm.left).toBe(1);
+  build(home, plan(all)); expect(names(withoutDownloads(home, all))).toEqual(['bill_agent', 'film_agent']); // Built with the person looking on: chosen.
+  put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice', '# newer\n'), 9); const newer = withoutDownloads(home, await search(root, { skip: [home], home: root })); expect(newer.left).toBe(1); expect(names(newer)).toEqual(['bill_agent', 'film_agent']);
+});
 it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
   const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);
   for (const [project, n] of [['film', 1], ['shop', 2]] as const) {
@@ -233,4 +249,49 @@ it('the same rappter has other agents in another room: what that project uses, i
   for (const at of readdirSync(join(home, 'rappters')).filter(id => id.includes('-room'))) rmSync(join(home, 'rappters', at), { recursive: true }); for (const at of readdirSync(join(home, 'souls')).filter(id => id.includes('-room'))) rmSync(join(home, 'souls', at));
   build(home, await look()); expect(text(`shop-room.${who}`)).toBe('mine'); expect(text(`film-room.${who}`)).toContain('# film');
   for (const id of readdirSync(join(home, 'rappters')).filter(one => one.startsWith(`film-room.`) && one.endsWith(who))) expect(has(id)).not.toContain('film_video_agent.py');
+});
+
+it.skipIf(process.platform === 'win32')('names the folder that was looked in when it says how to build', async () => {
+  const root = join(mkdtempSync(join(tmpdir(), 'estate-in-')), "Kim's notes"), lines: string[] = [], tty = process.stdin.isTTY;
+  mkdirSync(join(root, 'tea'), { recursive: true });
+  writeFileSync(join(root, 'tea', 'SKILL.md'), '---\nname: tea\ndescription: How long tea has to draw\n---\n# Tea\n');
+  const log = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+  Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+  try {
+    await estateTour(root);
+    expect(lines.at(-1)).toBe(`\nMake them: raptr estate build --in '${root.replace("'", "'\\''")}' --yes`);
+    await expect(estateTour(join(root, 'gone'))).rejects.toThrow('There is no folder ');
+  } finally { log.mockRestore(); Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); rmSync(join(root, '..'), { recursive: true, force: true }); }
+});
+
+it('what is used stays at hand or comes there, what never runs makes room, and nothing is copied twice', async () => {
+  for (let n = 0; n < MOST_TOOLS + 3; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  const list = (d: string) => readdirSync(join(home, 'rappters/maker', d)).sort(), before = list('agents');
+  expect(list('more')).toEqual(['video0_agent.py', 'video1_agent.py', 'video2_agent.py']);
+  used(home, 'video0_agent.py'); used(home, 'video3_agent.py');
+  build(home, await look(), new Date(2));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toEqual(expect.arrayContaining(['video0_agent.py', 'video3_agent.py'])); expect(list('more')).toEqual(['video1_agent.py', 'video2_agent.py', 'video4_agent.py']);
+  const log = readFileSync(join(home, 'estate/log.json'), 'utf8'); build(home, await look(), new Date(3)); expect(readFileSync(join(home, 'estate/log.json'), 'utf8')).toBe(log);
+  // Cut off after it was written down and before it was moved: the next build moves it.
+  const file = join(home, 'estate/log.json'), all = JSON.parse(log) as { steps: { do: string; from: string; to: string; sha256: string }[] }[]; expect(all).toHaveLength(1);
+  const from = join(home, 'rappters/maker/more/video1_agent.py'); used(home, from);
+  writeFileSync(file, JSON.stringify([...all, { at: new Date(3).toISOString(), what: 'build', steps: [{ do: 'moved', from, to: join(home, 'rappters/maker/agents/video1_agent.py'), sha256: hash(readFileSync(from)) }] }]));
+  build(home, await look(), new Date(4)); expect(list('agents')).toContain('video1_agent.py'); expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('more')).not.toContain('video1_agent.py');
+  while (undo(home).what); expect(existsSync(join(home, 'rappters/maker'))).toBe(false);
+  rmSync(join(home, 'estate'), { recursive: true }); build(home, await look(), new Date(5)); expect(list('agents')).toEqual(before);
+  // Changed by the person: it stays where they have it, and there is one of it.
+  writeFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'mine'); used(home, 'video0_agent.py'); build(home, await look(), new Date(6));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toContain('video4_agent.py'); expect(list('more')).not.toContain('video4_agent.py'); expect(readFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'utf8')).toBe('mine');
+});
+
+it('only changing places uses up none of the builds that can be taken back', async () => {
+  for (let n = 0; n < MOST_TOOLS + 30; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  put('a/video50_agent.py', agent('V50', 'video, better'), 90); build(home, await look(), new Date(2));
+  const aside = readdirSync(join(home, 'estate/aside'), { recursive: true }).length, p = await look(), dir = join(home, 'rappters/maker');
+  for (let n = 0; n < 24; n++) { used(home, `video${n}_agent.py`); build(home, p, new Date(3 + n)); }
+  expect(readdirSync(join(dir, 'agents'))).toEqual(expect.arrayContaining(['video0_agent.py', 'video23_agent.py'])); expect(readdirSync(join(dir, 'agents'))).toHaveLength(MOST_TOOLS);
+  expect(readdirSync(join(home, 'estate/aside'), { recursive: true })).toHaveLength(aside); expect(JSON.parse(readFileSync(join(home, 'estate/log.json'), 'utf8'))).toHaveLength(2);
+  undo(home); expect(readFileSync(join(dir, 'agents/video50_agent.py'), 'utf8')).toBe(agent('V50', 'video'));
 });

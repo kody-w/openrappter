@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addVisit, finishVisit, idleSeconds, listVisits } from './index.js';
@@ -82,6 +82,39 @@ it.skipIf(process.platform === 'win32')('keeps the gateway answering while a slo
     expect(beats).toBeGreaterThan(3);
   } finally {
     clearInterval(beat);
+    Object.defineProperty(process, 'platform', platform);
+    vi.unstubAllEnvs();
+  }
+});
+
+it.runIf(process.platform === 'win32')('knows on Windows how long nobody was there, and asks once in five minutes', async () => {
+  const first = await idleSeconds();
+  expect(first).toBeGreaterThanOrEqual(0);
+  const begun = Date.now();
+  expect(await idleSeconds()).toBeGreaterThanOrEqual(first!);
+  expect(Date.now() - begun).toBeLessThan(100);
+}, 60_000);
+
+it.skipIf(process.platform === 'win32')('asks Windows seldom, and takes nobody for gone or back in between', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'powershell-')), said = join(bin, 'said'), asked = join(bin, 'asked');
+  writeFileSync(join(bin, 'powershell.exe'), `#!/bin/sh\necho x >> ${asked}\ncat ${said}\n`, { mode: 0o700 });
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  const at = (minutes: number) => vi.setSystemTime(new Date('2027-01-01').getTime() + minutes * 60_000);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    at(0); writeFileSync(said, '3\r\n'); expect(await idleSeconds()).toBe(3);
+    at(4); writeFileSync(said, '400\r\n'); expect(await idleSeconds()).toBe(3);
+    at(5); expect(await idleSeconds()).toBe(400);
+    at(5.5); expect(await idleSeconds()).toBe(430);
+    at(6); writeFileSync(said, '2\r\n'); expect(await idleSeconds()).toBe(2); // Only a short pause.
+    at(11); writeFileSync(said, '1000\r\n'); expect(await idleSeconds()).toBe(1000);
+    at(14); expect(await idleSeconds()).toBe(1180);
+    at(16); writeFileSync(said, ''); expect(await idleSeconds()).toBeNull();
+    expect(readFileSync(asked, 'utf8').split('x')).toHaveLength(6);
+  } finally {
+    vi.useRealTimers();
     Object.defineProperty(process, 'platform', platform);
     vi.unstubAllEnvs();
   }

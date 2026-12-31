@@ -10,6 +10,8 @@ import { BUILD } from '../version.js';
 import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
+import { followPackage, packageRoot, realShop } from './package.js';
+import { databaseState } from '../storage/native.js';
 import { says } from './says.js';
 import { choose, decide, follows, isInstalled, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
@@ -88,6 +90,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const settings = updateSettings(home);
   let { mode, soakMinutes, onlyProven } = settings;
   if (mode === 'off' || !deps.installed) return [];
+  if (packageRoot()) return followPackage(home, deps.start, realShop(databaseState).latest, spare);
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
   let s = updateState(home);

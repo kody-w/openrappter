@@ -1,12 +1,11 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
+import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed } from './gateway/plain.js';
+import { ALONE, asked, meant, command, own, readable, isBasic, basics, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -59,6 +58,18 @@ export async function inlineAuth(): Promise<string | null> {
   }
 }
 
+/** An AI model that runs on this computer already helps sooner than signing in does. */
+export async function modelHere(): Promise<string> {
+  const here = await import('./local-setup.js').then(setup => setup.ready()).catch(() => undefined);
+  return here ? 'An AI model runs on this computer already. To use it, with no account: raptr local use' : '';
+}
+
+/** What is said when there is no AI at all: the nearest way to one. */
+export const noAi = (here: string) => `I have no AI to think with yet. ${here ? `${here}. Or sign in: raptr onboard` : 'To give me one: raptr onboard.'}`;
+
+/** The way on from there: much works anyway, and nobody would guess what. */
+export const WITHOUT = '\nWhat works without an AI: raptr "what can you do?"';
+
 /** One question to the AI, with its tools. It throws what the AI throws. */
 export type Think = (message: string) => Promise<string>;
 
@@ -73,30 +84,6 @@ export const didIt = () => acted;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
-/** Sentences that can mean only one thing, done without an AI. They only look. */
-export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
-  const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
-  // The clock and the disk of this computer know it better than any AI.
-  const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
-    : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'
-    : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space' : undefined;
-  if (fact && agents.has('ThisComputer')) {
-    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
-    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown } } | null).catch(() => null);
-    if (fact !== 'space' && typeof it?.now === 'string' && typeof it.time_zone === 'string') return `It is ${fact === 'day' ? it.now.replace(/(\d{4}).*$/, '$1') : `${it.now} (${it.time_zone})`}.`;
-    if (fact === 'space' && typeof it?.disk?.free_gb === 'number' && typeof it.disk.total_gb === 'number') return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
-  }
-  const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
-  if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
-  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text);
-  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1], ...(place[2] ? { days: 7 } : {}) }); // So that the day asked for is among them.
-  if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
-    return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
-  return undefined;
-}
-
-/** What it says of itself when no AI answers. Each line is something to type that works then. */
-const ALONE = /^\s*(?:what can you do|what do you do|who are you|what are you)[?.!\s]*$/i;
 /** The same for these, but only while the AI service is closed: who is not signed in is better helped by signing in. */
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,
@@ -129,7 +116,8 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   if (said) return run(said);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
-  return from(await recollect(message, agents));
+  const kept = await basics(message, agents, true);
+  return kept ? told(kept) : from(await recollect(message, agents));
 }
 
 /**
@@ -155,8 +143,12 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   if (did) return did;
   const said = forMember ? undefined : own(message.trim(), agents);
   if (said) return run(said);
+  const basic = async () => { const did = await basics(message, agents, true); if (did) { found = true; without = isError(did); } return did; };
   const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
-  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)), think);
+  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await basic() ?? from(await recollect(message, agents)), think);
+  // Before a word in the thing itself ("cat food") calls an agent.
+  const kept = !forMember && isBasic(message) && !localSettings() && !(sure ? hasCopilot : await hasCopilotAvailable()) ? await basic() : undefined;
+  if (kept) return kept;
   const result = await matchAndExecuteAgent(message, agents, sure);
   if (result) { found = true; without = isError(result); return result; }
 
@@ -165,23 +157,25 @@ export async function chat(message: string, registry: AgentRegistry, context = '
     const known = await recollect(message, agents);
     if (known) return from(known)!;
     if (ALONE.test(message)) return `${alone(agents)}\nTo sign in, so that an AI answers: raptr login`;
+    const here = await modelHere();
     // Inline auth: if we have a TTY, run device code flow right now
     if (process.stdin.isTTY) {
+      if (here) console.error(here);
       const token = await inlineAuth();
       if (token) {
         // Retry the chat with the new token
         return chatWithProvider(message, context, undefined, undefined, think);
       }
       // Auth failed — fall back to agents-only response
-      return failed('You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
+      return failed(here ? `I have no AI to think with yet. ${here}${WITHOUT}` : 'You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed('I have no AI to think with yet. To give me one: raptr onboard. What works without: raptr "what can you do?"', 'response');
+    return failed(noAi(here) + WITHOUT, 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await basic() ?? from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;
@@ -203,26 +197,28 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
     if (used.length) return failed(`${err.message}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`);
     if (forMember) return noModel(forMember);
-    const fromMemory = modelUnavailable(error) ? await fallback?.(error) : undefined;
-    if (fromMemory && !process.stdin.isTTY) return fromMemory; // With somebody here, signing in again comes first.
+    // It may keep something, so it runs only where its answer is told. With somebody here, signing in again comes first.
+    const alone = async () => modelUnavailable(error) ? fallback?.(error) : undefined, signIn = !!process.stdin.isTTY && signInRefused(err);
+    const did = signIn ? undefined : await alone();
+    if (did) return did;
     if (err.message.includes('timeout')) {
       return failed('The AI did not answer in time. Look whether this computer is online, or ask again.');
     }
-    if (err.message.includes('404') || err.message.includes('401') || err.message.includes('403')) {
+    if (signInRefused(err)) {
       // Auth error — try inline re-auth if TTY available
-      if (process.stdin.isTTY) {
+      if (signIn) {
         const token = await inlineAuth();
         if (token) {
           return chatWithProvider(message, context, undefined, undefined, think);
         }
+        const still = await alone();
+        if (still) return still;
       }
-      if (fromMemory) return fromMemory;
-      return failed('GitHub token expired or invalid. Run: raptr onboard', 'response');
+      return failed('GitHub did not accept your sign-in, or that account has no Copilot. Sign in again: raptr login', 'response');
     }
-    if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: raptr local setup\nWhat works without any: raptr "what can you do?"`
-      : `That did not work: ${err.message}`);
+      : `That did not work: ${err.message}${/^(?!.*local model).*\bHTTP 404\b/i.test(err.message.split(' \u2014 ')[0]) && process.env.OPENRAPPTER_MODEL ? `\nThe model you set may be gone: ${process.env.OPENRAPPTER_MODEL} (OPENRAPPTER_MODEL). Without it I choose one myself.` : ''}`);
   }
 }
 
@@ -236,6 +232,8 @@ export async function matchAndExecuteAgent(
   /** Only what begins with the word that calls an agent: nothing is guessed from words further on. */
   sure = false,
 ): Promise<string | null> {
+  // "Delete my memories" is "forget all my memories", which takes nothing away and says how to.
+  if (sure) message = message.replace(/^\s*(?:please )?(?:delete|clear|erase|wipe|remove) (?:all )?(?:of )?(?:(?:my|your|the) )?(?:memories|memory)(?:,? please)?[.!]?\s*$/i, 'forget all my memories');
   const msgLower = message.toLowerCase();
 
   // Keyword patterns for core agents
@@ -368,7 +366,9 @@ export function displayResult(result: string): void {
     const data = JSON.parse(result);
     // A person reads words, a program JSON. What is too long for that is shown whole.
     const words = found && process.stdout.isTTY && result.length < 6000 && !['response', 'message', 'output', 'content', 'items', 'matches'].some(k => data[k]);
-    if (data.response) {
+    if (data.message_has_all && !process.stdout.isTTY) {
+      show(`\n${JSON.stringify(data, null, 2)}\n`);
+    } else if (data.response) {
       show(`\n${EMOJI} ${NAME}: ${data.response}\n`);
     } else if (data.message) {
       show(`\n${EMOJI} ${NAME}: ${data.message}\n`);

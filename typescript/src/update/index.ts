@@ -7,7 +7,7 @@
 import { findings, note, settle } from '../findings/index.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -24,12 +24,13 @@ import { create, expire, listOpen } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
 import { stampOf } from '../version.js';
 import { detach } from './detach.js';
-import { hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
+import { packageRoot, rollbackPackage, updatePackage } from './package.js';
+import { ASKED_BACK, hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
 const folder = (home: string) => join(home, 'update');
-function journal(home: string, entry: Record<string, unknown>) {
+export function journal(home: string, entry: Record<string, unknown>) {
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   appendFileSync(join(folder(home), 'journal.jsonl'), JSON.stringify({ at: Date.now(), ...entry }) + '\n', { mode: 0o600 });
   // A build that could not be taken is work for whoever builds next; one that was taken closes what came before.
@@ -85,7 +86,7 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 /**
  * Where this copy stands against its channel. Fetches; changes nothing in the working tree. `current` is the build whose
  * files lie here, also where the checkout is ahead of them. A build is always an
- * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag. With `to` it
+ * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag on it. With `to` it
  * stands against that build instead, which must be part of the channel.
  */
 export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {
@@ -97,21 +98,21 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   let label = 'main';
   /** On `stable` only a release is a build, not each commit between two of them. */
   let releases: Set<string> | undefined;
+  let newest = '';
+  await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
   if (channel === 'stable') {
     const refs = (await git(root, 'ls-remote', '--tags', 'origin', 'v*')).split('\n');
     const tags = refs
       .map(line => /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(line))
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]) || Number(b[4]) - Number(a[4]));
-    if (!tags.length) throw new Error('No release is published yet; use the main channel');
-    label = tags[0][1];
     // An annotated tag is listed twice: as itself, and with ^{} as the commit it stands for. Both do no harm here.
+    const commitOf = (tag: string) => (refs.find(line => line.endsWith(`refs/tags/${tag}^{}`)) ?? refs.find(line => line.endsWith(`refs/tags/${tag}`))!).split('\t')[0];
+    // The app has its releases in the same repository, with higher numbers. What is not part of main is another program.
+    for (const [, tag] of tags) if (await succeeds(root, 'merge-base', '--is-ancestor', commitOf(tag), 'FETCH_HEAD')) { label = tag; newest = commitOf(tag); break; }
+    if (!newest) throw new Error('No release is published yet; use the main channel');
     releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
-    await git(root, 'fetch', '--no-tags', ...deepen, 'origin', `refs/tags/${label}`);
-  } else {
-    await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
-  }
-  const newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  } else newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
   const against = async (target: string) => ({ target, behind: Number(await git(root, 'rev-list', '--count', `${current}..${target}`)),
     ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
   const now = await against(newest);
@@ -167,7 +168,7 @@ export interface Deps {
   stop: () => Promise<void>;
   restart: () => Promise<void>;
   /** Have the gateway started again should this updater die on the way. -> say that it is done. */
-  guard?: () => () => void;
+  guard?: (installed?: string, /** The gateway is off, and stays so. */ filesOnly?: boolean) => () => void;
   /** Tell the paired members that this machine goes silent for a restart. */
   announce: () => Promise<void>;
   pause: (ms: number) => Promise<unknown>;
@@ -183,7 +184,7 @@ export type Outcome = {
   healthy?: boolean;
 };
 
-function swap(live: string, incoming: string, kept: string) {
+export function swap(live: string, incoming: string, kept: string) {
   rmSync(kept, { recursive: true, force: true });
   if (existsSync(live)) renameSync(live, kept);
   try { renameSync(incoming, live); }
@@ -250,6 +251,7 @@ async function freeStage(root: string, stage: string, deps: Deps) {
 }
 
 export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
+  if (!opts.root && packageRoot()) return updatePackage(home, deps, opts);
   let done: Outcome | undefined;
   const root = opts.root ?? installRoot(), earlier = updateState(home).moving, mine = { moving: false };
   try { return done = await attempt(home, deps, opts, mine); }
@@ -497,7 +499,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     if (!why) {
       journal(home, { event: 'verified', from, to, pack: before.map(p => ({ id: p.id, out: p.out, in: p.in })) });
-      await settled(home, to).catch(() => {});
+      await settled(home, `Build ${short(to)} works since.`).catch(() => {});
       const asked = before.filter(p => p.in === true).length;
       return { status: 'updated', from, to, message:
         `Updated ${short(from)} to ${short(to)}. The gateway answers` +
@@ -541,21 +543,26 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   }
 }
 
+/** Whether a lease or an open gateway card forbids it now. -> why, or nothing. */
+export async function free(home: string, root: string, who: string, force?: boolean): Promise<string | undefined> {
+  try {
+    await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(force ? ['--force'] : [])],
+      { env: { ...process.env, OPENRAPPTER_HOME: home }, windowsHide: true });
+  } catch (error) { return ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused'; }
+}
+
 /** `update --rollback`: the same guards as an update, since it restarts the gateway too. */
 export async function rollbackNow(home: string, deps: Deps, opts: { force?: boolean; root?: string } = {}): Promise<Outcome> {
+  if (!opts.root && packageRoot()) return rollbackPackage(home, deps, opts);
   const root = opts.root ?? installRoot();
   const who = `update-${process.pid}`;
-  try {
-    await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(opts.force ? ['--force'] : [])],
-      { env: { ...process.env, OPENRAPPTER_HOME: home }, windowsHide: true });
-  } catch (error) {
-    return { status: 'refused', message: ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused' };
-  }
+  const taken = await free(home, root, who, opts.force);
+  if (taken) return { status: 'refused', message: taken };
   if (!takeLease('gateway', who, 20, 'returning to the previous build', opts.force)) {
     return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
   }
   const guarded = await deps.running() ? deps.guard?.() : undefined;
-  try { return await rollback(home, deps, 'the owner asked for the previous build', root); }
+  try { return await rollback(home, deps, ASKED_BACK, root); }
   finally {
     guarded?.();
     releaseLease('gateway', who);
@@ -604,14 +611,16 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   rmSync(join(ts, 'dist.failed'), { recursive: true, force: true });
   rmSync(join(ts, 'node_modules.failed'), { recursive: true, force: true });
   const message = `Build ${short(to)} was put back to ${short(from)}: ${reason}. ${after}`;
+  await settled(home, `Build ${short(to)} was tried since.`, ' was undone on ').catch(() => {}); // Else each failure leaves one more card.
   await deps.notify(`Update to build ${short(to)} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
 }
 
-/** Earlier updates that failed are news of yesterday once one worked. Nobody has to click them away. A question stays. */
-async function settled(home: string, to: string) {
+/** Earlier updates that failed are news of yesterday once one worked. A newer failure takes away `only` those that were undone:
+ * one that could not be put back still needs the person. Nobody has to click them away. A question stays. */
+export async function settled(home: string, why: string, only = '') {
   for (const card of await listOpen(home)) {
-    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to build ')) await expire(card.id, `Build ${short(to)} works since.`, home);
+    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to ') && card.title.includes(only)) await expire(card.id, why, home);
   }
 }
 
@@ -699,10 +708,14 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     },
     stop: () => stopGateway(),
     restart: () => restartGateway(withoutLan),
-    guard() {
+    guard(installed = join(installRoot(), 'typescript'), filesOnly = false) {
       const file = join(folder(home), 'guard'), id = randomUUID();
+      mkdirSync(folder(home), { recursive: true, mode: 0o700 });
       save(file, id);
-      detach(home, 'finish-update', [String(process.pid), id, join(installRoot(), 'typescript')], ['OPENRAPPTER_PORT'], undefined, guardian);
+      // From a copy beside the state: the folder it came from is about to move, maybe before the new process has read it.
+      const watchman = join(folder(home), 'finish-update.cjs');
+      copyFileSync(guardian, watchman);
+      detach(home, 'finish-update', [String(process.pid), id, installed, ...(filesOnly ? ['files'] : [])], ['OPENRAPPTER_PORT'], undefined, watchman);
       return () => { try { if (readFileSync(file, 'utf8') === id) rmSync(file); } catch { /* Gone already. */ } };
     },
     async announce() {

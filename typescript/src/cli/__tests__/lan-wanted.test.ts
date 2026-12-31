@@ -43,5 +43,10 @@ it('leaves it alone where what it says goes into a file', async () => {
 it.each([['join'], ['pair'], ['pair', 'Alpha', '123456']])('leaves the switch alone for a script or an AI: %s', async (...args) => {
   terminal(false);
   const { error, config } = await run(...args);
-  expect(error).toBe('Run raptr lan on first.'); expect(config.lan.enabled).toBe(false);
+  expect(error).toBe('This computer is not connected to your others yet. First run: raptr lan on'); expect(config.lan.enabled).toBe(false);
+});
+
+it('says who is paired when somebody else was named', async () => {
+  terminal(false);
+  expect((await run('unpair', 'Bob')).error).toBe('No paired computer is called Bob. None is paired yet. To pair one: raptr join');
 });

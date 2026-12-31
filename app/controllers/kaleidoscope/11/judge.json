@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 79.8,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 4,
+  "color": 0.2121,
+  "hue_bins": 8,
+  "fps_median": 105.3,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.7083,
+  "palette": 1.0,
+  "glass": 0.3846,
+  "fold_class": "8",
+  "warmth": "warm",
+  "fidelity": 0.8
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 65.4,
+  "motion_diffs": [
+   37.81,
+   45.93,
+   44.88,
+   40.25,
+   41.28,
+   44.72,
+   49.07,
+   41.83,
+   38.5,
+   36.22
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3261,
+  "raf_frames": 965,
+  "palette_detail": [
+   {
+    "near_white": 0.001,
+    "edge_density": 0.0813,
+    "mean_saturation": 0.454,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0972,
+    "mean_saturation": 0.443,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.002,
+    "edge_density": 0.0799,
+    "mean_saturation": 0.406,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0904,
+    "mean_saturation": 0.447,
+    "dominant_hues": 3
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 14,
+    "tiny_clutter": 0.405,
+    "soft_edge_ratio": 0.79
+   },
+   {
+    "mid_pieces": 23,
+    "tiny_clutter": 0.376,
+    "soft_edge_ratio": 0.842
+   },
+   {
+    "mid_pieces": 31,
+    "tiny_clutter": 0.454,
+    "soft_edge_ratio": 0.765
+   },
+   {
+    "mid_pieces": 35,
+    "tiny_clutter": 0.41,
+    "soft_edge_ratio": 0.822
+   },
+   {
+    "mid_pieces": 18,
+    "tiny_clutter": 0.423,
+    "soft_edge_ratio": 0.777
+   },
+   {
+    "mid_pieces": 13,
+    "tiny_clutter": 0.404,
+    "soft_edge_ratio": 0.813
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 8,
+   "why": "Both frames show sharp-edged, translucent triangular and polygonal glass pieces that overlap with blended colors in mirrored radial symmetry, and the arrangement changes visibly between 2 s and 6 s (pieces rotate and the central star reshapes), closely matching the yes example."
+  },
+  "symmetry_per_sample": [
+   0.9999,
+   0.9999,
+   1.0,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999
+  ],
+  "hue_bins_per_sample": [
+   7,
+   7,
+   7,
+   8,
+   8,
+   8,
+   8,
+   7,
+   8,
+   8,
+   8
+  ]
+ },
+ "phash": [
+  "1100001110011101000110110010011100100110011010111001110010010001",
+  "1100000101101000010011001111110100110010110000101111100100101011",
+  "1001010010010111010111010010100001100011000111101101000111011010"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

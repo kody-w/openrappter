@@ -1,0 +1,9 @@
+{
+  "command": "needs",
+  "data": {
+    "open": []
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

@@ -1,0 +1,4 @@
+# What cargo starts (tests above all) opens no window, takes no keys and signs in nowhere (src/no_ui.rs). The built
+# program, started by itself, is not affected.
+[env]
+OPENRAPPTER_NO_SIDE_EFFECTS = "1"

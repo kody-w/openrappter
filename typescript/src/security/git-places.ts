@@ -24,6 +24,12 @@ function parts(words: string[], cwd: string) {
   return { dir, unclear, sub: words[0], rest: words.slice(1) };
 }
 
+/** Whether it only tells something. "config" sets as well, and "fsck" can write what it found. */
+export function gitOnlyTells(command: string): boolean {
+  const { sub } = parts(shellWords(command)?.slice(1) ?? [], '');
+  return reads.has(sub) && sub !== 'config' && sub !== 'fsck';
+}
+
 /** Settings that win over the repository's own, for every git command an assistant's shell runs. */
 export function gitEnv(command = '', env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const at = Number(env.GIT_CONFIG_COUNT) || 0;

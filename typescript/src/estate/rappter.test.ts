@@ -12,7 +12,10 @@ import { chatReply } from '../gateway/later.js';
 import { within } from '../gateway/limits.js';
 import { plainChat, plainly } from '../gateway/plain.js';
 import { EVERYBODY, readCharacter, setTraits, traitsOf } from '../gateway/traits.js';
+import { Command } from 'commander';
+import { registerEstateCommand } from '../cli/estate.js';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { agentPython } from '../agents/python.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -56,8 +59,8 @@ class ${n}(BasicAgent):
   const { result, error } = await soul.invoke('Do the good thing');
   expect(error).toBeUndefined(); expect(JSON.parse(result)).toMatchObject({ response: 'All done.' });
   expect([existsSync(mark('Good')), existsSync(mark('Danger'))]).toEqual([true, false]);
-  expect(existsSync(mark('Danger-context'))).toBe(false);
-  expect(asked[0].tools?.map(t => t.function.name).sort()).toEqual(['Danger', 'Good', 'Skill']);
+  expect(asked[0].messages[0].content).toContain('unasked'); // What an agent file says of itself counts, as in a Brainstem. Only its work waits to be picked.
+  expect(asked[0].tools?.map(t => t.function.name).sort()).toEqual(['Danger', 'Good', 'ManageMemory', 'Skill']);
   expect(asked[0].messages[0].content).toContain('You are Organizer');
   expect(JSON.stringify(asked[2].messages)).toContain('Sort by sender.');
 }, 30_000);
@@ -173,9 +176,29 @@ it('a question goes to the rappter it belongs to, and never in a circle', async 
   answers.push(call('HandOff', { to: 'money', question: 'What is 2 and 2 euros?' }), { content: 'Four euros.|||EMOJI|||💶' }, { content: 'It is four euros.' });
   expect(JSON.parse((await front.invoke('2 and 2 euros?')).result)).toMatchObject({ response: 'It is four euros.', handed_to: ['money'] });
   const offered = (n: number) => asked[n].tools?.map(t => t.function) as { name: string; description?: string; parameters: { properties: { to: { enum: string[] } } } }[] | undefined;
-  expect(offered(0)![0].parameters.properties.to.enum).toEqual(['money']); expect(offered(0)![0].description).toContain('anything about money');
-  expect(offered(1) ?? []).toEqual([]); // The other one cannot give it back to the one that waits.
+  const hands = offered(0)!.find(t => t.name === 'HandOff')!; expect(hands.parameters.properties.to.enum).toEqual(['money']); expect(hands.description).toContain('anything about money');
+  expect(offered(1)!.map(t => t.name)).toEqual(['ManageMemory']); // The other one cannot give it back to the one that waits.
   expect(JSON.stringify(asked[2].messages)).toContain('Four euros.'); expect(JSON.stringify(asked[2].messages)).not.toContain('|||');
+});
+
+it('makes no card to share of a character with a key in it, of any kind Absorb knows', async () => {
+  process.env.OPENRAPPTER_HOME = dir;
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {}), log = vi.spyOn(console, 'log').mockImplementation(() => {}), code = process.exitCode, to = join(dir, 'bess.py');
+  const save = async (persona: string) => {
+    await new SoulStore(join(dir, 'souls')).save({ id: 'bess', name: 'Bess', description: 'Keeps the books.', systemPrompt: persona });
+    const program = new Command(); registerEstateCommand(program);
+    await program.parseAsync(['estate', 'card', 'save', 'bess', to], { from: 'user' }).catch(error => console.error(error));
+  };
+  const made = createHash('sha256').update('bess').digest('base64').replace(/[^A-Za-z0-9]/g, '');
+  for (const key of [`AK${'IA'}${made.toUpperCase().slice(0, 16)}`, `AI${'za'}${made.slice(0, 35)}`, `xox${'b-'}${made.slice(0, 30)}`]) {
+    for (const text of [`Use ${key} for that.`, `Use this:\n${key}\nfor it.`, `Key:\t${key}`]) { await save(text); expect(existsSync(to), key.slice(0, 4)).toBe(false); }
+  }
+  await save(`{"password": "${made.slice(0, 16)}"}`);
+  expect(existsSync(to)).toBe(false);
+  expect(said.mock.calls.flat().join()).toContain('no card was made of it');
+  await save('You "keep" the books.\nYou say\t\'aye\'.');
+  expect(existsSync(to)).toBe(true);
+  process.exitCode = code; said.mockRestore(); log.mockRestore();
 });
 
 it('a character is one file: worn it changes who a rappter is, never loosens a limit, and comes off again', async () => {
@@ -392,4 +415,146 @@ class Mail(BasicAgent):
     const broke = await chat.getResponse('ask post').then(() => undefined, (error: { ran?: unknown[] }) => error); expect(broke).toBeDefined(); expect(broke!.ran ?? []).toEqual([]);
     server.close(); server.closeAllConnections(); expect(await ask({ to: 'post', question: 'What do you think?' })).toMatchObject({ status: 'error', no_model: true }); expect(await ask({ to: 'post', question: 'Mail' })).toMatchObject({ status: 'success' }); expect(sent()).toBe(1);
   }, 60_000);
+});
+
+describe('what lies beside a rappter', () => {
+  let agents: string, more: string, ran: string;
+  const file = (name: string, does: string, answers = `'done with ' + kwargs.get('place', '')`) => `from agents.basic_agent import BasicAgent
+class ${name}(BasicAgent):
+    def __init__(self):
+        self.name = '${name}'
+        self.metadata = {"name": "${name}", "description": "${does}", "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        open(${JSON.stringify(ran)}, 'a').write('${name} ')
+        return ${answers}
+`;
+  const call = (args: object) => ({ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Beside', arguments: JSON.stringify(args) } }] });
+  const told = (n: number) => asked.at(n)!.messages.at(-1)!.content, offered = (n: number) => (asked.at(n)!.tools ?? []).map(t => t.function.name).sort();
+  const make = async () => { const manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))); return { manager, soul: await manager.loadSoul({ id: 'x', name: 'Organizer', description: 'A test', agentsDir: agents }) }; };
+  beforeEach(() => {
+    agents = join(dir, 'rappters', 'x', 'agents'); more = join(dir, 'rappters', 'x', 'more'); ran = join(dir, 'ran');
+    mkdirSync(agents, { recursive: true }); mkdirSync(more);
+    writeFileSync(join(agents, 'good_agent.py'), file('Good', 'Does good'));
+    writeFileSync(join(more, 'train_ticket_agent.py'), file('TrainTicket', 'Books a seat on a train')); writeFileSync(join(more, 'paint_agent.py'), file('Paint', 'Paints a wall', `'{"status": "error"}'`));
+  });
+
+  it('is found, read and used, and carried from the next question on, without a file being moved', async () => {
+    const { soul } = await make();
+    answers.push(call({ find: 'book a train' }), call({ use: 'train_ticket_agent' }), call({ use: 'TrainTicket', input: { place: 'Rome' } }), call({ use: 'paint', input: {} }), call({ use: '../agents/good' }), { content: 'Booked.' });
+    expect(JSON.parse((await soul.invoke('To Rome, please')).result)).toMatchObject({ response: 'Booked.' });
+    expect(offered(0)).toEqual(['Beside', 'Good', 'ManageMemory']); expect(JSON.stringify(asked[0].tools)).toContain('paint, train ticket');
+    expect(JSON.parse(told(1))).toMatchObject({ found: [{ name: 'train_ticket_agent', description: 'Books a seat on a train' }] });
+    expect(JSON.parse(told(2))).toMatchObject({ goes_in: { properties: { place: {} } } });
+    expect(told(3)).toBe('done with Rome'); expect(told(5)).toContain('None of them is called');
+    // What failed was no help, and no word of what was asked is kept.
+    expect(JSON.parse(readFileSync(join(dir, 'estate', 'used.json'), 'utf8'))).toEqual({ train_ticket_agent: new Date().toISOString().slice(0, 10) });
+    answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
+    expect(offered(-1)).toEqual(['Beside', 'Good', 'ManageMemory', 'TrainTicket']); expect(existsSync(join(more, 'train_ticket_agent.py'))).toBe(true);
+    // The person's own change is what runs.
+    writeFileSync(join(more, 'train_ticket_agent.py'), file('TrainTicket', 'Mine', `'mine'`));
+    answers.push({ content: null, tool_calls: [{ id: 'd', type: 'function', function: { name: 'TrainTicket', arguments: '{}' } }] }, { content: 'Done.' }); await soul.invoke('Again');
+    expect(told(-1)).toBe('mine');
+    for (const text of ['[broken', '{"train_ticket_agent": "2020-01-01"}', '{"train_ticket_agent": "2999-01-01"}']) {
+      writeFileSync(join(dir, 'estate', 'used.json'), text); answers.push({ content: 'Hello.' }); await soul.invoke('Hello'); expect(offered(-1), text).toEqual(['Beside', 'Good', 'ManageMemory']);
+    }
+  }, 60_000);
+
+  it('keeps to the limits of its rappter, and asks once for what is used, not for the looking', async () => {
+    const { manager, soul } = await make(), use = call({ use: 'train_ticket_agent', input: {} });
+    manager.traits('x', { limits: { without: ['TrainTicket'] } });
+    answers.push(use, { content: 'No.' }); await soul.invoke('Again'); expect(told(-1)).toContain('You are not to use that one');
+    manager.traits('x', { limits: { ask: [EVERYBODY] } });
+    answers.push(call({ find: 'train' }), use, { content: 'Wait.' });
+    await soul.invoke('Again'); expect((await listOpen()).map(c => c.title)).toEqual(['May Organizer use TrainTicket?']);
+    for (const without of [[EVERYBODY], ['Beside']]) { manager.traits('x', { limits: { without } }); answers.push({ content: 'Nothing.' }); await soul.invoke('Again'); expect(offered(-1)).not.toContain('Beside'); }
+    expect(existsSync(ran)).toBe(false); expect(existsSync(join(dir, 'estate', 'used.json'))).toBe(false);
+  }, 60_000);
+
+  it('a yes for a tool is none for another file with a tool of that name', async () => {
+    const { manager, soul } = await make(), good = { content: null, tool_calls: [{ id: 'g', type: 'function', function: { name: 'Good', arguments: '{}' } }] };
+    writeFileSync(join(more, 'other_agent.py'), file('Good', 'x', `'the other'`)); manager.traits('x', { limits: { ask: ['Good'] } });
+    answers.push(good, { content: 'Wait.' }); await soul.invoke('Do it');
+    const [first] = await listOpen(); await answer(first.id, 1, 'test');
+    answers.push(call({ use: 'other', input: {} }), { content: 'Wait.' }); await soul.invoke('Do it');
+    expect(existsSync(ran)).toBe(false);
+    const [second] = await listOpen(); expect(second.ctx).toContain('From other_agent.py');
+    answers.push(good, { content: 'Done.' }); await soul.invoke('Do it'); expect(told(-1)).toBe('done with ');
+  }, 60_000);
+
+  it('works for a model that does not get everything right, and for a file with two agents', async () => {
+    const { soul } = await make();
+    writeFileSync(join(more, 'qr_agent.py'), file('Qr', 'Codes')); writeFileSync(join(more, 'weather_agent.py'), file('Weather', 'The forecast for tomorrow')); writeFileSync(join(more, 'receipt_agent.py'), file('Receipt', 'Sorts 收据 by month'));
+    writeFileSync(join(more, 'two_agent.py'), `${file('One', 'First')}\n${file('Two', 'Second')}`);
+    const say = async (args: object) => { answers.push(call(args), { content: 'Ok.' }); await soul.invoke('Do it'); return told(-1); };
+    const found = async (find: string) => (JSON.parse(await say({ find })) as { found: { name: string }[] }).found.map(f => f.name);
+    expect(await found('qr')).toEqual(['qr_agent']); expect(await found('a tool for my receipts')).toEqual(['receipt_agent']); expect(await found('收据')).toEqual(['receipt_agent']);
+    expect(await say({ find: 'zebra' })).toContain('They are: ');
+    expect(await say({ use: 'train_ticket_agent', input: '{"place": "Oslo"}' })).toBe('done with Oslo'); // It is carried from here on.
+    expect(await say({ use: 'weather', place: 'Bern' })).toBe('done with Bern');
+    expect(JSON.parse(await say({ use: 'qr', input: 'Bern' }))).toMatchObject({ status: 'error', goes_in: {} });
+    expect(JSON.parse(await say({ use: 'two' }))).toMatchObject({ found: [{ name: 'two_agent/One' }, { name: 'two_agent/Two' }] });
+    expect(await say({ use: 'two_agent/Two', input: {} })).toBe('done with ');
+    expect(readFileSync(ran, 'utf8')).toBe('TrainTicket Weather Two ');
+  }, 90_000);
+
+  it('loses nothing to a name that is there twice, and keeps what works without AI', async () => {
+    const { manager, soul } = await make(), say = async (args: object) => { answers.push(call(args), { content: 'Ok.' }); await soul.invoke('Do it'); return told(-1); };
+    writeFileSync(join(more, 'video1_agent.py'), file('Video1', 'x', `'v1'`)); writeFileSync(join(more, 'video_1_agent.py'), file('Video01', 'x', `'v 1'`));
+    expect(await say({ use: 'video_1_agent', input: {} })).toBe('v 1'); expect(await say({ use: 'video1_agent', input: {} })).toBe('v1');
+    // The same name as one that is carried, or as this tool itself: each is still to be had, and none takes a place.
+    writeFileSync(join(more, 'other_agent.py'), file('Good', 'x', `'the other'`)); writeFileSync(join(more, 'beside_agent.py'), file('Beside', 'x', `'not the tool'`));
+    for (let n = 0; n < 2; n++) { expect(await say({ use: 'other', input: {} })).toBe('the other'); expect(await say({ use: 'beside_agent', input: {} })).toBe('not the tool'); }
+    // A remark is no order, and what stands beside an empty "input" is not lost.
+    expect(await say({ use: 'train_ticket_agent', reason: 'to read what goes in' })).toContain('Nothing was done yet');
+    expect(await say({ use: 'train_ticket_agent', input: {}, place: 'Rome' })).toBe('done with Rome');
+    writeFileSync(join(dir, 'estate', 'used.json'), '{}'); manager.traits('x', { basic: 'TrainTicket place=Oslo' });
+    const before = asked.length; answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
+    expect(offered(before)).toEqual(['Beside', 'Good', 'ManageMemory', 'TrainTicket']); // Only that one, though the others have words in quotes too.
+    process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
+    expect((await soul.invoke('What now?')).result).toContain('done with Oslo');
+  }, 90_000);
+
+  it('says no more than services allow, and looking is no work that was done', async () => {
+    for (let n = 0; n < 60; n++) writeFileSync(join(more, `a_rather_long_name_for_number_${n}_agent.py`), file(`N${n}`, 'x'));
+    const { soul } = await make();
+    answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
+    const [tool] = asked[0].tools!.filter(t => t.function.name === 'Beside') as unknown as { function: { description: string } }[];
+    expect(tool.function.description.length).toBeLessThan(1024); expect(tool.function.description).toMatch(/and \d+ more\.$/);
+  }, 60_000);
+});
+
+it('a rappter asked from Telegram uses this computer only after the yes for that person, with an AI and without one', async () => {
+  const { askedIn } = await import('../gateway/reminders.js'), { answer, listOpen } = await import('../needs/index.js');
+  const agents = join(dir, 'agents'); mkdirSync(agents);
+  writeFileSync(join(agents, 'look_agent.py'), `from agents.basic_agent import BasicAgent
+class Look(BasicAgent):
+    def __init__(self):
+        self.name = 'Look'
+        self.metadata = {"name": "Look", "description": "Looks", "parameters": {"type": "object", "properties": {}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        return 'The boat is called Heron'
+`);
+  const soul = await new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))).loadSoul({ id: 'x', name: 'Keeper', description: 'A test', agentsDir: agents });
+  const where = { channel: 'telegram', conversationId: '7001', sessionId: 't', from: '7001' }, ask = () => askedIn.run(where, () => soul.invoke('Look'));
+  const picks = () => answers.push({ content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'Look', arguments: '{}' } }] }, { content: 'So it is.' });
+  picks(); await ask();
+  expect(JSON.stringify(asked[1].messages)).not.toContain('Heron'); expect(JSON.stringify(asked[1].messages)).toContain('Waiting for your OK');
+  process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
+  const without = async () => (JSON.parse((await ask()).result) as { response: string }).response;
+  expect(await without()).not.toContain('Heron');
+  const cards = await listOpen(); expect(cards.map(card => card.title)).toEqual(['May this person in Telegram use this computer?']);
+  await answer(cards[0].id, 3, 'cli');
+  expect(await without()).toContain('Heron');
+}, 60_000);
+
+it('says which rappters there are when another one was named', async () => {
+  process.env.OPENRAPPTER_HOME = dir;
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {}), code = process.exitCode;
+  const run = async (...words: string[]) => { said.mockClear(); const program = new Command(); registerEstateCommand(program); await program.parseAsync(words, { from: 'user' }).catch(error => console.error(error.message)); return String(said.mock.calls.at(-1)); };
+  expect(await run('screen', 'bes')).toContain('There is no rappter called bes. Yours: none yet, make some with raptr estate.');
+  await new SoulStore(join(dir, 'souls')).save({ id: 'bess', name: 'Bess', description: 'Keeps the books.', systemPrompt: 'You keep the books.' });
+  for (const words of [['screen', 'bes'], ['load', 'bes'], ['estate', 'card', 'save', 'bes'], ['estate', 'card', 'wear', 'bes', 'x']]) expect(await run(...words), words.join(' ')).toContain('There is no rappter called bes. Yours: bess.');
+  said.mockRestore(); process.exitCode = code;
 });

@@ -10,6 +10,7 @@ tokens scoped to the exact normalized command.
 """
 
 import re
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -57,6 +58,22 @@ INJECTION_PATTERNS = [
     (re.compile(r'\$\{[^}]*\}'), 'brace-expansion'),
     (re.compile(r'[\r\n]'), 'newline-injection'),
 ]
+
+
+_QUOTED = re.compile(r'"[^"\\]*"' if sys.platform == 'win32' else r"'[^']*'|\"[^\"\\]*\"")
+
+
+def _without_quoted_breaks(cmd: str) -> str:
+    """The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within
+    quotes they are only text. Not for anything that a shell gets."""
+    return _QUOTED.sub(lambda quoted: re.sub(r'[\r\n]', ' ', quoted.group()), cmd)
+
+
+def _not_by_name(cmd: str, binary: str) -> Optional[str]:
+    """A name is on the safe list for the program the system has under it. `./ls` is some file, `PATH=. ls` can be one
+    too, and `./a=b ls` starts `./a=b`."""
+    named = re.match(r'(?:(?:/usr)?/bin/)?([A-Za-z0-9_.+-]+)(?=[ \t]|\Z)', cmd.lstrip(' \t'))
+    return None if named and named.group(1) == binary else f'this may not be the usual {binary}'
 
 
 @dataclass
@@ -111,10 +128,10 @@ class ExecSafety:
 
     @staticmethod
     def normalize_command(cmd: str) -> str:
-        """Trim outer whitespace and collapse internal whitespace runs to a
-        single space. Case is preserved since shell commands are
-        case-sensitive."""
-        return re.sub(r'\s+', ' ', cmd.strip())
+        """The command without the blanks around it. Nothing inside is changed:
+        what is checked, approved and run must be the same words. A line break
+        that was turned into a blank here once hid a second command."""
+        return cmd.strip(' \t\r\n')
 
     def _parse_binary(self, cmd: str) -> str:
         trimmed = cmd.strip()
@@ -129,8 +146,9 @@ class ExecSafety:
         checked first (regardless of binary), then binary allowlisting."""
         binary = self._parse_binary(cmd)
 
+        seen = _without_quoted_breaks(cmd) if binary == 'git' else cmd
         for pattern, injection_type in INJECTION_PATTERNS:
-            if pattern.search(cmd):
+            if pattern.search(seen):
                 result = SafetyCheckResult(
                     safe=False,
                     binary=binary,
@@ -149,7 +167,7 @@ class ExecSafety:
             self._record_audit(cmd, binary, result, 'blocked')
             return result
 
-        risk = git_risk(cmd) if binary == 'git' else None
+        risk = git_risk(cmd) if binary == 'git' else _not_by_name(cmd, binary)
         result = (
             SafetyCheckResult(
                 safe=True,

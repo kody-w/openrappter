@@ -35,7 +35,7 @@ def asks(title, detail, *about):
                         "asks", title=title, detail=detail, approved=code)
 
 
-def run(*cmd):
+def run(*cmd):  # What came of it, also when it failed; None when it could not be started.
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
@@ -46,13 +46,32 @@ def failing():
     """[(name, why)], or None when this system cannot be asked. OpenRappter looks after its own jobs itself."""
     if sys.platform == "darwin":
         own, out = {p.stem for p in (Path.home() / "Library/LaunchAgents").glob("*.plist")}, run("/bin/launchctl", "list")
-        rows = [line.split("\t") for line in out.stdout.splitlines()[1:]] if out else None
+        rows = [line.split("\t") for line in out.stdout.splitlines()[1:]] if out and out.returncode == 0 else None
         return None if rows is None else [(r[2], f"its last run ended with code {r[1]}") for r in rows
                                           if len(r) == 3 and r[2] in own and not r[2].startswith("com.openrappter.") and r[0] == "-" and r[1].isdigit() and r[1] != "0"]
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
         out = run("systemctl", "--user", "--failed", "--plain", "--no-legend")
-        return None if out is None else [(line.split()[0], "systemd says it failed") for line in out.stdout.splitlines() if line.strip()]
+        # A server may have no session to ask. That is not "none fails".
+        return None if out is None or out.returncode != 0 else [(line.split()[0], "systemd says it failed") for line in out.stdout.splitlines() if line.strip()]
     return None
+
+
+def in_cron():
+    """How many jobs stand in cron; None when it cannot be read. It keeps no record of how a run went, so they are only counted here."""
+    if sys.platform == "win32" or not shutil.which("crontab"):
+        return 0
+    try:
+        out = subprocess.run(("crontab", "-l"), capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:  # Having none ends the same way as not being allowed to look.
+        return 0 if any(none in out.stderr.lower() for none in ("no crontab", "no such file or directory")) else None  # The second is busybox.
+    return sum(1 for r in out.stdout.splitlines() if r.strip() and r.strip()[0] in "*@0123456789")
+
+
+def about_cron(hint=" raptr device looks there too."):
+    count = in_cron()
+    return "" if count == 0 else "Not looked at: cron, which could not be read." if count is None else f"Not looked at: {count} job{'s' if count > 1 else ''} in cron.{hint}"
 
 
 class JobsAgent(BasicAgent):
@@ -67,12 +86,15 @@ class JobsAgent(BasicAgent):
     def perform(self, action="look", query="", approved="", **kwargs):
         bad = failing()
         if bad is None:
-            return answer("I cannot ask this system about its jobs. In OpenRappter: openrappter device", "error")
+            return answer("I cannot ask this computer about its background jobs, so I do not know whether one fails. This looks in more places: raptr device", "error")
         # Asked by another computer of the pack: how many, not which. The names are this person's own business.
         private = os.environ.get("OPENRAPPTER_FOR_MEMBER") == "1"
         if action != "restart":
             names = "" if private else "\n" + "\n".join(f"- {n}: {why}" for n, why in bad)
-            return answer(f"{len(bad)} ended badly.{names}" if bad else "None is known to fail.")
+            count = f"{len(bad)} background job{'s' if len(bad) > 1 else ''} ended badly."
+            cron = about_cron("" if private else " raptr device looks there too.")
+            said = f"{count}{names}" + ("" if private else "\nTo start one again: Jobs restart, with its name. It asks first.") if bad else "No background job is known to fail."
+            return answer(said + (f"\n{cron}" if cron else ""))
         chosen = [n for n, _ in bad if not query or n == query.strip()]
         if not chosen:
             return answer("No failing job has that name." if query else "None fails, so there is nothing to start again.", "error" if query else "success")

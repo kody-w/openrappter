@@ -305,6 +305,12 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('queues a vi
   } finally { chmodSync(appData, 0o700); }
 });
 
+it('leaves no unit file behind where systemd does not take it', () => {
+  vi.stubEnv('HOME', root); vi.stubEnv('USERPROFILE', root); vi.stubEnv('XDG_CONFIG_HOME', root);
+  expect(() => gatewayAutostart('on', 'linux', () => { throw new Error('no bus'); })).toThrow('no bus');
+  expect(existsSync(join(root, 'systemd/user/openrappter-gateway.service'))).toBe(false);
+});
+
 it.each([
   ['linux', 'systemd/user/openrappter.service'],
   ['darwin', 'Library/LaunchAgents/com.openrappter.daemon.plist'],

@@ -7,6 +7,7 @@ import { parseEnv } from '../env.js';
 import { WORKSPACE_FILES } from '../agents/workspace.js';
 import { cap, hash } from './repos.js';
 import { homeDir } from './peers.js';
+import { holdsKey } from './key-shapes.js';
 
 export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 export const list = (path: string) => stat(path)?.isDirectory() ? readdirSync(path).sort() : [];
@@ -129,7 +130,8 @@ export function inspectFile(kind: Kind, name: string, path: string, listStub = f
   const entries = kind === 'memory-store' ? entryCount(text) : undefined;
   if (kind === 'memory-store' && entries === undefined) return;
   return { path, bytes, item: { kind, name, sha256: hash(bytes), size: bytes.length, entries,
-    description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined } };
+    description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined,
+    inPlace: holdsKey(text) || undefined } };
 }
 
 const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$|zz_raptr_)/i;

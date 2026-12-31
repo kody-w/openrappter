@@ -62,6 +62,7 @@
       <li><a href="#pack">Your computers as a pack</a></li>
       <li><a href="#tools">For other AIs and scripts</a></li>
       <li><a href="#multi-agent">Agents that work together</a></li>
+      <li><a href="#plugins">Your Own Apps</a></li>
     </ul>
     <div class="sidebar-title">Safe</div>
     <ul class="sidebar-nav">
@@ -106,7 +107,7 @@
       <pre>raptr tools                 # all of them
 raptr tools show Cron       # what one takes
 raptr tools run Health      # run one, and read the answer as JSON</pre>
-      <table class="doc-table"><thead><tr><th>For</th><th>Agents</th></tr></thead><tbody><tr><td>This computer</td><td>ThisComputer, Health, CleanUp, ColdStore, Jobs, Estate, Shell, ComputerUse</td></tr><tr><td>Every day</td><td>Weather, Memory, Reminder, Cron, Message, NotesIntake, DocScanner, ProductivityStack</td></tr><tr><td>The web</td><td>Web, Browser, HackerNews, YouTube</td></tr><tr><td>Making things</td><td>Git, CodeReview, Image, TTS, DemoRecorder, Skills</td></tr><tr><td>Itself</td><td>LearnNew, Wish, Dream, Update, Sessions, Pipeline, Watchmaker, Ouroboros</td></tr></tbody></table>
+      <table class="doc-table"><thead><tr><th>For</th><th>Agents</th></tr></thead><tbody><tr><td>This computer</td><td>ThisComputer, Health, CleanUp, ColdStore, Jobs, Estate, Shell, ComputerUse</td></tr><tr><td>Every day</td><td>Weather, Memory, WhatTheyKnow, Reminder, Cron, Message, NotesIntake, DocScanner, ProductivityStack</td></tr><tr><td>The web</td><td>Web, Browser, HackerNews, YouTube</td></tr><tr><td>Making things</td><td>Git, CodeReview, Image, TTS, DemoRecorder, Skills</td></tr><tr><td>Itself</td><td>LearnNew, Wish, Dream, Update, Sessions, Pipeline, Watchmaker, Ouroboros</td></tr></tbody></table>
       <h3>Write your own</h3>
       <p>One file. Save it, and it is there. An agent in Python needs Python 3 on the computer; one in JavaScript needs nothing more.</p>
       <div class="code-tabs">
@@ -185,6 +186,19 @@ raptr "forget the spare key"</pre>
       <p>It is one file on your computer, <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it.</p>
     </div>
 
+    <!-- ── Your Own Apps ── -->
+    <div id="plugins" class="doc-section">
+      <h2>Your Own Apps</h2>
+      <p>An app of yours can use OpenRappter with one file copied beside it: <code>sdk/openrappter.py</code> or <code>sdk/openrappter.mjs</code>. It has three calls, and does nothing where there is no OpenRappter:</p>
+      <ul>
+        <li><strong>ask</strong> — asks OpenRappter something and gives its answer.</li>
+        <li><strong>card</strong> — puts a question with one to nine choices to you, and waits for your pick.</li>
+        <li><strong>fault</strong> — writes down that something in the app went wrong.</li>
+      </ul>
+      <p>The builder can improve such an app, one tested change at a time: <code>raptr app add &lt;folder&gt;</code>. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/apps.md">Your own apps</a>.</p>
+      <p>The plugin system once described here was never connected to anything and has been taken out. A new agent is a file in <code>~/.openrappter/agents/</code>; a skill is a <code>SKILL.md</code> in <code>~/.openrappter/skills/</code>.</p>
+    </div>
+
     <div id="skills" class="doc-section">
       <h2>Skills</h2>
       <p>A skill is written instructions for work with one app or service, in a file called <code>SKILL.md</code>.</p>
@@ -196,6 +210,7 @@ raptr estate               # the skills and agents all over this computer</pre>
     <div id="channels" class="doc-section">
       <h2>From your phone and other chats</h2>
       <p>You can talk to it on Telegram and in iMessage, and it can send to Discord and Slack. The Channels page in the browser says which are set up, and has a link for Telegram. The keys go into <code>~/.openrappter/.env</code>; after a change there, <code>raptr gateway restart</code>.</p>
+      <p>Whoever you let into such a chat can talk, look things up on the web, set reminders and use what it remembers. When somebody there first wants more, such as a file from your computer or a program run on it, you get a card. If it is you, choose Always. The chat in <code>CRON_TELEGRAM_CHAT_ID</code> counts as your own. To take an Always back, remove that line from <code>~/.openrappter/chats-that-may.json</code>.</p>
       <table class="doc-table"><thead><tr><th>App</th><th>What it needs</th></tr></thead><tbody><tr><td>Telegram</td><td><code>TELEGRAM_BOT_TOKEN</code>; <code>TELEGRAM_ALLOWED_CHAT_IDS</code> says who may talk to it</td></tr><tr><td>Discord</td><td><code>DISCORD_BOT_TOKEN</code></td></tr><tr><td>Slack</td><td><code>SLACK_BOT_TOKEN</code> and <code>SLACK_APP_TOKEN</code></td></tr><tr><td>iMessage</td><td>A Mac. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/IMESSAGE.md">iMessage</a></td></tr></tbody></table>
       <p>The code holds more adapters, such as Signal, Matrix and Teams, for developers to connect.</p>
     </div>

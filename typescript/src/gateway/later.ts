@@ -9,16 +9,19 @@ import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
-import { OWN, askedIn, handOver } from './reminders.js';
+import { ownTalk } from './whose-memory.js';
+import { OWN, askedIn, handOver, isSet, onScreen } from './reminders.js';
+import { mendDue } from '../estate/mend.js';
+import { noteDue } from '../story/week.js';
 import { get, readAnswer } from '../needs/index.js';
-import { answerUsed, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
+import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
 /** Whether a reply is one of ours for a question that was put aside, and no answer. What the memory holds about it can stand before that. */
 export const putAside = (text: unknown) => typeof text === 'string' && /^(?:This is what I remember about that:\n[^]*\n\n)?I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
-type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string };
+type Question = { channel: string; conversationId: string; sessionId: string; text: string; /** Who asked, where a chat has more than one person. */ from?: string; by?: string };
 type Hears = Partial<Pick<ChannelRegistry, 'hears'>>;
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[]; /** What the AI did for it before it broke off. */ began?: string[]; /** How often it failed for another reason than an AI that is out, and when it may be tried again. */ tries?: number; next?: number; /** A reminder that is due (reminders.ts). It has its words already, and does not wait behind questions. */ reminder?: true };
 /** An address without what can let somebody in: what stands after the ? or #, and parts of the path that look like a key. */
@@ -100,7 +103,8 @@ const atWork = new Set<string>();
 const turns = new Set<{ question: Question; deleted?: true }>();
 /** Said in a conversation without the assistant. It hears of it with the next message there, not in the middle of a turn. */
 const news = new Map<string, string[]>();
-const place = ({ channel, sessionId }: Question) => `${channel} ${sessionId}`;
+/** In a group it is for the one it is about: it can hold what the AI did with their memory. */
+const place = (q: Question) => askedIn.run(from(q), () => ownTalk(`${q.channel} ${q.sessionId}`));
 const wait = (one: Asked) => {
   const same = (other: Asked) => other.card === one.card && other.question.channel === one.question.channel && other.question.sessionId === one.question.sessionId;
   if (!waitingForCards.some(same)) waitingForCards.push(one);
@@ -131,7 +135,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       // Only a new ability has a name; anything else says itself what came of it.
       const isThere = (it: { agent_name?: string; untried?: string; message?: string }) => !it.agent_name && it.message ? it.message : `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
-      let told = 0;
+      let told = 0, anew = false;
       const tell = async (said: string) => {
         told++;
         for (const { question } of asked()) try { // As they are now: one can have been deleted.
@@ -146,19 +150,20 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
         // Not right yet: the next version is written at once, and a card of its own asks for it.
         if (again && asked().length) {
+          anew = true;
           const second = await act(); // With "Allow for this session" it needs no card.
           if (second.status === 'success') await tell(isThere(second));
           else if (!next.length) await tell(`I tried to write it anew at once. ${second.message ?? 'That did not work.'}`); // Never silent.
         }
       }
       for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
-      if (next.length) await tell('I wrote it anew. There is a new card for it.');
+      if (next.length) await tell(anew ? 'I wrote it anew. There is a new card for it.' : 'There is one more card for it.');
       done();
     } finally { atWork.delete(id); }
   }));
 }
 
-const from = ({ channel, conversationId, sessionId, from }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}) });
+const from = ({ channel, conversationId, sessionId, from, by }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}), ...(by ? { by } : {}) });
 
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
@@ -176,10 +181,13 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     // Where the AI used a tool before it broke off, this could do the same thing a second time.
-    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(once ? OWN : from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
+    const before = noted.length, here = (act: () => Promise<string | undefined> | undefined) => waitsForCard.run(waiting => { noted.push(waiting); }, () => askedIn.run(from(question), async () => act())).catch(() => undefined);
+    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await here(() => assistant.plain?.(question.text));
     if (did) return did;
-    const known = await assistant.recollect?.(question.text).catch(() => undefined);
-    return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
+    const waiting = () => noted.length > before ? (JSON.parse(blocked('pending', undefined, true)) as { message: string }).message : undefined;
+    if (waiting()) return waiting()!; // All that was asked for goes on after the yes, with or without an AI.
+    const known = await here(() => assistant.recollect?.(question.text)); // Its card is for the memory alone: the question itself is kept.
+    return [known ?? waiting(), saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
     if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.
@@ -238,13 +246,20 @@ function neverLeft(error: unknown): boolean {
     /^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
 }
 
+/** The reminder this is one time of, if it is one that comes again. */
+const again = (id: string) => /^([0-9a-f]{6})-\d+$/.exec(id)?.[1];
 /** What is due goes into the file of later answers, and out by its own round: an AI that thinks for minutes over a question holds up no reminder. */
 export async function remind(...to: Parameters<typeof drainLater>) {
   handOver(({ id, set, channel, conversationId, sessionId, from, text }, answer) => {
     if (existsSync(file()) && entries(file()).some(row => row.id === id)) return false; // It stopped between the two the last time.
+    // Of one that comes again only the newest waits for a chat that is not connected.
+    if (existsSync(file())) for (const row of entries(file())) if (row.reminder && row.id !== id && again(row.id) && again(row.id) === again(id)) update(file(), row.id);
     append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true });
     return true;
   });
+  void mendDue(process.env.OPENRAPPTER_HOME || HOME_DIR); // Getting a package can take minutes.
+  const note = await noteDue(process.env.OPENRAPPTER_HOME || HOME_DIR).catch(error => { console.error('No note of the week:', error); return undefined; });
+  if (note) { append({ id: randomUUID(), at: new Date().toISOString(), ...OWN, text: 'What happened this week?', answer: note, reminder: true }); onScreen('What was sorted, what was mended and what needs you: in the chat "reminders".', 'Your week'); }
   await drainLater(to[0], to[1], to[2], true);
 }
 
@@ -276,13 +291,15 @@ export async function drainLater(
       const heard = () => channel === 'webchat' || (channels.hears?.(entry) ?? true);
       if (entry.next && entry.next > Date.now() && entry.next <= Date.now() + waits.at(-1)!) continue; // Further ahead than any wait: the clock was set back.
       try {
-        if (!heard()) { update(path, id); continue; }
+        if (!heard() || due && again(id) && !isSet(again(id)!)) { update(path, id); continue; }
         if (!entry.answer) {
           if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await typed.run(entry.text, () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; }));
+          const noted: Waiting[] = [];
+          entry.answer = await waitsForCard.run(waiting => { noted.push(waiting); }, () => typed.run(entry.text, () => askedIn.run(from(entry), () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; }))));
           if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined, next: undefined })) continue;
+          for (const waiting of noted) wait({ ...waiting, question: { ...from(entry), text: entry.text } });
         }
         if (!connected()) continue;
         if (!heard()) { update(path, id); continue; }

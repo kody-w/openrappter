@@ -124,9 +124,11 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
         writeFileSync(file, contents, { flag: 'wx', mode: 0o600 });
       }
       if (platform === 'linux') {
-        exec('systemctl', ['--user', 'daemon-reload']);
-        // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
-        exec('systemctl', ['--user', 'enable', file]);
+        try {
+          exec('systemctl', ['--user', 'daemon-reload']);
+          // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
+          exec('systemctl', ['--user', 'enable', file]);
+        } catch (error) { if (!existing) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
@@ -463,12 +465,13 @@ async function whoAnswers(port: number, run?: string): Promise<'ours' | 'other h
   }
 }
 
-/** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing. */
-export async function gatewayStatus(home = homedir()): Promise<{ running: boolean; lines: string[] }> {
-  let noted: { port: number; run?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
-  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
+/** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing.
+ * `sure`: false when nobody can say it: something is there and silent, or a gateway answers that this home has no note of. */
+export async function gatewayStatus(home = homedir()): Promise<{ running: boolean; sure: boolean; lines: string[] }> {
+  let noted: { port: number; run?: string; id?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
+  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional(), id: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
   const word = (process.env.OPENRAPPTER_PORT ?? '').trim() || '18790', set = Number(word);
-  if (!/^\d+$/.test(word) || set > 65535) return { running: false, lines: [`OPENRAPPTER_PORT is ${word}, and that is no port. Use a number up to 65535, such as 18790.`] };
+  if (!/^\d+$/.test(word) || set > 65535) return { running: false, sure: true, lines: [`OPENRAPPTER_PORT is ${word}, and that is no port. Use a number up to 65535, such as 18790.`] };
   let port = set, who = await whoAnswers(set, noted?.run);
   if (noted && noted.port !== set) {
     const there = await whoAnswers(noted.port, noted.run);
@@ -485,7 +488,9 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
   }[who];
   const byApp = startedByApp(home);
   const installed = byApp || autostartInstalled();
-  return { running: who === 'ours', lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
+  // One that names its run writes it down in its home. Without that note here it is another home's, or began on a full disk.
+  const its = who === 'ours' && !noted?.run && await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).then(it => (it as { run?: string } | null)?.run, () => undefined), stranger = !!its && its !== noted?.id; // Started in front, its note has only the id.
+  return { running: who === 'ours', sure: who !== 'silent' && !stranger, lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
 }
 
 export function registerGatewayCommand(program: Command): void {
@@ -519,6 +524,12 @@ export function registerGatewayCommand(program: Command): void {
       watchGatewayStop(server.getStatus().port, false);
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
+  // They belong to the gateway that runs here in front. Before start or stop they were taken and forgotten: "--port 5 stop" stopped the usual one,
+  // and "--token x start" gave one without a token.
+  gateway.hook('preSubcommand', (_, sub) => {
+    const said = ['port', 'bind', 'token'].filter(name => gateway.getOptionValueSource(name) === 'cli').map(name => `--${name}`);
+    if (said.length) gateway.error(`Nothing was done: "raptr gateway ${sub.name()}" is for this home's own gateway and takes no ${said.join(' or ')}. Those are for one that runs here in front, without "${sub.name()}".`);
+  });
   gateway.command('autostart <mode>')
     .description('Manage sign-in startup (on|off|status)')
     .option('--force', 'Override a gateway lease')

@@ -211,7 +211,7 @@ describe('index.html content', () => {
   it('has at least 8 feature cards', () => {
     const text = doc.body.textContent!;
     // Check for feature content rather than specific CSS classes
-    const features = ['Local-First', 'Memory', 'Channels', 'WebSocket', 'Plugin', 'Dream'];
+    const features = ['Local-First', 'Memory', 'Channels', 'WebSocket', 'Drop-in', 'Dream'];
     const found = features.filter(f => text.includes(f));
     expect(found.length).toBeGreaterThanOrEqual(5);
   });

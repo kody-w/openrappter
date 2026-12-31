@@ -6,6 +6,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state, query } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { gateway } from '../services/gateway.js';
 import { renderMarkdown } from '../services/markdown.js';
@@ -46,11 +47,11 @@ interface AttachmentPreview {
 
 /** What one can try first. The plain ones name a tool, or are understood without a model. */
 const THINKING = ['How is this computer doing?', 'What can you do for me?', 'Remember that my car is due for service in May'];
-const PLAIN = ['How is this computer?', 'Remember that my car is due for service in May', 'What do you remember about my car?'];
+const PLAIN = ['How is this computer?', 'What needs me?', 'Set a timer for 5 minutes', 'Remember that my car is due for service in May', 'What do you remember about my car?', 'What can you do?'];
 
 @customElement('openrappter-chat')
 export class OpenRappterChat extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host {
       display: flex;
       flex-direction: column;
@@ -846,7 +847,7 @@ export class OpenRappterChat extends LitElement {
       opacity: 0.6;
       margin-left: 0.25rem;
     }
-  `;
+  `, fields];
 
   // ── State ──
 

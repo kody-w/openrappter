@@ -1,3 +1,4 @@
+import { byItself } from '../gateway/elsewhere.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { failed } from '../lan/life.js';
 import { get, readAnswer } from '../needs/index.js';
 import { typed, waitsForCard, type Waiting } from '../security/ask-first.js';
 import type { CronService } from './service.js';
-import { JobWaits, type CronJob } from './types.js';
+import { JobQuiet, JobWaits, type CronJob } from './types.js';
 
 /**
  * A scheduled job is steps that agents do; a model is needed only where something has to be judged. So:
@@ -42,6 +43,8 @@ export function named(message: string, agents: Agents): Step[] | undefined {
   return steps.length && steps.every(s => !!s) ? steps : undefined;
 }
 
+/** An agent that watches has nothing to tell most of the time, and says so with `"quiet": true`. */
+const quiet = (result: string) => { try { const it = JSON.parse(result); return it?.quiet === true && it.success !== false && [undefined, 'success', 'ok'].includes(it.status); } catch { return false; } };
 /** "I put up a card" is told like an error, and is none. */
 const waits = (result: string) => { try { return JSON.parse(result)?.approval === 'pending'; } catch { return false; } };
 
@@ -83,6 +86,8 @@ export class Automation {
     this.change(k => { delete k.waiting[job.id]; });
     // More than one only when an AI asked for several: each is done once it is allowed, one after the other.
     const [first, ...more] = waiting;
+    // Somebody said yes to this and wants to know what came of it, also when that is nothing much.
+    const told = async (done: string) => { try { return await then(done); } catch (error) { if (error instanceof JobQuiet) return error.message; throw error; } };
     let came = '', asked = false; // Whether it put up a card that the job goes on from. A click in a browser has none.
     this.cards.set(job.id, { card: first.card, for: words(job), goOn: () => this.withCards(job, async () => {
       for (const other of more) waitsForCard.getStore()?.(other);
@@ -90,11 +95,11 @@ export class Automation {
       const hear = waitsForCard.getStore();
       return came = await waitsForCard.run(one => { asked = true; hear?.(one); }, first.again).catch((error: Error) => JSON.stringify({ status: 'error', message: error.message }));
     }, async done => {
-      if (done === came) return await then(done) + cut;
+      if (done === came) return await told(done) + cut;
       // It put up a card of its own: no failure, and what came of that is told by `done`.
-      if (asked && waits(came)) return await then(done) + cut;
+      if (asked && waits(came)) return await told(done) + cut;
       if (failed(came)) throw new Error([readable(came), readable(done)].join('\n\n')); // One no among several is told, not covered by the last yes.
-      return more.length ? [readable(came), await then(done) + cut].join('\n\n') : await then(done) + cut;
+      return more.length ? [readable(came), await told(done) + cut].join('\n\n') : await told(done) + cut;
     }, before) });
     throw new JobWaits([...before, 'It has put a card to you, and goes on once you allow it.'].join('\n\n'));
   }
@@ -108,6 +113,7 @@ export class Automation {
       const now = [...said, many ? `${tool}: ${readable(result)}` : readable(result)];
       if (failed(result) && !said.length && !began && nobodyThought(result)) this.waitForAI(job); // Nothing is done yet, and it needs somebody who thinks.
       if (failed(result)) throw new Error(now.join('\n\n'));
+      if (!many && !rest.length && !said.length && !began && quiet(result)) throw new JobQuiet(readable(result));
       return this.take(job, rest, now, many);
     }, said);
   }
@@ -115,7 +121,7 @@ export class Automation {
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
     this.running.add(job.id); this.removed.delete(job.id);
-    try { return await typed.run('', () => this.once(job, main)); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
+    try { return await typed.run('', () => byItself.run(true, () => this.once(job, main))); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
   }
   private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     const over = () => this.change(k => { delete k.waiting[job.id]; });
@@ -132,7 +138,7 @@ export class Automation {
       if (!agent) throw new Error(`There is no agent ${job.agentId} here.`);
       const it = command(`${job.agentId} ${job.message}`, new Map([[job.agentId, agent]]));
       const args = { query: job.message, ...(it && !it.missing && it.kwargs.action !== undefined ? it.kwargs : {}) };
-      return this.withCards(job, () => agent.execute(args), result => { if (failed(result)) throw new Error(readable(result)); return result; });
+      return this.withCards(job, () => agent.execute(args), result => { if (failed(result)) throw new Error(readable(result)); if (quiet(result)) throw new JobQuiet(readable(result)); return result; });
     }
     const steps = named(job.message, this.agents());
     if (steps) { over(); return this.take(job, steps); }
@@ -184,7 +190,10 @@ export class Automation {
   }
   private waitForAI(job: CronJob): never {
     this.change(k => { const since = k.waiting[job.id] ?? new Date().toISOString(); delete k.waiting[job.id]; k.waiting[job.id] = since; }); // To the end: one that never gets an answer holds up no other.
-    throw new JobWaits('No AI answers right now, and this job needs one. It waits and is done as soon as one answers. A job that names its steps, such as "Health look", needs none.');
+    // "Health look", and Health is not here (any more): the job was made to need no AI, so say what it lacks.
+    const here = new Set([...this.agents().keys()].map(name => name.toLowerCase()));
+    const gone = job.message.split('\n').map(line => /^\s*([A-Z][A-Za-z]+) [a-z]+\s*$/.exec(line)?.[1]).find(name => name && !here.has(name.toLowerCase()));
+    throw new JobWaits(`No AI answers right now, and this job needs one. It waits and is done as soon as one answers. ${gone ? `If ${gone} is meant as an agent: there is none of that name here now.` : 'A job that names its steps, such as "Health look", needs none.'}`);
   }
 
   /** Answered, or too late to be. */

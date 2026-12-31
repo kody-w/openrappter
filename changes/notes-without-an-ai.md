@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- "Remind me to take the pill every day at 8" set one single reminder. It now says that it can only remind once, as it did for "every Monday".
+- "Remind me to take the pill every day at 8" set one single reminder. It is now seen as one that comes again.

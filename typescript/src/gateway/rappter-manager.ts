@@ -313,7 +313,8 @@ export class RappterSoul {
     const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), ...(room ? [toldIn(room), await pythonContext(new Map([...tools].filter(([name]) => !asksFor(traits.limits, name))))] : [])].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
-    const thinker = sessionId ? this.thinker ??= fresh() : fresh();
+    const place = room?.guid ?? '', thinker = sessionId ? this.thinkers.get(place) ?? fresh() : fresh();
+    if (sessionId) this.thinkers.set(place, thinker);
     thinker.setCharacter(character);
     if (sessionId) {
       thinker.setAgents(tools);
@@ -354,7 +355,8 @@ export class RappterSoul {
     const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
     return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
   }
-  private thinker?: Assistant;
+  /** One for each room: the owner and somebody else never go on from each other's words. */
+  private readonly thinkers = new Map<string, Assistant>();
   private readonly asks = new ApprovalSession();
   private get asker(): Asker { return { id: this.id, name: this.traitsNow().name ?? this.config.name, session: this.asks, waits: this.thinksWith?.().waits }; }
   /** Set by the manager: whether there is a rappter of this name now. */

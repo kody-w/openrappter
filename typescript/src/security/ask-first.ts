@@ -5,6 +5,8 @@ import { securityConfigSchema } from '../config/sections/security.js';
 import { CONFIG_FILE } from '../env.js';
 import { create, get, readAnswer, wait, type Card } from '../needs/index.js';
 import { inRoom } from '../agents/room.js';
+import { byItself, fromOutside } from '../gateway/elsewhere.js';
+import { askedIn } from '../gateway/reminders.js';
 import type { ApprovalPolicy } from './approvals.js';
 
 export function approvalPolicy(): ApprovalPolicy {
@@ -63,6 +65,12 @@ export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
 const used = new Set<string>();
 export const answerUsed = (card: string) => used.has(card);
 
+/** The yes comes later and from elsewhere. What it lets happen is still for whoever asked, and in the room it was asked in. */
+function asItWas(act: () => Promise<string>): () => Promise<string> {
+  const room = inRoom.getStore()!, where = askedIn.getStore()!, outside = fromOutside.getStore()!, job = byItself.getStore()!;
+  return () => inRoom.run(room, () => askedIn.run(where, () => fromOutside.run(outside, () => byItself.run(job, act))));
+}
+
 export async function askFirst(kind: string, title: string, detail: string, opts: {
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
@@ -73,9 +81,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
   again?: () => Promise<string>;
 }): Promise<Decision> {
-  const waitSeconds = opts.waitSeconds ?? 300, room = inRoom.getStore();
-  // The yes comes later, from elsewhere. What it lets happen still happens in the room it was asked in.
-  const again = opts.again && (room ? () => inRoom.run(room, opts.again!) : opts.again);
+  const waitSeconds = opts.waitSeconds ?? 300, again = opts.again && asItWas(opts.again);
   const policy = opts.approvalPolicy ?? approvalPolicy();
   const peer = peerSession.getStore();
   const session = peer ?? opts.session;

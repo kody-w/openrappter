@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- What a card allowed later is done in the room it was asked in.
+- What a card allowed later is done in the room it was asked in, and for the one who asked. A card for a rappter's limit says when somebody else asks.

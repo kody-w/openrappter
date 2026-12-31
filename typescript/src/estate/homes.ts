@@ -21,7 +21,7 @@ export function guidOf(ai: string): string {
   mkdirSync(ai, { recursive: true, mode: 0o700 });
   try { writeFileSync(join(ai, 'guid'), `${randomUUID()}\n`, { flag: 'wx', mode: 0o600 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const guid = readFileSync(join(ai, 'guid'), 'utf8').trim().toLowerCase();
-  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(guid)) throw new Error(`${join(ai, 'guid')} holds no guid. It is left as it is. Delete that file, and this one gets a new guid.`);
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(guid)) throw new Error(`rappters/${basename(ai)}/guid holds no guid. It is left as it is. Delete that file, and ${basename(ai)} gets a new one.`);
   return guid;
 }
 /** The room of this guid: all that its agents keep is in there. */

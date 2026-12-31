@@ -145,11 +145,16 @@ it('whoever asks it, it works in its own room: what the main chat had it keep, i
 it('somebody else in a chat app has a room of their own with it, and hears nothing of the owner\'s, also when it is handed on', async () => {
   const ask = (to: string, question: string, who?: string) => { const go = () => new RappterAgent().execute({ to, question }); return who ? askedIn.run({ channel: 'telegram', conversationId: who, sessionId: who, from: who, by: 'Ana' }, go) : go(); };
   lay('maker', 'Saw', "return str(AzureFileStorageManager().list_files('') if hasattr(AzureFileStorageManager(), 'list_files') else '') + os.getcwd()"); mkdirSync(join(home, '..', '.brainstem', 'src', 'rapp_brainstem', '.brainstem_data', 'shared_memories'), { recursive: true });
-  answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The key is under the blue pot.' })); await ask('maker', 'Remember it.');
-  await ask('maker', 'What do you remember?', '901'); expect(prompt()).not.toContain('blue pot'); expect(prompt()).not.toContain(maker);
+  answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The plum jam is behind the flour.' })); await ask('maker', 'Remember it.');
+  await ask('maker', 'What do you remember?', '901'); expect(prompt()).not.toContain('plum jam'); expect(prompt()).not.toContain(maker);
   setTraits(home, 'shop', { handoffs: [{ to: 'maker', when: 'anything' }] }); answers.push(call('HandOff', { to: 'maker', question: 'What do you remember?' })); await ask('shop', 'Ask maker what it remembers', '901');
-  expect(asked.map(one => one.messages[0].content).filter(text => text.includes('blue pot'))).toEqual([]);
-  await ask('maker', 'What do you remember?'); expect(prompt()).toContain('blue pot');
+  // The same when the handoff waits for a card, and the card says for whom it is.
+  setTraits(home, 'shop', { limits: { ask: ['HandOff'] } }); const waiting: Waiting[] = []; answers.push(call('HandOff', { to: 'maker', question: 'What do you remember?' }));
+  await waitsForCard.run(one => { waiting.push(one); }, () => ask('shop', 'Ask maker what it remembers', '901')); expect((await listOpen())[0].ctx).toContain('Somebody else asks in Telegram. They call themselves "Ana"');
+  await answer(waiting[0].card, 1, 'cli'); expect(JSON.parse(await waiting[0].again())).toMatchObject({ status: 'success' }); expect(prompt()).toContain('You are Maker');
+  const theirs = asked.map(one => one.messages[0].content).filter(text => text.includes('<who_is_asking>')); expect(theirs.length).toBeGreaterThan(5); expect(theirs.filter(text => text.includes('plum jam'))).toEqual([]);
+  expect(asked.map(one => one.messages[0].content).filter(text => text.includes('plum jam'))).toEqual([]);
+  await ask('maker', 'What do you remember?'); expect(prompt()).toContain('plum jam');
 }, 60_000);
 
 it('a yes that comes later is done in the room it was asked in', async () => {

@@ -17,6 +17,7 @@ Read this before changing a part. Each piece has a reason, and most ideas were t
 | agent.py | One file, one ability. It does the work; a model only makes the choices |
 | Brainstem (the grail) | The base that runs agent files. Never edited; everything goes over it and comes off again |
 | Room | A guid with a folder: the agents, memory and history of one AI in one place. The same AI has other agents in another room. Several AIs share a group room, each with a space and a guid of its own there |
+| A room's computer | Applications copied into the room as files: a page for the person, an agent.py for the AI, one set of data for both. The AI calls it with no screen; the person looks in when they want to |
 | OpenRappter | Loads and unloads all that, asks the person, keeps it alive, and renews itself |
 | Pack | The person's computers. Each copy lives its own life and takes in what it lacks; a difference is no fault |
 

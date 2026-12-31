@@ -41,7 +41,7 @@ export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<str
   const always = () => { const next = `${file()}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify([...new Set([...those(), who])], null, 1)}\n`, { mode: 0o600 }); renameSync(next, file()); };
   const ask = () => askFirst(`chat.${who}`, `May this person in ${place} use this computer?`,
     `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
-    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${tool}: ${words.slice(0, 2000)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`,
+    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`,
     { session, request: words, always, again,
       approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' }); // "Never ask me" is for the owner's own chat.
   const again = async (): Promise<string> => {

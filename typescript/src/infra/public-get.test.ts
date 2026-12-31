@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { WebAgent } from '../agents/WebAgent.js';
 import { publicGet } from './public-get.js';
@@ -11,6 +12,9 @@ beforeEach(async () => {
     if (req.url === '/on') { res.writeHead(302, { location: '/secret' }); return void res.end(); }
     if (req.url === '/round') { res.writeHead(302, { location: '/round' }); return void res.end(); }
     if (req.url === '/file') { res.writeHead(302, { location: 'file:///etc/passwd' }); return void res.end(); }
+    if (req.url === '/packed') { res.writeHead(200, { 'content-encoding': 'gzip' }); return void res.end(gzipSync('packed words')); }
+    if (req.url === '/other') return void req.socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n');
+    if (req.url === '/gone') return void req.socket.destroy();
     if (req.url === '/big') return void res.end('x'.repeat(6_000_000));
     res.end('of this computer'); });
   await new Promise<void>(r => { server.listen(0, '127.0.0.1', r); }); port = (server.address() as AddressInfo).port;
@@ -33,3 +37,9 @@ it('judges each address a page sends on to', async () => {
   await expect(publicGet(`http://127.0.0.1:${port}/round`, outside)).rejects.toThrow('again and again');
   expect((await publicGet(`http://127.0.0.1:${port}/big`, outside)).text.length).toBeLessThan(6_000_000);
 });
+
+it('always ends, and reads what was packed', async () => {
+  const get = (path: string) => publicGet(`http://127.0.0.1:${port}${path}`, () => false);
+  expect((await get('/packed')).text).toBe('packed words');
+  await expect(get('/other')).rejects.toThrow('no answer'); await expect(get('/gone')).rejects.toThrow();
+}, 5_000);

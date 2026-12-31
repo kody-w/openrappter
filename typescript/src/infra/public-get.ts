@@ -2,10 +2,17 @@ import { lookup, type LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { isPrivateIP } from './ssrf.js';
 
 const MOST = 5_000_000, HOPS = 5;
 export interface Got { ok: boolean; status: number; statusText: string; text: string }
+
+/** Some servers pack what they send without being asked. */
+function unpacked(body: Buffer, how = ''): string {
+  const by = { gzip: gunzipSync, 'x-gzip': gunzipSync, deflate: inflateSync, br: brotliDecompressSync }[how.trim().toLowerCase()];
+  return (by && body.length ? by(body, { maxOutputLength: MOST * 4 }) : body).toString('utf8');
+}
 
 /** A page from the web, and never one of this computer or its network. A name says nothing about where it leads, and neither does a page that
  * sends you on: so the address is judged that is about to be connected to, each time. */
@@ -26,10 +33,11 @@ export async function publicGet(url: string, refused: (address: string) => boole
         const status = answer.statusCode ?? 0, parts: Buffer[] = []; let size = 0;
         const said = (text: string, onward?: string) => done({ ok: status >= 200 && status < 300, status, statusText: answer.statusMessage ?? '', text, onward });
         if ([301, 302, 303, 307, 308].includes(status) && answer.headers.location) { answer.destroy(); return said('', answer.headers.location); }
-        const over = () => said(Buffer.concat(parts).toString('utf8'));
+        const over = () => { try { said(unpacked(Buffer.concat(parts), answer.headers['content-encoding'])); } catch (error) { fail(error); } };
         answer.on('data', (part: Buffer) => { parts.push(part); if ((size += part.length) > MOST) { over(); answer.destroy(); } }).on('end', over).on('error', fail);
       });
-      request.on('error', fail);
+      request.on('error', fail).on('upgrade', (_, socket) => socket.destroy()) // Nobody asked for another protocol.
+        .on('close', () => fail(new Error('That page gave no answer.'))); // Whatever else ends it: whoever asked hears of it.
     });
     if (!onward) return got;
     at = new URL(onward, at);

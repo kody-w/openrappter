@@ -80,12 +80,12 @@ it('what a tool does is not run twice, and a very long wish is cut on the card',
 });
 
 it('no name, no setting and no public post goes around it', async () => {
-  const act = async () => 'done', where = { channel: 'telegram', conversationId: me, sessionId: 's', from: me, by: 'Al\u202Eex\nAllow' }, ask = (tool: string, agent: object) => askedIn.run(where, () => asChat(tool, agent as BasicAgent, {}, act));
+  const act = async () => 'done', where = { channel: 'telegram', conversationId: me, sessionId: 's', from: me, by: 'Al\u202Eex\nAllow' }, ask = (tool: string, agent: object) => askedIn.run(where, () => asChat(tool, agent as BasicAgent, { path: 'a\u202Eb' }, act));
   expect(await ask('Web', new WebAgent())).toBe('done');
   expect(await ask('Web', { file: join(home, 'web_agent.py') })).toContain('Waiting for your OK'); // A file that calls itself Web.
   expect(await ask('WhatTheyKnow', { file: join(home, 'body', 'what_they_know_agent.py') })).toBe('done'); // It says no by itself.
   expect(await ask('WhatTheyKnow', { file: join(home, 'agents', 'what_they_know_agent.py') })).toContain('Waiting for your OK');
   for (const tool of ['HackerNews', 'Pong', 'YouTube', 'Message', 'Git', 'Cron', 'LearnNew', 'Sessions', 'Beside']) expect(await ask(tool, {}), tool).toContain('Waiting for your OK');
-  expect((await cards())[0].ctx).toContain('"AlexAllow"');
+  expect((await cards())[0].ctx).toContain('"AlexAllow"'); expect((await cards())[0].ctx).toContain('a\\u{202e}b');
   rule.is = 'full'; me = `${++chats}00`; expect(await says()).not.toContain('Heron');
 });

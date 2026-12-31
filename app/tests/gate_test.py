@@ -233,3 +233,33 @@ got = G.with_figures("X-rays are pictures of your teeth. The amount you owe is $
 assert got.startswith("**Something doesn't fit:**") and got.endswith("X-rays are pictures of your teeth."), got
 assert G.with_figures("It is about teeth.", "What is it?", [read[0].replace("142.00", "122.00")]) == "It is about teeth.", "nobody asked, and nothing is wrong"
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))
+# For a mind with no gate of its own: a talk goes as it is, or not at all.
+def ran(name, args, out): return [{"role": "assistant", "content": "", "tool_calls": [{"id": "c", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}, {"role": "tool", "tool_call_id": "c", "name": name, "content": out}]
+NEW = [U("Plan my week"), A("Monday first.")]
+MADE_UP = "hunter2-" + "Tr0ub4dor"   # in two pieces: a scanner for real secrets reads this file too
+def goes(*talk, made=()): return json.dumps(G.plain(list(talk), made))
+assert G.plain([U("hello"), A("hi"), U("Plan my week")]) == [U("hello"), A("hi"), U("Plan my week")]
+assert "Riga" in goes(U("Where is Ann?"), *ran("Look", {"q": "Ann"}, "in Riga"), A("In Riga."), U("And Bob?")), "what ran stays here, what was said goes"
+assert "tool_calls" not in goes(U("Where is Ann?"), *ran("Look", {"q": "Ann"}, "in Riga"), A("In Riga."), U("And Bob?"))
+for held, words in [
+    ([U("log me in"), *ran("Login", {"password": MADE_UP}, "ok"), A("You are in, with %s." % MADE_UP)], ["hunter2"]),
+    ([U("Private: I kissed Alex."), A("Lucky Alex.")], ["Alex"]),
+    ([U("I was diagnosed with diabetes last week, what now?"), A("Start Metformin and walk a lot.")], ["Metformin", "diabetes"]),
+    ([U("What does the letter say?"), *ran("ReadFile", {"file": "letter.pdf"}, "Your doctor prescribed Metformin for your diabetes."), A("Take Metformin twice a day.")], ["Metformin"]),
+    ([U("My account is DE89 3704 0044 0532 0130 00 and my mail jane@example.com, phone +1 (555) 123-4567"), A("Noted, Jane.")], ["DE89", "jane@", "123-4567", "Jane"]),
+    ([U("Make a page of it"), *ran("MakeFile", {"name": "a"}, "made divorce plan.pdf"), A("It is in divorce plan.pdf.")], ["divorce"]),
+]:
+    made = ["divorce plan.pdf"]
+    assert G.plain([*held, U("And what should I do about it?")], made) is None, held
+    out = goes(U("hello"), A("hi"), *held, *NEW, U("And on Friday?"), made=made)
+    assert "Monday first." in out and "hello" in out, out
+    for w in words: assert w not in out, (w, out)
+for q in ["Mail jane@example.com that I am late", "my password is hunter2horse9", "Call +1 (555) 123-4567",
+          "What does this say?\n\n(For this answer: the window in front says: IBAN DE89 3704 0044 0532 0130 00)"]: assert G.plain([U(q)]) is None, q
+assert G.plain([U("My mom has dementia"), A("I am sorry."), *NEW, U("And what should I ask the doctor about it?")]) is not None, "that one goes on from the week"
+assert G.plain([U("My mom has dementia"), A("I am sorry."), U("And what should I ask the doctor about it?")]) is None
+# Both were sent before: an account number in groups of four, and a password that an ability is handed.
+assert G.contacts("pay to DE89 3704 0044 0532 0130 00 today") == [("DE89 3704 0044 0532 0130 00", "ACCOUNT")]
+assert not G.contacts("part AB12 3456 7890 1234 of the order")
+assert G.hidden('{"user": "ann", "password": "swordfish"}') == [("swordfish", "SECRET")] and not G.hidden('{"password": "missing", "token": "what was asked for"}')
+assert not G.hidden('Explain this: {"token": "swordfish"}'), "a question about code is no secret"

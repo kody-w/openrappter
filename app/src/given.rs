@@ -13,6 +13,12 @@ const IN_A_FOLDER: usize = 100;
 pub const MOST: usize = 40 * 1024 * 1024;
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The names of the files that were made while a talk stayed here: they are private too.
+pub fn private_names(home: &Path) -> Vec<String> {
+    let all: Vec<Value> = std::fs::read(list(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let names: Vec<String> = all.iter().filter(|g| g["private"] == true).filter_map(|g| Some(Path::new(g["path"].as_str()?).file_name()?.to_string_lossy().into_owned())).collect();
+    names[names.len().saturating_sub(40)..].to_vec()
+}
 fn list(home: &Path) -> PathBuf { home.join("mind").join("given.json") }
 
 /// The files in a folder that was handed over, and in those right inside it: nothing hidden, by name. None when it holds too

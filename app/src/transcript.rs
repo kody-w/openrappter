@@ -30,12 +30,43 @@ fn read(home: &Path, id: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&std::fs::read(file(home, id)).ok()?).ok().filter(|v| v["turns"].is_array())
 }
 
+/// Where this program writes. With the gateway as the one mind (gateway.rs) the shared folder is the gateway's: it keeps
+/// there what it was asked, and may read all of it. What was answered here, so also every private word, lies apart from it.
+fn mine(home: &Path) -> PathBuf { if crate::gateway::on(home) { home.join("mind").join("synapse").join("talks").join("private") } else { home.into() } }
+
+/// A talk as the person had it: from before the gateway, what stayed here, and what the gateway answered, in the order it was said.
+fn whole(home: &Path, id: &str) -> Vec<Value> {
+    let turns = |at: &Path, id: &str| read(at, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default();
+    let mut all = turns(home, id);
+    if crate::gateway::on(home) {
+        all.extend(turns(&mine(home), id));
+        all.sort_by_key(when);
+        let there = turns(home, &crate::gateway::talk(id));
+        let again = told_again(&all, &there);
+        all.extend(there.into_iter().skip(again));
+        // An answer goes with its question also when the clock of one side has no parts of a second.
+        all.sort_by_key(when);
+    }
+    all
+}
+
+fn when(t: &Value) -> i64 { t["timestamp"].as_str().and_then(crate::hold::parse_iso).map_or(0, |s| s as i64) }
+
+/// With its first question the gateway is told what was said before, and keeps that too: how many of its turns that are.
+fn told_again(before: &[Value], there: &[Value]) -> usize {
+    // A day may stand before the words (`with_days`).
+    fn words(t: &Value) -> &str { let w = t["content"].as_str().unwrap_or("").trim(); w.strip_prefix('[').and_then(|r| r.split_once("]\n")).map_or(w, |(_, r)| r.trim()) }
+    let Some(began) = there.first().map(when) else { return 0 };
+    let mut old = before.iter().filter(|t| when(t) <= began);
+    there.iter().take_while(|t| old.any(|o| o["role"] == t["role"] && words(o) == words(t))).count()
+}
+
 /// One writer at a time.
 static ONE: Mutex<()> = Mutex::new(());
 
 /// The last `limit` turns of a conversation, oldest first, as (role, words).
 pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)> {
-    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
+    let all: Vec<_> = whole(home, id).iter().filter_map(|t| {
         let (role, words) = (t["role"].as_str()?, t["content"].as_str()?.trim());
         (["user", "assistant"].contains(&role) && !words.is_empty()).then(|| (role.to_string(), words.to_string()))
     }).collect();
@@ -52,7 +83,7 @@ pub fn asks_for(who: &str, words: &str) -> String { format!("({who} asks this fo
 fn asked_by(said: &str) -> Option<(&str, &str)> { said.strip_prefix('(')?.split_once(" asks this for the person:) ").filter(|(w, _)| w.chars().count() <= 40 && !w.contains(['\n', '(', ')'])) }
 /// The talk as a window shows it: words without marks, and the page that came with an answer.
 pub fn shown_before(app: &Path, home: &Path, id: &str, to: &str, limit: usize) -> Vec<Value> {
-    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().into_iter()
+    let all: Vec<_> = whole(home, id).into_iter()
         .filter(|t| matches!(t["role"].as_str(), Some("user" | "assistant")) && t["content"].as_str().is_some_and(|c| !c.trim().is_empty())).collect();
     all[all.len().saturating_sub(limit)..].iter().map(|t| {
         let said = t["content"].as_str().unwrap_or("").trim();
@@ -94,7 +125,7 @@ fn with_days(turns: &mut [std::collections::BTreeMap<String, String>], today: &s
 }
 
 fn plain_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BTreeMap<String, String>> {
-    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
+    let all: Vec<_> = whole(home, id).iter().filter_map(|t| {
         let (role, words) = (t["role"].as_str()?, t["content"].as_str()?.trim());
         if !["user", "assistant"].contains(&role) || words.is_empty() { return None; }
         let mut one = std::collections::BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), words.to_string())]);
@@ -108,6 +139,7 @@ fn plain_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BT
 
 /// A talk that the other side begins (a raptr that just hatched).
 pub fn begin(home: &Path, id: &str, words: &str) {
+    let home = &mine(home);
     let now = crate::hold::now_iso();
     let whole = json!({"exported_at": now, "session_id": id, "brainstem_version": format!("openrappter {}", env!("CARGO_PKG_VERSION")), "model": "unknown",
         "turns": [{"role": "assistant", "content": words, "session_id": id, "timestamp": now}]});
@@ -117,6 +149,7 @@ pub fn begin(home: &Path, id: &str, words: &str) {
 
 /// Something the other side says by itself, in a talk that may be under way already.
 pub fn add(home: &Path, id: &str, words: &str) {
+    let home = &mine(home);
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut whole) = read(home, id).filter(|v| v["turns"].is_array()) else { drop(_g); return begin(home, id, words) };
     if let Some(t) = whole["turns"].as_array_mut() { t.push(json!({"role": "assistant", "content": words, "session_id": id, "timestamp": crate::hold::now_iso()})); }
@@ -130,6 +163,7 @@ const BY_THE_WINDOW: &str = "(Written by the window after they pressed a button,
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
 /// `calls`: what each ability was asked for it, as the door saw it; kept beside what came back.
 pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value, calls: &Value) {
+    let home = &mine(home);
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let name = if alone { format!("once_{id}") } else { id.to_string() };
     let now = crate::hold::now_iso();

@@ -1,0 +1,206 @@
+//! The window's questions go to OpenRappter's gateway when that is switched on (src/gateway.rs): a stand-in gateway here.
+use openrappter::minds::Mind;
+use openrappter::one_mind::{self, Door, Setup};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PY: &str = if cfg!(windows) { "python" } else { "python3" };
+
+fn request(s: &mut TcpStream) -> Option<(String, String, Value)> {
+    let (mut buf, mut piece) = (Vec::new(), [0u8; 8192]);
+    loop {
+        let n = s.read(&mut piece).ok()?;
+        if n == 0 { return None; }
+        buf.extend_from_slice(&piece[..n]);
+        let text = String::from_utf8_lossy(&buf).to_string();
+        let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+        let long = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+        if body.len() >= long { let first = head.lines().next()?.to_string(); return Some((first, head.into(), serde_json::from_str(body).unwrap_or(Value::Null))); }
+    }
+}
+fn reply(s: &mut TcpStream, code: u16, v: &Value) {
+    let b = v.to_string();
+    let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+}
+
+struct Rig { home: PathBuf, door: Arc<Door>, port: u16, seen: Arc<Mutex<Vec<(String, Value)>>> }
+impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
+
+/// A door, and a gateway beside it that waits with an answer to "slow" until it is called off.
+fn rig(name: &str, running: bool) -> Rig {
+    let base = std::env::temp_dir().join(format!("window-gateway-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (home, from) = (base.join("home"), base.join("global"));
+    std::fs::create_dir_all(&home).unwrap();
+    openrappter::synapse::copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_kernel"), &from).unwrap();
+    std::fs::write(from.join(".copilot_token"), r#"{"access_token":"tok-1"}"#).unwrap();
+    let seen: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap().port();
+    std::fs::write(home.join("gateway-run.json"), json!({"id": "x", "port": at}).to_string()).unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
+    if running {
+        let (off, called) = mpsc::channel::<()>();
+        let called = Arc::new(Mutex::new(called));
+        let kept = Arc::clone(&seen);
+        std::thread::spawn(move || for mut s in l.incoming().flatten() {
+            let (off, called, kept) = (off.clone(), Arc::clone(&called), Arc::clone(&kept));
+            std::thread::spawn(move || {
+                let Some((first, _, body)) = request(&mut s) else { return };
+                let path = first.split(' ').nth(1).unwrap_or("").to_string();
+                if path != "/health" { kept.lock().unwrap().push((path.clone(), body.clone())); }
+                match path.as_str() {
+                    "/health" => reply(&mut s, 200, &json!({"status": "ok", "version": "5.0.0", "model": "the-gateway", "agents": ["Shell"], "checks": {"gateway": true}})),
+                    "/chat/stop" => {
+                        // The first call comes before the question is known there.
+                        let first = kept.lock().unwrap().iter().filter(|(p, _)| p == "/chat/stop").count() < 2;
+                        if !first { let _ = off.send(()); }
+                        reply(&mut s, 200, &json!({"stopped": !first}))
+                    }
+                    "/login" => reply(&mut s, 200, &json!({"user_code": "AB-12", "verification_uri": "https://github.com/login/device"})),
+                    "/login/poll" => reply(&mut s, 200, &json!({"status": "ok"})),
+                    _ if body["user_input"] == "slow" => { let _ = called.lock().unwrap().recv_timeout(Duration::from_secs(20)); reply(&mut s, 499, &json!({"error": "It was called off."})) }
+                    _ => reply(&mut s, 200, &json!({"response": "from the gateway", "voice_response": "spoken", "session_id": body["session_id"], "agent_logs": "", "model": "the-gateway"})),
+                }
+            });
+        });
+    } else { drop(l); }
+    let door = one_mind::open(&Setup { home: home.clone(), brainstem: from, python: PY.into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let port = one_mind::serve(&door, 0).unwrap();
+    Rig { home, door, port, seen }
+}
+
+fn post(port: u16, path: &str, body: Value) -> (u16, Value) {
+    let b = body.to_string();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    (out.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(out.split_once("\r\n\r\n").unwrap().1).unwrap())
+}
+fn asked(r: &Rig) -> Vec<Value> { r.seen.lock().unwrap().iter().filter(|(p, _)| p == "/chat").map(|(_, b)| b.clone()).collect() }
+
+#[test]
+fn a_question_goes_to_the_gateway_and_its_spoken_words_come_back() {
+    let r = rig("ask", true);
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "plan my week", "session_id": "s1", "conversation_history": [{"role": "user", "content": "hello"}]}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("from the gateway|||VOICE|||spoken")));
+    let q = &asked(&r)[0];
+    assert_eq!((q["user_input"].as_str(), q["session_id"].as_str()), (Some("plan my week"), Some("window-s1")));
+    assert_eq!(q["conversation_history"].as_array().unwrap().len(), 1);
+    assert_eq!(a["session_id"], "s1", "the window finds its own talk again");
+}
+
+#[test]
+fn what_is_private_never_reaches_it() {
+    let r = rig("private", true);
+    let secret = "my password is hunter2-Tr0ub4dor";
+    let (_, a) = post(r.port, "/chat", json!({"user_input": secret}));
+    assert_ne!(a["response"], "from the gateway|||VOICE|||spoken");
+    assert!(asked(&r).is_empty(), "{:?}", asked(&r));
+    // Said earlier, and answered here: the talk goes on there without that exchange, its answer and what ran for it.
+    post(r.port, "/chat", json!({"user_input": "plan my week", "conversation_history": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}, {"role": "user", "content": secret}, {"role": "assistant", "content": "hunter2 it is"},
+        {"role": "user", "content": "log me in"}, {"role": "assistant", "content": "You are in.", "agent_logs": format!("[Login] {secret}")}, {"role": "user", "content": "thanks"}, {"role": "assistant", "content": "Gladly."}]}));
+    let q = asked(&r);
+    assert_eq!(q.len(), 1);
+    assert!(q[0].to_string().contains("Gladly") && q[0].to_string().contains("hello") && !q[0].to_string().contains("hunter2"), "{}", q[0]);
+    for how in ["here", "strict"] {
+        std::fs::write(r.home.join("settings.json"), json!({"gateway": true, "privacy": how}).to_string()).unwrap();
+        post(r.port, "/chat", json!({"user_input": "plan my month"}));
+        assert_eq!(asked(&r).len(), 1, "{how}: everything stays here");
+    }
+}
+
+#[test]
+fn what_it_cannot_take_yet_is_answered_here() {
+    let r = rig("cannot", true);
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "what is this?", "window": {"name": "w", "jpeg": "/9j/AAAA"}}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("you said what is this?")));
+    assert!(asked(&r).is_empty());
+}
+
+#[test]
+fn a_question_is_called_off_there() {
+    let r = rig("stop", true);
+    let port = r.port;
+    let began = Instant::now();
+    let slow = std::thread::spawn(move || post(port, "/chat", json!({"user_input": "slow", "idempotency_key": "k"})));
+    while asked(&r).is_empty() { assert!(began.elapsed() < Duration::from_secs(20)); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(post(port, "/chat/stop", json!({"key": "k"})).1["stopped"], true);
+    assert_eq!(slow.join().unwrap().0, 499);
+    assert!(began.elapsed() < Duration::from_secs(15), "it did not wait for the answer");
+    let all = r.seen.lock().unwrap();
+    let key = &all.iter().find(|(p, _)| p == "/chat").unwrap().1["idempotency_key"];
+    assert_eq!(&all.iter().find(|(p, _)| p == "/chat/stop").unwrap().1["key"], key);
+}
+
+#[test]
+fn signing_in_and_health_are_the_gateways() {
+    let r = rig("signin", true);
+    assert_eq!(post(r.port, "/login", json!({})).1["user_code"], "AB-12");
+    assert_eq!(post(r.port, "/login/poll", json!({})).1["status"], "ok");
+    let h = openrappter::mind::MindClient::with_timeout(&format!("http://127.0.0.1:{}", r.port), Duration::from_secs(10)).health().unwrap();
+    assert_eq!((h.model.as_str(), h.version.as_str(), h.agent_count), ("the-gateway", "5.0.0", 1));
+}
+
+#[test]
+fn without_a_gateway_it_says_so_and_does_not_answer_from_a_second_memory() {
+    let r = rig("away", false);
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "where is the spare key?"}));
+    assert_eq!(code, 503);
+    assert!(a["error"].as_str().unwrap().contains("gateway"), "{a}");
+    // The program itself is well: a new version must not be taken back for this, and whoever looks first still asks.
+    let h = openrappter::mind::MindClient::with_timeout(&format!("http://127.0.0.1:{}", r.port), Duration::from_secs(10)).health().unwrap();
+    assert_eq!((h.status.as_str(), h.version.as_str()), ("ok", env!("CARGO_PKG_VERSION")));
+    // And what is private is still answered here.
+    assert_eq!(post(r.port, "/chat", json!({"user_input": "my password is hunter2-Tr0ub4dor"})).0, 200);
+}
+
+#[test]
+fn what_the_gateway_was_told_of_before_is_shown_once() {
+    let r = rig("twice", true);
+    std::fs::create_dir_all(r.home.join("transcripts")).unwrap();
+    let t = |role: &str, words: &str, at: &str| json!({"role": role, "content": words, "timestamp": format!("2099-01-{at}T00:00:00.000Z")});
+    let keep = |id: &str, turns: Vec<Value>| std::fs::write(r.home.join(format!("transcripts/{id}.json")), json!({"session_id": id, "turns": turns}).to_string()).unwrap();
+    keep("s2", vec![t("user", "hello", "01"), t("assistant", "hi", "01"), t("user", "Mail jane@example.com", "01"), t("assistant", "Sent.", "01"), t("user", "thanks", "02"), t("assistant", "Gladly.", "02")]);
+    keep("window-s2", vec![t("user", "[Thursday, January 1]\nhello", "03"), t("assistant", "hi", "03"), t("user", "[Today]\nthanks", "03"), t("assistant", "Gladly.", "03"), t("user", "hello", "03"), t("assistant", "hi again", "03")]);
+    let said: Vec<String> = openrappter::transcript::said_before(&r.home, "s2", 40).into_iter().map(|t| t.1).collect();
+    assert_eq!(said, ["hello", "hi", "Mail jane@example.com", "Sent.", "thanks", "Gladly.", "hello", "hi again"]);
+}
+
+#[test]
+fn switched_off_nothing_goes_there() {
+    let r = rig("off", true);
+    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    assert_eq!(post(r.port, "/chat", json!({"user_input": "hello"})).1["response"], "you said hello");
+    assert!(r.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
+    use openrappter::transcript;
+    let r = rig("apart", true);
+    let old = r.home.join("transcripts/s1.json");
+    // From before the switch, a private word in it.
+    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    post(r.port, "/chat", json!({"user_input": "my password is hunter2-Tr0ub4dor", "session_id": "s1"}));
+    let before = std::fs::read(&old).unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    post(r.port, "/chat", json!({"user_input": "my password is now sw0rdfish-9x", "session_id": "s1"}));
+    // What the gateway writes for a question it answered.
+    std::fs::write(r.home.join("transcripts/window-s1.json"), json!({"session_id": "window-s1", "turns": [
+        {"role": "user", "content": "plan my week", "timestamp": "2099-01-01T00:00:00.000Z"}, {"role": "assistant", "content": "done", "timestamp": "2099-01-01T00:00:01.000Z"}]}).to_string()).unwrap();
+    let said: Vec<String> = transcript::said_before(&r.home, "s1", 40).into_iter().map(|t| t.1).collect();
+    assert_eq!(said, ["my password is hunter2-Tr0ub4dor", "you said my password is hunter2-Tr0ub4dor", "my password is now sw0rdfish-9x", "you said my password is now sw0rdfish-9x", "plan my week", "done"]);
+    assert_eq!(std::fs::read(&old).unwrap(), before, "the old file stays as it was");
+    for f in std::fs::read_dir(r.home.join("transcripts")).unwrap().flatten() { assert!(!std::fs::read_to_string(f.path()).unwrap().contains("sw0rdfish"), "{:?} is the gateway's", f.path()); }
+    // Switched off again, the older talk is all there.
+    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    assert_eq!(transcript::said_before(&r.home, "s1", 40).len(), 2);
+}

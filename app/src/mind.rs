@@ -86,12 +86,15 @@ pub struct MindClient {
     window: Option<String>,
     /// The person sits at this computer and asks (`here`).
     here: bool,
+    /// The password a gateway wants (`with_secret`).
+    secret: Option<String>,
 }
 
 impl MindClient {
     /// The Mac app's own limit for a call: 45 seconds.
     pub fn new(base_url: &str) -> Self { Self::with_timeout(base_url, Duration::from_secs(45)) }
-    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None, window: None, here: false } }
+    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None, window: None, here: false, secret: None } }
+    pub fn with_secret(mut self, secret: Option<String>) -> Self { self.secret = secret; self }
     /// The person asks this themselves, at this computer: what they ask for may happen on their screen.
     pub fn here(mut self) -> Self { self.here = true; self }
     /// What this one question is about can be seen, too: a JPEG in base64.
@@ -99,7 +102,7 @@ impl MindClient {
     pub fn port(&self) -> Option<u16> { parts(&self.base_url).map(|p| p.1) }
 
     /// One call: the status and the body, or why the mind could not be reached.
-    fn call(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), MindError> {
+    pub(crate) fn call(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), MindError> {
         let lost = |e: &dyn std::fmt::Display| MindError::Unreachable(e.to_string());
         let (host, port, prefix) = parts(&self.base_url).ok_or_else(|| MindError::Unreachable(self.base_url.clone()))?;
         if port == 0 || (!crate::no_ui::allowed() && PERSON_PORTS.contains(&port)) { return Err(MindError::Unreachable(self.base_url.clone())); }
@@ -112,6 +115,7 @@ impl MindClient {
         }
         let Some(mut stream) = stream else { return Err(why) };
         let mut out = format!("{method} {prefix}/{} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept: */*\r\nConnection: close\r\n", path.trim_start_matches('/'));
+        if let Some(s) = &self.secret { out += &format!("Authorization: Bearer {s}\r\n"); }
         if let Some(b) = body { out += &format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()); }
         let mut out = (out + "\r\n").into_bytes();
         out.extend_from_slice(body.unwrap_or(b""));

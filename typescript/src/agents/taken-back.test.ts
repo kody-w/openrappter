@@ -56,6 +56,13 @@ it.skipIf(!posix || process.getuid?.() === 0)('loses nothing when it cannot writ
   expect((await takeBack(did.again)).back).toEqual([at('a.txt')]); expect(read('a.txt')).toBe('one two'); expect(readdirSync(dir)).toEqual(['a.txt']);
 });
 
+it('can try again after an undo that broke off half way', async () => {
+  const list = await turn(async () => { await edit('a.txt', 'one', '1'); await edit('a.txt', 'two', '2'); });
+  // As the undo leaves it when the disk is full: a part of the old text, and the change that says so.
+  Object.assign(list[1], { after: Buffer.from('one two'), whole: false }); writeFileSync(at('a.txt'), 'one');
+  expect((await takeBack(list)).back).toEqual([at('a.txt')]); expect(read('a.txt')).toBe('one two');
+});
+
 it.skipIf(!posix)('keeps links as they are, and does not follow a new one', async () => {
   mkdirSync(at('real')); writeFileSync(at('real/f'), 'old'); symlinkSync(at('real/f'), at('link')); linkSync(at('a.txt'), at('twin'));
   let list = await turn(async () => { await write('link', 'new'); await edit('a.txt', 'one', '1'); });
@@ -64,6 +71,14 @@ it.skipIf(!posix)('keeps links as they are, and does not follow a new one', asyn
   list = await turn(async () => { await edit('a.txt', 'one', '1'); });
   renameSync(at('a.txt'), at('moved')); symlinkSync(at('moved'), at('a.txt'));
   expect((await takeBack(list)).kept).toEqual([at('a.txt')]); expect(read('moved')).toBe('1 two');
+});
+
+it.skipIf(!posix || process.getuid?.() === 0)('takes back a good change before one that was refused, and a file with two names', async () => {
+  symlinkSync(dir, at('here'));
+  const list = await turn(async () => { await edit('a.txt', 'one', '1'); await edit('here/a.txt', 'two', '2'); chmodSync(at('a.txt'), 0o444); await write('a.txt', 'refused'); });
+  expect(list).toHaveLength(2); chmodSync(at('a.txt'), 0o640); const { ino } = statSync(at('a.txt'));
+  expect(await takeBack(list)).toEqual({ ...nothing, back: [at('here/a.txt')] });
+  expect(read('a.txt')).toBe('one two'); expect(statSync(at('a.txt')).ino).toBe(ino); expect(statSync(at('a.txt')).mode & 0o777).toBe(0o640);
 });
 
 it('keeps nothing where nobody can take it back', async () => { await edit('a.txt', 'one', '1'); expect(read('a.txt')).toBe('1 two'); });

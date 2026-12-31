@@ -141,6 +141,17 @@ let at = -1; // In this order; what is drawn anew stands between them.
       return { out, came: came.map(said => JSON.parse(said) as Record<string, string>) };
     };
 
+    it('shows what it prints while it runs, and takes that away after it', async () => {
+      const shell = new ShellAgent(); let ended = false;
+      const args = { action: 'bash', command: `node -e "console.log(6*7+'th');setTimeout(()=>console.log('end'),2500)"` };
+      const { out } = await talk(async (type, seen) => {
+        await type('go\r'); await vi.waitFor(() => { expect(seen()).toContain('Esc stops everything'); }, 4000); await wait(650); await type('1'); await type('\r');
+        await vi.waitFor(() => { expect(seen()).toContain('    42th'); }, 6000); expect(ended).toBe(false);
+        await vi.waitFor(() => { expect(ended).toBe(true); }, 6000); await wait(100);
+      }, { getResponseStreaming: vi.fn(async (...[, , , , hear]: Streams) => { hear!({ tool: 'Shell', args }); const result = await shell.execute(args); ended = true; hear!({ tool: 'Shell', args, result }); await wait(300); return answer('It is done'); }) });
+      expect(out.slice(out.lastIndexOf('It is done'))).not.toContain('42th');
+    }, 30_000);
+
     it('is asked about, and what the person says holds for exactly that one', async () => {
       const { out, came } = await asking({ a: [print('A')], b: [print('B'), print('B')], c: [print('C')], hidden: [`${print('H')} # a\u202eb\x1b[2Jc\u3164\ufe0f\u00a0`], long: [`${print('L')} ${'# more\n'.repeat(9)}`] }, async ({ type, open, done }) => {
         await type('a\r'); await open(); await type('1'); await type('\r'); await done(1);

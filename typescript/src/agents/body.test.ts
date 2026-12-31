@@ -280,6 +280,7 @@ print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' })
   expect(look(`${linux}h.said = lambda *a: ""`)).toContain('Jobs: none known to fail.');
   const quiet = `${linux}h.said = lambda *a: ""\n`;
   expect(look(quiet)).not.toContain('cron'); // None there.
+  expect(look(quiet + crontab('sys.exit("crontab: can\'t open \'x\': No such file or directory")'))).not.toContain('cron'); // The same, on busybox.
   expect(look(quiet + inCron('# café\n*/5 * * * * a\n'))).toContain('Not looked at: 1 job in cron. raptr device looks there too.\nNothing needs a hand.');
   for (const no of [crontab('sys.exit("you are not allowed to use this program")'), 'def late(*a, **kw): raise h.subprocess.TimeoutExpired("crontab", 5)\nh.subprocess.run = late'])
     expect(look(quiet + no)).toContain('Not looked at: cron, which could not be read.');

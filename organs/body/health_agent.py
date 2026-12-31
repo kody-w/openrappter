@@ -48,11 +48,11 @@ def in_cron():
     if sys.platform == "win32" or not shutil.which("crontab"):
         return 0
     try:
-        out = subprocess.run(("crontab", "-l"), capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
+        out = subprocess.run(("crontab", "-l"), capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:  # Having none ends the same way as not being allowed to look.
-        return 0 if "no crontab" in out.stderr.lower() else None
+        return 0 if any(none in out.stderr.lower() for none in ("no crontab", "no such file or directory")) else None  # The second is busybox.
     return sum(1 for r in out.stdout.splitlines() if r.strip() and r.strip()[0] in "*@0123456789")
 
 

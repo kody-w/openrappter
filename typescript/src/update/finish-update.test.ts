@@ -71,6 +71,18 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('waits for o
   expect(called()).toBe('gateway start\n'); expect(existsSync(join(ts, 'dist.previous'))).toBe(false);
 });
 
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves everything to another updater that begins while it waits', async () => {
+  const lease = join(home, 'leases/install.json'), guardFile = join(home, 'update/guard');
+  renameSync(join(ts, 'dist'), join(ts, 'dist.previous')); chmodSync(ts, 0o500);
+  const over = await guard(updater => { writeFileSync(lease, JSON.stringify({ who: `update-${updater.pid}` })); updater.kill('SIGKILL'); });
+  await sleep(1500);
+  expect(existsSync(lease)).toBe(true); // Given back only when the files lie where they belong.
+  writeFileSync(guardFile, 'another'); writeFileSync(lease, JSON.stringify({ who: 'another' })); chmodSync(ts, 0o700);
+  await over();
+  expect([existsSync(join(ts, 'dist.previous')), existsSync(join(ts, 'dist')), called()]).toEqual([true, false, '']);
+  expect([readFileSync(guardFile, 'utf8'), JSON.parse(readFileSync(lease, 'utf8'))]).toEqual(['another', { who: 'another' }]);
+});
+
 it('does nothing when the updater says it is done, or another one is at work', async () => {
   await (await guard(() => rmSync(join(home, 'update/guard'))))();
   writeFileSync(join(home, 'update/guard'), 'mine');

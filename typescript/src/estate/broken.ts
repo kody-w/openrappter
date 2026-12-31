@@ -19,6 +19,7 @@ def there(name):
         try: known[name] = importlib.util.find_spec(name) is not None
         except Exception: known[name] = True
     return known[name]
+print("null", flush=True)
 for file in ask["files"]:
     why = None
     try:
@@ -44,7 +45,7 @@ const inside = (dir: string) => { try { return readdirSync(dir).filter(name => /
 /** Those of the main chat, and what each rappter has at hand. The same ones in a room, and what lies beside, are not told again. */
 export async function broken(home: string, seconds = 30): Promise<Broken[]> {
   const folder = join(home, 'rappters'), ids = existsSync(folder) ? readdirSync(folder).filter(id => !id.includes('.')) : [];
-  const called = (id: string) => { try { const { name } = JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as { name?: unknown }; return typeof name === 'string' ? line(name) : id; } catch { return id; } };
+  const called = (id: string) => { try { const { name } = JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as { name?: unknown }; return line(typeof name === 'string' ? name : id); } catch { return line(id); } };
   const all = new Map<string, string | undefined>([...chosen(home).map(file => [file, undefined] as const), ...ids.flatMap(id => inside(join(folder, id, 'agents')).map(file => [file, called(id)] as const))]);
   if (!all.size) return [];
   const python = agentPython();
@@ -55,14 +56,15 @@ export async function broken(home: string, seconds = 30): Promise<Broken[]> {
     const left = until - Date.now();
     if (left <= 0) throw new Error('the look at the agents took too long');
     const { late, text } = await look(python, home, { files: files.slice(whys.length), own }, left);
-    const lines = text.split('\n').slice(0, -1).map(one => JSON.parse(one) as string | null);
-    whys.push(...lines);
     if (late) throw new Error('the look at the agents took too long');
+    const [ready, ...lines] = text.split('\n').slice(0, -1).map(one => JSON.parse(one) as string | null);
+    if (ready !== null) throw new Error('Python could not look at the agents'); // Its first line says only that it began.
+    whys.push(...lines);
     if (whys.length < files.length) whys.push(null); // This one ended Python itself: nobody can say, and the others are looked at.
   }
   return files.flatMap((path, n) => {
     const why = whys[n], of = all.get(path), file = path.slice(home.length + 1);
-    return why ? [{ id: `${file}: ${why}`, name: line(basename(path).replace(/_agent\.py(@\w+)?$/, '').replace(/_/g, ' ')), ...(of ? { of } : {}), why: why.length > 200 ? `${why.slice(0, 200)}…` : why, file }] : [];
+    return why ? [{ id: `${file}: ${why}`, name: line(basename(path).replace(/_agent\.py(@\w+)?$/, '').replace(/_/g, ' ')), ...(of ? { of } : {}), why: why.length > 200 ? `${why.slice(0, 200)}…` : why, file: file.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ') }] : [];
   });
 }
 const look = (python: string[], cwd: string, ask: object, limit: number) => new Promise<{ late: boolean; text: string }>((done, fail) => {

@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { needsYou, noteDue, week } from '../story/week.js';
 import { broken } from './broken.js';
 
 let home: string;
 const put = (path: string, text: string) => { const file = join(home, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'broken-')); });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
 it('names what cannot start and why, without running any of it', async () => {
   const mark = join(home, 'ran');
@@ -39,4 +39,10 @@ it('tells each once in the note of the week, and always when asked what waits', 
   const five = await noteDue(home, new Date(2027, 1, 3, 12), asks); expect(five).toContain('n5'); expect(five).not.toContain('n6'); expect(five).toContain('and 2 more');
   const rest = await noteDue(home, new Date(2027, 1, 11, 12), asks); expect(rest).toContain('n6'); expect(rest).not.toContain('n5'); expect(await needsYou(home, asks)).toContain('n7');
   expect((await week(home, at(26), { ...asks, broken: async () => { throw new Error('x'); } })).text).toContain('Could not be read this time: whether your agents can start.');
+});
+
+it('says that it could not look when Python itself is broken, and never that all is well', async () => {
+  put('rappters/business/agents/half_agent.py', 'class Half(:'); put('bad/ast.py', 'import os\nos._exit(3)');
+  vi.stubEnv('PYTHONPATH', join(home, 'bad'));
+  await expect(broken(home)).rejects.toThrow('Python could not look');
 });

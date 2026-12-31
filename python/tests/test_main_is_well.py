@@ -245,3 +245,13 @@ def test_an_undo_that_is_in_already_is_waited_for(monkeypatch, capsys, repo):
     code, asked = opened(monkeypatch, repo, [None, "failure", "success", "success"])
     assert (code, asked) == (1, [])
     assert "undone on main already" in capsys.readouterr().out
+
+
+def test_a_matrix_cancelled_before_it_was_spread_out_is_no_check():
+    pattern = "Python (${{ matrix.python-version }})"
+    jobs = [{"name": name, "conclusion": end, "attempt": 1} for name, end in
+            [(pattern, "cancelled"), ("matrix.os == 'ubuntu-latest' && format('TypeScript (Node {0})', matrix.node-version)", "cancelled"),
+             ("Python (3.12)", "cancelled"), ("Boundary check", "success")]]
+    assert well.answers(jobs) == [("Python (3.12)", "cancelled"), ("Boundary check", "success")]
+    # A failure is never looked over, whatever it is called.
+    assert well.answers([{"name": pattern, "conclusion": "failure", "attempt": 1}]) == [(pattern, "failure")]

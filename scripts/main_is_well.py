@@ -32,6 +32,8 @@ def answers(jobs):
     """One (name, conclusion) for each job of a run: its newest real answer. A check that is being run again has none yet,
     so what it said before still stands."""
     said = {}
+    # A matrix that is cancelled before it is spread out leaves one job under the pattern of its names. Nobody ever answers to that.
+    jobs = [job for job in jobs if not (job["conclusion"] == "cancelled" and "matrix." in job["name"])]
     for job in sorted(jobs, key=lambda job: job["attempt"]):
         if job["conclusion"] in ("success", *BROKEN) or job["name"] not in said:
             said[job["name"]] = job["conclusion"]

@@ -8,6 +8,9 @@
  * single-use approval tokens).
  */
 
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { ShellAgent } from './ShellAgent.js';
 
@@ -26,6 +29,18 @@ describe('ShellAgent — safety wiring', () => {
       expect(result.status).toBe('success');
       expect(result.output).toContain('hello-from-query');
     });
+  });
+
+  it.skipIf(process.platform === 'win32')('runs nothing beside what it checked: no second line, no other program of that name', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shell-')), ran = join(dir, 'ran'), agent = new ShellAgent();
+    for (const name of ['ls', 'a=b']) writeFileSync(join(dir, name), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    try {
+      for (const command of [`echo hi\ntouch ${ran}`, `echo hi\r\ntouch ${ran}`, `ls\n${dir}/ls`, `${dir}/ls`, `${dir}/a=b ls`, `PATH=${dir} ls`, `A=1 ls`, `\u00a0ls`, `\vls`]) {
+        const said = JSON.parse(await agent.execute({ action: 'bash', command })); expect(said.approval_required, JSON.stringify(command)).toBe(true); expect(existsSync(ran), command).toBe(false);
+      }
+      for (const command of ['ls', '/bin/ls -a', ' echo  a   b\n', 'echo "a=b ./ls"']) expect(JSON.parse(await agent.execute({ action: 'bash', command })).status, command).toBe('success');
+      expect(JSON.parse(await agent.execute({ action: 'bash', command: 'echo "a   b"' })).output).toBe('a   b\n');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   describe('dangerous commands', () => {

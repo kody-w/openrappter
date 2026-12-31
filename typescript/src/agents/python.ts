@@ -298,10 +298,10 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
   for (const [name, agent] of now) { agents.set(name, agent); mine.add(agent); }
 }
 
-/** The agents in a rappter's own folder, as its files are now. One that cannot be used is named and left out. */
-export async function agentsIn(folder: string): Promise<Map<string, BasicAgent>> {
+/** The agents in a rappter's own folder, or in some files of it, as they are now. One that cannot be used is named and left out. */
+export async function agentsIn(folder: string, only?: string[]): Promise<Map<string, BasicAgent>> {
   const agents = new Map<string, BasicAgent>();
-  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py').sort() : [];
+  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py' && (!only || only.includes(name))).sort() : [];
   const paths = names.map(name => join(folder, name)).filter(file => lstatSync(file).isFile());
   if (paths.length) mkdirSync(homeDir(), { recursive: true, mode: 0o700 }); // They start there, and on a new computer it is not there yet.
   const waiting = [...paths], found = new Map<string, Looked>();

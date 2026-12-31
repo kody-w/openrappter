@@ -53,6 +53,9 @@ function about(kind: Kind, path: string, text: string) {
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
 
+/** What one file says of itself. Nothing in it runs. */
+export function glance(kind: Kind, path: string) { const it = read(kind, path); return it && about(kind, path, it.text); }
+
 const AT_ONCE = 16;
 /** A `.git` that is a file: a linked worktree has its real one elsewhere, a submodule is a repo of its own. */
 const linked = (file: string) => { try { return /[\\/]worktrees[\\/]/.test(readFileSync(file, 'utf8')); } catch { return true; } };

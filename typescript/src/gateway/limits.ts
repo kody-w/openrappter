@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
@@ -35,16 +35,18 @@ function allowAlways(which: string, sha256: string): void {
   writeFileSync(next, `${JSON.stringify({ ...allowedNow(), [which]: sha256 }, null, 1)}\n`, { mode: 0o600 }); renameSync(next, file);
 }
 
-/** Nothing when the owner said yes, else what the model is told. `act`: what the card names. Where a later yes is heard, it is done then. */
-export async function permit(who: Asker, tool: string, kwargs: Record<string, unknown>, act?: () => Promise<string>, code?: string): Promise<string | undefined> {
+/** Nothing when the owner said yes, else what the model is told. `act`: what the card names. Where a later yes is heard, it is done then.
+ * `from`: the file it runs. Two can hold a tool of one name, and a yes is for one of them, as it was then. */
+export async function permit(who: Asker, tool: string, kwargs: Record<string, unknown>, act?: () => Promise<string>, code?: string, from?: { file?: string; sha256?: string }): Promise<string | undefined> {
   const words = JSON.stringify(kwargs, null, 1), more = words.length - SHOWN;
   // Shown in part and pinned as a whole: a yes counts for exactly these.
-  const detail = `${tool}: ${words.slice(0, SHOWN)}${more > 0 ? `\n(${more} more characters are not shown here)` : ''}`;
+  const beside = from?.file && basename(dirname(from.file)) === 'more' ? `From ${basename(from.file)}, which lies beside its other tools.\n` : '';
+  const detail = `${beside}${tool}: ${words.slice(0, SHOWN)}${more > 0 ? `\n(${more} more characters are not shown here)` : ''}`;
   const turn = asking.getStore(); // A later yes thinks with the same sign-in, and that chat's stop is over by then.
   const ask = () => askFirst(`${code ? 'first' : 'limits'}.${who.id}.${tool}`, `May ${who.name} use ${tool}?`, code ? `The chat chose ${who.name} by itself.\n${detail}` : detail,
     // "Never ask me" is for the main chat. Who set a limit wants to be asked.
-    { session: who.session, ...(code ? { always: () => allowAlways(`${who.id}/${tool}`, code) } : { approvalPolicy: approvalPolicy() === 'deny' ? 'deny' as const : 'allowlist' as const }), request: createHash('sha256').update(words).digest('hex'),
-      again: act && !who.waits ? () => asking.run({ ...turn, signal: undefined }, async () => await permit(who, tool, kwargs, act, code) ?? done(await act())) : undefined });
+    { session: who.session, ...(code ? { always: () => allowAlways(`${who.id}/${tool}`, code) } : { approvalPolicy: approvalPolicy() === 'deny' ? 'deny' as const : 'allowlist' as const }), request: createHash('sha256').update(from?.sha256 ? `${from.sha256}\n${words}` : words).digest('hex'),
+      again: act && !who.waits ? () => asking.run({ ...turn, signal: undefined }, async () => await permit(who, tool, kwargs, act, code, from) ?? done(await act())) : undefined });
   let said = await ask();
   if (said === 'pending' && who.waits) { who.waits(); while (said === 'pending') { await sleep(1000, undefined, { signal: asking.getStore()?.signal }); said = await ask(); } }
   return said === 'allowed' ? undefined : blocked(said, undefined, !!act && !who.waits && !!waitsForCard.getStore());
@@ -58,11 +60,11 @@ export const asksFor = (limits: Limits | undefined, tool: string) => names(limit
 export function within(agents: Map<string, BasicAgent>, limits: Limits | undefined, who: Asker): Map<string, BasicAgent> {
   const left = kept(agents, limits);
   for (const [key, agent] of left) {
-    const tool = agent.metadata.name, always = asksFor(limits, key) || asksFor(limits, tool), { sha256 } = agent as { sha256?: string };
+    const tool = agent.metadata.name, always = asksFor(limits, key) || asksFor(limits, tool), from = agent as { file?: string; sha256?: string }, { sha256 } = from;
     if (!always && !sha256) continue;
     left.set(key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
       const code = always || !asking.getStore()?.byItself || allowedNow()[`${who.id}/${tool}`] === sha256 ? undefined : sha256;
-      return (always || code ? await permit(who, tool, kwargs, () => agent.execute(kwargs), code) : undefined) ?? agent.execute(kwargs);
+      return (always || code ? await permit(who, tool, kwargs, () => agent.execute(kwargs), code, from) : undefined) ?? agent.execute(kwargs);
     } } }) as BasicAgent);
   }
   return left;

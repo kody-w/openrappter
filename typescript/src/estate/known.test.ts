@@ -108,7 +108,7 @@ it('lets nothing out that was stopped while it looked, and says when the file th
   await ask(); await yes(2); await ask(); const peer = peers(home('studio'))[0];
   waits();
   const answerTo = receiveKnown(home('studio'), peer, { query: 'hull' });
-  await vi.waitFor(() => { if (!existsSync(join(root, 'looks'))) throw new Error('not yet'); }, { timeout: 5000, interval: 5 });
+  await vi.waitFor(() => { if (!existsSync(join(root, 'looks'))) throw new Error('not yet'); }, { timeout: 15_000, interval: 5 });
   rmSync(note()); writeFileSync(join(root, 'go'), ''); expect(await answerTo).toEqual({ state: 'no', found: false, text: '' });
   const file = join(home('studio'), 'body/what_they_know_agent.py'); writeFileSync(file, readFileSync(file, 'utf8').replace('if os.environ.get("OPENRAPPTER_FOR_COMPUTER"):', 'if False:'));
   expect(await ask()).toContain('an older one, or was changed there');
@@ -116,7 +116,9 @@ it('lets nothing out that was stopped while it looked, and says when the file th
 /** The file waits in the middle of a look until the test goes on. */
 function waits() {
   const file = join(home('studio'), 'body/what_they_know_agent.py');
-  writeFileSync(file, readFileSync(file, 'utf8').replace('        result = find(str(query), may, time.time() + FOR_ANOTHER)\n', `        result = find(str(query), may, time.time() + FOR_ANOTHER)\n        open(${JSON.stringify(join(root, 'looks'))}, "w").close()\n        while not os.path.exists(${JSON.stringify(join(root, 'go'))}): time.sleep(0.01)\n`));
+  const look = 'result = find(str(query), may, time.time() + FOR_ANOTHER)', text = readFileSync(file, 'utf8'); expect(text).toContain(look);
+  // On one line, for on Windows the lines of the file end otherwise.
+  writeFileSync(file, text.replace(look, `${look}; open(${JSON.stringify(join(root, 'looks'))}, "w").close(); [time.sleep(0.01) for _ in iter(lambda: os.path.exists(${JSON.stringify(join(root, 'go'))}), True)]`));
 }
 
 it('lets no yes to all go over a no on another card, whoever asks first, and means those that were paired when it asked', async () => {

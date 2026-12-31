@@ -12,7 +12,10 @@ import { chatReply } from '../gateway/later.js';
 import { within } from '../gateway/limits.js';
 import { plainChat, plainly } from '../gateway/plain.js';
 import { EVERYBODY, readCharacter, setTraits, traitsOf } from '../gateway/traits.js';
+import { Command } from 'commander';
+import { registerEstateCommand } from '../cli/estate.js';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { agentPython } from '../agents/python.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -176,6 +179,26 @@ it('a question goes to the rappter it belongs to, and never in a circle', async 
   expect(offered(0)![0].parameters.properties.to.enum).toEqual(['money']); expect(offered(0)![0].description).toContain('anything about money');
   expect(offered(1) ?? []).toEqual([]); // The other one cannot give it back to the one that waits.
   expect(JSON.stringify(asked[2].messages)).toContain('Four euros.'); expect(JSON.stringify(asked[2].messages)).not.toContain('|||');
+});
+
+it('makes no card to share of a character with a key in it, of any kind Absorb knows', async () => {
+  process.env.OPENRAPPTER_HOME = dir;
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {}), log = vi.spyOn(console, 'log').mockImplementation(() => {}), code = process.exitCode, to = join(dir, 'bess.py');
+  const save = async (persona: string) => {
+    await new SoulStore(join(dir, 'souls')).save({ id: 'bess', name: 'Bess', description: 'Keeps the books.', systemPrompt: persona });
+    const program = new Command(); registerEstateCommand(program);
+    await program.parseAsync(['estate', 'card', 'save', 'bess', to], { from: 'user' }).catch(error => console.error(error));
+  };
+  const made = createHash('sha256').update('bess').digest('base64').replace(/[^A-Za-z0-9]/g, '');
+  for (const key of [`AK${'IA'}${made.toUpperCase().slice(0, 16)}`, `AI${'za'}${made.slice(0, 35)}`, `xox${'b-'}${made.slice(0, 30)}`]) {
+    for (const text of [`Use ${key} for that.`, `Use this:\n${key}\nfor it.`, `Key:\t${key}`]) { await save(text); expect(existsSync(to), key.slice(0, 4)).toBe(false); }
+  }
+  await save(`{"password": "${made.slice(0, 16)}"}`);
+  expect(existsSync(to)).toBe(false);
+  expect(said.mock.calls.flat().join()).toContain('no card was made of it');
+  await save('You "keep" the books.\nYou say\t\'aye\'.');
+  expect(existsSync(to)).toBe(true);
+  process.exitCode = code; said.mockRestore(); log.mockRestore();
 });
 
 it('a character is one file: worn it changes who a rappter is, never loosens a limit, and comes off again', async () => {

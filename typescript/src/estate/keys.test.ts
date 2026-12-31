@@ -14,7 +14,9 @@ const pem = ['-----BEGIN', 'RSA PRIVATE', 'KEY-----'].join(' ');
 it('finds real ones, says where and what, and never the thing itself', () => {
   const all: [string, string][] = [[`gh${'p'}_${made(36)}`, 'a GitHub key'], [`github${'_pat_'}${made(60)}`, 'a GitHub key'], [`sk${'-ant-'}${made(40)}`, 'a key for an AI'], [`xox${'b-'}${made(30)}`, 'a Slack key'],
     [`AI${'za'}${made(35)}`, 'a Google key'], [`AK${'IA'}${made(60).toUpperCase().slice(0, 16)}`, 'an Amazon key'], [`12${'3987654'}:AA${made(33)}`, 'a Telegram key'], [`${pem}\n${made(60)}`, 'a private key']];
-  for (const [key, what] of all) { const text = `# one\n\nx = "${key}"\n`; expect(keysIn(text), what).toMatchObject([{ line: 3, what }]); expect(JSON.stringify(keysIn(text))).not.toContain(key.slice(-12)); }
+  for (const [key, what] of all) { const text = `# one\n\nx = "${key}"\n`; expect(keysIn(text), what).toMatchObject([{ line: 3, what }]); expect(JSON.stringify(keysIn(text))).not.toContain(key.slice(-12));
+    if (!key.startsWith(pem)) for (const before of ['\n', '\t', '\r\n']) for (const written of [JSON.stringify(`one${before}${key}`), JSON.stringify(JSON.stringify(`one${before}${key}`)), `one\\u0022${key}\\u0022`, `one\\x0a${key}`]) expect(keysIn(written), written.slice(0, 20)).toMatchObject([{ line: 1, what }]); // Behind a line break as a program writes it.
+  }
   expect(keysIn(`API_KEY = '${made(24)}'\r\n"password": "${made(16)}"`)).toMatchObject([{ line: 1, what: 'a key' }, { line: 2, what: 'a password' }]);
 });
 

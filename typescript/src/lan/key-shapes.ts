@@ -26,6 +26,9 @@ export const hex = /^[\da-f]{32,}$/;
 const isName = (text: string) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(text) || /[-_.:/]/.test(text) && text.split(/[-_.:/]+/).every(part => /^(?:[A-Za-z]?[a-z]*\d{0,4}|\d{1,4})$/.test(part));
 export const real = (text: string) => mixed(text) && !standsIn.test(text) && !spoken.test(text) && !isName(text);
 
+/** Text inside a program or JSON as it reads: there a new line is written `\\n`, and that `n` would hide the start of a key behind it. */
+export const unfolded = (text: string) => text.replace(/\\{1,8}(?:[bfnrtv]|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|(["']))/g, (_, quote?: string) => quote ?? ' ');
+
 /** One that shows by its own shape what it is. Good enough to leave a file out for. */
 function byShape(line: string, next: string[]): string | undefined {
   const begins = pem.exec(line);
@@ -37,7 +40,10 @@ function byShape(line: string, next: string[]): string | undefined {
 }
 
 /** What a line shows by its own shape, with the lines after it for a key of several. */
-export const shapeAt = (lines: string[], n: number) => byShape(lines[n], lines[n].includes('-----BEGIN') ? lines.slice(n + 1, n + 6) : []);
+export const shapeAt = (lines: string[], n: number) => {
+  const line = lines[n], open = unfolded(line);
+  return byShape(line, line.includes('-----BEGIN') ? lines.slice(n + 1, n + 6) : []) ?? (open === line ? undefined : byShape(open, []));
+};
 export function holdsKey(text: string): boolean {
   const lines = text.split(/\r?\n/);
   return lines.some((line, n) => !!line && shapeAt(lines, n) !== undefined);

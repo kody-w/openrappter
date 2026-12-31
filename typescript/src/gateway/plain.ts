@@ -324,10 +324,13 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
 ];
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 
-export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || NOTE.test(text.trim()) && !text.includes('?'); };
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text) || !!noteOf(text); };
 /** "Note: buy stamps", "don't forget that Kim is away". Without a time it is no reminder; kept, it can be asked for. */
 const NOTE = /^(?:please\s+)?(?:(?:make a |take a )?note(?: to self)?(?:\s*:\s*|\s+that\s+)|(?:do not|don['’]t) forget\s+(?:that\s+|(?=to\s)))(\S[^\n]{1,300})$/i;
 const DO = /^(?:please\s+)?(?:do not|don['’]t) forget\s+to\s/i;
+/** With more in it than one thing to keep, it is a task: "note that the build fails. Fix it", "…, please restart it". */
+const MORE = /(?<!\b(?:Dr|Mr|Mrs|Ms|St))[.!;]\s+\S|\bplease\b|\band then\b|,\s*then\b/i;
+const noteOf = (text: string) => { const note = text.includes('?') ? undefined : NOTE.exec(text.trim())?.[1]; return note && !MORE.test(note) ? note : undefined; };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
@@ -340,11 +343,17 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
     return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
   }
   if (!agents.has('Memory')) return;
-  const note = !text.includes('?') && NOTE.exec(text.trim())?.[1];
+  const note = noteOf(text);
   if (note) {
-    // "Don't forget to call Kim at 5pm" wants to be reminded, and only a time can do that.
+    // "Don't forget to call Kim at 5pm" wants to be reminded, and only a time can do that. What Reminder asks back ("Morning or evening?") is told: later could be too late.
     const todo = DO.test(text.trim());
-    if (todo) try { const { status, message } = JSON.parse(await reminded(`remind me ${note}`, agents) ?? '') as { status?: unknown; message?: unknown }; if (status === 'success') return String(message); } catch { /* No time in it, or no Reminder here. */ }
+    if (todo) {
+      const did = await reminded(`remind me ${note}`, agents);
+      let it: { status?: unknown; message?: unknown } | undefined;
+      try { it = JSON.parse(did ?? '') as typeof it; } catch { if (did) return did; } // A person's own Reminder may answer in plain words.
+      if (it?.message && !(it.status === 'error' && /^When\?/.test(String(it.message)))) return String(it.message);
+      if (!mayTake) return; // No time in it. "Don't forget to add tests" may be work: a chat keeps it for the AI.
+    }
     const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: todo ? note.replace(/^to\s+/i, '') : note }));
     return /^\s*(?:status|error): error/im.test(did) ? undefined : todo ? `${did}\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 ${note.replace(/[.!\s]+$/, '')}` : did;
   }

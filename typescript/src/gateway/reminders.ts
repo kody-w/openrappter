@@ -143,7 +143,7 @@ export function isReminder(message: string): boolean {
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 
-const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
+const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?(?: (?:day|night|morning|afternoon|evening|noon|weekday|weekend|week|month|year|hour))?|daily|weekly|monthly|yearly|nightly)$/i;
 const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
 const LEFT = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])(?<rest>[^]*)`, 'i');

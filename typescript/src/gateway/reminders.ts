@@ -182,14 +182,14 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
 }
 
 const WORKDAYS = [1, 2, 3, 4, 5];
-/** "A daily alarm for 7" is "an alarm for 7 every day". */
-const daily = (text: string) => text.replace(/\b(?:a|my) daily alarm\b(.*?)(?=$| (?:to|called) )/i, 'an alarm$1 every day');
+/** How an alarm is asked for, said in one way: "a daily alarm for 7, please" and "an alarm for every day at 7" are "an alarm ... every day". */
+const alarmText = (text: string) => text.replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '').replace(/\b(?:a|my) daily alarm\b(.*?)(?=$| (?:to|called) )/i, 'an alarm$1 every day').replace(/\balarm for (?=(?:every|each)\b)/i, 'alarm ');
 const DAY_LIST = `(?:${DAYS.join('|')})s?(?:(?:,| and|, and| &) (?:every |on )?(?:${DAYS.join('|')})s?){0,6}`;
 const OFTEN_ON = new RegExp(String.raw`(?<!\b(?:for|after|about|before|of) )\b(?:daily|(?:every|each) (?:(?<from>${DAYS.join('|')})s? ?(?:to|through|thru|until|till|-|–) ?(?<upto>${DAYS.join('|')})s?)|(?:every|each) ?(?<unit>day|weekday|morning|afternoon|evening|night)|on (?<work>weekdays)|(?:(?:on )?(?:every|each) )(?<list>${DAY_LIST})(?! ?(?:to|through|thru|until|till|-|–) ?(?:${DAYS.join('|')}))(?: (?<part>morning|afternoon|evening|night))?)(?![\w-])`, 'gi');
 /** "Every day at 8 to take the pill", "to water the plants every Monday and Thursday". It is read as one such day is ("Monday at 9"), by the same rules.
  * Undefined when it comes again in another way (every other week, every 2 hours, until Friday): that is not guessed. */
 export function everyFrom(message: string, now = new Date(), read: (one: string, now: Date) => { what: string; when: Date } | string | undefined = reminderFrom): { what: string; when: Date; every: Every } | 'half' | undefined {
-  const text = daily(tidy(message)), plain = text.replace(/\b(?:the|an?|my|our|your|his|her|their) (?:daily|weekly|monthly)\b/gi, name => '_'.repeat(name.length)); // "The daily standup" is a name.
+  const text = read === alarmFrom ? alarmText(tidy(message)) : tidy(message), plain = text.replace(/\b(?:the|an?|my|our|your|his|her|their) (?:daily|weekly|monthly)\b/gi, name => '_'.repeat(name.length)); // "The daily standup" is a name.
   const all = [...plain.matchAll(OFTEN_ON)], [said] = all[0] ?? [''], around = `${plain.slice(0, all[0]?.index)} ${plain.slice((all[0]?.index ?? 0) + said.length)}`;
   if (all.length !== 1 || OFTEN.test(around) || /\b(?:except|but not|until|till|starting|from now|for (?:the next|a|an|one|two|three|\d+) (?:\w+ )?(?:days?|weeks?|months?|years?))\b/i.test(around)) return;
   const g = all[0].groups!, unit = g.unit?.toLowerCase(), named = g.list && DAYS.flatMap((day, i) => new RegExp(`\\b${day}`, 'i').test(g.list) ? [i] : []);
@@ -241,7 +241,7 @@ function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
 export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
 /** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
 export function timerFrom(message: string, now = new Date()): Timed | 'when' | 'short' | 'again' | 'unclear' | 'half' | undefined {
-  const text = daily(tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, ''));
+  const text = alarmText(tidy(message));
   if (CODE.test(text)) return;
   const bare = new RegExp(String.raw`${PLEASE}(?:set|start|give)(?: me| up)? (?:an? |the |my )?(?:timer|alarm)(?: (?:for|to|at) \d{1,4})?$`, 'i').exec(text);
   if (bare && !(/alarm/i.test(text) && /\d$/.test(text))) return 'when'; // "A timer for 5": minutes, or five o'clock?
@@ -281,7 +281,7 @@ const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filt
 export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[]; every: boolean } | undefined {
   // "Cancel the 5 minute timer" is "cancel the timer for 5 minutes".
   const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, '').replace(new RegExp(`\\b(the|my|that) (${LONG}) timer$`, 'i'), '$1 timer for $2');
-  const it = new RegExp(String.raw`${PLEASE}(?<verb>cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
+  const it = new RegExp(String.raw`${PLEASE}(?<verb>cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))?(?: daily)? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
   if (!it) return;
   const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
   if (it.rest && !wanted.length) return; // "The timer from firing twice".

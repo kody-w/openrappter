@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { stripVTControlCharacters as bare } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ShellAgent } from '../agents/ShellAgent.js';
-import { BESIDE, change, changed, lasted, lastLines, painted, raptor, tally, thousands, type Call } from './look.js';
+import { BESIDE, change, changed, lasted, lastLines, printing, theEnd, painted, raptor, tally, thousands, type Call } from './look.js';
 import { width } from './screen.js';
 
 let dir: string;
@@ -65,4 +65,13 @@ it('shows the last lines a command printed, as they stand now', () => {
   expect(lastLines('one\r\ntwo\n\n10%\r55%\r100%\r\nlast\x1b[2J', 3, 40).map(bare)).toEqual(['    two', '    100%', '    last']);
   expect(lastLines('one', -2, 40)).toEqual([]); expect(lastLines('', 5, 40)).toEqual([]);
   for (const row of lastLines('界'.repeat(80), 3, 40)) expect(width(row)).toBeLessThanOrEqual(40);
+});
+
+it('says of two commands which printed what, and cuts at a line', () => {
+  const run = (command: string, text: string): [symbol, { command: string; text: string }] => [Symbol(), { command, text }];
+  const one = run('npm test', 'a\nb\nc'), two = run('make\nmore', 'd'), quiet = run('x', '\n');
+  expect(printing(new Map([one, quiet]), 5, 40).map(bare)).toEqual(['    a', '    b', '    c']);
+  expect(printing(new Map([one, two]), 5, 40).map(bare)).toEqual(['  ⎿ $ npm test', '    c', '  ⎿ $ make', '    d']);
+  expect(printing(new Map([one, two]), 2, 40)).toEqual([]); expect(printing(new Map(), 5, 40)).toEqual([]);
+  expect(theEnd('\x1b[38;5;200mred\nnext', 12)).toBe('next'); expect(theEnd('abc', 5)).toBe('abc'); expect(theEnd('abcdef', 3)).toBe('def');
 });

@@ -56,6 +56,13 @@ it.skipIf(!posix || process.getuid?.() === 0)('loses nothing when it cannot writ
   expect((await takeBack(did.again)).back).toEqual([at('a.txt')]); expect(read('a.txt')).toBe('one two'); expect(readdirSync(dir)).toEqual(['a.txt']);
 });
 
+it('can try again after an undo that broke off half way', async () => {
+  const list = await turn(async () => { await edit('a.txt', 'one', '1'); await edit('a.txt', 'two', '2'); });
+  // As the undo leaves it when the disk is full: a part of the old text, and the change that says so.
+  Object.assign(list[1], { after: Buffer.from('one two'), whole: false }); writeFileSync(at('a.txt'), 'one');
+  expect((await takeBack(list)).back).toEqual([at('a.txt')]); expect(read('a.txt')).toBe('one two');
+});
+
 it.skipIf(!posix)('keeps links as they are, and does not follow a new one', async () => {
   mkdirSync(at('real')); writeFileSync(at('real/f'), 'old'); symlinkSync(at('real/f'), at('link')); linkSync(at('a.txt'), at('twin'));
   let list = await turn(async () => { await write('link', 'new'); await edit('a.txt', 'one', '1'); });

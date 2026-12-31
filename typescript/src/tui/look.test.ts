@@ -45,6 +45,7 @@ it('shows a change where it was made, whole lines, and what stands around it', a
 it('of a very long line, shows where it was changed', () => {
   const long = 'word '.repeat(40_000), rows = painted([[1, '-', `${long}old${long}`], [1, '+', `${long}new${long}`]], 60).map(bare);
   expect(rows.length).toBeLessThan(12); expect(rows.join('')).toContain('old'); expect(rows.join('')).toContain('new');
+  const put = painted([[1, '-', `${long}old${long}`], [1, '+', 'first'], [2, '+', `${long}new${long}`]], 60).map(bare).join(''); expect(put).toContain('old'); expect(put).toContain('new');
   expect(painted(Array.from({ length: 24 }, (_, n) => [n + 1, '+', 'x'.repeat(5000)] as [number, '+', string]), 30).length).toBeLessThan(55);
 });
 

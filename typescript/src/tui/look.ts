@@ -70,7 +70,8 @@ function around(rows: Row[], most: number): Row[] {
   return rows.map(row => {
     const [n, sign, text] = row;
     if (text.length <= most) return row;
-    const other = sign === '-' ? came[gone.indexOf(row)]?.[2] : sign === '+' ? gone[came.indexOf(row)]?.[2] : undefined;
+    // Counted from the end: what is put in mostly stands before.
+    const other = sign === '-' ? came.at(gone.indexOf(row) - gone.length)?.[2] : sign === '+' ? gone.at(came.indexOf(row) - came.length)?.[2] : undefined;
     let same = 0;
     if (other !== undefined) while (same < text.length && text[same] === other[same]) same++;
     const from = Math.max(0, Math.min(same - 20, text.length - most));

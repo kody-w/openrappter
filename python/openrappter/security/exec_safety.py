@@ -65,7 +65,7 @@ _QUOTED = re.compile(r'"[^"\\]*"' if sys.platform == 'win32' else r"'[^']*'|\"[^
 
 def _without_quoted_breaks(cmd: str) -> str:
     """The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within
-    quotes they are only text."""
+    quotes they are only text. Not for anything that a shell gets."""
     return _QUOTED.sub(lambda quoted: re.sub(r'[\r\n]', ' ', quoted.group()), cmd)
 
 

@@ -141,10 +141,10 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
     it('is asked about, and what the person says holds for exactly that one', async () => {
       const { out, came } = await asking({ a: [print('A')], b: [print('B'), print('B')], c: [print('C')], hidden: [`${print('H')} # a\u202eb\x1b[2Jc\u3164\ufe0f\u00a0`], long: [`${print('L')} ${'# more\n'.repeat(9)}`] }, async ({ type, open, done }) => {
-        await type('a\r'); await open(); await type('1'); await done(1);
-        await type('b\r'); await open(); await type('2'); await done(3); // Asked once.
+        await type('a\r'); await open(); await type('1'); await type('\r'); await done(1);
+        await type('b\r'); await open(); await type('2'); await type('\r'); await done(3); // Asked once.
         await type('c\r'); await open(); await type('\x1b[A'); await type('\r'); await done(4);
-        await type('hidden\r'); await open(); await type('3'); await done(5);
+        await type('hidden\r'); await open(); await type('3'); await type('\r'); await done(5);
         await type('long\r'); await open(); await type('\x1b'); await done(6); await wait(100);
       });
       expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', 'B40', 'B40', true, true, true]);
@@ -157,21 +157,35 @@ let at = -1; // In this order; what is drawn anew stands between them.
         await type('a\r'); await vi.waitFor(() => { expect(seen()).toContain('Esc stops everything'); }); await type('1'); await type('\x1b[B'); await type('\r'); // Before anybody can have read it.
         await open(); await type('\r'); await type('\x1b[200~line one\r1\r\x1b[201~'); await wait(650); await type('\r'); expect(now).toEqual([]);
         for (const letter of 'wait 1 hour\r') await type(letter); await wait(650); await type('1'); await type('\r'); expect(now).toEqual([]);
+        for (const taken of ['no, use pnpm', '\x7f', '\x1b[200~no\x1b[201~']) { await type('\x1b[B'); await type(taken); await type('\r'); await wait(650); await type('\r'); expect(now, taken).toEqual([]); }
         await type('\x1b[B'); await type('\r'); await done(1); // The arrows are meant.
-        await type('b'); await type('\x1b[200~'); await type('\x1b[201~'); await type('\r'); await open(); await type('3'); await done(2);
+        await type('b'); await type('\x1b[200~'); await type('\x1b[201~'); await type('\r'); await open(); await type('3'); await type('\r'); await done(2);
       });
       expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', true]);
     }, 40_000);
 
+    it('a number that begins a sentence is no answer, and Up does not go round to Yes', async () => {
+      const { came } = await asking({ a: [print('A')] }, async ({ type, open, done, came: now }) => {
+        await type('a\r'); await open(); await type('2'); await type(' things first'); await type('\r'); expect(now).toEqual([]);
+        for (let n = 0; n < 5; n++) await type('\x1b[B'); await type('\r'); await done(1);
+      });
+      expect(came[0].said_no).toBe(true);
+    }, 20_000);
+
+    it('Ctrl+C gives the keys back when the end of a paste got lost', async () => {
+      const { out } = await asking({ a: [print('A')], ok: [] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('\x1b[200~lost'); await wait(400); await type('\x03'); await type('\x1b'); await done(1); await wait(100); });
+      expect(out).toContain('Stopped.');
+    }, 20_000);
+
     it('stands there whole in a small window', async () => {
-      const { out } = await asking({ a: [`touch first && ${print('A')}`] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('3'); await done(1); }, 8);
+      const { out } = await asking({ a: [`touch first && ${print('A')}`] }, async ({ type, open, done }) => { await type('a\r'); await open(); await type('3'); await type('\r'); await done(1); }, 8);
       expect(out).toMatch(/It wants to run:\s+touch first && node/);
     }, 20_000);
 
     it('Esc ends it with all it started, and what goes on after the turn asks nobody', async () => {
       const late = join(tmpdir(), `late-${process.pid}-${Date.now()}`), shell = new ShellAgent(); let after: Promise<string> | undefined;
       const { out, came } = await asking({ a: [`node -e "setTimeout(() => require('fs').writeFileSync('${late.replaceAll('\\', '/')}', ''), 1500)" ; echo end`], b: [] }, async ({ type, open, done, seen, came: now }) => {
-        await type('a\r'); await open(); await type('1'); await wait(500); expect(now).toEqual([]); await type('\x1b'); await done(1);
+        await type('a\r'); await open(); await type('1'); await type('\r'); await wait(500); expect(now).toEqual([]); await type('\x1b'); await done(1);
         await wait(1700); expect(existsSync(late)).toBe(false);
         const cards = seen().split('May it run').length;
         await type('b\r'); await wait(100); after = shell.execute({ action: 'bash', command: 'npm test' }); await after; expect(seen().split('May it run').length).toBe(cards);

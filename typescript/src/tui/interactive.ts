@@ -147,7 +147,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const drawCard = (work: string[], all: number) => {
     const [card] = cards, rows = wrap(seen(card.command), screen.wide - 5).map(row => `    ${row}`);
     const box = (command: string[]) => ['', mint('─'.repeat(all)), cut(`  ${chalk.bold('May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...command, chalk.dim(cut(`    ${plainly(card.why)}`, all)), '',
-      ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : '1, 2, 3, or up and down and Enter'} · Esc stops everything`, all))];
+      ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : '1, 2, 3 or up and down, then Enter'} · Esc stops everything`, all))];
     const room = screen.high - 1;
     // Where it does not fit it stands above, whole: nobody says yes to what they cannot see.
     if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n  ${chalk.bold('It wants to run:')}\n${rows.join('\n')}`); }
@@ -350,19 +350,27 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
     const quiet = Date.now() - pressed; pressed = Date.now();
+    // The end of a paste can get lost. Ctrl+C by itself gives the keys back.
+    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; draw(); return; }
     // What is pasted goes where it began: into the line, or nowhere while a question stands there.
     if (key.name === 'paste-start') pasting = cards.length ? 'nowhere' : 'line';
     const into = pasting;
     if (key.name === 'paste-end') pasting = undefined;
-    if (into === 'nowhere') return;
+    if (into === 'nowhere') { choice = -1; if (key.name === 'paste-end' && cards.length) draw(); return; }
     if (cards.length && !into) {
       const [card] = cards;
       if (key.name === 'escape' || (key.ctrl && key.name === 'c')) { if (busy) { busy.doing = 'Stopping'; waiting.length = 0; busy.stop.abort(); } for (const one of [...cards]) one.answer(false); return; }
-      const read = Date.now() - card.since >= 600; // Whoever was typing just now has not read it yet.
-      if (key.name === 'up' || key.name === 'down') { if (!read) return; choice = choice < 0 ? key.name === 'up' ? 2 : 0 : (choice + (key.name === 'up' ? 2 : 1)) % 3; draw(); return; }
-      const number = '123'.indexOf(typed || ' '), said = key.name === 'return' ? choice : number;
-      if (key.name !== 'return' && number < 0) { if (!card.writing) { card.writing = true; draw(); } return; }
-      if (said < 0 || !read || (number >= 0 && (card.writing || quiet < 600))) return;
+      // Two steps, so that nothing somebody writes or was about to write is an answer: choose, then Enter. Any other key takes the choice back.
+      const read = Date.now() - card.since >= 600, number = '123'.indexOf(typed || ' ');
+      if (key.name !== 'return') {
+        if (!read) return; // Whoever was typing just now has not read it yet.
+        if (key.name === 'up' || key.name === 'down') choice = choice < 0 ? key.name === 'up' ? 2 : 0 : Math.max(0, Math.min(2, choice + (key.name === 'up' ? -1 : 1)));
+        else if (number >= 0 && !card.writing && quiet >= 600) choice = number;
+        else { choice = -1; card.writing = true; }
+        draw(); return;
+      }
+      const said = choice;
+      if (said < 0 || !read) return;
       if (said === 1) fine.add(card.command);
       if (said === 2) hint = 'What should it do instead?';
       card.answer(said < 2); return;

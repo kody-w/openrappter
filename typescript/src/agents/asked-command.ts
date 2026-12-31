@@ -10,7 +10,7 @@ class Ends {
     const room = HEAD - this.head.length; this.head += text.slice(0, room);
     this.tail = (this.tail + text.slice(room)).slice(-TAIL);
   }
-  get text(): string { const left = this.size - this.head.length - this.tail.length; return left ? `${this.head}\n… ${left} letters left out …\n${this.tail}` : this.head + this.tail; }
+  get text(): string { const left = this.size - this.head.length - this.tail.length; return left ? `${this.head.replace(/[\uD800-\uDBFF]$/, '')}\n… ${left} letters left out …\n${this.tail.replace(/^[\uDC00-\uDFFF]/, '')}` : this.head + this.tail; }
 }
 
 export interface Ended { output: string; code: number | null; stopped?: 'person' | 'time' }
@@ -23,13 +23,13 @@ export function runAsked(command: string, { cwd, signal, timeout }: { cwd: strin
     let hard: NodeJS.Timeout | undefined;
     const end = (why: Ended['stopped']) => { if (stopped) return; stopped = why; kill('SIGTERM'); hard = setTimeout(() => { kill('SIGKILL'); finish(null); }, 2000); };
     const person = () => end('person'), late = setTimeout(() => end('time'), timeout);
-    // In a group of its own it does not hear that the terminal was closed.
-    const gone = () => kill('SIGKILL'), closed = () => { gone(); process.exit(129); };
-    process.on('exit', gone); process.once('SIGHUP', closed);
+    // In a group of its own it does not hear that the terminal was closed, or that raptr was ended.
+    const gone = () => kill('SIGKILL'), ends = (['SIGHUP', 'SIGINT', 'SIGTERM'] as const).map((name, at) => [name, () => { gone(); if (!process.listenerCount(name)) process.exit([129, 130, 143][at]); }] as const);
+    process.on('exit', gone); for (const [name, end] of ends) process.once(name, end);
     let over = false;
     const finish = (code: number | null, error?: Error) => {
       if (over) return; over = true;
-      clearTimeout(late); clearTimeout(hard); signal.removeEventListener('abort', person); process.off('exit', gone); process.off('SIGHUP', closed);
+      clearTimeout(late); clearTimeout(hard); signal.removeEventListener('abort', person); process.off('exit', gone); for (const [name, end] of ends) process.off(name, end);
       if (stopped) kill('SIGKILL'); // What did not listen to the first word.
       child.stdout.destroy(); child.stderr.destroy();
       if (error) fail(error); else done({ output: out.text, code, ...(stopped ? { stopped } : {}) });

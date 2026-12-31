@@ -89,7 +89,7 @@ class CleanUpAgent(BasicAgent):
             return answer(f"There is nothing to clear on my list. {free():.1f} GB are free.")
         lines = [f"- {k}: {all_kinds[k][0]}, {size(files):.1f} GB" for k, files in found.items()]
         if action != "clear":
-            return answer("\n".join([f"{free():.1f} GB are free. This can go, and comes back by itself when it is needed:", *lines]))
+            return answer("\n".join([f"{free():.1f} GB are free. This can go, and comes back by itself when it is needed:", *lines, "To clear it: CleanUp clear. It asks you first."]))
         code, question = asks(f"Clear {', '.join(all_kinds[k][0] for k in found)}?", "\n".join([*lines, *(str(all_kinds[k][1]) for k in found), "Only files older than two days. They do not go to the Trash; programs fetch them again."]), "clear", sorted(found))
         if not code or approved != code:
             return question

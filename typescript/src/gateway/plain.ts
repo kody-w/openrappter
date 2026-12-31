@@ -149,7 +149,7 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  const did = await asked(text, agents) ?? await listed(text, agents);
+  const did = await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 
@@ -243,21 +243,39 @@ const TAKEN = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
 const same = (text: string) => text.toLowerCase().replace(/\bto[- ]do\b/g, 'todo').replace(/\s+/g, ' ').trim();
-/** Takes off only what stands there in just these words, and else says what does: "milk" is not "almond milk". */
+/** Takes off only what stands there in just these words, and else says what does: "milk" is not "almond milk". What did not work is said as an error. */
 async function takenOff(thing: string, whose: string, list: string, agents: Tools): Promise<string | undefined> {
-  const on = `on ${whose} ${list}: `, { matches = [] } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: `${whose} ${list}` })) as { matches?: { key: string; message: string }[] };
-  const there = matches.filter(m => same(m.message).startsWith(same(on))), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim(), it = there.find(m => same(what(m)) === same(thing));
-  if (!there.length) return; // It may stand in a memory of another shape, or nowhere.
-  const your = `${whose === 'my' ? 'your' : 'our'} ${list}`;
-  if (!it) return `"${thing}" does not stand on ${your} in these words. These do:\n${there.map(what).sort((a, b) => a.localeCompare(b)).map(one => `- ${one}`).join('\n')}`;
-  const did = JSON.parse(await agents.get('Memory')!.execute({ action: 'forget', query: it.key })) as { status?: unknown };
-  return did.status === 'success' ? `Taken off ${your}: ${what(it)}` : undefined;
+  const memory = agents.get('Memory')!, on = same(`on ${whose} ${list}: `), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim();
+  const look = async (query: string) => { const { matches = [], more = 0 } = JSON.parse(await memory.execute({ action: 'recall', query })) as { matches?: { key: string; message: string }[]; more?: number }; return { there: matches.filter(m => same(m.message).startsWith(on)), more }; };
+  const your = `${whose === 'my' ? 'your' : 'our'} ${list}`, no = (message: string) => JSON.stringify({ status: 'error', message });
+  // Asked for with its own words, it is among the first, however long the list is. Written "to-do" and "todo", it can stand there twice.
+  const its = (await look(`${whose} ${list} ${thing}`)).there.filter(m => same(what(m)) === same(thing));
+  if (!its.length) {
+    const { there, more } = await look(`${whose} ${list}`);
+    return there.length ? no(`"${thing}" does not stand on ${your} in these words. ${more ? 'Some of what does' : 'These do'}:\n${there.map(what).sort((a, b) => a.localeCompare(b)).map(one => `- ${one}`).join('\n')}`) : undefined; // It may stand in a memory of another shape, or nowhere.
+  }
+  for (const { key } of its) {
+    if (!/^[\w-]+$/.test(key)) return no(`I could not take "${thing}" off ${your}.`); // Other words would be looked for in every memory.
+    const did = JSON.parse(await memory.execute({ action: 'forget', query: key })) as { status?: unknown };
+    if (did.status !== 'success') return no(`I could not take "${thing}" off ${your}.`);
+  }
+  return `Taken off ${your}: ${what(its[0])}`;
 }
 
-export const isListed = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()); };
+const MACHINE = '(?:my|this|the) (?:computer|mac|macbook|pc|laptop|machine)';
+/** What people say of their computer, and which look answers it. Each only looks. With an AI there, it can ask further. */
+const USUAL: [RegExp, string][] = [
+  [new RegExp(`^(?:is ${MACHINE} (?:doing )?(?:ok|okay|well|healthy|fine|all right|alright)|is everything (?:ok|okay|fine|all right|alright)(?: with ${MACHINE})?|why is ${MACHINE} (?:so |running )*slow(?: today| now| right now)?|check ${MACHINE})$`, 'i'), 'Health'],
+  [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
+];
+const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words))?.[1]; };
+
+export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()) || !!usual(text); };
 /** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
-export async function listed(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
+export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
+  const look = usual(text), agent = look && agents.get(look);
+  if (agent) { const did = readable(await agent.execute({ action: 'look' }).catch(() => '{"status":"error"}')).replace(/\nwell: (?:true|false)$/, ''); return /^\s*(?:status|error): error/im.test(did) ? undefined : did; }
   if (!agents.has('Memory')) return;
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
   if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }

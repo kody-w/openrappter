@@ -20,7 +20,7 @@ import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { gitHasIt } from '../security/command-rules.js';
-import { mayRunAlone } from '../security/auto-mode.js';
+import { lookAhead, mayRunAlone } from '../security/auto-mode.js';
 import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
@@ -182,13 +182,18 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   let since = Date.now(); const ofGit = new Set<string>(), wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
   /** The settings let it ask nobody, so nothing that would ask runs. */
   const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
+  /** Second looks begun early, at what comes later in the same go. They hold as long as all before it went well and the person said nothing new. */
+  const ahead = new Map<string, { said: Promise<string | undefined>; wishes: number; mishaps: number }>(); let mishaps = 0;
+  const judged = (messages: Parameters<Assistant['askAside']>[0], signal: AbortSignal) => assistant.askAside(messages, signal);
+  const unfinished = (but?: string) => (busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== but && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }));
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
     if (fine.has(command)) return true;
     if (auto.on && !never) {
       const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
-      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
+      const begun = ahead.get(command); ahead.delete(command);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...unfinished(command)] }, judged, stop, begun?.wishes === wishes.length && begun.mishaps === mishaps ? begun.said : undefined);
       if (busy?.doing === 'Looking it over') busy.doing = was;
       if (turn.over) return undefined;
       if (stop.aborted) return false;
@@ -412,15 +417,29 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
       mine.partial = end ? '' : now.slice(out);
     };
-    const hear: Hear = ({ tool: called, args, result, failed }) => {
+    ahead.clear();
+    const lookOver = (now: { tool: string; args: Record<string, unknown> }, follows: { tool: string; args: Record<string, unknown> }[]) => {
+      if (!auto.on || never) return;
+      const first = [now];
+      for (const one of follows) {
+        const { command } = one.args;
+        if (one.tool === 'Shell' && one.args.action === 'bash' && typeof command === 'string' && !fine.has(command) && !ahead.has(command) && ahead.size < 4) {
+          const said = lookAhead(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...first.map(it => JSON.stringify({ ...it, comes_first: true }))] }, judged, signal);
+          if (said) ahead.set(command, { said, wishes: wishes.length, mishaps });
+        }
+        first.push(one);
+      }
+    };
+    const hear: Hear = ({ tool: called, args, result, failed, follows }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (auto.on && (args.action === 'edit' || args.action === 'write') && typeof args.path === 'string' && gitHasIt(resolve(cwd, args.path))) ofGit.add(resolve(cwd, args.path)); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (auto.on && (args.action === 'edit' || args.action === 'write') && typeof args.path === 'string' && gitHasIt(resolve(cwd, args.path))) ofGit.add(resolve(cwd, args.path)); if (follows) lookOver({ tool, args }, follows); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);
         did.push(JSON.stringify(saidNo(it) ? { the_person_said_no_to: args } : { tool, args, ...(failed || notRun(it) ? { failed: true } : {}) }));
         if (notRun(it) && !saidNo(it)) held++;
+        if (failed || notRun(it)) { mishaps++; ahead.clear(); } // What comes after it was looked at as if this went well.
         // A change is shown at once and whole, after what was done before it.
         if (isChange(it) && !failed && !calls.some(other => other.result === undefined)) {
           const before: Call[] = [];

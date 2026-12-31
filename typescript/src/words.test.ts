@@ -107,10 +107,11 @@ describe('words after raptr', () => {
 });
 
 it('leads to the Channels page', () => {
-  for (const words of [['channels'], ['channel'], ['channel', 'status'], ['Slack'], ['whatsapp']]) expect(readWords(words, ['login']).problem, words.join(' ')).toContain('the Channels page');
+  for (const words of [['channels'], ['channel'], ['channel', 'status'], ['channel', 'switch', 'experimental', 'feat/x'], ['Slack']]) expect(readWords(words, ['login']).problem, words.join(' ')).toContain('the Channels page');
   expect(readWords(['Slack'], ['login']).problem).toContain('.env');
   expect(readWords(['channel', 'my', 'anger'], ['login']).problem).toBeUndefined();
-  expect(readWords(['autostart'], ['gateway']).problem).toContain('raptr gateway autostart');
+  for (const words of [['autostart'], ['autostart', 'on']]) expect(readWords(words, ['gateway']).problem).toContain('raptr gateway autostart');
+  for (const words of [['autostart', 'spotify'], ['whatsapp']]) expect(readWords(words, ['gateway']).problem).toBeUndefined();
 });
 
 describe('a word that a command does not know', () => {

@@ -68,15 +68,17 @@ pub struct Door {
     last: Mutex<Instant>,
     python: PathBuf,
     signing: Mutex<Option<Signing>>,
+    /// By talk: what the gateway gave back and was answered here, until it has heard of it (gateway.rs, `Exchange`).
+    meanwhile: Mutex<std::collections::HashMap<String, Vec<Value>>>,
 }
 
 /// A sign-in under way: GitHub's code, when it was last looked at, and how it ended.
 struct Signing { with: crate::login::Started, began: Instant, looked: Instant, ended: Option<crate::login::Step> }
 
-/// How a chat went, beside its answer: what its abilities did, whether no account at all could think, and the question as the
-/// gateway had it when that one gave it back.
+/// How a chat went, beside its answer: what its abilities did, whether no account at all could think, whether it was too
+/// private for any outside, and the question as the gateway had it when that one gave it back.
 #[derive(Default)]
-struct Went { calls: Value, nobody: bool, back: Option<Value> }
+struct Went { calls: Value, nobody: bool, stayed: bool, back: Option<Value> }
 
 /// One send that carries a key (`idempotency_key`): what was asked, and the answer once there is one.
 struct Once { asked: String, at: Instant, answer: Mutex<Option<(u16, Value)>> }
@@ -122,7 +124,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         max_wakes: s.max_wakes, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     let minds = match &s.minds { Some(v) => Arc::new(crate::minds::Minds::only(&s.home, v.clone())), None => crate::minds::Minds::here(&s.home) };
     let door = Arc::new(Door { grow: crate::grow::Grow::new(&s.home), last: Mutex::new(Instant::now()), learned, python: s.python.clone(), minds, home: s.home.clone(), root, brainstem: s.brainstem.clone(), me, sy, model: Mutex::new(None),
-        health: Mutex::new(None), looking: AtomicBool::new(false), stopped: AtomicBool::new(false), once: Default::default(), shelves: Mutex::new(()), signing: Mutex::new(None) });
+        health: Mutex::new(None), looking: AtomicBool::new(false), stopped: AtomicBool::new(false), once: Default::default(), shelves: Mutex::new(()), signing: Mutex::new(None), meanwhile: Default::default() });
     door.keep_in_step();
     door.sy.sweep();
     crate::budge::sweep(&door.root);
@@ -327,10 +329,14 @@ impl Door {
             }
         }
         // It was given back, and nobody here could think either. The gateway does what it can, sooner than nobody.
-        if let (Some(mut q), false) = (went.back, out.0 == 200 || off || went.calls.as_array().is_some_and(|c| !c.is_empty())) {
+        // Only when it is certain that nothing was done here: a mind that broke off may have done something first.
+        let nobody = went.nobody || [401, 503].contains(&out.0);
+        if let (Some(q), 200) = (&went.back, out.0) { self.tell_later(q, &words, &out.1, went.stayed); }
+        if let (Some(mut q), true) = (went.back, nobody && out.0 != 200 && !off && went.calls.as_array().is_none_or(|c| c.is_empty())) {
             if let Some(q) = q.as_object_mut() { q.remove("hands"); }
+            let asked = q.clone();
             let said = crate::gateway::chat(&self.home, q, ask.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()), stop);
-            if said.0 == 200 { return said; }
+            if said.0 == 200 { self.told(&asked); return said; }
         }
         if out.0 == 200 {
             let gone = self.learned.proven(&went.calls);
@@ -344,6 +350,29 @@ impl Door {
         }
         if std::fs::remove_file(self.root.join("take-back")).is_ok() { let gone = self.learned.take_back("the person asked"); *self.health.lock().unwrap() = None; self.sy.log("ability.taken_back", json!({"names": gone})); }
         out
+    }
+
+    /// The gateway gave `q` back and it was answered here: with the next question of that talk it hears of it, so that it can go on
+    /// from there. Not the words when any of them could be private: then only that something was answered here.
+    fn tell_later(&self, q: &Value, words: &str, out: &Value, stayed: bool) {
+        let Some(talk) = q["session_id"].as_str() else { return };
+        let said = out["response"].as_str().unwrap_or("").split("|||VOICE|||").next().unwrap_or("").trim();
+        if said.is_empty() { return; }
+        let may = !stayed && !crate::bring::about_what_stayed(&self.home, words) && !crate::bring::about_what_stayed(&self.home, said)
+            && each_plain(&[words, said], &self.python).is_some_and(|m| m.iter().all(|m| *m));
+        let (user, said) = if may { (words, said) } else { ("(Something the person asked in the window.)", "(Answered in the window. What it was about stays there: give a question that goes on from it back.)") };
+        let id = crate::premium::sha256_hex(format!("{talk} {words} {:?}", std::time::SystemTime::now()).as_bytes())[..24].to_string();
+        let mut all = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() > 200 { all.clear(); }
+        let here = all.entry(talk.into()).or_default();
+        here.push(json!({"id": id, "user": user, "assistant": said}));
+        let much = here.len().saturating_sub(20);
+        here.drain(..much);
+    }
+    /// It has heard what went along with `q`.
+    fn told(&self, q: &Value) {
+        let (Some(talk), Some(heard)) = (q["session_id"].as_str(), q["meanwhile"].as_array()) else { return };
+        self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).retain(|t, here| { if t == talk { here.retain(|m| !heard.iter().any(|h| h["id"] == m["id"])); } !here.is_empty() });
     }
 
     /// The abilities this question needs come down from their shelves first.
@@ -380,11 +409,13 @@ impl Door {
             // What is known here goes along the first time. When that fails nothing is lost: it is tried at the next question.
             if let Err(e) = crate::bring::bring(&self.home, |lines| each_plain(lines, &self.python)) { eprintln!("What I know could not be copied to the gateway: {e}"); }
             if let Some(mut q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
+                if let Some(m) = q["session_id"].as_str().and_then(|t| self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).get(t).cloned()) { q["meanwhile"] = json!(m); }
                 self.keep_in_step(); // Whether somebody is signed in here now.
                 // What this mind can do and that one can't. Only when somebody here could answer: not the small AI, which has no hands.
                 if self.signed_in() || self.minds.known().iter().any(|m| m.argv.is_some() && !m.here) { q["hands"] = json!(crate::hands::here(self.learned.dirs(), |lines| each_plain(lines, &self.python))); }
                 let out = crate::gateway::chat(&self.home, q.clone(), ask["session_id"].as_str().filter(|s| !s.is_empty()), stop);
                 if out.1["handed_back"].as_str().is_none_or(str::is_empty) {
+                    if out.0 == 200 { self.told(&q); }
                     // Whether something learned here is at fault is not said by an answer that came from there.
                     went.nobody = true;
                     // It keeps the talk, too.
@@ -442,6 +473,7 @@ impl Door {
         let outside = how["minds"]["answered"].as_str().is_some_and(|n| !self.minds.known().iter().any(|m| m.here && m.name == n));
         crate::brainstem::after(&self.brainstem, &self.root, tried, own, outside);
         went.calls = how["calls"].clone();
+        went.stayed = how["minds"]["stayed"].is_string();
         went.nobody = how["minds"]["answered"].is_null() && how["minds"]["failed"].as_array().is_some_and(|f| !f.is_empty());
         let code = how["status"].as_u64().unwrap_or(500) as u16;
         if out.as_object().is_none_or(|o| o.is_empty()) { return (if code < 400 { 502 } else { code }, json!({"error": how["error"].as_str().unwrap_or("My mind gave no answer.")})); }

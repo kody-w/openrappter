@@ -34,7 +34,7 @@ function inOrder(messages: ChatMessage[]) {
   return all.filter(m => m.role !== 'assistant' || !putAside(m.content));
 }
 export function asTranscript(id: string, said: ChatMessage[]): Transcript {
-  const messages = inOrder(said);
+  const messages = inOrder(said.filter(m => !m.elsewhere));
   const turns = messages.flatMap(({ role, content, agentLogs, model, timestamp }): Transcript['turns'] => role === 'user' ? [{ role, content, timestamp }]
     : role === 'assistant' ? [{ role, content, agent_logs: agentLogs || null, model: model ?? null, session_id: id, timestamp }] : []);
   return { exported_at: new Date().toISOString(), session_id: id, brainstem_version: `openrappter ${VERSION}`,
@@ -48,17 +48,6 @@ export function readTranscript(home: string, id: string): Transcript | undefined
 export const asMessages = (turns: { role: string; content?: unknown; agent_logs?: string | null; model?: string | null; timestamp?: string | null }[]): ChatMessage[] =>
   turns.flatMap(({ role, content, agent_logs, model, timestamp }) => (role === 'user' || role === 'assistant') && typeof content === 'string' && content.trim()
     ? [{ id: `msg_${randomUUID().slice(0, 8)}`, role, content, ...(agent_logs ? { agentLogs: agent_logs } : {}), ...(model ? { model } : {}), timestamp: timestamp ?? new Date().toISOString() }] : []);
-
-/** The end of what was told that is not in what is kept: all after the newest answer both have. With none in common nobody can say. */
-export function since(told: { role: string; content?: unknown }[], kept: ChatMessage[]): ChatMessage[] {
-  const plain = (text: unknown) => typeof text === 'string' ? text.split('|||VOICE|||')[0].trim() : '';
-  const answers = told.map(m => m.role === 'assistant' ? plain(m.content) : '');
-  for (const { role, content } of [...kept].reverse()) {
-    const at = role === 'assistant' && plain(content) ? answers.lastIndexOf(plain(content)) : -1;
-    if (at >= 0) return asMessages(told.slice(at + 1));
-  }
-  return [];
-}
 
 /** Never in the way of an answer. Of the questions that stood alone only the newest stay; one that became a conversation (`goesOn`) is none of them. */
 export function keepTranscript(home: string, session: { id: string; messages: ChatMessage[] }, goesOn: (id: string) => boolean = () => false) {

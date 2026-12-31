@@ -116,17 +116,36 @@ fn what_only_the_window_can_do_comes_back_and_is_done_here() {
     assert_eq!(asked(&r).len(), 1);
     let told = asked(&r)[0]["hands"].to_string();
     assert!(told.contains("the sea") && !told.contains("4711"), "{told}");
-    // Nobody here can think after all: the gateway is asked once more, and does what it can.
-    let (code, a) = post(r.port, "/chat", json!({"user_input": "break free on Friday", "session_id": "s1"}));
+    // The next question tells of it, until it is heard; not of what could be private.
+    post(r.port, "/chat", json!({"user_input": "am I free on Friday for the oncologist?", "session_id": "s1"}));
+    post(r.port, "/chat", json!({"user_input": "plan my week", "session_id": "another"}));
+    post(r.port, "/chat", json!({"user_input": "and then?", "session_id": "s1"}));
+    post(r.port, "/chat", json!({"user_input": "thanks", "session_id": "s1"}));
+    let q = asked(&r);
+    let words = |q: &Value| q["meanwhile"].as_array().map(|m| m.iter().map(|m| m["user"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+    assert_eq!(words(&q[1]), Some(vec!["am I free on Friday?".to_string()]));
+    assert_eq!((words(&q[2]), words(&q[4])), (None, None));
+    assert_eq!(words(&q[3]).unwrap().len(), 2);
+    assert_eq!(q[3]["meanwhile"][0]["assistant"], "you said am I free on Friday?");
+    assert!(!q[3].to_string().contains("oncologist"), "{}", q[3]);
+    r.seen.lock().unwrap().clear();
+    // This mind broke off in the middle: it may have done something, so nobody is asked a second time.
+    assert_eq!(post(r.port, "/chat", json!({"user_input": "break free on Friday", "session_id": "s1"})).0, 502);
+    assert_eq!(asked(&r).len(), 1);
+    r.seen.lock().unwrap().clear();
+    // Nobody here could think at all: the gateway is asked once more, and does what it can.
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(r.home.parent().unwrap().join("global/.copilot_token"), r#"{"access_token":"used-up"}"#).unwrap();
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "think free on Friday", "session_id": "s1"}));
     assert_eq!((code, a["response"].as_str()), (200, Some("from the gateway|||VOICE|||spoken")), "{a}");
-    assert_eq!(asked(&r).iter().map(|q| q.get("hands").is_some()).collect::<Vec<_>>(), [true, true, false]);
+    assert_eq!(asked(&r).iter().map(|q| q.get("hands").is_some()).collect::<Vec<_>>(), [true, false]);
     // With no sign-in here it is not even offered.
     std::fs::remove_file(r.home.parent().unwrap().join("global/.copilot_token")).unwrap();
     std::thread::sleep(Duration::from_millis(1100));
     let (_, a) = post(r.port, "/chat", json!({"user_input": "am I free on Friday, then?", "session_id": "s1"}));
     assert_eq!(a["response"], "from the gateway|||VOICE|||spoken");
-    assert_eq!(asked(&r).len(), 4);
-    assert!(asked(&r)[3].get("hands").is_none());
+    assert_eq!(asked(&r).len(), 3);
+    assert!(asked(&r)[2].get("hands").is_none());
 }
 
 #[test]

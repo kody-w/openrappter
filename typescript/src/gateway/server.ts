@@ -45,8 +45,8 @@ import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat, modelUnavailable, putAside } from './later.js';
 import { Shares } from './share.js';
-import { HandedBack } from '../agents/hands.js';
-import { asMessages, since, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
+import { fit, HandedBack, type Hand } from '../agents/hands.js';
+import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
 
 const DEFAULT_PORT = 18790;
 const DEFAULT_HEARTBEAT_INTERVAL = 30000;
@@ -65,8 +65,11 @@ const chatQuestion = z.object({
   user_input: words.optional(), message: words.optional(), query: words.optional(),
   conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
   session_id: z.string().trim().min(1).max(200).nullish(),
-  hands: z.array(z.object({ name: z.string().regex(/^[A-Za-z][\w-]{0,63}$/), description: z.string().trim().min(1).max(400) })).max(60).nullish(),
+  hands: z.array(z.unknown()).nullish().transform((list): Hand[] => fit(list ?? [])),
+  meanwhile: z.array(z.object({ id: words, user: words, assistant: words })).max(40).nullish().transform(list => list ?? []),
 }).refine(q => q.user_input ?? q.message ?? q.query);
+
+const turnsOf = (one: { user: string; assistant: string }) => [{ role: 'user' as const, content: one.user }, { role: 'assistant' as const, content: one.assistant }];
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
 function parseVoiceDelimiter(content: string): { text: string; voiceText: string } {
@@ -1233,8 +1236,8 @@ export class GatewayServer {
 
   private async think(asked: unknown, signal?: AbortSignal): Promise<Answer> {
     const read = chatQuestion.safeParse(asked);
-    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }, and hands one of { name, description }.' } };
-    const { conversation_history: told, session_id: id, hands } = read.data;
+    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }, hands one of { name, description }, and meanwhile one of { id, user, assistant }.' } };
+    const { conversation_history: told, session_id: id, hands, meanwhile } = read.data;
     const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
     // More room than for the plain `agent` method: a person can sit behind a program that talks through here.
@@ -1252,13 +1255,15 @@ export class GatewayServer {
       if (id) this.appendMessage(id, one);
     };
     // Whoever keeps the conversation (a Brainstem's own page does) tells what was said before, or goes on from a question that stood alone.
-    const earlier = id && this.sessionStore.has(id) ? [] : asMessages(id && readTranscript(this.home(), id)?.turns || told);
+    const goesOn = !!id && this.sessionStore.has(id);
+    const earlier = goesOn ? [] : asMessages(id && readTranscript(this.home(), id)?.turns || (told.length ? told : meanwhile.flatMap(turnsOf)));
     if (!id) said.push(...earlier);
     else if (earlier.length) this.storeSession({ ...this.newSession(id), messages: earlier });
-    // Answered where it was asked since (`handed_back`), and never here: whoever keeps the conversation tells it with the next question.
-    const missed = id ? since(told, this.sessionStore.get(id)?.messages ?? []) : [];
-    const now = missed.length ? this.sessionStore.get(id!) : undefined;
-    if (now) this.storeSession({ ...now, messages: [...now.messages, ...missed] });
+    // Handed back since, and answered there. Each is taken in once, however often it is told; a talk that begins here has it in what was said before.
+    const now = id && meanwhile.length ? this.sessionStore.get(id) : undefined, heard = (now?.metadata.heard ?? []) as string[];
+    const missed = goesOn ? meanwhile.filter(one => !heard.includes(one.id)).flatMap(turnsOf) : [];
+    if (now) this.storeSession({ ...now, metadata: { ...now.metadata, heard: [...new Set([...heard, ...meanwhile.map(one => one.id)])].slice(-100) },
+      messages: [...now.messages, ...asMessages(missed).map(m => ({ ...m, elsewhere: true as const }))] });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
     const history = (kept.length && !(earlier.length && told.length) ? kept : told).flatMap(({ role, content }) =>
       // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
@@ -1271,8 +1276,8 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(hands?.length ? { hands } : {}),
-        ...(missed.length && !earlier.length ? { missed: missed.map(({ role, content }) => ({ role: role as 'user' | 'assistant', content })) } : {}), ...(signal ? { signal } : {}) });
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(hands.length ? { hands } : {}),
+        ...(missed.length ? { missed } : {}), ...(signal ? { signal } : {}) });
       if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // No answer is kept. That it was asked stays in the talk.
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';

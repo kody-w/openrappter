@@ -33,7 +33,7 @@ const OURS: [(&str, &str); 23] = [
 const ITS_OWN: [&str; 4] = ["basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "learn_new_agent.py"];
 /// As many as the gateway takes, and as many letters for each.
 const MOST: usize = 60;
-const LONG: usize = 400;
+const LONG: usize = 300;
 
 /// What a file says about itself first: `"description": "..."`, or the first line of one in brackets.
 fn about(text: &str) -> Option<String> {
@@ -41,6 +41,20 @@ fn about(text: &str) -> Option<String> {
     let q = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
     let words = rest[1..].lines().next()?.split(q).next()?.trim_end_matches('\\').trim();
     (!words.is_empty()).then(|| words.chars().take(LONG).collect())
+}
+
+fn apart(name: &str) -> String {
+    name.chars().flat_map(|c| [c.is_ascii_uppercase().then_some(' '), Some(if c == '_' || c == '-' { ' ' } else { c })]).flatten().collect::<String>().trim().to_string()
+}
+/// The same lines are judged once: they come with every question.
+fn judged(lines: &[String], may_go: impl Fn(&[&str]) -> Option<Vec<bool>>) -> Vec<bool> {
+    static LAST: std::sync::Mutex<(Vec<String>, Vec<bool>)> = std::sync::Mutex::new((vec![], vec![]));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.0 != lines {
+        let Some(may) = may_go(&lines.iter().map(String::as_str).collect::<Vec<_>>()) else { return vec![] };
+        *last = (lines.to_vec(), may);
+    }
+    last.1.clone()
 }
 
 /// The abilities that are loaded here now, those in `dirs`, as the gateway wants them. `may_go`: which of these lines, by which
@@ -61,8 +75,9 @@ pub fn here(dirs: &[PathBuf], may_go: impl Fn(&[&str]) -> Option<Vec<bool>>) -> 
     }
     let (mut out, learned): (Vec<Value>, Vec<Value>) = out.into_iter().partition(|o| OURS.iter().any(|(_, w)| o["description"] == *w));
     if !learned.is_empty() {
-        let lines: Vec<&str> = learned.iter().filter_map(|o| o["description"].as_str()).collect();
-        let may = may_go(&lines).unwrap_or_default();
+        // Its name tells something, too: `DoctorVisits` is read as two words.
+        let lines: Vec<String> = learned.iter().map(|o| format!("{}: {}", apart(o["name"].as_str().unwrap_or("")), o["description"].as_str().unwrap_or(""))).collect();
+        let may = judged(&lines, may_go);
         out.extend(learned.iter().zip(may).filter(|(_, m)| *m).map(|(o, _)| o.clone()));
     }
     out.truncate(MOST);

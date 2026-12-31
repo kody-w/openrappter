@@ -11,7 +11,11 @@ const sum = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 export const bodyDir = (home: string) => join(home, 'body');
 
 /** Whether the build in this folder has that commit in it. A folder without git, or a commit it never heard of, is a no. */
-const holds = (folder: string, commit = '') => { try { execFileSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: folder, stdio: 'ignore', timeout: 5000, windowsHide: true }); return true; } catch { return false; } };
+function holds(folder: string, commit = ''): boolean {
+  let built = 'HEAD'; // Built files say themselves which build they are of (update/index.ts): the checkout can be ahead of them.
+  try { built = /^[0-9a-f]{40}/.exec(readFileSync(join(folder, '..', '..', '.build'), 'utf8'))?.[0] ?? built; } catch { /* It runs from the checkout. */ }
+  try { execFileSync('git', ['merge-base', '--is-ancestor', commit, built], { cwd: folder, stdio: 'ignore', timeout: 5000, windowsHide: true }); return true; } catch { return false; }
+}
 
 /**
  * The agent files that keep this computer well lie in a folder of the person's, as files like any other: change one, put another in its

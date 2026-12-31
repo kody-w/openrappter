@@ -106,7 +106,7 @@ it('what is broken, damaged on the way, changed here or taken out here is left a
   const first = read('greet_agent.py'), good = agent('Greet', 'two');
   const bad: [string, string | undefined, RegExp][] = [['def (', undefined, /cannot be read/], ['import no_such_thing_x\n', undefined, /no_such_thing_x/],
     [agent('Other', 'x'), undefined, /missing from it/], [good, agent('Greet', 'evil'), /not what the repository lists/],
-    [good.replace('"type": "object"', '"type": "array"'), undefined, /not an object schema/], [good + good.replace('class A', 'class B'), undefined, /two agents/], [good.replace('"description": "x"', '"description": " "'), undefined, /what it does/]];
+    [good.replace('"type": "object"', '"type": "array"'), undefined, /not an object schema/], [good + good.replace('class A', 'class B'), undefined, /two agents/], [good + good.replace('class A', 'class B').replace('"Greet"', '"my tool"'), undefined, /not one word/], [good.replace('"description": "x"', '"description": " "'), undefined, /what it does/]];
   for (const [n, [text, arrives, why]] of bad.entries()) {
     publish({ 'greet_agent.py': text }); if (arrives) sent['greet_agent.py'] = arrives; else sent = {};
     expect((await look(START + n * HOUR)).join()).toMatch(why);
@@ -139,6 +139,21 @@ it('in a chat a person says yes on a card, and can go back; what they went back 
   expect((await ask({ action: 'look' })).out).toEqual([]);
   publish({ 'greet_agent.py': agent('Greet', 'three') }); expect((await ask({ action: 'look' })).out).toEqual(['greet_agent.py']);
 }, 90_000);
+
+it('back undoes what Renew put in, never what a build brought since', async () => {
+  publish({ 'brand_new_agent.py': agent('BrandNew', 'v1') }); await yes({ action: 'take' });
+  start(publish({ 'brand_new_agent.py': agent('BrandNew', 'v2') })); expect(await next('BrandNew')).toBe('v2');
+  publish({ 'greet_agent.py': agent('Greet', 'two') });
+  await yes({ action: 'take' }); await yes({ action: 'back' });
+  expect(await next('Greet')).toBe('one'); expect(await next('BrandNew')).toBe('v2');
+}, 60_000);
+
+it('built files go by the build they are of, also where the checkout is ahead of them', async () => {
+  settings({ agents: 'auto' }); const one = git('rev-parse', 'main'), dist = join(build(), 'dist');
+  publish({ 'greet_agent.py': agent('Greet', 'two') }); await look(START);
+  mkdirSync(join(dist, 'organs', 'body'), { recursive: true }); writeFileSync(join(dist, '.build'), one); writeFileSync(join(dist, 'organs', 'body', 'greet_agent.py'), agent('Greet', 'one'));
+  layBody(rapp, join(dist, 'organs', 'body')); expect(await next('Greet')).toBe('two');
+}, 60_000);
 
 it('cut off between the file and the note, it is still known as put in and not as changed here', async () => {
   settings({ agents: 'auto' }); publish({ 'greet_agent.py': agent('Greet', 'two') });

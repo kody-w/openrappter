@@ -49,7 +49,7 @@ for key, kind in list(vars(module).items()):
     agent = kind()
     name, about = str(getattr(agent, "name", key)), agent.metadata
     if name in found and type(found[name]) is not kind: sys.exit("two agents in it are called " + name)
-    if not isinstance(about, dict) or not re.fullmatch("[A-Za-z0-9_-]{1,64}", str(about.get("name"))): sys.exit("its name is not one word of letters and digits")
+    if not isinstance(about, dict) or not all(re.fullmatch("[A-Za-z0-9_-]{1,64}", str(n)) for n in (name, about.get("name"))): sys.exit("its name is not one word of letters and digits")
     if not isinstance(about.get("description"), str) or not about["description"].strip(): sys.exit("it does not say what it does (description)")
     takes = about.get("parameters")
     if takes is not None and (not isinstance(takes, dict) or takes and takes.get("type") != "object"): sys.exit("its parameters are not an object schema")
@@ -245,7 +245,10 @@ class RenewAgent(BasicAgent):
             if blob(data) != want:
                 left.append(f"{called([name])}: what arrived is not what the repository lists")
                 continue
-            old, (found, wrong) = body.has(name), trial(name, data)
+            old = body.has(name)
+            if old is not None and blob(old) == want:  # Another take was faster, and keeps what was there before it.
+                continue
+            found, wrong = trial(name, data)
             if not wrong and old is not None and not set(trial(name, old)[0]) <= set(found):
                 wrong = "an agent that is in use here is missing from it"
             if wrong:
@@ -259,15 +262,16 @@ class RenewAgent(BasicAgent):
                 left.append(f"{called([name])}: it was changed here just now")
                 continue
             took.append(name)
-        said = (f"In use from the next message on, without a restart: {called(took)} (from {commit[:8]}). Renew back returns to the versions from before." if took else "Nothing was put in.") \
+        said = (f"In use from the next message on, without a restart: {called(took)} (from {commit[:8]}). Renew back returns to the versions from before." if took else "Nothing was put in." if left else "These are in use here already.") \
             + ("\nLeft as they were:\n- " + "\n- ".join(left) if left else "")
-        return answer(said, "success" if took else "error", took=took, left=len(left))
+        return answer(said, "success" if took or not left else "error", took=took, left=len(left))
 
     def back(self, body, approved):
         can = {}
         for name, about in body.fresh.items():
             here, old = body.has(name), self.kept(body, name)
-            if about.get("back") and body.ours(name, here) and here != old:
+            # Only what still is as it came in, or a way back that was cut off: what a build brought since is not Renew's to undo.
+            if about.get("back") and here is not None and here != old and (sha(here) == about.get("put") or sha(here) in about.get("left", [])):
                 can[name] = (here, old)
         if not can:
             return answer("There is no version from before to go back to.")

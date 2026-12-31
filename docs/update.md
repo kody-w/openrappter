@@ -124,6 +124,7 @@ machine by itself. `update.agents` can be `ask`, `auto` or `off`, and when it is
 - The files are those of one exact commit of the main branch, compared with what the repository lists for it. Each has to load in a run
   of its own and still hold the agents that the old one had. One that does not is left out, and the old one stays.
 - A file you changed or took out stays so. A restart, or a build from before, does not bring an older one back; a build that has gone past it brings its own.
+  In a copy without git, such as one from npm, nobody can tell which of the two is newer: a file that `Renew` took there is renewed by `Renew` alone.
 - Left out, `update.agents` means none with `mode: "off"`, with `onlyProven`, on the `stable` channel and for a copy from npm. A copy with its own commits never takes any by itself.
 - It is for agent files only. A change to OpenRappter's own program (`typescript/`) still comes as a build, with the short restart above.
 

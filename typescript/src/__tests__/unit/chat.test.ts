@@ -647,6 +647,25 @@ describe('one sentence, with an AI that has its tools', () => {
     } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
   });
 
+  it('gives a thing for a list to the AI first, and keeps it only when none answers', async () => {
+    const words = 'add milk to my shopping list', kept = { action: 'remember', message: 'on my shopping list: milk' };
+    const tty = process.stdin.isTTY; Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    const go = async (signedIn: boolean, think: () => Promise<string>) => {
+      const { chat, unanswered } = await load(signedIn), tools = agents(), said = await chat(words, { getAllAgents: async () => tools } as never, '', false, think);
+      return { said, unanswered: unanswered(), memory: vi.mocked((tools.get('Memory') as unknown as BasicAgent).execute) };
+    };
+    try {
+      const there = await go(true, async () => 'thought');
+      expect(there.said).toBe('thought'); expect(there.memory).not.toHaveBeenCalled();
+      const none = await go(false, async () => 'never');
+      expect(none).toMatchObject({ said: 'Memory ran', unanswered: false }); expect(none.memory.mock.calls).toEqual([[kept]]);
+      const silent = await go(true, async () => { throw new Error('HTTP 401'); });
+      expect(silent.said).toContain('Memory ran'); expect(silent.memory.mock.calls).toEqual([[kept]]);
+      const half = await go(true, async () => { throw Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Memory', args: kept }] }); });
+      expect(half.said).toContain('Before that the AI used Memory'); expect(half.memory).not.toHaveBeenCalled(); // The AI has kept it already.
+    } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
+  });
+
   it('does not begin again when the AI breaks off after it used a tool', async () => {
     const { chat, unanswered } = await load(true), think = vi.fn(async () => { throw Object.assign(new Error('HTTP 401'), { ran: [{ tool: 'Message', args: {} }] }); });
     expect(await chat('tell Sam I am late', { getAllAgents: async () => agents() } as never, '', false, think)).toContain('Before that the AI used Message');

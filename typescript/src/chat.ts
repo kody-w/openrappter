@@ -7,7 +7,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
+import { asked, command, own, readable, listed, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -145,7 +145,8 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   if (said) return run(said);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
-  return from(await recollect(message, agents));
+  const kept = await listed(message, agents);
+  return kept ? told(kept) : from(await recollect(message, agents));
 }
 
 /**
@@ -172,12 +173,14 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const said = forMember ? undefined : own(message.trim(), agents);
   if (said) return run(said);
   const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
-  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)), think);
+  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)), think);
   const result = await matchAndExecuteAgent(message, agents, sure);
   if (result) { found = true; without = isError(result); return result; }
 
   if (!(sure ? hasCopilot : await hasCopilotAvailable()) && !localSettings()) {
     if (forMember) return noModel(agents);
+    const kept = await listed(message, agents);
+    if (kept) return kept;
     const known = await recollect(message, agents);
     if (known) return from(known)!;
     if (ALONE.test(message)) return `${alone(agents)}\nTo sign in, so that an AI answers: raptr login`;
@@ -199,7 +202,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;

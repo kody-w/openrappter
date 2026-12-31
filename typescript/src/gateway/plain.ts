@@ -149,7 +149,7 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  const did = await asked(text, agents);
+  const did = await asked(text, agents) ?? await listed(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 
@@ -221,6 +221,14 @@ const LISTED = /^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(
 /** Two wishes in one sentence, and work on a program. */
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
+/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them. */
+export async function listed(text: string, agents: Tools): Promise<string | undefined> {
+  const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
+  if (!thing || NOT_LISTED.test(thing) || !agents.has('Memory')) return;
+  const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: `on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}` }));
+  return /^\s*(?:status|error): error/im.test(did) ? undefined : did;
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const reminder = await reminded(text, agents);
@@ -231,7 +239,6 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(LISTED, (all, thing: string, whose: string, list: string) => NOT_LISTED.test(thing) ? all : `Memory remember on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}`)
     .replace(/^what do you remember(?: about me)?(?: so far)?\s*\??$/i, 'Memory list')
     .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
  * the same name, the same places, and the same note in `connect/ledger.json`, so neither connects what the other one did. */
 export const NAME = 'openrappter';
 const TOML = '# added by openrappter connect (openrappter disconnect takes it away)', TABLE = `[mcp_servers.${NAME}]`;
-interface Entry { command: string; args: string[]; [more: string]: unknown }
+interface Entry { command: string; args: string[]; env?: Record<string, string>; [more: string]: unknown }
 interface Ai { ai: string; label: string; file: string; there: boolean; more?: object; toml?: true }
 interface Receipt { file: string; existed: boolean; before: string; written: string; made_dir?: string | null; item?: string }
 
@@ -44,7 +44,7 @@ export function withEntry(old: string | undefined, entry: Entry, toml = false): 
     const has = old ?? '';
     if (/^\s*\[\s*mcp_servers\s*\.\s*"?openrappter"?\s*\]/m.test(has)) throw new Left('has it already');
     if (/^\s*mcp_servers\s*=/m.test(has)) throw new Left('keeps its list in a form I do not write into, so I left it alone');
-    const item = `\n${TOML}\n${TABLE}\ncommand = ${JSON.stringify(entry.command)}\nargs = ${JSON.stringify(entry.args)}\n`;
+    const item = `\n${TOML}\n${TABLE}\ncommand = ${JSON.stringify(entry.command)}\nargs = ${JSON.stringify(entry.args)}\n${entry.env ? `env = { ${Object.entries(entry.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ')} }\n` : ''}`;
     return { text: `${has}${!has || has.endsWith('\n') ? '' : '\n'}${item}`, item };
   }
   const own = `${JSON.stringify(NAME)}: ${JSON.stringify(entry)}`;
@@ -78,7 +78,7 @@ export interface Came { ai: string; label: string; done: boolean; why?: string }
 /** The AIs that are here and do not have it yet. */
 export const open = (home: string, user: string) => { const { connected } = book(home); return ais(user).filter(one => one.there && !connected[one.ai]); };
 
-export function connect(home: string, user: string, start: { command: string; args: string[] }, which?: string): Came[] {
+export function connect(home: string, user: string, start: Entry, which?: string): Came[] {
   const all = book(home), came: Came[] = [];
   for (const { ai, label, file, there, more, toml } of ais(user)) {
     if (which ? ai !== which : !there) continue;

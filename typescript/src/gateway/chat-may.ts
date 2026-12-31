@@ -14,7 +14,7 @@ import { askedIn, type Where } from './reminders.js';
  * pass on to somebody whose tools are looked at in turn. All else reaches this computer, its programs, or other people in the owner's name. */
 const FREE = new Set(['Memory', 'Reminder', 'Weather', 'Web', 'ThisComputer', 'Skill', 'Wish', 'WeekNote', 'Rappter', 'HandOff']);
 /** By what it is and not by its name alone: a file can call itself Web. Of the files only the one that came with OpenRappter and says no by itself. */
-function free(tool: string, agent: BasicAgent): boolean {
+export function free(tool: string, agent: BasicAgent): boolean {
   const from = (agent as { file?: string }).file ?? grownAgents.get(agent)?.file;
   return from ? tool === 'WhatTheyKnow' && resolve(from) === join(bodyDir(homeDir()), 'what_they_know_agent.py') : FREE.has(tool);
 }
@@ -43,10 +43,12 @@ export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<str
   if (!session) sessions.set(who, session = new ApprovalSession());
   const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.
   const words = JSON.stringify(kwargs), place = where ? NAMES[where.channel] ?? where.channel : 'another chat';
+  const asked = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
   const always = () => { const next = `${file()}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify([...new Set([...those(), who])], null, 1)}\n`, { mode: 0o600 }); renameSync(next, file()); };
-  const ask = () => askFirst(`chat.${who}`, `May this person in ${place} use this computer?`,
-    `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
-    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`,
+  const ai = where?.channel === 'mcp';
+  const ask = () => askFirst(`chat.${who}`, ai ? `May another AI, ${shown(where.conversationId, 60)}, use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
+    ai ? `Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\nNow asked for:\n${asked}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
+    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${asked}`,
     { session, request: words, always, again,
       approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' }); // "Never ask me" is for the owner's own chat.
   const again = async (): Promise<string> => {

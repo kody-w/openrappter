@@ -41,6 +41,9 @@ export interface Hands {
   alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
+  /** The other AIs here that do not have it at hand yet, and putting it into their settings. */
+  others(): string[];
+  joinThem(): string;
   /** Is it running now, and does it come back after a restart? */
   running(): Promise<boolean>;
   stayOn(): Promise<string | undefined>;
@@ -212,6 +215,13 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
       if (make === null) return ui.bye(later);
       if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); }
     }
+  }
+
+  const others = hands.others();
+  if (others.length) {
+    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too? Then ${others.length === 1 ? 'it finds' : 'each finds'} what you told the others, once you allowed that.`);
+    if (join === null) return ui.bye(later);
+    if (join) ui.say(hands.joinThem());
   }
 
   // Last, so that it starts with everything that is there by now.

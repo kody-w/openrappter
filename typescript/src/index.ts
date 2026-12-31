@@ -51,6 +51,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { placeNames } from './names.js';
 import { plainHelp, sayWhatIsMissing } from './help.js';
+import { registerConnectCommand } from './cli/connect.js';
 import { apart, registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
@@ -1096,10 +1097,12 @@ program
   .action(() => listFormations());
 
 registerOnboardCommand(program);
-registerToolsCommand(program, async () => {
+const asTools = async () => {
   for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ||= value;
   return registry.getAllAgents();
-});
+};
+registerToolsCommand(program, asTools);
+registerConnectCommand(program, asTools);
 
 // Reset command
 program

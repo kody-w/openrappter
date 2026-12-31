@@ -510,9 +510,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     return list;
   });
 
+  const byName = new (await import('./agents/RappterAgent.js')).RappterAgent();
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
-    if (req.history) assistant.recall(conversationKey, req.history, req.missed);
+    if (req.ai) {
+      const model = assistant.getModel(), said = await byName.named(req.ai, req.message, req.history ?? [], { githubToken: assistant.getGithubToken(), model }, req.signal);
+      return { sessionId: conversationKey, ...said, model, finishReason: 'stop' as const };
+    }
+    if (req.history) assistant.recall(conversationKey, req.history, req.missed, req.exact);
     let agentLogs: string[] = [], model: string | undefined;
     const content = await offering.run(req.hands ?? [], () => chatReply(
       assistant,

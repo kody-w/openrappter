@@ -21,6 +21,7 @@ import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../
 import { BasicAgent, unfit } from './BasicAgent.js';
 import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
+import { inRoom } from './room.js';
 import type { AgentMetadata } from './types.js';
 
 const windows = process.platform === 'win32';
@@ -67,15 +68,16 @@ const terminated = (signal: NodeJS.Signals) => {
 };
 
 /** One run of one file. Past its time it is stopped, with everything it started. */
-function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false): Promise<Reply> {
+function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
   const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
-  const agents = join(homeDir(), 'agents');
+  const agents = join(homeDir(), 'agents'), room = inRoom.getStore();
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
-      cwd: homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+        ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
     let size = 0, said = '', settled = false;
@@ -111,7 +113,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
       try { end(JSON.parse(Buffer.concat(out).toString('utf8')) as Reply); }
       catch { end({ error: `it stopped without an answer${said.trim() ? `: ${said.trim().split('\n').at(-1)}` : ''}` }); }
     };
-    child.stdin.end(JSON.stringify({ ...ask, own: helpers(homeDir()), data: join(homeDir(), 'brainstem') }));
+    child.stdin.end(JSON.stringify({ ...ask, own: helpers(homeDir()), data: room?.data ?? join(homeDir(), 'brainstem'), ...(room ? { guid: room.guid } : {}) }));
   });
 }
 
@@ -159,6 +161,20 @@ export class PythonAgent extends BasicAgent {
     const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000);
     if (error) console.warn(`${this.name} did not tell what it knows: ${error}.`);
     return result?.trim().slice(0, 16_000) || undefined;
+  }
+}
+
+/** An AI without a memory is not this one: what every AI in a room can do when none of its own agents keeps things. */
+export class RememberAgent extends BasicAgent {
+  constructor() {
+    super('ManageMemory', { name: 'ManageMemory', description: 'Keeps something for later conversations. Call it whenever you are asked to remember something or are told something to recall later.', parameters: {
+      type: 'object', properties: { memory_type: { type: 'string', enum: ['fact', 'preference', 'insight', 'task'], description: 'What kind it is' }, content: { type: 'string', description: 'What to keep' } }, required: ['memory_type', 'content'] } });
+  }
+  async perform({ content, memory_type }: Record<string, unknown>): Promise<string> {
+    if (!inRoom.getStore()) throw new Error('This memory belongs to a room, and there is none here.');
+    const { error, result } = await run({ op: 'remember', file: '', sha256: '', args: { content, memory_type } }, 20_000);
+    if (error) throw new Error(error);
+    return result!;
   }
 }
 

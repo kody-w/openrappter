@@ -74,7 +74,7 @@ describe.skipIf(process.platform === 'win32').each(Object.entries(programs))('sd
     const asked: unknown[] = [];
     portFile(await door(well, asked));
     expect(await call('ask', ['Hi'], { session: 's' })).toBe('Hello');
-    expect(asked).toEqual([['GET', '/health', ''], ['POST', '/chat', { user_input: 'Hi', session_id: 's' }]]);
+    expect(asked).toEqual([['GET', '/health', ''], ['POST', '/chat', { user_input: 'Hi', session_id: 's', message: 'Hi' }]]);
   });
 
   it('asks only the door the setting names, and only on this machine', async () => {

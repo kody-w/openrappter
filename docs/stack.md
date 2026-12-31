@@ -77,6 +77,16 @@ message of its transcript, or as a message that is only the guid. That is the wh
 
 A guid says who is meant. It is no password: whoever may talk to the Brainstem may name any guid.
 
+**OpenRappter's own `/chat` follows the same rule** (`typescript/src/gateway/named.ts`), so it does not matter which engine is asked. Nothing
+is loaded beforehand: which AIs there are is what lies in `~/.openrappter/rappters/` at that moment, and a call reads only the folder of the
+one it names. Move an agent file into its `agents/`, and the next call has it; move it out, and it is gone. Both engines keep an AI's memory
+in the same room, in the same shape and behind the same lock, so it knows what it was told in either. A few things differ there:
+
+- A call that names nobody goes to OpenRappter itself, also when there is only one raptr.
+- The AI's own limits, voice, senses and handoffs count, and whom it hands a question to works in a room of its own.
+- A group room (next section) still answers over the Brainstem only. Its guid gets that as an answer (503), and never another AI. Each of its
+  members can be named.
+
 ## Every guid is a room
 
 > Think of every guid as being a virtual room for that ai where it can have whatever it wants.

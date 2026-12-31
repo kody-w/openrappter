@@ -106,7 +106,7 @@ describe('agent.py files', () => {
     put('later_agent.py', agent('Later', 'async def go():\n    return "awaited"\nreturn go()'));
     await takeInPython(agents);
     expect(JSON.parse(await ask('Loud'))).toEqual({ status: 'ok', 'é': [1] });
-    await expect(ask('Bad')).rejects.toThrow('ValueError: no such thing');
+    await expect(ask('Bad')).rejects.toThrow('no such thing');
     expect(await ask('Later')).toBe('awaited');
   });
 

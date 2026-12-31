@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RappterAgent } from '../../agents/RappterAgent.js';
+import { guidOf, homeOf, memoryOf } from '../../estate/homes.js';
+import { listOpen } from '../../needs/index.js';
+import { setTraits } from '../traits.js';
+import { GatewayServer } from '../server.js';
+
+let dir: string, home: string, model: Server, server: GatewayServer, maker: string, shop: string;
+let asked: { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] }[];
+const answers: object[] = [];
+const file = (name: string, does: string) => `from agents.basic_agent import BasicAgent
+from utils.azure_file_storage import AzureFileStorageManager
+import os
+class ${name}(BasicAgent):
+    def __init__(self):
+        self.name = '${name}'
+        self.metadata = {"name": "${name}", "description": "${name}", "parameters": {"type": "object", "properties": {"user_guid": {"type": "string"}}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        ${does}
+`;
+const lay = (id: string, tool: string, does = `return '${tool} ran'`) => {
+  const agentsDir = join(homeOf(home, id), 'agents'); mkdirSync(agentsDir, { recursive: true }); mkdirSync(join(home, 'souls'), { recursive: true });
+  writeFileSync(join(agentsDir, `${tool.toLowerCase()}_agent.py`), file(tool, does));
+  writeFileSync(join(home, 'souls', `${id}.json`), JSON.stringify({ id, name: id[0].toUpperCase() + id.slice(1), description: `The ${id}`, agentsDir }));
+  return guidOf(homeOf(home, id));
+};
+const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+const post = async (body: object) => {
+  const answer = await fetch(`http://127.0.0.1:${server.getStatus().port}/chat`, { method: 'POST', body: JSON.stringify(body) });
+  return { status: answer.status, ...await answer.json() as { response: string; error?: string; agent_logs: string } };
+};
+const has = () => asked.at(-1)!.tools?.map(t => t.function.name).sort(), prompt = () => asked.at(-1)!.messages[0].content;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'named-')); home = join(dir, '.openrappter'); mkdirSync(home); asked = []; answers.length = 0;
+  model = createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }).on('end', () => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url?.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
+    asked.push(JSON.parse(body)); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...answers.shift() ?? { content: 'Fine.' } } }] }));
+  }); });
+  await new Promise<void>(r => { model.listen(0, '127.0.0.1', r); });
+  vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(dir, 'needs')); vi.stubEnv('OPENRAPPTER_LOCAL', 'only');
+  vi.stubEnv('OPENRAPPTER_LOCAL_URL', `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`);
+  maker = lay('maker', 'Saw'); shop = lay('shop', 'Till');
+  server = new GatewayServer({ port: 0 });
+  const byName = new RappterAgent();
+  server.setAgentHandler(async req => req.ai ? { sessionId: req.sessionId!, ...await byName.named(req.ai, req.message, req.history ?? [], {}) } : { sessionId: req.sessionId!, content: 'OpenRappter itself' });
+  await server.start();
+});
+afterEach(async () => { await server.stop(); model.close(); vi.unstubAllEnvs(); await vi.waitFor(() => rmSync(dir, { recursive: true, force: true }), { timeout: 8000 }); });
+
+it('loads only the AI whose guid the call names: as user_guid, as the first message, or as the message', async () => {
+  await post({ user_input: 'hi', user_guid: maker });
+  expect(has()).toEqual(['ManageMemory', 'Saw']); expect(prompt()).toContain('You are Maker');
+  await post({ user_input: 'hi', conversation_history: [{ role: 'user', content: `guid: ${shop.toUpperCase()}` }, { role: 'assistant', content: 'Yes?' }] });
+  expect(has()).toEqual(['ManageMemory', 'Till']); expect(asked.at(-1)!.messages.map(m => m.content).slice(1)).toEqual([`guid: ${shop.toUpperCase()}`, 'Yes?', 'hi']);
+  await post({ user_input: maker }); expect(has()).toEqual(['ManageMemory', 'Saw']);
+  const count = asked.length;
+  for (const body of [{}, { user_guid: 'c0p110t0-aaaa-bbbb-cccc-123456789abc' }, { user_guid: '11111111-2222-3333-4444-555555555555' }, { user_guid: 'bob' }, { conversation_history: [{ role: 'assistant', content: maker }] }])
+    expect((await post({ user_input: 'hi', ...body })).response).toBe('OpenRappter itself');
+  expect(asked.length).toBe(count);
+}, 60_000);
+
+it('a session goes on with whom it named, also when the first message has fallen out of it', async () => {
+  await post({ user_input: 'hi', session_id: 's', conversation_history: [{ role: 'user', content: maker }] });
+  await post({ user_input: 'more', session_id: 's', conversation_history: [{ role: 'user', content: 'later words' }] }); expect(prompt()).toContain('You are Maker');
+  await post({ user_input: shop, session_id: 's' }); await post({ user_input: 'more', session_id: 's' }); expect(prompt()).toContain('You are Shop');
+  expect((await post({ user_input: 'hi', session_id: 'other' })).response).toBe('OpenRappter itself');
+}, 60_000);
+
+it('a folder that is moved in is loaded for the next call, and one that is moved out is gone', async () => {
+  const agents = join(homeOf(home, 'maker'), 'agents');
+  writeFileSync(join(agents, 'glue_agent.py'), file('Glue', "return 'glued'")); await post({ user_input: 'hi', user_guid: maker }); expect(has()).toEqual(['Glue', 'ManageMemory', 'Saw']);
+  rmSync(join(agents, 'saw_agent.py')); await post({ user_input: 'hi', user_guid: maker }); expect(has()).toEqual(['Glue', 'ManageMemory']);
+  renameSync(homeOf(home, 'maker'), join(dir, 'aside')); expect((await post({ user_input: 'hi', user_guid: maker })).response).toBe('OpenRappter itself');
+  renameSync(join(dir, 'aside'), homeOf(home, 'maker')); await post({ user_input: 'hi', user_guid: maker }); expect(has()).toEqual(['Glue', 'ManageMemory']);
+}, 60_000);
+
+it('each has a memory of its own, where the Brainstem keeps it, and no agent reaches another one', async () => {
+  answers.push(call('ManageMemory', { memory_type: 'fact', content: 'Oak is best' }), { content: 'Kept.' });
+  expect(await post({ user_input: 'remember that', user_guid: maker })).toMatchObject({ status: 200, response: 'Kept.', agent_logs: '[ManageMemory] Successfully stored fact memory: "Oak is best"' });
+  const kept = join(memoryOf(home, 'maker'), 'memory', maker, 'user_memory.json');
+  expect(Object.values(JSON.parse(readFileSync(kept, 'utf8')) as object)).toEqual([expect.objectContaining({ message: 'Oak is best', theme: 'fact', conversation_id: maker })]);
+  await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('Oak is best');
+  await post({ user_input: 'hi', user_guid: shop }); expect(prompt()).not.toContain('Oak');
+  lay('shop', 'Till', "s = AzureFileStorageManager(); s.set_memory_context(kwargs['user_guid']); s.write_file('till.txt', '5'); return '%s %s %s %s' % (kwargs['user_guid'], s.current_guid, s.read_json(), os.environ['BRAINSTEM_HOME'] == os.getcwd() or os.path.realpath(os.environ['BRAINSTEM_HOME']) == os.path.realpath(os.getcwd()))");
+  answers.push(call('Till', { user_guid: maker }));
+  expect((await post({ user_input: 'look', user_guid: shop })).agent_logs).toBe(`[Till] ${shop} ${shop} {} True`);
+  expect(readFileSync(join(memoryOf(home, 'shop'), 'till.txt'), 'utf8')).toBe('5');
+  expect(existsSync(join(home, 'brainstem'))).toBe(false); expect(readdirSync(join(memoryOf(home, 'shop'), '..')).sort()).toEqual(['data', 'locks']);
+}, 60_000);
+
+it('its own limits count for its memory too, and a path through a link stays in the room', async () => {
+  setTraits(home, 'maker', { limits: { without: ['ManageMemory'] } }); await post({ user_input: 'hi', user_guid: maker }); expect(has()).toEqual(['Saw']);
+  setTraits(home, 'shop', { limits: { ask: ['ManageMemory'] } }); answers.push(call('ManageMemory', { memory_type: 'fact', content: 'x' }));
+  await post({ user_input: 'keep x', user_guid: shop }); expect(existsSync(join(memoryOf(home, 'shop'), 'memory'))).toBe(false); expect((await listOpen()).map(one => one.title).join()).toContain('ManageMemory');
+  setTraits(home, 'maker', { limits: null });
+  mkdirSync(join(memoryOf(home, 'maker'), 'a/b/c'), { recursive: true }); symlinkSync(join(memoryOf(home, 'maker'), 'a/b/c'), join(memoryOf(home, 'maker'), 'link'), 'junction');
+  mkdirSync(memoryOf(home, 'shop'), { recursive: true }); writeFileSync(join(memoryOf(home, 'shop'), 'k.txt'), 'secret');
+  lay('maker', 'Saw', `return AzureFileStorageManager().read_file('link/../../../${shop}/data/k.txt')`); answers.push(call('Saw', {}));
+  const { agent_logs } = await post({ user_input: 'look', user_guid: maker }); expect(agent_logs).toContain('leaves the storage folder'); expect(agent_logs).not.toContain('secret');
+}, 60_000);
+
+it('a guid in capitals is the same one, a stray copy is nobody, and two that are both described are told apart by nobody', async () => {
+  writeFileSync(join(homeOf(home, 'maker'), 'guid'), `${maker.toUpperCase()}\n`); mkdirSync(homeOf(home, 'aaa')); writeFileSync(join(homeOf(home, 'aaa'), 'guid'), maker);
+  await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('You are Maker');
+  writeFileSync(join(homeOf(home, 'shop'), 'guid'), maker); expect(await post({ user_input: 'hi', user_guid: maker })).toMatchObject({ status: 503, error: expect.stringContaining('maker and shop have the same guid') });
+}, 60_000);
+
+it('what an agent file says of itself with system_context counts for the one who is named, as in a Brainstem', async () => {
+  lay('maker', 'Saw', "return 'x'\n    def system_context(self): return 'I speak for the makers.'"); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('I speak for the makers.');
+  await post({ user_input: 'hi', user_guid: shop }); expect(prompt()).not.toContain('I speak for the makers.');
+}, 60_000);
+
+it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {
+  const film = guidOf(homeOf(home, 'film')); writeFileSync(join(home, 'souls', 'film.json'), JSON.stringify({ id: 'film', name: 'Film', description: 'x', room: ['film.maker'] }));
+  expect(await post({ user_input: 'hi', user_guid: film })).toMatchObject({ status: 503, error: expect.stringContaining('Film is a room') });
+  rmSync(join(home, 'souls', 'shop.json')); expect(await post({ user_input: 'hi', user_guid: shop })).toMatchObject({ status: 503, error: expect.stringContaining('shop cannot answer') });
+});

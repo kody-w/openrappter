@@ -111,6 +111,10 @@ export interface AgentRequest {
   options?: AgentOptions;
   /** What was said before, for a conversation the assistant does not have in mind (any more). */
   history?: { role: 'system' | 'user' | 'assistant'; content: string }[];
+  /** `history` is all that was said before, whatever the assistant has in mind. */
+  exact?: boolean;
+  /** The AI that the call named by its guid (gateway/named.ts): it answers, and not the assistant. */
+  ai?: string;
   /** The end of it, answered by the program that asks: an assistant that has the rest in mind does not know it yet. */
   missed?: { role: 'user' | 'assistant'; content: string }[];
   /** What the program that asks can do itself (agents/hands.ts). */

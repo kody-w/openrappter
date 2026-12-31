@@ -16,14 +16,14 @@ Read this before changing a part. Each piece has a reason, and most ideas were t
 |---|---|
 | agent.py | One file, one ability. It does the work; a model only makes the choices |
 | Brainstem (the grail) | The base that runs agent files. Never edited; everything goes over it and comes off again |
-| Room | A guid with a folder: the agents, memory and history of one AI in one place. The same AI has other agents in another room. Several AIs share a group room, each with a space and a guid of its own there |
+| Room | A guid with a folder for what one AI remembers and makes in one place. Its agents and its history are kept in its home. The same AI can have other agents in another room. Several AIs share a group room, each with a space and a guid of its own there |
 | A room's computer | Applications copied into the room as files: a page for the person, an agent.py for the AI, one set of data for both. The AI calls it with no screen; the person looks in when they want to |
 | OpenRappter | Loads and unloads all that, asks the person, keeps it alive, and renews itself |
 | Pack | The person's computers. Each copy lives its own life and takes in what it lacks; a difference is no fault |
 
 How they work, and why: [the stack](docs/stack.md). What the owner tried and settled:
 
-- **A chat remembers its agents** ([Working Sets](https://kody-w.github.io/shared-presents/paper.html)): a small everyday set, open what the job needs, close it after. Routing by words, and a list of everything on each turn, were tried and dropped.
+- **A chat remembers its agents** ([Working Sets](https://kody-w.github.io/shared-presents/paper.html)): a small everyday set, open what the job needs, close it after. Routing to tools by words, and all tools open on each turn, were tried and dropped. The one short line for each closed tool, from `needed.ts`, is wanted and stays.
 - **Each AI has its own room, and all write in one book** ([Many Minds](https://kody-w.github.io/many-minds/paper.html)). Check what ran, not what was said.
 - **Repair what does the job; do not go round it** ([Controllers](https://kody-w.github.io/brainstem-controllers/paper.html)).
 - **What lets AI go further by itself waits for the owner**, also when every check is green ([the membrane](docs/growth.md#the-membrane)).

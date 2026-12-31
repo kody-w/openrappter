@@ -46,8 +46,9 @@ export function parts(command: string): Part[] | undefined {
       const mark = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?=[\s;|&<>)]|$)/.exec(command.slice(i, i + 200)); if (!mark || word !== undefined) return undefined;
       endWord(); waits.push({ mark: mark[2] ?? mark[3] ?? mark[4], tabs: !!mark[1], plain: mark[4] === undefined, part: now }); i += mark[0].length - 1;
     } else if (c === '>' || c === '<' || (c === '&' && next === '>')) {
-      if (c !== '&' && /^\d+$/.test(word ?? '')) { if (!new RegExp(`(?:^|[\\s;|&()])${word}$`).test(command.slice(0, i))) return undefined; word = undefined; } endWord(); if (to !== 'word') return undefined;
-      if (c === '&') i++;
+      if (c !== '&' && /^\d+$/.test(word ?? '')) { if (word!.length > 1 || !new RegExp(`(?:^|[\\s;|&()])${word}$`).test(command.slice(0, i))) return undefined; word = undefined; } endWord(); if (to !== 'word') return undefined;
+      // On Linux `a &>b c` is `a &` and then `>b c`. It is the same everywhere only where nothing follows.
+      if (c === '&') { if (!/^&>>?[ \t]*[\w./-]+[ \t]*(?=$|\n|;|&&|\|\|)/.test(command.slice(i))) return undefined; i++; }
       let adds = false; if (c !== '<' && command[i + 1] === '>') { adds = true; i++; } else if (c !== '<' && command[i + 1] === '|') i++; else if (command[i + 1] === '<' || (c === '<' && command[i + 1] === '>')) return undefined;
       if (command[i + 1] === '&') { const same = /^&(?:\d+|-)(?=[\s;|&()<>]|$)/.exec(command.slice(i + 1, i + 20)); if (same) { i += same[0].length; continue; } return undefined; }
       to = c === '<' ? 'from' : adds ? 'adds' : 'into';
@@ -76,9 +77,10 @@ export function parts(command: string): Part[] | undefined {
 }
 
 /** The gateway, the Brainstem and Docker of this computer: whoever talks to them can answer a card, or set another AI to work. */
-const toAnAI = (text: string) => {
-  const ports = ['18790', '7071', '2375', process.env.OPENRAPPTER_PORT, /:(\d+)/.exec(process.env.BRAINSTEM_URL ?? '')?.[1]].filter(one => one && /^\d+$/.test(one));
-  return new RegExp(`:0*(?:${ports.join('|')})(?!\\d)|"?jsonrpc|\\bneeds\\.answer|(?:localhost|127\\.\\d+\\.\\d+\\.\\d+|::1\\]?|0\\.0\\.0\\.0)(?::\\d+)?/(?:chat|rpc)\\b`, 'i').test(text);
+const toAnAI = (text: string, isCode: boolean) => {
+  const ports = ['18790', '7071', '2375', process.env.OPENRAPPTER_PORT, /:(\d+)/.exec(process.env.BRAINSTEM_URL ?? '')?.[1]].filter(one => one && /^\d+$/.test(one)).join('|');
+  // Code can name the port by itself: `HTTPConnection("127.0.0.1", 7071)`.
+  return new RegExp(`${isCode ? '(?<!\\d)' : ':'}0*(?:${ports})(?!\\d)|["']?jsonrpc["']?\\s*[:=]\\s*["']?\\d|\\bneeds\\.answer|\\buser_input\\b[^]*/chat\\b|/chat\\b[^]*\\buser_input\\b|(?:localhost|127\\.\\d+\\.\\d+\\.\\d+|::1\\]?|0\\.0\\.0\\.0)(?::(?:${ports}))?/(?:chat|rpc)(?![\\w-])`, 'i').test(text);
 };
 
 /** Looked for in all the words, whatever they are for. */
@@ -297,7 +299,7 @@ function textAsks(text: string, here: Here): string | undefined {
   for (const [n, one] of all.entries()) {
     const looked = [...telling(one), ...one.into.map(({ file }) => file), ...one.from, one.given ?? ''].join(' ');
     for (const [sign, why] of ANYWHERE) if (sign.test(looked)) return why;
-    if (!TESTS.has(nameOf(one.words[0] ?? '')) && !/^(?:grep|rg|git)$/.test(one.words[0] ?? '') && toAnAI(looked)) return 'it talks to an AI or a service that runs on this computer';
+    const name0 = nameOf(one.words[0] ?? ''); if (!LOOKS.has(name0) && !TESTS.has(name0) && !/^(?:git|sed|awk|lsof|find)$/.test(name0) && toAnAI(looked, LANGUAGE.test(name0) && (one.given !== undefined || one.words.some(word => /^-\w*[cepErR]|^--(?:eval|print)/.test(word))))) return 'it talks to an AI or a service that runs on this computer';
     // `cat <<'EOF' | python3` is the same as `python3 <<'EOF'`.
     const before = all[n - 1]; if (one.fed && before?.given !== undefined && before.words.length === 1 && before.words[0] === 'cat' && !before.into.length) one.given ??= before.given;
     if (one.fed && (/\(/.test(one.before) || /^(?:if|while|until|for|do|then|[{!])$/.test(one.words[0] ?? ''))) group = true; if (group) one.fed = true;

@@ -78,7 +78,7 @@ sys.platform = "linux"; j.shutil.which = lambda c: c
 ${more}
 j.run = lambda *a: types.SimpleNamespace(stdout=${JSON.stringify(stdout)}, returncode=${code})
 print(j.JobsAgent().perform())`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return JSON.parse(r.stdout) as { status: string; message: string }; };
-  expect(look('', 1)).toMatchObject({ status: 'error', message: expect.stringContaining('I do not know whether one fails') });
+  expect(look('', 1)).toMatchObject({ status: 'error', message: expect.stringMatching(/I do not know whether one fails\. This looks in more places: raptr device$/) });
   expect(look('', 0)).toMatchObject({ status: 'success', message: 'No background job is known to fail.' });
   expect(look('backup.service loaded failed failed Backup\n', 0).message).toBe('1 background job ended badly.\n- backup.service: systemd says it failed\nTo start one again: Jobs restart, with its name. It asks first.');
   expect(look('a.service x\nb.service x\n', 0, 'os.environ["OPENRAPPTER_FOR_MEMBER"] = "1"').message).toBe('2 background jobs ended badly.'); // How many, not which.

@@ -68,7 +68,7 @@ class JobsAgent(BasicAgent):
     def perform(self, action="look", query="", approved="", **kwargs):
         bad = failing()
         if bad is None:
-            return answer("I cannot ask this computer about its background jobs, so I do not know whether one fails. What OpenRappter itself runs: raptr device", "error")
+            return answer("I cannot ask this computer about its background jobs, so I do not know whether one fails. This looks in more places: raptr device", "error")
         # Asked by another computer of the pack: how many, not which. The names are this person's own business.
         private = os.environ.get("OPENRAPPTER_FOR_MEMBER") == "1"
         if action != "restart":

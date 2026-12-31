@@ -51,6 +51,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     story: 'Who this copy is, and what has happened to it',
     findings: 'What it noticed going wrong with itself',
     builder: 'Let it repair what it noticed',
+    app: 'Your own apps, and one tested change at a time to them',
     bench: 'Say what you work on, so that others see it',
     lease: 'Reserve something that only one may use at a time',
     reset: 'Delete sign-in, settings, memory and saved chats, and start fresh',

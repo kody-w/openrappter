@@ -8,7 +8,8 @@ the new build by itself ([updating](update.md)). That closes the loop.
 raptr builder on            # start builds while idle; a person merges
 raptr builder on --merge    # also merge what the merge rule allows
 raptr builder on --pack     # also work on faults of paired members (see below)
-raptr builder on --grow     # when nothing is broken, also take a step of growth (see below)
+raptr builder on --grow     # also take steps of growth: when nothing is broken, and after every third fault (see below)
+raptr builder on --apps     # when none of that waits, also improve your own apps (see below)
 raptr builder off
 raptr builder               # what it did, what is next, what it waits for
 raptr builder run [id]      # build one finding now
@@ -39,7 +40,7 @@ work. So what comes of a fault only another member saw is a pull request a perso
 ## Steps of growth
 
 Mending keeps it well; it does not make it more than it is. With `--grow` the builder also takes a step towards
-[the goal](growth.md), when no fault is open. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
+[the goal](growth.md), when no fault is open, and after every third fault also while more are. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
 
 ```markdown
 # The step in one line, 120 signs at most
@@ -58,11 +59,25 @@ What it must not touch.
   people can write those. A step that is not on `main` any more as it was is left, also when its pull request would need a repair.
 - **One at a time**: the next one waits until the last is merged or closed. One that waits is not counted in `maxOpen`: it never holds up the mending, and
   its repair comes after that of a fault. This is per machine: with `--grow` on several, each can have one open.
+- **It has its turn.** Something is always broken somewhere: from 23 to 25 December 2026 the builder opened 15 pull requests, all for faults, while
+  13 steps lay waiting. So after three faults one step goes first, inside the same `perDay`. A test that fails on `main` itself goes before it, until that fault was tried.
 - **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
 - **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.
 - `raptr builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
   `raptr builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.
+
+## Your other apps
+
+A newer model finds what an older one missed. With `--apps` the builder also takes turns on apps you named with
+`raptr app add <folder>`: one change with a test at a time, kept on a branch `ouroboros` in the app's own repository until
+you take it. [Your own apps](apps.md) says how a turn goes, what is thrown away, and how an app asks OpenRappter something.
+
+- **After everything of its own.** A repair, a fault or a step of growth that could start now goes first; one that has to wait,
+  because `maxOpen` pull requests are open, does not hold an app up. A turn counts toward `perDay`.
+- **Off until you turn it on**, and `raptr builder on` sets everything anew, so name `--apps` each time.
+  `raptr app turn <name>` is one turn now, also while the builder is off.
+- What waits for you is in `raptr builder`, and in the lines a member's check gives while the builder is on.
 
 ## One build
 
@@ -224,6 +239,9 @@ Runs you start yourself don't count toward `perDay`. Settings that aren't valid 
 
 `writer` and `reader` can name other programs, as a list of arguments with `{prompt}` where the prompt goes. `repo`
 names another repository (`owner/name`); by default it is the one this copy was installed from.
+
+For your own apps `appModel` names the model of writer and reader (`claude-opus-5.6`), and `appAssistant` (`claude` or
+`copilot`) the only assistant asked. `apps` and `appTurns` are what `app add` and `on --apps` set.
 
 ## Know this first
 

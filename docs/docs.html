@@ -62,6 +62,7 @@
       <li><a href="#pack">Your computers as a pack</a></li>
       <li><a href="#tools">For other AIs and scripts</a></li>
       <li><a href="#multi-agent">Agents that work together</a></li>
+      <li><a href="#plugins">Your Own Apps</a></li>
     </ul>
     <div class="sidebar-title">Safe</div>
     <ul class="sidebar-nav">
@@ -183,6 +184,19 @@ export function createAgent(BasicAgent) {
 raptr "where is the spare key?"
 raptr "forget the spare key"</pre>
       <p>It is one file on your computer, <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it.</p>
+    </div>
+
+    <!-- ── Your Own Apps ── -->
+    <div id="plugins" class="doc-section">
+      <h2>Your Own Apps</h2>
+      <p>An app of yours can use OpenRappter with one file copied beside it: <code>sdk/openrappter.py</code> or <code>sdk/openrappter.mjs</code>. It has three calls, and does nothing where there is no OpenRappter:</p>
+      <ul>
+        <li><strong>ask</strong> — asks OpenRappter something and gives its answer.</li>
+        <li><strong>card</strong> — puts a question with one to nine choices to you, and waits for your pick.</li>
+        <li><strong>fault</strong> — writes down that something in the app went wrong.</li>
+      </ul>
+      <p>The builder can improve such an app, one tested change at a time: <code>raptr app add &lt;folder&gt;</code>. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/apps.md">Your own apps</a>.</p>
+      <p>The plugin system once described here was never connected to anything and has been taken out. A new agent is a file in <code>~/.openrappter/agents/</code>; a skill is a <code>SKILL.md</code> in <code>~/.openrappter/skills/</code>.</p>
     </div>
 
     <div id="skills" class="doc-section">

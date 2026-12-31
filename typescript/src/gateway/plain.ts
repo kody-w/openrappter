@@ -1,5 +1,6 @@
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
+import { reckon } from './sums.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
 type Tools = Map<string, BasicAgent>;
@@ -150,10 +151,22 @@ export async function reminded(text: string, agents: Tools): Promise<string | un
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 
+/** About its own week, and the note that tells it: for whoever sits here, not for a chat that others can write in. */
+function ofTheWeek(text: string): string | undefined {
+  if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return;
+  const words = text.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  return /^what (?:happened|did you do|have you done) (?:this|in the (?:last|past)|the (?:last|past)) week$/i.test(words) ? 'tell'
+    : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const said = await reminded(text, agents);
   if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
+  if (told) return readable(told);
+  const sum = reckon(text);
+  if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
     .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')

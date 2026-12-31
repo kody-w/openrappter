@@ -14,6 +14,8 @@ What came before is intent, not a fixed plan. This page says where two things do
 cannot, and which should give way. Written on December 22, 2026 by reading the code. Nothing here was measured by running
 it unless it says so.
 
+How the two programs themselves become one is on [a page of its own](one-product.md).
+
 ## The rule
 
 1. **Same job, same place:** keep one. The one that stays takes over what only the other could do, then the other goes.

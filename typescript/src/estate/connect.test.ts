@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ais, connect, disconnect, open, withEntry } from './connect.js';
+import { ais, alsoLater, connect, disconnect, joinNew, joinedIn, open, withEntry } from './connect.js';
 
 let user: string, home: string;
 const start = { command: '/bin/node', args: ['/x/raptr.mjs', 'mcp'] };
@@ -140,4 +140,32 @@ it('is not put into Claude Code twice when it is there as a plugin that is on', 
   connect(home, user, start); expect(text('.claude.json')).toContain('openrappter');
   plugin('[{"scope": "user"}]', true); expect(open(user)).toEqual([]); // Chosen after it was connected: the entry goes.
   expect(connect(home, user, start)[0]).toMatchObject({ done: true, why: 'has me as a plugin already' }); expect(text('.claude.json')).toBe('{"a": 1}'); expect(disconnect(home)).toEqual([]);
+});
+
+it('the yes at the setup is for an AI that comes later too, once, and out of all is a no for those to come', () => {
+  const from = () => start; writeFileSync(at('.claude.json'), '{"a": 1}');
+  mkdirSync(at('.gemini')); expect(joinNew(home, user, from)).toEqual([]); // Nobody said yes.
+  connect(home, user, start); alsoLater(home, user, true); disconnect(home, 'gemini');
+  expect(joinNew(home, user, from)).toEqual([]); // What was taken out stays out.
+  mkdirSync(at('.cursor')); expect(joinNew(home, user, from)).toMatchObject([{ ai: 'cursor', done: true }]); expect(joinNew(home, user, from)).toEqual([]);
+  expect(joinedIn(home, () => true)).toEqual([{ ai: 'cursor', label: 'Cursor' }]); disconnect(home, 'cursor'); expect(joinedIn(home, () => true)).toEqual([]); expect(joinNew(home, user, from)).toEqual([]);
+  alsoLater(home, user, false); mkdirSync(at('.codex')); expect(joinNew(home, user, from)).toEqual([]); expect(existsSync(at('.codex', 'config.toml'))).toBe(false);
+});
+
+it('what was taken out or refused stays out, whoever had put it in, and also when that no comes at the same moment', () => {
+  const from = () => start; alsoLater(home, user, true);
+  mkdirSync(at('.cursor')); connect(home, user, start, 'cursor'); disconnect(home, 'cursor'); expect(joinNew(home, user, from)).toEqual([]);
+  mkdirSync(at('.gemini')); expect(joinNew(home, user, from)).toHaveLength(1); rmSync(at('.gemini', 'settings.json')); expect(joinNew(home, user, from)).toEqual([]); expect(joinedIn(home, () => true)).toEqual([]);
+  mkdirSync(at('.codex')); alsoLater(home, user, false); alsoLater(home, user, true); expect(joinNew(home, user, from)).toEqual([]); // The no at a second setup, and a yes after it to others.
+});
+it('a file that is odd is no yes', () => {
+  mkdirSync(join(home, 'connect'), { recursive: true }); mkdirSync(at('.cursor'));
+  for (const odd of ['', 'null', '{"yes":true}', '{"yes":true,"known":[],"joined":null}', '{"yes":1,"known":[],"joined":[]}']) { writeFileSync(join(home, 'connect', 'later.json'), odd); expect(joinNew(home, user, () => start)).toEqual([]); expect(joinedIn(home, () => true)).toEqual([]); }
+  expect(existsSync(at('.cursor', 'mcp.json'))).toBe(false); alsoLater(home, user, true); expect(joinNew(home, user, () => start)).toEqual([]);
+});
+
+it('says when a no could not be kept, also when it is in none of them', () => {
+  alsoLater(home, user, true); mkdirSync(join(home, 'connect', 'lock')); const soon = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+  try { expect(disconnect(home)).toMatchObject([{ done: false, why: expect.stringContaining('raptr disconnect') as string }]); } finally { soon.mockRestore(); }
+  rmSync(join(home, 'connect', 'lock'), { recursive: true }); expect(disconnect(home)).toEqual([]); mkdirSync(at('.cursor')); expect(joinNew(home, user, () => start)).toEqual([]);
 });

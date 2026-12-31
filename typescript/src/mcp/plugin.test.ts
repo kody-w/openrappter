@@ -99,6 +99,16 @@ it.skipIf(installed || windows)('after a failed one it still finds what somebody
   await talk(`echo > "${dir}/ran"`, async ask => { expect(JSON.stringify(await ask('tools/call', { name: 'install' }))).toContain('stays as it is'); }); expect(existsSync(join(dir, 'ran'))).toBe(false);
 }, 20_000);
 
+it.skipIf(installed || windows)('begins afresh after a download that lost its power, and never where there is more than that', async () => {
+  const git = join(dir, '.openrappter', '.git'), again = () => talk(`mkdir -p "${git}"; echo x >> "${dir}/began"; exit 1`, async ask => { await ask('tools/call', { name: 'install' }); }, [join(dir, 'lost')]);
+  mkdirSync(join(dir, 'lost')); writeFileSync(join(dir, 'lost', 'git'), '#!/bin/sh\n[ "$1" != -C ]\n', { mode: 0o755 });
+  await again(); writeFileSync(join(git, 'half'), ''); await again(); expect(existsSync(join(git, 'half'))).toBe(false);
+  writeFileSync(join(git, 'half'), ''); writeFileSync(join(dir, '.openrappter', 'memory.json'), '{}'); await again(); expect(existsSync(join(git, 'half'))).toBe(true);
+  rmSync(git, { recursive: true }); mkdirSync(join(dir, '.openrappter', 'source', '.git'), { recursive: true }); // Beside a home that holds something already, and with a number that was never written out.
+  writeFileSync(join(dir, '.openrappter.installing', '3', 'pid'), ''); await again();
+  expect(existsSync(join(dir, '.openrappter', 'source'))).toBe(false); expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\nx\nx\n');
+}, 20_000);
+
 it.skipIf(installed || windows)('says so when it is installed and does not start', async () => {
   await talk(`${half()}; mkdir "${dir}/.openrappter/typescript/bin"; echo 'console.error("broken inside"); process.exit(3)' > "${dir}/.openrappter/typescript/bin/openrappter.mjs"`, async ask => {
     const it = await ask('tools/call', { name: 'install' }); expect(it.isError).toBe(true); expect(JSON.stringify(it)).toContain('broken inside');

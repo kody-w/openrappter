@@ -2,7 +2,7 @@ import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
 import { exec, spawn } from 'child_process';
-import { setPriority } from 'node:os';
+import { setPriority, userInfo } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -599,6 +599,16 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   void live();
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
+
+  // An AI that was added since the setup, where the one yes was for those as well (estate/connect.ts).
+  const joins = async () => {
+    try {
+      const { joinNew } = await import('./estate/connect.js'), { startOf } = await import('./cli/connect.js');
+      joinNew(homeDir(), userInfo().homedir, startOf);
+    } catch (error) { console.error('Could not look for new AIs:', error instanceof Error ? error.message : error); }
+  };
+  setTimeout(() => void joins(), 90_000).unref();
+  setInterval(() => void joins(), 60 * 60_000).unref();
 
   // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
   let tending = false, traded = Date.now();

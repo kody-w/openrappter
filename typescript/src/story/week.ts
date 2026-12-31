@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { look, unwell } from '../device/index.js';
 import { entries } from '../estate/build.js';
+import { joinedIn } from '../estate/connect.js';
 import { listOpen } from '../needs/index.js';
 import { ASKED_BACK } from '../update/state.js';
 import { story, type Being } from './index.js';
@@ -50,6 +51,7 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     const did = [...brought ? [`${count(brought, 'agent or skill', 'agents and skills')} went into your rappters`] : [], ...aside ? [`${count(aside, 'loose copy', 'loose copies')} ${aside === 1 ? 'was' : 'were'} put aside`] : []];
     if (did.length) news(`Sorted: ${did.join(', and ')}. The last of it can be taken back: raptr estate undo`);
   });
+  await from('your other AIs', () => { const joined = joinedIn(home, within); if (joined.length) news(`I am at hand in ${joined.map(it => it.label).join(' and ')} now too, as you said at the setup. Take it back: ${joined.map(it => `raptr disconnect ${it.ai}`).join(' or ')}`); });
   await from('updates', () => {
     const file = join(home, 'update', 'journal.jsonl');
     let good = 0, stuck = false; const back = new Set<unknown>();

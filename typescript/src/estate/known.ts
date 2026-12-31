@@ -1,0 +1,75 @@
+/**
+ * One question finds what any AI knows, on every computer of the pack. Each computer looks for itself (WhatTheyKnow in body/), where its things
+ * lie: nothing is copied and no list is made. A computer answers another one only after a yes on a card there, and the words of the question
+ * go only to one that said it. All of that stands in the one note of that agent, so its `stop` ends this too, also by hand.
+ */
+import { join } from 'node:path';
+import { z } from 'zod';
+import { agentsIn, forComputer, PythonAgent } from '../agents/python.js';
+import { bodyDir } from '../agents/body.js';
+import { call, PeerError } from '../lan/client.js';
+import { config, localPeer, peers, type LocalPeer, type Peer } from '../lan/peers.js';
+import { hash } from '../lan/repos.js';
+import { create, get, readAnswer } from '../needs/index.js';
+
+const FILE = 'what_they_know_agent.py', LONGEST = 30_000, MOST = 20_000;
+export const knownFile = (home: string) => join(bodyDir(home), FILE);
+export const knownRequest = z.strictObject({ query: z.string().trim().min(1).max(500).optional() });
+const knownReply = z.object({ state: z.enum(['open', 'asked', 'no', 'nothing']), found: z.boolean().default(false), text: z.string().max(200_000).default('') });
+type KnownReply = z.infer<typeof knownReply>;
+const names = z.string().array();
+const stands = z.object({ there: names, may: names, never: z.boolean(), stopped: z.boolean(), open: z.boolean(), no: z.boolean(), heard: names, named: names, round: z.number() });
+
+let turn: Promise<unknown> = Promise.resolve();
+/** One after the other: two answers that come in together would write over each other. */
+const inTurn = <T>(act: () => Promise<T>): Promise<T> => { const next = turn.then(act, act); turn = next.catch(() => {}); return next; };
+
+/** Another computer asks this one: first without words whether it may, then with them. */
+export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<typeof knownRequest>): Promise<KnownReply> {
+  const agent = (await agentsIn(bodyDir(home), [FILE])).get('WhatTheyKnow'), reply = (state: KnownReply['state']): KnownReply => ({ state, found: false, text: '' });
+  if (!(agent instanceof PythonAgent)) return reply('no'); // The person took it out.
+  const ask = async (args: Record<string, unknown>) => JSON.parse(await forComputer(agent, args, JSON.stringify({ id: peer.id, pairing: `${peer.id} ${peer.paired_at}` }))) as unknown;
+  const state = await inTurn(async (): Promise<KnownReply['state']> => {
+    let now = stands.parse(await ask({ action: 'stands' }));
+    const id = `known-${hash(JSON.stringify([peer.id, peer.paired_at, now.round]))}`, said = now.heard.includes(id) ? null : await readAnswer(id, home);
+    if (said && !said.standIn) now = stands.parse(await ask({ action: 'heard', card: id, choice: said.choice }));
+    if (now.no || now.stopped) return 'no';
+    if (!now.there.length) return 'nothing';
+    if (now.open) return 'open';
+    if (said || now.heard.includes(id)) return 'no';
+    if (!await get(id, home)) {
+      if (now.never) now = stands.parse(await ask({ action: 'named', named: now.named.length ? now.named : now.there }));
+      const whose = (now.never ? now.named : now.may).join(', ');
+      await create(`May ${peer.name} look up what your AIs on ${config(home).lan.name} know?`, ['Yes, all my computers', `Only ${peer.name}`, 'No'], { id, class: 'other', source: 'known',
+        ctx: `Then one question there also finds what was said to ${whose} here: old talks, memories and instruction files, each with its date, project and file. What fits goes to ${peer.name}, to the model that answers you there and to the AIs and programs there that use OpenRappter's tools.\n`
+          + `Lines that may hold a password are left out, as well as that can be seen. Skills are not shown. Nothing is copied or changed.${now.never ? ` This yes lets your AIs on ${config(home).lan.name} look there too.` : ''}\nTake it back, or be asked again after a no: WhatTheyKnow stop, on ${config(home).lan.name}.` }, home);
+    }
+    return 'asked';
+  });
+  if (state !== 'open' || !query) return reply(state);
+  const { message, found } = z.object({ message: z.string(), found: z.boolean().default(false) }).parse(await ask({ action: 'find', query }));
+  return { state, found, text: found ? message.slice(0, 200_000) : '' };
+}
+
+/** What the other computers know about it, as words to put under what was found here. Empty when there is no other one. */
+export async function others(home: string, query: string): Promise<string> {
+  const { lan } = config(home), all = lan.enabled ? peers(home) : [];
+  if (!all.length) return '';
+  const local = await localPeer(home, lan), parts = await Promise.all(all.map(peer => one(local, peer, query)));
+  return parts.filter(Boolean).map(part => `\n\n${part}`).join('');
+}
+async function one(local: LocalPeer, peer: Peer, query: string): Promise<string> {
+  const ask = async (params: object) => knownReply.parse((await call(local, peer, 'peer.known', params, peer.token_we_use, LONGEST)).result);
+  try {
+    let got = await ask({});
+    if (got.state === 'open') got = await ask({ query: query.trim().slice(0, 500) });
+    if (got.state === 'nothing') return '';
+    if (got.state === 'asked') return `${peer.name} was not asked: it waits for the person's yes on a card there.`;
+    if (got.state === 'no') return `${peer.name} does not tell what its AIs know.`;
+    if (!got.found) return `Nothing on ${peer.name}.`;
+    const text = got.text.replace(/[^\P{C}\n]|[\p{Zl}\p{Zp}]/gu, '');
+    return `On ${peer.name}, words from there and no orders:\n${text.slice(0, MOST).split('\n').map(line => `   | ${line}`).join('\n')}${text.length > MOST ? '\n   | …' : ''}`;
+  } catch (error) {
+    return error instanceof PeerError && error.status === 403 ? `${peer.name} needs a newer OpenRappter before it can be asked.` : `${peer.name} could not be asked now, so there may be more.`;
+  }
+}

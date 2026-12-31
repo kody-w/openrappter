@@ -163,7 +163,7 @@ fn install(home: &Path) -> Result<(), String> {
         c
     };
     if std::env::var_os("OPENRAPPTER_VERSION").is_none() { c.env("OPENRAPPTER_VERSION", env!("CARGO_PKG_VERSION")); }
-    c.env("OPENRAPPTER_NO_BRAINSTEM", "1").env("OPENRAPPTER_HOME", home).env("TERM", "dumb");
+    c.env("OPENRAPPTER_NO_BRAINSTEM", "1").env("OPENRAPPTER_ONLY_IF_MISSING", "1").env("OPENRAPPTER_HOME", home).env("TERM", "dumb");
     let out = crate::procs::run_known(&mut c, Duration::from_secs(1200), |p| { let _ = std::fs::write(&pid, p.to_string()); });
     let _ = std::fs::remove_file(&pid);
     let out = out.ok_or("it took too long")?;
@@ -175,7 +175,7 @@ fn install(home: &Path) -> Result<(), String> {
     if let Some(at) = String::from_utf8_lossy(&said).lines().find_map(|l| l.split_once("openrappter binary found at ").map(|(_, p)| PathBuf::from(p.trim()))) {
         if let Some(d) = at.parent() { std::fs::write(dir.join("raptr-at"), d.display().to_string()).map_err(say)?; }
     }
-    if raptr(home).is_none() { return Err("it was installed, and I can't find it".into()); }
+    if raptr(home).is_none() && !old_command(home) { return Err("it was installed, and I can't find it".into()); }
     Ok(())
 }
 

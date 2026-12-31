@@ -111,6 +111,8 @@ export function ownsGatewayService(home: string) {
   return existsSync(file) && readFileSync(file, 'utf8') === unitContents(process.platform);
 }
 
+/** By this link systemd knows that it is on. */
+const wanted = (file: string) => join(dirname(file), 'default.target.wants', basename(file));
 export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
   if (platform !== 'win32') {
@@ -128,11 +130,12 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
           exec('systemctl', ['--user', 'daemon-reload']);
           // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
           exec('systemctl', ['--user', 'enable', file]);
-        } catch (error) { if (!existing) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
+        } catch (error) { if (!existing || (!existsSync(wanted(file)) && readFileSync(file, 'utf8') === contents)) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
-      if (platform === 'linux') exec('systemctl', ['--user', 'disable', ...(pack() ? ['--now'] : []), basename(file)]);
+      // Without a systemd that answers, what it keeps itself is taken away by hand.
+      if (platform === 'linux') try { exec('systemctl', ['--user', 'disable', ...(pack() ? ['--now'] : []), basename(file)]); } catch { rmSync(wanted(file), { force: true }); }
       if (platform === 'darwin' && pack()) {
         const domain = `gui/${process.getuid?.()}`;
         let loaded = true;

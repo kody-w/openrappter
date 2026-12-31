@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
-import { search } from './find.js';
+import { downloadsOnWindows, isMade, search } from './find.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -224,6 +224,14 @@ it('taken back, a room leaves nothing behind, also of who brought it no agent', 
   for (const name of ['mail', 'calendar']) put(`work/film/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Sort the e-mail\n---\nx`);
   expect(build(home, await look()).rooms).toHaveLength(1); expect(readdirSync(join(home, 'rappters')).filter(id => id.startsWith('film-room.')).some(id => !readdirSync(join(home, 'rappters', id, 'agents')).length)).toBe(true);
   undo(home); expect(readdirSync(join(home, 'rappters'))).toEqual([]);
+});
+it('knows the folder for downloads by any name, and when it was moved', async () => {
+  const at = ['T\u00e9l\u00e9chargements', 'downloads', 'OneDrive/Downloads', 'data/dl', 'work/site/downloads', 'work']; for (const [i, dir] of at.entries()) put(`${dir}/a${i}_agent.py`, agent(`A${i}`, 'Makes a video'));
+  put('.config/user-dirs.dirs', '# x\nXDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/T\u00e9l\u00e9chargements"\n'); if (!existsSync(join(root, 'Downloads'))) symlinkSync(join(root, 'data', 'dl'), join(root, 'Downloads'), 'junction');
+  const is = async () => (await search(root, { skip: [home], home: root })).found.filter(f => f.downloaded).map(f => f.name).sort();
+  const there = await is(); expect(there).toEqual(expect.arrayContaining(['a0_agent', 'a1_agent', 'a2_agent'])); expect(there).not.toContain('a4_agent'); expect(there).not.toContain('a5_agent'); if (process.platform === 'linux') expect(there).toContain('a3_agent');
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/"\n'); expect(await is()).not.toContain('a5_agent'); // That says: none.
+  expect(downloadsOnWindows('\r\nHKEY_CURRENT_USER\\x\r\n    {374}    REG_EXPAND_SZ    %USERPROFILE%\\My Files\r\n\r\n', 'C:\\u\\a')).toBe('C:\\u\\a\\My Files'); expect(downloadsOnWindows('ERROR', 'x')).toBeUndefined(); expect(isMade('.Trash-1000')).toBe(true);
 });
 it('what lies only in Downloads stays out where nobody looks at the plan, until it was chosen', async () => {
   put('work/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); put('Downloads/again/bill_agent.py', agent('Bill', 'Writes an invoice'));

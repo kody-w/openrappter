@@ -192,7 +192,9 @@ it('says what it left in Downloads, and makes nothing of it', async () => {
 });
 
 it('Enter alone, or a question nobody can answer, switches nothing on', async () => {
-  const asked: [string, unknown][] = []; await go({ found: { token: 't' }, say: ['hi', '', false, false], byDefault: (what, is) => asked.push([what, is]) }); expect(asked[0]).toEqual([expect.stringContaining('all that'), false]);
+  const asked: unknown[] = [], byDefault = (_: string, is: unknown) => asked.push(is), hands = { others: () => ['Codex'], running: async () => false };
+  expect((await go({ found: { token: 't' }, hands, byDefault })).did).toEqual(['done', 'not', 'done']); expect((await go({ found: { token: 't' }, hands: { ...hands, kept: () => true }, byDefault })).did).toEqual(['done', 'not', 'done']);
+  expect(asked).toEqual([false, false, false, false]);
 });
 
 it('is at hand in the other AIs after one yes, and never without it', async () => {

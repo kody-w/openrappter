@@ -308,7 +308,12 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('queues a vi
 it('leaves no unit file behind where systemd does not take it', () => {
   vi.stubEnv('HOME', root); vi.stubEnv('USERPROFILE', root); vi.stubEnv('XDG_CONFIG_HOME', root);
   expect(() => gatewayAutostart('on', 'linux', () => { throw new Error('no bus'); })).toThrow('no bus');
-  expect(existsSync(join(root, 'systemd/user/openrappter-gateway.service'))).toBe(false);
+  const file = join(root, 'systemd/user/openrappter-gateway.service'), deaf = () => { throw new Error('no bus'); }; expect(existsSync(file)).toBe(false);
+  // One that an older version left behind goes too, but not one that systemd has.
+  gatewayAutostart('on', 'linux', vi.fn()); expect(() => gatewayAutostart('on', 'linux', deaf)).toThrow('no bus'); expect(existsSync(file)).toBe(false);
+  gatewayAutostart('on', 'linux', vi.fn()); mkdirSync(join(root, 'systemd/user/default.target.wants')); writeFileSync(join(root, 'systemd/user/default.target.wants/openrappter-gateway.service'), '');
+  expect(() => gatewayAutostart('on', 'linux', deaf)).toThrow('no bus'); expect(existsSync(file)).toBe(true);
+  expect(gatewayAutostart('off', 'linux', deaf)).toContain('autostart off'); expect(existsSync(file)).toBe(false); expect(existsSync(join(root, 'systemd/user/default.target.wants/openrappter-gateway.service'))).toBe(false);
 });
 
 it.each([

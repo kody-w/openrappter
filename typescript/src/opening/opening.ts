@@ -238,7 +238,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
     }
     if (others.length) { const said = care ? hands.joinThem() : hands.notThem(); if (said) ui.say(said); }
   } else if (others.length) {
-    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too, and in those you add later? Then each finds what you told the others, once you allowed that.`);
+    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too, and in those you add later? Then each finds what you told the others, once you allowed that.`, false);
     if (join === null) return ui.bye(later);
     if (join) ui.say(hands.joinThem()); else { const wrong = hands.notThem(); if (wrong) ui.say(wrong); }
   }
@@ -246,7 +246,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   // Last, so that it starts with everything that is there by now.
   let runs = on;
   if (!on) {
-    stay ||= await ui.yes(`Shall I stay on in the background, also after a restart? Then I can ${reach}.`);
+    stay ||= await ui.yes(`Shall I stay on in the background, also after a restart? Then I can ${reach}.`, false);
     if (stay) {
       const s = ui.busy('Settling in');
       try {

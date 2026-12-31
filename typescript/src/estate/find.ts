@@ -1,9 +1,10 @@
 // Every agent.py and SKILL.md on this computer: which are the person's own, which are only copies. It reads and changes nothing.
 import { isCharacter } from '../gateway/traits.js';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { declaresAgent, readRegular } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
 import { keysIn, staysHome, type Key } from './keys.js';
@@ -34,7 +35,7 @@ const made = new Set(['synth', 'gens', 'generations', 'variants', 'mutants', 'ca
   'session-state', '.scratch', 'scratch', 'tmp', 'temp', '.work', 'bundles', 'snapshots', 'backups', 'archive', 'archives', 'recovery', 'checkpoints',
   'experiments', 'vendor', 'third_party', 'plugins', 'canaries', 'exhaust', 'frames', 'selfheal', 'extensions', 'pkg', 'trial', 'trials']);
 const numbered = /^(?:run|round|gen|trial|attempt|iter)[-_]?\d+$|^[\da-f]{7,40}$|\.app$|(?:^|[-_.])(?:backups?|baseline|wt|climbs?|bench|worktrees?)(?:[-_.]|$)/i;
-export const isMade = (folder: string) => made.has(folder) || numbered.test(folder);
+export const isMade = (folder: string) => made.has(folder) || numbered.test(folder) || folder.startsWith('.Trash-'); // The trash of another drive.
 
 const words = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 200);
 const quoted = (text: string, key: string) => words(new RegExp(`["']${key}["']\\s*:\\s*\\(?\\s*(["'])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`).exec(text)?.[2] ?? '');
@@ -76,12 +77,27 @@ function inRepo(dir: string): boolean {
   for (let at = dir; ; at = dirname(at)) { if (existsSync(join(at, '.git'))) return true; if (dirname(at) === at) return false; }
 }
 
+/** Where Windows keeps the downloads, as its registry says it. */
+export const downloadsOnWindows = (said: string, home: string) => /REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(said)?.[1].replace(/%USERPROFILE%/i, () => home);
+/** The folders downloads land in. Their name depends on the language, they can be moved, and they can be a link. */
+function downloads(home: string): (path: string) => boolean {
+  const asIs = (path: string) => process.platform === 'linux' ? path : path.toLowerCase(), folders = [join(home, 'Downloads')];
+  try { const named = /^\s*XDG_DOWNLOAD_DIR="(.+)"/m.exec(readFileSync(join(home, '.config', 'user-dirs.dirs'), 'utf8'))?.[1]; if (named) folders.push(resolve(named.replace(/^\$HOME/, () => home))); } catch { /* Not said. */ }
+  if (process.platform === 'win32' && home === userInfo().homedir) try {
+    const named = downloadsOnWindows(execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', '{374DE290-123F-4565-9164-39C4925E467B}'], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }), home); if (named) folders.push(resolve(named));
+  } catch { /* Then they are where they always are. */ }
+  for (const folder of [...folders]) try { folders.push(realpathSync(folder)); } catch { /* None there. */ }
+  // One that is the home itself, or holds it, says that there is no such folder.
+  const all = folders.map(folder => asIs(folder) + sep).filter(folder => !(asIs(home) + sep).startsWith(folder));
+  return path => all.some(folder => asIs(path).startsWith(folder)) || (path.startsWith(home + sep) && path.slice(home.length + 1).split(sep).slice(0, -1).slice(0, 2).some(name => name.toLowerCase() === 'downloads'));
+}
+
 /** Search `root`. `stop` ends it early: what was found until then is given back and said to be part of it. */
 export async function search(root: string, { stop, skip = [], home = userInfo().homedir, waiting: unchosen = new Map() }: { stop?: AbortSignal; skip?: string[]; home?: string; /** Files that wait for the person's choice, and their hash. */ waiting?: Map<string, string> } = {}): Promise<Search> {
   const start = Date.now(), skipped = new Set(skip);
   const all: Found[] = [], secrets: string[] = [], keys: Key[] = [], sent: string[] = [];
   let folders = 0, closed = 0;
-  const project = projectIn(home);
+  const project = projectIn(home), downloaded = downloads(home);
   // Always from the person's home folder, wherever the search began.
   const loose = new Set([home, join(home, 'Downloads'), join(home, 'Desktop')].filter(dir => !inRepo(dir)));
   const waiting = [root];
@@ -103,7 +119,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
         for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
         if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
-        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: downloaded(path), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };

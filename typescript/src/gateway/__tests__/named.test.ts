@@ -131,6 +131,15 @@ it('whoever was never loaded has a guid too once OpenRappter has started, keeps 
   expect(said.join('\n')).toContain(guid); expect(said.join('\n')).toContain(maker); expect(said.join('\n')).toContain('holds no guid');
 }, 60_000);
 
+it('whoever asks it, it works in its own room: what the main chat had it keep, it knows when it is named, and the other way round', async () => {
+  const ask = async (to: string, question: string) => JSON.parse(await new RappterAgent().execute({ to, question })) as { status: string; answer?: string };
+  lay('maker', 'Saw', "AzureFileStorageManager().write_file('cut.txt', 'oak'); return 'kept'"); answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The saw is blunt.' }), call('Saw', {}), { content: 'Noted.' });
+  expect(await ask('maker', 'Remember that the saw is blunt, and cut.')).toMatchObject({ status: 'success', answer: 'Noted.' });
+  expect(readFileSync(join(memoryOf(home, 'maker'), 'cut.txt'), 'utf8')).toBe('oak'); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('The saw is blunt.');
+  answers.push(call('ManageMemory', { memory_type: 'fact', content: 'The till is open.' })); await post({ user_input: 'keep it', user_guid: shop }); await ask('shop', 'And now?'); expect(prompt()).toContain('The till is open.'); expect(prompt()).not.toContain('The saw is blunt.');
+  expect(existsSync(join(home, 'brainstem', '.brainstem_data'))).toBe(false); // Nothing in what all agents of OpenRappter share.
+}, 60_000);
+
 it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {
   const film = guidOf(homeOf(home, 'film')); writeFileSync(join(home, 'souls', 'film.json'), JSON.stringify({ id: 'film', name: 'Film', description: 'x', room: ['film.maker'] }));
   expect(await post({ user_input: 'hi', user_guid: film })).toMatchObject({ status: 503, error: expect.stringContaining('Film is a room') });

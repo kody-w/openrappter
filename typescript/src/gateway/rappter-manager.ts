@@ -387,9 +387,9 @@ export class RappterSoul {
     const chain = [...(options?.chain ?? []), this.id];
 
     try {
-      // Whom it asks in turn works in a room of its own.
-      if (options?.named || inRoom.getStore()) return await inRoom.run(roomOf(this.home, this.id), () => this.think(message, start, chain, undefined, options?.named?.history));
-      if (this.config.agentsDir || this.config.skillsDir) return await this.inTurn(options?.sessionId, () => this.think(message, start, chain, options?.sessionId));
+      // It works in its own room, whoever asks: a call that names it, the main chat, a job, or another one that hands it something.
+      if (options?.named) return await inRoom.run(roomOf(this.home, this.id), () => this.think(message, start, chain, undefined, options.named!.history));
+      if (this.config.agentsDir || this.config.skillsDir) return await inRoom.run(roomOf(this.home, this.id), () => this.inTurn(options?.sessionId, () => this.think(message, start, chain, options?.sessionId)));
 
       // Route to the first available agent and execute
       const { limits } = this.traitsNow(), agentEntries = [...kept(this.agents, limits)];

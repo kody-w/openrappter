@@ -135,16 +135,33 @@ fn behind(theirs: &str, ours: &str) -> bool {
 /// that the person installed is theirs to update, and who switched updates off keeps them off.
 fn keep_pace(home: &Path, ours: &str) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    if !for_real() || !home.join("mind").join("gateway-brought").exists() || updates_off(home) { return; }
+    if !for_real() || !home.join("mind").join("gateway-brought").exists() || updates_off(home) || declined(home, ours) { return; }
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last.is_some_and(|t| t.elapsed() < LONGEST) { return; }
     *last = Some(Instant::now());
+    let (home, ours) = (home.to_path_buf(), ours.to_string());
+    std::thread::spawn(move || {
+        // Not into the middle of an answer: it comes when the gateway has had nothing to do for a while.
+        let mut quiet = 0;
+        for _ in 0..240 {
+            std::thread::sleep(Duration::from_secs(15));
+            quiet = if health(&home).is_some_and(|v| v["checks"]["busy"] == false) { quiet + 1 } else { 0 };
+            if quiet >= 2 { bring_along(&home, &ours); return; }
+        }
+    });
+}
+fn bring_along(home: &Path, ours: &str) {
     let Some(raptr) = raptr(home) else { return };
     let log = std::fs::create_dir_all(home.join("logs")).and_then(|_| std::fs::File::create(home.join("logs").join("gateway-update.log")));
     let Ok((out, err)) = log.and_then(|f| Ok((f.try_clone()?, f))) else { return };
     let mut c = ask_raptr(home, &raptr);
-    c.args(["update", "--to", ours]).env("OPENRAPPTER_HOME", home).stdin(Stdio::null()).stdout(out).stderr(err);
-    if let Ok(mut child) = crate::procs::own_group(&mut c).spawn() { std::thread::spawn(move || { let _ = child.wait(); }); }
+    c.args(["update", "--to", ours]).env("OPENRAPPTER_HOME", home).env("OPENRAPPTER_PORT", port(home).to_string()).stdin(Stdio::null()).stdout(out).stderr(err);
+    if let Ok(mut child) = crate::procs::own_group(&mut c).spawn() { let _ = child.wait(); }
+}
+/// "Not now" on the card for this release (update/package.ts) holds here too.
+fn declined(home: &Path, ours: &str) -> bool {
+    std::fs::read(home.join("update").join("state.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .is_some_and(|v| v["declined"].as_array().is_some_and(|a| a.iter().any(|d| d == ours)))
 }
 fn updates_off(home: &Path) -> bool {
     std::fs::read(home.join("config.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["update"]["mode"] == "off")
@@ -335,6 +352,9 @@ mod tests {
         assert!(!updates_off(&home));
         std::fs::write(home.join("config.json"), r#"{"update":{"mode":"off"}}"#).unwrap();
         assert!(updates_off(&home));
+        std::fs::create_dir_all(home.join("update")).unwrap();
+        std::fs::write(home.join("update/state.json"), r#"{"declined":["5.1.0"]}"#).unwrap();
+        assert!(declined(&home, "5.1.0") && !declined(&home, "5.2.0"));
         let _ = std::fs::remove_dir_all(&home);
     }
     #[test]

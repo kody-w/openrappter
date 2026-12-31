@@ -24,10 +24,10 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const called = () => existsSync(join(dir, 'called')) ? readFileSync(join(dir, 'called'), 'utf8') : '';
-async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void) {
+async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void, ...more: string[]) {
   const updater = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   await once(updater, 'spawn');
-  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts], { stdio: 'ignore', env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
+  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts, ...more], { stdio: 'ignore', env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
   const ended = once(it, 'exit');
   await new Promise(done => setTimeout(done, 1500));
   expect(called()).toBe('');
@@ -125,4 +125,13 @@ it('puts the dependencies back that belong to the old files', async () => {
   expect(readFileSync(join(ts, 'node_modules/is'), 'utf8')).toBe('old');
   expect(existsSync(join(ts, 'node_modules.previous'))).toBe(false);
   expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ seen: { x: 1 }, moving: { from: 'a'.repeat(40), to, lock: true } });
+});
+
+it('puts a copy from npm back that was cut short between its two moves, and starts nothing that did not run', async () => {
+  const over = await guard(updater => {
+    renameSync(ts, join(dir, '.openrappter-previous'));
+    updater.kill('SIGKILL');
+  }, 'files');
+  await over();
+  expect([existsSync(join(ts, 'dist/index.js')), called(), existsSync(join(home, 'update/guard'))]).toEqual([true, '', false]);
 });

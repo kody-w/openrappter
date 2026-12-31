@@ -1,13 +1,13 @@
 // An update stops the gateway and starts the new one itself. When the updater dies in between (the system ends it, somebody
 // closes its window), nobody else would: the services start a gateway again only after a crash. So the updater starts this
 // first (src/update/index.ts, guard). It does nothing as long as the updater lives, and goes when that says it is done.
-// Usage: node finish-update.cjs <pid of the updater> <id> <typescript folder>
+// Usage: node finish-update.cjs <pid of the updater> <id> <typescript folder> [files: put them back, and start nothing]
 const fs = require('node:fs');
 const { join } = require('node:path');
 const { connect } = require('node:net');
 const { spawnSync } = require('node:child_process');
 
-const [pid, id, ts] = process.argv.slice(2);
+const [pid, id, ts, only] = process.argv.slice(2);
 const home = process.env.OPENRAPPTER_HOME;
 const marker = join(home, 'update', 'guard');
 const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; } };
@@ -78,6 +78,7 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
     if (!fs.existsSync(modules)) fs.renameSync(`${modules}.failed`, modules);
     say(`The dependencies could not be put back yet: ${error.message}`);
   }
+  if (only === 'files') return void fs.rmSync(marker, { force: true }); // It did not run before either.
   // Was the old gateway told to stop? Then it is waited for. Without a word of that it may be stopping all the same, or just run on.
   const told = first?.id && fs.existsSync(join(home, `stop-${first.id}.json`));
   for (const until = Date.now() + (told ? 180_000 : old() ? 15_000 : 60_000); Date.now() < until && first && run()?.id === first.id; await sleep(500)) if (over()) return;

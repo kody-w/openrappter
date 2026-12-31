@@ -51,7 +51,7 @@ import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
 import { placeNames } from './names.js';
 import { plainHelp, sayWhatIsMissing } from './help.js';
-import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
+import { apart, registerToolsCommand, runTool, exitCode } from './cli/tools.js';
 import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
@@ -1083,8 +1083,11 @@ registerLoginCommand(program);
 registerGatewayCommand(program);
 registerDoctorCommand(program);
 program.command('status').description('Show status').option('--json', 'Print it as JSON, for a script or another AI').action(async (options: { json?: boolean }) => {
-  await registry.discoverAgents();
-  await statusCommand(options.json);
+  if (!options.json) { await registry.discoverAgents(); return statusCommand(); }
+  // Somebody's own agent can print while it loads.
+  let said = '';
+  await apart(async () => { await registry.discoverAgents(); await statusCommand(text => { said = text; }); });
+  console.log(said);
 });
 
 program
@@ -1157,7 +1160,8 @@ program
   });
 
 // Status command
-async function statusCommand(json = false): Promise<void> {
+/** `json`: takes it as JSON. Without, it is printed for a person. */
+async function statusCommand(json?: (text: string) => void): Promise<void> {
   const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
   let fault = await configFault();
@@ -1166,12 +1170,12 @@ async function statusCommand(json = false): Promise<void> {
   const env = await loadEnv();
 
   const hasTelegram = !!(env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
-  const { running, lines } = fault ? { running: false, lines: ['not known: the settings cannot be read'] } : await gatewayStatus();
+  const { running, sure, lines } = fault ? { running: false, sure: false, lines: ['not known: the settings cannot be read'] } : await gatewayStatus();
   const local = localSettings();
   if (json) {
     // An address can hold a key, so of a local model only its name is told.
-    return console.log(JSON.stringify({ version: VERSION, machine: fault ? null : thisMachine(), home: HOME_DIR, running: fault ? null : running, gateway: lines[0],
-      signed_in: !!signIn, ai_closed: closed ? saysClosed(closed) : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
+    return json(JSON.stringify({ version: VERSION, machine: fault ? null : thisMachine(), home: HOME_DIR, running: sure ? running : null, gateway: `${lines[0]}${running && !sure ? '. This home has no note of it, so it can be the one of another home' : ''}`,
+      signed_in: !!signIn, ai_closed_until: closed ? new Date(closed.until).toISOString() : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
       telegram: hasTelegram, setup_complete: !fault && !!config.setupComplete, settings_fault: fault ?? null, agents: agents.map((a: AgentInfo) => a.name) }, null, 2));
   }
 

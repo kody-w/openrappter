@@ -12,6 +12,8 @@ echo '{"action":"list"}' | raptr tools run Memory -
 raptr tools run Health --on RAPPTER-2            # on another computer of the pack
 ```
 
+In the status, `running` is `null` when nobody can know: something has the port and is silent, or this home has no note of the gateway that answers.
+
 ## What comes back
 
 One line of JSON on stdout and nothing else there. Notes for people go to stderr.

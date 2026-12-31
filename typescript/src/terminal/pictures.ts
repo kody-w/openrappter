@@ -8,7 +8,7 @@ import { isCommand } from '../tui/line.js';
 import { named } from './place.js';
 
 /** For one question, all together: what a model's service takes at once has to hold the conversation too. */
-const MOST = 900_000, SIDE = 1568;
+const MOST = 900_000, SIDE = 1568, LONGEST = 7900;
 const asks = /\.(?:png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i;
 /** By what is in it, for a name can lie. These four every service knows. */
 export function kindOf(bytes: Buffer): Picture['type'] | undefined {
@@ -20,7 +20,7 @@ export function kindOf(bytes: Buffer): Picture['type'] | undefined {
 }
 
 /** What a picture needs to be drawn. Everything else in it is a note, and nobody knows what those say. */
-const needed = { png: /^(?:[A-Z]...|tRNS|gAMA|cHRM|sRGB|iCCP|cICP|sBIT|pHYs|bKGD|acTL|fcTL|fdAT)$/, webp: /^(?:VP8[ LX]|ALPH|ANIM|ANMF|ICCP)$/ };
+const needed = { png: /^(?:IHDR|PLTE|IDAT|IEND|tRNS|gAMA|cHRM|sRGB|iCCP|cICP|sBIT|pHYs|bKGD|acTL|fcTL|fdAT)$/, webp: /^(?:VP8[ LX]|ALPH|ANIM|ANMF|ICCP)$/ };
 /** Only the picture: where and with what it was taken stays here. Undefined when it breaks off. */
 export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
   const parts: Buffer[] = [];
@@ -48,7 +48,7 @@ export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
     const all = Buffer.concat([bytes.subarray(0, 12), ...parts]); all.writeUInt32LE(all.length - 8, 4);
     return parts.length ? all : undefined;
   }
-  if (type !== 'image/jpeg') return bytes;
+  if (type === 'image/gif') return bareGif(bytes);
   let turned = 1;
   for (let at = 2; at + 4 <= bytes.length;) {
     if (bytes[at] !== 0xff) return undefined;
@@ -63,10 +63,44 @@ export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
     }
     if (next > bytes.length) return undefined;
     if (mark === 0xe1) turned = whichWay(bytes.subarray(at + 4, next)) ?? turned;
-    else if (mark < 0xe0 || mark === 0xe0 || mark === 0xee || (mark === 0xe2 && bytes.toString('latin1', at + 4, at + 15) === 'ICC_PROFILE')) parts.push(bytes.subarray(at, next)); // How to draw it, and its colours.
+    else if (mark < 0xe0 || (mark === 0xe0 && bytes.toString('latin1', at + 4, at + 8) === 'JFIF') || mark === 0xee || (mark === 0xe2 && bytes.toString('latin1', at + 4, at + 15) === 'ICC_PROFILE')) parts.push(bytes.subarray(at, next)); // How to draw it, and its colours.
     at = next;
   }
   return undefined;
+}
+function bareGif(bytes: Buffer): Buffer | undefined {
+  const table = (flags: number) => flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+  let at = 13 + table(bytes[10] ?? 0), drawn = false; const parts = [bytes.subarray(0, at)];
+  while (at < bytes.length) {
+    const from = at, kind = bytes[at];
+    if (kind === 0x3b) return drawn ? Buffer.concat([...parts, bytes.subarray(at, at + 1)]) : undefined; // What stands behind the end is no picture.
+    if (kind === 0x2c) at += 11 + table(bytes[at + 9] ?? 0); else if (kind === 0x21) at += 2; else return undefined;
+    for (; bytes[at]; at += bytes[at] + 1); // Its pieces, up to an empty one.
+    if (++at > bytes.length) return undefined;
+    if (kind === 0x2c) drawn = true;
+    if (kind === 0x2c || bytes[from + 1] === 0xf9 || /^(?:NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(bytes.toString('latin1', from + 3, from + 14))) parts.push(bytes.subarray(from, at)); // How long each is shown, and how often. Not the words.
+  }
+  return undefined;
+}
+/** Its longer side. A model's service refuses one with very many points in a row, however few bytes it has. */
+export function longSide(bytes: Buffer, type: Picture['type']): number {
+  try {
+    if (type === 'image/png') return Math.max(bytes.readUInt32BE(16), bytes.readUInt32BE(20));
+    if (type === 'image/gif') return Math.max(bytes.readUInt16LE(6), bytes.readUInt16LE(8));
+    if (type === 'image/webp') {
+      const kind = bytes.toString('latin1', 12, 16);
+      if (kind === 'VP8X') return 1 + Math.max(bytes.readUIntLE(24, 3), bytes.readUIntLE(27, 3));
+      if (kind === 'VP8L') { const both = bytes.readUInt32LE(21); return 1 + Math.max(both & 0x3fff, (both >>> 14) & 0x3fff); }
+      return Math.max(bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff);
+    }
+    for (let at = 2; at + 9 <= bytes.length;) {
+      const mark = bytes[at + 1];
+      if (mark === 0xff) { at++; continue; }
+      if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) return Math.max(bytes.readUInt16BE(at + 5), bytes.readUInt16BE(at + 7));
+      at += 2 + bytes.readUInt16BE(at + 2);
+    }
+  } catch { /* It breaks off: `bare` tells. */ }
+  return 0;
 }
 function whichWay(notes: Buffer): number | undefined {
   try {
@@ -96,15 +130,16 @@ export async function picturesIn(text: string, cwd = process.cwd(), signal?: Abo
       const info = statSync(path);
       if (!info.isFile()) continue;
       let bytes: Buffer | undefined = info.size <= 50_000_000 ? readFileSync(path) : undefined;
-      if (bytes && (!kindOf(bytes) || bytes.length > Math.min(room, 500_000))) {
+      const now = bytes && kindOf(bytes);
+      if (bytes && (!now || bytes.length > Math.min(room, 500_000) || longSide(bytes, now) > LONGEST)) {
         const small = await smaller(path, SIDE, signal);
         bytes = small && small.length > room ? await smaller(path, SIDE / 2, signal) : small ?? bytes;
       }
-      const type = bytes && kindOf(bytes);
+      const type = bytes && kindOf(bytes), long = bytes && type ? longSide(bytes, type) > LONGEST : false;
       if (bytes && type) bytes = bare(bytes, type);
       if (!type) along.not.push({ path, why: 'it is no picture a model can read' });
       else if (!bytes) along.not.push({ path, why: 'it is damaged' }); // Its service would refuse the whole question.
-      else if (bytes.length > room) along.not.push({ path, why: along.pictures.length ? 'together they are too large' : 'it is too large' });
+      else if (long || bytes.length > room) along.not.push({ path, why: !long && along.pictures.length ? 'together they are too large' : 'it is too large' });
       else { room -= bytes.length; along.pictures.push({ type, data: bytes.toString('base64') }); along.seen.push(path); }
     } catch (error) { along.not.push({ path, why: (error as Error).message }); }
   }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { bare, dropped, kindOf, picturesIn } from './pictures.js';
+import { bare, dropped, kindOf, longSide, picturesIn } from './pictures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let dir: string; const at = (name: string) => join(dir, name);
@@ -53,4 +53,17 @@ it('knows pictures that were dragged into the window, and leaves every other pas
   for (const text of ['a.png', at('gone.png'), `${at('a.png')}\nmore`, `${at('a.png')} and more`, 'some words', at('.'), '', "it's /x"]) expect(dropped(text, dir)).toBe(text);
   expect(dropped(at('a.png'), dir, '/a/b.txt and ')).toBe(`@"${at('a.png')}" `);
   for (const before of ['!ls ', '/tools ', ' !']) expect(dropped(at('a.png'), dir, before)).toBe(at('a.png'));
+});
+
+it('takes the words out of a GIF, and takes no other file for one', () => {
+  const gif = (...more: string[]) => Buffer.from(['474946383961', '01000100800000', '000000ffffff', ...more].join(''), 'hex'), frame = '2c000000000100010000' + '02' + '024401' + '00', slow = '21f9040500000000', again = '21ff0b' + Buffer.from('NETSCAPE2.0').toString('hex') + '0301000000', words = '21fe03' + Buffer.from('GPS').toString('hex') + '00';
+  expect(bare(gif(words, again, slow, frame, words, '3b', '475053'), 'image/gif')).toEqual(gif(again, slow, frame, '3b'));
+  for (const wrong of [Buffer.from('GIF89a my diary, and what I think of GPS'), gif('3b'), gif(frame), gif(words, frame).subarray(0, 40), Buffer.from('GIF89a')]) expect(bare(wrong, 'image/gif')).toBeUndefined();
+});
+
+it('knows how long a picture is, and shows none that a service would refuse for that', async () => {
+  const wide = Buffer.from(png); wide.writeUInt32BE(12_000, 20); writeFileSync(at('tall.png'), wide); expect(longSide(png, 'image/png')).toBe(1); expect(longSide(wide, 'image/png')).toBe(12_000);
+  expect(longSide(Buffer.from('ffd8ffe000040000ffc0001108012c0190', 'hex'), 'image/jpeg')).toBe(400); expect(longSide(Buffer.from('4749463839611027e803', 'hex'), 'image/gif')).toBe(10_000);
+  const web = Buffer.alloc(40); web.write('RIFF'); web.write('WEBPVP8X', 8); web.writeUIntLE(8999, 24, 3); expect(longSide(web, 'image/webp')).toBe(9000); expect(longSide(Buffer.from('ffd8', 'hex'), 'image/jpeg')).toBe(0);
+  const { pictures, not } = await picturesIn('@tall.png', dir); for (const one of pictures) expect(longSide(Buffer.from(one.data, 'base64'), one.type)).toBeLessThan(2000); expect(pictures.length + not.length).toBe(1);
 });

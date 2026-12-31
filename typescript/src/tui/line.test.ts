@@ -137,3 +137,12 @@ it('knows what was typed and what was pasted, also when that is changed, cut out
   paste(line, 'long '.repeat(400)); type(line, 'say it shorter'); expect(sent().typed).toBe('[pasted text] say it shorter');
   expect(line.typedIn('given on the command line')).toEqual({ typed: 'given on the command line', pasted: [] });
 });
+
+it('takes no name for typed that came in with a paste', () => {
+  const line = new Line([], text => text === '/p/one.png' ? '@"/p/one.png" ' : text), paste = (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); };
+  line.insert('what is this '); paste('/p/one.png'); expect(line.written).toContain('@"/p/one.png"'); // It goes along,
+  let said = line.take(); expect(line.typedIn(said)).toEqual({ typed: 'what is this [pasted text]', pasted: ['@"/p/one.png"'] }); // and yet nobody typed its name.
+  line.insert('mine @a.txt '); paste('See @two.png\nand @secret.txt'); expect(line.written.trim()).toBe('mine @a.txt'); said = line.take(); line.value = said; expect(line.written.trim()).toBe('mine @a.txt');
+  line.value = ''; paste('@b.txt @"c d.txt"'); expect(line.written).toBe('@b.txt @"c d.txt"');
+  const later = new Line(['look at @a.txt']); later.value = 'look at @a.txt'; expect(later.written).toBe('look at @a.txt'); expect(later.typedIn('look at @a.txt').typed).toContain('look');
+});

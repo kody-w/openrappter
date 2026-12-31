@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { OWN, askedIn, cancels, isReminder, lastSaid, moves, reminders, snoozes, spoken, timerFrom } from './reminders.js';
+import { OWN, askedIn, cancels, isReminder, lastSaid, moves, rests, reminders, snoozes, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
@@ -224,7 +224,8 @@ const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminder
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
-  const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : snoozes(text) && lastSaid(askedIn.getStore() ?? OWN) ? { action: 'snooze', query: text } : moves(text, reminders(askedIn.getStore())) ? { action: 'move', query: text } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
+  const rest = rests(text, reminders(askedIn.getStore()));
+  const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : snoozes(text) && lastSaid(askedIn.getStore() ?? OWN) ? { action: 'snooze', query: text } : moves(text, reminders(askedIn.getStore())) ? { action: 'move', query: text } : rest ? { action: rest.back ? 'resume' : 'pause', query: text } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
     : LIST.test(text) ? { action: 'list' } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }

@@ -7,7 +7,7 @@ import { scheduler } from '../agents/CronAgent.js';
 import { asked, reminded } from './plain.js';
 import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { alarmFrom, askedIn, everyFrom, movedTo, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
+import { afterRest, alarmFrom, askedIn, everyFrom, movedTo, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
 const pack = vi.hoisted(() => ({ asks: false }));
@@ -314,6 +314,31 @@ describe('a reminder', () => {
   ])('moves one at %s to "%s"', (from, to, then) => { const [h, m] = from.split(':').map(Number), it = movedTo({ due: new Date(2026, 11, 30, h, m).toISOString() }, to, now); expect(typeof it === 'object' ? at(it.when) : it).toBe(then); });
   it.each([['midnight', 'every Saturday at 12:00 AM'], ['1 at night', 'every Saturday at 1:00 AM'], ['9', 'every Friday at 9:00 PM'], ['every Monday', 'every Monday at 8:00 PM'], ['every Monday to Friday at 7am', 'every weekday at 7:00 AM']])('moves one that comes every Friday at 8 PM to "%s"', (to, then) => {
     const it = movedTo({ due: new Date(2027, 0, 1, 20).toISOString(), every: { days: [5], at: 1200 } }, to, now); expect(typeof it === 'object' && it.every ? spokenOf({ due: '', every: it.every }) : it).toBe(then); });
+
+  const pill = { id: 'abc123', what: 'take the pill', text: '', set: '', channel: 'a', conversationId: 'b', sessionId: 'c', every: { days: [0, 1, 2, 3, 4, 5, 6], at: 1200 } }; // Every day at 8 PM, next today.
+  it.each([
+    ['once', '2026-12-30 20:00'], ['today', '2026-12-30 20:00'], ['just today', '2026-12-30 20:00'], ['tonight', '2026-12-30 20:00'], ['tomorrow', 'before'], ['on Friday', 'before'], ['on Tuesday', '2026-12-30 20:00'],
+    ['until tomorrow', '2026-12-30 20:00'], ['until Monday', '2027-1-4 20:00'], ['till January 5', '2027-1-5 20:00'], ['until Friday at 9pm', '2027-1-2 20:00'], ['until 9pm', '2026-12-30 20:00'],
+    ['for 3 days', '2027-1-1 20:00'], ['for a week', '2027-1-5 20:00'], ['for two weeks', '2027-1-12 20:00'], ['for a few days', '2027-1-1 20:00'], ['for an hour', '2026-12-29 20:00'], ['for 6 hours', '2026-12-30 20:00'], ['until the cows come home', undefined], ['', undefined],
+  ])('leaves a daily one out "%s"', (how, then) => { const it = afterRest({ ...pill, due: new Date(2026, 11, 29, 20).toISOString() }, how, now); expect(it instanceof Date ? at(it) : it).toBe(then); });
+
+  it('pauses and goes on with one that comes again', async () => {
+    await say({ action: 'set', query: 'remind me every day at 8pm to take the pill' }); await say({ action: 'set', query: 'remind me tomorrow at 9 to call the bank' });
+    const ask = async (words: string) => { const did = await reminded(words, tools); return did && JSON.parse(did).message as string; }, list = async () => (await say({ action: 'list' })).message;
+    expect(await ask('skip my pill reminder tomorrow')).toContain('It comes before that, today at 8:00 PM'); expect(await list()).not.toContain('paused');
+    expect(await ask('Skip my pill reminder today, please')).toBe('The next time I will remind you is tomorrow at 8:00 PM: take the pill'); expect(await list()).toContain('every day at 8:00 PM, paused until tomorrow at 8:00 PM: take the pill');
+    expect(await ask('skip my pill reminder today')).toContain('It does not come before tomorrow at 8:00 PM anyway');
+    expect(await ask('skip the next pill reminder')).toContain('Thursday, December 31 at 8:00 PM'); expect(await ask('pause the reminder about the pill until Monday')).toContain('Monday, January 4, 2027 at 8:00 PM');
+    expect(await ask('move my pill reminder to 9')).toContain('every day at 9:00 PM, paused until Monday, January 4, 2027 at 9:00 PM'); // Moving it does not wake it.
+    const sent: string[] = []; const go = (when: Date) => handOver((_, says) => { sent.push(says); return true; }, () => {}, when);
+    go(new Date(2027, 0, 3, 22)); expect(sent.filter(one => one.includes('pill'))).toHaveLength(0); expect(await ask('resume my pill reminder')).toContain('every day at 9:00 PM again: take the pill\nThe next time is today at 9:00 PM');
+    expect(await list()).not.toContain('paused'); go(new Date(2026, 11, 29, 21, 0, 5)); expect(sent.filter(one => one.includes('pill'))).toHaveLength(1);
+    expect(await ask('pause my pill reminder')).toContain('Until when? Nothing was changed yet');
+    await say({ action: 'set', query: 'remind me tomorrow at 9 to call the bank' }); expect(await ask('pause my bank reminder until Friday')).toContain('This one comes only once');
+    await say({ action: 'set', query: 'remind me every Monday at 7 to water the plants' }); expect(await ask('pause the reminder until Friday')).toContain('Which one?'); expect(await ask('pause my dog reminder')).toContain('There is no such reminder');
+    const { id } = reminders().find(it => it.what.includes('plants'))!; expect((await say({ action: 'pause', id, when: 'once' })).message).toContain('January 11'); expect((await say({ action: 'resume', id })).message).toContain('January 4');
+    for (const words of ['pause the music', 'pause all my reminders', 'resume the reminder service', 'skip the reminder emails', 'pause my reminder app until Monday', 'skip this step', 'resume my alarm clock project']) expect(await ask(words), words).toBeUndefined();
+  });
 
   it('sets a new one where a new one is meant, also beside others', async () => {
     await say({ action: 'set', query: 'set an alarm for 6am' }); const ask = async (words: string) => JSON.parse((await reminded(words, tools))!).message as string;

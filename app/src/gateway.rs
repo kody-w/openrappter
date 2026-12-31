@@ -61,7 +61,16 @@ fn old_command(home: &Path) -> bool {
     let script = |p: &PathBuf| { let mut two = [0u8; 2]; std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut two)).is_ok() && &two == b"#!" };
     if cfg!(windows) { !commands(home, &["openrappter.cmd"]).is_empty() } else { commands(home, &["openrappter"]).iter().any(script) }
 }
-fn commands(home: &Path, names: &[&str]) -> Vec<PathBuf> {
+fn commands(home: &Path, names: &[&str]) -> Vec<PathBuf> { places(home).iter().flat_map(|d| names.iter().map(|n| d.join(n))).filter(|p| p.is_file()).collect() }
+/// It is a script for Node.js, which lies in one of the same folders. An app opened by a click has neither on its path.
+fn ask_raptr(home: &Path, raptr: &Path) -> Command {
+    let mut c = Command::new(raptr);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let all = raptr.parent().map(PathBuf::from).into_iter().chain(places(home)).chain(std::env::split_paths(&path));
+    if let Ok(p) = std::env::join_paths(all) { c.env("PATH", p); }
+    c
+}
+fn places(home: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![home.join("node").join("bin")];
     // A trial home knows only its own, unless a proof asks for more.
     if for_real() {
@@ -72,7 +81,7 @@ fn commands(home: &Path, names: &[&str]) -> Vec<PathBuf> {
         // Where the installer said it is, when Node.js came from somewhere else.
         dirs.extend(std::fs::read_to_string(home.join("mind").join("raptr-at")).ok().map(|d| PathBuf::from(d.trim())));
     }
-    dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).filter(|p| p.is_file()).collect()
+    dirs
 }
 
 /// Whether the gateway is the one mind here: switched on, and there. A computer that has none yet gets it off to the side,
@@ -83,20 +92,21 @@ pub fn in_use(home: &Path) -> bool {
     let ours = env!("CARGO_PKG_VERSION");
     if let Some(v) = health(home) { return !before_one(v["version"].as_str().unwrap_or(""), ours); }
     // One that sleeps is asked for its version before it is woken: an older one is not started, told or given anything.
-    if let Some(r) = raptr(home) { return !before_one("4", ours) || version(&r).is_some_and(|v| !before_one(&v, ours)); }
+    if let Some(r) = raptr(home) { return !before_one("4", ours) || version(home, &r).is_some_and(|v| !before_one(&v, ours)); }
     if !old_command(home) { bring_it(home); }
     false
 }
 /// What it says of itself, asked once for each file as it is, and again after a while when it could not say.
-fn version(raptr: &Path) -> Option<String> {
+fn version(home: &Path, raptr: &Path) -> Option<String> {
     type Said = (PathBuf, Option<std::time::SystemTime>, Option<String>, Instant);
     static SAID: Mutex<Option<Said>> = Mutex::new(None);
     let real = raptr.canonicalize().unwrap_or_else(|_| raptr.into());
     let when = std::fs::metadata(&real).and_then(|m| m.modified()).ok();
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((p, w, v, at)) = &*said { if *p == real && *w == when && (v.is_some() || at.elapsed() < REST) { return v.clone(); } }
-    let out = crate::procs::run_within(Command::new(raptr).arg("--version"), Duration::from_secs(20)).filter(|o| o.status.success());
+    let out = crate::procs::run_within(ask_raptr(home, raptr).arg("--version"), Duration::from_secs(20)).filter(|o| o.status.success());
     let v = out.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().rev().map(|l| l.trim().trim_start_matches('v').to_string()).find(|l| l.starts_with(|c: char| c.is_ascii_digit()) && l.contains('.')));
+    if v.is_none() { eprintln!("openrappter: {} does not say its version, so the gateway is not used", raptr.display()); }
     *said = Some((real, when, v.clone(), Instant::now()));
     v
 }
@@ -179,7 +189,7 @@ fn awake(home: &Path) -> bool {
     if tried.is_some_and(|t| t.elapsed() < REST) || !for_real() { return false; }
     *tried = Some(Instant::now());
     let Some(raptr) = raptr(home) else { return false };
-    let Ok(mut c) = Command::new(raptr).args(["gateway", "start"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    let Ok(mut c) = ask_raptr(home, &raptr).args(["gateway", "start"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
     let end = Instant::now() + START;
     while Instant::now() < end {
         if health(home).is_some() { *tried = None; let _ = c.try_wait(); return true; }
@@ -268,9 +278,12 @@ mod tests {
         let bin = home.join("node/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let put = |name: &str, text: &str| { let p = bin.join(name); let _ = std::fs::remove_file(&p); std::fs::write(&p, text).unwrap(); std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap(); p };
-        assert_eq!(version(&put("raptr", "#!/bin/sh\necho 3.9.1\n")).as_deref(), Some("3.9.1"));
-        assert_eq!(version(&put("raptr-5", "#!/bin/sh\necho 'something else'\necho v5.0.0\n")).as_deref(), Some("5.0.0"));
-        assert_eq!(version(&put("raptr-broken", "#!/bin/sh\nexit 1\n")), None);
+        assert_eq!(version(&home, &put("raptr", "#!/bin/sh\necho 3.9.1\n")).as_deref(), Some("3.9.1"));
+        assert_eq!(version(&home, &put("raptr-5", "#!/bin/sh\necho 'something else'\necho v5.0.0\n")).as_deref(), Some("5.0.0"));
+        assert_eq!(version(&home, &put("raptr-broken", "#!/bin/sh\nexit 1\n")), None);
+        // Node.js beside it, and on no path of ours.
+        put("only-here", "#!/bin/sh\necho 5.0.1\n");
+        assert_eq!(version(&home, &put("raptr-node", "#!/usr/bin/env only-here\n")).as_deref(), Some("5.0.1"));
         assert!(!old_command(&home));
         std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.join("openrappter")).unwrap();
         assert!(!old_command(&home));
@@ -294,7 +307,10 @@ mod tests {
         assert!(!home.join("mind").exists());
         // Its own copy is found.
         std::fs::create_dir_all(home.join("node/bin")).unwrap();
-        std::fs::write(home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" }), "").unwrap();
+        // It says its version, as the real one does.
+        let its = home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" });
+        std::fs::write(&its, if cfg!(windows) { "@echo 5.0.0\r\n" } else { "#!/bin/sh\necho 5.0.0\n" }).unwrap();
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&its, std::fs::Permissions::from_mode(0o755)).unwrap(); }
         assert!(in_use(&home));
         let _ = std::fs::remove_dir_all(&home);
     }

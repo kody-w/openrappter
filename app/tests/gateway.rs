@@ -45,7 +45,10 @@ fn rig(name: &str, running: bool) -> Rig {
     std::fs::write(home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
     // It is installed here, whether it runs or not.
     std::fs::create_dir_all(home.join("node/bin")).unwrap();
-    std::fs::write(home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" }), "").unwrap();
+    // It says its version, as the real one does.
+    let its = home.join("node/bin").join(if cfg!(windows) { "raptr.cmd" } else { "raptr" });
+    std::fs::write(&its, if cfg!(windows) { "@echo 5.0.0\r\n" } else { "#!/bin/sh\necho 5.0.0\n" }).unwrap();
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&its, std::fs::Permissions::from_mode(0o755)).unwrap(); }
     if running {
         let (off, called) = mpsc::channel::<()>();
         let called = Arc::new(Mutex::new(called));

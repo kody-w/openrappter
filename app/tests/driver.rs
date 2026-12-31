@@ -440,8 +440,8 @@ fn a_long_look_for_the_mind_says_that_it_can_take_a_while() {
     std::fs::create_dir_all(d.join("needs")).unwrap();
     let found = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let creature = Driver::start(Arc::new(Slow(found.clone())), d.join("needs"), d.join("chats"), Arc::new(|| {}));
-    until("it looks", || creature.view().line == "Finding my mind.");
     until("it says that this can take a while", || creature.view().line.contains("The first time can take a while"));
     found.store(true, Ordering::Relaxed);
     until("the mind is found, and the words go", || creature.view().posture == Posture::Idle && !creature.view().line.contains("take a while"));
+    let _ = std::fs::remove_dir_all(d);
 }

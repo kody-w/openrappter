@@ -1091,7 +1091,12 @@ fn refresh(a: &mut App, focus: bool) {
         return;
     }
     a.steady.shown_need = next; a.steady.card = v.need.clone().filter(|_| a.perm.is_none()); // A permission is drawn over it.
-    let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_else(|| a.draft.clone());
+    // What they are typing: in the box itself while that is on the screen, else what the drawn card told of each letter.
+    let seen = a.input.as_ref().filter(|t| t.window().is_some()).map(|t| t.stringValue().to_string());
+    if let Some(t) = seen { a.draft = t; }
+    let keep = a.draft.clone();
+    // They have the box in use: a redraw gives it the keyboard back, or the next letters go nowhere.
+    let typing = a.input.is_some() && a.panel.isVisible() && a.panel.isKeyWindow();
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
@@ -1242,7 +1247,9 @@ fn refresh(a: &mut App, focus: bool) {
             parts.push(view_of(q));
             spec.push(serde_json::json!({"kind": "label", "text": a.asked, "size": 13, "tone": "secondary", "lines": 2}));
         }
-        if v.posture == Posture::Thinking { put_label(&mut parts, &mut spec, "Thinking\u{2026}", 13.0, false, 1); }
+        // It thinks about no question of theirs (they can still type one): then it looks for its mind, and says so.
+        let busy = if v.accepts_input && worth_showing(&line) { line.as_str() } else { "Thinking\u{2026}" };
+        if v.posture == Posture::Thinking { put_label(&mut parts, &mut spec, busy, 13.0, false, 2); }
         else if worth_showing(&line) {
             put_label(&mut parts, &mut spec, &line, 14.0, false, 10);
             // The page that came with this answer, drawn under it (ui_page.rs). The words stay: they are the answer.
@@ -1265,7 +1272,7 @@ fn refresh(a: &mut App, focus: bool) {
     if let Some((t, at)) = &a.rec_saved { if at.elapsed().as_secs() < 20 { let t = t.clone(); put_label(&mut parts, &mut spec, &t, 12.0, false, 2); } else { a.rec_saved = None; } }
     if openrappter::trace::on() { openrappter::trace::card(&serde_json::json!({"need": v.need.as_ref().map(|n| &n.id), "line": v.line, "pinned": a.pinned, "parts": spec})); }
     // The HTML card: the shell draws every part (the past-asks view, already HTML, sits above it).
-    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus)); v } else { parts };
+    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus || (typing && a.input.is_some()))); v } else { parts };
     let views = NSArray::from_retained_slice(&parts);
     let stack = NSStackView::stackViewWithViews(&views, mtm());
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -1305,7 +1312,8 @@ fn refresh(a: &mut App, focus: bool) {
         else if let (true, Some(w)) = (html, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
     } else {
         a.panel.orderFrontRegardless();   // seen, but the keyboard stays where the person is working
-        if let (Some(t), true) = (&a.input, a.panel.isKeyWindow()) { a.panel.makeFirstResponder(Some(t)); }
+        if let (Some(t), true) = (a.input.as_ref().filter(|_| !html), a.panel.isKeyWindow()) { a.panel.makeFirstResponder(Some(t)); }
+        else if let (true, true, Some(w)) = (html && a.input.is_some(), typing, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
     }
 }
 
@@ -1671,7 +1679,7 @@ fn check_layers_and_updates() {
 /// "Name me…": the box opens with the start of the line already typed; the person adds the name and presses Return.
 fn name_me(a: &mut App) {
     open_box(a);
-    match a.input.clone() { Some(t) => t.setStringValue(&NSString::from_str("Call yourself ")), None => { a.draft = "Call yourself ".into(); a.shown.clear(); refresh(a, true); } }
+    match a.input.clone().filter(|t| t.window().is_some()) { Some(t) => t.setStringValue(&NSString::from_str("Call yourself ")), None => { a.draft = "Call yourself ".into(); a.shown.clear(); refresh(a, true); } }
 }
 
 /// "What I remember about you": the fact book, opened in TextEdit, one fact per line, to read and fix.

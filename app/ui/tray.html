@@ -456,7 +456,9 @@
       focusInput: function () {
         if (!root) return;
         var f = root.querySelector("input.tf-input:not(:disabled)");
-        if (f) f.focus();
+        if (!f || document.activeElement === f) return;
+        f.focus();
+        f.setSelectionRange(f.value.length, f.value.length);
       }
     };
     if (!root) return api;

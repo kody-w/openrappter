@@ -273,7 +273,7 @@ import health_agent as h
 ${crontab()}
 h.said = lambda *a: None
 ${before}
-print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return r.stdout; };
+print(json.loads(h.HealthAgent().perform())["message"])`], { encoding: 'utf8' }); expect(r.status, r.stderr).toBe(0); return r.stdout.replace(/\r\n/g, '\n'); };
   expect(look('sys.platform = "win32"\nif hasattr(os, "getloadavg"): del os.getloadavg')).toMatch(/^Disk: [^]*Not looked at, this computer does not tell me: load, memory, background jobs\./);
   const linux = 'sys.platform = "linux"\nos.getloadavg = lambda: (0.5, 0, 0)\nh.shutil.which = lambda c: c\n';
   expect(look(linux)).toContain('does not tell me: memory, background jobs.'); // No session to ask.

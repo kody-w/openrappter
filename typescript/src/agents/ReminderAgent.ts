@@ -58,8 +58,8 @@ export class ReminderAgent extends BasicAgent {
     if (timer === 'when') return say('error', { message: 'For how long, or for when? Nothing was set yet. Say it in one sentence: set a timer for 5 minutes' });
     if (timer === 'short') return say('error', { message: 'I look at the clock only every few seconds, so a minute is the shortest. Nothing was set.' });
     const first = timer ?? (what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined);
-    const often = timer || first && typeof first === 'object' && first.when ? undefined : everyFrom(what && when ? `remind me ${when} to ${what}` : query ?? '');
-    const it = often ?? first, every = typeof often === 'object' ? often.every : undefined;
+    const often = timer || first && typeof first === 'object' && first.when ? undefined : what && when ? everyFrom(`remind me ${when} to do it`) : everyFrom(query ?? '');
+    const it = typeof often === 'object' && what && when ? { ...often, what } : often ?? first, every = typeof often === 'object' ? often.every : undefined;
     if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
     if (it === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: at 6:30 am' });
     if (it === 'again') return say('error', { message: 'I can remind you once, every day, or on set days of the week, but not in this way, so nothing was set. For example: remind me every Monday at 9 am to water the plants. For anything else there are scheduled jobs: see Scheduled jobs on the web page.' });

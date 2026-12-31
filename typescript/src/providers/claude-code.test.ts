@@ -117,8 +117,16 @@ it.skipIf(windows)('the next one stands ready, was told nothing, and goes when n
 it.skipIf(windows)('stands ready before the question is there, is not told what is being written, and only for the person at the terminal', async () => {
   const starts = () => existsSync(join(dir, 'starts')) ? readFileSync(join(dir, 'starts'), 'utf8').trim().split('\n').length : 0, system: Message = { role: 'system', content: 'Be kind' }, options = { model: 'claude:opus', tools: [shell] };
   claude([part('{"say":"Hi'), { type: 'result', structured_output: { say: 'Hi', tool_calls: [] } }]);
-  await expect(readyClaude([system], options)).rejects.toThrow('only the person at this computer'); expect(starts()).toBe(0);
-  await atTerminal.run(true, () => readyClaude([system, { role: 'user', content: 'half a sen' }], options)); await vi.waitFor(() => { expect(starts()).toBe(1); }, { timeout: 5000 }); expect(existsSync(join(dir, 'given.json'))).toBe(false);
+  const told = vi.fn(async (): Promise<[Message[], typeof options]> => [[system, { role: 'user', content: 'half a sen' }], options]);
+  await expect(readyClaude(told)).rejects.toThrow('only the person at this computer'); expect(starts()).toBe(0); expect(told).not.toHaveBeenCalled();
+  await atTerminal.run(true, () => readyClaude(told)); await vi.waitFor(() => { expect(starts()).toBe(1); }, { timeout: 5000 }); expect(existsSync(join(dir, 'given.json'))).toBe(false);
   await all([system, { role: 'user', content: 'half a sentence' }]); expect(given().stdin).toContain('half a sentence'); expect(given().system).toContain('Be kind');
   await vi.waitFor(() => { expect(starts()).toBe(2); }, { timeout: 5000 }); // The one that stood ready answered, and only the next one was started.
+});
+
+it('puts nothing together for another model, nor for somebody who may not have it', async () => {
+  const told = vi.fn(async (): Promise<[Message[], object]> => [[{ role: 'system', content: 'Be kind' }], {}]), provider = new CopilotProvider();
+  await atTerminal.run(true, () => provider.getReady('gpt-4.1', told)); expect(told).not.toHaveBeenCalled();
+  vi.stubEnv('OPENRAPPTER_FOR_MEMBER', '1'); try { await expect(atTerminal.run(true, () => provider.getReady('claude:opus', told))).rejects.toThrow('only the person'); } finally { vi.unstubAllEnvs(); }
+  expect(told).not.toHaveBeenCalled();
 });

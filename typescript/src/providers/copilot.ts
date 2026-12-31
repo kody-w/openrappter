@@ -459,7 +459,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   /** Before the question is there. Only Claude Code has something to start. */
-  async getReady(messages: Message[], options?: ChatOptions): Promise<void> { if (claudeModel(options?.model) && !this.local?.only) await readyClaude(messages, options); }
+  async getReady(model: string | undefined, told: () => Promise<[Message[], ChatOptions]>): Promise<void> { if (claudeModel(model) && !this.local?.only) await readyClaude(told); }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
     if (claudeModel(options?.model) && !this.local?.only) { yield* streamClaude(messages, options); return; }

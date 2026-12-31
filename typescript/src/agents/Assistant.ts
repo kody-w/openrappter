@@ -443,9 +443,9 @@ const now = learn.getLoadedAgents();
   }
   /** The person writes, so what will answer may start already. `aside`: what it will be told for a question beside the talk. Whatever goes wrong here, the question itself will say. */
   async getReady(conversationKey: string, aside?: string): Promise<void> {
-    const system: Message = { role: 'system', content: await this.systemNow() }, model = this.config.model;
-    await this.provider.getReady?.([system], { model, tools: this.buildTools(this.conversations.get(ownTalk(conversationKey)) ?? []) });
-    if (aside) await this.provider.getReady?.([{ role: 'system', content: aside }], { model });
+    const model = this.config.model;
+    await this.provider.getReady?.(model, async () => [[{ role: 'system', content: await this.systemNow() }], { model, tools: this.buildTools(this.conversations.get(ownTalk(conversationKey)) ?? []) }]);
+    if (aside) await this.provider.getReady?.(model, async () => [[{ role: 'system', content: aside }], { model }]);
   }
 
   private async streamResponse(

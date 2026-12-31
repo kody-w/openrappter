@@ -70,7 +70,7 @@ it('knows where each keeps its settings, on every system', () => {
 it('leaves Codex alone whatever way its list is written in', () => {
   for (const own of ['[mcp_servers]\nopenrappter = { command = "a" }', 'mcp_servers.openrappter.command = "a"', "[mcp_servers.'openrappter']\ncommand = 'a'", '["mcp_servers".openrappter]\ncommand = "a"', '"mcp_servers" = { a = { command = "a" } }', 'mcp_servers = { openrappter = { command = "a" } }', '["mcp_servers"]'])
     expect(() => withEntry(own, start, true), own).toThrow(/already|left it alone/);
-  expect(withEntry('[projects."/home/x/openrappter"]\ntrust_level = "trusted"', start, true).text).toContain('[mcp_servers.openrappter]'); // A folder of that name is no server.
+  expect(withEntry('[projects."/work/openrappter"]\ntrust_level = "trusted"', start, true).text).toContain('[mcp_servers.openrappter]'); // A folder of that name is no server.
 });
 
 it('what somebody added to our table goes with it, and a note before the next one stays', () => {

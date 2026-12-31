@@ -10,6 +10,7 @@ import type { Assistant, Hear } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { forSpeech, speakAloud } from '../channels/speak.js';
 import { modelHere, noAi, withoutAi } from '../chat.js';
+import { changing, takeBack, type Change } from '../agents/taken-back.js';
 import { steps, type Step } from '../agents/TodoAgent.js';
 import { PLAN, planOnly } from '../security/plan-only.js';
 import { modelUnavailable } from '../gateway/later.js';
@@ -19,7 +20,7 @@ import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
-import { Line, type Key } from './line.js';
+import { isCommand, Line, type Key } from './line.js';
 import { BESIDE, change, isChange, lasted, listed, mint, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
 import { markdownLine } from './markdown.js';
 import { branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
@@ -101,7 +102,7 @@ export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'(
 
 const OWN: Record<string, string> = {
   help: 'What you can type here', new: 'Begin a new conversation', resume: 'Go on with an earlier conversation', compact: 'Sum up what was said, to have room again',
-  model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
+  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
 };
 const HELP = `${chalk.bold('Type')}
   @name            a file or folder goes along with your question
@@ -129,6 +130,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[] } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
   /** Shift+Tab: it looks and plans, and changes nothing. */
   const plan = { on: false }; let finding = false, todo: Step[] = [];
+  /** The files each question changed, the newest last. */
+  let changes: Change[][] = [];
   let leave: () => void = () => {};
   const left = new Promise<void>(done => { leave = done; });
 
@@ -274,6 +277,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         if (next) { begin(next); replay(); } else say(list.length ? `${list.map((it, at) => `  ${at + 1}  ${clean(it.title)} ${chalk.dim(it.at.slice(0, 16).replace('T', ' '))}`).join('\n')}\n${chalk.dim('Go on with one: /resume 1')}` : 'There is no earlier conversation.');
         return false;
       }
+      case 'undo': {
+        const last = changes.pop();
+        if (!last) { say(chalk.dim('There is nothing to take back: the AI changed no file here, or it is taken back. What a command changed is not known.')); return false; }
+        const { back, gone, kept: left } = await takeBack(last), names = (all: string[]) => all.map(one => clean(near(one))).join(', ');
+        const told = [...back.length ? [`As before: ${names(back)}`] : [], ...gone.length ? [`Removed, because it was new: ${names(gone)}`] : [], ...left.length ? [`Left alone, because it was changed since: ${names(left)}`] : []];
+        say(told.map(one => `  ${one}`).join('\n')); beside += `<the_person_took_back_your_changes>\n${told.join('\n')}\n</the_person_took_back_your_changes>\n`; return false;
+      }
       case 'compact': {
         busy = { stop: new AbortController(), from: Date.now(), doing: 'Summing up', partial: '' };
         const count = await assistant.condense(chat.id, busy.stop.signal);
@@ -291,7 +301,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   const ask = async (typed: string) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls }, { signal } = mine.stop;
-    const asks: { over?: boolean } = {};
+    const asks: { over?: boolean } = {}, files: Change[] = [];
     held = 0; questions++; todo = []; asked ||= typed;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
@@ -329,7 +339,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear))));
+      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -344,7 +354,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       flush(true); settle(calls);
       if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (asked === typed) asked = ''; if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
       else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, plan.on ? undefined : opts.agents) + (plan.on ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
-    } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
+    } finally { if (files.length) changes = [...changes, files].slice(-50); asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
 
   let working = false;
@@ -356,15 +366,15 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const next = now.said;
       hint = ''; const lines = clean(next).split('\n'); say(`\n${mint('❯')} ${chalk.bold(cut(lines.slice(0, 10).join('\n'), 4000))}${lines.length > 10 ? chalk.dim(`\n  … ${lines.length - 10} more lines`) : ''}`);
       try {
-        if (now.plain) await ask(next);
-        else if (next[0] === '/' && !/^\/\S*\//.test(next)) { if (await slash(next)) { leave(); return; } } // A path is no command.
-        else if (next[0] === '!') {
+        if (now.plain || !isCommand(next)) await ask(next);
+        else if (next[0] === '/') { if (await slash(next)) { leave(); return; } }
+        else {
           const quiet = next[1] === '!', command = next.slice(quiet ? 2 : 1).trim();
           busy = { stop: new AbortController(), from: Date.now(), doing: cut(`Running ${clean(command)}`, 60), partial: '' };
           const came = command ? await run(command, busy.stop.signal) : '';
           if (command && !quiet) beside += `<the_person_ran command=${JSON.stringify(command)}>\n${came}\n</the_person_ran>\n`;
           on = await branch(cwd);
-        } else await ask(next);
+        }
       } catch (error) { say(busy?.stop.signal.aborted ? chalk.yellow('  Stopped.') : chalk.red(`Error: ${clean(error instanceof Error ? error.message : String(error))}`)); }
       busy = undefined; draw();
     }

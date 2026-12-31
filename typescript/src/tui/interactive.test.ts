@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -262,6 +262,16 @@ let at = -1; // In this order; what is drawn anew stands between them.
     let ran = 0, before = -1; class Oven extends BasicAgent { constructor() { super('Oven', { name: 'Oven', description: 'x', parameters: { type: 'object', properties: { action: { type: 'string', description: 'x', enum: ['heat'] } }, required: [] } }); } async perform() { ran++; return '{"status":"success"}'; } }
     const { out } = await talk(async type => { await type('\x1b[Z'); await type('Oven heat\r'); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
     expect(before).toBe(0); expect(ran).toBe(1); expect(out).toContain('Nothing was done');
+  });
+
+  it('takes back with /undo what the AI changed, question by question, and tells the AI', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'undo-')), path = join(dir, 'a.txt'), shell = new ShellAgent(), seen: unknown[] = []; const now = () => existsSync(path) ? readFileSync(path, 'utf8') : null;
+    const getResponseStreaming = vi.fn(async (asked: string) => { if (asked === 'one') await shell.execute({ action: 'write', path, content: 'one' }); if (asked === 'two') await shell.execute({ action: 'edit', path, old_text: 'one', new_text: 'two' }); return answer('ok'); });
+    try {
+      const { out } = await talk(async type => { for (const text of ['one', 'two', 'three', '/undo', '/undo', '/undo', 'go on']) { await type(`${text}\r`); await new Promise(done => { setTimeout(done, 60); }); seen.push(now()); } }, { getResponseStreaming });
+      expect(seen).toEqual(['one', 'two', 'two', 'one', null, null, null]); expect(out).toContain('nothing to take back');
+      expect(getResponseStreaming.mock.calls.at(-1)![0]).toMatch(/took_back_your_changes>\nAs before: .*a\.txt.*Removed, because it was new: .*a\.txt.*go on$/s);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('never lets an answer or a tool steer the terminal', async () => {

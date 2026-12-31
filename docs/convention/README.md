@@ -69,8 +69,8 @@ It is kept as [0-vote-thrown-away.json](0-vote-thrown-away.json).
 ## After the vote
 
 The vote was on [this draft](draft-voted-on.md). Then an outside reader held every article against the code, and found four that claimed more
-than was true. Since then article 1 names the engine it means, article 4 speaks of calls that name an AI, article 6 knows the stand-ins
-that a person may name, and the test behind article 8 runs the others instead of looking for their names. What is not there yet has a list of its own. Nobody voted on
+than was true. Since then article 1 names the engine it means, article 4 speaks of calls that name an AI, article 6 says what a card
+holds back today and who else may answer one, and the test behind article 8 runs the others instead of looking for their names. What is not there yet has a list of its own. Nobody voted on
 these words; the owner decides.
 
 ## Hold it again

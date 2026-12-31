@@ -15,7 +15,7 @@ const MINE = 'every article names a check, and each of them runs and passes';
 // Agent files need Python, here as everywhere.
 it.skipIf(!agentPython())(MINE, () => {
   expect(articles.map(text => Number.parseInt(text, 10))).toEqual(articles.map((_, n) => n + 1)); expect(articles.length).toBeGreaterThanOrEqual(8);
-  const named = articles.flatMap(text => { const all = [...text.matchAll(/^\*Check:\* `typescript\/([^`]+)`, "([^"]+)"$/gm)].map(([, file, name]) => ({ file, name })); expect(all.length, `No check in: ${text.split('\n')[0]}`).toBeGreaterThan(0); return all; }).filter(one => one.name !== MINE);
+  const named = articles.flatMap(text => { const all = [...text.matchAll(/^\*Check:\* `typescript\/([^`]+)`, "([^"]+)"$/gm)].map(([, file, name]) => ({ file, name })); expect(all.length, `No check in: ${text.split('\n')[0]}`).toBeGreaterThan(0); expect(all.length, `One that cannot be read in: ${text.split('\n')[0]}`).toBe(text.match(/^.*check\W*:|^\*.*\.test\.ts/gim)!.length); return all; }).filter(one => one.name !== MINE);
   const dir = mkdtempSync(join(tmpdir(), 'constitution-')), out = join(dir, 'ran.json');
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(VITEST|NODE_ENV|TEST$|DEV$|PROD$|MODE$)/.test(name)));

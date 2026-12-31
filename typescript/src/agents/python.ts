@@ -128,7 +128,7 @@ export class PythonAgent extends BasicAgent {
   async perform({ _context, ...args }: Record<string, unknown>): Promise<string> {
     const { asks_first, takes_seconds } = this.metadata, asks = Array.isArray(asks_first);
     if (asks) delete args.approved; // A model cannot say yes for its owner.
-    const outside = elsewhere() || byItself(); // As it is asked: a later yes is given in another place.
+    const outside = elsewhere() || !!byItself.getStore(); // As it is asked: a later yes is given in another place.
     const first = await this.once(args, _context, takes_seconds, outside);
     if (!asks) return first;
     let q: { status?: unknown; title?: unknown; detail?: unknown; approved?: unknown };

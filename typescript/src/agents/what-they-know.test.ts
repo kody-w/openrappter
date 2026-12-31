@@ -6,9 +6,9 @@ import { answer, listOpen } from '../needs/index.js';
 import type { BasicAgent } from './BasicAgent.js';
 import { layBody } from './body.js';
 import { askedIn } from '../gateway/reminders.js';
-import { fromOutside } from '../gateway/elsewhere.js';
+import { byItself, fromOutside } from '../gateway/elsewhere.js';
 import { takeInPython } from './python.js';
-import { runPeerTask, typed } from '../security/ask-first.js';
+import { runPeerTask } from '../security/ask-first.js';
 
 let home: string, rapp: string, project: string, agent: BasicAgent;
 const put = (path: string, text: string, day = '2026-12-01') => { const file = join(home, path); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); utimesSync(file, new Date(day), new Date(day)); return file; };
@@ -87,27 +87,29 @@ const may = () => { mkdirSync(rapp, { recursive: true }); writeFileSync(join(rap
 
 it('is told to the person at this computer only: not in a chat where others write, and not in a job', async () => {
   may(); const where = (channel: string) => ({ channel, conversationId: 'c', sessionId: 's' });
-  for (const run of [(go: () => Promise<unknown>) => askedIn.run(where('telegram'), go), (go: () => Promise<unknown>) => fromOutside.run(true, go), (go: () => Promise<unknown>) => typed.run('', go)])
+  for (const run of [(go: () => Promise<unknown>) => askedIn.run(where('telegram'), go), (go: () => Promise<unknown>) => fromOutside.run(true, go), (go: () => Promise<unknown>) => byItself.run(true, go)])
     expect(await run(() => ask({ query: 'mast' }))).toMatchObject({ status: 'error', message: expect.stringContaining('only to the person at this computer') });
-  expect((await askedIn.run(where('webchat'), () => typed.run('mast?', () => ask({ query: 'mast' })))).message).toContain('9 m tall');
+  expect((await askedIn.run(where('webchat'), () => ask({ query: 'mast' }))).message).toContain('9 m tall');
 }, 60_000);
 
 it('leaves out passwords as people and programs write them, and they cannot be guessed letter by letter', async () => {
   may();
   const forms = ['password:\nX', 'my secret is\nX', '## Wifi password\n\nX', '{"password":\n "X"}', 'DB_PASS=X', 'PASS: X', 'pwd=X', 'pw: X', 'login: kody / X', 'mysql -u root -pX', 'curl -u admin:X https://h', 'Authorization: Basic X', 'run --token X', 'client_secret X',
-    'clave: X', 'пароль: X', '密码 X', 'パスワード X', 'wachtwoord X', 'hasło X', 'Lösenord X', 'Zugangsdaten: X', 'https://u:X@h/x', 'my pin is 4711 X'];
+    'clave: X', 'пароль: X', '密码 X', 'パスワード X', 'wachtwoord X', 'hasło X', 'Lösenord X', 'Zugangsdaten: X', 'https://u:X@h/x', 'my pin is 4711 X',
+    'the password manager master is X', 'password field X', "PGPASS='X'", 'AWS_SECRET_ACCESS_KEY X', 'API_KEY\n= X', 'recovery phrase: X', 'the wifi key is X', 'X\nthat was the password', 'la clave es X'];
   said(...forms.map((form, n) => `zeppelin ${n}\n${form.replace('X', 'Tr0ub4dorQ7zz')}`));
   put('.claude/CLAUDE.md', 'zeppelin\n\n## Wifi password\n\nTr0ub4dorQ7zz\n\nThe rest');
   for (let n = 0; n < forms.length; n++) { const { message } = await ask({ query: `zeppelin ${n}` }); expect(message, forms[n]).toContain('zeppelin'); expect(message, forms[n]).not.toContain('Tr0ub4dor'); }
   expect(await known('Tr0ub4')).toContain('None of them');
-  const fine = ['pass the salt', 'opinions differ', 'token count is 5', 'the token limit is 200k', 'pin the dependency versions', 'secret santa is on Friday', 'Fix the password reset page layout', 'commit 1b7859b6ba65ee49ab16b26f2dbf0ea40f9b9e3f'];
+  const fine = ['pass the salt', 'opinions differ', 'token count is 5', 'the token limit is 200k', 'pin the dependency versions', 'secret santa is on Friday', 'Fix the password reset page layout', 'commit 1b7859b6ba65ee49ab16b26f2dbf0ea40f9b9e3f',
+    'ela desenha um barco', 'una parola gentile', 'la clave del éxito', 'an enclave', 'データの暗号化', 'tests pass = 40', 'pass: 12, fail: 0', 'passwordless login', 'the token is expired', 'docker run -u 1000:1000', 'mysql -port 3306'];
   said(...fine.map((form, n) => `balloon ${n} ${form}`));
   for (const [n, form] of fine.entries()) expect(await known(`balloon ${n}`)).toContain(form);
 }, 120_000);
 
 it('is asked as people ask', async () => {
-  may(); said('Paint the kitchen walls sage green', 'Иван построил лодку', 'Лодка красная', 'Übung macht den Meister', '我们决定把船漆成红色', 'Set max_tokens to 5', 'The city has a harbour wall');
-  for (const [query, there] of [['What colour did I choose for the kitchen walls last week?', 'sage green'], ['painting kitchens', 'sage green'], ['иван', 'построил'], ['лодка', 'красная'], ['übung', 'Meister'], ['我们的船漆成什么颜色', '红色'], ['max_tokens', 'to 5'], ['cities', 'The city']])
+  may(); said('Paint the kitchen walls sage green', 'Иван построил лодку', 'Лодка красная', 'Übung macht den Meister', '我们决定把船漆成红色', 'Set max_tokens to 5', 'The city has a harbour wall', 'A movie with Ines, a cookie and a box', 'We make the boat run');
+  for (const [query, there] of [['What colour did I choose for the kitchen walls last week?', 'sage green'], ['painting kitchens', 'sage green'], ['иван', 'построил'], ['лодка', 'красная'], ['übung', 'Meister'], ['我们的船漆成什么颜色', '红色'], ['max_tokens', 'to 5'], ['cities', 'The city'], ['movies', 'a cookie'], ['cookies', 'a movie'.slice(2)], ['boxes', 'a box'], ["Ines's", 'with Ines'], ['running', 'boat run'], ['making', 'We make']])
     expect(await known(query), query).toContain(there);
 }, 60_000);
 
@@ -123,6 +125,8 @@ it('reads old and odd histories, and one broken file does not stop the rest', as
   // Program lines before the first word of a person do not hide the project, and an unclosed mark takes no time.
   put('.claude/projects/-raft/e.jsonl', lines(...Array.from({ length: 20 }, () => ({ type: 'mode', mode: 'x' })), { type: 'user', cwd: join(home, 'far'), message: { role: 'user', content: `${'<system-reminder>'.repeat(20_000)}` } }));
   put('far/CLAUDE.md', 'A buoy in the far project'); expect(await known('buoy')).toContain('far project');
+  put('.claude/projects/-raft/f.jsonl', lines({ type: 'user', cwd: project, message: { role: 'user', content: 'x' } }, { type: 'user', cwd: join(home, 'moved'), message: { role: 'user', content: 'y' } })); put('moved/CLAUDE.md', 'A gull on the second project');
+  expect(await known('gull')).toContain('second project');
 }, 60_000);
 
 it('what was said then cannot look like a find, and a program cannot say yes at the terminal', async () => {

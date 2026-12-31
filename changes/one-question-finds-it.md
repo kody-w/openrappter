@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- What your computers did in the week, and in which file a key lies, is no longer told in iMessage, nor in an answer that came later because no AI was there. It was only kept back in the other chats.
+- What your computers did in the week, and in which file a key lies, is no longer told in a chat such as Telegram when the answer comes later because no AI was there. At once it was not told before either.

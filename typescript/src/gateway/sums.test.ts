@@ -47,4 +47,11 @@ describe('days', () => {
   it.each(['what day was October 12, 1492', 'what day is January 1 0050', 'what day is February 30', 'how many days until January 3 2020', 'what day is my birthday', 'how many days until the party', 'what is tomorrow', 'what day is it', "what's the date tomorrow in Tokyo"])('leaves %s to somebody who thinks', text => expect(reckon(text, now)).toBeUndefined());
 });
 
+describe('the time elsewhere', () => {
+  const noon = new Date('2026-12-30T17:00:00Z');
+  it.each([['what time is it in Tokyo?', 'It is Thursday, December 31 at 2:00 AM in Tokyo (Asia/Tokyo).'], ["What's the time in new york right now", 'It is Wednesday, December 30 at 12:00 PM in New York (America/New_York).'],
+    ['what time is it now in Kolkata', 'It is Wednesday, December 30 at 10:30 PM in Kolkata (Asia/Kolkata).'], ['what time is it in Port-au-Prince', 'It is Wednesday, December 30 at 12:00 PM in Port-Au-Prince (America/Port-au-Prince).'], ['what time is it in Apia', 'It is Thursday, December 31 at 6:00 AM in Apia (Pacific/Apia).']])('%s', (text, said) => expect(reckon(text, noon)).toBe(said));
+  it.each(['what time is it in Samoa', 'what time is it in North', 'what time is it in Springfield', 'what time is it in the kitchen', 'what time is it in Tokyo when it is noon here', 'what time is it', 'what is the time in ../Tokyo', 'what time is it in Indiana/Knox'])('leaves to the AI: %s', text => expect(reckon(text, noon)).toBeUndefined());
+});
+
 it('is one of the things that work without an AI', async () => expect(await asked('what is 12 * 7', new Map())).toBe('12 × 7 = 84.'));

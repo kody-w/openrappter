@@ -143,33 +143,53 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
   } catch { return []; }
 }
 
+/** "My timers", "what reminders do I have?", "are there any alarms set". */
+const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
   const kwargs = id && reminders(askedIn.getStore()).some(one => one.id === id.toLowerCase()) ? { action: 'remove', id } : isReminder(text) || timerFrom(text) ? { action: 'set', query: text } : cancels(text, reminders(askedIn.getStore())) ? { action: 'remove', query: text }
-    : /^\s*(?:(?:what are|list|show(?: me)?) )?my (?:reminders|timers|alarms)[?.!\s]{0,9}$/i.test(text) ? { action: 'list' } : undefined;
+    : LIST.test(text) ? { action: 'list' } : undefined;
   return kwargs && agents.get('Reminder')?.execute(kwargs);
 }
 
 /** About its own week, and the note that tells it: for whoever sits here, not for a chat that others can write in. */
 function ofTheWeek(text: string): string | undefined {
   if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return;
-  const words = text.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  const words = said(text);
   return /^what (?:happened|did you do|have you done) (?:this|in the (?:last|past)|the (?:last|past)) week$/i.test(words) ? 'tell'
     : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
 }
 
+/** A sentence without "please" and the marks at its end. From the end, letter by letter: as a pattern it took 30 seconds for a message with 200,000 spaces. */
+export function said(text: string): string {
+  let end = text.length;
+  while (end && /[?.!\s]/.test(text[end - 1])) end--;
+  return text.slice(0, end).trimStart().replace(/^please\s+/i, '');
+}
+
+const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i;
+async function battery(text: string, agents: Tools): Promise<string | undefined> {
+  if (!BATTERY.test(said(text))) return;
+  try {
+    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
+    const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { battery?: { percent?: unknown; state?: unknown } | string };
+    if (typeof it === 'string') return it.startsWith('none') ? 'I cannot see a battery here.' : undefined;
+    return typeof it?.percent === 'number' ? `The battery is at ${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}.` : undefined;
+  } catch { return; }
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
-  const said = await reminded(text, agents);
-  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const reminder = await reminded(text, agents);
+  if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
   if (told) return readable(told);
-  const sum = reckon(text);
+  const sum = reckon(text) ?? await battery(text, agents);
   if (sum) return sum;
   const words = text.trim()
-    .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(/^what do you (?:remember|know) about\s+(.+?)\??$/i, 'Memory recall $1')
+    .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
+    .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');
   const tools = new Map([...agents].filter(([name]) => Object.hasOwn(CHAT, name))), it = command(words, tools);
   if (!it || (CHAT[it.tool]!.length && !it.missing && !CHAT[it.tool]!.includes(String(it.kwargs.action)))) return;

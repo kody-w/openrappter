@@ -119,8 +119,25 @@ function calendar(text: string, now: Date): string | undefined {
   return days ? `${days.toLocaleString('en-US')} day${days === 1 ? '' : 's'}, until ${long(then)}.` : `That is today, ${long(then)}.`;
 }
 
+/** Old names of zones that are no city, or that most people mean another place by: Pacific/Samoa is American Samoa. */
+const NO_CITY = /^(?:samoa|north|south|west|act|virgin)$/i;
+const PARTS = ['Africa', 'America', 'Asia', 'Atlantic', 'Australia', 'Europe', 'Indian', 'Pacific'];
+/** "What time is it in Tokyo": for the cities that time zones are named after. Which one it took stands in the answer. */
+function elsewhere(text: string, now: Date): string | undefined {
+  const city = /^(?:what time is it|what(?:'s|’s| is) the time)(?: right now| now)? in ([a-z][a-z .'-]{1,30}?)(?: right now| now)?$/i.exec(text)?.[1];
+  if (!city || NO_CITY.test(city)) return;
+  const found = PARTS.flatMap(part => {
+    try { const timeZone = `${part}/${city.replace(/ /g, '_')}`; return [{ part, at: now.toLocaleString('en-US', { timeZone, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }]; } catch { return []; }
+  });
+  if (found.length !== 1) return;
+  const name = city.toLowerCase().replace(/(?<![a-z])[a-z]/g, letter => letter.toUpperCase());
+  // It knows Kolkata by its old name; then the one that was typed is shown.
+  const typed = `${found[0].part}/${name.replace(/ /g, '_')}`, known = new Intl.DateTimeFormat('en-US', { timeZone: typed }).resolvedOptions().timeZone;
+  return `It is ${found[0].at} in ${name} (${known.toLowerCase() === typed.toLowerCase() ? known : typed}).`;
+}
+
 export function reckon(message: string, now = new Date()): string | undefined {
   if (message.length > 200 || /[\r\n]/.test(message.trim()) || /[\d)]\s*!/.test(message)) return; // "3!" is 6, or only loud.
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '').replace(/\s+/g, ' ');
-  return sum(text) ?? calendar(text, now);
+  return sum(text) ?? calendar(text, now) ?? elsewhere(text, now);
 }

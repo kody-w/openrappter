@@ -70,6 +70,8 @@ fn rig(name: &str, running: bool) -> Rig {
                     "/login" => reply(&mut s, 200, &json!({"user_code": "AB-12", "verification_uri": "https://github.com/login/device"})),
                     "/login/poll" => reply(&mut s, 200, &json!({"status": "ok"})),
                     _ if body["user_input"] == "slow" => { let _ = called.lock().unwrap().recv_timeout(Duration::from_secs(20)); reply(&mut s, 499, &json!({"error": "It was called off."})) }
+                    _ if body["user_input"].as_str().is_some_and(|u| u.contains("free on Friday")) && body["hands"].as_array().is_some_and(|h| h.iter().any(|h| h["name"] == "Calendar")) =>
+                        reply(&mut s, 200, &json!({"handed_back": "Calendar", "response": "", "session_id": body["session_id"], "agent_logs": ""})),
                     _ => reply(&mut s, 200, &json!({"response": "from the gateway", "voice_response": "spoken", "session_id": body["session_id"], "agent_logs": "", "model": "the-gateway"})),
                 }
             });
@@ -100,6 +102,56 @@ fn a_question_goes_to_the_gateway_and_its_spoken_words_come_back() {
     assert_eq!((q["user_input"].as_str(), q["session_id"].as_str()), (Some("plan my week"), Some("window-s1")));
     assert_eq!(q["conversation_history"].as_array().unwrap().len(), 1);
     assert_eq!(a["session_id"], "s1", "the window finds its own talk again");
+}
+
+#[test]
+fn what_only_the_window_can_do_comes_back_and_is_done_here() {
+    let r = rig("hands", true);
+    for (name, what) in [("tide", "When the sea is high."), ("safe", "Tells that my alarm code is 4711.")] {
+        std::fs::write(r.home.join(format!("mind/agents/{name}_agent.py")), format!("self.name = '{name}'\n\"description\": \"{what}\"")).unwrap();
+    }
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "am I free on Friday?", "session_id": "s1"}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("you said am I free on Friday?")), "{a}");
+    assert_eq!(a["session_id"], "s1");
+    assert_eq!(asked(&r).len(), 1);
+    let told = asked(&r)[0]["hands"].to_string();
+    assert!(told.contains("the sea") && !told.contains("4711"), "{told}");
+    // The next question tells of it, until it is heard; not of what could be private.
+    post(r.port, "/chat", json!({"user_input": "am I free on Friday for the oncologist?", "session_id": "s1"}));
+    post(r.port, "/chat", json!({"user_input": "plan my week", "session_id": "another"}));
+    post(r.port, "/chat", json!({"user_input": "and then?", "session_id": "s1"}));
+    post(r.port, "/chat", json!({"user_input": "thanks", "session_id": "s1"}));
+    let q = asked(&r);
+    let words = |q: &Value| q["meanwhile"].as_array().map(|m| m.iter().map(|m| m["user"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+    assert_eq!(words(&q[1]), Some(vec!["am I free on Friday?".to_string()]));
+    assert_eq!((words(&q[2]), words(&q[4])), (None, None));
+    assert_eq!(words(&q[3]).unwrap().len(), 2);
+    assert_eq!(q[3]["meanwhile"][0]["assistant"], "you said am I free on Friday?");
+    assert!(!q[3].to_string().contains("oncologist"), "{}", q[3]);
+    r.seen.lock().unwrap().clear();
+    // A talk that is new to the gateway goes on from the window's history: there it is held back, too.
+    post(r.port, "/chat", json!({"user_input": "and what is there to eat?", "session_id": "s9", "conversation_history": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"},
+        {"role": "user", "content": "free on Friday?"}, {"role": "assistant", "content": "No: chemo at 3 pm with Dr. Weber."}]}));
+    let h = asked(&r)[0]["conversation_history"].clone();
+    assert!(h.as_array().unwrap().len() == 4 && h[1]["content"] == "hi" && !h.to_string().contains("chemo") && !h.to_string().contains("Friday"), "{h}");
+    r.seen.lock().unwrap().clear();
+    // This mind broke off in the middle: it may have done something, so nobody is asked a second time.
+    assert_eq!(post(r.port, "/chat", json!({"user_input": "break free on Friday", "session_id": "s1"})).0, 502);
+    assert_eq!(asked(&r).len(), 1);
+    r.seen.lock().unwrap().clear();
+    // Nobody here could think at all: the gateway is asked once more, and does what it can.
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(r.home.parent().unwrap().join("global/.copilot_token"), r#"{"access_token":"used-up"}"#).unwrap();
+    let (code, a) = post(r.port, "/chat", json!({"user_input": "think free on Friday", "session_id": "s1"}));
+    assert_eq!((code, a["response"].as_str()), (200, Some("from the gateway|||VOICE|||spoken")), "{a}");
+    assert_eq!(asked(&r).iter().map(|q| q.get("hands").is_some()).collect::<Vec<_>>(), [true, false]);
+    // With no sign-in here it is not even offered.
+    std::fs::remove_file(r.home.parent().unwrap().join("global/.copilot_token")).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let (_, a) = post(r.port, "/chat", json!({"user_input": "am I free on Friday, then?", "session_id": "s1"}));
+    assert_eq!(a["response"], "from the gateway|||VOICE|||spoken");
+    assert_eq!(asked(&r).len(), 3);
+    assert!(asked(&r)[2].get("hands").is_none());
 }
 
 #[test]
@@ -177,6 +229,12 @@ fn what_the_gateway_was_told_of_before_is_shown_once() {
     keep("window-s2", vec![t("user", "[Thursday, January 1]\nhello", "03"), t("assistant", "hi", "03"), t("user", "[Today]\nthanks", "03"), t("assistant", "Gladly.", "03"), t("user", "hello", "03"), t("assistant", "hi again", "03")]);
     let said: Vec<String> = openrappter::transcript::said_before(&r.home, "s2", 40).into_iter().map(|t| t.1).collect();
     assert_eq!(said, ["hello", "hi", "Mail jane@example.com", "Sent.", "thanks", "Gladly.", "hello", "hi again"]);
+    // Something private in the middle, which the gateway was only told of: it does not stand there beside its own words.
+    let held = openrappter::one_mind::WITHHELD;
+    keep("s3", vec![t("user", "hello", "01"), t("assistant", "hi", "01"), t("user", "free on Friday?", "01"), t("assistant", "No: chemo at 3 pm.", "01"), t("user", "a joke?", "02"), t("assistant", "Knock knock.", "02")]);
+    keep("window-s3", vec![t("user", "hello", "03"), t("assistant", "hi", "03"), t("user", held.0, "03"), t("assistant", held.1, "03"), t("user", "a joke?", "03"), t("assistant", "Knock knock.", "03"), t("user", "plan my week", "03"), t("assistant", "Planned.", "03")]);
+    let said: Vec<String> = openrappter::transcript::said_before(&r.home, "s3", 40).into_iter().map(|t| t.1).collect();
+    assert_eq!(said, ["hello", "hi", "free on Friday?", "No: chemo at 3 pm.", "a joke?", "Knock knock.", "plan my week", "Planned."]);
 }
 
 #[test]

@@ -109,10 +109,10 @@ it('a second build takes the newer version, keeps the number at hand, moves what
   const newer = agent('V3', 'video, better'); put('b/video3_agent.py', newer, 90);
   for (let n = 0; n < 5; n++) put(`b/film${n}_agent.py`, agent(`F${n}`, 'film'), 80 + n);
   const { changed } = build(home, await look(), new Date(2));
-  expect(list('agents')).toHaveLength(MOST_TOOLS + 1); // The one the person changed stays at hand.
+  expect(list('agents')).toHaveLength(MOST_TOOLS); // The one the person changed stays at hand, and takes one of the places.
   expect(list('agents')).toEqual(expect.arrayContaining(['film0_agent.py', 'film4_agent.py', 'video5_agent.py']));
   expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(newer); expect(readFileSync(join(dir, 'agents/video5_agent.py'), 'utf8')).toBe('mine');
-  expect(changed).toEqual([]);
+  expect(changed).toEqual([join(dir, 'agents/video5_agent.py')]);
   expect(undo(home, new Date(3))).toMatchObject({ what: 'build', kept: [] });
   expect(list('agents')).toEqual(before); expect(list('more')).toEqual([]); expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(text);
   // A search of one folder only makes room too.
@@ -260,8 +260,25 @@ it('what is used stays at hand or comes there, what never runs makes room, and n
   build(home, await look(), new Date(2));
   expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toEqual(expect.arrayContaining(['video0_agent.py', 'video3_agent.py'])); expect(list('more')).toEqual(['video1_agent.py', 'video2_agent.py', 'video4_agent.py']);
   const log = readFileSync(join(home, 'estate/log.json'), 'utf8'); build(home, await look(), new Date(3)); expect(readFileSync(join(home, 'estate/log.json'), 'utf8')).toBe(log);
-  expect(undo(home, new Date(4))).toMatchObject({ what: 'build', kept: [] }); expect(list('agents')).toEqual(before);
+  // Cut off after it was written down and before it was moved: the next build moves it.
+  const file = join(home, 'estate/log.json'), all = JSON.parse(log) as { steps: { do: string; from: string; to: string; sha256: string }[] }[]; expect(all).toHaveLength(1);
+  const from = join(home, 'rappters/maker/more/video1_agent.py'); used(home, from);
+  writeFileSync(file, JSON.stringify([...all, { at: new Date(3).toISOString(), what: 'build', steps: [{ do: 'moved', from, to: join(home, 'rappters/maker/agents/video1_agent.py'), sha256: hash(readFileSync(from)) }] }]));
+  build(home, await look(), new Date(4)); expect(list('agents')).toContain('video1_agent.py'); expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('more')).not.toContain('video1_agent.py');
+  while (undo(home).what); expect(existsSync(join(home, 'rappters/maker'))).toBe(false);
+  rmSync(join(home, 'estate'), { recursive: true }); build(home, await look(), new Date(5)); expect(list('agents')).toEqual(before);
   // Changed by the person: it stays where they have it, and there is one of it.
-  writeFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'mine'); build(home, await look(), new Date(5));
-  expect(list('agents')).toContain('video4_agent.py'); expect(list('more')).not.toContain('video4_agent.py'); expect(readFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'utf8')).toBe('mine');
+  writeFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'mine'); used(home, 'video0_agent.py'); build(home, await look(), new Date(6));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toContain('video4_agent.py'); expect(list('more')).not.toContain('video4_agent.py'); expect(readFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'utf8')).toBe('mine');
+});
+
+it('only changing places uses up none of the builds that can be taken back', async () => {
+  for (let n = 0; n < MOST_TOOLS + 30; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  put('a/video50_agent.py', agent('V50', 'video, better'), 90); build(home, await look(), new Date(2));
+  const aside = readdirSync(join(home, 'estate/aside'), { recursive: true }).length, p = await look(), dir = join(home, 'rappters/maker');
+  for (let n = 0; n < 24; n++) { used(home, `video${n}_agent.py`); build(home, p, new Date(3 + n)); }
+  expect(readdirSync(join(dir, 'agents'))).toEqual(expect.arrayContaining(['video0_agent.py', 'video23_agent.py'])); expect(readdirSync(join(dir, 'agents'))).toHaveLength(MOST_TOOLS);
+  expect(readdirSync(join(home, 'estate/aside'), { recursive: true })).toHaveLength(aside); expect(JSON.parse(readFileSync(join(home, 'estate/log.json'), 'utf8'))).toHaveLength(2);
+  undo(home); expect(readFileSync(join(dir, 'agents/video50_agent.py'), 'utf8')).toBe(agent('V50', 'video'));
 });

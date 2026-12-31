@@ -1,5 +1,5 @@
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { askedIn, cancels, isReminder, reminders, timerFrom } from './reminders.js';
+import { askedIn, cancels, isReminder, reminders, spoken, timerFrom } from './reminders.js';
 import { reckon } from './sums.js';
 
 /** What can be done when no model answers: exactly what was named, by the same tools within the same limits. Nothing is guessed. */
@@ -171,8 +171,20 @@ export function said(text: string): string {
 }
 
 const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i;
-async function battery(text: string, agents: Tools): Promise<string | undefined> {
-  if (!BATTERY.test(said(text))) return;
+const ON_FOR = /^(?:how long (?:has|have) (?:this|the|my) (?:computer|mac|pc|laptop) been (?:on|up|running)|when was (?:this|the|my) (?:computer|mac|pc|laptop) (?:last )?(?:restarted|started|switched on)|(?:what(?:'s|’s| is) (?:the|my) )?uptime)$/i;
+const MEMORY = /^how much (?:ram|memory) (?:do i have|does (?:this|the|my) (?:computer|mac|pc|laptop) have)$/i;
+/** What this computer knows of itself, in a sentence: battery, how long it has been on, how much memory is in it. */
+async function ofThisComputer(text: string, agents: Tools): Promise<string | undefined> {
+  const words = said(text);
+  if (ON_FOR.test(words) || MEMORY.test(words)) try {
+    const it = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { on_for_hours?: unknown; memory?: { total_gb?: unknown } };
+    if (MEMORY.test(words)) return typeof it.memory?.total_gb === 'number' ? `This computer has ${it.memory.total_gb} GB of memory.` : undefined;
+    if (typeof it.on_for_hours !== 'number') return;
+    const minutes = Math.round(it.on_for_hours * 60), n = (count: number, what: string) => count ? [`${count} ${what}${count === 1 ? '' : 's'}`] : [];
+    const parts = minutes < 60 ? n(minutes || 1, 'minute') : [...n(Math.floor(minutes / 1440), 'day'), ...n(Math.floor(minutes % 1440 / 60), 'hour')];
+    return `This computer has been on for about ${parts.join(' and ')}, since ${spoken(new Date(Date.now() - minutes * 60_000))}.`;
+  } catch { return; }
+  if (!BATTERY.test(words)) return;
   try {
     // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
     const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { battery?: { percent?: unknown; state?: unknown } | string };
@@ -187,7 +199,7 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
   if (told) return readable(told);
-  const sum = reckon(text) ?? await battery(text, agents);
+  const sum = reckon(text) ?? await ofThisComputer(text, agents);
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')

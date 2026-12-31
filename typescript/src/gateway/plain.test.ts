@@ -96,6 +96,21 @@ it.each([[{ percent: 81, state: 'discharging' }, 'The battery is at 81%, and not
   expect(execute).not.toHaveBeenCalled();
 });
 
+it('says how long this computer has been on, and how much memory it has', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 12, 0), toFake: ['Date'] });
+  try {
+    const known = (facts: object) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify(facts)) } as unknown as BasicAgent]]);
+    const it = known({ on_for_hours: 49, memory: { total_gb: 17.2, unused_gb: 2 } });
+    for (const words of ['how long has this computer been on?', 'How long has my mac been running', 'uptime', 'when was this computer last restarted?']) expect(await asked(words, it), words).toMatch(/^This computer has been on for about 2 days and 1 hour, since .*11:00/);
+    expect(await asked('uptime', known({ on_for_hours: 0.5 }))).toContain('about 30 minutes, since');
+    expect(await asked('uptime', known({ on_for_hours: 24 }))).toContain('about 1 day, since');
+    for (const words of ['how much memory do I have?', 'how much RAM does this computer have']) expect(await asked(words, it), words).toBe('This computer has 17.2 GB of memory.');
+    // Somebody's own agent of that name, and questions about something else.
+    for (const words of ['uptime', 'how much memory do I have']) expect(await asked(words, known({ answer: 'x' })), words).toBeUndefined();
+    for (const words of ['how long has the oven been on', 'how much memory does Chrome use', 'uptime of the server']) expect(await asked(words, it), words).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});
+
 it('is quick with a message of any length', async () => {
   expect([said(' Please show my reminders ?! '), said('?!'), said('What? Now.')]).toEqual(['show my reminders', '', 'What? Now']);
   const began = Date.now();

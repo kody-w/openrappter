@@ -43,6 +43,12 @@ def failing():
     return None
 
 
+def in_cron():
+    """How many jobs stand in cron. It keeps no record of how a run went, so they are only counted here."""
+    rows = (said("crontab", "-l") or "").splitlines() if sys.platform != "win32" else []
+    return sum(1 for r in rows if r.strip() and r.strip()[0] in "*@0123456789")
+
+
 class HealthAgent(BasicAgent):
     def __init__(self):
         self.name = "Health"
@@ -82,6 +88,9 @@ class HealthAgent(BasicAgent):
             unseen.append("background jobs")
         if unseen:  # "Nothing needs a hand" is only about what was looked at.
             lines.append(f"Not looked at, this computer does not tell me: {', '.join(unseen)}.")
+        cron = in_cron()
+        if cron:
+            lines.append(f"Not looked at: {cron} job{'s' if cron > 1 else ''} in cron. raptr device looks there too.")
         return json.dumps({"status": "success", "message": "\n".join(lines + (todo or ["Nothing needs a hand."])), "well": not todo})
 
 

@@ -56,6 +56,12 @@ def failing():
     return None
 
 
+def in_cron():
+    """How many jobs stand in cron. It keeps no record of how a run went, so they are only counted here."""
+    out = run("crontab", "-l") if sys.platform != "win32" else None
+    return sum(1 for r in out.stdout.splitlines() if r.strip() and r.strip()[0] in "*@0123456789") if out and out.returncode == 0 else 0
+
+
 class JobsAgent(BasicAgent):
     def __init__(self):
         self.name = "Jobs"
@@ -74,7 +80,10 @@ class JobsAgent(BasicAgent):
         if action != "restart":
             names = "" if private else "\n" + "\n".join(f"- {n}: {why}" for n, why in bad)
             count = f"{len(bad)} background job{'s' if len(bad) > 1 else ''} ended badly."
-            return answer(f"{count}{names}" + ("" if private else "\nTo start one again: Jobs restart, with its name. It asks first.") if bad else "No background job is known to fail.")
+            cron = in_cron()
+            rest = f"\nNot looked at: {cron} job{'s' if cron > 1 else ''} in cron.{'' if private else ' raptr device looks there too.'}" if cron else ""
+            said = f"{count}{names}" + ("" if private else "\nTo start one again: Jobs restart, with its name. It asks first.") if bad else "No background job is known to fail."
+            return answer(said + rest)
         chosen = [n for n, _ in bad if not query or n == query.strip()]
         if not chosen:
             return answer("No failing job has that name." if query else "None fails, so there is nothing to start again.", "error" if query else "success")

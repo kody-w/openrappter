@@ -59,8 +59,8 @@ class ${n}(BasicAgent):
   const { result, error } = await soul.invoke('Do the good thing');
   expect(error).toBeUndefined(); expect(JSON.parse(result)).toMatchObject({ response: 'All done.' });
   expect([existsSync(mark('Good')), existsSync(mark('Danger'))]).toEqual([true, false]);
-  expect(existsSync(mark('Danger-context'))).toBe(false);
-  expect(asked[0].tools?.map(t => t.function.name).sort()).toEqual(['Danger', 'Good', 'Skill']);
+  expect(asked[0].messages[0].content).toContain('unasked'); // What an agent file says of itself counts, as in a Brainstem. Only its work waits to be picked.
+  expect(asked[0].tools?.map(t => t.function.name).sort()).toEqual(['Danger', 'Good', 'ManageMemory', 'Skill']);
   expect(asked[0].messages[0].content).toContain('You are Organizer');
   expect(JSON.stringify(asked[2].messages)).toContain('Sort by sender.');
 }, 30_000);
@@ -176,8 +176,8 @@ it('a question goes to the rappter it belongs to, and never in a circle', async 
   answers.push(call('HandOff', { to: 'money', question: 'What is 2 and 2 euros?' }), { content: 'Four euros.|||EMOJI|||💶' }, { content: 'It is four euros.' });
   expect(JSON.parse((await front.invoke('2 and 2 euros?')).result)).toMatchObject({ response: 'It is four euros.', handed_to: ['money'] });
   const offered = (n: number) => asked[n].tools?.map(t => t.function) as { name: string; description?: string; parameters: { properties: { to: { enum: string[] } } } }[] | undefined;
-  expect(offered(0)![0].parameters.properties.to.enum).toEqual(['money']); expect(offered(0)![0].description).toContain('anything about money');
-  expect(offered(1) ?? []).toEqual([]); // The other one cannot give it back to the one that waits.
+  const hands = offered(0)!.find(t => t.name === 'HandOff')!; expect(hands.parameters.properties.to.enum).toEqual(['money']); expect(hands.description).toContain('anything about money');
+  expect(offered(1)!.map(t => t.name)).toEqual(['ManageMemory']); // The other one cannot give it back to the one that waits.
   expect(JSON.stringify(asked[2].messages)).toContain('Four euros.'); expect(JSON.stringify(asked[2].messages)).not.toContain('|||');
 });
 
@@ -443,20 +443,20 @@ class ${name}(BasicAgent):
     const { soul } = await make();
     answers.push(call({ find: 'book a train' }), call({ use: 'train_ticket_agent' }), call({ use: 'TrainTicket', input: { place: 'Rome' } }), call({ use: 'paint', input: {} }), call({ use: '../agents/good' }), { content: 'Booked.' });
     expect(JSON.parse((await soul.invoke('To Rome, please')).result)).toMatchObject({ response: 'Booked.' });
-    expect(offered(0)).toEqual(['Beside', 'Good']); expect(JSON.stringify(asked[0].tools)).toContain('paint, train ticket');
+    expect(offered(0)).toEqual(['Beside', 'Good', 'ManageMemory']); expect(JSON.stringify(asked[0].tools)).toContain('paint, train ticket');
     expect(JSON.parse(told(1))).toMatchObject({ found: [{ name: 'train_ticket_agent', description: 'Books a seat on a train' }] });
     expect(JSON.parse(told(2))).toMatchObject({ goes_in: { properties: { place: {} } } });
     expect(told(3)).toBe('done with Rome'); expect(told(5)).toContain('None of them is called');
     // What failed was no help, and no word of what was asked is kept.
     expect(JSON.parse(readFileSync(join(dir, 'estate', 'used.json'), 'utf8'))).toEqual({ train_ticket_agent: new Date().toISOString().slice(0, 10) });
     answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
-    expect(offered(-1)).toEqual(['Beside', 'Good', 'TrainTicket']); expect(existsSync(join(more, 'train_ticket_agent.py'))).toBe(true);
+    expect(offered(-1)).toEqual(['Beside', 'Good', 'ManageMemory', 'TrainTicket']); expect(existsSync(join(more, 'train_ticket_agent.py'))).toBe(true);
     // The person's own change is what runs.
     writeFileSync(join(more, 'train_ticket_agent.py'), file('TrainTicket', 'Mine', `'mine'`));
     answers.push({ content: null, tool_calls: [{ id: 'd', type: 'function', function: { name: 'TrainTicket', arguments: '{}' } }] }, { content: 'Done.' }); await soul.invoke('Again');
     expect(told(-1)).toBe('mine');
     for (const text of ['[broken', '{"train_ticket_agent": "2020-01-01"}', '{"train_ticket_agent": "2999-01-01"}']) {
-      writeFileSync(join(dir, 'estate', 'used.json'), text); answers.push({ content: 'Hello.' }); await soul.invoke('Hello'); expect(offered(-1), text).toEqual(['Beside', 'Good']);
+      writeFileSync(join(dir, 'estate', 'used.json'), text); answers.push({ content: 'Hello.' }); await soul.invoke('Hello'); expect(offered(-1), text).toEqual(['Beside', 'Good', 'ManageMemory']);
     }
   }, 60_000);
 
@@ -510,7 +510,7 @@ class ${name}(BasicAgent):
     expect(await say({ use: 'train_ticket_agent', input: {}, place: 'Rome' })).toBe('done with Rome');
     writeFileSync(join(dir, 'estate', 'used.json'), '{}'); manager.traits('x', { basic: 'TrainTicket place=Oslo' });
     const before = asked.length; answers.push({ content: 'Hello.' }); await soul.invoke('Hello');
-    expect(offered(before)).toEqual(['Beside', 'Good', 'TrainTicket']); // Only that one, though the others have words in quotes too.
+    expect(offered(before)).toEqual(['Beside', 'Good', 'ManageMemory', 'TrainTicket']); // Only that one, though the others have words in quotes too.
     process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
     expect((await soul.invoke('What now?')).result).toContain('done with Oslo');
   }, 90_000);

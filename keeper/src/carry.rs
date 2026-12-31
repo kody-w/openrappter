@@ -1,7 +1,8 @@
 //! `carry`: your AI lives on. Your home RAR is your AI: its soul, agents and memory, in RAPP files you own. `carry`
 //! moves the whole of it. `carry export` writes one portable bundle (open formats, no secrets) with the home RAR and
 //! the Brainstem's soul, memory and agents; `carry restore <bundle|RAR>` puts it all back on any computer: it ensures
-//! a Brainstem, brings back the home RAR, restores the soul, agents and memory, and checks the agents answer.
+//! a Brainstem, brings back the home RAR, restores the soul, agents and memory, and checks the agents answer. The
+//! rappters of OpenRappter come along too, each with its guid, which is what its memory in the Brainstem is kept under.
 //!
 //! The bundle is plain JSON (`rar-carry/1`): every file is kept as its text, or as hex when it isn't text, with its
 //! sha256. Agents stay RAPP agent files. A RAR alone is enough too: `export` also files the agents and takes a
@@ -10,7 +11,7 @@
 use crate::util::{self, Ctx};
 use crate::{brainstem, orphans, rars, Args, Out};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const SCHEMA: &str = "rar-carry/1";
@@ -90,6 +91,67 @@ fn collect(ctx: &Ctx) -> (Files, Files, Option<Vec<u8>>, Vec<String>) {
     (memory, agents, soul, left)
 }
 
+/// Where OpenRappter keeps the user's rappters.
+fn openrappter(ctx: &Ctx) -> PathBuf {
+    std::env::var_os("OPENRAPPTER_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| ctx.home.join(".openrappter"))
+}
+
+/// Stands for OpenRappter's folder in a soul that travels: a full path names this computer and its user.
+const HERE: &str = "{openrappter}/";
+
+/// A rappter's soul with its folders written for the way (`out`), or for this computer.
+fn soul_paths(home: &Path, data: &[u8], out: bool) -> Option<Vec<u8>> {
+    let mut soul: Value = serde_json::from_slice(data).ok().filter(Value::is_object)?;
+    for key in ["agentsDir", "skillsDir"] {
+        let Some(at) = soul[key].as_str().map(String::from) else { continue };
+        if out {
+            if let Ok(rel) = Path::new(&at).strip_prefix(home) {
+                soul[key] = json!(format!("{HERE}{}", rel.to_string_lossy().replace('\\', "/")));
+            }
+        } else if let Some(rel) = at.strip_prefix(HERE) {
+            if !inside(rel) {
+                return None;
+            }
+            soul[key] = json!(rel.split('/').fold(home.to_path_buf(), |p, part| p.join(part)));
+        }
+    }
+    serde_json::to_vec_pretty(&soul).ok().map(|mut d| {
+        d.push(b'\n');
+        d
+    })
+}
+
+/// A path that stays in the folder it is joined to, on every system.
+fn inside(rel: &str) -> bool {
+    !rel.is_empty() && !rel.contains(['\\', ':']) && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// Which rappter a file belongs to: `rappters/<id>/...` or `souls/<id>.json`. A rappter in a room is `<room>.<id>`.
+fn rappter_of(rel: &str) -> Option<&str> {
+    match rel.strip_prefix("rappters/") {
+        Some(r) => r.split_once('/').map(|(id, _)| id),
+        None => rel.strip_prefix("souls/")?.strip_suffix(".json").filter(|id| !id.contains('/')),
+    }
+}
+
+/// The user's rappters: soul, agents, skills and the guid that their memory in the Brainstem is kept under.
+fn rappters(ctx: &Ctx, left: &mut Vec<String>) -> Files {
+    let home = openrappter(ctx);
+    let mut out = vec![];
+    for p in ["rappters", "souls"].iter().flat_map(|d| walk(&home.join(d))) {
+        let rel = p.strip_prefix(&home).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        if rappter_of(&rel).is_none() {
+            continue;
+        }
+        let data = std::fs::read(&p).ok().filter(|d| carryable(&p, d));
+        match if rel.starts_with("souls/") { data.and_then(|d| soul_paths(&home, &d, true)) } else { data } {
+            Some(d) => out.push((rel, d)),
+            None => left.push(rel),
+        }
+    }
+    out
+}
+
 pub fn cmd(ctx: &Ctx, args: &Args) -> Out {
     match args.cmd.get(1).map(String::as_str) {
         Some("export") => export(ctx, args),
@@ -124,6 +186,8 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
     }
     let (memory, agents, soul, mut left) = collect(ctx);
     let cards = rar_cards(ctx, &mut left);
+    let own = rappters(ctx, &mut left);
+    let n_own = ids(own.iter().map(|(rel, _)| rel.as_str())).len();
     let mut left_rar: Vec<String> = vec![];
     let machine = util::host_name();
     let day = util::iso(util::now_secs())[..10].to_string();
@@ -145,17 +209,18 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
         "home_rar": rars::home(ctx).map(|(id, _, _)| id), "soul": soul.as_deref().map(enc),
         "memory": memory.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(),
         "agents": agent_list, "rar": home_rar_files(ctx, &mut left_rar),
-        "rar_cards": cards.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(), "left_behind": left});
+        "rar_cards": cards.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(),
+        "rappters": own.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(), "left_behind": left});
     if ctx.dry_run {
         let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
         return Out::ok(
             format!(
-                "Would carry your AI (your RAR's {n_rar} files, your soul, {} memory files and {} agents) into {} (no secrets).",
+                "Would carry your AI (your RAR's {n_rar} files, your soul, {} memory files, {} agents and {n_own} rappters) into {} (no secrets).",
                 memory.len(),
                 agents.len(),
                 ctx.show(&to)
             ),
-            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "left_behind": bundle["left_behind"], "dry_run": true}),
+            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "rappters": n_own, "left_behind": bundle["left_behind"], "dry_run": true}),
         );
     }
     if let Err(e) = util::write_atomic(&to, (serde_json::to_string_pretty(&bundle).unwrap_or_default() + "\n").as_bytes()) {
@@ -173,18 +238,27 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
         }
     }
     orphans::record(ctx, "carry-export", &format!("Carried your AI into {}.", ctx.show(&to)), json!({"to": to, "agents": agents.len()}));
-    let tail = if in_rar { " It's in your RAR too." } else { "" };
+    let tail = match (in_rar, n_own) {
+        (true, 0) => " It's in your RAR too.",
+        (true, _) => " It's in your RAR too, but your rappters are only in this file.",
+        _ => "",
+    };
     let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
     Out::ok(
         format!(
-            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files, {} agents and {} cards, into {} (no secrets).{tail}",
+            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files, {} agents, {n_own} rappters and {} cards, into {} (no secrets).{tail}",
             memory.len(),
             agents.len(),
             cards.len(),
             ctx.show(&to)
         ),
-        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
+        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "rappters": n_own, "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
     )
+}
+
+/// The rappters that these files belong to.
+fn ids<'a>(files: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
+    files.filter(|rel| inside(rel)).filter_map(rappter_of).map(String::from).collect()
 }
 
 /// Every file of the home RAR (its git history stays with git), so the bundle is the whole AI.
@@ -329,14 +403,16 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     };
     let agents = b["agents"].as_array().cloned().unwrap_or_default();
     let memory = b["memory"].as_array().cloned().unwrap_or_default();
+    let own = b["rappters"].as_array().cloned().unwrap_or_default();
     if ctx.dry_run {
+        let n_own = ids(own.iter().filter_map(|f| f["path"].as_str())).len();
         return Out::ok(
             format!(
-                "Would make sure you have a Brainstem, then bring back your soul, {} memory files and {} agents.",
+                "Would make sure you have a Brainstem, then bring back your soul, {} memory files, {} agents and {n_own} rappters.",
                 memory.len(),
                 agents.len()
             ),
-            json!({"dry_run": true, "agents": agents.len(), "memory": memory.len(), "soul": !b["soul"].is_null(), "missing": b["missing"]}),
+            json!({"dry_run": true, "agents": agents.len(), "memory": memory.len(), "rappters": n_own, "soul": !b["soul"].is_null(), "missing": b["missing"]}),
         );
     }
     // 1. Ensure the Brainstem (L1) first.
@@ -416,6 +492,38 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             bad.push(rel.into())
         }
     }
+    // Rappters go back to OpenRappter. One that lives here already under the same name stays as it is: it is another
+    // one when its guid differs, and one room's rappters stay together.
+    let or = openrappter(ctx);
+    let guid = |f: &Value| dec(f).and_then(|d| String::from_utf8(d).ok()).map(|g| g.trim().to_string());
+    let room = |id: &str| id.split('.').next().unwrap_or(id).to_string();
+    let mut others = BTreeSet::new();
+    for id in ids(own.iter().filter_map(|f| f["path"].as_str())) {
+        let at = format!("rappters/{id}/guid");
+        let theirs = own.iter().find(|f| f["path"] == json!(at)).and_then(guid);
+        let here = std::fs::read_to_string(or.join("rappters").join(&id).join("guid")).ok().map(|g| g.trim().to_string());
+        let lives = or.join("rappters").join(&id).exists() || or.join("souls").join(format!("{id}.json")).exists();
+        if lives && (here.is_none() || here != theirs) {
+            others.insert(room(&id));
+        }
+    }
+    let mut back = BTreeSet::new();
+    for f in &own {
+        let rel = f["path"].as_str().unwrap_or("");
+        let Some(id) = rappter_of(rel).filter(|_| inside(rel)) else {
+            bad.push(rel.into());
+            continue;
+        };
+        if others.contains(&room(id)) {
+            continue;
+        }
+        let data = if rel.starts_with("souls/") { dec(f).and_then(|d| soul_paths(&or, &d, false)) } else { dec(f) };
+        if data.map(|d| put(or.join(rel), d, &mut kept)).unwrap_or(false) {
+            back.insert(id.to_string());
+        } else {
+            bad.push(rel.into())
+        }
+    }
     // RAR cards go back to the Brainstem homes they were kept in (under the home folder only).
     let mut n_cards = 0;
     for c in b["rar_cards"].as_array().into_iter().flatten() {
@@ -468,7 +576,7 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let id = orphans::record(
         ctx,
         "carry-restore",
-        &format!("Brought back your soul, {n_mem} memory files, {} agents and {n_cards} cards.", names.len()),
+        &format!("Brought back your soul, {n_mem} memory files, {} agents, {} rappters and {n_cards} cards.", names.len(), back.len()),
         json!({"from": from, "written": written, "kept": kept, "rar_set": rar_set, "agents": names}),
     );
     // 2. Check it answers (healing it if it isn't).
@@ -477,11 +585,15 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let loaded = h.as_ref().and_then(|h| h["agents"].as_array().cloned()).unwrap_or_default();
     let answer = brainstem::chat(ctx, "Reply with the single word: ready");
     let ok = h.is_some() && answer.is_ok();
-    let skipped =
+    let mut skipped =
         if bad.is_empty() { String::new() } else { format!(" Left alone, because I couldn't read or replace them: {}.", bad.join(", ")) };
+    if !others.is_empty() {
+        let names = others.iter().cloned().collect::<Vec<_>>().join(", ");
+        skipped += &format!(" Another rappter already has this name here, so I didn't bring it: {names}.");
+    }
     let text = if ok {
         format!(
-            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id}){skipped}",
+            "Your AI is back: {}soul{}, {n_mem} memory files, {} agents and {} rappters, and it answers. (undo: rar-keeper undo {id}){skipped}",
             if rar_back > 0 { "your RAR, " } else { "" },
             if soul {
                 ""
@@ -490,14 +602,19 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             } else {
                 " (left as it was)"
             },
-            names.len()
+            names.len(),
+            back.len()
         )
     } else {
-        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.{skipped}", names.len())
+        format!(
+            "I brought back {} agents, {} rappters and {n_mem} memory files, but your Brainstem isn't answering yet.{skipped}",
+            names.len(),
+            back.len()
+        )
     };
     Out {
         text,
-        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "rar_cards": n_cards, "missing": b["missing"], "unreadable": bad, "kept": kept,
+        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "rappters": back, "other_rappters": others, "rar_cards": n_cards, "missing": b["missing"], "unreadable": bad, "kept": kept,
         "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}),
         code: if ok { 0 } else { 3 },
     }

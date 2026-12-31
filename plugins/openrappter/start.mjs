@@ -1,9 +1,9 @@
 // Starts the OpenRappter that is installed on this computer. The plugin brings no copy of its own, so there is one, and it renews itself.
 // Where there is none yet, it offers one tool that installs it for this person alone, and goes on with it at once.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
@@ -12,21 +12,25 @@ const windows = process.platform === 'win32', exe = windows ? 'node.exe' : 'bin/
 function homeOfInstaller() {
   try { return /^default_home=(.+)$/m.exec(readFileSync(join(homedir(), '.local', 'bin', 'openrappter'), 'utf8'))?.[1].replace(/\\(.)/g, '$1'); } catch { return undefined; }
 }
-const home = process.env.OPENRAPPTER_HOME ||= homeOfInstaller() || join(homedir(), '.openrappter');
+const home = process.env.OPENRAPPTER_HOME = resolve(process.env.OPENRAPPTER_HOME || homeOfInstaller() || join(homedir(), '.openrappter'));
 // Where npm puts it: what this person has on PATH, never a folder of the project that is open here, and the usual places when Claude Code was not started from a terminal.
 const bins = [...(process.env.PATH ?? '').split(delimiter).filter(bin => isAbsolute(bin) && !/[\\/]node_modules[\\/]/.test(`${bin}/`)), dirname(process.execPath),
   join(homedir(), '.npm-global', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ...process.env.APPDATA ? [join(process.env.APPDATA, 'npm')] : []];
-const all = [join(home, 'typescript'), join(home, 'source', 'typescript'), ...bins.map(bin => join(bin, windows ? 'node_modules' : '../lib/node_modules', 'openrappter'))];
-const there = () => all.filter(dir => existsSync(join(dir, 'dist', 'index.js')));
-/** Beside the home, while the installer that this file started is at work: it goes on when the window is closed, and another window waits for the same one. */
-const mark = `${home}.installing`, noted = name => join(mark, name), when = file => { try { return statSync(file).mtimeMs; } catch { return 0; } };
+const inHome = [join(home, 'typescript'), join(home, 'source', 'typescript')], elsewhere = bins.map(bin => join(bin, windows ? 'node_modules' : '../lib/node_modules', 'openrappter'));
+const launcher = windows ? join(home, 'bin', 'openrappter.cmd') : join(homedir(), '.local', 'bin', 'openrappter');
+/** Beside the home, one numbered folder for each time this file started the installer. It goes on when the window is closed, and another window waits for the same one. */
+const mark = `${home}.installing`;
+const last = () => { try { return Math.max(0, ...readdirSync(mark).map(Number).filter(Number.isInteger)); } catch { return 0; } };
+const noted = name => join(mark, String(last()), name), when = file => { try { return statSync(file).mtimeMs; } catch { return 0; } };
 const working = () => {
-  const since = when(noted('installer')); if (!since || existsSync(noted('done')) || Date.now() - since > 3_600_000) return false;
-  try { return !!process.kill(Number(readFileSync(noted('pid'), 'utf8')), 0); } catch (error) { return error.code === 'EPERM' || error.code === 'ENOENT' && Date.now() - since < 30_000; }
+  if (!last() || existsSync(noted('done'))) return false;
+  const quiet = Date.now() - Math.max(when(noted('.')), when(noted('log')));
+  try { return !!process.kill(Number(readFileSync(noted('pid'), 'utf8')), 0) && quiet < 30 * 60_000; } catch (error) { return error.code === 'ENOENT' && quiet < 30_000; }
 };
-/** Half an installation is none, unless somebody finished it since by hand. */
-const whole = () => !existsSync(mark) || existsSync(noted('done')) || !working() && when(windows ? join(home, 'bin', 'openrappter.cmd') : join(homedir(), '.local', 'bin', 'openrappter')) > when(noted('installer'));
-const able = () => whole() ? there().find(dir => existsSync(join(dir, 'dist', 'mcp', 'door.js'))) : undefined;
+/** What was begun here and not finished is no installation. It begins only where the command is not there yet, and lays that last. */
+const half = () => !!last() && !existsSync(noted('done')) && (working() || !existsSync(launcher));
+const there = () => [...half() ? [] : inHome, ...elsewhere].filter(dir => existsSync(join(dir, 'dist', 'index.js')));
+const able = () => there().find(dir => existsSync(join(dir, 'dist', 'mcp', 'door.js')));
 /** The installer can bring a Node of its own, and what is built for that one does not run in every other. */
 function program() {
   const own = join(home, 'node', exe), file = join(able(), 'bin', 'openrappter.mjs');
@@ -44,9 +48,10 @@ else {
 /** Why it is not for this file to install here. The installer brings what is missing for the whole computer, and renews or moves what is there already: with nobody to ask it shall find neither. */
 function not() {
   const works = (command, ...args) => spawnSync(command, args, { stdio: 'ignore', shell: windows, windowsHide: true, cwd: homedir() }).status === 0;
-  if (!whole()) { /* It is its own, and was not finished. */ }
-  else if (there().length) return 'There is an OpenRappter on this computer that is older than this plugin, and it stays as it is. The person can renew it in a terminal: raptr update. A copy from npm can be renewed once npm has a version after 3.9.1. Then start Claude Code again.';
-  else if (['.git', 'typescript', 'source'].some(name => existsSync(join(home, name))) || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already (${home}, or in npm), and it stays as it is. The person can look at it with: raptr doctor`;
+  if (there().length) return 'There is an OpenRappter on this computer that is older than this plugin, and it stays as it is. The person can renew it in a terminal: raptr update. A copy from npm can be renewed once npm has a version after 3.9.1. Then start Claude Code again.';
+  const own = half() && ['.git', 'source/.git'].some(name => existsSync(join(home, name))); // Its own, and not finished.
+  const is = [...own ? [] : ['.git', 'typescript', 'source'].map(name => join(home, name)), launcher].find(it => existsSync(it));
+  if (is || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already, and it stays as it is: ${is ?? 'the package openrappter in npm'}. When the person no longer needs it, they can put it aside and ask again.`;
   const lacks = [...Number(process.versions.node.split('.')[0]) < 20 || !works('npm', '--version') ? ['Node.js 20 or newer, with npm (nodejs.org)'] : [],
     // On a Mac, asking a Git that is not there opens a window.
     ...process.platform === 'darwin' && !works('xcode-select', '-p') && !['/opt/homebrew/bin/git', '/usr/local/bin/git'].some(git => existsSync(git)) || !works('git', '--version') ? ['Git (git-scm.com)'] : [],
@@ -57,15 +62,16 @@ function not() {
 async function install(tell) {
   if (!working()) {
     const no = not(); if (no) return no;
-    rmSync(mark, { recursive: true, force: true });
-    try { mkdirSync(dirname(mark), { recursive: true }); mkdirSync(mark, { mode: 0o700 }); } catch { return 'Another window began at the same moment. Ask again.'; }
-    const file = noted(windows ? 'install.ps1' : 'install.sh'); // Whole before any of it runs.
-    writeFileSync(noted('installer'), ''); writeFileSync(noted('sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const next = join(mark, String(last() + 1));
+    if (!working()) try { mkdirSync(mark, { recursive: true, mode: 0o700 }); mkdirSync(next); } catch (error) { if (error.code !== 'EEXIST') throw error; return install(tell); } // Another window was first: wait for that one.
+    else return install(tell);
+    const file = join(next, windows ? 'install.ps1' : 'install.sh'); // Whole before any of it runs.
+    writeFileSync(join(next, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const log = openSync(noted('log'), 'a'), [command, args] = windows
       ? ['powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', '$ErrorActionPreference = "Stop"; Invoke-WebRequest -UseBasicParsing $env:FROM -OutFile $env:FILE; & $env:FILE -NoPrompt -NoOnboard -NoCopilot; if ($?) { Set-Content $env:DONE "" }']]
       : ['bash', ['-c', 'curl -fsSL "$FROM" -o "$FILE" && bash "$FILE" --method git --no-prompt --no-onboard --no-copilot --no-brainstem --no-gum && : > "$DONE"']];
     const child = spawn(command, args, { detached: true, stdio: ['ignore', log, log], windowsHide: true, cwd: homedir(), env: { ...process.env, FILE: file, DONE: noted('done'),
-      FROM: process.env.OPENRAPPTER_INSTALLER || `https://raw.githubusercontent.com/kody-w/openrappter/main/install.${windows ? 'ps1' : 'sh'}`, ...windows ? {} : { PATH: `${mark}${delimiter}${process.env.PATH}` } } });
+      FROM: process.env.OPENRAPPTER_INSTALLER || `https://raw.githubusercontent.com/kody-w/openrappter/main/install.${windows ? 'ps1' : 'sh'}`, ...windows ? {} : { PATH: `${next}${delimiter}${process.env.PATH}` } } });
     if (await new Promise(done => { child.once('error', () => done(true)).once('spawn', () => done(false)); })) return `${command} could not be started.`;
     writeFileSync(noted('pid'), String(child.pid)); child.unref();
   }
@@ -76,7 +82,7 @@ async function install(tell) {
 
 function setup() {
   const say = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-  const words = working() ? 'OpenRappter is being installed on this computer now. The tool "install" waits for it.' : there().length && whole() ? 'OpenRappter on this computer is too old for this plugin. The tool "install" says how the person renews it, and changes nothing.' : 'OpenRappter is not on this computer yet. The tool "install" brings it.';
+  const words = working() ? 'OpenRappter is being installed on this computer now. The tool "install" waits for it.' : there().length ? 'OpenRappter on this computer is too old for this plugin. The tool "install" says how the person renews it, and changes nothing.' : 'OpenRappter is not on this computer yet. The tool "install" brings it.';
   const tool = { name: 'install', description: `${words} It takes a few minutes and needs no administrator. It goes into this person's own folders: ${home}, and a command that is put on their PATH.${windows ? ' It then starts with the computer; "raptr gateway autostart off" ends that.' : ''} Call it only after the person said yes to it. The other tools come by themselves after it.`, inputSchema: { type: 'object', properties: {} } };
   let hello, child, running, closed = false;
   /** From here on the real one answers. What it says to the greeting is not new to Claude Code. */

@@ -86,6 +86,19 @@ it.skipIf(installed || windows)('goes on when the window is closed, and the next
   await talk('exit 1', async ask => { expect(names(await ask('tools/list'))).toEqual(['install']); }); // What failed late is there by its files, and still none.
 }, 20_000);
 
+it.skipIf(installed || windows)('two windows at the same moment start one installer, also after a failed one', async () => {
+  const once = `echo x >> "${dir}/began"; sleep 1; exit 1`, call = async (ask: (method: string, params?: object) => Promise<unknown>) => { await ask('tools/call', { name: 'install' }); };
+  await talk(once, call); await Promise.all([talk(once, call), talk(once, call), talk(once, call)]);
+  expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\n');
+}, 20_000);
+
+it.skipIf(installed || windows)('after a failed one it still finds what somebody put here since', async () => {
+  const fail = async () => { await talk('exit 1', async ask => { expect((await ask('tools/call', { name: 'install' })).isError).toBe(true); }); };
+  await fail(); expect(run([npm('good')])).toMatchObject({ status: 0, stdout: expect.stringContaining('good|') as string });
+  mkdirSync(join(dir, '.openrappter', 'typescript'), { recursive: true }); writeFileSync(join(dir, '.openrappter', 'memory.json'), '{}');
+  await talk(`echo > "${dir}/ran"`, async ask => { expect(JSON.stringify(await ask('tools/call', { name: 'install' }))).toContain('stays as it is'); }); expect(existsSync(join(dir, 'ran'))).toBe(false);
+}, 20_000);
+
 it.skipIf(installed || windows)('says so when it is installed and does not start', async () => {
   await talk(`${half()}; mkdir "${dir}/.openrappter/typescript/bin"; echo 'console.error("broken inside"); process.exit(3)' > "${dir}/.openrappter/typescript/bin/openrappter.mjs"`, async ask => {
     const it = await ask('tools/call', { name: 'install' }); expect(it.isError).toBe(true); expect(JSON.stringify(it)).toContain('broken inside');

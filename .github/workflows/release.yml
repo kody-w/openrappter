@@ -35,13 +35,41 @@ jobs:
         working-directory: python
         run: pip install -e ".[dev]" && pytest tests/ -v
 
+  # ── The desktop window, as `raptr window` fetches it ──
+  window:
+    name: Window (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: It has the number of this release
+        shell: bash
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"$" app/Cargo.toml
+      - shell: bash
+        run: bash app/scripts/pack-window.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error
+
   # ── Create the GitHub Release ──
   release:
     name: Create Release
-    needs: test
+    needs: [test, window]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: window-*
+          path: out
+          merge-multiple: true
+      - run: cd out && sha256sum -c openrappter-window-mac.tar.gz.sha256 openrappter-windows-x64.zip.sha256
 
       - name: Extract version from tag
         id: version
@@ -63,9 +91,12 @@ jobs:
         with:
           name: "v${{ steps.version.outputs.version }}"
           body_path: /tmp/notes.md
+          files: out/*
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false
-          # "Latest" belongs to the app (4.x) until it comes in this release too: its download links lead there.
+          # "Latest" is what the 4.x app updates to, and on a Mac it takes only a notarized one: app/scripts/release-mac.sh
+          # adds that from the owner's Mac, and makes this release the latest.
           make_latest: 'false'
           generate_release_notes: false
 

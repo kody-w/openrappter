@@ -55,7 +55,10 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
-        run: test "v$(node -p "require('./typescript/package.json').version")" = "$TAG"
+        run: |
+          test "v$(node -p "require('./typescript/package.json').version")" = "$TAG"
+          # The app carries the same number, or that release never comes (app/scripts/set-version.py).
+          grep -q "^version = \"${TAG#v}\"$" app/Cargo.toml
 
       - name: Publish to npm
         if: inputs.dry_run != true

@@ -65,6 +65,7 @@ impl Home {
             .env("HOME", &self.dir)
             .env("USERPROFILE", &self.dir)
             .env_remove("RAR_KEEPER_STATE")
+            .env_remove("OPENRAPPTER_HOME")
             .env("RAR_KEEPER_OFFLINE", "1")
             .env("RAR_KEEPER_HEALTH_WAIT", "60")
             .env_remove("RAR_KEEPER_NO_BRAINSTEM")
@@ -545,6 +546,141 @@ fn undoing_a_restore_puts_soul_memory_and_agents_back_and_loses_nothing() {
     let grown = u["data"]["changed_since"].as_array().unwrap();
     assert_eq!(grown.len(), 1, "{u}");
     assert!(std::fs::read_to_string(grown[0]["kept"].as_str().unwrap()).unwrap().contains("a deer"), "what grew since is kept");
+    let _ = fake_b.kill();
+}
+
+/// A rappter as OpenRappter makes it, and what it remembers in the Brainstem under its guid.
+fn rappter(h: &Home, id: &str, guid: &str) {
+    let or = h.dir.join(".openrappter");
+    let at = |what: &str| or.join("rappters").join(id).join(what);
+    write(&at("guid"), &format!("{guid}\n"));
+    write(&at("agents/song_agent.py"), GOOD_AGENT);
+    write(&at("skills/story/SKILL.md"), "# Story\n");
+    let soul = json!({"id": id, "name": id, "systemPrompt": "Be brave.", "agentsDir": at("agents"), "skillsDir": at("skills")});
+    write(&or.join("souls").join(format!("{id}.json")), &soul.to_string());
+    write(&h.kernel().join(".brainstem_data/rooms").join(guid).join("data/memory.json"), "{\"song\": \"the sea\"}\n");
+}
+
+#[test]
+fn a_rappter_comes_along_with_its_soul_agents_skills_and_memory() {
+    let (a, mut fake_a) = ready("rappter-a", "I am Ada's AI.");
+    rappter(&a, "maker", "g-maker");
+    rappter(&a, "film-room", "g-room");
+    rappter(&a, "film-room.maker", "g-member");
+    rappter(&a, "cook", "g-cook");
+    let theirs = a.dir.join(".openrappter");
+    write(&theirs.join("rappters/maker/.env"), "SECRET_TOKEN=do-not-carry\n");
+    // Its history, where a key in an old version cannot be seen; and one whose soul holds a key.
+    for old in ["kept/abc.gz", "story/1.json", "pending/x", "rappid.json"] {
+        write(&theirs.join("rappters/maker").join(old), "do-not-carry");
+    }
+    write(&theirs.join("rappters/maker/skills/story/more.ZIP"), "do-not-carry");
+    rappter(&a, "spy", "g-spy");
+    let key = ["ghp", "_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+    write(&theirs.join("souls/spy.json"), &json!({"id": "spy", "systemPrompt": key}).to_string());
+    // A room whose singer is somebody else over there, and one that keeps its agents elsewhere.
+    rappter(&a, "singer", "g-singer");
+    rappter(&a, "stage", "g-stage");
+    rappter(&a, "stage.singer", "g-stage-singer");
+    write(&theirs.join("souls/stage.singer.json"), &json!({"id": "stage.singer", "of": "singer"}).to_string());
+    rappter(&a, "far", "g-far");
+    write(&theirs.join("souls/far.json"), &json!({"id": "far", "agentsDir": a.dir.join("elsewhere")}).to_string());
+    write(&a.kernel().join(".brainstem_data/rooms/g-maker/home.json"), &json!({"home": theirs}).to_string());
+    let bundle = a.dir.join("ai.json");
+    let said = a.cmd(&["carry", "export", "--to", &bundle.to_string_lossy()]).output().unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).to_string();
+    assert!(said.contains("stayed behind") && said.contains("souls/spy.json"), "{said}");
+    let (code, ex, _) = a.run(&["carry", "export", "--to", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{ex}");
+    assert_eq!(ex["data"]["rappters"], 9, "{ex}");
+    assert!(ex["data"]["left_behind"].to_string().contains("agents or skills of far"), "{ex}");
+    assert!(ex["data"]["left_behind"].to_string().contains("story/more.ZIP"), "{ex}");
+    let mut b1: Value = serde_json::from_str(&std::fs::read_to_string(&bundle).unwrap()).unwrap();
+    let text = b1["rappters"].to_string() + &b1["memory"].to_string();
+    assert!(
+        !text.contains("do-not-carry") && !text.contains(&*a.dir.to_string_lossy().replace('\\', "/")),
+        "no secrets, no names of folders there"
+    );
+    // Somebody wrote paths into it that lead out.
+    for path in [
+        "rappters/../../out.txt",
+        "rappters/x/../../../out.txt",
+        "souls/../out.json",
+        "/rappters/x/out",
+        "config.json",
+        "rappters\\\\x/out",
+        "rappters/maker/kept/a.gz",
+    ] {
+        b1["rappters"].as_array_mut().unwrap().push(json!({"path": path, "text": "out"}));
+    }
+    for (path, text) in [
+        ("souls/thief.json", "{\"agentsDir\": \"/etc\", \"skillsDir\": \"{openrappter}/../../elsewhere\"}"),
+        ("rappters/twin/guid", "g-twin"),
+        ("rappters/TWIN/guid", "g-loud"),
+    ] {
+        b1["rappters"].as_array_mut().unwrap().push(json!({"path": path, "text": text}));
+    }
+    write(&bundle, &b1.to_string());
+    let _ = fake_a.kill();
+
+    let (b, mut fake_b) = ready("rappter-b", "I live here.");
+    // Another room has the name already, and one rappter is the same one, further on.
+    rappter(&b, "film-room", "g-another");
+    rappter(&b, "cook", "g-cook");
+    let or = b.dir.join(".openrappter");
+    write(&or.join("rappters/cook/agents/soup_agent.py"), GOOD_AGENT);
+    write(&or.join("rappters/cook/agents/song_agent.py"), "# further on here\n");
+    let remembers = b.kernel().join(".brainstem_data/rooms/g-cook/data/memory.json");
+    write(&remembers, "{\"song\": \"the woods\"}\n");
+    std::fs::remove_file(or.join("rappters/cook/skills/story/SKILL.md")).unwrap();
+    rappter(&b, "singer", "g-other-singer");
+    let files = |dir: &Path| {
+        let (mut out, mut todo) = (vec![], vec![dir.to_path_buf()]);
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path())
+                } else {
+                    out.push((e.path(), std::fs::read(e.path()).unwrap()))
+                }
+            }
+        }
+        out.sort();
+        out
+    };
+    let before = files(&or);
+    let (code, r, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{r}");
+    assert_eq!(r["data"]["rappters"], json!(["cook", "far", "maker", "spy", "thief"]), "{r}");
+    assert_eq!(r["data"]["other_rappters"], json!(["film-room", "singer", "stage", "twin"]));
+    assert_eq!(
+        r["data"]["kept_yours"],
+        json!([".brainstem_data/rooms/g-cook/data/memory.json", "rappters/cook/agents/song_agent.py"]),
+        "the same one keeps what it has"
+    );
+    assert!(std::fs::read_to_string(&remembers).unwrap().contains("the woods"), "and what it remembers");
+    assert!(or.join("rappters/cook/skills/story/SKILL.md").is_file(), "and takes in what it lacks");
+    for one in ["far", "thief"] {
+        let soul: Value = serde_json::from_str(&std::fs::read_to_string(or.join("souls").join(format!("{one}.json"))).unwrap()).unwrap();
+        assert_eq!(PathBuf::from(soul["agentsDir"].as_str().unwrap()), or.join("rappters").join(one).join("agents"));
+    }
+    assert_eq!(r["data"]["unreadable"].as_array().unwrap().len(), 7, "{r}");
+    let soul: Value = serde_json::from_str(&std::fs::read_to_string(or.join("souls/maker.json")).unwrap()).unwrap();
+    assert_eq!(PathBuf::from(soul["agentsDir"].as_str().unwrap()), or.join("rappters/maker/agents"));
+    assert_eq!(
+        (&soul["systemPrompt"], soul["skillsDir"].as_str().map(PathBuf::from)),
+        (&json!("Be brave."), Some(or.join("rappters/maker/skills")))
+    );
+    assert_eq!(std::fs::read_to_string(or.join("rappters/maker/guid")).unwrap(), "g-maker\n");
+    assert!(or.join("rappters/maker/skills/story/SKILL.md").is_file() && or.join("rappters/cook/agents/soup_agent.py").is_file());
+    assert!(b.kernel().join(".brainstem_data/rooms/g-maker/data/memory.json").is_file(), "what it remembers is there under its guid");
+    assert_eq!(std::fs::read_to_string(or.join("rappters/film-room/guid")).unwrap(), "g-another\n");
+    assert!(!or.join("rappters/film-room.maker").exists() && !b.dir.join("out.txt").exists() && !or.join("config.json").exists());
+    let (code, u, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 0, "{u}");
+    assert_eq!(files(&or), before, "undo leaves the rappters that were here");
+    let (code, again, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!((code, &again["data"]["rappters"]), (0, &r["data"]["rappters"]), "empty folders after an undo are nobody's");
     let _ = fake_b.kill();
 }
 

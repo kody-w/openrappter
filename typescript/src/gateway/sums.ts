@@ -136,8 +136,44 @@ function elsewhere(text: string, now: Date): string | undefined {
   return `It is ${found[0].at} in ${name} (${known.toLowerCase() === typed.toLowerCase() ? known : typed}).`;
 }
 
+/** Only units that are the same everywhere: a gallon, a ton, a cup and an ounce of water are not. `size` is in metres or grams, exactly. */
+const UNITS: { kind: string; one: string; many: string; size: string; words: RegExp }[] = [
+  { kind: 'length', one: 'millimeter', many: 'millimeters', size: '0.001', words: /^(?:mm|millimet(?:er|re)s?)$/i },
+  { kind: 'length', one: 'centimeter', many: 'centimeters', size: '0.01', words: /^(?:cm|centimet(?:er|re)s?)$/i },
+  { kind: 'length', one: 'meter', many: 'meters', size: '1', words: /^(?:m|met(?:er|re)s?)$/ },
+  { kind: 'length', one: 'kilometer', many: 'kilometers', size: '1000', words: /^(?:kms?|kilomet(?:er|re)s?)$/i },
+  { kind: 'length', one: 'inch', many: 'inches', size: '0.0254', words: /^(?:in|inch|inches)$/i },
+  { kind: 'length', one: 'foot', many: 'feet', size: '0.3048', words: /^(?:ft|foot|feet)$/i },
+  { kind: 'length', one: 'yard', many: 'yards', size: '0.9144', words: /^(?:yds?|yards?)$/i },
+  { kind: 'length', one: 'mile', many: 'miles', size: '1609.344', words: /^(?:mi|miles?)$/i },
+  { kind: 'weight', one: 'gram', many: 'grams', size: '1', words: /^(?:g|grams?)$/i },
+  { kind: 'weight', one: 'kilogram', many: 'kilograms', size: '1000', words: /^(?:kgs?|kilos?|kilograms?)$/i },
+  { kind: 'weight', one: 'pound', many: 'pounds', size: '453.59237', words: /^(?:lbs?|pounds?)$/i },
+  { kind: 'heat', one: '°C', many: '°C', size: '1', words: /^(?:(?:°|degrees? )?c|(?:degrees? )?celsius)$/i },
+  { kind: 'heat', one: '°F', many: '°F', size: '1', words: /^(?:(?:°|degrees? )?f|(?:degrees? )?fahrenheit)$/i },
+];
+/** "10 miles to km", "what is 72 °F in celsius", "how many feet are in 3 meters". */
+function convert(text: string): string | undefined {
+  const plain = new RegExp(`^(?:(?:what(?:'s|’s| is| are)|how much (?:is|are)|convert) )?(-?)(${NUMBER}) ?([a-z° ]{1,20}?) (?:to|in|into) ([a-z° ]{1,20})$`, 'i').exec(text);
+  const many = plain ? undefined : new RegExp(`^how many ([a-z]{1,20}) (?:are |is )?(?:there )?(?:in )?(${NUMBER}|an?) ?([a-z]{1,20})$`, 'i').exec(text);
+  const [minus, count, from, to] = plain ? plain.slice(1) : many ? ['', /^an?$/i.test(many[2]) ? '1' : many[2], many[3], many[1]] : [];
+  if (!count || thousands(count)) return;
+  const a = UNITS.find(u => u.words.test(from)), b = UNITS.find(u => u.words.test(to));
+  if (!a || !b || a === b || a.kind !== b.kind || (minus || many) && (a.kind === 'heat') === !!many) return;
+  const it = value(count), much = minus ? make(-it.n, it.d) : it;
+  const coldest = a.one === '°F' ? 45967n : 27315n;
+  if (a.kind === 'heat' && much.n * 100n < -coldest * much.d) return; // Nothing is colder than that.
+  const result = a.kind !== 'heat' ? DO['/'](DO['*'](much, value(a.size)), value(b.size))
+    : a.one === '°F' ? DO['/'](DO['*'](DO['-'](much, value('32')), value('5')), value('9')) : DO['+'](DO['/'](DO['*'](much, value('9')), value('5')), value('32'));
+  // Four digits after the point are enough here, unless it is less than one.
+  const near = decimals(result, 4), said = !near.even && abs(result.n) >= result.d && abs(result.n) < result.d * 10n ** 15n ? ` is about ${near.text}.` : answer(result);
+  if (!said) return;
+  const one = (e: Exact, u: typeof a) => `${u.kind === 'heat' ? '' : ' '}${e.n === e.d ? u.one : u.many}`;
+  return `${shown(much)}${one(much, a)}${said.slice(0, -1)}${one(result, b)}.`;
+}
+
 export function reckon(message: string, now = new Date()): string | undefined {
   if (message.length > 200 || /[\r\n]/.test(message.trim()) || /[\d)]\s*!/.test(message)) return; // "3!" is 6, or only loud.
   const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '').replace(/\s+/g, ' ');
-  return sum(text) ?? calendar(text, now) ?? elsewhere(text, now);
+  return sum(text) ?? convert(text) ?? calendar(text, now) ?? elsewhere(text, now);
 }

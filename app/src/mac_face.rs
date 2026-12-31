@@ -97,7 +97,7 @@ struct App {
     opening: opening::State,
 }
 #[derive(Default)]
-struct Steady { shown_need: Option<String>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
+struct Steady { shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1091,6 +1091,7 @@ fn refresh(a: &mut App, focus: bool) {
         held_back(a, &next);
         return;
     }
+    if a.steady.shown_need != next || !a.panel.isVisible() { a.steady.came = Some(Instant::now()); }
     a.steady.shown_need = next; a.steady.card = v.need.clone().filter(|_| a.perm.is_none()); // A permission is drawn over it.
     // What they are typing: in the box itself while that is on the screen, else what the drawn card told of each letter.
     let seen = a.input.as_ref().filter(|t| t.window().is_some()).map(|t| t.stringValue().to_string());
@@ -1857,6 +1858,7 @@ fn send_steer(a: &mut App, words: &str) {
 /// U1: the card on screen may have been handled elsewhere while it was held; its buttons never answer the next one.
 /// None (and the next card shown) when that happened.
 fn on_screen(a: &mut App) -> Option<openrappter::needs::Need> {
+    if openrappter::steady::unread(a.steady.came.map(|t| t.elapsed())) { println!("pressed as {:?} came: not taken", a.steady.shown_need); return None; }
     let v = a.creature.view();
     let card = openrappter::steady::meant(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting);
     if card.is_none() && a.steady.shown_need.is_some() {
@@ -2098,7 +2100,7 @@ fn prove(a: &mut App) {
         if let Some(n) = &v.need {
             let at = *a.proof.card_at.get_or_insert_with(Instant::now);
             if !a.proof.told && at.elapsed().as_secs_f64() > 0.5 { println!("card: {}", n.title); tell_where(a); a.proof.told = true; }
-            if !a.proof.pressed && at.elapsed().as_secs_f64() > a.proof.hold {
+            if !a.proof.pressed && at.elapsed().as_secs_f64() > a.proof.hold.max(0.6) {   // As late as a person: a card that has just come takes no press.
                 if let (Some(w), true) = (a.proof.steer.clone(), n.steer.is_some()) { send_steer(a, &w); a.proof.pressed = true; }
                 else if let Some(i) = n.opts.iter().position(|o| o.label == p) { choose(a, i as isize); a.proof.pressed = true; }
             }

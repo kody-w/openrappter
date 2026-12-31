@@ -116,8 +116,15 @@ function alone<T>(home: string, act: () => T): T {
   }
   try { return act(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
+/** Claude Code can have it as a plugin (plugins/openrappter). Then an entry beside that would only be a second one. */
+function asPlugin({ ai, file }: Ai): boolean {
+  if (ai !== 'claude') return false;
+  const dir = process.env.CLAUDE_CONFIG_DIR || join(dirname(file), '.claude');
+  try { return Object.keys((JSON.parse(readFileSync(join(dir, 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins: object }).plugins).some(name => name.startsWith(`${NAME}@`)); } catch { return false; }
+}
 /** Whether the entry really stands there: a note alone says only that it once did. */
-function has(one: { file: string; toml?: true }): boolean {
+function has(one: Ai): boolean {
+  if (asPlugin(one)) return true;
   try {
     const text = read(one.file) ?? '';
     if (one.toml) return names(text);
@@ -142,6 +149,7 @@ function put1(home: string, start: Entry, one: Ai): Came {
   // It was put in elsewhere before: that comes out first, as there is one note for each AI.
   const old = book(home).connected[ai];
   if (old && old.file !== file) { const out = take(home, [ai, old]); if (!out.done) return out; }
+  if (asPlugin(one)) return { ...came, done: true, why: 'has me as a plugin already' };
   let noted = false;
   const before = join(home, 'connect', `${ai}.before`);
   try {

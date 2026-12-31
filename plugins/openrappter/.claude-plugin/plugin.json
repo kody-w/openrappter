@@ -1,0 +1,10 @@
+{
+  "name": "openrappter",
+  "displayName": "OpenRappter",
+  "description": "What you told your other AIs, one memory for all of them, and the agents you have. Everything stays on your computer.",
+  "author": { "name": "OpenRappter" },
+  "homepage": "https://github.com/kody-w/openrappter",
+  "repository": "https://github.com/kody-w/openrappter",
+  "license": "MIT",
+  "keywords": ["memory", "agents", "mcp", "local-first"]
+}

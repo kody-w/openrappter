@@ -76,7 +76,7 @@ pub struct Door {
 struct Signing { with: crate::login::Started, began: Instant, looked: Instant, ended: Option<crate::login::Step> }
 
 /// What the gateway hears in the place of an exchange that could be private.
-const WITHHELD: (&str, &str) = ("(Something the person asked in the window.)", "(Answered in the window. What it was about stays there: give a question that goes on from it back.)");
+pub const WITHHELD: (&str, &str) = ("(Something the person asked in the window.)", "(Answered in the window. What it was about stays there: give a question that goes on from it back.)");
 /// Marks a question for this mind alone. Whoever says it only keeps the question here.
 const STAYS: &str = "stays_here";
 
@@ -386,7 +386,7 @@ impl Door {
         let mut from = 0;
         while from < talk.len() {
             let to = (from + 1..talk.len()).find(|i| talk[*i]["role"] == "user").unwrap_or(talk.len());
-            if may[from..to].iter().any(|m| !m) { for m in &mut talk[from..to] { m["content"] = json!(if m["role"] == "user" { WITHHELD.0 } else { WITHHELD.1 }); } }
+            if (from..to).any(|i| !may[i] || crate::bring::about_what_stayed(&self.home, talk[i]["content"].as_str().unwrap_or(""))) { for m in &mut talk[from..to] { m["content"] = json!(if m["role"] == "user" { WITHHELD.0 } else { WITHHELD.1 }); } }
             from = to;
         }
     }
@@ -526,6 +526,7 @@ impl Door {
                 if ask["message"].is_string() { ask["message"] = ask["user_input"].clone(); }
                 let mut then = Went::default();
                 let next = self.answer_into(ask.as_object_mut().unwrap_or(&mut Default::default()), stop, &mut then);
+                went.stayed |= then.stayed;
                 if let (Some(all), Some(new)) = (went.calls.as_array_mut(), then.calls.as_array()) { all.extend(new.iter().cloned()); }
                 let more = if next.0 == 200 { next.1["response"].as_str().unwrap_or("").to_string() } else { format!("I didn't get to this any more: \"{}\". Say it again.", late.join(" ")) };
                 out["response"] = json!(format!("{said}\n\n{more}"));

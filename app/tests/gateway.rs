@@ -229,6 +229,12 @@ fn what_the_gateway_was_told_of_before_is_shown_once() {
     keep("window-s2", vec![t("user", "[Thursday, January 1]\nhello", "03"), t("assistant", "hi", "03"), t("user", "[Today]\nthanks", "03"), t("assistant", "Gladly.", "03"), t("user", "hello", "03"), t("assistant", "hi again", "03")]);
     let said: Vec<String> = openrappter::transcript::said_before(&r.home, "s2", 40).into_iter().map(|t| t.1).collect();
     assert_eq!(said, ["hello", "hi", "Mail jane@example.com", "Sent.", "thanks", "Gladly.", "hello", "hi again"]);
+    // Something private in the middle, which the gateway was only told of: it does not stand there beside its own words.
+    let held = openrappter::one_mind::WITHHELD;
+    keep("s3", vec![t("user", "hello", "01"), t("assistant", "hi", "01"), t("user", "free on Friday?", "01"), t("assistant", "No: chemo at 3 pm.", "01"), t("user", "a joke?", "02"), t("assistant", "Knock knock.", "02")]);
+    keep("window-s3", vec![t("user", "hello", "03"), t("assistant", "hi", "03"), t("user", held.0, "03"), t("assistant", held.1, "03"), t("user", "a joke?", "03"), t("assistant", "Knock knock.", "03"), t("user", "plan my week", "03"), t("assistant", "Planned.", "03")]);
+    let said: Vec<String> = openrappter::transcript::said_before(&r.home, "s3", 40).into_iter().map(|t| t.1).collect();
+    assert_eq!(said, ["hello", "hi", "free on Friday?", "No: chemo at 3 pm.", "a joke?", "Knock knock.", "plan my week", "Planned."]);
 }
 
 #[test]

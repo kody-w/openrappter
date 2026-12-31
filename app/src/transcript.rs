@@ -45,7 +45,7 @@ fn whole(home: &Path, id: &str) -> Vec<Value> {
         all.sort_by_key(when);
         let there = turns(home, &crate::gateway::talk(id));
         let again = told_again(&all, &there);
-        all.extend(there.into_iter().skip(again));
+        all.extend(there.into_iter().skip(again).filter(|t| !held_back(t)));
         // An answer goes with its question also when the clock of one side has no parts of a second.
         all.sort_by_key(when);
     }
@@ -60,8 +60,10 @@ fn told_again(before: &[Value], there: &[Value]) -> usize {
     fn words(t: &Value) -> &str { let w = t["content"].as_str().unwrap_or("").trim(); w.strip_prefix('[').and_then(|r| r.split_once("]\n")).map_or(w, |(_, r)| r.trim()) }
     let Some(began) = there.first().map(when) else { return 0 };
     let mut old = before.iter().filter(|t| when(t) <= began);
-    there.iter().take_while(|t| old.any(|o| o["role"] == t["role"] && words(o) == words(t))).count()
+    there.iter().take_while(|t| old.any(|o| o["role"] == t["role"] && (held_back(t) || words(o) == words(t)))).count()
 }
+/// What the gateway was told in the place of something private: the person has the words themselves, here.
+fn held_back(t: &Value) -> bool { let w = crate::one_mind::WITHHELD; [w.0, w.1].contains(&t["content"].as_str().unwrap_or("").trim()) }
 
 /// One writer at a time.
 static ONE: Mutex<()> = Mutex::new(());

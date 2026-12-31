@@ -16,7 +16,7 @@ In the status, `running` is `null` when nobody can know: something has the port 
 
 ## In your other AIs
 
-At the first setup OpenRappter asks once whether it may be at hand in the AIs it finds here: Claude Code, Claude Desktop, GitHub Copilot, Codex, Gemini and Cursor. By hand it is `raptr connect`, and `raptr disconnect` takes it back.
+At the first setup OpenRappter asks once whether it may be at hand in the AIs it finds here, and in those you add later: Claude Code, Claude Desktop, GitHub Copilot, Codex, Gemini and Cursor. By hand it is `raptr connect`, and `raptr disconnect` takes it back.
 
 - **As a plugin of Claude Code:** `/plugin marketplace add kody-w/openrappter`, then `/plugin install openrappter@openrappter`. It starts the OpenRappter that is installed here. Where there is none, or one that is too old, Claude gets one tool, `install`: after your yes it runs [the installer](../install.sh) for you alone. It uses no administrator rights, and names what is missing (Node.js 20 or Git) instead of installing it for everybody. It leaves out the sign-in, for which you type `raptr`, and the Brainstem, which comes with the installer's own command from the README. Taking the plugin out leaves OpenRappter where it is. With the plugin on, `raptr connect` puts no entry into Claude Code, and takes out one it had put there. The plugin needs `node` on PATH.
 - **What is written:** one entry named `openrappter` in the settings of each. The rest of the file stays letter for letter. Settings in a form it does not know are left alone, and it says so.

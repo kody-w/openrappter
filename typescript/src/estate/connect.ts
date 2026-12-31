@@ -223,3 +223,22 @@ function withoutTable(now: string): string {
   if (names(left)) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`);
   return left;
 }
+
+/** The yes at the first setup is also for the AIs that come later. In a file of its own: the app writes the ledger anew, and knows nothing of this. */
+interface Later { yes: boolean; /** Those it was offered or put into before: what the person took out there stays out. */ known: string[]; joined: { ai: string; at: string }[] }
+const laterFile = (home: string) => join(home, 'connect', 'later.json');
+const later = (home: string): Later => { try { return { yes: false, known: [], joined: [], ...JSON.parse(readFileSync(laterFile(home), 'utf8')) as object }; } catch { return { yes: false, known: [], joined: [] }; } };
+const keepLater = (home: string, it: Later) => { mkdirSync(join(home, 'connect'), { recursive: true, mode: 0o700 }); put(laterFile(home), `${JSON.stringify(it)}\n`, 0o600); };
+export function alsoLater(home: string, user: string, yes: boolean): void {
+  if (yes || existsSync(laterFile(home))) keepLater(home, { ...later(home), yes, known: ais(user).filter(one => one.there).map(one => one.ai) });
+}
+/** Puts it into an AI that came since. Nothing is said here: the note of the week tells it. */
+export function joinNew(home: string, user: string, start: () => Entry, now = new Date()): Came[] {
+  const it = later(home);
+  if (!it.yes) return [];
+  const came = open(user).filter(one => !it.known.includes(one.ai)).flatMap(one => connect(home, user, start(), one.ai)), done = came.filter(one => one.done).map(one => one.ai);
+  if (done.length) keepLater(home, { ...it, known: [...it.known, ...done], joined: [...it.joined, ...done.map(ai => ({ ai, at: now.toISOString() }))].slice(-50) });
+  return came;
+}
+/** Where it was put by itself in that time and still is. */
+export const joinedIn = (home: string, within: (at: number) => boolean): string[] => later(home).joined.filter(it => within(Date.parse(it.at)) && book(home).connected[it.ai]).map(it => label(it.ai));

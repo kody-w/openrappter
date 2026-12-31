@@ -16,7 +16,7 @@ import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { startOf, tells } from '../cli/connect.js';
-import { connect, open } from '../estate/connect.js';
+import { alsoLater, connect, open } from '../estate/connect.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
@@ -111,7 +111,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     others: () => open(userInfo().homedir).map(one => one.label),
-    joinThem: () => tells(connect(homeDir(), userInfo().homedir, startOf())),
+    joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); alsoLater(homeDir(), userInfo().homedir, true); return said; },
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {

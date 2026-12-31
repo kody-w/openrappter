@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ais, connect, disconnect, open, withEntry } from './connect.js';
+import { ais, alsoLater, connect, disconnect, joinNew, joinedIn, open, withEntry } from './connect.js';
 
 let user: string, home: string;
 const start = { command: '/bin/node', args: ['/x/raptr.mjs', 'mcp'] };
@@ -140,4 +140,14 @@ it('is not put into Claude Code twice when it is there as a plugin that is on', 
   connect(home, user, start); expect(text('.claude.json')).toContain('openrappter');
   plugin('[{"scope": "user"}]', true); expect(open(user)).toEqual([]); // Chosen after it was connected: the entry goes.
   expect(connect(home, user, start)[0]).toMatchObject({ done: true, why: 'has me as a plugin already' }); expect(text('.claude.json')).toBe('{"a": 1}'); expect(disconnect(home)).toEqual([]);
+});
+
+it('the yes at the setup is for an AI that comes later too, once, and out of all is a no for those to come', () => {
+  const from = () => start; writeFileSync(at('.claude.json'), '{"a": 1}');
+  mkdirSync(at('.gemini')); expect(joinNew(home, user, from)).toEqual([]); // Nobody said yes.
+  connect(home, user, start); alsoLater(home, user, true); disconnect(home, 'gemini');
+  expect(joinNew(home, user, from)).toEqual([]); // What was taken out stays out.
+  mkdirSync(at('.cursor')); expect(joinNew(home, user, from)).toMatchObject([{ ai: 'cursor', done: true }]); expect(joinNew(home, user, from)).toEqual([]);
+  expect(joinedIn(home, () => true)).toEqual(['Cursor']); disconnect(home, 'cursor'); expect(joinedIn(home, () => true)).toEqual([]); expect(joinNew(home, user, from)).toEqual([]);
+  alsoLater(home, user, false); mkdirSync(at('.codex')); expect(joinNew(home, user, from)).toEqual([]); expect(existsSync(at('.codex', 'config.toml'))).toBe(false);
 });

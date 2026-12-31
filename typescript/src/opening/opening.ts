@@ -219,7 +219,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
 
   const others = hands.others();
   if (others.length) {
-    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too? Then ${others.length === 1 ? 'it finds' : 'each finds'} what you told the others, once you allowed that.`);
+    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too, and in those you add later? Then each finds what you told the others, once you allowed that.`);
     if (join === null) return ui.bye(later);
     if (join) ui.say(hands.joinThem());
   }

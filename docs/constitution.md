@@ -64,7 +64,7 @@ to judge, and only that waits for one.
 What OpenRappter asks with a card does not happen before the yes. A no is a no. Time that passes is no yes, and a card that was withdrawn or has
 lapsed is none either. Where a card asks about deleting or publishing, it asks each time, and no earlier yes covers the next one. Between paired
 computers the pack answers three routine cards by itself until the person switches that off ([stand-ins](stand-in.md)). Nobody else answers unless
-the person has named them.
+the person has named them or switched on auto-approve.
 
 *Check:* `typescript/src/security/ask-first.test.ts`, "a no runs nothing, and asking again brings a new card"
 *Check:* `typescript/src/security/ask-first.test.ts`, "declines withdrawn and expired cards, even if an answer exists"
@@ -92,8 +92,8 @@ What the owner wants and the articles therefore do not claim. Work that brings o
 - **An AI that OpenRappter asks by itself**, with its Rappter tool, still uses the memory that all agents share, not its own room.
 - **Group rooms** answer over the Python Brainstem only.
 - **A real Grail in the test suite.** The suite holds our answers against those the pinned Grail gave. Asking one takes `convene.py same`, by hand.
-- **A card before everything that leaves this computer.** Sending a message asks only when the work came from another computer of the pack. For the
-  person's own chat it goes out at once.
+- **A card before everything that leaves this computer.** Sending a message asks only when somebody else wanted it: another
+  computer of the pack, somebody else's chat, another AI. From the person's own chat it goes out at once.
 - **Rounds of tools:** the Grail stops after three. OpenRappter goes on as long as they find something new, up to ten and a few more to fetch tools. The 25 calls do not show it.
 
 ## Before a change is merged

@@ -1,6 +1,6 @@
 # The pack
 
-**One raptor answers. A pack gets it done.**
+**The AI that eats other AIs. Specialization is for insects.**
 
 One helper can answer a question; a pack of helpers, each doing its part and checking each other, gets a job finished.
 Versions 3.8 and 3.9 were called "OpenRappter Pack"; the app is called OpenRappter again.

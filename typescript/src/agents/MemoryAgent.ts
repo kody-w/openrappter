@@ -37,6 +37,9 @@ const everywhere = new Set(('the a an and or of to in on at for with from by as 
 /** "Everything", "it all", "all my memories", "everything I told you", also with "please": that is about no single memory. */
 const EVERYTHING = /^(?:everything|it all|all|(?:(?:all|every) )?(?:of )?(?:my |your |the |our )?memor(?:y|ies))(?: (?:that )?(?:you|we|i)(?:['’]ve| have| had| ever)? (?:know|knew|remember|remembered|saved|stored|learned|learnt|noted|told|said|heard)(?: you| to you)?)?(?: (?:about|of|from) (?:me|us))?(?:,? please)?(?:,? now)?$/;
 
+/** Words of the asking, not of what it is about. Found by these alone, a memory is not taken away without asking back. */
+const ASKING = new Set('please thanks thank kindly told said saved stored learned learnt noted heard now ok okay just'.split(' '));
+
 /** The words that say what a text is about. */
 const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
@@ -339,13 +342,13 @@ export class MemoryAgent extends BasicAgent {
 
     // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
     // in nearly every one.
-    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = EVERYTHING.test(asked) ? [] : [...wordsOf(searchQuery)];
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').replace(/\s+/g, ' ').trim(), asked = plain(searchQuery), words = EVERYTHING.test(asked) ? [] : [...wordsOf(searchQuery)];
     // "I like coffee" is not "I don't like coffee".
     const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text);
     const look = (entries: [string, MemoryEntry][]) => {
       const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
       const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
-      return { found, other: !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
+      return { found, other: !exact.length && found.length > 0 && words.every(w => ASKING.has(w)) || !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
     };
     // What a clean-up took out is forgotten as well: by the same rules when the memory itself has nothing, else what is the same.
     const removed = await readMemories<MemoryEntry>(removedFile(this.memoryFile)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
@@ -355,7 +358,7 @@ export class MemoryAgent extends BasicAgent {
     if (found.length > 1 && !all || other) {
       return JSON.stringify({
         status: 'info',
-        message: `${other ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
+        message: `${found.length === 1 ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
         matches: found.slice(0, 10).map(([key, entry]) => ({ key, message: entry.message })),
       });
     }

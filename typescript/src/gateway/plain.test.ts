@@ -40,6 +40,9 @@ it('says honestly that one sentence does not take every memory away', async () =
   for (const message of ['please call Sam on Friday', 'I saved 200 euros for the trip', 'Ana learned the cello', 'the shop has stored my bike', 'Kim told me the gate code']) await tell({ action: 'remember', message });
   for (const words of ['forget everything please', 'Forget everything, please.', 'forget everything you have saved about me', 'forget everything you have learned', 'forget all you have stored', 'forget everything I told you',
     "forget everything I've told you, please", 'forget every memory', 'delete all memories', 'wipe memory']) expect(await typedIn(words), words).toContain('I forgot nothing yet');
+  for (const words of ['forget everything  please', 'forget everything... please', 'forget all of it please', 'forget everything that was saved', 'forget what I told you'])
+    expect(await typedIn(words), words).toMatch(/I forgot (?:nothing|none) yet/);
+  expect((await tell({ action: 'forget', query: 'forget what was saved', all: true })).message).toContain('I forgot none yet');
   expect((await tell({ action: 'forget', query: 'forget everything please', all: true })).message).toContain('I forgot nothing yet');
   expect((await tell({ action: 'list' })).count).toBe(17);
   await tell({ action: 'remember', message: 'everything' }); // A memory with those very words is that one.

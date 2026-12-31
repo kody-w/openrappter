@@ -1048,15 +1048,16 @@ fn part_for(home: &std::path::Path, sha: &str, look: &serde_json::Value, asked: 
     part
 }
 
-/// The whole card in its web view: loaded only when it changed; the typing field gets the keyboard only on `focus`.
-fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool) -> Retained<NSView> {
+/// The whole card in its web view: loaded only when it changed; the typing field gets the keyboard on `focus`, or when
+/// it had it (`in_box`) and is loaded again.
+fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool, in_box: bool) -> Retained<NSView> {
     let web = page_web(a);
     let key = openrappter::ui_page::card_key(spec);
     if a.page.key != key {
         a.page.key = key;
         a.page.field = spec.iter().any(|p| p["kind"] == "input" && p["enabled"] != serde_json::json!(false));
         if !spec.iter().any(|p| p["kind"] == "page") { a.page.sha.clear(); }
-        unsafe { let _ = web.loadHTMLString_baseURL(&NSString::from_str(&openrappter::ui_page::card(spec, focus)), None); }
+        unsafe { let _ = web.loadHTMLString_baseURL(&NSString::from_str(&openrappter::ui_page::card(spec, focus || in_box)), None); }
     } else if focus { page_js(a, "window.rappter && window.rappter.focusInput && window.rappter.focusInput();"); }
     unsafe { Retained::cast_unchecked(web) }
 }
@@ -1095,8 +1096,12 @@ fn refresh(a: &mut App, focus: bool) {
     let seen = a.input.as_ref().filter(|t| t.window().is_some()).map(|t| t.stringValue().to_string());
     if let Some(t) = seen { a.draft = t; }
     let keep = a.draft.clone();
-    // They have the box in use: a redraw gives it the keyboard back, or the next letters go nowhere.
-    let typing = a.input.is_some() && a.panel.isVisible() && a.panel.isKeyWindow();
+    // A redraw takes the keyboard from the view that has it, and the next letters would go nowhere: it gets it back below.
+    let typing_in = Some(()).filter(|_| a.panel.isVisible() && a.panel.isKeyWindow()).and_then(|_| a.panel.firstResponder())
+        .and_then(|r| [a.page_web.clone(), a.web.clone()].into_iter().flatten().find(|w| std::ptr::eq(Retained::as_ptr(w).cast::<u8>(), Retained::as_ptr(&r).cast::<u8>())));
+    // A card that is loaded again has its cursor in the box, unless they may have been typing in a page inside it.
+    let in_box = a.input.is_some() && (a.page.sha.is_empty() || !a.draft.is_empty())
+        && typing_in.as_ref().zip(a.page_web.as_ref()).is_some_and(|(t, w)| Retained::as_ptr(t) == Retained::as_ptr(w));
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
@@ -1272,7 +1277,7 @@ fn refresh(a: &mut App, focus: bool) {
     if let Some((t, at)) = &a.rec_saved { if at.elapsed().as_secs() < 20 { let t = t.clone(); put_label(&mut parts, &mut spec, &t, 12.0, false, 2); } else { a.rec_saved = None; } }
     if openrappter::trace::on() { openrappter::trace::card(&serde_json::json!({"need": v.need.as_ref().map(|n| &n.id), "line": v.line, "pinned": a.pinned, "parts": spec})); }
     // The HTML card: the shell draws every part (the past-asks view, already HTML, sits above it).
-    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus || (typing && a.input.is_some()))); v } else { parts };
+    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus, in_box)); v } else { parts };
     let views = NSArray::from_retained_slice(&parts);
     let stack = NSStackView::stackViewWithViews(&views, mtm());
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -1313,7 +1318,7 @@ fn refresh(a: &mut App, focus: bool) {
     } else {
         a.panel.orderFrontRegardless();   // seen, but the keyboard stays where the person is working
         if let (Some(t), true) = (a.input.as_ref().filter(|_| !html), a.panel.isKeyWindow()) { a.panel.makeFirstResponder(Some(t)); }
-        else if let (true, true, Some(w)) = (html && a.input.is_some(), typing, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
+        else if let Some(w) = typing_in.filter(|w| w.window().is_some()) { a.panel.makeFirstResponder(Some(&w)); }
     }
 }
 
@@ -1777,8 +1782,9 @@ fn submit_text(a: &mut App, text: String) {
     let text = text.trim().to_string();
     if text.is_empty() { return; }
     acted(a);
-    if app_do(a, &text) { a.draft.clear(); return; }
-    a.asked = text.clone(); a.draft.clear();
+    a.draft.clear();   // First: "Name me" puts words of its own there.
+    if app_do(a, &text) { return; }
+    a.asked = text.clone();
     a.creature.send(CreatureEvent::Submit(TalkMode::Ask, text));
 }
 

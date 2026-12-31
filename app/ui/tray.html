@@ -269,12 +269,12 @@
       if (composing || f.disabled) return;
       var words = f.value.trim();
       if (!words) return;
-      call(tray, "type", [tag, words]);
       if (p.clears) {
         f.value = "";
         if (send) send.disabled = true;
-        if (p.draft) call(tray, "draft", [""]);
+        if (p.draft) call(tray, "draft", [""]);   // Before the words go: an answer may put new ones there.
       }
+      call(tray, "type", [tag, words]);
     }
     f.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" || composing || e.isComposing || e.keyCode === 229) return;

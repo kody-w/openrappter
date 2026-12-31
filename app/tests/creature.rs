@@ -85,8 +85,10 @@ fn assert_plain(words: &str) {
 fn sign_in_without_mind_finds_before_starting() {
     let mut state = CreatureStateMachine::new();
     let find = effect_id(&state.send(Ev::SignIn));
-    assert_eq!(state.presentation.posture, Posture::Thinking);
-    assert_eq!(state.presentation.line, "Finding my mind.");
+    assert_eq!(state.presentation.need.as_ref().unwrap().opts[0].label, "Cancel sign-in", "said, and it can be stopped");
+    assert!(state.presentation.line.starts_with("Finding my mind, then"));
+    state.send(Ev::FindingProgress(find));
+    assert!(state.presentation.line.contains("The first time can take a while"));
     let login = effect_id(&state.send(Ev::Found(find, Ok(hungry()))));
     assert_eq!(state.send(Ev::LoginStarted(login, Ok(code()))),
                vec![E::ShowCode(code()), E::Wait(2.0, W::Poll(login))]);
@@ -317,7 +319,7 @@ fn failed_sign_in_reattaches_before_retry() {
     assert!(!state.presentation.line.contains("Is it running"));
     assert!(state.presentation.line.contains("Press Sign in"));
     let find = effect_id(&state.send(Ev::SignIn));
-    assert_eq!(state.presentation.line, "Finding my mind.");
+    assert!(state.presentation.line.starts_with("Finding my mind, then"), "{}", state.presentation.line);
     let login = effect_id(&state.send(Ev::Found(find, Ok(hungry()))));
     assert_ne!(login, id);
     state.send(Ev::LoginStarted(login, Ok(code())));
@@ -565,6 +567,26 @@ fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed()
     let find = effect_id(&state.send(Ev::Answer(failed.clone(), failed.opts[0].clone())));
     let (again, _) = seen(&state, &failed);
     assert!(again.id == "creature:signing-in" && again.title.starts_with("Finding my mind"), "{again:?}");
+    // The other card goes meanwhile: this one stays, with its Cancel.
+    let mut alone = state.clone();
+    alone.send(Ev::NeedsChanged(vec![]));
+    let (still, _) = seen(&alone, &again);
+    assert_eq!(still, again);
+    alone.send(Ev::Answer(still.clone(), still.opts[0].clone()));
+    assert!(!alone.send(Ev::Found(find, Ok(self::hungry()))).iter().any(|e| matches!(e, E::StartLogin(_))));
+    // The mind is not found: why, in the same place, for as long as nobody presses; then Sign in looks again.
+    for failure in [CreatureFailure::Unavailable, CreatureFailure::ToolsMissing] {
+        let mut lost = state.clone();
+        lost.send(Ev::Found(find, Err(failure)));
+        let (why, k) = seen(&lost, &again);
+        assert_eq!((why.id.as_str(), k), (if failure == CreatureFailure::ToolsMissing { "creature:tools" } else { "creature:sign-in" }, Kept::GoesOn));
+        lost.send(Ev::Wake(W::Retry(find)));
+        assert_eq!(seen(&lost, &why), (why.clone(), Kept::Stays));
+        assert_eq!(meant(Some(&why), lost.presentation.need.as_ref(), &lost.presentation.waiting), Some(why.clone()));
+        if failure == CreatureFailure::ToolsMissing { continue; }
+        assert!(lost.send(Ev::Answer(why.clone(), why.opts[0].clone())).iter().any(|e| matches!(e, E::FindMind(_))));
+        assert_eq!(seen(&lost, &why).0.id, "creature:signing-in");
+    }
     // Its Cancel is a real one: no sign-in starts once the mind is found, and the other card may come.
     let mut cancelled = state.clone();
     cancelled.send(Ev::Answer(again.clone(), again.opts[0].clone()));

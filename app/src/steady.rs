@@ -35,7 +35,7 @@ pub enum Kept { No, Stays, GoesOn }
 pub fn keep(view: &mut CreaturePresentation, shown: Option<&Need>, looking: bool) -> Kept {
     let (Some(s), Some(next)) = (shown.filter(|_| looking), view.need.as_ref()) else { return Kept::No };
     if next.id == s.id { return Kept::No; }
-    let step = |n: &Need| matches!(n.id.as_str(), "creature:mind" | "creature:sign-in" | "creature:signing-in");
+    let step = |n: &Need| matches!(n.id.as_str(), "creature:mind" | "creature:sign-in" | "creature:signing-in" | "creature:tools");
     let waits = view.waiting.contains(&s.id);
     let (card, kept) = match view.own.as_ref() {
         Some(own) if own.id == s.id => (own.clone(), Kept::Stays),

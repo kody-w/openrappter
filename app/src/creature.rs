@@ -317,7 +317,10 @@ impl CreatureStateMachine {
                         let tools = failure == CreatureFailure::ToolsMissing;
                         self.mind = if tools { M::ToolsMissing } else { M::Missing };
                         if self.blocked_is("creature:question-waiting") { self.blocked = None; }
-                        self.sign_in_after_finding = false;
+                        // They pressed Sign in: say why nothing came of it, where they pressed.
+                        if std::mem::take(&mut self.sign_in_after_finding) && !tools {
+                            self.blocked = Some(card("sign-in", "I can't find my mind, so I couldn't get your sign-in code. Press Sign in to try again.", "Sign in", "creature:sign-in", true, None));
+                        }
                         if tools { vec![] } else { vec![E::Wait(30.0, CreatureWake::Retry(id))] }
                     }
                 }
@@ -872,9 +875,10 @@ impl CreatureStateMachine {
                         _ => optional.or(startup),
                     }
                 } else { optional.or(startup) };
-            // They pressed Sign in and the mind is looked for first: that is their sign-in too, whatever else waits.
-            let own = own.or_else(|| (top.is_some() && self.sign_in_after_finding && self.mind == M::Finding && !self.quiet)
-                .then(|| card("signing-in", "Finding my mind, then I get your sign-in code. Choose Cancel sign-in to stop waiting.", "Cancel sign-in", "creature:cancel-login", false, None)));
+            // They pressed Sign in and the mind is looked for first: that is their sign-in too.
+            let own = own.or_else(|| (self.sign_in_after_finding && self.mind == M::Finding && !self.quiet)
+                .then(|| card("signing-in", if self.lookup_taking_time { "Still getting my mind ready. The first time can take a while. Then I get your sign-in code." }
+                    else { "Finding my mind, then I get your sign-in code. Choose Cancel sign-in to stop waiting." }, "Cancel sign-in", "creature:cancel-login", false, None)));
             if let Some(o) = own.as_ref().filter(|o| !view.waiting.contains(&o.id)) { view.waiting.push(o.id.clone()); }
             view.own = own.clone();
             let attention = if self.blocked_is("creature:sleep") { own } else { top.cloned().or(own) };

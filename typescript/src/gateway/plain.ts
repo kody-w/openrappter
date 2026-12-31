@@ -207,6 +207,13 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
 /** A question is answered from memory only when all it is about stands in one memory. That need not be the answer, so whoever
  * asked in a chat still gets one from the AI later. */
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
+  // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
+  const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
+  if (it) {
+    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the|my|our) /, '').trim();
+    const told = (await remembered(`when is ${it.thing}?`, agents)).flatMap(({ message }) => { const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(message) ?? [], days = day && same(what) === same(it.thing) && reckon(`how many days until ${day}`); return days ? [{ message, days }] : []; });
+    if (told.length) return `${told.length === 1 ? `${told[0].days}\n` : ''}This is what I remember about that:\n${told.map(one => `- ${one.message}`).join('\n')}`;
+  }
   const known = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? await remembered(text, agents) : [], found = known.filter(m => m.all), more = found[0]?.more;
   return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}${more ? `\nand ${more} more` : ''}` : undefined;
 }

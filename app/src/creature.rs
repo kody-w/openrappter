@@ -153,6 +153,8 @@ pub struct CreaturePresentation {
     pub posture: Posture,
     pub line: String,
     pub need: Option<Need>,
+    /// Every card that can still be answered, also those behind `need`: the one on screen may be one of these.
+    pub waiting: Vec<String>,
     pub hungry: bool,
     pub expanded: bool,
     pub can_dismiss_line: bool,
@@ -166,7 +168,7 @@ pub struct CreaturePresentation {
 }
 impl Default for CreaturePresentation {
     fn default() -> Self {
-        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
+        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, waiting: vec![], hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
     }
 }
 
@@ -830,6 +832,10 @@ impl CreatureStateMachine {
             return;
         }
         if let Some(n) = &self.notice { view.line = n.clone(); }
+        view.waiting = self.needs.iter().filter(|n| !self.hidden_permissions.contains(&n.id)).map(|n| n.id.clone())
+            // Its own cards stand in no queue, and their buttons work all the same.
+            .chain(self.blocked.as_ref().map(|b| b.id.clone()))
+            .chain(self.login.as_ref().filter(|l| !l.hidden).map(|_| "creature:signing-in".to_string())).collect();
         view.mood = self.mood.clone();
         if self.notice.is_none() { if let Some((_, word)) = &self.mood { if !word.is_empty() { view.line = word.clone(); } } }
         view.hungry = self.mind == M::Hungry || self.mind == M::NoCopilot;

@@ -513,3 +513,19 @@ fn what_is_said_over_the_answer_is_the_next_question_and_stop_is_only_quiet() {
     let quiet = state.send(Ev::CutIn("".into()));
     assert!(quiet.contains(&E::StopVoice) && !quiet.iter().any(|e| matches!(e, E::Chat(..))), "{quiet:?}");
 }
+
+/// steady.rs asks this to know whether the card on screen can still be answered.
+#[test]
+fn a_card_still_waits_while_it_talks_and_behind_another() {
+    let card = |id: &str| Need::new(id, id, vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
+    let mut state = ready();
+    state.send(Ev::NeedsChanged(vec![card("b"), card("a")]));
+    assert_eq!(state.presentation.waiting, ["b", "a"]);
+    state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
+    assert!(state.presentation.need.is_none() && state.presentation.waiting == ["b", "a"]);
+    state.send(Ev::Later(card("a")));
+    assert_eq!(state.presentation.waiting, ["b"]);
+    let (mut signing, _) = signing_in();
+    signing.send(Ev::NeedsChanged(vec![card("b")]));
+    assert_eq!(signing.presentation.waiting, ["b", "creature:signing-in"], "its own card can be pressed too");
+}

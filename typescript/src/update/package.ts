@@ -208,7 +208,7 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
         delete s.bad[to];
         storeState(home, s);
       });
-      await settled(home, to).catch(() => {});
+      await settled(home, `${to} works since.`).catch(() => {});
       return { status: 'updated', from, to, message: `Updated ${from} to ${to}. The gateway answers. The previous release is kept: raptr update --rollback` };
     }
     deps.say(`Putting ${from} back: ${why}.`);
@@ -263,6 +263,7 @@ async function putBack(home: string, deps: Deps, root: string, shop: Shop, reaso
   });
   if (healthy || !wasRunning) try { rmSync(failed(root), { recursive: true, force: true }); } catch { /* The next one takes it away. */ }
   const message = `${to} was put back to ${from}: ${reason}. ${after}`;
+  await settled(home, `${to} was tried since.`, ' was undone on ').catch(() => {});
   await deps.notify(`Update to ${to} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
 }

@@ -499,7 +499,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     if (!why) {
       journal(home, { event: 'verified', from, to, pack: before.map(p => ({ id: p.id, out: p.out, in: p.in })) });
-      await settled(home, to).catch(() => {});
+      await settled(home, `Build ${short(to)} works since.`).catch(() => {});
       const asked = before.filter(p => p.in === true).length;
       return { status: 'updated', from, to, message:
         `Updated ${short(from)} to ${short(to)}. The gateway answers` +
@@ -611,14 +611,16 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   rmSync(join(ts, 'dist.failed'), { recursive: true, force: true });
   rmSync(join(ts, 'node_modules.failed'), { recursive: true, force: true });
   const message = `Build ${short(to)} was put back to ${short(from)}: ${reason}. ${after}`;
+  await settled(home, `Build ${short(to)} was tried since.`, ' was undone on ').catch(() => {}); // Else each failure leaves one more card.
   await deps.notify(`Update to build ${short(to)} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
 }
 
-/** Earlier updates that failed are news of yesterday once one worked. Nobody has to click them away. A question stays. */
-export async function settled(home: string, to: string) {
+/** Earlier updates that failed are news of yesterday once one worked. A newer failure takes away `only` those that were undone:
+ * one that could not be put back still needs the person. Nobody has to click them away. A question stays. */
+export async function settled(home: string, why: string, only = '') {
   for (const card of await listOpen(home)) {
-    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to build ')) await expire(card.id, `Build ${short(to)} works since.`, home);
+    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to ') && card.title.includes(only)) await expire(card.id, why, home);
   }
 }
 

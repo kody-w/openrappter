@@ -14,6 +14,15 @@ raptr tools run Health --on RAPPTER-2            # on another computer of the pa
 
 In the status, `running` is `null` when nobody can know: something has the port and is silent, or this home has no note of the gateway that answers.
 
+## In your other AIs
+
+At the first setup OpenRappter asks once whether it may be at hand in the AIs it finds here: Claude Code, Claude Desktop, GitHub Copilot, Codex, Gemini and Cursor. By hand it is `raptr connect`, and `raptr disconnect` takes it back.
+
+- **What is written:** one entry named `openrappter` in the settings of each. The rest of the file stays letter for letter. Settings in a form it does not know are left alone, and it says so.
+- **Taking it back:** the file is as it was before. When it changed since, only that entry goes, with what somebody added to it.
+- **What they get:** five tools over MCP, not all of them in every conversation. `find` looks up what any of your AIs was told, `recall` and `remember` are what all of them should know, and `tools` and `use` reach the agents you have.
+- **What they may do:** `find` needs the yes for looking into old talks. `use` needs one for each AI before it reaches this computer, also when you set OpenRappter to never ask you. The card waits an hour. Allow is for the same thing, also when the AI asks for it again before it ends. Always is for good, also when the AI has ended by then. An AI without a name gets no Always. An AI cannot answer the card through these tools. Who is asking is the name the AI gives itself, so the card is no wall against a program that lies.
+
 ## What comes back
 
 One line of JSON on stdout and nothing else there. Notes for people go to stderr.

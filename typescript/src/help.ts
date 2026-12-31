@@ -20,6 +20,8 @@ export const GROUPS: [string, Record<string, string>][] = [
     rars: 'Other AIs you know and have met: raptr claude, raptr pi',
   }],
   ['Your agents', {
+    connect: 'Be at hand in your other AIs too: Claude Code, Codex and others',
+    disconnect: 'Take that back: their settings are as they were',
     tools: 'Use its agents as plain tools, also with no model: JSON in and out',
     estate: 'Find the agents and skills you have, and make rappters of them',
     load: 'Load one of your rappters over your Brainstem',

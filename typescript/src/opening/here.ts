@@ -15,6 +15,8 @@ import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '
 import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
+import { startOf, tells } from '../cli/connect.js';
+import { connect, open } from '../estate/connect.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
@@ -108,6 +110,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
+    others: () => open(userInfo().homedir).map(one => one.label),
+    joinThem: () => tells(connect(homeDir(), userInfo().homedir, startOf())),
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {

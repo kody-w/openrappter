@@ -19,8 +19,9 @@ export const owners = ({ channel, conversationId }: Where) => channel === 'teleg
 const file = () => join(homeDir(), 'chats-of-mine.json');
 const mine = (): string[] => { try { const all = JSON.parse(readFileSync(file(), 'utf8')) as unknown; return Array.isArray(all) ? all.filter(one => typeof one === 'string') : []; } catch { return []; } };
 
-/** Whoever asks is somebody else, as far as is known. That they may use this computer (chat-may.ts) does not make them the owner. */
-export function somebodyElse(): boolean { const where = askedIn.getStore(); return elsewhere() && !(where && owners(where)) && !mine().includes(whoAsks()); }
+/** Whoever asks is somebody else, as far as is known. That they may use this computer (chat-may.ts) does not make them the owner.
+ * Another AI on this computer (mcp/door.ts) works for the owner: one memory for all of them. */
+export function somebodyElse(): boolean { const where = askedIn.getStore(); return elsewhere() && where?.channel !== 'mcp' && !(where && owners(where)) && !mine().includes(whoAsks()); }
 
 const guidOf = (who: string) => createHash('sha256').update(`openrappter:${who}`).digest('hex').replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-8$3-a$4-$5');
 /** The memory of whoever asks now. `own`: the owner's. */

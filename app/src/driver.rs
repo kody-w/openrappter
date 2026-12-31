@@ -37,6 +37,9 @@ pub trait Hands: Send + Sync {
     fn set_clipboard(&self, text: &str) -> bool;
 }
 
+/// After this long, a look for the mind says that it can take a while.
+const LONG_LOOK: Duration = Duration::from_secs(4);
+
 /// Hands that do nothing (the default for `Driver::start`).
 pub struct NoHands;
 impl Hands for NoHands {
@@ -447,7 +450,12 @@ impl Driver {
                     for e in todo.drain(..) {
                         for effect in creature.send(e) {
                             match effect {
-                                E::FindMind(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Found(id, l.find())); }); }
+                                E::FindMind(id) => {
+                                    let (l, b, slow) = (link.clone(), back.clone(), back.clone());
+                                    std::thread::spawn(move || { let _ = b.send(CreatureEvent::Found(id, l.find())); });
+                                    // Starting a Brainstem can take a minute: say so. For a look that is over, the creature ignores it.
+                                    std::thread::spawn(move || { std::thread::sleep(LONG_LOOK); let _ = slow.send(CreatureEvent::FindingProgress(id)); });
+                                }
                                 E::Chat(id, message, session, history) => {
                                     let (l, b, dir) = (link.clone(), back.clone(), chats_dir.clone());
                                     let seen = window.lock().unwrap().take().filter(|(of, _)| *of == id).map(|(_, p)| p);

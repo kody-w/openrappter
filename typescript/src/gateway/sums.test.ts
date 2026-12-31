@@ -70,16 +70,20 @@ describe('units', () => {
 
 describe('a weekday, and chance', () => {
   it.each([["what's the date next Friday?", 'The coming Friday is January 1, 2027, the one after that January 8, 2027.'], ['what is the date on friday', 'The coming Friday is January 1, 2027.'],
-    ['what date is Wednesday', 'The coming Wednesday is January 6, 2027.'], ['when is this saturday', 'The coming Saturday is January 2, 2027.'],
+    ['what date is Wednesday', 'Today is Wednesday, December 30, 2026. The next Wednesday is January 6, 2027.'], ['when is this saturday', 'The coming Saturday is January 2, 2027.'],
     ['how many days until my birthday on March 3?', '63 days, until Wednesday, March 3, 2027.'], ['how many days until the party on January 1', '2 days, until Friday, January 1, 2027.'],
   ])('%s', (text, said) => expect(reckon(text, now)).toBe(said));
 
+  it('does not pass over today', () => {
+    for (const text of ['what is the date this Friday', 'when is Friday', "what's the date next friday"]) expect(reckon(text, new Date(2027, 0, 1, 12))).toBe('Today is Friday, January 1, 2027. The next Friday is January 8, 2027.');
+  });
   it('throws, rolls and picks within bounds', () => {
     const many = (text: string) => new Set(Array.from({ length: 400 }, () => reckon(text, now)));
     expect([...many('Flip a coin!')].sort()).toEqual(['Heads.', 'Tails.']); expect([...many('roll a die')].sort()).toEqual([1, 2, 3, 4, 5, 6].map(n => `You rolled a ${n}.`));
     for (const said of many('roll two dice')) { const [, a, b, all] = /^You rolled (\d) \+ (\d) = (\d+)\.$/.exec(said!)!; expect(Number(a) + Number(b)).toBe(Number(all)); }
     expect([...many('pick a number between 3 and 1')].sort()).toEqual(['1.', '2.', '3.']); expect(reckon('pick a random number from 5 to 5', now)).toBe('5.');
   });
-  it.each(['flip a coin and tell me a story', 'roll a dice in python', 'pick a number', 'pick a number between 1 and 10 that is prime', 'when is friday prayer', 'when is Friday the 13th', 'what date is next friday in the hebrew calendar', 'how many days until the 3 kings on January 6'])(
+  it.each(['flip a coin and tell me a story', 'roll a dice in python', 'pick a number', 'pick a number between 1 and 10 that is prime', 'when is friday prayer', 'when is Friday the 13th', 'what date is next friday in the hebrew calendar', 'how many days until the 3 kings on January 6', 'how many days until the day before my exam on March 3', 'how many days until my visa expires if I entered on March 3',
+    'how many days until the end of my trip that starts on March 3', 'how many days until the sale that ended on December 24', 'how many days to my goal if I start on March 3', 'how many days until my next payday, not the one on January 15'])(
     'leaves "%s" to the AI', text => expect(reckon(text, now)).toBeUndefined());
 });

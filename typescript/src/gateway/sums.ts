@@ -116,11 +116,13 @@ function calendar(text: string, now: Date): string | undefined {
   if (named) {
     const at = (weeks: number) => { const it = new Date(today); it.setDate(it.getDate() + ((WEEKDAYS.indexOf(named[2].toLowerCase()) - it.getDay() + 7) % 7 || 7) + 7 * weeks); return it.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); };
     const name = named[2][0].toUpperCase() + named[2].slice(1).toLowerCase();
+    if (WEEKDAYS[today.getDay()] === name.toLowerCase()) return `Today is ${long(today)}. The next ${name} is ${at(0)}.`;
     return `The coming ${name} is ${at(0)}${/^next$/i.test(named[1] ?? '') ? `, the one after that ${at(1)}` : ''}.`;
   }
   const which = /^(?:what|which) (?:day|weekday|day of the week) (is|was|does|did) (.+?)(?: fall on)?$/i.exec(text), day = which && dayOf(which[2], today, /^(?:was|did)$/i.test(which[1]));
   if (day) return `${long(day).replace(/^(\w+), (.*)$/, `$2 ${day < today ? 'was' : 'is'} a $1`)}.`;
-  const until = /^how many days (?:are (?:there |left )?)?(?:is it )?(?:left )?(?:until|till|til|to) (?:(?:my|our|the) [^\d]{1,40} on )?(.+)$/i.exec(text)?.[1], then = until && dayOf(until, today);
+  // Only such a name: "the day before my exam on March 3" and "the trial I started on March 3" mean another day.
+  const until = /^how many days (?:are (?:there |left )?)?(?:is it )?(?:left )?(?:until|till|til|to) (?:(?:my|our|the) (?:next )?(?:birthday|anniversary|wedding|party|exam|test|trip|flight|holidays?|vacation|appointment|interview|concert|game|race|deadline|meeting|move|graduation) on )?(.+)$/i.exec(text)?.[1], then = until && dayOf(until, today);
   if (!then || then < today) return;
   // By the calendar: a day on which the clocks change has 23 or 25 hours.
   const days = Math.round((Date.UTC(then.getFullYear(), then.getMonth(), then.getDate()) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / DAY);

@@ -70,7 +70,7 @@ export async function modelHere(): Promise<string> {
 export const noAi = (here: string) => `I have no AI to think with yet. ${here ? `${here}. Or sign in: raptr onboard` : 'To give me one: raptr onboard.'}`;
 
 /** The way on from there: much works anyway, and nobody would guess what. */
-const WITHOUT = '\nWhat works without an AI: raptr "what can you do?"';
+export const WITHOUT = '\nWhat works without an AI: raptr "what can you do?"';
 
 /** One question to the AI, with its tools. It throws what the AI throws. */
 export type Think = (message: string) => Promise<string>;

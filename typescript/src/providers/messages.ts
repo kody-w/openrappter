@@ -140,9 +140,9 @@ export function isRequestTooLargeError(
 }
 
 /** The same without its pictures, and with a word about it: an AI that is not told would make up what it sees. */
-export function withoutPictures(messages: Message[], why: string, keep?: Message): Message[] {
+export function withoutPictures(messages: Message[], why: string, keep: (one: Message) => boolean = () => false): Message[] {
   return messages.map(m => {
-    if (!m.images?.length || m === keep) return m;
+    if (!m.images?.length || keep(m)) return m;
     const { images, ...rest } = m;
     return { ...rest, content: `${m.content}\n[${images.length === 1 ? 'A picture' : `${images.length} pictures`} that went along here ${why}. You cannot see it now: say so if it matters.]` };
   });
@@ -169,7 +169,7 @@ export function compactMessagesToBudget(
   if (messages.some(m => m.images?.length)) {
     const room = 'had to be left out for want of room', newest = messages.filter(m => m.role === 'user').at(-1);
     truncatedFields += messages.filter(m => m.images?.length && m !== newest).length;
-    messages = withoutPictures(messages, room, newest);
+    messages = withoutPictures(messages, room, one => one === newest);
     if (measure(messages) > budget) { messages = withoutPictures(messages, room); truncatedFields++; }
     input = messages;
     const bytes = measure(messages);

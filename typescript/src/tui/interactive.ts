@@ -126,7 +126,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const input = opts.input ?? process.stdin, output = opts.output ?? process.stdout;
   if (!input.isTTY || !output.isTTY || process.env.TERM === 'dumb') return plainLoop(opts);
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
-  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })(), text => dropped(text, cwd)), waiting: { said: string; plain: boolean }[] = [];
+  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })(), (text, before) => dropped(text, cwd, before)), waiting: { said: string; plain: boolean; written: string }[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; /** The end of what a command printed so far. */ prints?: string } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
   /** Shift+Tab: it looks and plans, and changes nothing. */
@@ -303,13 +303,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
   };
 
-  const ask = async (typed: string) => {
+  const ask = async (typed: string, written = typed) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: '' }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
     held = 0; questions++; todo = []; asked ||= typed;
-    const { text, read } = withFiles(typed, cwd), code = { in: false };
-    const { pictures, seen, not } = await picturesIn(typed, cwd);
+    const { text, read } = withFiles(typed, cwd, written), code = { in: false };
+    const { pictures, seen, not: left } = await picturesIn(written, cwd, signal), not = left.filter(({ path }) => !read.includes(path)); // Named as a picture, and a text all the same.
     for (const { path, why } of not) say(chalk.yellow(`  ${clean(near(path))} does not go along: ${clean(why)}.`));
     for (const path of [...read, ...seen]) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = `${beside ? `${beside}\n` : ''}${text}${seen.map(path => `\n\n<picture path=${JSON.stringify(path)}>It goes along with this question.</picture>`).join('')}${not.map(({ path, why }) => `\n\n<picture path=${JSON.stringify(path)}>You cannot see it: ${why}.</picture>`).join('')}${plan.on ? `\n\n${PLAN}` : ''}`;
@@ -367,14 +367,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   let working = false;
   /** `plain`: these are words for the AI, whatever they begin with. */
-  const send = async (typed: string, plain = false) => {
-    if (working) { waiting.push({ said: typed, plain }); draw(); return; }
+  const send = async (typed: string, plain = false, written = typed) => {
+    if (working) { waiting.push({ said: typed, plain, written }); draw(); return; }
     working = true;
-    for (let now: typeof waiting[number] | undefined = { said: typed, plain }; now; now = waiting.shift()) {
+    for (let now: typeof waiting[number] | undefined = { said: typed, plain, written }; now; now = waiting.shift()) {
       const next = now.said;
       hint = ''; const lines = clean(next).split('\n'); say(`\n${mint('❯')} ${chalk.bold(cut(lines.slice(0, 10).join('\n'), 4000))}${lines.length > 10 ? chalk.dim(`\n  … ${lines.length - 10} more lines`) : ''}`);
       try {
-        if (now.plain || !isCommand(next)) await ask(next);
+        if (now.plain || !isCommand(next)) await ask(next, now.written);
         else if (next[0] === '/') { if (await slash(next)) { leave(); return; } }
         else {
           const quiet = next[1] === '!', command = next.slice(quiet ? 2 : 1).trim();
@@ -434,7 +434,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
     const before = line.value, did = line.key(typed, key);
     if (line.value !== before) chosen = 0;
-    if (did === 'send') { const plain = line.pastedFirst, said = line.take().trim(); if (said) void send(said, plain); }
+    if (did === 'send') { const plain = line.pastedFirst, { written } = line, said = line.take().trim(); if (said) void send(said, plain, written); }
     else if (did === 'stop' || (did === 'leave' && busy && !busy.stop.signal.aborted)) { // One that does not end when it is stopped holds nobody here.
       if (busy && !busy.stop.signal.aborted) { waiting.length = 0; busy.doing = 'Stopping'; busy.stop.abort(); }
     } else if (did === 'leave') { if (key.name === 'd' || again) { leave(); return; } hint = LEAVE; draw(); return; }

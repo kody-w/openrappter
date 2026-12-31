@@ -356,16 +356,28 @@ export class CopilotProvider implements LLMProvider {
     throw new Error('Rate-limit retry loop exited unexpectedly');
   }
 
+  /** Pictures a model's service refused, so that no later question fails for them again. */
+  private readonly refused = new WeakMap<object, Set<string>>();
+  private refuse(one: Message, model: string) { if (one.images) this.refused.set(one.images, (this.refused.get(one.images) ?? new Set()).add(model)); }
+  private allowed(messages: Message[], model: string): Message[] { return withoutPictures(messages, UNSEEN, one => !this.refused.get(one.images!)?.has(model)); }
+  /** After a refusal: without the earlier pictures, for some take only a few, and then without any, for not every model can see. */
+  private fewer(messages: Message[], model: string): Message[] | undefined {
+    const all = messages.filter(one => one.images?.length), newest = all.at(-1);
+    if (!newest) return undefined;
+    for (const one of all.length > 1 ? all.slice(0, -1) : all) this.refuse(one, model);
+    return this.allowed(messages, model);
+  }
+
   /**
    * The cloud first; while it takes no questions, the model on the person's own machines, when there is one.
    * `take` reads the answer here, so that one which breaks off counts for whoever gave it.
    */
   private async request<T>(messages: Message[], options: ChatOptions = {}, stream: boolean, take: (res: Response) => Promise<T>): Promise<T> {
     const local = this.local;
-    const ask = async (why?: string, asked = messages): Promise<T> => {
-      const seen = asked.some(one => one.images?.length);
-      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (seen && !options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) return undefined; throw error; });
-      if (!res) return ask(why, withoutPictures(asked, UNSEEN)); // Not every model can see.
+    const ask = async (why?: string, asked = this.allowed(messages, 'local')): Promise<T> => {
+      let less: Message[] | undefined;
+      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (!options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) less = this.fewer(asked, 'local'); if (!less) throw error; return undefined; });
+      if (!res) return ask(why, less);
       const answer = await take(res);
       options.answered?.({ model: local!.name ?? 'the local model', why });
       return answer;
@@ -402,6 +414,7 @@ export class CopilotProvider implements LLMProvider {
   private async requestCloud(messages: Message[], options: ChatOptions, stream: boolean): Promise<Response> {
     let budget = this.maxRequestBytes;
     let retriedAuth = options._isRetry;
+    messages = this.allowed(messages, options.model ?? '');
     for (;;) {
       const { token, baseUrl } = await this.ensureToken();
       const body = serializeRequest(messages, options, stream, budget);
@@ -428,7 +441,8 @@ export class CopilotProvider implements LLMProvider {
         if (budget >= bytes) throw new Error(`Copilot request too large at ${bytes} bytes`);
         continue;
       }
-      if (res.status === 400 && messages.some(one => one.images?.length)) { messages = withoutPictures(messages, UNSEEN); continue; } // Not every model can see.
+      const less = res.status === 400 && this.fewer(messages, options.model ?? '');
+      if (less) { messages = less; continue; }
       if ((res.status === 401 || res.status === 403) && !retriedAuth) {
         retriedAuth = true;
         this.invalidateToken();

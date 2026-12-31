@@ -288,10 +288,11 @@ let at = -1; // In this order; what is drawn anew stands between them.
   it('shows the AI a picture that is dragged in or named', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'see-')), path = join(dir, 'a.png'), getResponseStreaming = vi.fn(async () => answer('ok'));
     try {
-      writeFileSync(path, Buffer.from('89504e470d0a1a0a00', 'hex')); writeFileSync(join(dir, 'no.png'), 'x');
+      writeFileSync(path, Buffer.from('89504e470d0a1a0a0000000049454e4400000000', 'hex')); writeFileSync(join(dir, 'no.png'), Buffer.from('00ff00', 'hex'));
       const { out } = await talk(async type => { await type('what is '); await type(`\x1b[200~${path}\x1b[201~`); await type('\r'); await type(`@${join(dir, 'no.png')}\r`); await new Promise(done => { setTimeout(done, 1500); }); }, { getResponseStreaming });
       const [first, second] = getResponseStreaming.mock.calls as unknown[][];
-      expect(first[0]).toContain(`what is @"${path}"`); expect(first[0]).toContain('It goes along'); expect(first[5]).toEqual([{ type: 'image/png', data: 'iVBORw0KGgoA' }]);
+      expect(first[0]).toContain(`what is @"${path}"`); expect(first[0]).toContain('It goes along'); expect(first[5]).toEqual([{ type: 'image/png', data: 'iVBORw0KGgoAAAAASUVORAAAAAA=' }]);
+      const pasted = vi.fn(async () => answer('ok')); await talk(async type => { await type(`\x1b[200~see @${path}${'\n.'.repeat(12)}\x1b[201~`); await type('\r'); }, { getResponseStreaming: pasted }); expect((pasted.mock.calls as unknown[][])[0][5]).toEqual([]); // Not named by the person.
       expect(second[0]).toContain('You cannot see it'); expect(second[5]).toEqual([]); expect(out.replace(/\s+/g, '')).toContain('doesnotgoalong');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

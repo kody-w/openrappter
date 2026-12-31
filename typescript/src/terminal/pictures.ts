@@ -18,18 +18,74 @@ export function kindOf(bytes: Buffer): Picture['type'] | undefined {
   return undefined;
 }
 
+/** Only the picture: where and with what it was taken stays here. Undefined when it breaks off. */
+export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
+  const parts: Buffer[] = [];
+  if (type === 'image/png') {
+    parts.push(bytes.subarray(0, 8));
+    for (let at = 8; at + 12 <= bytes.length;) {
+      const next = at + 12 + bytes.readUInt32BE(at), name = bytes.toString('latin1', at + 4, at + 8);
+      if (next > bytes.length) return undefined;
+      if (!/^(?:eXIf|[tzi]TXt|tEXt|tIME)$/.test(name)) parts.push(bytes.subarray(at, next));
+      if (name === 'IEND') return Buffer.concat(parts);
+      at = next;
+    }
+    return undefined;
+  }
+  if (type === 'image/webp') {
+    const end = 8 + bytes.readUInt32LE(4);
+    if (end > bytes.length) return undefined;
+    for (let at = 12; at + 8 <= end;) {
+      const size = bytes.readUInt32LE(at + 4), next = at + 8 + size + size % 2, name = bytes.toString('latin1', at, at + 4), part = Buffer.from(bytes.subarray(at, next));
+      if (at + 8 + size > end) return undefined;
+      if (name === 'VP8X' && size) part[8] &= ~0x0c; // It says which notes follow.
+      if (!/^(?:EXIF|XMP )$/.test(name)) parts.push(part);
+      at = next;
+    }
+    const all = Buffer.concat([bytes.subarray(0, 12), ...parts]); all.writeUInt32LE(all.length - 8, 4);
+    return parts.length ? all : undefined;
+  }
+  if (type !== 'image/jpeg') return bytes;
+  let turned = 1;
+  for (let at = 2; at + 4 <= bytes.length;) {
+    if (bytes[at] !== 0xff) return undefined;
+    const mark = bytes[at + 1], next = at + 2 + bytes.readUInt16BE(at + 2);
+    if (mark === 0xff) { at++; continue; }
+    if (mark === 0xda) { // From here on it is the picture itself.
+      // Which way up it is has to be known, and is all that is told.
+      const up = turned > 1 && turned < 9 ? [Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010000000000000000', 'hex')] : [];
+      up[0]?.writeUInt16BE(turned, 28);
+      const end = bytes.indexOf(Buffer.from([0xff, 0xd9]), next); // A phone may put a second picture behind it, with notes of its own.
+      return end < 0 ? undefined : Buffer.concat([bytes.subarray(0, 2), ...up, ...parts, bytes.subarray(at, end + 2)]);
+    }
+    if (next > bytes.length) return undefined;
+    if (mark === 0xe1) turned = whichWay(bytes.subarray(at + 4, next)) ?? turned;
+    else if (mark !== 0xed && mark !== 0xfe) parts.push(bytes.subarray(at, next)); // Notes of programs, and comments.
+    at = next;
+  }
+  return undefined;
+}
+function whichWay(notes: Buffer): number | undefined {
+  try {
+    if (notes.toString('latin1', 0, 4) !== 'Exif') return undefined;
+    const it = notes.subarray(6), small = it.toString('latin1', 0, 2) === 'II', two = (at: number) => small ? it.readUInt16LE(at) : it.readUInt16BE(at), from = small ? it.readUInt32LE(4) : it.readUInt32BE(4);
+    for (let n = 0; n < two(from); n++) if (two(from + 2 + n * 12) === 0x0112) return two(from + 10 + n * 12);
+  } catch { /* Not as it should be: as it lies. */ }
+  return undefined;
+}
+
 /** A Mac makes it smaller, and a picture of a phone readable, without anything to install. */
-async function smaller(path: string, side: number): Promise<Buffer | undefined> {
+async function smaller(path: string, side: number, signal?: AbortSignal): Promise<Buffer | undefined> {
   if (process.platform !== 'darwin') return undefined;
   const dir = mkdtempSync(join(tmpdir(), 'raptr-picture-')), out = join(dir, 'small.jpg');
   try {
-    await new Promise<void>((done, fail) => { execFile('/usr/bin/sips', ['-Z', String(side), '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', path, '--out', out], { timeout: 20_000 }, error => { if (error) fail(error); else done(); }); });
+    await new Promise<void>((done, fail) => { execFile('/usr/bin/sips', ['-Z', String(side), '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', path, '--out', out], { timeout: 20_000, signal }, error => { if (error) fail(error); else done(); }); });
     return readFileSync(out);
   } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export interface Along { pictures: Picture[]; seen: string[]; /** Named, and not going along. */ not: { path: string; why: string }[] }
-export async function picturesIn(text: string, cwd = process.cwd()): Promise<Along> {
+export async function picturesIn(text: string, cwd = process.cwd(), signal?: AbortSignal): Promise<Along> {
   const along: Along = { pictures: [], seen: [], not: [] }; let room = MOST;
   for (const path of named(text, cwd)) {
     if (!asks.test(path)) continue;
@@ -38,11 +94,13 @@ export async function picturesIn(text: string, cwd = process.cwd()): Promise<Alo
       if (!info.isFile()) continue;
       let bytes: Buffer | undefined = info.size <= 50_000_000 ? readFileSync(path) : undefined;
       if (bytes && (!kindOf(bytes) || bytes.length > Math.min(room, 500_000))) {
-        const small = await smaller(path, SIDE);
-        bytes = small && small.length > room ? await smaller(path, SIDE / 2) : small ?? bytes;
+        const small = await smaller(path, SIDE, signal);
+        bytes = small && small.length > room ? await smaller(path, SIDE / 2, signal) : small ?? bytes;
       }
       const type = bytes && kindOf(bytes);
-      if (!bytes || !type) along.not.push({ path, why: 'it is no picture a model can read' });
+      if (bytes && type) bytes = bare(bytes, type);
+      if (!type) along.not.push({ path, why: 'it is no picture a model can read' });
+      else if (!bytes) along.not.push({ path, why: 'it is damaged' }); // Its service would refuse the whole question.
       else if (bytes.length > room) along.not.push({ path, why: along.pictures.length ? 'together they are too large' : 'it is too large' });
       else { room -= bytes.length; along.pictures.push({ type, data: bytes.toString('base64') }); along.seen.push(path); }
     } catch (error) { along.not.push({ path, why: (error as Error).message }); }
@@ -50,10 +108,11 @@ export async function picturesIn(text: string, cwd = process.cwd()): Promise<Alo
   return along;
 }
 
-/** A file that is dragged into a terminal arrives as its path. A picture then stands there as if somebody had named it. */
-export function dropped(text: string, cwd = process.cwd()): string {
-  const plain = text.trim(), quoted = /^'([^'\n]+)'$|^"([^"\n]+)"$/.exec(plain);
-  const path = quoted ? quoted[1] ?? quoted[2] : process.platform === 'win32' ? plain : plain.replace(/\\(.)/g, '$1');
-  if (!/^(?:\/|~\/|[A-Za-z]:\\)/.test(path) || /["\n]/.test(path) || !asks.test(path)) return text;
-  try { return statSync(resolve(cwd, path.replace(/^~(?=\/)/, homedir()))).isFile() ? `@"${path}" ` : text; } catch { return text; }
+/** Files that are dragged into a terminal arrive as their paths. Pictures then stand there as if somebody had named them. `before` is what stands in the line. */
+export function dropped(text: string, cwd = process.cwd(), before = ''): string {
+  if (/^\s*[!/]/.test(before) || !/^\s*['"~/\\A-Z]/i.test(text)) return text; // A command wants the path itself.
+  const windows = process.platform === 'win32', all = text.trim().match(windows ? /"[^"\n]+"|[^\s"]+/g : /'[^'\n]+'|"[^"\n]+"|(?:\\.|[^\s\\'"])+/g) ?? [];
+  const paths = all.map(one => /^['"]/.test(one) ? one.slice(1, -1) : windows ? one : one.replace(/\\(.)/g, '$1'));
+  const picture = (path: string) => { try { return /^(?:\/|~\/|[A-Za-z]:\\)/.test(path) && !/["\n]/.test(path) && asks.test(path) && statSync(resolve(cwd, path.replace(/^~(?=\/)/, homedir()))).isFile(); } catch { return false; } };
+  return paths.length && !text.trim().includes('\n') && paths.every(picture) ? `${/\S$/.test(before) ? ' ' : ''}${paths.map(path => `@"${path}" `).join('')}` : text;
 }

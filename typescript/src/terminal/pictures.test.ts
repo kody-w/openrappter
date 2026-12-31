@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { dropped, kindOf, picturesIn } from './pictures.js';
+import { bare, dropped, kindOf, picturesIn } from './pictures.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 let dir: string; const at = (name: string) => join(dir, name);
@@ -17,15 +17,39 @@ it('takes the pictures that are named, by what is in them', async () => {
   expect([Buffer.from('GIF89a'), Buffer.from('RIFFxxxxWEBP'), Buffer.from('ffd8ffe0', 'hex'), Buffer.from('')].map(kindOf)).toEqual(['image/gif', 'image/webp', 'image/jpeg', undefined]);
 });
 
-it('says so when they are too large', async () => {
-  for (const name of ['big.png', 'more.png']) writeFileSync(at(name), Buffer.concat([png, Buffer.alloc(name === 'big.png' ? 2_000_000 : 600_000)]));
-  const { pictures, not } = await picturesIn('@big.png @more.png', dir);
-  if (process.platform === 'darwin') { expect(not).toEqual([]); expect(pictures.map(one => one.type)).toEqual(['image/jpeg', 'image/jpeg']); } // Made smaller.
-  else { expect(not).toEqual([{ path: at('big.png'), why: 'it is too large' }]); expect(pictures).toHaveLength(1); }
+const chunk = (name: string, body: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(body.length); head.write(name, 4, 'latin1'); return Buffer.concat([head, body, Buffer.alloc(4)]); };
+/** As a picture, with this many bytes more in it. */
+const larger = (more: number) => Buffer.concat([png.subarray(0, 33), chunk('IDAT', Buffer.alloc(more, 7)), png.subarray(33)]);
+it('says so when they are too large, or damaged', async () => {
+  writeFileSync(at('big.png'), larger(2_000_000)); for (const name of ['more.png', 'again.png']) writeFileSync(at(name), larger(480_000)); writeFileSync(at('cut.png'), larger(1000).subarray(0, 500));
+  const { seen, not } = await picturesIn('@big.png @more.png @again.png @cut.png', dir);
+  if (process.platform === 'darwin') { expect(seen).toEqual(['big.png', 'more.png', 'again.png'].map(at)); expect(not).toEqual([{ path: at('cut.png'), why: 'it is damaged' }]); } // Made smaller.
+  else { expect(seen).toEqual([at('more.png')]); expect(not.map(one => one.why)).toEqual(['it is too large', 'together they are too large', 'it is damaged']); }
 });
 
-it('knows a picture that was dragged into the window, and leaves every other paste', () => {
-  if (process.platform !== 'win32') expect(dropped(`${at('my shot.PNG').replace(/ /g, '\\ ')} `)).toBe(`@"${at('my shot.PNG')}" `);
-  expect(dropped(`'${at('my shot.PNG')}'`)).toBe(`@"${at('my shot.PNG')}" `); expect(dropped(at('a.png'))).toBe(`@"${at('a.png')}" `);
-  for (const text of ['a.png', at('gone.png'), `${at('a.png')}\nmore`, 'some words', at('.'), '']) expect(dropped(text, dir)).toBe(text);
+it.skipIf(process.platform !== 'darwin')('makes a large one smaller, of a kind no service knows as well', async () => {
+  const wide = 1700, rows = 1200, head = Buffer.alloc(54); head.write('BM'); head.writeUInt32LE(54 + wide * rows * 3, 2); head.writeUInt32LE(54, 10); head.writeUInt32LE(40, 14); head.writeInt32LE(wide, 18); head.writeInt32LE(rows, 22); head.writeUInt16LE(1, 26); head.writeUInt16LE(24, 28);
+  writeFileSync(at('-a "b";.bmp'), Buffer.concat([head, Buffer.alloc(wide * rows * 3, 99)])); writeFileSync(at('w.bmp'), Buffer.concat([head, Buffer.alloc(wide * rows * 3, 99)]));
+  const { pictures, not } = await picturesIn('@w.bmp', dir); expect(not).toEqual([]); expect(pictures[0].type).toBe('image/jpeg'); expect(pictures[0].data.length).toBeLessThan(500_000);
+});
+
+it('tells nobody where a picture was taken, and keeps which way up it is', () => {
+  const exif = (turned: number) => { const b = Buffer.from('45786966000049492a000800000002001201030001000000000000002588040001000000990000000000', 'hex'); b.writeUInt16LE(turned, 24); return Buffer.concat([b, Buffer.from('GPS 52.1 N')]); };
+  const part = (mark: number, body: Buffer) => { const head = Buffer.from([0xff, mark, 0, 0]); head.writeUInt16BE(body.length + 2, 2); return Buffer.concat([head, body]); };
+  const jpeg = (turned: number) => Buffer.concat([Buffer.from('ffd8', 'hex'), part(0xe0, Buffer.from('JFIF')), part(0xe1, exif(turned)), part(0xe1, Buffer.from('http://ns.adobe.com GPS')), part(0xfe, Buffer.from('GPS')), part(0xda, Buffer.from('xx')), Buffer.from('0102ffd9', 'hex')]);
+  const clean = bare(jpeg(6), 'image/jpeg')!; expect(clean.toString('latin1')).not.toContain('GPS'); expect(clean.toString('latin1')).toContain('JFIF'); expect(clean.toString('hex')).toMatch(/0102ffd9$/);
+  expect(clean.subarray(2, 38).toString('hex')).toBe('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000');
+  expect(bare(clean, 'image/jpeg')).toEqual(clean); expect(bare(jpeg(1), 'image/jpeg')!.toString('latin1')).not.toContain('Exif');
+  for (const cut of [10, 40, 90]) expect(bare(jpeg(6).subarray(0, cut), 'image/jpeg')).toBeUndefined();
+  expect(bare(Buffer.concat([jpeg(6), jpeg(6)]), 'image/jpeg')).toEqual(clean);
+  const riff = (...all: [string, string][]) => { const body = Buffer.concat(all.map(([name, hex]) => { const b = Buffer.from(hex, 'hex'), h = Buffer.alloc(8); h.write(name, 'latin1'); h.writeUInt32LE(b.length, 4); return Buffer.concat([h, b, Buffer.alloc(b.length % 2)]); })), h = Buffer.from('RIFF0000WEBP'); h.writeUInt32LE(body.length + 4, 4); return Buffer.concat([h, body]); };
+  const web = riff(['VP8X', '1c00'], ['VP8 ', '010203'], ['EXIF', '47505301'], ['XMP ', '475053']); expect(bare(web, 'image/webp')).toEqual(riff(['VP8X', '1000'], ['VP8 ', '010203'])); expect(bare(web.subarray(0, 40), 'image/webp')).toBeUndefined();
+  const noted = Buffer.concat([png.subarray(0, 33), chunk('eXIf', Buffer.from('GPS')), chunk('iTXt', Buffer.from('GPS')), png.subarray(33)]); expect(bare(noted, 'image/png')).toEqual(png);
+});
+
+it('knows pictures that were dragged into the window, and leaves every other paste', () => {
+  if (process.platform !== 'win32') { expect(dropped(`${at('my shot.PNG').replace(/ /g, '\\ ')} `)).toBe(`@"${at('my shot.PNG')}" `); expect(dropped(`${at('a.png')} ${at('my shot.PNG').replace(/ /g, '\\ ')}`, dir, 'what is this:')).toBe(` @"${at('a.png')}" @"${at('my shot.PNG')}" `); }
+  if (process.platform !== 'win32') expect(dropped(`'${at('my shot.PNG')}'`)).toBe(`@"${at('my shot.PNG')}" `); expect(dropped(at('a.png'))).toBe(`@"${at('a.png')}" `);
+  for (const text of ['a.png', at('gone.png'), `${at('a.png')}\nmore`, `${at('a.png')} and more`, 'some words', at('.'), '', "it's /x"]) expect(dropped(text, dir)).toBe(text);
+  for (const before of ['!ls ', '/tools ', ' !']) expect(dropped(at('a.png'), dir, before)).toBe(at('a.png'));
 });

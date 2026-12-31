@@ -48,11 +48,11 @@ export function named(text: string, cwd = process.cwd()): string[] {
   return [...all];
 }
 
-/** What stands in them, as part of the question. */
-export function withFiles(text: string, cwd = process.cwd()): { text: string; read: string[] } {
+/** What stands in them, as part of the question. `written`: what the person wrote of it, for a name in a pasted text was not theirs. */
+export function withFiles(text: string, cwd = process.cwd(), written = text): { text: string; read: string[] } {
   const read: string[] = [];
   let more = '';
-  for (const path of named(text, cwd)) {
+  for (const path of named(written, cwd)) {
     try {
       const it = statSync(path), body = it.isDirectory() ? readdirSync(path).sort().slice(0, 200).join('\n') : it.isFile() ? beginning(path) : '\0'; // A pipe or a device could keep it waiting for ever.
       if (body.includes('\0')) continue; // No text.

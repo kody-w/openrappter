@@ -61,10 +61,13 @@ export async function inlineAuth(): Promise<string | null> {
 }
 
 /** An AI model that runs on this computer already helps sooner than signing in does. */
-async function modelHere(): Promise<string> {
+export async function modelHere(): Promise<string> {
   const here = await import('./local-setup.js').then(setup => setup.ready()).catch(() => undefined);
   return here ? 'An AI model runs on this computer already. To use it, with no account: raptr local use' : '';
 }
+
+/** What is said when there is no AI at all: the nearest way to one. */
+export const noAi = (here: string) => `I have no AI to think with yet. ${here ? `${here}. Or sign in: raptr onboard` : 'To give me one: raptr onboard.'}`;
 
 /** One question to the AI, with its tools. It throws what the AI throws. */
 export type Think = (message: string) => Promise<string>;
@@ -185,7 +188,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
       return failed(here ? `I have no AI to think with yet. ${here}` : 'You are not signed in, so no AI can answer. To try again: raptr login. Your agents work without one: raptr tools', 'response');
     }
     // No TTY — can't do interactive auth
-    return failed(here ? `I have no AI to think with yet. ${here}. Or sign in: raptr onboard` : 'I have no AI to think with yet. To give me one: raptr onboard. What works without: raptr "what can you do?"', 'response');
+    return failed(here ? noAi(here) : `${noAi('')} What works without: raptr "what can you do?"`, 'response');
   }
 
   if (forMember) return chatWithProvider(message, context, agents);

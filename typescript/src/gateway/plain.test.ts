@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
 import { asked, plainChat, readable, recollect, remembered, own, sayings, typed } from './plain.js';
@@ -83,4 +83,13 @@ describe('the sentences an agent says for itself', () => {
     expect(own(`open${' '.repeat(100_000)}x`, tools)).toBeUndefined();
     expect(performance.now() - from).toBeLessThan(500);
   });
+});
+
+it.each([[{ percent: 81, state: 'discharging' }, 'The battery is at 81%, and not plugged in.'], [{ percent: 40, state: 'charging' }, 'The battery is at 40%, and charging.'], [{ percent: 100, state: 'charged' }, 'The battery is at 100%, and plugged in.'],
+  ['none, or not known here', 'I cannot see a battery here.'], ['81%, charging', undefined], [undefined, undefined], [{ percent: 'full' }, undefined]])('says how the battery is, in every chat: %j', async (battery, answer) => {
+  const execute = vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', battery })), tools = new Map([['ThisComputer', { metadata: {}, execute } as unknown as BasicAgent]]);
+  for (const words of ['how is the battery?', "how's my battery doing", 'How much battery do I have left?', 'battery', "what's the battery level"]) expect((await plainChat(words, tools))?.split('\n')[0], words).toBe(answer);
+  execute.mockClear();
+  for (const words of ['how do I replace the battery', 'how much battery does the game use', 'how is the battery of my car']) expect(await plainChat(words, tools), words).toBeUndefined();
+  expect(execute).not.toHaveBeenCalled();
 });

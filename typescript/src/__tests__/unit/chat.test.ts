@@ -557,14 +557,7 @@ describe('plain sentences, with no AI asked', () => {
     expect(await meant(words, new Map([['ThisComputer', computer]]))).toBe(answer);
   });
 
-  it.each([[{ percent: 81, state: 'discharging' }, 'The battery is at 81%, and not plugged in.'], [{ percent: 40, state: 'charging' }, 'The battery is at 40%, and charging.'], [{ percent: 100, state: 'charged' }, 'The battery is at 100%, and plugged in.'],
-    ['none, or not known here', 'I can find no battery in this computer.'], [undefined, undefined], [{ percent: 'full' }, undefined]])('says how the battery is: %j', async (battery, answer) => {
-    const computer = createMockAgent('ThisComputer', 'ThisComputer');
-    vi.mocked(computer.execute).mockResolvedValue(JSON.stringify({ status: 'success', battery }));
-    for (const words of ['how is the battery?', "how's my battery doing", 'How much battery do I have left?', 'battery', "what's the battery level"]) expect(await meant(words, new Map([['ThisComputer', computer]])), words).toBe(answer);
-  });
-
-  it.each(['how do I replace the battery', 'how much battery does the game use', 'how is the battery made', 'what time is it in Tokyo?', 'what is time?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
+  it.each(['what time is it in Tokyo?', 'what is time?', 'what is the date of Easter?', 'what day is Christmas', 'how much space does a file take?', 'how much room is there in the budget', 'what is the time complexity of a sort'])('leaves to the AI: %s', async words => {
     const computer = createMockAgent('ThisComputer', 'ThisComputer');
     expect(await meant(words, new Map([['ThisComputer', computer]]))).toBeUndefined();
     expect(computer.execute).not.toHaveBeenCalled();

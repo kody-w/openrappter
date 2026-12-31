@@ -144,7 +144,7 @@ export async function remembered(text: string, agents: Tools): Promise<{ message
 }
 
 /** "My timers", "what reminders do I have?", "are there any alarms set". */
-const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?(?:my|the) (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are (?:there|set|on))|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
+const LIST = /^\s*(?:(?:(?:what are|list|show(?: me)?) )?(?:all )?my (?:reminders|timers|alarms)|(?:what|which) (?:reminders|timers|alarms) (?:do i have|have i set|are set)|(?:do i have|are there|have i set) any (?:reminders|timers|alarms))(?: set)?(?: right now| now)?[?.!\s]{0,9}$/i;
 /** A sentence about reminders. What is not clear is asked back at once: kept for an AI, it could come too late. */
 export async function reminded(text: string, agents: Tools): Promise<string | undefined> {
   const id = /^\s*(?:reminder )?(?:remove|cancel|delete)(?: reminder)? ([0-9a-f]{6})[.!\s]{0,9}$/i.exec(text)?.[1];
@@ -161,13 +161,24 @@ function ofTheWeek(text: string): string | undefined {
     : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
 }
 
+const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?[?.!]{0,3}$/i;
+async function battery(text: string, agents: Tools): Promise<string | undefined> {
+  if (!BATTERY.test(text.trim())) return;
+  try {
+    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
+    const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { battery?: { percent?: unknown; state?: unknown } | string };
+    if (typeof it === 'string') return it.startsWith('none') ? 'I cannot see a battery here.' : undefined;
+    return typeof it?.percent === 'number' ? `The battery is at ${it.percent}%, ${it.state === 'discharging' ? 'and not plugged in' : it.state === 'charging' ? 'and charging' : 'and plugged in'}.` : undefined;
+  } catch { return; }
+}
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const said = await reminded(text, agents);
   if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
   if (told) return readable(told);
-  const sum = reckon(text);
+  const sum = reckon(text) ?? await battery(text, agents);
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?\s*:?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')

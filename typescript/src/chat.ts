@@ -80,16 +80,10 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
   // The clock and the disk of this computer know it better than any AI.
   const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
     : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'
-    : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space'
-    : /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i.test(text) ? 'battery' : undefined;
+    : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space' : undefined;
   if (fact && agents.has('ThisComputer')) {
     // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
-    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown }; battery?: { percent?: unknown; state?: unknown } | string } | null).catch(() => null);
-    if (fact === 'battery') {
-      if (typeof it?.battery === 'string') return 'I can find no battery in this computer.';
-      if (typeof it?.battery?.percent === 'number') return `The battery is at ${it.battery.percent}%, ${it.battery.state === 'discharging' ? 'and not plugged in' : it.battery.state === 'charging' ? 'and charging' : 'and plugged in'}.`;
-      return;
-    }
+    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown } } | null).catch(() => null);
     if (fact !== 'space' && typeof it?.now === 'string' && typeof it.time_zone === 'string') return `It is ${fact === 'day' ? it.now.replace(/(\d{4}).*$/, '$1') : `${it.now} (${it.time_zone})`}.`;
     if (fact === 'space' && typeof it?.disk?.free_gb === 'number' && typeof it.disk.total_gb === 'number') return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
   }

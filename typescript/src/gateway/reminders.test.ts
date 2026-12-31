@@ -220,9 +220,9 @@ describe('a reminder', () => {
     });
     scheduler.jobs = undefined; // The owner, at the command line.
     expect((await say({ action: 'list' })).message).toContain(`- tomorrow at 9:00 AM: call (${id})`);
-    for (const words of ['what are my reminders?', 'What reminders do I have?', 'show me my timers', 'which alarms are set', 'do I have any reminders', 'are there any reminders set right now?', 'list all my reminders', 'the reminders'])
+    for (const words of ['what are my reminders?', 'What reminders do I have?', 'show me my timers', 'which alarms are set', 'do I have any reminders', 'are there any reminders set right now?', 'list all my reminders'])
       expect(await asked(words, tools), words).toContain('- tomorrow at 9:00 AM: call');
-    for (const words of ['what reminders do I have to send to customers', 'do I have any reminders from the bank', 'are there any reminders on paper', 'the reminders are wrong']) expect(await asked(words, tools), words).toBeUndefined();
+    for (const words of ['what reminders do I have to send to customers', 'do I have any reminders from the bank', 'are there any reminders on paper', 'the reminders are wrong', 'the alarms', 'which alarms are on']) expect(await asked(words, tools), words).toBeUndefined();
     expect((await askedIn.run(kim, () => say({ action: 'remove', id }))).message).toContain('will not remind you');
     expect(reminders()).toEqual([]);
   });

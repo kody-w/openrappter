@@ -832,7 +832,10 @@ impl CreatureStateMachine {
             return;
         }
         if let Some(n) = &self.notice { view.line = n.clone(); }
-        view.waiting = self.needs.iter().filter(|n| !self.hidden_permissions.contains(&n.id)).map(|n| n.id.clone()).collect();
+        view.waiting = self.needs.iter().filter(|n| !self.hidden_permissions.contains(&n.id)).map(|n| n.id.clone())
+            // Its own cards stand in no queue, and their buttons work all the same.
+            .chain(self.blocked.as_ref().map(|b| b.id.clone()))
+            .chain(self.login.as_ref().filter(|l| !l.hidden).map(|_| "creature:signing-in".to_string())).collect();
         view.mood = self.mood.clone();
         if self.notice.is_none() { if let Some((_, word)) = &self.mood { if !word.is_empty() { view.line = word.clone(); } } }
         view.hungry = self.mind == M::Hungry || self.mind == M::NoCopilot;

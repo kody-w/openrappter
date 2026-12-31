@@ -734,11 +734,12 @@ mod win {
     /// a box to type in. Called whenever the creature says something changed.
     fn refresh(a: &mut App, focus: bool) {
         let v = a.creature.view();
-        let tip = if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
-        if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
         // U1 (steady.rs): another card does not take the place of the one they are looking at while that one still waits.
         let on = a.card.as_ref().is_some_and(|c| v.waiting.contains(&c.id) && v.need.as_ref().is_some_and(|n| n.id != c.id));
-        if on && !focus && unsafe { IsWindowVisible(a.hwnd) } != 0 { return; }
+        let held = on && !focus && unsafe { IsWindowVisible(a.hwnd) } != 0;
+        let tip = if held { "OpenRappter: another card waits behind this one" } else if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
+        if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
+        if held { return; }
         // The words appear as they are heard: only that line changes, so the button under it can be pressed meanwhile.
         let hearing = v.posture == Posture::Listening && v.need.is_none();
         let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), if hearing { "" } else { &v.line }, a.open, v.accepts_input, v.posture);
@@ -816,7 +817,8 @@ mod win {
                 }
                 // The X means "not now": a card steps aside and nothing is answered; the typing box just closes.
                 WM_CLOSE => {
-                    match on_screen(a) { Some(n) => a.creature.send(CreatureEvent::Later(n)), None => { a.open = false; a.creature.send(CreatureEvent::DismissLine); } }
+                    let v = a.creature.view();
+                    match openrappter::steady::put_away(a.card.as_ref(), v.need.as_ref(), &v.waiting) { Some(n) => a.creature.send(CreatureEvent::Later(n)), None => { a.open = false; a.creature.send(CreatureEvent::DismissLine); } }
                     refresh(a, false); done = true;
                 }
                 _ => {}

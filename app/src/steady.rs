@@ -24,6 +24,12 @@ pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Op
     shown.filter(|s| now.is_some_and(|n| n.id == s.id) || waiting.contains(&s.id)).cloned()
 }
 
+/// The card that Escape or the X puts away. None while no card asks to be shown, as during a talk: then only the panel
+/// closes, and the card that stood there comes back after it.
+pub fn put_away(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {
+    now.and_then(|_| meant(shown, now, waiting))
+}
+
 /// The last `ready.sh` result: None when there is none or it is older than `stale`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Health { pub ok: bool, pub failed: Vec<String> }
@@ -116,6 +122,9 @@ mod tests {
         assert_eq!(id(meant(Some(&a), Some(&b), &both)).as_deref(), Some("a"), "b moved in front while a was on screen");
         assert_eq!(meant(Some(&a), Some(&b), &both[..1]), None, "a is over: b was not what the person pressed");
         assert_eq!(meant(None, Some(&b), &both), None, "nothing was drawn yet");
+        // While it talks no card is due: a click elsewhere closes the panel, and a comes back afterwards.
+        assert_eq!(put_away(Some(&a), None, &both), None);
+        assert_eq!(id(put_away(Some(&a), Some(&b), &both)).as_deref(), Some("a"));
         // One of the app's own cards stands in no queue: while it is the one to show, the press is its.
         assert_eq!(id(meant(Some(&a), Some(&a), &[])).as_deref(), Some("a"));
     }

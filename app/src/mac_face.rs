@@ -1080,7 +1080,7 @@ fn refresh(a: &mut App, focus: bool) {
         }
         return;
     }
-    a.steady.shown_need = next; a.steady.card = v.need.clone();
+    a.steady.shown_need = next; a.steady.card = v.need.clone().filter(|_| a.perm.is_none()); // A permission is drawn over it.
     let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_else(|| a.draft.clone());
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
@@ -1796,7 +1796,7 @@ fn close(a: &mut App) {
         a.quiet.save(&creature_home());
     }
     let v = a.creature.view();
-    match openrappter::steady::meant(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting) {
+    match openrappter::steady::put_away(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting) {
         Some(n) => a.creature.send(CreatureEvent::Later(n)),   // Escape on a card means "not now"; nothing is answered
         None => { a.open = false; a.ais = None; a.creature.send(CreatureEvent::DismissLine); }
     }

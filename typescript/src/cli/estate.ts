@@ -226,6 +226,12 @@ export function registerEstateCommand(program: Command): void {
     process.exit(0);
   }));
   cmd.command('forget').description('Forget what your other computers showed; rappters stay').action(safe(() => { forget(homeDir()); console.log('Forgotten. The rappters that were made stay.'); }));
+  cmd.command('mend').description('Get the well-known Python packages that your agents need to start, after your yes').option('--undo', 'Take back what I got last').action(safe(async ({ undo: back }: { undo?: boolean }) => {
+    const { mend, takeBack } = await import('../estate/mend.js');
+    if (!back) { console.log(await mend(homeDir(), { now: true })); return; }
+    const gone = await takeBack(homeDir());
+    console.log(gone.length ? `Took back: ${gone.join(', ')}. I do not ask for them again by myself.` : 'There is nothing to take back.');
+  }));
   cmd.command('log').description('What was made and moved').action(safe(() => {
     const all = entries(homeDir());
     if (!all.length) console.log('Nothing was made or moved yet. To look what there is: raptr estate');

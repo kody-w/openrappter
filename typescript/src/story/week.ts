@@ -6,6 +6,7 @@ import { agentPython } from '../agents/python.js';
 import { broken, type Broken } from '../estate/broken.js';
 import { entries } from '../estate/build.js';
 import { joinedIn } from '../estate/connect.js';
+import { mended } from '../estate/mend.js';
 import { listOpen } from '../needs/index.js';
 import { ASKED_BACK } from '../update/state.js';
 import { story, type Being } from './index.js';
@@ -62,6 +63,11 @@ export async function week(home: string, now = new Date(), asks = real(home), si
     if (did.length) news(`Sorted: ${did.join(', and ')}. The last of it can be taken back: raptr estate undo`);
   });
   await from('your other AIs', () => { const joined = joinedIn(home, within); if (joined.length) news(`I am at hand in ${joined.map(it => it.label).join(' and ')} now too, as you said at the setup. Take it back: ${joined.map(it => `raptr disconnect ${it.ai}`).join(' or ')}`); });
+  await from('what your agents needed', () => {
+    const all = mended(home, within), got = [...new Set(all.flatMap(one => one.got))], not = [...new Set(all.flatMap(one => one.not))].filter(one => !got.includes(one));
+    if (got.length) news(`Mended: agents that could not start have ${got.join(', ')} now. Take it back: raptr estate mend --undo`);
+    if (not.length) news(`I could not get ${not.join(', ')} for your agents${all.at(-1)?.why ? `: ${all.at(-1)!.why}` : ''}. Try again: raptr estate mend`);
+  });
   await from('updates', () => {
     const file = join(home, 'update', 'journal.jsonl');
     let good = 0, stuck = false; const back = new Set<unknown>();

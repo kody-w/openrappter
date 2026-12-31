@@ -42,8 +42,8 @@ export class Line {
   private heldBefore(text: string): string[] { return /^\s*(?:\/\S*)?\s*$/.test(text) ? [] : this.sentPastes.get(text.trim()) ?? [text]; } // Of a session before nobody knows any more.
   /** What of a line that was sent the person typed, and what was pasted. A line whose paste was changed is all pasted: nobody can tell any more. */
   typedIn(said: string): { typed: string; pasted: string[] } {
-    let typed = said.trim(); const pasted = [...new Set(this.sentPastes.get(typed) ?? [])].map(one => one.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
-    for (const one of pasted) { if (!typed.includes(one)) return { typed: '[pasted text]', pasted: [said.trim()] }; typed = typed.replaceAll(one, '\0'); }
+    let typed = said.trim(); const held = this.sentPastes.get(typed) ?? [], pasted = [...new Set(held)].map(one => one.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const one of pasted) { if (typed.split(one).length <= held.filter(text => text.trim() === one).length) return { typed: '[pasted text]', pasted: [said.trim()] }; typed = typed.replaceAll(one, '\0'); }
     return { typed: typed.replaceAll('\0', '[pasted text]'), pasted };
   }
   private paste(text: string) {

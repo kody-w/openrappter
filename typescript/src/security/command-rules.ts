@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -7,16 +8,19 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
  * for sure, or is not known here, is asked: one question too many does little harm.
  */
 
-const READ = 'what it really runs cannot be read off it', GIT = 'it changes what git keeps, or what others get', OUT = 'it sends something out, or hands on what it fetches', GONE = 'it deletes for good', OTHERS = 'others would get to see it', THIS = 'it changes this computer or its programs', KEYS = 'it can show sign-ins or keys', AIS = 'it touches settings of this computer or its AIs', CODES = 'the code in it can do more than compute', FOLDERS = 'it deletes whole folders';
+const READ = 'what it really runs cannot be read off it', GIT = 'it changes what git keeps, or what others get', OUT = 'it sends something out, or hands on what it fetches', GONE = 'it deletes for good', OTHERS = 'others would get to see it', THIS = 'it changes this computer or its programs', KEYS = 'it can show sign-ins or keys', AIS = 'it touches settings of this computer or its AIs', CODES = 'the code in it can do more than compute', FOLDERS = 'it deletes whole folders', WHICH = 'which files it changes cannot be read off it';
 
-interface Part { words: string[]; /** What `>` writes to; `>>` adds to it. */ into: { file: string; adds: boolean }[]; /** What comes in is what the one before says. */ fed: boolean; /** What it is given in the command itself, with `<<`. */ given?: string; /** What stands before it. */ before: string }
+interface Part { words: string[]; /** What `>` writes to; `>>` adds to it. */ into: { file: string; adds: boolean }[]; /** What `<` reads. */ from: string[]; /** What comes in is what the one before says. */ fed: boolean; /** What it is given in the command itself, with `<<`. */ given?: string; /** What stands before it. */ before: string }
+
+/** What only tells a number, a date or where one is. */
+const KNOWN = /^\$\((?:date(?: \+[\w%:-]+)?|pwd|seq \d+ \d+|git rev-parse (?:--short )?HEAD|\([\d +*/%-]+\))\)/;
 
 /** The programs in a command and their words, or undefined where that cannot be read. */
 export function parts(command: string): Part[] | undefined {
   const all: Part[] = [], waits: { mark: string; tabs: boolean; plain: boolean; part: Part }[] = [];
-  let now: Part = { words: [], into: [], fed: false, before: '' }, word: string | undefined, quote = '', to: 'word' | 'into' | 'adds' | 'from' = 'word', i = 0;
-  const endWord = () => { if (word === undefined) return; if (to === 'word') now.words.push(word); else if (to !== 'from') now.into.push({ file: word, adds: to === 'adds' }); to = 'word'; word = undefined; };
-  const end = (sign: string) => { endWord(); if (now.words.length || now.into.length || now.given !== undefined || waits.some(one => one.part === now)) all.push(now); else sign = now.before + sign; now = { words: [], into: [], fed: sign === '|', before: sign }; };
+  let now: Part = { words: [], into: [], from: [], fed: false, before: '' }, word: string | undefined, quote = '', to: 'word' | 'into' | 'adds' | 'from' = 'word', i = 0;
+  const endWord = () => { if (word === undefined) return; if (to === 'word') now.words.push(word); else if (to === 'from') now.from.push(word); else now.into.push({ file: word, adds: to === 'adds' }); to = 'word'; word = undefined; };
+  const end = (sign: string) => { endWord(); if (now.words.length || now.into.length || now.from.length || now.given !== undefined || waits.some(one => one.part === now)) all.push(now); else sign = now.before + sign; now = { words: [], into: [], from: [], fed: /^\|(?!\|)/.test(sign), before: sign }; };
   for (; i < command.length; i++) {
     const c = command[i], next = command[i + 1] ?? '';
     if (quote) {
@@ -24,12 +28,15 @@ export function parts(command: string): Part[] | undefined {
       if (c === quote) quote = '';
       else if (quote === '"' && c === '$' && next === '(') {
         // The usual way to give a long message. Only with plain signs in it: an old sh gets lost in quotes there.
-        const text = /^\$\(cat <<'(\w+)'\n((?:[^\n'"`()\\$]*\n)*?)\1\n[ \t]*\)/.exec(command.slice(i)); if (!text) return undefined;
-        word += text[2].replace(/\n+$/, ''); i += text[0].length - 1;
+        const text = /^\$\(cat <<'(\w+)'\n((?:[^\n"`\\$]*\n)*?)\1\n[ \t]*\)/.exec(command.slice(i)), known = KNOWN.exec(command.slice(i, i + 80)); if (!text && !known) return undefined;
+        const simple = !text || !/['()]/.test(text[2]), oneKind = text && (!text[2].includes("'") ? !/[()]/.test(text[2].replace(/\([^()\n]*\)/g, '')) : !/[()]/.test(text[2]));
+        if (!simple && (!oneKind || !/^"[^'"`()$]*$/.test(command.slice(i + text![0].length)))) return undefined;
+        word += text ? text[2].replace(/\n+$/, '') : '$KNOWN'; i += (text ?? known)![0].length - 1;
       } else if (quote === '"' && (c === '`' || (c === '$' && /[@*]/.test(next)))) return undefined;
       else if (c === '\\' && quote === '"' && /["\\$`\n]/.test(next)) { i++; if (next !== '\n') word += next; }
       else word += c;
     } else if (c === '"' || c === "'") { quote = c; word ??= ''; }
+    else if (c === '$' && KNOWN.test(command.slice(i, i + 80))) { word = `${word ?? ''}$KNOWN`; i += KNOWN.exec(command.slice(i, i + 80))![0].length - 1; }
     else if (c === '`' || (c === '$' && /[('"@*]/.test(next)) || ((c === '<' || c === '>') && next === '(')) return undefined;
     else if (c === '{' && /^\{[^\s}]*(?:,|\.\.)[^\s}]*\}/.test(command.slice(i, i + 200)) && !/^(?:mkdir|touch|ls|cat|wc)$/.test(now.words[0] ?? '')) return undefined;
     else if (c === '\\') { if (!next) return undefined; if (next !== '\n') word = (word ?? '') + next; i++; }
@@ -41,7 +48,7 @@ export function parts(command: string): Part[] | undefined {
       if (c !== '&' && /^\d+$/.test(word ?? '')) { if (!new RegExp(`(?:^|[\\s;|&()])${word}$`).test(command.slice(0, i))) return undefined; word = undefined; } endWord(); if (to !== 'word') return undefined;
       if (c === '&') i++;
       let adds = false; if (c !== '<' && command[i + 1] === '>') { adds = true; i++; } else if (c !== '<' && command[i + 1] === '|') i++; else if (command[i + 1] === '<' || (c === '<' && command[i + 1] === '>')) return undefined;
-      if (command[i + 1] === '&') { const same = /^&(?:\d+|-)(?=[\s;|&()<>]|$)/.exec(command.slice(i + 1, i + 20)); if (same) { i += same[0].length; continue; } if (c === '<' || command[i + 2] === '-') return undefined; i++; }
+      if (command[i + 1] === '&') { const same = /^&(?:\d+|-)(?=[\s;|&()<>]|$)/.exec(command.slice(i + 1, i + 20)); if (same) { i += same[0].length; continue; } return undefined; }
       to = c === '<' ? 'from' : adds ? 'adds' : 'into';
     } else if (c === '\n') {
       endWord(); if (to !== 'word') return undefined;
@@ -72,6 +79,7 @@ const ANYWHERE: [RegExp, string][] = [
   [/(?<![\w.-])(?:sudo|doas|pkexec|runas)(?![\w-])/i, 'it works as the administrator'],
   [/(?<![\w.-])(?:osascript|launchctl|csrutil|diskutil|mkfs[.\w]*|tell-kody|imsg)(?![\w-])/i, THIS],
   [/\.ssh\b|\.aws\b|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.kube\b|\.docker\b|keychain|\.pem\b|\.p12\b|id_(?:rsa|ed25519|ecdsa)|(?<![\w])\.env(?![a-z])|(?:credentials?|secrets?)(?:\.\w+)?(?=["'\s]|$)/i, KEYS],
+  [/(?:^|[\s/])\.(?:e\w*[*?{]|\{)/, KEYS],
   [/\$\{?\w*(?:token|secret|passw|credential|key|auth)\w*/i, KEYS],
   [/(?:~|\$\{?HOME\}?|\/Users\/[^/\s"']+|\/home\/[^/\s"']+)\/(?:\.|Library\b)|\/etc\/|\.git\/|authorized_keys|openrappter\.mjs|(?<![\w.])\.(?:openrappter|brainstem|claude|codex|copilot)\b/i, AIS],
   [/\/dev\/(?:tcp|udp|r?disk|sd[a-z])/i, READ],
@@ -80,10 +88,11 @@ const ANYWHERE: [RegExp, string][] = [
 const STARTS = new Map(([
   ['su login visudo passwd usermod useradd chown chgrp kill killall pkill systemctl service crontab at batch shutdown reboot halt defaults dscl security spctl tccutil networksetup scutil pmset nvram installer softwareupdate brew port apt apt-get yum dnf pacman snap choco winget scoop schtasks reg sc icacls takeown net netsh setx', THIS],
   ['ssh scp sftp rsync ftp nc ncat netcat telnet socat mail mailx sendmail mutt http https xh invoke-webrequest iwr invoke-restmethod irm', OUT],
-  ['gh glab hub twine vercel netlify heroku fly flyctl wrangler firebase aws gcloud gsutil az kubectl helm terraform pulumi ansible ansible-playbook docker podman stripe surge gh-pages semantic-release np', 'it reaches a service of yours'],
+  ['gh glab hub twine vercel netlify heroku fly flyctl wrangler firebase aws gcloud gsutil az kubectl helm terraform pulumi ansible ansible-playbook docker podman stripe surge gh-pages semantic-release np railway supabase rclone ngrok eas eas-cli', 'it reaches a service of yours'],
   ['raptr openrappter rappter claude codex copilot brainstem', AIS],
   ['eval base64 xxd openssl gpg iex invoke-expression nohup disown setsid screen tmux expect script powershell pwsh cmd wscript cscript call forfiles start function trap alias unalias coproc watch case select enable bind complete hash shopt parallel entr builtin fc ed ex vi vim nvim nano emacs', READ],
   ['shred dd fdisk truncate rmdir rd del erase remove-item format format-volume dropdb redis-cli psql mysql mongosh mongo', GONE],
+  ['copy move xcopy ren rename robocopy', WHICH],
   ['printenv declare typeset local readonly compgen pbpaste keyring', KEYS],
 ] as const).flatMap(([names, why]) => names.split(' ').map((name): [string, string] => [name, why])));
 const LOOKS = new Set(['cat', 'ls', 'grep', 'egrep', 'fgrep', 'rg', 'head', 'tail', 'wc', 'uniq', 'cut', 'diff', 'cmp', 'file', 'stat', 'du', 'echo', 'printf', 'pwd', 'which', 'tree', 'jq', 'cd', 'test', 'true', 'false', 'exit', 'sleep', 'date', 'basename', 'dirname', 'sort']);
@@ -109,6 +118,8 @@ interface Here { about?: About; /** Where it is by now. Undefined: that is not s
 
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
 const isFolder = (file: string) => { try { return statSync(file).isDirectory(); } catch { return false; } };
+/** Whether git keeps something there: then it is no build, whatever it is called. */
+const kept = (path: string, folder: string) => { const said = spawnSync('git', ['ls-files', '--', path], { cwd: folder, timeout: 3000, encoding: 'utf8' }); return !!said.error || !!said.stdout; };
 /** Whether the person typed the name of this very file. An everyday word is no name: `test` is one only as `./test` or `in/test`. */
 const spoken = (path: string, { folder, person }: About) => (person.match(/[\w@~./-]+/g) ?? []).map(one => one.replace(/[.,]+$/, '')).some(one => /[./]/.test(one) && one.length > 2 && (resolve(folder, one) === path || path.endsWith(`/${one.replace(/^\.\//, '')}`)));
 
@@ -117,15 +128,16 @@ function touches(file: string, how: string, { about, at }: Here): string | undef
   if (/^\/dev\/(?:null|stdout|stderr)$/.test(file)) return undefined;
   if (/[*?[{$~]/.test(file) || (at === undefined && !isAbsolute(file))) return `it would ${how} something, and which file cannot be read off it`;
   if (!about || !file) return undefined;
-  const path = resolve(at!, file); if (!there(path) || about.made.has(path) || spoken(path, about)) return undefined;
-  const own = relative(about.folder, path); return AGAIN.test(own) && own.includes('/') ? undefined : `it would ${how} ${file.slice(0, 60)}`;
+  const path = resolve(at!, file); if (/^\/(?:usr|bin|sbin|opt|Applications|System|Library)\//.test(path)) return THIS;
+  if (!there(path) || about.made.has(path) || spoken(path, about)) return undefined;
+  const own = relative(about.folder, path); return AGAIN.test(own) && own.includes('/') && !kept(path, about.folder) ? undefined : `it would ${how} ${file.slice(0, 60)}`;
 }
 /** Whether a folder may go because tools make it again, and really lies below the one it works in. */
 function again(file: string, { about, at }: Here): boolean {
   if (at === undefined || !AGAIN.test(file) || !AGAIN.test(`${file.replace(/\/+$/, '')}`) || AGAIN.exec(file)![0].replace(/\/$/, '') !== file.replace(/\/$/, '')) return false;
   if (!about) return true;
   const path = resolve(at, file);
-  try { if (lstatSync(path).isSymbolicLink()) return false; const inside = relative(realpathSync(about.folder), join(realpathSync(dirname(path)), basename(path))); return !inside.startsWith('..') && !isAbsolute(inside); } catch { return !there(path); }
+  try { if (there(path) && lstatSync(path).isSymbolicLink()) return false; const inside = relative(realpathSync(about.folder), join(realpathSync(dirname(path)), basename(path))); return !inside.startsWith('..') && !isAbsolute(inside) && !kept(path, about.folder); } catch { const inside = relative(about.folder, path); return !there(path) && !inside.startsWith('..') && !isAbsolute(inside); }
 }
 
 /** Everyday git that takes nothing away. Whatever is not here is asked. */
@@ -135,11 +147,11 @@ function gitAsks(words: string[], here: Here): string | undefined {
   if (rest.some(one => one.includes('$')) || flags.some(one => /^--(?:o(?!neline$)|exec|ext|textc|upload|receive|open|config|temp|git-dir|work|edit|int)|^-O/.test(one))) return GIT;
   const only = (allowed: RegExp) => flags.every(one => allowed.test(one)) ? undefined : GIT;
   switch (what) {
-    case 'status': case 'diff': case 'log': case 'show': case 'ls-files': case 'blame': case 'grep': case 'rev-parse': case 'rev-list': case 'shortlog': case 'merge-base': case 'ls-tree': case 'show-ref': case 'cat-file': case 'describe': case 'add': case 'init': case 'check-ignore': case 'version': return undefined;
+    case 'status': case 'diff': case 'log': case 'show': case 'ls-files': case 'blame': case 'grep': case 'rev-parse': case 'rev-list': case 'shortlog': case 'merge-base': case 'ls-tree': case 'show-ref': case 'cat-file': case 'describe': case 'add': case 'init': case 'check-ignore': case 'version': case '--version': return undefined;
     case 'commit': return only(/^(?:-[aqvsm]+|--(?:message|all|quiet|verbose|signoff|allow-empty|no-gpg-sign)(?:=.*)?)$/s);
-    case 'branch': return names.length <= 1 ? only(/^(?:-[avrq]+|--(?:all|list|show-current|remotes|verbose))$/) : GIT;
+    case 'branch': return names.length <= 1 ? only(/^(?:-[avrq]+|--(?:all|list|show-current|remotes|verbose|sort=.*))$/) : GIT;
     // A name that is also a file would throw away what was changed in it.
-    case 'checkout': return flags.length ? flags.length === 1 && rest[0] === '-b' && names.length <= 2 ? undefined : GIT : names.length === 1 && /^[\w-]+$/.test(names[0]) && !moved && here.at !== undefined && !(here.about && there(resolve(here.at, names[0]))) ? undefined : GIT;
+    case 'checkout': return flags.length ? flags.length === 1 && rest[0] === '-b' && names.length <= 2 ? undefined : GIT : names.length === 1 && /^[\w/-]+$/.test(names[0]) && !moved && here.at !== undefined && !(here.about && there(resolve(here.at, names[0]))) ? undefined : GIT;
     case 'switch': return only(/^(?:-c|--create)$/);
     case 'restore': return flags.some(one => /^(?:--staged|-S)$/.test(one)) ? only(/^(?:--staged|-S|-q|--quiet)$/) : GIT;
     case 'reset': return only(/^(?:-q|--quiet|--|--mixed|--soft)$/);
@@ -154,14 +166,16 @@ function gitAsks(words: string[], here: Here): string | undefined {
 }
 
 const named = (words: string[]) => { for (const one of words) if (!/^-(?!-force-reset)/.test(one) && !/\s/.test(one) && !/^(?:build|test|lint|check)[:._-]/.test(one)) for (const [sign, why] of NAMED) if (sign.test(one.replace(/^.*\//, ''))) return why; return undefined; };
-const nameOf = (word: string) => word.replace(/^.*\//, '').replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase();
+const nameOf = (word: string) => word.replace(/^.*\//, '').replace(/(?<=.)@.*$/, '').replace(/\.(?:exe|cmd|bat)$/i, '').toLowerCase();
 
 /** Why what one program does goes to the person. */
 function programAsks(part: Part, here: Here): string | undefined {
-  let [first = '', ...rest] = part.words; const { fed, given } = part;
+  let [first = '', ...rest] = part.words; const { fed, given, from } = part;
   const on = (words: string[], more: Partial<Here> = {}) => programAsks({ ...part, words }, { ...here, ...more, deep: here.deep + 1 });
   if (here.deep > 5) return READ;
   while (/^[A-Za-z_]\w*\+?=/.test(first)) { if (/^(?:PATH|LD_|DYLD_|NODE_OPTIONS|GIT_|BASH_ENV|ENV|IFS|PROMPT_COMMAND|EDITOR|PAGER|SHELL|HOME)\w*\+?=/i.test(first)) return READ; if (!rest.length) return undefined; [first, ...rest] = rest; }
+  if (given !== undefined && (!first || /^(?:[{}]|fi|done|if|then|else|do|while|until|for)$/.test(first))) return READ;
+  if (first === '[' || first === '[[') return undefined;
   if (!first || first === '}' || /^(?:fi|done)$/.test(first)) return rest.length ? on(rest) : undefined;
   if (!/^[\w./+@~!{:-]+$/.test(first) || /^[-~]/.test(first)) return READ;
   const name = nameOf(first), files = rest.filter(one => !one.startsWith('-')), flags = rest.filter(one => /^-./.test(one));
@@ -172,6 +186,7 @@ function programAsks(part: Part, here: Here): string | undefined {
   if (name === 'set') return rest.length && rest.every(one => /^[-+][euxo]+$|^pipefail$/.test(one)) ? undefined : KEYS;
   const hands = Object.hasOwn(HANDS_ON, name) ? HANDS_ON[name] : undefined;
   if (hands) {
+    if (name === 'command' && /^-[vV]$/.test(rest[0] ?? '')) return undefined;
     let next = rest; while (next.length) { if (hands[0]?.test(next[0])) next = next.slice(1); else if (hands[1]?.test(next[0])) next = next.slice(2); else break; }
     return !next.length ? undefined : next[0].startsWith('-') ? READ : on(next, name === 'xargs' ? { unseen: true } : {});
   }
@@ -191,9 +206,12 @@ function programAsks(part: Part, here: Here): string | undefined {
     for (const one of files) { const it = touches(one, 'delete', here); if (it) return it; }
     return undefined;
   }
+  if (/^(?:rimraf|trash|trash-cli|del-cli)$/.test(name)) return files.length && files.every(one => again(one, here)) ? undefined : FOLDERS;
   if (name === 'cp' || name === 'mv' || name === 'ln' || name === 'install') {
-    if (flags.some(one => !/^-[aRrpPvfinsdhL]+$/.test(one)) || files.length < 2) return 'which files it changes cannot be read off it';
+    if (flags.some(one => !/^-[aRrpPvfinsdhL]+$/.test(one)) || files.length < 2) return WHICH;
     const to = files.at(-1)!, inside = here.about && here.at !== undefined && isFolder(resolve(here.at, to)), sure = AGAIN.test(to) && here.at !== undefined;
+    if (name === 'mv' && AGAIN.test(to)) for (const one of files.slice(0, -1)) { const it = touches(one, 'move away', here); if (it) return it; }
+    if (inside && !sure && files.slice(0, -1).some(one => /\/\.?$/.test(one))) return WHICH; // On a Mac that copies what is in it.
     if (!inside) return touches(to, 'write over', here);
     for (const one of sure ? [] : files.slice(0, -1)) { const it = touches(/[*?[{$~]/.test(one) ? one : join(to, basename(one)), 'write over', here); if (it) return it; }
     return undefined;
@@ -206,7 +224,7 @@ function programAsks(part: Part, here: Here): string | undefined {
     return undefined;
   }
   if (name === 'sort') { const at = rest.findIndex(one => /^-\w*o|^--o/.test(one)); return at < 0 ? undefined : /^-\w*o$/.test(rest[at]) ? touches(rest[at + 1] ?? '$', 'write over', here) : READ; }
-  if (/^[gmn]?awk$/.test(name)) return rest.some(one => /system|\||ENVIRON|getline|>|^-f|^-i|^--/.test(one)) ? CODES : undefined;
+  if (/^[gmn]?awk$/.test(name)) return rest.some(one => /system|\||ENVIRON|getline|>|^-f|^-i|^--/.test(one.replace(/(?:\bNR|\bNF|\$\d+) *>=? *\d+/g, ''))) ? CODES : undefined;
   if (name === 'tar' || name === 'gtar') return flags.some(one => /^--(?:ch|to|use|rsh|rmt|info|new|remove)|^-\w*I/.test(one)) ? READ : undefined;
   if (name === 'jq') return rest.some(one => /\benv\b|\$ENV/.test(one)) ? KEYS : undefined;
   if (name === 'rg') return flags.some(one => /^--(?:pre|hostname)/.test(one)) ? READ : undefined;
@@ -216,27 +234,44 @@ function programAsks(part: Part, here: Here): string | undefined {
     return undefined;
   }
   if (name === 'curl' || name === 'wget') {
-    for (const [at, one] of rest.entries()) if (/^-/.test(one)
+    const all = localCurl(rest) ? [] : [...rest.entries()];
+    for (const [at, one] of all) if (/^-/.test(one)
       ? one === '-H' ? !/^(?:accept|content-type|user-agent|cache-control)\s*:/i.test(rest[at + 1] ?? '') : !/^(?:-[sSfLiIvkgmwq#\d]*[oO]?|--(?:silent|show-error|fail|location|head|include|verbose|max-time|retry|output|connect-timeout|compressed|quiet))$/.test(one)
       : /\$|@/.test(one)) return OUT;
-    const to = rest.findIndex(one => /^-[a-zA-Z#]*o$|^--output$/.test(one)); return name === 'curl' && to >= 0 ? touches(rest[to + 1] ?? '$', 'write over', here) : undefined;
+    for (const [at, one] of rest.entries()) {
+      const next = rest[at + 1] ?? '$', to = /^-[a-zA-Z#\d]*o$|^--output$/.test(one) ? [next] : !/^-[a-zA-Z#\d]*O$/.test(one) ? [] : name === 'wget' ? [next] : files.map(url => basename(url.replace(/[?#].*$/, '')));
+      for (const file of to) if (file !== '-') { const it = touches(file, 'write over', here); if (it) return it; }
+    }
+    return undefined;
   }
   if (name === 'chmod') return rest.some(one => /^-/.test(one) || /^[~/]|\.\./.test(one)) ? THIS : undefined;
   if (name === 'ps') return rest.some(one => /^[^-]*e/i.test(one)) ? KEYS : undefined;
   if (LANGUAGE.test(name)) {
-    if (/^(?:perl|ruby)/.test(name) && flags.some(one => /^-\w*i/.test(one))) return 'which files it changes cannot be read off it';
+    if (/^(?:perl|ruby)/.test(name) && flags.some(one => /^-\w*i/.test(one))) return WHICH;
     const code = rest.findIndex(one => /^-(?:\w*[cepErR]|-eval|-print)(?:$|=)/.test(one));
     if (code >= 0) return CODE.test(rest.slice(code).join(' ')) ? CODES : undefined;
     if (given !== undefined) return CODE.test(given) ? CODES : undefined;
-    if (fed && !files.length) return READ; // It runs what comes in.
+    if ((fed || from.length) && !files.length) return READ; // It runs what comes in.
     if (rest.some((one, at) => one === '-m' && TESTS.has(rest[at + 1] ?? ''))) return undefined;
   }
+  if (PACKAGES.test(name) && rest.some(one => one.includes('$'))) return READ;
   if (PACKAGES.test(name) && rest.some(one => /^(?:login|logout|adduser|token|owner|access|dist-tag|deprecate|profile|team|star|hook|config|set|yank|link|global|-g|--global)$/.test(one))) return THIS;
   if (/^(?:npm|pnpm|yarn|uv|poetry|bun|deno)$/.test(name)) {
     const at = rest.findIndex(one => (/^(?:uv|poetry)$/.test(name) ? /^run$/ : /^(?:exec|dlx|x)$/).test(one));
     if (at >= 0) { let next = rest.slice(at + 1); while (/^(?:--|-y|--yes)$/.test(next[0] ?? '')) next = next.slice(1); return !next.length || next[0].startsWith('-') ? READ : on(next.filter((one, n) => n !== 1 || one !== '--')); }
   }
   return LOOKS.has(name) || TESTS.has(name) ? undefined : named([first, ...rest]);
+}
+
+/** Whether curl talks to this computer only, and is given no file. */
+function localCurl(rest: string[]): boolean {
+  for (let n = 0; n < rest.length; n++) {
+    const one = rest[n];
+    if (/^(?:-X|--request|-d|--data|--data-raw|--json|-H|--header)$/.test(one)) { if (/^@|\$/.test(rest[++n] ?? '$')) return false; }
+    else if (/^(?:-\w*o|--output)$/.test(one)) n++;
+    else if (/^-/.test(one) ? !/^(?:-[sSfiIvkg]+|--(?:silent|show-error|fail|include|verbose))$/.test(one) : !/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[^$@]*)?$/.test(one)) return false;
+  }
+  return true;
 }
 
 /** What the words of a program are for, without those that are only text or say what to leave out. */
@@ -249,18 +284,24 @@ function telling({ words }: Part): string[] {
 
 function textAsks(text: string, here: Here): string | undefined {
   const all = parts(text); if (!all?.length) return READ;
-  let { at } = here, begins = true;
+  // Where it is stays known only outside of loops and the like, and is lost with whatever a `cd` may not reach.
+  let { at } = here, sure = true, moves = false, group = false; const plain = !all.some(({ words }) => /^(?:if|then|else|elif|for|while|until|do|case|[{}!]|function)$/.test(words[0] ?? ''));
   for (const [n, one] of all.entries()) {
-    const looked = [...telling(one), ...one.into.map(({ file }) => file), one.given ?? ''].join(' ');
+    const looked = [...telling(one), ...one.into.map(({ file }) => file), ...one.from, one.given ?? ''].join(' ');
     for (const [sign, why] of ANYWHERE) if (sign.test(looked)) return why;
     // `cat <<'EOF' | python3` is the same as `python3 <<'EOF'`.
     const before = all[n - 1]; if (one.fed && before?.given !== undefined && before.words.length === 1 && before.words[0] === 'cat' && !before.into.length) one.given ??= before.given;
+    if (one.fed && (/\(/.test(one.before) || /^(?:if|while|until|for|do|then|[{!])$/.test(one.words[0] ?? ''))) group = true; if (group) one.fed = true;
+    if (moves && (/[()]|(?<!&)&(?!&)/.test(one.before) || (!sure && !/^(?:&&|\|)\n*$/.test(one.before)))) at = undefined;
     const now = { ...here, at }, why = programAsks(one, now); if (why) return why;
     for (const { file, adds } of one.into) { const it = adds ? /[*?[{$~]/.test(file) ? touches(file, 'write to', now) : undefined : touches(file, 'write over', now); if (it) return it; }
-    // Where it is afterwards is sure only for a plain `cd folder &&` at the very beginning.
-    const [name, to] = one.words;
-    if (one.words.some(word => /^(?:cd|pushd|popd|chdir)$/.test(word))) at = begins && name === 'cd' && one.words.length === 2 && /^[\w.][\w./ -]*$/.test(to) && !/(?:^|\/)\.\.(?:\/|$)/.test(to) && all[n + 1]?.before === '&&' && at !== undefined ? resolve(at, to) : undefined;
-    else begins = false;
+    const [name, to = ''] = one.words;
+    if (one.words.some(word => /^(?:cd|pushd|popd|chdir)$/.test(word))) {
+      moves = true; const next = all[n + 1]?.before ?? '';
+      const can = plain && name === 'cd' && one.words.length === 2 && at !== undefined && /^[\w./][\w./ @-]*$/.test(to) && !/(?:^|\/)\.\.(?:\/|$)/.test(to) && (!isAbsolute(to) || !!here.about) && !/\||(?<!&)&(?!&)/.test(one.before);
+      const goes = can ? resolve(at!, to) : undefined, always = !!goes && !/&&/.test(one.before) && !!here.about && isFolder(goes) && !/^(?:\|(?!\|)|&(?!&))/.test(next);
+      at = goes && (always || /^&&\n*$/.test(next)) ? goes : undefined; sure = always;
+    }
   }
   return undefined;
 }

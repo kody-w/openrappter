@@ -125,7 +125,8 @@ it('knows what was typed and what was pasted, also when that is changed, cut out
   paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.j'));
   paste(line, 'run x.js'); key(line, 'left'); type(line, 'a'); expect(sent()).toEqual(all('run x.jas'));
   paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); expect(sent()).toEqual({ typed: 'mine', pasted: [] });
-  key(line, 'y', true); expect(sent()).toEqual(all('run x.js'));
+  paste(line, 'run x.js'); type(line, ' or '); paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.js or run x.j'));
+  paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); sent(); key(line, 'y', true); expect(sent()).toEqual(all('run x.js'));
   paste(line, 'run x.js'); key(line, 'up'); key(line, 'down'); expect(sent()).toEqual(all('run x.js'));
   const other = new Line(['from yesterday']); key(other, 'up'); type(other, '!'); expect(other.typedIn(other.take())).toEqual({ typed: '[pasted text]!', pasted: ['from yesterday'] });
   paste(line, 'long '.repeat(400)); type(line, 'say it shorter'); expect(sent().typed).toBe('[pasted text] say it shorter');

@@ -56,10 +56,23 @@ it('fails, and saves nothing for later, when a question that stands alone finds 
   expect(existsSync(join(home, 'later.jsonl'))).toBe(true);
 });
 
-it.each([{}, { user_input: '  ' }, { user_input: 5 }, { user_input: 'x', conversation_history: 'no' }, 'words', null])('refuses %j', async body => {
+// The words and the order of a Brainstem: the scenarios of RAPP/1, conformance/grail.
+it.each<[unknown, string]>([[{}, 'user_input is required'], [{ user_input: '  ' }, 'user_input is required'], [{ user_input: 5 }, 'user_input must be a string'],
+  [{ user_input: null }, 'user_input must be a string'], ['words', 'Request body must be a JSON object'], [null, 'Request body must be a JSON object'], [[1, 2], 'Request body must be a JSON object'],
+  [{ user_input: 'x', conversation_history: 'no' }, 'conversation_history must be an array'], [{ user_input: 'x', conversation_history: ['no'] }, 'conversation_history[0] must be an object'],
+  [{ user_input: 'x', conversation_history: [{ role: 'user', content: 'a' }, { role: 'system', content: 'x' }] }, 'conversation_history[1].role is invalid'],
+  [{ user_input: 'x', conversation_history: [{ role: 'user', content: 5 }] }, 'conversation_history[0].content must be a string'],
+  [{ user_input: 5, conversation_history: 'no' }, 'user_input must be a string'], [{ user_input: ' ', conversation_history: 'no' }, 'conversation_history must be an array'],
+])('refuses %j as a Brainstem does', async (body, error) => {
   mind();
-  expect(await post(body)).toMatchObject({ status: 400, body: { error: expect.stringContaining('user_input') } });
+  expect(await post(body)).toEqual({ status: 400, body: { error } });
   expect(asked).toEqual([]);
+});
+
+it('passes over what it does not know or cannot use, and never refuses it', async () => {
+  mind('Hello.');
+  const { status, body } = await post({ user_input: 'hi', conversation_history: null, session_id: 7, hands: 'no', meanwhile: 5, colour: 'mint' });
+  expect(status).toBe(200); expect(body).toMatchObject({ response: 'Hello.', voice_mode: false }); expect(body).not.toHaveProperty('voice_response');
 });
 
 it('keeps a conversation with an id where every window sees it', async () => {
@@ -77,4 +90,15 @@ it('takes over what was said before, without the echoes of an older gateway', as
   await post({ user_input: 'and now?', conversation_history: [{ role: 'user', content: 'Received: parcel from Ann' }, { role: 'assistant', content: 'Received: {"user_input": "first"}' },
     { role: 'assistant', content: '', tool_calls: [] }, { role: 'tool', content: 'raw' }, { role: 'assistant', content: 'second' }] });
   expect(asked[0].history).toEqual([{ role: 'user', content: 'Received: parcel from Ann' }, { role: 'assistant', content: 'second' }]);
+});
+
+it('goes on from the history that a call brings, as a Brainstem does, and says "not found" where nothing is', async () => {
+  mind();
+  await post({ user_input: 'one', session_id: 'kept' });
+  const brought = [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }];
+  await post({ user_input: 'two', session_id: 'kept', conversation_history: brought });
+  expect(asked.at(-1)!.history).toEqual(brought);
+  await post({ user_input: 'three', session_id: 'kept', conversation_history: [] });
+  expect(asked.at(-1)!.history).toEqual([]);
+  expect((await fetch(`http://127.0.0.1:${server.getStatus().port}/nope`)).status).toBe(404);
 });

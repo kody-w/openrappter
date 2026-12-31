@@ -720,7 +720,7 @@ const now = learn.getLoadedAgents();
     const agent = this.agents.get(agentName);
 
     if (!agent) {
-      const msg = `Unknown agent: ${agentName}`;
+      const msg = `Agent '${agentName}' not found.`;
       this.agentLogs.push(msg);
       return toolResult(msg, 'error');
     }
@@ -728,9 +728,14 @@ const now = learn.getLoadedAgents();
     try {
       let params: Record<string, unknown> = {};
       try {
-        params = JSON.parse(tc.function.arguments);
-      } catch {
-        params = { query: tc.function.arguments };
+        params = tc.function.arguments?.trim() ? JSON.parse(tc.function.arguments) as Record<string, unknown> : {};
+      } catch { params = undefined as never; }
+      // Guessing what was meant would run something that nobody asked for. Told what is wrong, the AI asks again.
+      if (!params || typeof params !== 'object' || Array.isArray(params)) {
+        const said = 'Error: Tool arguments must be a valid JSON object.';
+        this.agentLogs.push(ranLine(agentName, said)); this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: {}, failed: true });
+        this.hears.get(this.agentLogs)?.({ tool: agentName, args: {}, result: said, failed: true });
+        return toolResult(said, 'error');
       }
 
       const asked = { ...params };
@@ -759,7 +764,7 @@ const now = learn.getLoadedAgents();
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
-      this.agentLogs.push(ranLine(agentName, errMsg));
+      this.agentLogs.push(ranLine(agentName, errMsg.replace(/^Error: /, 'ERROR: ')));
       this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: {}, failed: true });
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: {}, result: errMsg, failed: true });
       return toolResult(errMsg, 'error');

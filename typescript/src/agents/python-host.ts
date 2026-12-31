@@ -208,7 +208,8 @@ except ModuleNotFoundError as e:
 except BaseException as e:
     import traceback
     traceback.print_exc()
-    out = {"error": "%s: %s" % (type(e).__name__, e) if str(e) else type(e).__name__}
+    # In its own words, as a Brainstem tells it. Those of a missing key are only its name, and say nothing alone.
+    out = {"error": "%s: %s" % (type(e).__name__, e) if str(e) and (ask["op"] != "perform" or isinstance(e, LookupError)) else str(e) or type(e).__name__}
 answer.write(json.dumps(out, default=str))
 answer.flush()
 os._exit(0)

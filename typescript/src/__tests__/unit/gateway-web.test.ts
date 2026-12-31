@@ -63,7 +63,8 @@ describe('Gateway static file serving', () => {
   });
 
   it('SPA fallback: returns index.html for unknown routes', async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/some/spa/route`);
+    expect((await fetch(`http://127.0.0.1:${port}/some/spa/route`)).status).toBe(404); // A program.
+    const res = await fetch(`http://127.0.0.1:${port}/some/spa/route`, { headers: { Accept: 'text/html,*/*' } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/html');
     const body = await res.text();

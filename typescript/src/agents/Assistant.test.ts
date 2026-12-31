@@ -266,7 +266,7 @@ describe('Assistant (direct Copilot API)', () => {
       const { say, call, assistant, shared } = grow([['Shell', shell]]);
       const learnFax = (says: string) => say(call('LearnNew', { description: `fax ${says}`, name: 'Fax' }), noTrial, { content: program('Fax', about('Fax'), says) }, call('Fax', {}), { content: 'ok' });
       expect((await learnFax('one')).agentLogs.join()).toContain('"says":"one"');
-      expect((await say(call('LearnNew', { action: 'delete', name: 'Fax' }), call('Fax', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: Fax');
+      expect((await say(call('LearnNew', { action: 'delete', name: 'Fax' }), call('Fax', {}), { content: 'ok' })).agentLogs.join()).toContain("Agent 'Fax' not found.");
       const loaded = () => (shared.getLoadedAgents().get('Fax'));
       expect(loaded()).toBeUndefined();
       expect((await learnFax('two')).agentLogs.join()).toContain('"status":"success","says"');
@@ -682,7 +682,7 @@ describe('Assistant (direct Copilot API)', () => {
       writeFileSync(join(agents, 'morse_sound_agent.js'), program('MorseSound', "{ name: 'MorseSound', description: 'd' }"));
       const { say, call, assistant, shared } = grow([['MorseSound', await loadUserAgent(join(agents, 'morse_sound_agent.js'))]]);
       expect((await say(call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('"says":"one"');
-      expect((await say(call('LearnNew', { action: 'delete', name: 'morse' }), call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: MorseSound');
+      expect((await say(call('LearnNew', { action: 'delete', name: 'morse' }), call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain("Agent 'MorseSound' not found.");
       expect((await say(call('LearnNew', { description: 'morse', name: 'MorseSound' }), noTrial, { content: program('MorseSound', about('MorseSound')) }, { content: 'ok' })).agentLogs.join()).toContain('Created and loaded');
       await say({ content: 'hi' });
       expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('MorseSound')).toBe(shared.getLoadedAgents().get('MorseSound'));
@@ -891,7 +891,7 @@ describe('Assistant (direct Copilot API)', () => {
     const result = await assistant.getResponse('break');
 
     expect(result.content).toBe('The agent encountered an error.');
-    expect(result.agentLogs[0]).toContain('Error: Something broke');
+    expect(result.agentLogs[0]).toContain('ERROR: Something broke');
   });
 
   it('returns non-streaming content from response', async () => {
@@ -994,7 +994,7 @@ describe('Assistant (direct Copilot API)', () => {
     const result = await assistant.getResponse('test');
 
     expect(result.content).toBe('Agent not found.');
-    expect(result.agentLogs[0]).toContain('Unknown agent: NonExistent');
+    expect(result.agentLogs[0]).toContain("Agent 'NonExistent' not found.");
   });
 
   it('respects maxToolRounds limit', async () => {

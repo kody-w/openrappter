@@ -27,7 +27,7 @@ const isName = (text: string) => /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(text) ||
 export const real = (text: string) => mixed(text) && !standsIn.test(text) && !spoken.test(text) && !isName(text);
 
 /** Text inside a program or JSON as it reads: there a new line is written `\\n`, and that `n` would hide the start of a key behind it. */
-export const unfolded = (text: string) => text.replace(/\\{1,8}(?:[nrt]|(["']))/g, (_, quote?: string) => quote ?? ' ');
+export const unfolded = (text: string) => text.replace(/\\{1,8}(?:[bfnrtv]|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|(["']))/g, (_, quote?: string) => quote ?? ' ');
 
 /** One that shows by its own shape what it is. Good enough to leave a file out for. */
 function byShape(line: string, next: string[]): string | undefined {

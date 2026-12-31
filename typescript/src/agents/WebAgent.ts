@@ -18,6 +18,11 @@ export function wordsOf(html: string): string {
     const tag = html.indexOf('<', at);
     words.push(html.slice(at, tag < 0 ? undefined : tag));
     if (tag < 0) break;
+    if (html.startsWith('<!--', tag)) {
+      const note = html.indexOf('-->', tag);
+      if (note < 0) break;
+      words.push(' '); at = note + 3; continue;
+    }
     const hidden = /^(?:script|style)\b/i.exec(html.slice(tag + 1, tag + 8))?.[0], end = new RegExp(`</${hidden}`, 'gi');
     end.lastIndex = tag;
     const shut = hidden && !end.test(html) ? -1 : html.indexOf('>', hidden ? end.lastIndex : tag);

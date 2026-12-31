@@ -31,6 +31,13 @@ def words_of(html):
         words.append(html[at:tag] if tag >= 0 else html[at:])
         if tag < 0:
             break
+        if html.startswith('<!--', tag):
+            note = html.find('-->', tag)
+            if note < 0:
+                break
+            words.append(' ')
+            at = note + 3
+            continue
         hidden = re.match(r'(?:script|style)\b', html[tag + 1:tag + 8], re.IGNORECASE)
         shut = html.find('>', tag)
         if hidden:

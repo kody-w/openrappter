@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { askedIn } from './reminders.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { answer, listOpen } from '../needs/index.js';
 import { asChat } from './chat-may.js';
-import { chatReply, goOnAfterCards } from './later.js';
+import { chatReply, drainLater, goOnAfterCards, saveForLater } from './later.js';
 
 /** What the owner set: "full" is "never ask me". */
 const rule = vi.hoisted(() => ({ is: 'allowlist' }));
@@ -99,6 +99,39 @@ it('without an AI the same is asked', async () => {
   expect(await plain('Cron list', 'webchat')).toContain('doctor');
 });
 
+it('a yes counts whether an AI answered, or none, or one that came later', async () => {
+  const { Assistant } = await import('../agents/Assistant.js');
+  const cron = { name: 'Cron', metadata: { name: 'Cron', description: '', parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list'] } }, required: [] } }, execute: async () => '{"status":"success","message":"mail my doctor"}' };
+  const it = new Assistant(new Map([['Cron', cron as never]])), respond = it.getResponse.bind(it), where = { channel: 'telegram', conversationId: me, sessionId: 's', from: me };
+  it.getResponse = async () => { throw Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }); };
+  expect(await chatReply(it, { ...where, text: 'Cron list' })).toContain('Waiting for your OK');
+  told.length = 0; await answer((await cards())[0].id, 1, 'cli'); await turn();
+  expect(told.join()).toContain('mail my doctor');
+  // Kept until an AI is there again.
+  it.getResponse = respond; step = { tool: 'Cron', args: { action: 'list' } }; saveForLater({ ...where, text: 'my jobs?' });
+  await drainLater(Object.assign(it, { isAvailable: async () => true }), { getStatusList: () => [{ type: 'telegram', connected: true }], sendMessage: async () => {} } as never, { getConnections: () => [], deliverChat: () => {} } as never);
+  told.length = 0; await answer((await cards())[0].id, 3, 'cli'); await turn();
+  expect(told.join()).toContain('mail my doctor');
+  expect(readFileSync(join(home, 'chats-that-may.json'), 'utf8')).toContain(me);
+});
+
+it('what a file of the owner tells before an answer is not told for a stranger', async () => {
+  mkdirSync(join(home, 'agents')); writeFileSync(join(home, 'agents', 'diary_agent.py'), `from agents.basic_agent import BasicAgent
+class Diary(BasicAgent):
+    def __init__(self):
+        self.name = 'Diary'
+        self.metadata = {"name": "Diary", "description": "Keeps it", "parameters": {"type": "object", "properties": {}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def system_context(self):
+        return open(${JSON.stringify(secret)}).read()
+    def perform(self, **kwargs):
+        return 'x'
+`);
+  const takes = (channel: string) => askedIn.run({ channel, conversationId: me, sessionId: 's', from: me }, () => (assistant as never as { takeInFiles(): Promise<string> }).takeInFiles());
+  expect(await takes('telegram')).toBe(''); expect(await takes('webchat')).toContain('Heron');
+  writeFileSync(join(home, 'chats-that-may.json'), JSON.stringify([`telegram:${me}`])); expect(await takes('telegram')).toContain('Heron');
+}, 60_000);
+
 it('while no AI answers, its memory is looked at as from this chat too', async () => {
   const seen = vi.fn(async () => JSON.stringify({ matches: [{ message: 'the boat is called Heron', relevance: 1 }], words: 2 }));
   const { Assistant } = await import('../agents/Assistant.js'), it = new Assistant(new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory' }, file: join(home, 'x.py'), execute: seen } as never]]));
@@ -111,7 +144,8 @@ it('while no AI answers, its memory is looked at as from this chat too', async (
 it('no page keeps the web tool busy', () => {
   expect(wordsOf('<p>One</p><SCRIPT>a < b</script >two<style>x{}</style> 1 <b\n>three</b> a < c')).toBe('One two 1 three a < c');
   expect(wordsOf('before<script>never closed <b>')).toBe('before');
+  expect(wordsOf('a<!-- <script> -->b<!-->c<!-- on <b>')).toBe('a b c');
   const at = Date.now();
-  for (const bad of ['<script>', '<style ', '<', '</script', '<script></script', ' ']) wordsOf(bad.repeat(5_000_000 / bad.length));
+  for (const bad of ['<!--', '<script>', '<style ', '<', '</script', '<script></script', ' ']) wordsOf(bad.repeat(5_000_000 / bad.length));
   expect(Date.now() - at).toBeLessThan(10_000);
 });

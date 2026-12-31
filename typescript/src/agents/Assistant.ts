@@ -11,7 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
-import { asChat, forChat } from '../gateway/chat-may.js';
+import { asChat, forChat, may } from '../gateway/chat-may.js';
 import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -193,7 +193,7 @@ const now = learn.getLoadedAgents();
     try {
       if (this.config.homeAgents === false) return ''; // A rappter's agents run when they are picked, and never before.
       await takeInPython(this.agents);
-      return await pythonContext(this.agents);
+      return may() ? await pythonContext(this.agents) : ''; // What a file tells comes from this computer, as when it is called.
     } catch (error) {
       console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
       return '';

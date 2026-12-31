@@ -363,7 +363,8 @@ def test_no_page_keeps_it_busy():
     page = '<p>One</p><SCRIPT>a < b</script >two<style>x{}</style> 1 <b\n>three</b> a < c'
     assert words_of(page) == 'One two 1 three a < c'
     assert words_of('before<script>never closed <b>') == 'before'
+    assert words_of('a<!-- <script> -->b<!-->c<!-- on <b>') == 'a b c'
     at = time.time()
-    for bad in ['<script>', '<style ', '<', '</script', '<script></script', ' ']:
+    for bad in ['<!--', '<script>', '<style ', '<', '</script', '<script></script', ' ']:
         words_of(bad * (5_000_000 // len(bad)))
     assert time.time() - at < 20

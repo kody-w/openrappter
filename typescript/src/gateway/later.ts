@@ -12,7 +12,7 @@ import { keyLike } from '../lan/life.js';
 import { OWN, askedIn, handOver, onScreen } from './reminders.js';
 import { noteDue } from '../story/week.js';
 import { get, readAnswer } from '../needs/index.js';
-import { answerUsed, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
+import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
@@ -178,9 +178,11 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     // Where the AI used a tool before it broke off, this could do the same thing a second time.
-    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(once ? OWN : from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
+    const before = noted.length, here = (act: () => Promise<string | undefined> | undefined) => waitsForCard.run(waiting => { noted.push(waiting); }, () => askedIn.run(from(question), async () => act())).catch(() => undefined);
+    const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await here(() => assistant.plain?.(question.text));
     if (did) return did;
-    const known = await askedIn.run(once ? OWN : from(question), async () => assistant.recollect?.(question.text)).catch(() => undefined);
+    const known = noted.length > before ? undefined : await here(() => assistant.recollect?.(question.text));
+    if (noted.length > before) return (JSON.parse(blocked('pending', undefined, true)) as { message: string }).message; // It goes on after the yes, with or without an AI.
     return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
@@ -285,8 +287,10 @@ export async function drainLater(
           if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await typed.run(entry.text, () => askedIn.run(from(entry), () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; })));
+          const noted: Waiting[] = [];
+          entry.answer = await waitsForCard.run(waiting => { noted.push(waiting); }, () => typed.run(entry.text, () => askedIn.run(from(entry), () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; }))));
           if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined, next: undefined })) continue;
+          for (const waiting of noted) wait({ ...waiting, question: { ...from(entry), text: entry.text } });
         }
         if (!connected()) continue;
         if (!heard()) { update(path, id); continue; }

@@ -31,13 +31,14 @@ export const forChat = (tools: ReadonlyMap<string, BasicAgent>) => new Map([...t
 /** The chat that gets the results of jobs was named by the owner as their own. A group, with a minus before its number, is more than one person. */
 const owners = ({ channel, conversationId }: Where) => channel === 'telegram' && /^\d+$/.test(conversationId) && process.env.CRON_TELEGRAM_CHAT_ID?.trim() === conversationId;
 
+const whoAsks = (where = askedIn.getStore()) => where ? `${where.channel}:${where.from ?? where.conversationId}` : 'another chat'; // In a group each one by themselves.
+/** Whoever asks now may use this computer without a card. */
+export function may(): boolean { const where = askedIn.getStore(); return !elsewhere() || !!where && owners(where) || those().includes(whoAsks()); }
+
 /** Runs a tool. Asked from another chat, it runs only once the owner said on a card that this person may use this computer: always, or this once. */
 export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<string, unknown>, act: () => Promise<string>): Promise<string> {
-  if (!elsewhere() || free(tool, agent)) return act();
-  const where = askedIn.getStore();
-  // In a group each one is asked about by themselves.
-  const who = where ? `${where.channel}:${where.from ?? where.conversationId}` : 'another chat';
-  if (where && owners(where) || those().includes(who)) return act();
+  if (may() || free(tool, agent)) return act();
+  const where = askedIn.getStore(), who = whoAsks();
   let session = sessions.get(who);
   if (!session) sessions.set(who, session = new ApprovalSession());
   const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.

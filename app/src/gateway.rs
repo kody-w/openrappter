@@ -141,7 +141,7 @@ fn keep_pace(home: &Path, ours: &str) {
         for _ in 0..240 {
             std::thread::sleep(Duration::from_secs(15));
             quiet = if health(&home).is_some_and(|v| v["checks"]["busy"] == false) { quiet + 1 } else { 0 };
-            if quiet >= 2 { bring_along(&home, &ours); return; }
+            if quiet >= 2 { if !updates_off(&home) && !declined(&home, &ours) { bring_along(&home, &ours); } return; } // Asked again: it was a while.
         }
     });
 }

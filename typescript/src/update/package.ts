@@ -89,6 +89,18 @@ const locked = (root: string, to: string) => `${to} is out. OpenRappter lies in 
 const first = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
 const busy = (error: unknown) => ['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '');
 
+/** Windows will not move a folder that the running gateway holds open, and lets go of it only a moment after that has ended. */
+async function move(deps: Deps, runs: boolean, ...to: Parameters<typeof swap>) {
+  try { swap(...to); return; } catch (error) { if (!runs || !busy(error)) throw error; }
+  deps.say('Stopping the gateway to move the files.');
+  await deps.announce().catch(() => {});
+  await deps.stop();
+  for (let n = 0; ; n++) {
+    try { swap(...to); return; } catch (error) { if (n >= 5 || !busy(error)) throw error; }
+    await deps.pause(2000);
+  }
+}
+
 /** Watch the gateway come up as `version` and stay. -> undefined when it does, or why not. */
 async function watch(shop: Shop, deps: Deps, version: string, seconds: number): Promise<string | undefined> {
   let said: string | undefined;
@@ -156,22 +168,16 @@ async function attempt(home: string, deps: Deps, root: string, shop: Shop, opts:
     const wasRunning = await deps.running(), before = wasRunning ? await deps.reach() : [];
     if (!takeLease('gateway', who, 40 + (opts.soak ?? 90) / 60, `updating to ${to}`, opts.force)) return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
     guarded = deps.guard?.(root, !wasRunning);
-    try {
-      try { swap(root, incoming, kept(root)); }
-      catch (error) {
-        // Windows will not move a folder the running gateway holds open. Stop it and try once more.
-        if (!wasRunning || !busy(error)) throw error;
-        deps.say('Stopping the gateway to move the new release into place.');
-        await deps.announce().catch(() => {});
-        await deps.stop();
-        swap(root, incoming, kept(root));
-      }
-    } catch (error) {
-      const reason = `it could not be moved into place here (${(error as NodeJS.ErrnoException).code ?? first(error)})`, s = updateState(home);
-      s.bad[to] = { reason, at: Date.now(), until: Date.now() + 2 * 3_600_000, own: true };
-      storeState(home, s);
-      journal(home, { event: 'not-moved', from, to, reason });
+    try { await move(deps, wasRunning, root, incoming, kept(root)); }
+    catch (error) {
+      const reason = `it could not be moved into place here (${(error as NodeJS.ErrnoException).code ?? first(error)})`;
       if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
+      note(deps, () => {
+        const s = updateState(home);
+        s.bad[to] = { reason, at: Date.now(), until: Date.now() + 2 * 3_600_000, own: true };
+        storeState(home, s);
+        journal(home, { event: 'not-moved', from, to, reason });
+      });
       return { status: 'build-failed', from, to, message: `${to} was not installed: ${reason}. This computer is still on ${from}.` };
     }
     note(deps, () => {
@@ -230,11 +236,13 @@ async function putBack(home: string, deps: Deps, root: string, shop: Shop, reaso
     return { status: reason === ASKED_BACK ? 'refused' : 'rolled-back', from, to, message, healthy: false };
   }
   const wasRunning = ran || await deps.running();
-  try { swap(root, kept(root), failed(root)); }
+  try { await move(deps, wasRunning, root, kept(root), failed(root)); }
   catch (error) {
-    if (!wasRunning || !busy(error)) throw error;
-    await deps.stop();
-    swap(root, kept(root), failed(root));
+    // Both still lie where they lay. Better the newer one running than none.
+    if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
+    const message = `${from} could not be moved back into place (${(error as NodeJS.ErrnoException).code ?? first(error)}), so ${to} stays${reason === ASKED_BACK ? '' : `, although ${reason}`}. Try it by hand: raptr update --rollback`;
+    if (reason !== ASKED_BACK) await deps.notify(`Update to ${to} needs you on ${config(home).lan.name}`, message).catch(() => {});
+    return { status: reason === ASKED_BACK ? 'refused' : 'rolled-back', from, to, message, healthy: false };
   }
   // The gateway first: nothing that is only written down may keep it waiting.
   let after = 'The gateway was not running.', healthy = false;
@@ -267,9 +275,12 @@ export async function rollbackPackage(home: string, deps: Deps, opts: PackageOpt
     return { status: 'refused', message: `This copy became ${versionIn(root)} by other means, and the kept ${versionIn(kept(root))} is from before that. Nothing changed. --force puts it back all the same.` };
   }
   if (!takeLease('gateway', who, 20, 'returning to the previous release', opts.force)) return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
-  const guarded = deps.guard?.(root, !await deps.running());
-  try { return await putBack(home, deps, root, opts.shop ?? realShop(deps.database), ASKED_BACK, false); }
-  finally { guarded?.(); releaseLease('gateway', who); }
+  let guarded: (() => void) | undefined;
+  try {
+    const runs = await deps.running();
+    note(deps, () => { guarded = deps.guard?.(root, !runs); }); // Going back is worth trying also without it.
+    return await putBack(home, deps, root, opts.shop ?? realShop(deps.database), ASKED_BACK, false);
+  } finally { guarded?.(); releaseLease('gateway', who); }
 }
 
 /** Where this copy stands, in one line. */

@@ -135,3 +135,19 @@ it('puts a copy from npm back that was cut short between its two moves, and star
   await over();
   expect([existsSync(join(ts, 'dist/index.js')), called(), existsSync(join(home, 'update/guard'))]).toEqual([true, '', false]);
 });
+
+it('restarts a gateway that still runs the release from before', async () => {
+  const at = join(dir, 'lib/openrappter'), back = join(dir, 'lib/.openrappter-previous');
+  mkdirSync(back, { recursive: true });
+  renameSync(ts, at); ts = at; // The new one lies there already; the old one is kept beside it.
+  writeFileSync(join(at, 'package.json'), '{"version":"5.1.0"}');
+  writeFileSync(join(back, 'package.json'), '{"version":"5.0.0"}');
+  writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: 'a', port }));
+  const { createServer: web } = await import('node:http');
+  const gateway = web((_, res) => res.end(JSON.stringify({ version: called() ? '5.1.0' : '5.0.0' }))).listen(port, '127.0.0.1');
+  await once(gateway, 'listening');
+  const over = await guard(kill);
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway restart\n');
+});

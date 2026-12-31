@@ -2,6 +2,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+
+const stuck = vi.hoisted(() => ({ is: undefined as undefined | (() => void) }));
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, renameSync: (from: string, to: string) => { if (from.endsWith('openrappter')) stuck.is?.(); fs.renameSync(from, to); } };
+});
 import { listOpen } from '../needs/index.js';
 import type { Deps, Reach } from './index.js';
 import { followPackage, newer, packageNews, packageRoot, rollbackPackage, updatePackage, type Shop } from './package.js';
@@ -29,7 +36,7 @@ beforeEach(() => {
   runs = '5.0.0'; calls = []; reach = [];
   vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(() => { stuck.is = undefined; vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 it('knows its own folder, and leaves a project, a single run and a checkout alone', () => {
   expect(packageRoot(root)).toBe(root);
@@ -154,3 +161,33 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('asks nobody
     expect(await update()).toMatchObject({ status: 'refused' });
   } finally { chmodSync(join(root, '..'), 0o755); }
 });
+
+it('starts the gateway again when a folder cannot be moved, forward or back', async () => {
+  const held = () => Object.assign(new Error('held'), { code: 'EBUSY' });
+  stuck.is = () => { throw held(); };
+  expect(await update()).toMatchObject({ status: 'build-failed' });
+  expect([here(), runs, calls]).toEqual(['5.0.0', '5.0.0', ['stop', 'restart']]);
+  stuck.is = undefined;
+  expect(await update(shop(), deps(), undefined, true)).toMatchObject({ status: 'updated' });
+  calls = [];
+  stuck.is = () => { throw held(); };
+  expect(await rollbackPackage(home, deps(), { root, shop: shop() })).toMatchObject({ status: 'refused', healthy: false });
+  expect([here(), runs, calls]).toEqual(['5.1.0', '5.1.0', ['stop', 'restart']]);
+  // Windows lets go of it a moment later.
+  let left = 3;
+  stuck.is = () => { if (left-- > 0) throw held(); };
+  expect(await rollbackPackage(home, deps(), { root, shop: shop() })).toMatchObject({ status: 'rolled-back', healthy: true });
+  expect([here(), runs]).toEqual(['5.0.0', '5.0.0']);
+});
+
+it('has a guard that needs nothing from the folder that moves', async () => {
+  const at = lies(join(dir, 'g/lib/node_modules/openrappter'), '5.0.0');
+  const died = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+    const { realDeps } = await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});
+    realDeps(${JSON.stringify(home)}).guard(${JSON.stringify(at)}, true);
+    (await import('node:fs')).renameSync(${JSON.stringify(at)}, ${JSON.stringify(join(at, '../.openrappter-previous'))});
+    process.kill(process.pid, 'SIGKILL');`], { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_HOME: home } });
+  expect(died.status, died.stderr).not.toBe(0);
+  expect(existsSync(join(home, 'update/finish-update.cjs'))).toBe(true);
+  await vi.waitFor(() => expect(existsSync(join(at, 'dist/index.js')) && !existsSync(join(home, 'update/guard'))).toBe(true), 20_000);
+}, 40_000);

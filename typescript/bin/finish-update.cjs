@@ -40,6 +40,17 @@ function daemons() {
     : spawnSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000, maxBuffer: 2 ** 26 });
   return flat(stdout ?? '').split('\n').filter(line => line.includes(`${flat(ts)}/dist/index.js`) && line.includes(' --daemon')).map(line => Number(line.trim().split(/\s+/)[0]));
 }
+/** The same for a copy from npm, which carries no build: the gateway that answers is the version that lies beside now. */
+const beside = join(ts, '..', '.openrappter-previous'), undone = join(ts, '..', '.openrappter-failed'); // One folder each.
+const release = at => parsed(join(at, 'package.json'))?.version;
+async function elder() {
+  if (old()) return true;
+  if (run()?.build || ![beside, undone].some(at => fs.existsSync(at))) return false;
+  try {
+    const { version } = await (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(5000) })).json();
+    return !!version && version !== release(ts) && [beside, undone].some(at => release(at) === version);
+  } catch { return false; }
+}
 const before = daemons(); // Those are not the next one coming up.
 const coming = () => daemons().some(it => !before.includes(it));
 /** Somebody else works on the gateway. It is theirs until they are done. */
@@ -59,8 +70,7 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
   }
   // Cut short between two moves: the old files belong together, and the next update goes on from there.
   const { moving } = parsed(notes) ?? {}, modules = join(ts, 'node_modules');
-  const whole = join(ts, '..', '.openrappter-previous'); // A copy from npm moves as one folder.
-  if (!fs.existsSync(ts) && fs.existsSync(whole)) fs.renameSync(whole, ts);
+  if (!fs.existsSync(ts)) for (const at of [beside, undone]) if (fs.existsSync(join(at, 'dist', 'index.js'))) { fs.renameSync(at, ts); break; }
   if (!fs.existsSync(join(ts, 'dist')) && fs.existsSync(join(ts, 'dist.previous'))) fs.renameSync(join(ts, 'dist.previous'), join(ts, 'dist'));
   if (!fs.existsSync(modules) && fs.existsSync(`${modules}.previous`)) fs.renameSync(`${modules}.previous`, modules);
   else if (moving?.modules && stamp() !== moving.to && fs.existsSync(`${modules}.previous`)) try {
@@ -81,14 +91,14 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
   if (only === 'files') return void fs.rmSync(marker, { force: true }); // It did not run before either.
   // Was the old gateway told to stop? Then it is waited for. Without a word of that it may be stopping all the same, or just run on.
   const told = first?.id && fs.existsSync(join(home, `stop-${first.id}.json`));
-  for (const until = Date.now() + (told ? 180_000 : old() ? 15_000 : 60_000); Date.now() < until && first && run()?.id === first.id; await sleep(500)) if (over()) return;
+  for (const until = Date.now() + (told ? 180_000 : await elder() ? 15_000 : 60_000); Date.now() < until && first && run()?.id === first.id; await sleep(500)) if (over()) return;
   // A service or a person may be starting it already. So may this updater have, just before it died.
   let quiet = Date.now(), starts = 0, again = 0;
   for (const until = Date.now() + 3_600_000; Date.now() < until && !over(); await sleep(1000)) {
     if (await held()) {
-      if (again || !old()) break;
+      if (again || !await elder()) break;
       await sleep(5000); // One that has just come up writes down a moment later what it is.
-      if (!old() || over()) break;
+      if (!await elder() || over()) break;
       if (reserved()) continue;
       if (gateway('restart') === 75) await sleep(60_000); // A card is open that a restart would lose.
       else again++;

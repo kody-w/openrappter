@@ -30,6 +30,9 @@ def test_goes_by_the_last_real_answer(answers, expected):
     assert well.verdicts(commits, checks) == {"Mac": expected}
 
 
+BEGUN = {"Boundary": [None], "Lineage": ["success"]}  # A run that goes on: its matrix is not listed yet.
+
+
 def github(*merges, nights=()):
     """Each merge, newest first, is {check: [its conclusion in attempt 1, 2, ...]}."""
     def gh(path, pick):
@@ -40,7 +43,8 @@ def github(*merges, nights=()):
             return [{"name": name, "conclusion": said, "attempt": n} for name, tries in merge.items() for n, said in enumerate(tries, 1)]
         if "mac-proof.yml" in path:
             return [{"id": f"night{i}", "sha": f"{at:08}"} for i, (at, _) in enumerate(nights)]
-        return [{"id": i, "sha": f"{i:08}", "title": f"change {i}"} for i in range(len(merges))]
+        return [{"id": i, "sha": f"{i:08}", "title": f"change {i}", "status": "in_progress" if merges[i] is BEGUN else "completed"}
+                for i in range(len(merges))]
     return gh
 
 
@@ -82,6 +86,9 @@ FULL = {"Boundary": ["success"], "Mac (22)": ["success"]}
     ([CUT] * 15 + [FULL], 60, 0, "Mac (22): 00000015, 15"),
     ([CUT] * 20, 60, 2, "Cannot tell"),
     ([CUT, FULL], 1, 2, "Cannot tell"),
+    ([BEGUN] + [CUT] * 14 + [{**FULL, "Mac (22)": ["failure"]}, FULL], 60, 1, "Broken: Mac (22)"),
+    ([BEGUN, CUT, FULL], 2, 2, "Cannot tell"),
+    ([BEGUN, FULL], 60, 0, "Mac (22): 00000001, 1"),
     ([{**CUT, "Mac (${{ matrix.node }})": ["failure"]}, FULL], 60, 1, "Broken: Mac ("),  # Never looked over.
 ])
 @pytest.mark.parametrize("nights", [[], [(0, {well.ON_A_MAC: ["success"]})]])
@@ -169,7 +176,7 @@ def opened(monkeypatch, repo, answers, before=(), works=True):
             return list(before)
         if "mac-proof.yml" in path:
             return []
-        return [{"id": i, "sha": sha, "title": f"change {i}"} for i, sha in enumerate(repo)]
+        return [{"id": i, "sha": sha, "title": f"change {i}", "status": "completed"} for i, sha in enumerate(repo)]
     monkeypatch.setattr(well.subprocess, "run", run)
     monkeypatch.setattr(well, "gh", gh)
     monkeypatch.setattr("sys.argv", ["main_is_well.py", "--repo", "o/r", "--undo"])

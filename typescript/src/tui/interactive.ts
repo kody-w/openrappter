@@ -132,14 +132,16 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0;
   /** Nothing in it stays unseen, and nothing steers the terminal. */
   const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
+  /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
+  const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value; };
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
     if (fine.has(command)) return true;
     return new Promise<boolean>(done => {
-      const card: Card = { command, why, since: Date.now(), answer: yes => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) cards[0].since = Date.now(); done(yes); draw(); } };
+      const card: Card = { command, why, since: Date.now(), answer: yes => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) front(cards[0]); done(yes); draw(); } };
       stop.addEventListener('abort', () => card.answer(false), { once: true });
-      cards.push(card); draw();
+      if (cards.push(card) === 1) front(card); draw();
     });
   };
   const CHOICES = ['Yes', 'Yes, and do not ask again for exactly this one until I leave', 'No, and I say what to do instead'];
@@ -346,12 +348,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     working = false;
   };
 
-  const LEAVE = 'Ctrl+C again to leave'; let pasting: 'line' | 'nowhere' | undefined;
+  const LEAVE = 'Ctrl+C again to leave'; let pasting: 'line' | 'nowhere' | undefined, alone: NodeJS.Timeout | undefined;
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
     const quiet = Date.now() - pressed; pressed = Date.now();
-    // The end of a paste can get lost. Ctrl+C by itself gives the keys back.
-    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; draw(); return; }
+    // The end of a paste can get lost. Ctrl+C by itself gives the keys back; within a paste more follows at once.
+    clearTimeout(alone);
+    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) alone = setTimeout(() => { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; draw(); }, 60);
     // What is pasted goes where it began: into the line, or nowhere while a question stands there.
     if (key.name === 'paste-start') pasting = cards.length ? 'nowhere' : 'line';
     const into = pasting;
@@ -363,7 +366,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       // Two steps, so that nothing somebody writes or was about to write is an answer: choose, then Enter. Any other key takes the choice back.
       const read = Date.now() - card.since >= 600, number = '123'.indexOf(typed || ' ');
       if (key.name !== 'return') {
-        if (!read) return; // Whoever was typing just now has not read it yet.
+        if (!read) { card.writing = true; draw(); return; } // Whoever was typing just now has not read it yet.
         if (key.name === 'up' || key.name === 'down') choice = choice < 0 ? key.name === 'up' ? 2 : 0 : Math.max(0, Math.min(2, choice + (key.name === 'up' ? -1 : 1)));
         else if (number >= 0 && !card.writing && quiet >= 600) choice = number;
         else { choice = -1; card.writing = true; }
@@ -406,7 +409,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (opts.first) void send(opts.first);
     await left;
   } finally {
-    clearInterval(clock); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
+    clearInterval(clock); clearTimeout(alone); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
     screen.clear(); output.write('\x1b[?2004l'); input.setRawMode(false); input.pause();
     output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }

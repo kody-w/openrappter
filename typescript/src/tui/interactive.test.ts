@@ -164,11 +164,25 @@ let at = -1; // In this order; what is drawn anew stands between them.
       expect(came.map(said => said.output?.trim() ?? said.said_no)).toEqual(['A40', true]);
     }, 40_000);
 
-    it('a number that begins a sentence is no answer, and Up does not go round to Yes', async () => {
+    it('a number that begins or ends a sentence is no answer, and Down stops at No', async () => {
       const { came } = await asking({ a: [print('A')] }, async ({ type, open, done, came: now }) => {
         await type('a\r'); await open(); await type('2'); await type(' things first'); await type('\r'); expect(now).toEqual([]);
         for (let n = 0; n < 5; n++) await type('\x1b[B'); await type('\r'); await done(1);
       });
+      expect(came[0].said_no).toBe(true);
+    }, 20_000);
+
+    it('a line that was begun before the question can be ended without an answer', async () => {
+      const { came } = await asking({ a: [`${print('A')} && sleep 1`, print('B')], b: [print('C')] }, async ({ type, open, done, seen, came: now }) => {
+        await type('a\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run'); }); await type('option '); await open(); await type('1'); await type('\r'); expect(now).toEqual([]); // Typed on while it came.
+        await type('\x1b[B'); await type('\r'); await wait(300); await type('use version '); await wait(2200); expect(now).toHaveLength(1); await type('2'); await type('\r'); await wait(200); expect(now).toHaveLength(1); // Begun before it came.
+        await type('\x1b[A'); await type('\r'); await done(2);
+      });
+      expect(came[1].said_no).toBe(true);
+    }, 30_000);
+
+    it('a Ctrl+C within a paste is part of it', async () => {
+      const { came } = await asking({ a: [print('A')] }, async ({ type, open, done, came: now }) => { await type('a\r'); await open(); await type('\x1b[200~x'); await wait(700); await type('\x03y\x1b[B\r'); await wait(700); expect(now).toEqual([]); await type('\x1b[201~'); await type('3'); await wait(650); await type('\x1b[A'); await type('\r'); await done(1); });
       expect(came[0].said_no).toBe(true);
     }, 20_000);
 

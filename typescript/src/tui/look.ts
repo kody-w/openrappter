@@ -70,10 +70,9 @@ function around(rows: Row[], most: number): Row[] {
   return rows.map(row => {
     const [n, sign, text] = row;
     if (text.length <= most) return row;
-    // Counted from the end: what is put in mostly stands before.
-    const other = sign === '-' ? came.at(gone.indexOf(row) - gone.length)?.[2] : sign === '+' ? gone.at(came.indexOf(row) - came.length)?.[2] : undefined;
+    // The line it was, or became, is the one that begins like it for the longest.
     let same = 0;
-    if (other !== undefined) while (same < text.length && text[same] === other[same]) same++;
+    for (const [, , other] of sign === '-' ? came : sign === '+' ? gone : []) { let to = 0; while (to < text.length && text[to] === other[to]) to++; same = Math.max(same, to); }
     const from = Math.max(0, Math.min(same - 20, text.length - most));
     return [n, sign, `${from ? '…' : ''}${text.slice(from, from + most)}${from + most < text.length ? '…' : ''}`];
   });

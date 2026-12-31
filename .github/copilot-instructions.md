@@ -1,5 +1,7 @@
 # Copilot Instructions for openrappter
 
+Before changing a part, read [the map](../CLAUDE.md#the-map): what each level is for, and what was tried and settled.
+
 ## Build, Test, and Lint
 
 ### TypeScript

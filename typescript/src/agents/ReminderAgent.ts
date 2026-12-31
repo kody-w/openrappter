@@ -81,7 +81,7 @@ export class ReminderAgent extends BasicAgent {
       // "Until December 29", said on that day, is a year. So long, a pill is better taken off the list by name.
       if (next.getTime() > Date.now() + 70 * 86_400_000) return say('error', { message: `That would be a long time, until ${spoken(next)}, so nothing was changed. I pause for two months at most. To take it away for good: Reminder remove ${one.id}` });
       redate(one, next, undefined, true);
-      return say('success', { message: `The next time I will remind you is ${spoken(next)}: ${one.what}`, id: one.id });
+      return say('success', { message: `The next time I will remind you is ${spoken(next)}: ${one.what}${Date.parse(one.due) <= Date.now() ? `\nThe one of ${spoken(new Date(one.due))} was not said yet, and is left out too.` : ''}`, id: one.id });
     }
     if (action === 'snooze') {
       const last = lastSaid(askedIn.getStore() ?? OWN), again = (query ? snoozes(query) : undefined) ?? againAt(when ?? '10');

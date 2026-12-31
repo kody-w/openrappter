@@ -368,7 +368,8 @@ export function afterRest(one: Reminder & { every: Every }, how: string, now = n
   }
   const until = /^(?:until|till) (.+)$/i.exec(words)?.[1], long = /^for (.+)$/i.exec(words)?.[1];
   const count = long?.replace(/^a few /i, '3 ').replace(/^a couple of /i, '2 '), months = /^(\S+) months?$/i.exec(count ?? '')?.[1], many = months && (Number(months) || NUMBERS[months.toLowerCase()]);
-  const time = many ? new Date(now.getFullYear(), now.getMonth() + many, now.getDate()) : long ? timeOrHalf(`in ${count}`, now) : until ? timeOrHalf(`${until} at 00:00`, now) ?? timeOrHalf(until, now) ?? timeOrHalf(`at ${until}`, now) : undefined;
+  const time = many ? new Date(now.getFullYear(), now.getMonth() + many, Math.min(now.getDate(), new Date(now.getFullYear(), now.getMonth() + many + 1, 0).getDate())) // The last day of a shorter month.
+    : long ? timeOrHalf(`in ${count}`, now) : until ? timeOrHalf(`${until} at 00:00`, now) ?? timeOrHalf(until, now) ?? timeOrHalf(`at ${until}`, now) : undefined;
   return time instanceof Date ? time > now ? from(time) : undefined : time;
 }
 

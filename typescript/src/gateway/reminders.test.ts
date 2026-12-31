@@ -319,7 +319,7 @@ describe('a reminder', () => {
   it.each([
     ['once', '2026-12-30 20:00'], ['today', '2026-12-30 20:00'], ['just today', '2026-12-30 20:00'], ['tonight', '2026-12-30 20:00'], ['tomorrow', 'before'], ['on Friday', 'before'], ['on Tuesday', '2026-12-30 20:00'],
     ['until tomorrow', '2026-12-30 20:00'], ['until Monday', '2027-1-4 20:00'], ['till January 5', '2027-1-5 20:00'], ['until Friday at 9pm', '2027-1-2 20:00'], ['until 9pm', '2026-12-30 20:00'],
-    ['for 3 days', '2027-1-1 20:00'], ['for a week', '2027-1-5 20:00'], ['for two weeks', '2027-1-12 20:00'], ['for a few days', '2027-1-1 20:00'], ['for a month', '2027-1-29 20:00'], ['for 2 months', '2027-3-1 20:00'], ['for today', '2026-12-30 20:00'], ['for an hour', '2026-12-29 20:00'], ['for 6 hours', '2026-12-30 20:00'], ['until the cows come home', undefined], ['', undefined],
+    ['for 3 days', '2027-1-1 20:00'], ['for a week', '2027-1-5 20:00'], ['for two weeks', '2027-1-12 20:00'], ['for a few days', '2027-1-1 20:00'], ['for a month', '2027-1-29 20:00'], ['for 2 months', '2027-2-28 20:00'], ['for today', '2026-12-30 20:00'], ['for an hour', '2026-12-29 20:00'], ['for 6 hours', '2026-12-30 20:00'], ['until the cows come home', undefined], ['', undefined],
   ])('leaves a daily one out "%s"', (how, then) => { const it = afterRest({ ...pill, due: new Date(2026, 11, 29, 20).toISOString() }, how, now); expect(it instanceof Date ? at(it) : it).toBe(then); });
 
   it('pauses and goes on with one that comes again', async () => {
@@ -353,6 +353,8 @@ describe('a reminder', () => {
     await say({ action: 'set', query: 'remind me every day at 8pm to take the pill' }); vi.setSystemTime(new Date(2026, 11, 29, 20, 30)); // The gateway was off.
     expect(JSON.parse((await reminded('resume my pill reminder', tools))!).message).toContain('It is not paused'); const sent: string[] = [];
     handOver((_, says) => { sent.push(says); return true; }, () => {}, new Date(2026, 11, 29, 21)); expect(sent).toHaveLength(1); expect(sent[0]).toContain('This was for today at 8:00 PM');
+    await say({ action: 'set', query: 'remind me every day at 8:10 pm to feed the cat' }); vi.setSystemTime(new Date(2026, 11, 30, 20, 30));
+    expect(JSON.parse((await reminded('pause my cat reminder until Monday', tools))!).message).toContain('Monday, January 4, 2027 at 8:10 PM: feed the cat\nThe one of today at 8:10 PM was not said yet, and is left out too.'); dropReminder(reminders().find(it => it.what.includes('cat'))!.id); vi.setSystemTime(new Date(2026, 11, 29, 21));
     // A later time alone is no pause: it can come from another time zone.
     const [one] = reminders(), later = { ...one, due: new Date(2026, 11, 31, 2).toISOString() }; expect(spokenOf(later, now)).not.toContain('paused'); expect(at((movedTo(later, '9pm', now) as { when: Date }).when)).toBe('2026-12-29 21:00');
     // After the pause it is one like the others.

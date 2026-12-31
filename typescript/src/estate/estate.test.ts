@@ -8,11 +8,14 @@ import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
 import { told } from '../cli/estate.js';
+import { askedIn } from '../gateway/reminders.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
 import { hash } from '../lan/repos.js';
 import { save } from '../lan/peers.js';
 
+const pack = vi.hoisted(() => ({ asks: false }));
+vi.mock('../security/ask-first.js', async real => ({ ...await real<object>(), forMember: () => pack.asks }));
 let root: string, home: string;
 const agent = (name: string, description: string, extra = '') => `from agents.basic_agent import BasicAgent\nclass ${name}(BasicAgent):\n    def __init__(self):\n        self.name = '${name}'\n        self.metadata = {"name": "${name}", "description": "${description}"}\n${extra}`;
 const put = (path: string, text: string, day = 1) => { const p = join(root, path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); utimesSync(p, day, day); return p; };
@@ -189,6 +192,11 @@ it('does all of it as an agent without a model, and changes something only after
     const yes = async () => { const [card] = await listOpen(); await answer(card.id, 1, 'test'); };
     expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them exact copies[\s\S]*Maker: 1 agents/);
     expect((await ask('map')).message).toContain('MAP.md');
+    put('work/login_agent.py', agent('Login', 'x', 'password = input()\n')); expect((await ask('look')).message).not.toContain('looks like a real one');
+    const real = put('work/pay_agent.py', agent('Pay', 'x', `api_key = "${[...'q7Rz9KdLw2Vx8Bn4Mc6Tf'].reverse().join('')}"\n`)); expect((await ask('look')).message).toContain('pay_agent.py:');
+    await ask('build'); const [shown] = await listOpen(); expect(JSON.stringify(shown)).toContain('may hold a password'); expect(JSON.stringify(shown)).not.toContain('pay_agent.py:'); await answer(shown.id, 2, 'test');
+    pack.asks = true; const member = (await ask('look')).message; pack.asks = false; expect(member).not.toContain('looks like a real one');
+    expect((await askedIn.run({ channel: 'telegram', conversationId: '7', sessionId: 't' }, () => ask('look'))).message).not.toContain('looks like a real one'); rmSync(real); rmSync(join(root, 'work/login_agent.py'));
     expect(await ask('build')).toMatchObject({ approval: 'pending' }); expect(existsSync(join(home, 'rappters'))).toBe(false);
     await yes(); expect(await ask('build')).toMatchObject({ status: 'success', message: expect.stringContaining('Maker') });
     expect(await ask('tidy')).toMatchObject({ approval: 'pending' }); await yes();

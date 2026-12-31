@@ -206,6 +206,17 @@ let at = -1; // In this order; what is drawn anew stands between them.
       expect(looked[1]).toMatchObject({ person: ['other'], done: [] }); expect(looked[1].pasted).toBeUndefined();
     }, 30_000);
 
+    it.skipIf(process.platform === 'win32')('looks early at what comes later in the same go, and never gives one run the word meant for another', async () => {
+      const shell = new ShellAgent(), looked: { done: string[]; command: string }[] = [], order: string[] = []; let ran = 0;
+      const askAside = vi.fn(async (messages: { content: string }[]) => { const it = JSON.parse(messages[1].content); looked.push(it); order.push(`look ${it.command.slice(-3, -2)}`); return 'RUN'; });
+      const same = { action: 'bash', command: print('A') }, steps: Record<string, Record<string, unknown>[]> = { early: [same, { action: 'bash', command: print('B') }, { action: 'bash', command: print('C') }], twice: [same, { action: 'write', path: 'zz.txt', content: 'new' }, same], fails: [{ action: 'edit', path: 'x' }, same] };
+      const getResponseStreaming = vi.fn(async (...[asked, , , , hear]: Streams) => { const all = steps[asked]; for (const [at, args] of all.entries()) { hear!({ tool: 'Shell', args, follows: all.slice(at + 1).map(one => ({ tool: 'Shell', args: one })) }); const failed = args.action === 'edit', result = args.action === 'bash' ? await shell.execute(args) : '{"status":"success"}'; hear!({ tool: 'Shell', args, result, failed }); } ran++; return answer('ok'); });
+      await talk(async type => { await type('/auto'); await type('\r'); for (const [n, one] of Object.keys(steps).entries()) { await type(one); await type('\r'); await vi.waitFor(() => { expect(ran).toBe(n + 1); }, 8000); await wait(150); } }, { getResponseStreaming, askAside });
+      const early = looked.slice(0, 3); expect(early.map(one => one.command).sort()).toEqual([print('A'), print('B'), print('C')]); expect(early.find(one => one.command === print('C'))!.done.map(one => JSON.parse(one).comes_first)).toEqual([true, true]);
+      const twice = looked.slice(3, 5); expect(twice.map(one => one.done.some(it => it.includes('zz.txt')))).toEqual([false, true]); // The first run is judged by what was before it.
+      expect(looked.slice(5).at(-1)!.done.at(-1)).toContain('"failed":true');
+    }, 30_000);
+
     it.skipIf(process.platform === 'win32')('auto mode asks when it is switched off meanwhile, and lets nothing run where the settings forbid it', async () => {
       const shell = new ShellAgent(), came: Record<string, string>[] = []; let say: (text: string) => void = () => {};
       const askAside = vi.fn(() => new Promise<string>(done => { say = done; })), getResponseStreaming = vi.fn(async () => { came.push(JSON.parse(await shell.execute({ action: 'bash', command: print('A') }))); return answer('ok'); });

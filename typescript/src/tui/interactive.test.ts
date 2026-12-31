@@ -206,6 +206,12 @@ let at = -1; // In this order; what is drawn anew stands between them.
       expect(looked[1]).toMatchObject({ person: ['other'], done: [] }); expect(looked[1].pasted).toBeUndefined();
     }, 30_000);
 
+    it('gets ready with the first letter of a question, and not for a command', async () => {
+      const getReady = vi.fn(async () => { throw new Error('not here'); });
+      await talk(async type => { await type('/auto'); await type('\r'); expect(getReady).not.toHaveBeenCalled(); await type('mend it'); await type('\r'); await wait(100); }, { getReady, getResponseStreaming: vi.fn(async () => answer('ok')) });
+      expect(getReady).toHaveBeenCalledTimes(1); expect(getReady).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('You decide whether a command')); expect(JSON.stringify(getReady.mock.calls)).not.toContain('mend');
+    }, 30_000);
+
     it.skipIf(process.platform === 'win32')('looks early at what comes later in the same go, and never gives one run the word meant for another', async () => {
       const shell = new ShellAgent(), looked: { done: string[]; command: string }[] = [], order: string[] = []; let ran = 0;
       const askAside = vi.fn(async (messages: { content: string }[]) => { const it = JSON.parse(messages[1].content); looked.push(it); order.push(`look ${it.command.slice(-3, -2)}`); return 'RUN'; });

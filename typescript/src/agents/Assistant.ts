@@ -425,14 +425,8 @@ const now = learn.getLoadedAgents();
     return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal, pictures), hear);
   }
 
-  private async streamResponse(
-    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal, pictures: Picture[] = [],
-  ): Promise<AssistantResponse> {
-    // Fall back to non-streaming if provider doesn't support chatStream
-    if (!this.hasStreamSupport()) {
-      return this.getResponse(message, onDelta, undefined, conversationKey, signal);
-    }
-
+  /** What it is told before all else, as it is now. */
+  private async systemNow(): Promise<string> {
     this.takeInLearned(); // Before the prompt names them.
 
     await ensureWorkspace(this.workspaceDir);
@@ -446,7 +440,24 @@ const now = learn.getLoadedAgents();
     const workspaceContext = buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
+    return this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
+  }
+  /** The person writes, so what will answer may start already. `aside`: what it will be told for a question beside the talk. Whatever goes wrong here, the question itself will say. */
+  async getReady(conversationKey: string, aside?: string): Promise<void> {
+    const model = this.config.model;
+    await this.provider.getReady?.(model, async () => [[{ role: 'system', content: await this.systemNow() }], { model, tools: this.buildTools(this.conversations.get(ownTalk(conversationKey)) ?? []) }]);
+    if (aside) await this.provider.getReady?.(model, async () => [[{ role: 'system', content: aside }], { model }]);
+  }
+
+  private async streamResponse(
+    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal, pictures: Picture[] = [],
+  ): Promise<AssistantResponse> {
+    // Fall back to non-streaming if provider doesn't support chatStream
+    if (!this.hasStreamSupport()) {
+      return this.getResponse(message, onDelta, undefined, conversationKey, signal);
+    }
+
+    const systemContent = await this.systemNow();
 
     const key = ownTalk(conversationKey ?? 'default');
     const add = this.adder(key, signal);

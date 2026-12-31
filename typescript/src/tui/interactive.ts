@@ -21,7 +21,7 @@ import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { dropped, picturesIn } from '../terminal/pictures.js';
 import { LeftByAI } from '../security/left-by-ai.js';
-import { lookAhead, mayRunAlone } from '../security/auto-mode.js';
+import { JUDGE, lookAhead, mayRunAlone } from '../security/auto-mode.js';
 import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
@@ -187,6 +187,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const ahead = new Map<string, { said: Promise<string | undefined>; wishes: number; mishaps: number }>(); let mishaps = 0;
   const judged = (messages: Parameters<Assistant['askAside']>[0], signal: AbortSignal) => assistant.askAside(messages, signal);
   const unfinished = (but?: string) => (busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== but && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }));
+  let gotReady = 0;
+  /** With the first letter of a question, so that nobody waits for a start after Enter. */
+  const getReady = () => { if (Date.now() - gotReady < 20_000) return; gotReady = Date.now(); void atTerminal.run(true, async () => assistant.getReady?.(chat.id, auto.on && !never ? JUDGE : undefined)).catch(() => { /* The question itself will say what is wrong. */ }); };
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => { const asks = decide(turn, stop); return async (command: string, why: string) => { const yes = await asks(command, why); if (yes) byAI.starts(command); return yes; }; };
   const decide = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
@@ -562,6 +565,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
     const before = line.value, did = line.key(typed, key);
     if (line.value !== before) chosen = 0;
+    if (!before && /^[^/!]/.test(line.value) && !busy) getReady();
     if (did === 'send') { const plain = line.pastedFirst, { written } = line, said = line.take().trim(); if (said) void send(said, plain, written); }
     else if (did === 'stop' || (did === 'leave' && busy && !busy.stop.signal.aborted)) { // One that does not end when it is stopped holds nobody here.
       if (busy && !busy.stop.signal.aborted) { waiting.length = 0; busy.doing = 'Stopping'; busy.stop.abort(); }

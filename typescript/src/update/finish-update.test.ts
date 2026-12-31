@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,10 +9,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.setConfig({ testTimeout: 90_000 });
 const script = fileURLToPath(new URL('../../bin/finish-update.cjs', import.meta.url));
-let dir: string, home: string, ts: string, port: number;
+let dir: string, home: string, ts: string, port: number, said: string, gone: boolean;
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'finish-')); home = join(dir, 'h'); ts = join(dir, 'ts');
+  said = ''; gone = false; dir = mkdtempSync(join(tmpdir(), 'finish-')); home = join(dir, 'h'); ts = join(dir, 'ts');
   for (const at of ['h/update', 'h/leases', 'ts/dist']) mkdirSync(join(dir, at), { recursive: true });
   writeFileSync(join(ts, 'dist/index.js'), `require('fs').appendFileSync(${JSON.stringify(join(dir, 'called'))}, process.argv.slice(2).join(' ') + '\\n')`);
   writeFileSync(join(home, 'update/guard'), 'mine');
@@ -24,18 +24,19 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 const called = () => existsSync(join(dir, 'called')) ? readFileSync(join(dir, 'called'), 'utf8') : '';
-async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void) {
+async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void, ...more: string[]) {
   const updater = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   await once(updater, 'spawn');
-  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts], { stdio: 'ignore', env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
-  const ended = once(it, 'exit');
+  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts, ...more], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
+  for (const out of [it.stdout, it.stderr]) out.on('data', text => { said += text; });
+  const ended = once(it, 'exit').then(() => { gone = true; });
   await new Promise(done => setTimeout(done, 1500));
   expect(called()).toBe('');
   whileItLives(updater);
   return async () => { await ended; updater.kill('SIGKILL'); };
 }
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
-async function until(what: () => boolean) { while (!what()) await sleep(200); }
+async function until(what: () => boolean) { while (!what()) { if (gone) { await sleep(200); if (what()) return; throw new Error(`It has ended: ${said}`); } await sleep(200); } }
 /** Something that answers on the gateway's port. */
 async function answers() {
   const gateway = createServer(socket => socket.end()).listen(port, '127.0.0.1');
@@ -57,6 +58,29 @@ it('starts the gateway when the updater died, and gives back what that had reser
   gateway.close();
   expect(called()).toBe('gateway start\n');
   expect([existsSync(join(home, 'leases/install.json')), existsSync(join(home, 'leases/gateway.json')), existsSync(join(home, 'update/guard'))]).toEqual([true, false, false]);
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('waits for old files that are held for a moment, and still starts the gateway', async () => {
+  renameSync(join(ts, 'dist'), join(ts, 'dist.previous')); chmodSync(ts, 0o500);
+  const over = await guard(kill);
+  await sleep(2500); chmodSync(ts, 0o700);
+  await until(() => !!called());
+  const gateway = await answers();
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway start\n'); expect(existsSync(join(ts, 'dist.previous'))).toBe(false);
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves everything to another updater that begins while it waits', async () => {
+  const lease = join(home, 'leases/install.json'), guardFile = join(home, 'update/guard');
+  renameSync(join(ts, 'dist'), join(ts, 'dist.previous')); chmodSync(ts, 0o500);
+  const over = await guard(updater => { writeFileSync(lease, JSON.stringify({ who: `update-${updater.pid}` })); updater.kill('SIGKILL'); });
+  await sleep(1500);
+  expect(existsSync(lease)).toBe(true); // Given back only when the files lie where they belong.
+  writeFileSync(guardFile, 'another'); writeFileSync(lease, JSON.stringify({ who: 'another' })); chmodSync(ts, 0o700);
+  await over();
+  expect([existsSync(join(ts, 'dist.previous')), existsSync(join(ts, 'dist')), called()]).toEqual([true, false, '']);
+  expect([readFileSync(guardFile, 'utf8'), JSON.parse(readFileSync(lease, 'utf8'))]).toEqual(['another', { who: 'another' }]);
 });
 
 it('does nothing when the updater says it is done, or another one is at work', async () => {
@@ -125,4 +149,29 @@ it('puts the dependencies back that belong to the old files', async () => {
   expect(readFileSync(join(ts, 'node_modules/is'), 'utf8')).toBe('old');
   expect(existsSync(join(ts, 'node_modules.previous'))).toBe(false);
   expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual({ seen: { x: 1 }, moving: { from: 'a'.repeat(40), to, lock: true } });
+});
+
+it('puts a copy from npm back that was cut short between its two moves, and starts nothing that did not run', async () => {
+  const over = await guard(updater => {
+    renameSync(ts, join(dir, '.openrappter-previous'));
+    updater.kill('SIGKILL');
+  }, 'files');
+  await over();
+  expect([existsSync(join(ts, 'dist/index.js')), called(), existsSync(join(home, 'update/guard'))]).toEqual([true, '', false]);
+});
+
+it('restarts a gateway that still runs the release from before', async () => {
+  const at = join(dir, 'lib/openrappter'), back = join(dir, 'lib/.openrappter-previous');
+  mkdirSync(back, { recursive: true });
+  renameSync(ts, at); ts = at; // The new one lies there already; the old one is kept beside it.
+  writeFileSync(join(at, 'package.json'), '{"version":"5.1.0"}');
+  writeFileSync(join(back, 'package.json'), '{"version":"5.0.0"}');
+  writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: 'a', port }));
+  const { createServer: web } = await import('node:http');
+  const gateway = web((_, res) => res.end(JSON.stringify({ version: called() ? '5.1.0' : '5.0.0' }))).listen(port, '127.0.0.1');
+  await once(gateway, 'listening');
+  const over = await guard(kill);
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway restart\n');
 });

@@ -1,0 +1,17 @@
+{
+  "command": "version",
+  "data": {
+    "built_on": [
+      "Brainstem"
+    ],
+    "saying": "Your AI lives on.",
+    "speaks": [
+      "RAPP"
+    ],
+    "tagline": "Everything in its place.",
+    "version": "1.0.0"
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

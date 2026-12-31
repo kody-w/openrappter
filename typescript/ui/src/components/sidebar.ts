@@ -4,8 +4,9 @@
 
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { fields } from './fields.js';
 
-export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'accounts';
+export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'accounts' | 'waiting';
 
 /** Every page has an address, so that reload, Back and a bookmark bring it back. */
 export const address = (view: View) => view === 'chat' ? '/' : view === 'pack' ? '/pack' : `/#${view}`;
@@ -18,7 +19,7 @@ interface NavItem {
 
 @customElement('openrappter-sidebar')
 export class OpenRappterSidebar extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host {
       position: fixed;
       left: 0;
@@ -132,7 +133,7 @@ export class OpenRappterSidebar extends LitElement {
     .footer a:hover {
       text-decoration: underline;
     }
-  `;
+  `, fields];
 
   @property({ type: String })
   currentView: View = 'chat';
@@ -140,13 +141,18 @@ export class OpenRappterSidebar extends LitElement {
   @property({ type: String })
   version = '';
 
-  /** The first five are what a day needs; the rest waits under More. */
+  /** How many approval cards are open. */
+  @property({ type: Number })
+  waiting = 0;
+
+  /** The first six are what a day needs; the rest waits under More. */
   private navItems: NavItem[] = [
     { id: 'chat', label: 'Chat', icon: '💬' },
     { id: 'pack', label: 'Pack', icon: '🦕' },
     { id: 'agents', label: 'Agents', icon: '🤖' },
     { id: 'cron', label: 'Scheduled jobs', icon: '⏰' },
     { id: 'presence', label: 'Health', icon: '🏥' },
+    { id: 'waiting', label: 'Waiting for you', icon: '✋' },
     { id: 'channels', label: 'Channels', icon: '📡' },
     { id: 'skills', label: 'Skills', icon: '🧩' },
     { id: 'sessions', label: 'Past chats', icon: '📋' },
@@ -168,6 +174,8 @@ export class OpenRappterSidebar extends LitElement {
     );
   }
 
+  private named = (id: View, label: string) => id === 'waiting' && this.waiting ? `${label} (${this.waiting})` : label;
+
   private link({ id, label, icon }: NavItem) {
     return html`<a href=${address(id)} aria-current=${this.currentView === id ? 'page' : 'false'}
       class="nav-item ${this.currentView === id ? 'active' : ''}"
@@ -175,14 +183,14 @@ export class OpenRappterSidebar extends LitElement {
         if (event.metaKey || event.ctrlKey || event.shiftKey) return; // A new tab or window: the browser does that.
         event.preventDefault();
         this.handleClick(id);
-      }}><span class="nav-icon">${icon}</span><span class="nav-label">${label}</span></a>`;
+      }}><span class="nav-icon">${icon}</span><span class="nav-label">${this.named(id, label)}</span></a>`;
   }
 
   render() {
     return html`
       <select aria-label="Dashboard page" @change=${(e: Event) =>
         this.handleClick(this.navItems[(e.target as HTMLSelectElement).selectedIndex].id)}>
-        ${this.navItems.map(item => html`<option .selected=${item.id === this.currentView}>${item.label}</option>`)}
+        ${this.navItems.map(item => html`<option .selected=${item.id === this.currentView}>${this.named(item.id, item.label)}</option>`)}
       </select>
       <div class="logo">
         <span class="logo-icon">🦖</span>
@@ -190,10 +198,10 @@ export class OpenRappterSidebar extends LitElement {
       </div>
 
       <nav>
-        <div class="nav-section">${this.navItems.slice(0, 5).map(item => this.link(item))}</div>
-        <details class="nav-section" ?open=${this.navItems.findIndex(i => i.id === this.currentView) >= 5}>
+        <div class="nav-section">${this.navItems.slice(0, 6).map(item => this.link(item))}</div>
+        <details class="nav-section" ?open=${this.navItems.findIndex(i => i.id === this.currentView) >= 6}>
           <summary class="nav-section-title">More</summary>
-          ${this.navItems.slice(5).map(item => this.link(item))}
+          ${this.navItems.slice(6).map(item => this.link(item))}
         </details>
       </nav>
 

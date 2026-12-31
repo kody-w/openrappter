@@ -35,7 +35,7 @@ export function registerFindingsCommand(program: Command): void {
       }
       if (action === 'show' && id) {
         const item = findings(home, true).find(f => f.id.startsWith(id)) ?? await elsewhere(home, id);
-        if (!item) { process.exitCode = 1; return console.error('No such finding.'); }
+        if (!item) { process.exitCode = 1; return console.error(`There is no finding ${id}. Those there are: raptr findings`); }
         if (options.json) return console.log(JSON.stringify(item, null, 2));
         return console.log([row(item), item.detail, `first seen ${day(item.first)}${item.build ? `, last on build ${item.build}` : ''}`,
           ...(item.closed ? [`closed ${day(item.closed.at)}${item.closed.build ? ` on build ${item.closed.build}` : ''}${item.closed.why ? `: ${item.closed.why}` : ''}`] : [])].join('\n'));
@@ -45,7 +45,7 @@ export function registerFindingsCommand(program: Command): void {
         if (!item) {
           process.exitCode = 1;
           const theirs = packFindings(home).find(f => f.id.startsWith(id));
-          return console.error(theirs ? `That one is on ${theirs.from.join(', ')}. Close it there.` : 'No open finding with that id.');
+          return console.error(theirs ? `That one is on ${theirs.from.join(', ')}. Close it there.` : `There is no open finding ${id}. Those there are: raptr findings`);
         }
         return console.log(`Closed ${item.id}.`);
       }

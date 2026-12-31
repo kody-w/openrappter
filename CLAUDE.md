@@ -8,6 +8,29 @@ An adaptive digital organism that builds itself, on the bones the owner laid dow
 whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision). What it is for, and what must hold: [the product](docs/product.md). Most of it
 was designed before: read [what the owner has already laid down](docs/canon.md) before designing anything.
 
+## The Map
+
+Read this before changing a part. Each piece has a reason, and most ideas were tried before.
+
+| Level | What it is |
+|---|---|
+| agent.py | One file, one ability. It does the work; a model only makes the choices |
+| Brainstem (the grail) | The base that runs agent files. Never edited; everything goes over it and comes off again |
+| Room | A guid with a folder for what one AI remembers and makes in one place. Its agents and its history are kept in its home. The same AI can have other agents in another room. Several AIs share a group room, each with a space and a guid of its own there |
+| A room's computer | Applications copied into the room as files: a page for the person, an agent.py for the AI, one set of data for both. The AI calls it with no screen; the person looks in when they want to |
+| OpenRappter | Loads and unloads all that, asks the person, keeps it alive, and renews itself |
+| Pack | The person's computers. Each copy lives its own life and takes in what it lacks; a difference is no fault |
+
+How they work, and why: [the stack](docs/stack.md). What the owner tried and settled:
+
+- **A chat remembers its agents** ([Working Sets](https://kody-w.github.io/shared-presents/paper.html)): a small everyday set, open what the job needs, close it after. Routing to tools by words, and all tools open on each turn, were tried and dropped. The one short line for each closed tool, from `needed.ts`, is wanted and stays.
+- **Each AI has its own room, and all write in one book** ([Many Minds](https://kody-w.github.io/many-minds/paper.html)). Check what ran, not what was said.
+- **Repair what does the job; do not go round it** ([Controllers](https://kody-w.github.io/brainstem-controllers/paper.html)).
+- **What lets AI go further by itself waits for the owner**, also when every check is green ([the membrane](docs/growth.md#the-membrane)).
+
+Then look at what others are doing now: open pull requests and branches, `raptr bench list --all`, and `git log -S` for why a line is there.
+Say in the pull request what you found and what you reuse.
+
 ## Development Philosophy
 
 Make a plan, write test cases, build the application, run those tests until the application passes, then publish to the public repo and let the user know when they can test.
@@ -68,6 +91,7 @@ OpenRappter is a local-first AI agent framework with parallel implementations in
 
 - `typescript/` — TypeScript/Node.js package (v1.9.1, ES modules, Node >=20)
 - `python/` — Python package (mirrors TypeScript agent architecture)
+- `app/` — the desktop app in Rust, on its way to becoming the window of [one product](docs/one-product.md); its tests: `cd app && cargo test --locked`
 - `openclaw/` — Competitor repo copy (reference only, ignore submodule drift)
 
 ## Build & Test Commands

@@ -1,0 +1,7 @@
+[
+ {"from": "ops", "subject": "Build server down - blocked on deploy", "body": "Can you look asap?"},
+ {"from": "Sam", "subject": "Review the Q3 budget draft", "body": "Could you review before Friday?", "due": "+2"},
+ {"from": "Lee", "subject": "Send slides for the team sync", "body": "Please send them when you can."},
+ {"from": "news", "subject": "Weekly newsletter", "body": "Unsubscribe any time."},
+ {"from": "Ari", "subject": "Renew the domain name", "body": "Expires soon.", "due": "+1"}
+]

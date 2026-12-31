@@ -4,6 +4,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 
 interface Skill {
@@ -20,7 +21,7 @@ interface Skill {
 
 @customElement('openrappter-skills')
 export class OpenRappterSkills extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: block; padding: 1.5rem; max-width: 60rem; }
     p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
     input {
@@ -44,7 +45,7 @@ export class OpenRappterSkills extends LitElement {
     dd { margin: 0 0 0.5rem; color: var(--text-secondary); }
     code { display: block; overflow-wrap: anywhere; padding: 0.5rem 0.75rem; border-radius: 0.375rem; background: var(--bg-primary); font-size: 0.8125rem; user-select: all; }
     .wrong { color: var(--error); }
-  `;
+  `, fields];
 
   @state() private skills: Skill[] = [];
   @state() private loading = true;

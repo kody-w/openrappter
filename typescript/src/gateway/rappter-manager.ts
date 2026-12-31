@@ -19,13 +19,16 @@ import {
   listTemplates,
   templateToConfig,
 } from './soul-templates/index.js';
+import { roomOf } from './named.js';
 import { SoulStore } from './soul-store.js';
 import { dirname } from 'node:path';
 import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
-import { howTo, plainly, readable } from './plain.js';
+import { inRoom, toldIn } from '../agents/room.js';
+import { asChat, forChat } from './chat-may.js';
+import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -173,11 +176,17 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 
 /** Maximum soul-to-soul summon nesting (root invoke = depth 1). */
 export const MAX_SOUL_SUMMON_DEPTH = 3;
+/** So many of the tools that lie beside a rappter come along because it used them lately. */
+const MOST_LATELY = 12;
+/** Names of what every rappter is given. No file that comes along takes their place. */
+const OF_ITS_OWN = ['Beside', 'Skill', 'HandOff'];
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
 export type ThinksWith = () => { githubToken?: string; model?: string; waits?: Asker['waits'] };
 /** Read for every question, so a change counts at once. */
 type ReadTraits = () => TraitsNow;
+
+type Before = { role: 'system' | 'user' | 'assistant'; content: string }[];
 
 export class RappterSoul {
   readonly id: string;
@@ -275,21 +284,37 @@ export class RappterSoul {
   }
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
-  private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
-    const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
-    const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
+  private async think(message: string, start: number, chain: string[], sessionId?: string, history?: Before): Promise<RappterInvokeResult> {
+    const room = inRoom.getStore();
+    const [{ Assistant }, { agentsIn, pythonContext, RememberAgent }, { SkillAgent }, { BesideAgent, besideIn, namedIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
+    const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
+    // What it used lately comes along from what lies beside it. The files stay where they are.
+    const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
+    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !OF_ITS_OWN.includes(key)) own.set(key, agent);
+    const { basic } = this.traitsNow(), usual = basic && beside && !command(basic, own) ? await namedIn(beside.folder, beside.files, basic) : undefined;
+    if (usual && !own.has(usual.name) && !OF_ITS_OWN.includes(usual.name)) own.set(usual.name, usual);
+    for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
+    if (room && !own.has('ManageMemory')) own.set('ManageMemory', new RememberAgent()); // Before its limits, which count for this one too.
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
     this.agents = kept(own, traits.limits);
     // Only to those that are here, and never back to one that is waiting for this answer.
     const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
     const handOff = ways.length ? new HandOffAgent(ways, (to, question) => this.handOver(to, question, chain)) : undefined;
+    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
+    const did: { tool: string; result: string }[] = [];
+    const counted = (agents: Map<string, BasicAgent>) => new Map([...agents].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
+      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
+      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+    } } }) as BasicAgent]));
     const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
-    const name = traits.name ?? this.config.name, character = { name, character: inWords({ ...traits, handoffs: ways }), voice, senses: senses.map(s => s.system_prompt) };
+    const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), ...(room ? [toldIn(room), await pythonContext(new Map([...tools].filter(([name]) => !asksFor(traits.limits, name))))] : [])].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
-    const thinker = sessionId ? this.thinker ??= fresh() : fresh();
+    const place = room?.guid ?? '', thinker = sessionId ? this.thinkers.get(place) ?? fresh() : fresh();
+    if (sessionId) this.thinkers.set(place, thinker);
     thinker.setCharacter(character);
     if (sessionId) {
       thinker.setAgents(tools);
@@ -297,14 +322,14 @@ export class RappterSoul {
       if (githubToken !== undefined && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
     const { modelUnavailable } = await import('./later.js');
-    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
-    const did: { tool: string; result: string }[] = [];
-    thinker.setAgents(new Map([...tools].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
-      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
-      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
-    } } }) as BasicAgent])));
+    // To look among the others is no work and asks for nothing: what is found there does. Without a model it is not there, for it takes thinking.
+    // It knows also those that came along, so that what worked once works again.
+    const looks = beside?.files.length ? kept(new Map<string, BasicAgent>([['Beside', new BesideAgent(beside.folder, beside.files, agents => counted(within(noting(agents, this.home), traits.limits, this.asker)))]]), traits.limits) : [];
+    thinker.setAgents(new Map([...looks, ...counted(tools)]));
     let answered: { content: string; agentLogs: string[] };
-    try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`, asking.getStore()?.signal); }
+    const talk = `rappter:${this.id}:${sessionId ?? randomUUID()}`;
+    if (history) thinker.recall(talk, history);
+    try { answered = await thinker.getResponse(message, undefined, undefined, talk, asking.getStore()?.signal); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
       const { text, tool, to } = did.length
@@ -322,14 +347,16 @@ export class RappterSoul {
   private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
     const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
     if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
-    const did = await plainly(message, tools);
+    const here = forChat(tools);
+    const did = await plainly(message, here);
     if (did) return did;
-    const usual = basic ? await plainly(basic, tools) : undefined;
+    const usual = basic ? await plainly(basic, here) : undefined;
     if (usual) return { ...usual, text: `No AI answers right now, so I cannot think about that. This is what I do without one (${basic}):\n\n${usual.text}` };
     const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
     return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
   }
-  private thinker?: Assistant;
+  /** One for each room: the owner and somebody else never go on from each other's words. */
+  private readonly thinkers = new Map<string, Assistant>();
   private readonly asks = new ApprovalSession();
   private get asker(): Asker { return { id: this.id, name: this.traitsNow().name ?? this.config.name, session: this.asks, waits: this.thinksWith?.().waits }; }
   /** Set by the manager: whether there is a rappter of this name now. */
@@ -356,13 +383,15 @@ export class RappterSoul {
    * Note: agents from the default pool are shared instances across souls, so
    * identity injection is per-invocation (via upstream_slush), not per-agent.
    */
-  async invoke(message: string, options?: { sessionId?: string; chain?: string[] }): Promise<RappterInvokeResult> {
+  async invoke(message: string, options?: { sessionId?: string; chain?: string[]; /** Named in a call by its guid: it works in its room, and this is all that was said before. */ named?: { history: Before } }): Promise<RappterInvokeResult> {
     this._invocationCount++;
     const start = Date.now();
     const chain = [...(options?.chain ?? []), this.id];
 
     try {
-      if (this.config.agentsDir || this.config.skillsDir) return await this.inTurn(options?.sessionId, () => this.think(message, start, chain, options?.sessionId));
+      // It works in its own room, whoever asks: a call that names it, the main chat, a job, or another one that hands it something.
+      if (options?.named) return await inRoom.run(roomOf(this.home, this.id), () => this.think(message, start, chain, undefined, options.named!.history));
+      if (this.config.agentsDir || this.config.skillsDir) return await inRoom.run(roomOf(this.home, this.id), () => this.inTurn(options?.sessionId, () => this.think(message, start, chain, options?.sessionId)));
 
       // Route to the first available agent and execute
       const { limits } = this.traitsNow(), agentEntries = [...kept(this.agents, limits)];
@@ -381,13 +410,13 @@ export class RappterSoul {
       const results: Record<string, unknown> = {};
       for (const [name, agent] of agentEntries) {
         const no = asksFor(limits, name) || asksFor(limits, agent.metadata?.name ?? name) ? await permit(this.asker, name, { query: message }) : undefined;
-        const agentResult = no ?? await withAgentLock(agent, () =>
+        const agentResult = no ?? await asChat(name, agent, { query: message }, () => withAgentLock(agent, () =>
           agent.execute({
             query: message,
             upstream_slush: { soul_identity: this.identity },
             _soul: this.buildSoulHandle(chain),
           }),
-        );
+        ));
         try {
           results[name] = JSON.parse(agentResult);
         } catch {
@@ -497,6 +526,7 @@ export class RappterManager {
 
     if (options?.persist) {
       await this.store.save(config);
+      await this.nameable(config.id);
     }
 
     return soul;
@@ -627,6 +657,11 @@ export class RappterManager {
     return this.store.list();
   }
 
+  /** Gives it its guid, if it has none: a call can only name one that has. One that cannot be written keeps nobody from working. */
+  private async nameable(id: string): Promise<void> {
+    try { const { guidOf, homeOf } = await import('../estate/homes.js'); guidOf(homeOf(this.home, id)); } catch (error) { console.warn(`Nobody can call ${id} by a guid yet: ${(error as Error).message}`); }
+  }
+
   /** Load every saved config into the manager, reporting restored/skipped/failed IDs */
   async restoreSouls(): Promise<RestoreSoulsResult> {
     const result: RestoreSoulsResult = { restored: [], skipped: [], errors: [] };
@@ -638,6 +673,7 @@ export class RappterManager {
       }
       try {
         await this.loadSoul(config);
+        await this.nameable(config.id);
         result.restored.push(config.id);
       } catch (err) {
         result.errors.push({ id: config.id, error: (err as Error).message });

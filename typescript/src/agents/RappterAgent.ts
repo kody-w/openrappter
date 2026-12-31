@@ -18,13 +18,13 @@ type Soul = RappterSoulConfig & { room?: string[]; of?: string };
 const text = (it: unknown): it is string => typeof it === 'string' && !!it.trim(), folder = (it: unknown) => it === undefined || text(it) && !statSync(it, { throwIfNoEntry: false })?.isFile();
 const inside = (dir?: string): string[] => { try { return dir ? readdirSync(dir) : []; } catch { return []; } };
 /** Those with agents or skills of their own. A room and the places in it answer over the Brainstem. One that is damaged is passed over. */
-export function rappters(home = homeDir()): Soul[] {
+export function rappters(home = homeDir(), places = false): Soul[] {
   const dir = join(home, 'souls');
   return inside(dir).filter(name => name.endsWith('.json')).sort().flatMap(name => {
     try {
       const soul = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Soul;
       return isValidSoulId(soul.id) && soul.id === name.slice(0, -5) && text(soul.name) && text(soul.description) && folder(soul.agentsDir) && folder(soul.skillsDir) &&
-        [soul.agentsDir, soul.skillsDir].some(of => of && statSync(of, { throwIfNoEntry: false })?.isDirectory()) && !soul.room && !soul.of ? [soul] : [];
+        [soul.agentsDir, soul.skillsDir].some(of => of && statSync(of, { throwIfNoEntry: false })?.isDirectory()) && !soul.room && (places || !soul.of) ? [soul] : [];
     } catch { return []; }
   });
 }
@@ -79,6 +79,16 @@ export class RappterAgent extends BasicAgent {
     // Nobody thought about it, so it is not done: a job that needs this waits, and does not count as finished.
     if (said.undone) return say('error', said.response ?? result, said.undone === 'all' ? { no_model: true } : {});
     return JSON.stringify({ status: 'success', from: name, ...(said.handed_to ? { asked: said.handed_to } : {}), answer: said.response ?? result });
+  }
+
+  /** One that a call named by its guid: with its own agents, in its own room, and with what the call says was said before. */
+  async named(id: string, question: string, history: { role: 'system' | 'user' | 'assistant'; content: string }[], thinksWith: { githubToken?: string; model?: string }, signal?: AbortSignal) {
+    const one = (await this.ready(rappters(homeDir(), true))).getSoul(id);
+    if (!one) throw new Error(`${id} could not be started.`);
+    const { result, error } = await asking.run({ signal, thinksWith, said: question }, () => one.invoke(question, { named: { history } }));
+    if (error) throw new Error(error);
+    const { response = result, agentLogs = [], voice_response } = JSON.parse(result) as { response?: string; agentLogs?: string[]; voice_response?: string };
+    return { content: voice_response ? `${response}|||VOICE|||${voice_response}` : response, agentLogs };
   }
 
   /** All of them as they are on the disk now: one can give a question to another. */

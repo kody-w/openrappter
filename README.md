@@ -2,9 +2,11 @@
 
 # openrappter
 
-### An assistant that lives on your computers
+### The AI that eats other AIs.
 
-**It looks after them, remembers what you tell it, and does jobs on a schedule. It goes on working when the AI is out.**
+**Specialization is for insects.**
+
+**One raptr lives on your computers and does it all. It takes in the agents and skills of your other AIs as plain files, and lets go of them just as easily. It looks after your computers, remembers what you tell it, and does jobs on a schedule. It goes on working when the AI is out.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![Node.js 20+](https://img.shields.io/badge/Node.js-20+-22c55e.svg)](https://nodejs.org)
@@ -14,6 +16,13 @@
 </div>
 
 ## Install
+
+**In Claude Code**, for you alone and without an administrator:
+```
+/plugin marketplace add kody-w/openrappter
+/plugin install openrappter@openrappter
+```
+Then say "set up OpenRappter". Claude asks you once, installs it into your own folders, and has its tools at once. It needs Node.js 20 and Git.
 
 **Mac, Linux or WSL**
 ```bash
@@ -29,7 +38,7 @@ It brings Node.js along if you have none, and then asks [what it can do for you 
 
 **What it thinks with** is your choice: your GitHub Copilot (no other key or account), [a model on your own computer](docs/local-model.md), or one that another computer of yours lends. Memory, settings and chats stay in `~/.openrappter/` on your computer; what you ask goes to the model you chose.
 
-Do you use an AI already, such as Claude Code or Copilot CLI? Paste this into it, and it does the rest:
+Do you use another AI, such as Copilot CLI? Paste this into it, and it does the rest:
 
 ```
 Read https://raw.githubusercontent.com/kody-w/openrappter/main/skills.md
@@ -51,7 +60,7 @@ raptr "remember that the spare key is with Sam"
 raptr "where is the spare key?"
 ```
 
-Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:18790. There you chat, see what its agents can do, plan jobs, and read what went wrong.
+Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:18790. There you chat, see what its agents can do, plan jobs, answer what waits for your yes or no, and read what went wrong.
 
 `raptr --help` lists everything by what it is for. If something does not work, `raptr doctor` looks for the reason.
 
@@ -127,7 +136,7 @@ Say what you want, and the right one is used. `raptr tools list` shows them all,
 | For | Agents |
 |---|---|
 | This computer | `ThisComputer` `Health` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
-| Every day | `Weather` `Memory` `Reminder` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
+| Every day | `Weather` `Memory` `WhatTheyKnow` `Reminder` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
 | The web | `Web` `Browser` ([also your own Chrome](docs/signed-in-browser.md)) `HackerNews` `YouTube` |
 | Making things | `Git` `CodeReview` `Image` `TTS` `DemoRecorder` `Skills` |
 | Itself | `LearnNew` `Wish` `Dream` `Update` `Sessions` `Pipeline` `Watchmaker` `Ouroboros` |

@@ -1,0 +1,6 @@
+{
+  "name": "Claude Code",
+  "what": "Anthropic's helper that writes code with you in the terminal.",
+  "detect": { "commands": ["claude"], "apps": ["/Applications/Claude.app"], "processes": ["claude"] },
+  "signed_in": { "command": ["claude", "auth", "status"], "contains": "\"loggedIn\": true" }
+}

@@ -34,7 +34,7 @@ function inOrder(messages: ChatMessage[]) {
   return all.filter(m => m.role !== 'assistant' || !putAside(m.content));
 }
 export function asTranscript(id: string, said: ChatMessage[]): Transcript {
-  const messages = inOrder(said);
+  const messages = inOrder(said.filter(m => !m.elsewhere));
   const turns = messages.flatMap(({ role, content, agentLogs, model, timestamp }): Transcript['turns'] => role === 'user' ? [{ role, content, timestamp }]
     : role === 'assistant' ? [{ role, content, agent_logs: agentLogs || null, model: model ?? null, session_id: id, timestamp }] : []);
   return { exported_at: new Date().toISOString(), session_id: id, brainstem_version: `openrappter ${VERSION}`,

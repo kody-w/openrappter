@@ -1,0 +1,2 @@
+kody-w/rapp-skills skills/rapp-skills/scripts/rapp_skills.py, unchanged, pinned at commit 285d409f8c0ecc075c35ed8f02d61fcaafa1fa23.
+Used for: to-agent (turn a RAPP SKILL.md into its agent.py, checking metadata.agent-sha256).

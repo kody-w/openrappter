@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotProvider, ModelClosedError } from '../copilot.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut } from '../local-model.js';
+import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel, talkers } from '../local-model.js';
 import { localSettings, saveLocal } from '../local-settings.js';
 import { modelUnavailable } from '../../gateway/later.js';
 import { download, pick } from '../../local-setup.js';
@@ -25,6 +25,25 @@ const provider = (only = false) => new CopilotProvider({ githubToken: 'gh', fetc
 
 beforeEach(() => { asked = []; sent = []; tokens = 32_000; cloud = () => says('from the cloud'); local = () => says('from here'); vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {}); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('with only an address, takes a model that runs there and can talk, and no cloud one', async () => {
+  const asks = async (names: string[], model?: string) => {
+    let took = '';
+    const at = (async (to: string, init: RequestInit = {}) => String(to).endsWith('/models') ? json({ data: names.map(id => ({ id })) }) : (took = JSON.parse(String(init.body)).model, says('Hi'))) as unknown as typeof fetch;
+    await new LocalModel({ url, model, fetchImpl: at }).request(name => JSON.stringify({ model: name }), false);
+    return took;
+  };
+  expect(await asks(['gpt-oss:120b-cloud', 'nomic-embed-text', 'qwen3:4b'])).toBe('qwen3:4b');
+  expect(await asks(['gpt-oss:120b-cloud', 'qwen3:4b'], 'gpt-oss:120b-cloud')).toBe('gpt-oss:120b-cloud');
+  await expect(asks(['gpt-oss:120b-cloud'])).rejects.toThrow(`To send your questions there: raptr local use ${url} --model gpt-oss:120b-cloud`);
+  expect(await asks(['gpt-oss:120b-cloud', 'deepseek-ocr:3b'])).toBe('deepseek-ocr:3b'); // The only one that runs there.
+});
+
+it('knows by its name what cannot hold a conversation, by whole words and not by folders', () => {
+  const no = ['nomic-embed-text', 'mxbai-embed-large:latest', 'bge-reranker-v2-m3', 'whisper-large-v3', 'olmOCR-7b', 'deepseek-ocr:3b', 'me/kokoro-tts', 'clip-vit', 'LongCLIP-L', 'XTTS-v2', 'OuteTTS-0.2-500M-GGUF', 'deepseek-ocr@8bit', 'text-embedding-3', 'qwen3.5:cloud', 'gpt-oss:120b-cloud'];
+  const yes = ['eclipse-7b', 'democracy-7b', 'socratic-llama-3:8b', '/Users/me/clips/qwen3-4b.gguf', 'D:\\ocr\\llama.gguf', 'x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS', 'cloud-llama:7b', 'qwen3:4b'];
+  expect(talkers(no)).toEqual([]); expect(talkers(yes)).toEqual(yes);
+});
 
 describe('a local model as the backup', () => {
   it('leaves the cloud its work while that answers', async () => {
@@ -132,6 +151,9 @@ describe('setting it up', () => {
       saveLocal({ url, only: true, share: true });
       expect(localSettings()).toEqual({ url, model: undefined, only: true, share: true });
       expect((await p.chat(hello)).content).toBe('from here');
+      // The command it gives keeps "only my own model", and a shell takes it.
+      const only = (async () => json({ data: [{ id: 'gpt-oss:120b-cloud' }] })) as unknown as typeof fetch;
+      await expect(new LocalModel({ url: "pack:Kim's Mac", fetchImpl: only }).request(() => '', false)).rejects.toThrow(`raptr local use "pack:Kim's Mac" --model gpt-oss:120b-cloud --only`);
       saveLocal(null); expect((await p.chat(hello)).content).toBe('from the cloud');
       writeFileSync(join(home, 'local-model.json'), 'not json'); expect(localSettings()).toBeUndefined();
       expect(localSettings(home, { OPENRAPPTER_LOCAL_URL: url, OPENRAPPTER_LOCAL: 'only' })).toEqual({ url, model: undefined, only: true });

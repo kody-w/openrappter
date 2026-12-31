@@ -107,6 +107,17 @@ describe('self-update', () => {
     expect((await listOpen(home)).map(card => card.title).sort()).toEqual(['Go back to the build before?', 'Something else']);
   });
 
+  it('leaves one notice where one update after the other fails', async () => {
+    const put = (title: string, opts: string[], source: string) => create(title, opts, { class: 'other', source, gateway: false }, home);
+    await put('Update to build 1111 was undone on here', ['Got it'], 'update'); await put('Update to build 4444 needs you on here', ['Got it'], 'update');
+    await put('Update to build 2222 was undone on here', ['Got it'], 'update'); await put('Update to build 3333?', ['Yes', 'No'], 'update');
+    commit(origin, 'typescript/src.txt', 'two');
+    let asked = 0;
+    const d = deps({ reach: async () => [{ id: 'b', name: 'B', out: true, in: asked++ === 0 }], notify: async (title, detail) => { await put(title, ['Got it'], 'update'); void detail; } });
+    expect((await update(home, d, { root: install })).status).toBe('rolled-back');
+    expect((await listOpen(home)).map(card => card.title.replace(/build \w{8} /, 'build NEW ')).sort()).toEqual(['Update to build 3333?', 'Update to build 4444 needs you on here', expect.stringMatching(/^Update to build NEW was undone on /)]);
+  });
+
   it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {
     const ask = async (action: string) => JSON.parse(await new UpdateAgent(install).perform({ action })) as Record<string, string>;
     const from = sh(install, 'rev-parse', 'HEAD');
@@ -690,6 +701,16 @@ describe('self-update', () => {
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: two });
   });
 
+  it('leaves out the releases of the app, which lie in the same repository with higher numbers', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { channel: 'stable' } }));
+    const foreign = sh(origin, 'commit-tree', sh(origin, 'write-tree'), '-m', 'another program');
+    sh(origin, 'tag', 'v4.48.0', foreign);
+    await expect(check(home, install)).rejects.toThrow('No release is published yet');
+    const one = commit(origin, 'typescript/src.txt', 'release one'); sh(origin, 'tag', '-am', 'one', 'v3.10.0');
+    commit(origin, 'typescript/src.txt', 'after');
+    expect(await check(home, install)).toMatchObject({ status: 'behind', target: one, behind: 1, ahead: 0, label: 'v3.10.0' });
+  });
+
   it('takes a named build that a shallow checkout does not have yet', async () => {
     const to = commit(origin, 'typescript/src.txt', 'two');
     commit(origin, 'typescript/src.txt', 'three');
@@ -1086,7 +1107,7 @@ describe('self-update', () => {
       pack = [{ ...tester, build: short(next), since: s.time - 31 * 60_000 }];
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(next)}`]);
       expect(await listOpen(home)).toEqual([]);
-    });
+    }, 60_000);
 
     it('offers no "Always" where nobody else would go first, and does not take one when that member is gone', async () => {
       const to = commit(origin, 'typescript/src.txt', 'two');

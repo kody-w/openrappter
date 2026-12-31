@@ -41,9 +41,17 @@ it('does not call another home\'s gateway, or one that says nothing, its own', a
   vi.stubEnv('OPENRAPPTER_PORT', String(await serve({ checks: { gateway: true } }, 'theirs')));
   expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining('from another folder'), expect.anything()] });
   vi.stubEnv('OPENRAPPTER_PORT', String(await serve({ checks: { gateway: true } }, 'mine')));
-  expect((await gatewayStatus()).running).toBe(true);
+  expect(await gatewayStatus()).toMatchObject({ running: true, sure: true });
   vi.stubEnv('OPENRAPPTER_PORT', String(await serve(null)));
-  expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining('does not answer'), expect.anything()] });
+  expect(await gatewayStatus()).toMatchObject({ running: false, sure: false, lines: [expect.stringContaining('does not answer'), expect.anything()] });
+  rmSync(join(home, 'gateway-run.json')); // Nothing noted here: one that names its run can be anybody's, an old one that names none is taken as before.
+  vi.stubEnv('OPENRAPPTER_PORT', String(await serve({ checks: { gateway: true } }, 'theirs')));
+  expect(await gatewayStatus()).toMatchObject({ running: true, sure: false });
+  writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ port: Number(process.env.OPENRAPPTER_PORT), id: 'theirs' })); // `raptr gateway` in front notes its id only.
+  expect(await gatewayStatus()).toMatchObject({ running: true, sure: true });
+  rmSync(join(home, 'gateway-run.json'));
+  vi.stubEnv('OPENRAPPTER_PORT', String(await serve({ checks: { gateway: true } })));
+  expect(await gatewayStatus()).toMatchObject({ running: true, sure: true });
   vi.stubEnv('OPENRAPPTER_PORT', 'abc');
   expect(await gatewayStatus()).toMatchObject({ running: false, lines: [expect.stringContaining('is no port')] });
 }, 20_000);

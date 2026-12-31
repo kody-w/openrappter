@@ -22,8 +22,9 @@ import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { keepWindow } from '../cli/window.js';
 import { updateSettings } from '../update/state.js';
-import { askPack, tendBuilder } from '../builder/watch.js';
+import { askPack, tendAll } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -158,7 +159,10 @@ async function pass(home: string, opts: Options) {
   const packsDue = packHealers && (!s.last.heal || now - s.last.heal >= cadence.sense);
   if (wants('heal', symptom || packsDue || !!s.waiting.heal?.length) && !v.active) {
     const issues = dry ? [] : await heal(home, v.gateway, local);
-    if (!v.paired) issues.push('Check LAN pairing');
+    // Somebody with one computer has nobody to reach, and nothing to look at.
+    issues.push(...remote.filter(m => !m.live).map(m => `${m.peer.name} cannot be reached. Is it on, and in the same network?`));
+    const others = () => { try { return peers(home).length; } catch { return 0; } }; // A damaged list must not end the pass before the update step.
+    if (!local && others()) issues.push('The network part is off here, so your other computers are not reached: raptr lan on');
     // A pack's own healer may restart a room that a long task is using.
     const packs = busy() ? undefined : await healPacks(home, dry);
     issues.push(...packs?.issues ?? []);
@@ -169,14 +173,16 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: raptr update --check']));
+    const spare = v.memoryGB >= updateSettings(home).minFreeGB;
+    record('update', [...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
+      ...await keepWindow(home, () => spare && !v.active && !busy() && !opts.stopped?.()).catch(() => ['Check the window: raptr window'])]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
     let lines: string[];
     try {
       await askPack(home, local);
-      lines = tendBuilder(home);
+      lines = await tendAll(home, undefined, undefined, undefined, undefined, ready);
     } catch { lines = ['Check the builder: raptr builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.

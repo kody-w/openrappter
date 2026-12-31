@@ -367,9 +367,15 @@ export function bundle(home: string, source: string, repo: Repo, have: string[],
   });
 }
 
-export function refExists(home: string, r: Ref) {
-  return git(directory(home, r.checkout), 'for-each-ref', '--format=%(objectname) %(refname)', r.ref)
-    .split('\n').includes(`${r.tip} ${r.ref}`);
+/** Whether all of these are there, asking Git once for up to 100 of a checkout: undoing a failed fold asks this in the gateway. Only for these: other folds may have left any number. */
+export function refExists(home: string, ...refs: Ref[]) {
+  return [...new Set(refs.map(r => r.checkout))].every(id => {
+    const asked = refs.filter(r => r.checkout === id), there = new Set<string>();
+    for (let i = 0; i < asked.length; i += 100) {
+      for (const line of git(directory(home, id), 'for-each-ref', '--format=%(objectname) %(refname)', ...asked.slice(i, i + 100).map(r => r.ref)).split('\n')) there.add(line);
+    }
+    return asked.every(r => there.has(`${r.tip} ${r.ref}`));
+  });
 }
 
 export function dropRefs(home: string, refs: Ref[]) {
@@ -420,10 +426,14 @@ export function importBundle(home: string, here: Repo, repo: Repo, from: string,
     git(dir, '-c', 'fetch.fsckObjects=true', 'bundle', 'unbundle', file);
   } finally { away(tmp); }
   if (payload.work) verifyWork(dir, repo, payload.work);
-  for (const r of refs) {
-    if (git(dir, 'cat-file', '-t', r.tip) !== 'commit' ||
-        !git(dir, 'rev-list', '--max-parents=0', r.tip).split('\n').includes(repo.root)) throw new Error('Unexpected history');
+  if (refs.length) {
+    // Asked once for all branches: the gateway answers nobody meanwhile, and one Git for each took seconds.
+    const asked = refs.map(r => `${r.tip}\n`).join('');
+    const types = run(dir, ['cat-file', '--batch-check=%(objecttype)'], asked).toString().trim().split('\n');
+    if (types.some(type => type !== 'commit')) throw new Error('Unexpected history');
+    const grown = new Set(run(dir, ['rev-list', '--ancestry-path', '--stdin'], `^${repo.root}\n${asked}`).toString().split('\n'));
+    if (refs.some(r => r.tip !== repo.root && !grown.has(r.tip))) throw new Error('Unexpected history');
+    run(dir, ['update-ref', '--no-deref', '--stdin'], refs.map(r => `create ${r.ref} ${r.tip}\n`).join(''));
   }
-  if (refs.length) run(dir, ['update-ref', '--no-deref', '--stdin'], refs.map(r => `create ${r.ref} ${r.tip}\n`).join(''));
   return refs;
 }

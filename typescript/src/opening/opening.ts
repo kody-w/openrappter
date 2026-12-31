@@ -3,7 +3,7 @@
 import { plan, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { unchosen } from '../agents/python.js';
-import { cloudIsOut } from '../providers/local-model.js';
+import { cloudIsOut, talkers } from '../providers/local-model.js';
 
 export type Place = { name: string; url: string; models: string[] };
 export type Found = { token: string | null; here: Place[]; pack: Place[]; /** Until when the account's service said it takes no questions. */ closed?: string };
@@ -41,6 +41,11 @@ export interface Hands {
   alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
+  /** The other AIs here that do not have it at hand yet, and putting it into their settings. */
+  others(): string[];
+  joinThem(): string;
+  /** The no is for those to come as well. */
+  notThem(): string | undefined;
   /** Is it running now, and does it come back after a restart? */
   running(): Promise<boolean>;
   stayOn(): Promise<string | undefined>;
@@ -49,9 +54,6 @@ export interface Hands {
 
 /** What Enter asks. Safe on every computer, needs no permission, and is about something of theirs. */
 export const FIRST = 'How is this computer doing?';
-const notForTalk = /embed|rerank|whisper|clip|tts|ocr|moderation/i;
-/** Models of a server that can hold a conversation, by their names. */
-export const talkers = (models: string[]) => models.filter(m => !notForTalk.test(m));
 /** `OpenferenceLabs/Qwen4-35B-A3B-GGUF:IQ3_XXS` is no name to greet somebody with. */
 export const short = (model: string) => model.split('/').at(-1)!.replace(/:latest$/, '').replace(/[-_]?gguf(?::\S+)?$/i, '').replace(/[-_](?:uncensored|instruct|it|chat|q\d\w*)(?=[-_:]|$)/gi, '') || model;
 const from = (p: Place, pack: Place[]) => pack.includes(p) ? `from ${p.name}` : 'on this computer';
@@ -215,6 +217,13 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
       if (make === null) return ui.bye(later);
       if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); }
     }
+  }
+
+  const others = hands.others();
+  if (others.length) {
+    const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too, and in those you add later? Then each finds what you told the others, once you allowed that.`);
+    if (join === null) return ui.bye(later);
+    if (join) ui.say(hands.joinThem()); else { const wrong = hands.notThem(); if (wrong) ui.say(wrong); }
   }
 
   // Last, so that it starts with everything that is there by now.

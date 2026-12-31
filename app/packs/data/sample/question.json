@@ -1,0 +1,7 @@
+{
+ "question": "What was total paid revenue in November 2026? Count 'paid' however it is capitalised or spaced; leave out refunded and pending orders.",
+ "expected": {
+  "orders": 350,
+  "total_usd": "458555.06"
+ }
+}

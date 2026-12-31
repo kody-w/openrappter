@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import type { Plan } from '../estate/build.js';
-import { FIRST, opening, short, talkers, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { FIRST, opening, short, type Found, type Hands, type Local, type Ui } from './opening.js';
+import { talkers } from '../providers/local-model.js';
 
 const splash = { name: 'Splash', url: 'http://127.0.0.1:8090/v1', models: ['x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS'] };
 const member = { name: 'RAPPTER-2', url: 'pack:RAPPTER-2', models: ['qwen4:35b'] };
@@ -13,7 +14,7 @@ async function go({ found = {}, say = [], hands = {}, local }: { found?: Partial
     busy: () => ({ say: () => {}, stop: t => { lines.push(t); } }) };
   await opening(ui, { find: async () => ({ token: null, here: [], pack: [], ...found }), local: () => local, there: async () => true, keepLocal: s => { local = s; }, tryLocal: async a => ({ model: a.model!, tools: true }), fits: async () => ({ model: 'qwen3:8b', gb: 5.2 }),
     download: async model => ({ url: 'http://127.0.0.1:11434/v1', model }), signIn: async show => { show('ABCD-1234', 'https://github.com/login/device'); return 'new'; }, think: async (question, token) => { thought.push({ question, token, local }); return { text: 'Done.' }; },
-    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
+    alone: async () => undefined, look: async () => empty, build: () => ({ names: ['Maker'], first: 'maker' }), others: () => [], joinThem: () => '', notThem: () => undefined, running: async () => true, stayOn: async () => { did.push('stay'); return undefined; }, done: async () => { did.push('done'); }, ...hands });
   return { lines, thought, did, local, asked: lines.filter(l => l.startsWith('? ')) };
 }
 
@@ -139,6 +140,12 @@ it('stays on only when the person says so', async () => {
 
 it('short names', () => { expect(short('qwen3:8b')).toBe('qwen3:8b'); expect(short('openrappter-local:latest')).toBe('openrappter-local'); expect(talkers(['a', 'bge-reranker', 'nomic-embed'])).toEqual(['a']); });
 
+it('never takes a model of a cloud for one that runs on this computer', async () => {
+  const ollama = { name: 'Ollama', url: 'http://127.0.0.1:11434/v1', models: ['gpt-oss:120b-cloud', 'qwen3.5:cloud', 'qwen3:4b'] };
+  expect((await go({ found: { here: [ollama] }, say: ['hi'] })).local?.model).toBe('qwen3:4b');
+  expect((await go({ found: { here: [{ ...ollama, models: ollama.models.slice(0, 2) }] }, say: ['later'] })).local).toBeUndefined();
+});
+
 it('keeps "only my own model" and the sharing when that model fails and another steps in', async () => {
   const { local, lines } = await go({ found: { here: [splash] }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine', only: true, share: true }, hands: { there: async () => false } });
   expect(lines[0]).not.toContain('mine'); // It does not answer, so it is not named.
@@ -152,4 +159,11 @@ it('keeps "only my own model" and the sharing when that model fails and another 
 it('names no backup that does not answer', async () => {
   const { lines, local } = await go({ found: { token: 't' }, local: { url: 'http://127.0.0.1:1/v1', model: 'mine' }, hands: { there: async () => false } });
   expect(lines[0]).toBe('I think with GitHub Copilot.'); expect(local?.model).toBe('mine');
+});
+
+it('is at hand in the other AIs after one yes, and never without it', async () => {
+  let joined = 0, no = 0; const hands = { others: () => ['Claude Code', 'Codex'], notThem: () => { no++; return 'It is not kept.'; }, joinThem: () => { joined++; return 'I am at hand in Claude Code and Codex.'; } };
+  const { asked, lines } = await go({ found: { token: 't' }, say: ['', '', false, true], hands });
+  expect(asked.at(-1)).toContain('You also use Claude Code and Codex.'); expect(lines).toContain('I am at hand in Claude Code and Codex.'); expect(joined).toBe(1);
+  await go({ found: { token: 't' }, say: ['', '', false, false], hands }).then(told => { expect(told.lines).toContain('It is not kept.'); }); expect(no).toBe(1); await go({ found: { token: 't' }, say: ['', '', false, null], hands }); expect([joined, no]).toEqual([1, 1]);
 });

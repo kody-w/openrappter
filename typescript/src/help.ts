@@ -7,6 +7,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     onboard: 'Start here: it finds something to think with, and helps you once',
     status: 'What it thinks with, and what is set up',
     needs: 'Questions that wait for your answer',
+    window: 'Open its window on the desktop; the first time it is fetched',
     bar: 'Put it in the menu bar (Mac)',
     update: 'Get the newest version; it goes back by itself if that is worse',
     doctor: 'Something is wrong? This looks for it',
@@ -19,6 +20,8 @@ export const GROUPS: [string, Record<string, string>][] = [
     rars: 'Other AIs you know and have met: raptr claude, raptr pi',
   }],
   ['Your agents', {
+    connect: 'Be at hand in your other AIs too: Claude Code, Codex and others',
+    disconnect: 'Take that back: their settings are as they were',
     tools: 'Use its agents as plain tools, also with no model: JSON in and out',
     estate: 'Find the agents and skills you have, and make rappters of them',
     load: 'Load one of your rappters over your Brainstem',
@@ -50,6 +53,7 @@ export const GROUPS: [string, Record<string, string>][] = [
     story: 'Who this copy is, and what has happened to it',
     findings: 'What it noticed going wrong with itself',
     builder: 'Let it repair what it noticed',
+    app: 'Your own apps, and one tested change at a time to them',
     bench: 'Say what you work on, so that others see it',
     lease: 'Reserve something that only one may use at a time',
     reset: 'Delete sign-in, settings, memory and saved chats, and start fresh',
@@ -60,7 +64,7 @@ const row = (name: string, words: string) => `  ${name.padEnd(12)}${words}`;
 
 export function helpText(program: Command, all = false): string {
   const there = new Map(program.commands.filter(c => !(c as unknown as { _hidden?: boolean })._hidden).map(c => [c.name(), c.description()]));
-  const out = ['🦖 OpenRappter: an assistant that lives on your computers.', '',
+  const out = ['🦖 OpenRappter: The AI that eats other AIs. Specialization is for insects.', '',
     'Talk to it', row('', 'raptr                        a conversation'), row('', 'raptr "tidy my downloads"    one thing, and done'),
     row('', 'raptr -c                     go on with the last conversation here'), row('', 'raptr -p "…"                 only the answer, for a script')];
   for (const [title, commands] of GROUPS) {

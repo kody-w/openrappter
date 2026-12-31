@@ -1,0 +1,8 @@
+{
+  "name": "openrappter",
+  "owner": { "name": "OpenRappter" },
+  "metadata": { "description": "OpenRappter for Claude Code" },
+  "plugins": [
+    { "name": "openrappter", "source": "./plugins/openrappter", "description": "What you told your other AIs, one memory for all of them, and the agents you have" }
+  ]
+}

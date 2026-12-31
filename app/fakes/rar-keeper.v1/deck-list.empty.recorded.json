@@ -1,0 +1,12 @@
+{
+  "command": "deck-list",
+  "data": {
+    "active": null,
+    "cards": 0,
+    "decks": [],
+    "loose_cards": 0
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

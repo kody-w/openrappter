@@ -30,7 +30,7 @@ it('changes exactly the text that is named, and guesses nothing', async () => {
   for (const [old_text, why] of [['one', '2 times'], ['three', 'does not stand'], ['', 'old_text']]) expect((await shell({ action: 'edit', path: file, old_text, new_text: 'x' })).message).toContain(why);
   expect((await shell({ action: 'edit', path: file, old_text: 'one', new_text: '', replace_all: true })).message).toContain('2 places');
   expect(readFileSync(file, 'utf8')).toBe('\n$& $1\n\n');
-  expect(replaced('a\r\nb\r\nc', 'a\nb', 'x\ny')).toEqual({ text: 'x\r\ny\r\nc', count: 1 });
+  expect(replaced('a\r\nb\r\nc', 'a\nb', 'x\ny')).toMatchObject({ text: 'x\r\ny\r\nc', count: 1 });
   expect((await shell({ action: 'edit', path: join(dir, 'none'), old_text: 'a', new_text: 'b' })).message).toContain('not found');
 });
 

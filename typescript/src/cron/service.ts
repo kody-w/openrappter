@@ -2,7 +2,7 @@
  * Cron service - manages scheduled jobs
  */
 
-import { JobWaits } from './types.js';
+import { JobQuiet, JobWaits } from './types.js';
 import type {
   CronJob,
   CronJobCreate,
@@ -188,7 +188,8 @@ export class CronService {
     return this.listJobs().filter(j => j.enabled);
   }
 
-  async executeJob(id: string, mode: 'due' | 'force' = 'due'): Promise<string | null> {
+  /** `byClock`: nobody asked for it now, so a run with nothing to tell leaves no trace in the list and tells nobody. */
+  async executeJob(id: string, mode: 'due' | 'force' = 'due', byClock = false): Promise<string | null> {
     const job = this.jobs.get(id);
     if (!job) return null;
 
@@ -208,9 +209,10 @@ export class CronService {
     this.addLog(logEntry);
 
     try {
-      let result: string;
+      let result: string, quiet = false;
       if (this.executor) {
-        result = await this.executor.execute(job.agentId, job.message, job);
+        const quietly = (error: unknown) => { if (error instanceof JobQuiet) { quiet = true; return error.message; } throw error; };
+        result = await this.executor.execute(job.agentId, job.message, job).catch(quietly);
       } else {
         result = `Executed: ${job.message}`;
       }
@@ -224,6 +226,10 @@ export class CronService {
       const current = this.jobs.get(id);
       if (current) current.lastRun = logEntry.completedAt;
 
+      if (quiet && byClock) {
+        this.runLogs = this.runLogs.filter(entry => entry !== logEntry);
+        return result;
+      }
       this.emit({ type: 'job:executed', jobId: id, timestamp: logEntry.completedAt, data: { result } });
       return result;
     } catch (err) {
@@ -291,7 +297,7 @@ export class CronService {
     const timer = setInterval(() => {
       try {
         if (job.enabled && this.cronMatches(job.schedule)) {
-          this.executeJob(job.id, 'force').catch(() => {});
+          this.executeJob(job.id, 'force', true).catch(() => {});
         }
       } catch (err) {
         console.warn(`Cron: skipped "${job.name ?? job.id}" this minute: ${(err as Error).message}`);

@@ -1,0 +1,6 @@
+# The secret scan's rules, and the two files whose made-up keys prove that our own scrubber finds such keys.
+[extend]
+useDefault = true
+[[allowlists]]
+description = "made-up keys in the tests of the scrubber"
+paths = ['tests/tell\.rs', 'tests/repro/grok2_test\.py', 'tests/gate_test\.py', 'controllers/teach/test_teach\.py']

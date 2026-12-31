@@ -4,13 +4,14 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 
 interface Line { id: number; at: string; level: 'info' | 'warn' | 'error'; text: string }
 
 @customElement('openrappter-logs')
 export class OpenRappterLogs extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 1.5rem; }
     p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
     .bar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; font-size: 0.875rem; }
@@ -32,7 +33,7 @@ export class OpenRappterLogs extends LitElement {
     time { flex-shrink: 0; color: var(--text-secondary); }
     .warn { color: var(--warning, #f59e0b); }
     .error, .wrong { color: var(--error); }
-  `;
+  `, fields];
 
   @state() private lines: Line[] = [];
   @state() private words = '';

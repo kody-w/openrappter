@@ -1,0 +1,1 @@
+- The offsite budget is 5,000 dollars for the whole team.

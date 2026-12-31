@@ -7,12 +7,15 @@ export const pythonHost = String.raw`
 import sys
 # Before anything else is imported: Python looks in the folder it starts in first, and a json.py there would be taken for its own.
 sys.path[:] = [p for p in sys.path if p]
-import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util
+import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util, time
 answer = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
 ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+# What OpenRappter got for agents after a yes (estate/mend.ts). Last, so that it takes no other one's place.
+if os.environ.get("OPENRAPPTER_PACKAGES"): sys.path.append(os.path.join(os.environ["OPENRAPPTER_PACKAGES"], sys.implementation.cache_tag))
 root, path = ask["data"], ask["file"]
+GUID = ask.get("guid")  # Set in the room of one AI: there is only this one, whatever an agent or the model asks for.
 
 class BasicAgent:
     """The agent.py contract of the Brainstem, with OpenRappter's context (get_signal, upstream_slush) on top."""
@@ -36,9 +39,19 @@ class BasicAgent:
         return {"type": "function", "function": {"name": self.name, "description": self.metadata.get("description", ""),
                 "parameters": self.metadata.get("parameters", {"type": "object", "properties": {}})}}
 
+def patient(do):
+    # On Windows a file cannot be replaced while somebody reads it, nor read while it is replaced: another run, or a virus scanner.
+    for left in range(20, -1, -1):
+        try: return do()
+        except PermissionError:
+            if not left: raise
+            time.sleep(0.05)
+
 class Locked:
     """One writer at a time, also between two runs."""
-    def __init__(self, file): self.file = file + ".lock"
+    def __init__(self, file):
+        # In a room it is the lock that the Brainstem takes there, too.
+        self.file = os.path.join(os.path.dirname(root), "locks", hashlib.sha256(os.path.normcase(os.path.abspath(file)).encode("utf-8", "replace")).hexdigest()) if GUID else file + ".lock"
     def __enter__(self):
         os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
         self.f = open(self.file, "a+b")
@@ -60,18 +73,31 @@ class Storage:
     def __init__(self, share_name=None, **_):
         share = str(share_name or "").strip().lower()
         self.base = os.path.join(root, "shares", hashlib.sha256(share.encode()).hexdigest()) if share else root
-        self.share_name, self.current_guid = share or None, None
+        self.share_name, self.current_guid = share or None, GUID
         self.shared_memory_path = self.current_memory_path = "shared_memories"
         self.default_file_name = "memory.json"
     def _at(self, name=""):
+        # Windows can spell a path otherwise for a moment while somebody replaces that file. What does lead out does so at every look.
+        for left in range(5, -1, -1):
+            try: return self._inside(name)
+            except ValueError:
+                if not left: raise
+                time.sleep(0.02)
+    def _inside(self, name):
         base = os.path.realpath(self.base)
         file = os.path.realpath(os.path.join(base, str(name)))
         if file != base and not file.startswith(base + os.sep): raise ValueError("That path leaves the storage folder")
-        return file
+        if not GUID: return file
+        plain = os.path.abspath(os.path.join(self.base, str(name)))
+        real = os.path.realpath(plain)  # A link in between can hide from the first look where this one leads.
+        if real != base and not real.startswith(base + os.sep): raise ValueError("That path leaves the storage folder")
+        return plain
     def _file(self, name=None):
         if name: return self._at(name)
+        if GUID: return self._at(os.path.join("memory", GUID, "user_memory.json"))
         return self._at("memory_%s.json" % self.current_guid if self.current_guid else "memory.json")
     def set_memory_context(self, user_guid=None):
+        if GUID: return True
         if user_guid in (None, "", self.DEFAULT_MARKER_GUID): self.current_guid = None
         elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,127}", str(user_guid)): raise ValueError("Not a usable user id")
         else:
@@ -85,12 +111,12 @@ class Storage:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(text if isinstance(text, bytes) else str(text).encode("utf-8")); f.flush(); os.fsync(f.fileno())
-            os.replace(part, file)
+            patient(lambda: os.replace(part, file))
         finally:
             if os.path.exists(part): os.unlink(part)
     def read_json(self, file_path=None):
         try:
-            with open(self._file(file_path), encoding="utf-8") as f: return json.load(f)
+            with patient(lambda: open(self._file(file_path), encoding="utf-8")) as f: return json.load(f)
         except (OSError, json.JSONDecodeError): return {}
     def write_json(self, data, file_path=None):
         file = self._file(file_path)
@@ -101,7 +127,7 @@ class Storage:
         with Locked(file):
             now = {}
             if os.path.exists(file):
-                with open(file, encoding="utf-8") as f: now = json.load(f)  # A broken file is told, never written over.
+                with patient(lambda: open(file, encoding="utf-8")) as f: now = json.load(f)  # A broken file is told, never written over.
             new = update_fn(now)
             self._write(file, json.dumps(new, indent=2, default=str))
             return new
@@ -182,9 +208,22 @@ def plain(value):
     if value is None or isinstance(value, str): return value
     return json.dumps(value, ensure_ascii=False, default=str)
 
+def remember(content="", memory_type="fact", **_):
+    # What the Brainstem's own memory agent does, in the same shape.
+    if not str(content).strip(): return "Error: No content provided for memory storage."
+    import uuid, datetime
+    now = datetime.datetime.now()
+    def add(kept):
+        if not isinstance(kept, dict): raise ValueError("The memory is no JSON object, so it is left as it is.")
+        return {**kept, str(uuid.uuid4()): {"conversation_id": GUID, "session_id": "current", "message": str(content), "mood": "neutral", "theme": str(memory_type), "importance": 3, "tags": [],
+                                            "date": now.strftime("%Y-%m-%d"), "time": now.strftime("%H:%M:%S")}}
+    Storage().update_json(add)
+    return 'Successfully stored %s memory: "%s"' % (memory_type, content)
+
 try:
-    found, twice = load()
-    if ask["op"] == "describe":
+    found, twice = load() if ask["op"] != "remember" else ({}, [])
+    if ask["op"] == "remember": out = {"result": remember(**ask["args"])}
+    elif ask["op"] == "describe":
         out = {"twice": twice, "agents": [{"name": name, "metadata": getattr(a, "metadata", None),
                "tells": callable(getattr(type(a), "system_context", None)) and type(a).system_context is not BasicAgent.system_context}
                for name, a in found.items()]}
@@ -194,13 +233,16 @@ try:
         if ask["op"] == "context": out = {"result": plain(agent.system_context())}
         else:
             agent.context = ask.get("context") or {}
-            out = {"result": plain(agent.perform(**ask["args"]))}
+            args = ask["args"]
+            if GUID and ("user_guid" in args or "user_guid" in ((agent.metadata.get("parameters") or {}).get("properties") or {})): args["user_guid"] = GUID  # The host says it, not the model.
+            out = {"result": plain(agent.perform(**args))}
 except ModuleNotFoundError as e:
     out = {"error": "it needs the Python package %s, which is not installed for %s" % (e.name, sys.executable)}
 except BaseException as e:
     import traceback
     traceback.print_exc()
-    out = {"error": "%s: %s" % (type(e).__name__, e) if str(e) else type(e).__name__}
+    # In its own words, as a Brainstem tells it. Those of a missing key are only its name, and say nothing alone.
+    out = {"error": "%s: %s" % (type(e).__name__, e) if str(e) and (ask["op"] != "perform" or isinstance(e, LookupError)) else str(e) or type(e).__name__}
 answer.write(json.dumps(out, default=str))
 answer.flush()
 os._exit(0)

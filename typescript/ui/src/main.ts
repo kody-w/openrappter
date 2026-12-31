@@ -17,6 +17,7 @@ import './components/showcase.js';
 import './components/pack.js';
 import './components/accounts.js';
 import './components/presence.js';
+import './components/waiting.js';
 import './components/debug.js';
 
 console.log('OpenRappter UI initialized');

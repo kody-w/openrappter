@@ -100,6 +100,9 @@ if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+# One folder has one name here: with a "\" at the end, or named from where one stands, it is the same home.
+$InstallDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+if ($InstallDir.Length -gt 3) { $InstallDir = $InstallDir.TrimEnd('\', '/') }
 $RequestedHome = $InstallDir
 $PackPort = $null
 # Git cannot clone over an existing npm user's settings.
@@ -330,6 +333,15 @@ function Install-ViaNpm {
         $pkg = "${NPM_PACKAGE}@beta"
     }
 
+    # The app only brings what is missing. One that npm put here already stays as it is, whatever its version.
+    if ($env:OPENRAPPTER_ONLY_IF_MISSING -eq "1") {
+        $there = Join-Path "$(Invoke-Npm config get prefix)".Trim() "openrappter.cmd"
+        if (Test-Path $there) {
+            Write-Success "openrappter binary found at $there"
+            return
+        }
+    }
+
     Write-Info "Running: npm install -g $pkg"
     if ($DryRun) {
         Write-Info "[dry-run] Would run: npm install -g $pkg"
@@ -354,10 +366,12 @@ function Install-ViaNpm {
         $ErrorActionPreference = $prevEAP
     }
 
+    Write-Success "npm install succeeded"
+
     # Verify
     $bin = Get-Command openrappter -ErrorAction SilentlyContinue
     if ($bin) {
-        Write-Success "openrappter installed at: $($bin.Source)"
+        Write-Success "openrappter binary found at $($bin.Source)"
     } else {
         Write-Warn "openrappter not found on PATH after install. You may need to restart your terminal."
     }
@@ -1046,8 +1060,13 @@ function inspect(root) {
   if (!stat(root)) return;
   if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
   const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
-  const { running, uncertain } = jobs(root);
+  // The desktop app (4.x) keeps its own things in ~/.openrappter and is usually running. Nothing of it is moved: OpenRappter goes
+  // beside it, into source/, and only what runs from there is in the way.
+  const beside = root === primary && repo !== root && !stat(path.join(root, 'typescript')) &&
+    ['mind', 'controllers', 'still'].some(name => stat(path.join(root, name))?.isDirectory());
+  if (beside && !stat(repo)) return;
   if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  const { running, uncertain } = jobs(beside ? repo : root);
   if (!stat(path.join(repo, '.git'))) {
     const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
     const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();

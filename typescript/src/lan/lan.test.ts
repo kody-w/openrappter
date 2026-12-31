@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -40,7 +40,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, tur
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, inventory, key, listDigest, localAbilities, quickHoldings, release, serveHoldings, useVersion, verify, type Inventory } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
@@ -490,6 +490,24 @@ describe('LAN peers', () => {
     await discoverRepos(home, false);
     expect(permissions(home).repos).toEqual([]);
     expect(permissions(home).discovery).toBeUndefined();
+  });
+
+  it('leaves what holds a key where it is: it works there, is not sent, and is not taken from an older version', () => {
+    const { home } = b.local, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'agents/slack.py', text); put(home, 'skills/chat/SKILL.md', 'description: chat'); put(home, 'skills/chat/run.py', text); put(home, 'workspace/USER.md', `Me\n${text}`);
+    put(home, 'agents/plain.py', 'print(1)');
+    put(home, 'agents/told.py', `x = {"description": "Posts with ${text.slice(5, -2)} to the room"}`); put(home, 'skills/say/SKILL.md', `description: ${'long '.repeat(36)}${text}`);
+    expect(JSON.stringify(holdings(home, 'peer'))).not.toContain(text.slice(5, 20)); // Not in the line about it either, also not half of it.
+    const { items } = holdings(home), of = (name: string) => items.find(i => i.name === name)!;
+    for (const name of ['slack.py', 'chat', 'USER.md']) {
+      expect(of(name), name).toMatchObject({ inPlace: true });
+      expect(() => fetchHolding(home, of(name)), name).toThrow('unavailable');
+    }
+    expect(of('plain.py').inPlace).toBeUndefined(); expect(fetchHolding(home, of('plain.py'))).toBeDefined();
+    useVersion(home, `slack.py@${of('slack.py').sha256.slice(0, 12)}`);
+    expect(activeVersion(home, 'agent', 'slack.py')).toBe('slack.py');
+    const sent = { ...of('slack.py'), inPlace: undefined };
+    expect(() => verify(sent, { bytes: Buffer.from(text).toString('base64') })).toThrow('slack.py holds a key');
   });
 
   it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {
@@ -991,6 +1009,38 @@ describe('LAN peers', () => {
     expect(scanned(home, peer)?.status).toBe('approved');
     await receive(home, peer, { id, payloads: batch() });
     expect(readdirSync(join(home, 'agents')).sort()).toEqual([...names].sort());
+  });
+
+  it('takes in the good ones when an older version offers one with a key among them, also when the batch arrives twice', async () => {
+    const { home } = a.local, there = b.local.home, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    for (let n = 0; n < 10; n++) put(there, `agents/m${n}.py`, `print(${n})`);
+    put(there, 'agents/a_slack.py', text);
+    await pair(a.local, target(), await show()); const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    const older = (): Inventory => { const all = holdings(there), items = all.items.map(i => ({ ...i, inPlace: undefined })); return inventory.parse({ ...all, items, digest: listDigest(items) }); };
+    const batch = () => wanted(home, peer).map(i => i.name === 'a_slack.py' ? { bytes: Buffer.from(text).toString('base64') } : fetchHolding(there, i));
+    const here = () => readdirSync(join(home, 'agents')).sort();
+    await scan(home, peer, older()); const first = batch(), id = scanned(home, peer)!.checkpoint!;
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py');
+    await receive(home, peer, { id, payloads: first }); expect(here()).toHaveLength(first.length - 1);
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in'); expect(here()).toHaveLength(first.length - 1);
+    await receive(home, peer, { id, payloads: batch() }); expect(here()).toEqual(Array.from({ length: 10 }, (_, n) => `m${n}.py`));
+    expect(scanned(home, peer)).toMatchObject({ status: 'used in place', selected: [] }); expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    await scan(home, peer, older()); expect(wanted(home, peer)).toEqual([]); // The same list asks for it no more, nor does a longer one.
+    // By itself: nothing comes in, and no checkpoint is left to take back.
+    put(there, 'agents/new.py', 'print("new")'); await scan(home, peer, older()); expect(wanted(home, peer).map(i => i.name)).toEqual(['new.py']);
+    expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    // Other bytes than asked for are no batch that came twice, also with a key in them.
+    await expect(receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: [{ bytes: Buffer.from(`${text}#`).toString('base64') }] })).rejects.toThrow('hash');
+    expect(scanned(home, peer)!.status).toBe('fold failed');
+    await scan(home, peer, older(), ['agent:a_slack.py']);
+    const alone = batch(), folds = log(home).filter(j => !j.restored).length; expect(alone).toHaveLength(1);
+    await receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: alone });
+    expect(here()).toHaveLength(10); expect(log(home).filter(j => !j.restored)).toHaveLength(folds - 1);
+    // With the key taken out it is another file: offered as usual, and nothing says that it holds one.
+    put(there, 'agents/a_slack.py', 'S = None'); await scan(home, peer, older());
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py'); expect(scanned(home, peer)!.details.join()).not.toContain('holds a key');
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
@@ -2196,6 +2246,27 @@ process.exit(${code});
     expect(config(a.local.home).data.absorb).toBeUndefined();
   });
 
+  it('names the paired machine that cannot be reached, and says nothing once it answers', async () => {
+    vi.spyOn(presence, 'idleSeconds').mockResolvedValue(300);
+    await pair(a.local, target(), await show());
+    put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: true, name: 'A', port: a.local.port }, homeostasis: { minFreeGB: 0.001 } }));
+    const file = join(a.local.home, 'peers.json'), good = readFileSync(file, 'utf8');
+    const waits = () => JSON.parse(readFileSync(join(a.local.home, 'homeostasis', 'state.json'), 'utf8')).waiting.heal?.map((w: { text: string }) => w.text);
+    writeFileSync(file, JSON.stringify(JSON.parse(good).map((p: object) => ({ ...p, host: '127.0.0.1', port: 1 }))));
+    const day = Date.now() + 86_400_000, clock = vi.spyOn(Date, 'now').mockImplementation(() => day);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()).toContainEqual('B cannot be reached. Is it on, and in the same network?');
+    clock.mockRestore();
+    writeFileSync(file, good);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()?.join() ?? '').not.toContain('reached');
+    put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: false, name: 'A' }, homeostasis: { minFreeGB: 0.001 } }));
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()).toContainEqual(expect.stringContaining('The network part is off here'));
+    writeFileSync(file, '{ damaged');
+    await expect(tend({ gateway: true, rhythm: 'heal' }, a.local.home)).resolves.toMatchObject({ ran: ['heal'] });
+  });
+
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {
     await pair(a.local, target(), await show());
     vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
@@ -2922,7 +2993,8 @@ process.exit(${code});
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
     expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
-    expect(warnings).not.toHaveBeenCalled(); // A warning would become a finding here, for what is no fault of this machine.
+    // A warning would become a finding here, for what is no fault of this machine. That it was slow itself is one it may give.
+    expect(warnings.mock.calls.flat().filter(line => !/^LAN gateway stalled \d+ ms/.test(String(line)))).toEqual([]);
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);

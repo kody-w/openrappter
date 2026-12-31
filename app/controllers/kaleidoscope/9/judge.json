@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 77.6,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 6,
+  "color": 0.2298,
+  "hue_bins": 8,
+  "fps_median": 120.5,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.5833,
+  "palette": 0.9773,
+  "glass": 0.6038,
+  "fold_class": "6",
+  "warmth": "warm",
+  "fidelity": 0.6
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 58.27,
+  "motion_diffs": [
+   12.91,
+   12.93,
+   13.63,
+   14.68,
+   14.21,
+   12.85,
+   13.87,
+   13.56,
+   11.57,
+   12.13
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3030,
+  "raf_frames": 1199,
+  "palette_detail": [
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0,
+    "mean_saturation": 0.503,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0,
+    "mean_saturation": 0.536,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0,
+    "mean_saturation": 0.507,
+    "dominant_hues": 2
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0,
+    "mean_saturation": 0.517,
+    "dominant_hues": 4
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 24,
+    "tiny_clutter": 0.137,
+    "soft_edge_ratio": 1.0
+   },
+   {
+    "mid_pieces": 26,
+    "tiny_clutter": 0.167,
+    "soft_edge_ratio": 1.0
+   },
+   {
+    "mid_pieces": 12,
+    "tiny_clutter": 0.182,
+    "soft_edge_ratio": 1.0
+   },
+   {
+    "mid_pieces": 41,
+    "tiny_clutter": 0.138,
+    "soft_edge_ratio": 1.0
+   },
+   {
+    "mid_pieces": 31,
+    "tiny_clutter": 0.178,
+    "soft_edge_ratio": 1.0
+   },
+   {
+    "mid_pieces": 28,
+    "tiny_clutter": 0.14,
+    "soft_edge_ratio": 0.994
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 6,
+   "why": "Both frames show translucent, faceted glass-like pieces that overlap and blend colors (magenta, amber and pink where they cross) in a mirrored radial pattern, and the arrangement changes visibly between 2 s and 6 s. The edges are a bit softer and the palette narrower than the yes example."
+  },
+  "symmetry_per_sample": [
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9998
+  ],
+  "hue_bins_per_sample": [
+   7,
+   8,
+   7,
+   9,
+   8,
+   8,
+   9,
+   9,
+   9,
+   9,
+   8
+  ]
+ },
+ "phash": [
+  "1101101110010011001011000101100100110110100111000010110010010101",
+  "1100001110010110011011010000111000110110110010010100110100111010",
+  "1100001110011110001111000000110000110110110010011101110010010101"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

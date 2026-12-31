@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
-import { loadConfig, loadEnv, saveConfig } from '../env.js';
+import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
 import { build } from '../estate/build.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
@@ -15,6 +15,8 @@ import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '
 import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
+import { startOf, tells } from '../cli/connect.js';
+import { alsoLater, connect, open } from '../estate/connect.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
@@ -57,8 +59,11 @@ const doing: Record<string, string> = { Shell: 'Looking at this computer', Memor
 
 const said = ({ content, model }: { content: string; model?: string }) => ({ text: content.split('|||VOICE|||')[0].trim(), by: model });
 
+/** Whether the answer for the AIs that come later is written down. A setup does not end over it. */
+function kept(yes: boolean): boolean { try { alsoLater(homeDir(), userInfo().homedir, yes); return true; } catch { return false; } }
+
 export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands {
-  let assistant: Assistant | undefined, at: (text: string) => void = () => {};
+  let assistant: Assistant | undefined, at: (text: string) => void = () => {}, told = false;
   return {
     find: async () => {
       const set = localSettings();
@@ -108,11 +113,14 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
+    others: () => open(userInfo().homedir).map(one => one.label),
+    joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); return kept(true) ? said : `${said}\nI could not write down that this is for those you add later too. For those: raptr connect`; },
+    notThem: () => kept(false) ? undefined : 'I could not write that down. If you said yes to this before, say no again with: raptr disconnect',
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {
-      const config = await loadConfig();
-      await saveConfig({ ...config, setupComplete: true, onboardedAt: config.onboardedAt ?? new Date().toISOString() });
+      const fault = await changeConfig(now => ({ setupComplete: true, onboardedAt: now.onboardedAt ?? new Date().toISOString() }));
+      if (fault && !told) { told = true; terminal.say(`I cannot read your settings (${CONFIG_FILE}): ${fault}. I left them as they are. Mend that file, then: raptr onboard`); }
     },
   };
 }

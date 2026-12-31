@@ -20,6 +20,6 @@ Some calls wait for the person's yes on a card in OpenRappter. When a result say
 OpenRappter is not on this computer yet, or too old.
 
 1. Tell the person in a sentence what it is, that it takes a few minutes, and that it goes into their own folders without an administrator. Ask whether you may install it.
-2. After a yes, call `install`. The other tools are there right after it. Never install it another way when this fails: say what the installer said.
+2. After a yes, call `install`. The other tools are there right after it. When it does not install, it says why: something is missing on this computer, or an OpenRappter is here already that stays as it is. Tell the person that, and never install, update or remove anything another way.
 
 When there are no tools at all, the plugin did not start. It needs `node` on PATH. The person can look at it with `/mcp`.

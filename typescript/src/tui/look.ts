@@ -125,6 +125,21 @@ export function listed(all: Step[], most: number, wide: number): string[] {
 }
 const firstRow = (text: string) => clean(text).split('\n')[0];
 
+/** What runs now, with the end of what each printed. */
+export type Prints = Map<symbol, { command: string; text: string }>;
+export function printing(prints: Prints, most: number, wide: number): string[] {
+  const all = [...prints.values()].filter(one => one.text.trim()), each = Math.floor(most / all.length) - (all.length > 1 ? 1 : 0);
+  return all.flatMap(({ command, text }) => { const rows = lastLines(text, each, wide); return all.length > 1 && rows.length ? [chalk.dim(cut(`  ⎿ $ ${clean(command).split('\n')[0]}`, wide)), ...rows] : rows; });
+}
+/** The end of a long text, from the beginning of a line on: half a sign of the terminal's is no text. */
+export const theEnd = (text: string, most: number) => { if (text.length <= most) return text; const end = text.slice(-most), at = end.search(/[\r\n]/); return at < 0 ? end : end.slice(at + 1); };
+
+/** The last lines a command printed so far. Of a line that is written over again and again, as it stands now. */
+export function lastLines(text: string, most: number, wide: number): string[] {
+  const rows = clean(text.replace(/\r\n/g, '\n').split('\n').map(row => row.replace(/\r+$/, '').split('\r').at(-1)).join('\n')).split('\n').filter(row => row.trim());
+  return rows.slice(Math.max(0, rows.length - Math.max(0, most))).map(row => chalk.dim(cut(`    ${row}`, wide)));
+}
+
 /** The raptor. It blinks now and then, and runs while it works. */
 export const BESIDE = 16;
 export function raptor(turn: number, works: boolean, name: string): string[] {

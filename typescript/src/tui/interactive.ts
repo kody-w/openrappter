@@ -10,6 +10,7 @@ import type { Assistant, Hear } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { forSpeech, speakAloud } from '../channels/speak.js';
 import { modelHere, noAi, withoutAi } from '../chat.js';
+import { changing, takeBack, type Change } from '../agents/taken-back.js';
 import { steps, type Step } from '../agents/TodoAgent.js';
 import { PLAN, planOnly } from '../security/plan-only.js';
 import { modelUnavailable } from '../gateway/later.js';
@@ -19,8 +20,8 @@ import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
-import { Line, type Key } from './line.js';
-import { BESIDE, change, isChange, lasted, listed, mint, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
+import { isCommand, Line, type Key } from './line.js';
+import { BESIDE, change, isChange, lasted, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
 import { markdownLine } from './markdown.js';
 import { branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
@@ -101,7 +102,7 @@ export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'(
 
 const OWN: Record<string, string> = {
   help: 'What you can type here', new: 'Begin a new conversation', resume: 'Go on with an earlier conversation', compact: 'Sum up what was said, to have room again',
-  model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
+  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
 };
 const HELP = `${chalk.bold('Type')}
   @name            a file or folder goes along with your question
@@ -126,9 +127,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
   const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })()), waiting: { said: string; plain: boolean }[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
-  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[] } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
+  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
   /** Shift+Tab: it looks and plans, and changes nothing. */
   const plan = { on: false }; let finding = false, todo: Step[] = [];
+  /** The files each question changed, the newest last. */
+  let changes: Change[][] = [];
   let leave: () => void = () => {};
   const left = new Promise<void>(done => { leave = done; });
 
@@ -193,7 +196,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (busy) {
       if (busy.partial) lines.push(...clean(busy.partial).split('\n').slice(-1).map(part => cut(`  ${part}`, all)));
       const now = busy.calls?.filter(one => one.result === undefined) ?? [];
-      if (now.length) lines.push('', cut(`  ${tally(now, true)}`, all), ...now.slice(-3).map(one => chalk.dim(cut(`  ⎿ ${asLine(one)}`, all))));
+      if (now.length) lines.push('', cut(`  ${tally(now, true)}`, all), ...now.slice(-3).map(one => chalk.dim(cut(`  ⎿ ${asLine(one)}`, all))), ...printing(busy.prints ?? new Map(), Math.min(5, screen.high - 18), all));
       lines.push('', cut(`${mint('·∙•●•∙'[turn % 6])} ${mint(`${busy.doing || something(questions)}…`)} ${chalk.dim(`(${lasted(Date.now() - busy.from)}${busy.came ? ` · ↓ ~${thousands(Math.ceil(busy.came / 4))} tokens` : ''})`)}`, all), ...listed(todo, Math.max(1, Math.min(8, screen.high - 14)), all));
     }
     if (cards.length) { drawCard(lines, all); return; }
@@ -274,6 +277,16 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         if (next) { begin(next); replay(); } else say(list.length ? `${list.map((it, at) => `  ${at + 1}  ${clean(it.title)} ${chalk.dim(it.at.slice(0, 16).replace('T', ' '))}`).join('\n')}\n${chalk.dim('Go on with one: /resume 1')}` : 'There is no earlier conversation.');
         return false;
       }
+      case 'undo': {
+        const at = changes.map(one => !!one.length).lastIndexOf(true);
+        if (at < 0) { say(chalk.dim('There is nothing to take back: the AI changed no file here, or it is taken back. What a command changed is not known.')); return false; }
+        const [last] = changes.splice(at, 1), did = await takeBack(last), names = (all: string[]) => all.map(one => clean(near(one))).join(', ');
+        if (did.again.length) changes.splice(at, 0, did.again);
+        const told = [...did.back.length ? [`As before: ${names(did.back)}`] : [], ...did.gone.length ? [`Removed, because it was new: ${names(did.gone)}`] : [],
+          ...did.partly.length ? [`Back only to where somebody else changed it: ${names(did.partly)}`] : [], ...did.kept.length ? [`Left alone, because it is not as the AI left it: ${names(did.kept)}`] : [],
+          ...did.failed.map(({ path, why }) => `Did not work, so /undo can try again: ${names([path])}: ${clean(why)}`)];
+        say(told.map(one => `  ${one}`).join('\n')); beside += `<the_person_took_back_your_changes>\n${told.join('\n')}\n</the_person_took_back_your_changes>\n`; return false;
+      }
       case 'compact': {
         busy = { stop: new AbortController(), from: Date.now(), doing: 'Summing up', partial: '' };
         const count = await assistant.condense(chat.id, busy.stop.signal);
@@ -290,8 +303,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   };
 
   const ask = async (typed: string) => {
-    const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls }, { signal } = mine.stop;
-    const asks: { over?: boolean } = {};
+    const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
+    const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
+    changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
     held = 0; questions++; todo = []; asked ||= typed;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
@@ -329,7 +343,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear))));
+      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -343,7 +357,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const had = !!whole.trim();
       flush(true); settle(calls);
       if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (asked === typed) asked = ''; if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
-      else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, plan.on ? undefined : opts.agents) + (plan.on ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
+      else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, planned || plan.on ? undefined : opts.agents) + (planned ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
     } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
 
@@ -356,15 +370,15 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const next = now.said;
       hint = ''; const lines = clean(next).split('\n'); say(`\n${mint('❯')} ${chalk.bold(cut(lines.slice(0, 10).join('\n'), 4000))}${lines.length > 10 ? chalk.dim(`\n  … ${lines.length - 10} more lines`) : ''}`);
       try {
-        if (now.plain) await ask(next);
-        else if (next[0] === '/' && !/^\/\S*\//.test(next)) { if (await slash(next)) { leave(); return; } } // A path is no command.
-        else if (next[0] === '!') {
+        if (now.plain || !isCommand(next)) await ask(next);
+        else if (next[0] === '/') { if (await slash(next)) { leave(); return; } }
+        else {
           const quiet = next[1] === '!', command = next.slice(quiet ? 2 : 1).trim();
           busy = { stop: new AbortController(), from: Date.now(), doing: cut(`Running ${clean(command)}`, 60), partial: '' };
           const came = command ? await run(command, busy.stop.signal) : '';
           if (command && !quiet) beside += `<the_person_ran command=${JSON.stringify(command)}>\n${came}\n</the_person_ran>\n`;
           on = await branch(cwd);
-        } else await ask(next);
+        }
       } catch (error) { say(busy?.stop.signal.aborted ? chalk.yellow('  Stopped.') : chalk.red(`Error: ${clean(error instanceof Error ? error.message : String(error))}`)); }
       busy = undefined; draw();
     }

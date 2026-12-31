@@ -17,6 +17,7 @@ import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
 import { gitEnv, gitOnlyTells, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
+import { put } from './taken-back.js';
 import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
@@ -28,11 +29,12 @@ const execFileAsync = promisify(execFile);
 /** Settings that cannot be read ask nobody. */
 const mayAsk = () => { try { return approvalPolicy() !== 'deny'; } catch { return false; } };
 const asked = async (command: string, signal: AbortSignal) => {
+  const shown = asksHere.getStore()?.prints?.(command);
   try {
-    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000 }); // Tests and builds take their time.
+    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000, heard: shown?.add }); // Tests and builds take their time.
     if (stopped) return JSON.stringify({ status: 'error', message: stopped === 'person' ? 'The person stopped it.' : 'Command timed out after 10 minutes', output });
     return JSON.stringify(code === 0 ? { status: 'success', command, output: output || '(no output)', return_code: 0 } : { status: 'error', message: `It ended with code ${code}.${output ? `\n${output}` : ''}`, return_code: code });
-  } catch (error) { return JSON.stringify({ status: 'error', message: (error as Error).message }); }
+  } catch (error) { return JSON.stringify({ status: 'error', message: (error as Error).message }); } finally { shown?.end(); }
 };
 
 export class ShellAgent extends BasicAgent {
@@ -302,7 +304,7 @@ export class ShellAgent extends BasicAgent {
       if (!Buffer.from(text, 'utf8').equals(bytes)) return JSON.stringify({ status: 'error', message: `${resolvedPath} is not UTF-8 text, so an edit would damage the rest of it. Nothing was changed.` });
       const done = replaced(text, old, neu, all);
       if ('problem' in done) return JSON.stringify({ status: 'error', message: done.problem });
-      await fs.writeFile(resolvedPath, done.text);
+      await put(resolvedPath, done.text);
       return JSON.stringify({ status: 'success', path: resolvedPath, message: `Changed ${done.count === 1 ? 'one place' : `${done.count} places`} in ${resolvedPath}`, places: done.count, line: done.line, column: done.column });
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
@@ -336,7 +338,7 @@ export class ShellAgent extends BasicAgent {
       const closed = await this.closed(resolvedPath);
       if (closed) return closed;
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
-      await fs.writeFile(resolvedPath, content);
+      await put(resolvedPath, content);
 
       return JSON.stringify({
         status: 'success',

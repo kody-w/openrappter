@@ -3,6 +3,9 @@ import { graphemes, width, wrap } from './screen.js';
 export interface Key { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string }
 export type Did = 'send' | 'stop' | 'leave' | 'redraw' | undefined;
 
+/** What the person runs, and not the AI: `!ls` or `/help`. A path is no command. */
+export const isCommand = (text: string) => text[0] === '!' || (text[0] === '/' && !/^\/\S*\//.test(text));
+
 /** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
 export class Line {
   /** One entry for each character as a person sees it. */
@@ -18,7 +21,7 @@ export class Line {
   private readonly asShown = new Map<string, string[]>();
   /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. */
   constructor(private readonly earlier: string[] = []) {
-    for (const text of earlier) if (/^\s*(?:!|\/(?!\S*\/))/.test(text)) this.asShown.set(text, [this.fold(text)]);
+    for (const text of earlier) if (isCommand(text.trim())) this.asShown.set(text, [this.fold(text)]);
   }
 
   get value() { return this.text.join(''); }

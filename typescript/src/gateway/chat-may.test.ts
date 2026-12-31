@@ -163,6 +163,13 @@ it('in a group nobody gets what the AI or its tools were told for the owner, als
   for (const one of all) expect(one.includes('Marigold')).toBe(!one.includes('<who_is_asking>')); expect(all.length).toBeGreaterThan(5);
 });
 
+it('what came of a card for one person in a group is no news for the next one there', async () => {
+  const group = `-${me}`, asks = (from: string, text: string) => chatReply(assistant, { channel: 'telegram', conversationId: group, sessionId: `telegram_${group}`, text, from, by: from });
+  await asks(`${me}1`, 'read it'); await answer((await cards())[0].id, 1, 'cli'); told.length = 0; await turn(); expect(told.join()).toContain('Heron');
+  await asks(`${me}2`, 'hi'); expect(heard).not.toContain('Heron');
+  await asks(`${me}1`, 'and?'); expect(heard).toContain('Heron'); expect(heard).toContain('OpenRappter told the person here');
+});
+
 it('the AI is told nothing of what the owner told, when somebody else asks', async () => {
   const tell = (message: string) => new MemoryAgent().execute({ action: 'remember', message });
   await tell('The key is under the blue pot'); await askedIn.run({ channel: 'telegram', conversationId: me, sessionId: me, from: me }, () => tell('The user likes tea'));

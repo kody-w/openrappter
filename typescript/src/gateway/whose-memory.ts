@@ -29,12 +29,12 @@ export const memoryFileIn = (dir: string, own: string) => somebodyElse() ? join(
 export const ownHere = () => somebodyElse() ? ' (I know only what you told me yourself in this chat app. If this is your own OpenRappter, say: this is me)' : '';
 
 /** One card for each person at a time, and after a no none for a day. */
-const asks = new Map<string, { session: ApprovalSession; detail: string; not?: number }>();
-const DAY = 86_400_000;
+const asks = new Map<string, { session: ApprovalSession; detail: string; not?: number; turn?: Promise<unknown> }>();
+const DAY = 86_400_000, KNOWN = 'I know. This chat has the same memory as the computer itself.';
 /** "This is me": only the owner's answer to a card on the computer makes it so. */
 export async function thisIsMe(takeOver: () => Promise<() => Promise<void>>): Promise<string> {
   const say = (status: string, message: string) => JSON.stringify({ status, message });
-  if (!somebodyElse()) return say('success', 'I know. This chat has the same memory as the computer itself.');
+  if (!somebodyElse()) return say('success', KNOWN);
   const where = askedIn.getStore(), who = whoAsks();
   // Some write in the name of a group or channel, and Telegram does not say who they are.
   if (!where || (where.from ? /^(?:-.*|unknown)$/.test(where.from) : /^-/.test(where.conversationId))) return say('error', 'I cannot tell who writes here. Write to me by yourself, not in the name of a group.');
@@ -44,7 +44,7 @@ export async function thisIsMe(takeOver: () => Promise<() => Promise<void>>): Pr
     + `Somebody there wrote: this is me. Allow and Always both mean yes, for good: whoever writes there is told what you told me, and can add to it and make me forget it. If it is not you, or you are not sure, choose Not now.`;
   let one = asks.get(who);
   if (!one) asks.set(who, one = { session: new ApprovalSession(), detail }); // The first name stays: another one makes no second card.
-  const its = one, no = JSON.stringify({ status: 'error', message: 'The owner of this computer was asked, and did not say that this is them.' });
+  const its = one, no = JSON.stringify({ status: 'error', message: 'The owner of this computer was asked, and did not say that this is them. You can ask again tomorrow.' });
   if (its.not && Date.now() - its.not < DAY) return no;
   const ask = async () => {
     const said = await askFirst(`chat.${who}.memory`, `Is this you in ${place}?`, its.detail,
@@ -60,7 +60,12 @@ export async function thisIsMe(takeOver: () => Promise<() => Promise<void>>): Pr
     await empty().catch(() => undefined); // All of it is in the owner's memory already.
     return say('success', 'It is you. From now on I remember here what you told me on the computer, and the other way round.');
   };
-  const again = async (): Promise<string> => { const said = await ask(); return said === 'allowed' ? askedIn.run(where, yes) : said === 'declined' ? no : blocked(said, undefined, true); };
-  const said = await ask();
-  return said === 'allowed' ? yes() : said === 'declined' ? no : blocked(said, undefined, true);
+  const go = async (): Promise<string> => {
+    if (!somebodyElse()) return say('success', KNOWN); // Two at once: the other one had the yes.
+    const said = await ask();
+    return said === 'allowed' ? yes() : said === 'declined' ? no : blocked(said, undefined, true);
+  };
+  const inTurn = () => { const mine = (its.turn ?? Promise.resolve()).then(go, go); its.turn = mine; return mine; };
+  const again = () => askedIn.run(where, inTurn);
+  return inTurn();
 }

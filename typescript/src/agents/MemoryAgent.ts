@@ -7,6 +7,7 @@
  * Mirrors Python agents/manage_memory_agent.py and context_memory_agent.py
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
@@ -44,6 +45,9 @@ const ASKING = new Set('please thanks thank kindly told said saved stored learne
 /** The words that say what a text is about. */
 const wordsOf = (text: string) => new Set((text.replace(/\bto(?:-| (?=do lists?\b))do\b/gi, 'todo').match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
+
+/** The file that an action works on. */
+const inFile = new AsyncLocalStorage<string>();
 
 export class MemoryAgent extends BasicAgent {
   private memoryDir: string;
@@ -96,27 +100,37 @@ export class MemoryAgent extends BasicAgent {
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
-  perform(kwargs: Record<string, unknown>): Promise<string> {
+  async perform(kwargs: Record<string, unknown>): Promise<string> {
     if (kwargs.action === 'mine') return thisIsMe(() => this.takeOver());
-    return memoryTurn(this.theirs, () => this.act(kwargs));
+    for (;;) {
+      const file = this.theirs; let moved = false;
+      // One file from beginning to end. A chat that became the owner's while this waited for its turn has another one now.
+      const did = await memoryTurn(file, async () => (moved = this.theirs !== file) ? '' : inFile.run(file, () => this.act(kwargs)));
+      if (!moved) return did;
+    }
   }
 
   /** The memory of whoever asks: the owner's, or that of one other person in a chat. */
-  private get theirs(): string { return memoryFileIn(this.memoryDir, this.memoryFile); }
+  private get theirs(): string { return inFile.getStore() ?? memoryFileIn(this.memoryDir, this.memoryFile); }
 
   /** What the owner told in a chat before it was known to be theirs goes to their own memory. Gives back what empties the other one, for when all is well. */
   private async takeOver(): Promise<() => Promise<void>> {
     const theirs = this.theirs, own = this.memoryFile;
     // A turn tells of a file that cannot be read instead of throwing. Then nothing may go on.
     const turn = async (file: string, work: () => Promise<void>) => { const wrong = await memoryTurn(file, async () => { await work(); return ''; }); if (wrong) throw new Error((JSON.parse(wrong) as { message: string }).message); };
-    let all: Record<string, MemoryEntry> = {};
-    await turn(theirs, async () => { all = await readMemories<MemoryEntry>(theirs); });
-    await turn(own, async () => {
-      const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message)), more = Object.entries(all).filter(([, entry]) => !there.has(entry.message));
+    const bring = (some: Record<string, MemoryEntry>) => turn(own, async () => {
+      const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message)), more = Object.entries(some).filter(([, entry]) => !there.has(entry.message));
       for (const [key, entry] of more) { let free = key; for (let n = 1; memory[free]; n++) free = `${key}_${n}`; memory[free] = entry; }
       if (more.length) await writeMemories(own, memory);
     });
-    return () => turn(theirs, async () => { if (Object.keys(all).length) await writeMemories(theirs, {}); });
+    let all: Record<string, MemoryEntry> = {};
+    await turn(theirs, async () => { all = await readMemories<MemoryEntry>(theirs); });
+    await bring(all);
+    return () => turn(theirs, async () => {
+      const now = await readMemories<MemoryEntry>(theirs), late = Object.fromEntries(Object.entries(now).filter(([key]) => !all[key])); // Told while the rest was brought over.
+      if (Object.keys(late).length) await bring(late);
+      if (Object.keys(now).length) await writeMemories(theirs, {});
+    });
   }
 
   private async act(kwargs: Record<string, unknown>): Promise<string> {

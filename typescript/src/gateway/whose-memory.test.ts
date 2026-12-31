@@ -61,7 +61,16 @@ it('the owner says "this is me", and only a yes on the computer makes it so', as
   expect(Object.values(own()).map(it => it.message).sort()).toEqual(['The boat is called Heron', 'The key is under the blue pot']); expect(await memory({ action: 'list' }, ana)).toContain('blue pot');
   expect(await askedIn.run(ana, () => asked('this is me', tools))).toBeUndefined(); expect(await asked('this is me', tools)).toBeUndefined(); // Known already.
   // Somebody else says so too: a no stays a no.
-  await claim(ben, "it's me"); const [other] = await listOpen(); await answer(other.id, 2, 'cli'); expect(await claim(ben)).toBe('The owner of this computer was asked, and did not say that this is them.'); await claim({ ...ben, by: 'Benny' }); expect(await listOpen()).toEqual([]); expect(askedIn.run(ben, somebodyElse)).toBe(true); expect(await memory({ action: 'list' }, ben)).not.toContain('blue pot');
+  await claim(ben, "it's me"); const [other] = await listOpen(); await answer(other.id, 2, 'cli'); expect(await claim(ben)).toBe('The owner of this computer was asked, and did not say that this is them. You can ask again tomorrow.'); await claim({ ...ben, by: 'Benny' }); expect(await listOpen()).toEqual([]); expect(askedIn.run(ben, somebodyElse)).toBe(true); expect(await memory({ action: 'list' }, ben)).not.toContain('blue pot');
+});
+
+it('what is told at the moment of the yes is kept, and two at once are both answered rightly', async () => {
+  await memory({ action: 'remember', message: 'The key is under the blue pot' }); await memory({ action: 'remember', message: 'My doctor is Dr Lee' }, ana);
+  const claim = () => askedIn.run(ana, () => asked('this is me', tools));
+  await claim(); await answer((await listOpen())[0].id, 1, 'cli');
+  const [one, two] = await Promise.all([claim(), claim(), ...Array.from({ length: 12 }, async (_, n) => { await new Promise(done => setTimeout(done, n / 2)); await memory({ action: 'remember', message: `Told late ${n}` }, ana); })]) as string[];
+  for (const said of [one, two]) expect(said).toMatch(/^(?:It is you\.|I know\.)/);
+  for (const what of ['blue pot', 'Dr Lee', ...Array.from({ length: 12 }, (_, n) => `Told late ${n}`)]) expect(Object.values(own()).some(it => it.message.includes(what)), what).toBe(true);
 });
 
 it('one card for one person, whatever they call themselves, and none for who writes in the name of a group', async () => {

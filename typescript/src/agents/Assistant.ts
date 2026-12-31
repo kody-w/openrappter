@@ -679,6 +679,13 @@ const now = learn.getLoadedAgents();
     return history.length - 1;
   }
 
+  /** One question beside every conversation, without tools. Undefined when a model on the person's own machines answered in place of the one that was chosen, or instead of any. */
+  async askAside(messages: Message[], signal?: AbortSignal): Promise<string | undefined> {
+    let chosen = false;
+    const { content } = await this.provider.chat(messages, { model: this.config.model, signal, answered: by => { chosen = by === null; } });
+    return chosen ? content ?? '' : undefined;
+  }
+
   /** How much of what is in a conversation, in letters: it all goes along with every question. */
   size(key: string): { asked: number; answered: number; found: number; rules: number; most: number } {
     const all = { asked: 0, answered: 0, found: 0, rules: 0, most: this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES };

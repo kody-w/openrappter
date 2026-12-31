@@ -147,10 +147,12 @@ it('tells what is on a list, without an AI', async () => {
   expect(await basics("What's on my shopping list?", agents)).toBe('Nothing is on your shopping list. To put something on it: add milk to my shopping list');
   // Remembered in other words: never "nothing".
   for (const message of ["The user's shopping list: milk, eggs and bread", 'milk is on my shopping list', 'my shopping list is milk and bread', 'the shopping list is on the fridge']) {
-    await tell({ action: 'remember', message }); expect(await basics("what's on my shopping list?", agents), message).toBeUndefined(); expect(await recollect("what's on my shopping list?", agents), message).toContain(message); await tell({ action: 'forget', query: message });
+    await tell({ action: 'remember', message }); expect(await basics("what's on my shopping list?", agents), message).toBe(`I remember:\n- ${message}`); await tell({ action: 'forget', query: message });
   }
+  await tell({ action: 'remember', message: "The user's watchlist: Heat" }); expect(await basics("what's on my watch list?", agents)).toBe("I remember:\n- The user's watchlist: Heat"); await tell({ action: 'forget', query: 'Heat' });
   await basics('add Dune to my watchlist', agents); await basics('add a bike to my wish list', agents); expect(await basics("what's on my watch list?", agents)).toBe('On your watch list:\n- Dune'); expect(await basics("what's on my wishlist?", agents)).toBe('On your wishlist:\n- a bike');
-  for (const thing of ['milk', 'eggs']) await basics(`add ${thing} to my shopping list`, agents); await basics('add call Bob to my to-do list', agents);
+  for (const thing of ['milk', 'eggs']) { await basics(`add ${thing} to my shopping list`, agents); await new Promise(done => setTimeout(done, 5)); } // Of two in the same millisecond neither is the newer one.
+  await basics('add call Bob to my to-do list', agents);
   for (const words of ["what's on my shopping list?", 'what is on my shopping list', 'Show me my shopping list, please', 'my shopping list', 'read me my shopping list', "what's still on my shopping list?"]) { expect(isBasic(words), words).toBe(true); expect(await basics(words, agents), words).toBe('On your shopping list:\n- eggs\n- milk'); }
   await tell({ action: 'remember', message: 'the shopping list is on the fridge' }); expect(await basics('my shopping list', agents)).toBe('On your shopping list:\n- eggs\n- milk\n\nI also remember:\n- the shopping list is on the fridge');
   for (const words of ['my todo list', 'my to do list', 'what is on our to-do list?']) expect(await basics(words, agents), words).toMatch(/^On (?:y)?our (?:todo|to do|to-do) list:\n- call Bob$/);

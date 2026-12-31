@@ -390,8 +390,9 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
   if (which && !fromElsewhere()) {
     const { things, others, all } = await listOf(which, agents), your = `${ours.toLowerCase() === 'our' ? 'our' : 'your'} ${which.toLowerCase()}`;
     if (things.length) return `On ${your}:\n${things.map(one => `- ${one}`).join('\n')}${others.length ? `\n\nI also remember:\n${others.map(one => `- ${one}`).join('\n')}` : ''}${all ? '' : '\nThere may be more.'}`;
-    // Said only when it is certain. What is remembered in other words is told as such, by recollect().
-    return all && !others.length ? `Nothing is on ${your}. To put something on it: add ${/shop|groc/i.test(which) ? 'milk' : 'call Kim'} to my ${which.toLowerCase()}` : undefined;
+    if (others.length) return `I remember:\n${others.map(one => `- ${one}`).join('\n')}${all ? '' : '\nThere may be more.'}`;
+    // Said only when it is certain.
+    return all ? `Nothing is on ${your}. To put something on it: add ${/shop|groc/i.test(which) ? 'milk' : 'call Kim'} to my ${which.toLowerCase()}` : undefined;
   }
   const note = noteOf(text);
   if (note) {

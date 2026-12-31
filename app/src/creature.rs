@@ -155,6 +155,8 @@ pub struct CreaturePresentation {
     pub need: Option<Need>,
     /// Every card that can still be answered, also those behind `need`: the one on screen may be one of these.
     pub waiting: Vec<String>,
+    /// Those of them that ask for an answer: a suggestion does not.
+    pub asking: Vec<String>,
     /// The app's own card as it is now, also while another stands before it: its words change, as when a sign-in code arrives.
     pub own: Option<Need>,
     pub hungry: bool,
@@ -170,7 +172,7 @@ pub struct CreaturePresentation {
 }
 impl Default for CreaturePresentation {
     fn default() -> Self {
-        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, waiting: vec![], own: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
+        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, waiting: vec![], asking: vec![], own: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
     }
 }
 
@@ -880,6 +882,7 @@ impl CreatureStateMachine {
                 .then(|| card("signing-in", if self.lookup_taking_time { "Still getting my mind ready. The first time can take a while. Then I get your sign-in code." }
                     else { "Finding my mind, then I get your sign-in code. Choose Cancel sign-in to stop waiting." }, "Cancel sign-in", "creature:cancel-login", false, None)));
             if let Some(o) = own.as_ref().filter(|o| !view.waiting.contains(&o.id)) { view.waiting.push(o.id.clone()); }
+            view.asking = view.waiting.iter().filter(|id| !self.needs.iter().any(|n| n.id == **id && n.is_quiet())).cloned().collect();
             view.own = own.clone();
             let attention = if self.blocked_is("creature:sleep") { own } else { top.cloned().or(own) };
             if let Some(a) = attention {

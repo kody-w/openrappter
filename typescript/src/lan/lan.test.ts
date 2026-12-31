@@ -1031,10 +1031,16 @@ describe('LAN peers', () => {
     // By itself: nothing comes in, and no checkpoint is left to take back.
     put(there, 'agents/new.py', 'print("new")'); await scan(home, peer, older()); expect(wanted(home, peer).map(i => i.name)).toEqual(['new.py']);
     expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    // Other bytes than asked for are no batch that came twice, also with a key in them.
+    await expect(receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: [{ bytes: Buffer.from(`${text}#`).toString('base64') }] })).rejects.toThrow('hash');
+    expect(scanned(home, peer)!.status).toBe('fold failed');
     await scan(home, peer, older(), ['agent:a_slack.py']);
     const alone = batch(), folds = log(home).filter(j => !j.restored).length; expect(alone).toHaveLength(1);
     await receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: alone });
     expect(here()).toHaveLength(10); expect(log(home).filter(j => !j.restored)).toHaveLength(folds - 1);
+    // With the key taken out it is another file: offered as usual, and nothing says that it holds one.
+    put(there, 'agents/a_slack.py', 'S = None'); await scan(home, peer, older());
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py'); expect(scanned(home, peer)!.details.join()).not.toContain('holds a key');
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {

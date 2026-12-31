@@ -598,7 +598,11 @@ impl Door {
                 answer(&mut s, c, &v);
                 self.slow(&path, came.elapsed(), json!({"read": (t - came).as_millis() as u64, "made": made.as_millis() as u64, "kept": kept}));
             }
-            ("POST", p @ ("/login" | "/login/poll")) if crate::gateway::in_use(&self.home) => answer(&mut s, 200, &crate::gateway::login(&self.home, p)),
+            // A sign-in ends where it began: the gateway may have come in between.
+            ("POST", p @ ("/login" | "/login/poll")) if !(p == "/login/poll" && self.signing.lock().unwrap().is_some()) && crate::gateway::in_use(&self.home) => {
+                if p == "/login" { *self.signing.lock().unwrap() = None; }
+                answer(&mut s, 200, &crate::gateway::login(&self.home, p))
+            }
             // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
             ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
             ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }

@@ -18,7 +18,7 @@ const ANSWER: Duration = Duration::from_secs(600);
 /// How long a gateway that was just started gets, and how long nobody tries again after it did not come.
 const START: Duration = Duration::from_secs(40);
 const REST: Duration = Duration::from_secs(60);
-const AWAY: &str = "OpenRappter's gateway isn't running, and I couldn't start it. In a terminal: openrappter gateway start";
+const AWAY: &str = "OpenRappter's gateway isn't running, and I couldn't start it. In a terminal: raptr gateway start";
 
 /// What a talk of the window's is called there. A name of its own: the gateway goes on from a file of that name if there is
 /// one, and the window's older ones may hold what was only said to the AI on this computer.
@@ -54,8 +54,14 @@ fn post(home: &Path, path: &str, body: &Value, wait: Duration) -> Result<(u16, V
 fn for_real() -> bool { crate::no_ui::allowed() || std::env::var_os("OPENRAPPTER_OWN_GATEWAY").is_some() }
 
 /// The person's `raptr`: on the path, or where its installer puts it (an app opened by a click has a short path).
-fn raptr(home: &Path) -> Option<PathBuf> { command(home, if cfg!(windows) { &["raptr.cmd", "raptr.exe"] } else { &["raptr"] }) }
-fn command(home: &Path, names: &[&str]) -> Option<PathBuf> {
+fn raptr(home: &Path) -> Option<PathBuf> { commands(home, if cfg!(windows) { &["raptr.cmd", "raptr.exe"] } else { &["raptr"] }).into_iter().next() }
+/// The command from before 3.10, which had only the long name. This program stands under that name too (cli_link.rs): what
+/// npm puts there is a script, and this is none.
+fn old_command(home: &Path) -> bool {
+    let script = |p: &PathBuf| { let mut two = [0u8; 2]; std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut two)).is_ok() && &two == b"#!" };
+    if cfg!(windows) { !commands(home, &["openrappter.cmd"]).is_empty() } else { commands(home, &["openrappter"]).iter().any(script) }
+}
+fn commands(home: &Path, names: &[&str]) -> Vec<PathBuf> {
     let mut dirs = vec![home.join("node").join("bin")];
     // A trial home knows only its own, unless a proof asks for more.
     if for_real() {
@@ -66,7 +72,7 @@ fn command(home: &Path, names: &[&str]) -> Option<PathBuf> {
         // Where the installer said it is, when Node.js came from somewhere else.
         dirs.extend(std::fs::read_to_string(home.join("mind").join("raptr-at")).ok().map(|d| PathBuf::from(d.trim())));
     }
-    dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).find(|p| p.is_file())
+    dirs.iter().flat_map(|d| names.iter().map(|n| d.join(n))).filter(|p| p.is_file()).collect()
 }
 
 /// Whether the gateway is the one mind here: switched on, and there. A computer that has none yet gets it off to the side,
@@ -74,11 +80,25 @@ fn command(home: &Path, names: &[&str]) -> Option<PathBuf> {
 /// one is brought up to date the way its person chose (`update` in config.json), not from here.
 pub fn in_use(home: &Path) -> bool {
     if !on(home) { return false; }
-    if let Some(v) = health(home) { return !before_one(v["version"].as_str().unwrap_or(""), env!("CARGO_PKG_VERSION")); }
-    if raptr(home).is_some() { return true; }
-    // Before 3.10 the command had only its long name.
-    if command(home, if cfg!(windows) { &["openrappter.cmd"] } else { &["openrappter"] }).is_none() { bring_it(home); }
+    let ours = env!("CARGO_PKG_VERSION");
+    if let Some(v) = health(home) { return !before_one(v["version"].as_str().unwrap_or(""), ours); }
+    // One that sleeps is asked for its version before it is woken: an older one is not started, told or given anything.
+    if let Some(r) = raptr(home) { return !before_one("4", ours) || version(&r).is_some_and(|v| !before_one(&v, ours)); }
+    if !old_command(home) { bring_it(home); }
     false
+}
+/// What it says of itself, asked once for each file as it is, and again after a while when it could not say.
+fn version(raptr: &Path) -> Option<String> {
+    type Said = (PathBuf, Option<std::time::SystemTime>, Option<String>, Instant);
+    static SAID: Mutex<Option<Said>> = Mutex::new(None);
+    let real = raptr.canonicalize().unwrap_or_else(|_| raptr.into());
+    let when = std::fs::metadata(&real).and_then(|m| m.modified()).ok();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((p, w, v, at)) = &*said { if *p == real && *w == when && (v.is_some() || at.elapsed() < REST) { return v.clone(); } }
+    let out = crate::procs::run_within(Command::new(raptr).arg("--version"), Duration::from_secs(20)).filter(|o| o.status.success());
+    let v = out.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().rev().map(|l| l.trim().trim_start_matches('v').to_string()).find(|l| l.starts_with(|c: char| c.is_ascii_digit()) && l.contains('.')));
+    *said = Some((real, when, v.clone(), Instant::now()));
+    v
 }
 /// From 5 on the gateway and this program carry one number.
 fn before_one(theirs: &str, ours: &str) -> bool {
@@ -107,11 +127,18 @@ fn bring_it(home: &Path) {
         *NEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some((Some(Instant::now()), rest));
     });
 }
+/// An installer that an earlier start of this program began. Its number means nothing any more after an hour.
+fn installing(pid: &Path) -> bool {
+    std::fs::metadata(pid).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t < Duration::from_secs(3600))
+        && std::fs::read_to_string(pid).ok().and_then(|p| p.trim().parse().ok()).is_some_and(crate::file_lock::alive)
+}
 fn install(home: &Path) -> Result<(), String> {
     let say = |e: std::io::Error| e.to_string();
     let (dir, logs) = (home.join("mind"), home.join("logs"));
     std::fs::create_dir_all(&dir).and_then(|_| std::fs::create_dir_all(&logs)).map_err(say)?;
-    // Another OpenRappter of the same home may be at it.
+    // Another OpenRappter of the same home may be at it, or the installer of one that was closed meanwhile: it runs on.
+    let pid = dir.join("gateway-install.pid");
+    if installing(&pid) { return Ok(()); }
     let one = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("gateway.lock")).map_err(say)?;
     if one.try_lock().is_err() { return Ok(()); }
     let script = dir.join(if cfg!(windows) { "install-gateway.ps1" } else { "install-gateway.sh" });
@@ -127,7 +154,9 @@ fn install(home: &Path) -> Result<(), String> {
     };
     if std::env::var_os("OPENRAPPTER_VERSION").is_none() { c.env("OPENRAPPTER_VERSION", env!("CARGO_PKG_VERSION")); }
     c.env("OPENRAPPTER_NO_BRAINSTEM", "1").env("OPENRAPPTER_HOME", home).env("TERM", "dumb");
-    let out = crate::procs::run_within(&mut c, Duration::from_secs(1200)).ok_or("it took too long")?;
+    let out = crate::procs::run_known(&mut c, Duration::from_secs(1200), |p| { let _ = std::fs::write(&pid, p.to_string()); });
+    let _ = std::fs::remove_file(&pid);
+    let out = out.ok_or("it took too long")?;
     let said = [out.stdout, out.stderr].concat();
     let _ = std::fs::write(logs.join("gateway-install.log"), &said);
     let _ = std::fs::remove_file(&script);
@@ -221,6 +250,34 @@ pub fn login(home: &Path, path: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_installer_that_still_runs_is_known_again() {
+        let f = std::env::temp_dir().join(format!("gateway-pid-{}", std::process::id()));
+        assert!(!installing(&f));
+        for (said, runs) in [(std::process::id().to_string(), true), ("".into(), false), ("999999999".into(), false)] { std::fs::write(&f, &said).unwrap(); assert_eq!(installing(&f), runs, "{said}"); }
+        std::fs::write(&f, std::process::id().to_string()).unwrap();
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(4000)).unwrap();
+        assert!(!installing(&f));
+        let _ = std::fs::remove_file(&f);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn an_older_raptr_is_known_before_it_is_woken_and_this_program_is_no_old_command() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("gateway-old-{}", std::process::id()));
+        let bin = home.join("node/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let put = |name: &str, text: &str| { let p = bin.join(name); let _ = std::fs::remove_file(&p); std::fs::write(&p, text).unwrap(); std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap(); p };
+        assert_eq!(version(&put("raptr", "#!/bin/sh\necho 3.9.1\n")).as_deref(), Some("3.9.1"));
+        assert_eq!(version(&put("raptr-5", "#!/bin/sh\necho 'something else'\necho v5.0.0\n")).as_deref(), Some("5.0.0"));
+        assert_eq!(version(&put("raptr-broken", "#!/bin/sh\nexit 1\n")), None);
+        assert!(!old_command(&home));
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), bin.join("openrappter")).unwrap();
+        assert!(!old_command(&home));
+        put("openrappter", "#!/usr/bin/env node\n");
+        assert!(old_command(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
     #[test]
     fn an_older_gateway_is_left_alone() {
         assert!(before_one("3.9.1", "5.0.0"));

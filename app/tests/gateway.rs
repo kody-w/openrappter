@@ -228,3 +228,23 @@ fn before_there_is_a_gateway_it_answers_by_itself() {
     let (code, a) = post(r.port, "/chat", json!({"user_input": "plan my week"}));
     assert_eq!((code, a["response"].as_str()), (200, Some("you said plan my week")), "{a}");
 }
+
+struct GitHub;
+impl openrappter::premium::Net for GitHub {
+    fn get(&self, _: &str, _: &str, _: Option<&str>) -> Result<(u16, Vec<u8>), String> { Err("not asked".into()) }
+    fn post_form(&self, _: &str, _: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+        Ok((200, json!({"device_code": "d", "user_code": "CD-34", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5}).to_string().into_bytes()))
+    }
+}
+#[test]
+fn a_sign_in_begun_here_is_not_asked_of_the_gateway_that_came_meanwhile() {
+    let r = rig("sign-in", true);
+    let polls = || r.seen.lock().unwrap().iter().filter(|(p, _)| p == "/login/poll").count();
+    assert_eq!(r.door.sign_in(&GitHub)["user_code"], "CD-34");
+    post(r.port, "/login/poll", json!({}));
+    assert_eq!(polls(), 0);
+    // The next one begins at the gateway, and ends there.
+    assert_eq!(post(r.port, "/login", json!({})).1["user_code"], "AB-12");
+    assert_eq!(post(r.port, "/login/poll", json!({})).1["status"], "ok");
+    assert_eq!(polls(), 1);
+}

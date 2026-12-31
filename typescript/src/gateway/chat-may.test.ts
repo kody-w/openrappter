@@ -137,7 +137,8 @@ it('while no AI answers, its memory is looked at as from this chat too', async (
   const { Assistant } = await import('../agents/Assistant.js'), it = new Assistant(new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory' }, file: join(home, 'x.py'), execute: seen } as never]]));
   it.getResponse = async () => { throw Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }); };
   const reply = (channel: string) => chatReply(it, { channel, conversationId: me, sessionId: `${channel}_${me}`, text: 'what is the boat called?', from: me });
-  expect(await reply('telegram')).not.toContain('Heron'); expect(seen).not.toHaveBeenCalled();
+  const heard = await reply('telegram'); expect(heard).not.toContain('Heron'); expect(seen).not.toHaveBeenCalled();
+  expect(heard).toContain('Waiting for your OK'); expect(heard).toContain('I saved your question'); expect(readFileSync(join(home, 'later.jsonl'), 'utf8')).toContain('the boat');
   expect(await reply('webchat')).toContain('Heron');
 });
 

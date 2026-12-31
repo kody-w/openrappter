@@ -181,9 +181,10 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     const before = noted.length, here = (act: () => Promise<string | undefined> | undefined) => waitsForCard.run(waiting => { noted.push(waiting); }, () => askedIn.run(from(question), async () => act())).catch(() => undefined);
     const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await here(() => assistant.plain?.(question.text));
     if (did) return did;
-    const known = noted.length > before ? undefined : await here(() => assistant.recollect?.(question.text));
-    if (noted.length > before) return (JSON.parse(blocked('pending', undefined, true)) as { message: string }).message; // It goes on after the yes, with or without an AI.
-    return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
+    const waiting = () => noted.length > before ? (JSON.parse(blocked('pending', undefined, true)) as { message: string }).message : undefined;
+    if (waiting()) return waiting()!; // All that was asked for goes on after the yes, with or without an AI.
+    const known = await here(() => assistant.recollect?.(question.text)); // Its card is for the memory alone: the question itself is kept.
+    return [known ?? waiting(), saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
     if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.

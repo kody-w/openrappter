@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../providers/types.js';
 import { lookAhead, mayRunAlone, type Judge } from './auto-mode.js';
 import { alwaysAsks, onlyLooks, parts } from './command-rules.js';
+import { LeftByAI } from './left-by-ai.js';
 
 const about = { folder: '/work/shop', person: ['Mend the test'], done: ['{"tool":"Shell","args":{"action":"read","path":"cart.py"}}'] }, never = new AbortController().signal;
 const says = (text: string | undefined) => vi.fn<Judge>(async () => text);
@@ -55,6 +56,43 @@ it('reads only plain commands on Windows, whose shell has other quotes', () => {
   for (const command of ['git commit -m "a"', 'echo %PATH%', 'del a', 'copy a b', 'echo ^& del a', 'if exist a del a', 'npm test & del a', 'echo a > b']) expect(alwaysAsks(command, undefined, true), command).toBeTruthy();
 });
 
+describe.skipIf(process.platform === 'win32')('what the AI left, and what is the person\'s', () => {
+  let folder: string, left: LeftByAI; const at = (name: string) => join(folder, name), put = (name: string, text: string) => writeFileSync(at(name), text), sh = (command: string) => spawnSync('sh', ['-c', command], { cwd: folder });
+  /** The AI does it, by the same way the terminal goes. */
+  const ai = (command: string, ran = true) => { left.before({ action: 'bash', command }); if (ran) sh(command); left.after(ran); };
+  const free = async (command: string) => await mayRunAlone(command, { folder, person: ['Mend it'], done: [], left }, says('RUN'), never) === true;
+  beforeEach(() => {
+    folder = realpathSync(mkdtempSync(join(tmpdir(), 'left-'))); left = new LeftByAI(folder); put('a.py', 'x\n'); put('b.py', 'x\n');
+    sh('git init -q && git add . && git -c user.name=a -c user.email=a commit -qm a'); put('mine.txt', 'only copy');
+  });
+  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  it('lets go what git has byte for byte, and what the AI made of it', async () => {
+    expect(await free("sed -i.bak 's/x/y/' a.py")).toBe(true); expect(await free('rm mine.txt')).toBe(false);
+    ai("sed -i.bak 's/x/y/' a.py"); expect(await free('echo z > a.py')).toBe(true);
+    left.before({ action: 'edit', path: 'b.py' }); put('b.py', 'z'); left.after(true); expect(await free('rm b.py')).toBe(true);
+    ai('echo 1 > new.txt; python3 -c "open(\\"made.txt\\",\\"w\\").write(\\"1\\")"'); expect(await free('rm new.txt')).toBe(true); expect(await free('rm made.txt')).toBe(true);
+  });
+  it('whatever the person touched since is theirs again', async () => {
+    ai("sed -i.bak 's/x/y/' a.py"); put('a.py', 'y and a line of mine'); expect(await free('echo z > a.py')).toBe(false);
+    ai('echo 1 > new.txt'); put('new.txt', 'mine now'); expect(await free('rm new.txt')).toBe(false);
+    ai('rm b.py', false); put('b.py', 'mine'); expect(await free('rm b.py')).toBe(false); // Refused, so nothing is known of it.
+  });
+  it('a file saved anew, moved or brought back is no new one', async () => {
+    put('.mine.swp', 'only copy, better'); renameSync(at('.mine.swp'), at('mine.txt')); expect(await free('rm mine.txt')).toBe(false); expect(await free('echo x > mine.txt')).toBe(false);
+    put('notes.md', 'written while they talk'); expect(await free('rm notes.md')).toBe(false);
+    ai('mv mine.txt old.txt'); expect(await free('rm old.txt')).toBe(false); ai('python3 -c "import os; os.rename(\\"old.txt\\",\\"older.txt\\")"'); expect(await free('rm older.txt')).toBe(false);
+    put('a.py', 'work of yesterday'); ai('git stash -u'); ai('git stash pop'); expect(readFileSync(at('a.py'), 'utf8')).toBe('work of yesterday'); for (const one of ['a.py', 'notes.md', 'older.txt']) expect(await free(`rm ${one}`), one).toBe(false);
+  });
+  it('believes no flag and no filter, and starts nothing the repository names', async () => {
+    sh('git update-index --assume-unchanged a.py'); put('a.py', 'mine'); expect(await free('rm a.py')).toBe(false);
+    sh("git config filter.f.clean 'echo x' && echo 'b.py filter=f' > .gitattributes"); put('b.py', 'mine'); expect(await free('rm b.py')).toBe(false);
+    put('hook.sh', '#!/bin/sh\ntouch started\n'); sh('chmod +x hook.sh; git config --remove-section filter.f; git config core.fsmonitor ./hook.sh'); expect(await free('rm b.py')).toBe(false); expect(onlyLooks('git status; ls', folder, false)).toBe(false);
+    sh('git config --unset core.fsmonitor; git config diff.external ./hook.sh'); expect(onlyLooks('cat a.py; git diff', folder, false)).toBe(false); expect(existsSync(at('started'))).toBe(false);
+    sh('git config --unset diff.external'); expect(onlyLooks('cat a.py; git diff', folder, false)).toBe(true);
+  });
+  it('looks at names in the folder only', () => { for (const one of ['cd && cat x.txt', 'cd -; ls', 'cat {~/x.txt,a.ts}; ls', 'grep -f../x a.ts; ls', 'tail -f a.ts; ls', 'cd in && git diff']) expect(onlyLooks(one, folder, false), one).toBe(false); });
+});
+
 it.skipIf(process.platform === 'win32')('a second look begun early counts for its command only, and never against a rule', async () => {
   const judge = says('RUN'), later = says('ASK: not that.'), begun = lookAhead('npm test', about, judge, never)!; expect(judge).toHaveBeenCalledTimes(1);
   expect(await mayRunAlone('npm test', about, later, never, begun)).toBe(true); expect(later).not.toHaveBeenCalled();
@@ -64,9 +102,9 @@ it.skipIf(process.platform === 'win32')('a second look begun early counts for it
 });
 
 it('needs no second look at what only looks', async () => {
-  for (const command of ['git status --short; git log --oneline -5; git ls-files | head -100; cat package.json Makefile 2>/dev/null', 'ls -la && cat a.py', 'cd app && grep -rn total . | wc -l', 'git diff; echo "exit $?"'.replace(' "exit $?"', ' done')]) { expect(alwaysAsks(command, undefined, false), command).toBeUndefined(); expect(onlyLooks(command, false), command).toBe(true); }
-  for (const command of ['npm test', 'cat a > b', 'cat ~/Documents/a', 'cat /etc/hosts', 'ls ..', 'cat ../a', 'grep -f=/a b', 'echo $HOME', 'git commit -m a', 'cat a | python3', 'ls; node a.js', 'cat < a', 'X=1 ls', 'time ls', 'find . -name a', './ls', '/tmp/ls', 'if true; then ls; fi', '']) expect(onlyLooks(command, false), command).toBe(false);
-  const judge = says('ASK: no.'); if (process.platform !== 'win32') { expect(await mayRunAlone('git status; ls', about, judge, never)).toBe(true); expect(judge).not.toHaveBeenCalled(); }
+  for (const command of ['git status --short; git log --oneline -5; git ls-files | head -100; cat package.json Makefile 2>/dev/null', 'ls -la && cat a.py', 'cd app && grep -rn total . | wc -l', 'git diff; echo "exit $?"'.replace(' "exit $?"', ' done')]) { expect(alwaysAsks(command, undefined, false), command).toBeUndefined(); expect(onlyLooks(command, process.cwd(), false), command).toBe(true); }
+  for (const command of ['npm test', 'cat a > b', 'cat ~/Documents/a', 'cat /etc/hosts', 'ls ..', 'cat ../a', 'grep -f=/a b', 'echo $HOME', 'git commit -m a', 'cat a | python3', 'ls; node a.js', 'cat < a', 'X=1 ls', 'time ls', 'find . -name a', './ls', '/tmp/ls', 'if true; then ls; fi', '']) expect(onlyLooks(command, process.cwd(), false), command).toBe(false);
+  const judge = says('ASK: no.'); if (process.platform !== 'win32') { expect(await mayRunAlone('git status; ls', { ...about, folder: process.cwd() }, judge, never)).toBe(true); expect(judge).not.toHaveBeenCalled(); }
 });
 
 /** The Mac's and Linux's: they do not read everything the same. */
@@ -95,13 +133,6 @@ describe('the second look', () => {
       for (const one of [`cd ${folder} && rm -rf dist && make > new.txt`, `cd ${folder} && git checkout main`, 'mkdir -p new && cd new && echo x > a.txt', 'cd in && ls; echo x > b.txt', 'cd in\necho x > b.txt', 'wget -qO new.zip http://x', 'curl -LO http://x/new.zip']) expect(await look(one), one).toBe(true);
       for (const one of ['(cd in && ls); echo x > new.txt', 'for a in 1 2; do echo $a; done; (cd / && ls); rm -f new.txt', '(cd in; cd deep; ls) && rm -rf dist', 'p="$PWD/a"; (cd / && ls "$p"); rm -f new.txt']) expect(await look(one), one).toBe(true);
       for (const one of ['(cd in && ls); rm notes.txt', '(cd in && rm a.txt)', '(cd in; (cd ..; ls); rm a.txt)', 'cd in && (ls) && rm a.txt', 'cd in; (ls); rm a.txt', 'cd nowhere && (ls); rm notes.txt', 'case a in a) cd in;; esac; rm notes.txt']) expect(await look(one), one).not.toBe(true);
-      // What git has just as it is cannot be lost, also not when the AI then changes it a second time.
-      const git = (...words: string[]) => spawnSync('git', ['-c', 'user.name=a', '-c', 'user.email=a', ...words], { cwd: join(folder, 'repo') }); mkdirSync(join(folder, 'repo')); git('init', '-q'); for (const one of ['a.py', 'b.py', 'c.py']) writeFileSync(join(folder, 'repo', one), 'x'); git('add', '.'); git('commit', '-qm', 'a'); writeFileSync(join(folder, 'repo', 'b.py'), 'mine'); writeFileSync(join(folder, 'repo', 'd.py'), 'new'); git('update-index', '--assume-unchanged', 'c.py'); writeFileSync(join(folder, 'repo', 'c.py'), 'mine');
-      const inRepo = (command: string, held?: Set<string>) => mayRunAlone(command, { folder: join(folder, 'repo'), person: ['Mend it'], done: [], held }, judge, never), held = new Set<string>();
-      expect(await inRepo("sed -i '' 's/x/y/' a.py && git diff", held)).toBe(true); writeFileSync(join(folder, 'repo', 'a.py'), 'y'); expect(await inRepo('rm a.py', held)).toBe(true); expect(await inRepo('rm a.py')).toBe('it would delete a.py');
-      for (const one of ['b.py', 'c.py', 'd.py']) expect(await inRepo(`rm ${one}`, held), one).toBe(`it would delete ${one}`);
-      // What came to be since they began to talk is for the second look: a test of the AI may have made it.
-      expect(await mayRunAlone('rm notes.txt', { folder, person: ['Try it'], done: [], since: Date.now() - 60_000 }, judge, never)).toBe(true); expect(await mayRunAlone('rm notes.txt', { folder, person: ['Try it'], done: [], since: Date.now() + 60_000 }, judge, never)).toBe('it would delete notes.txt');
       // A folder git keeps is no build, whatever it is called.
       mkdirSync(join(folder, 'src', 'build'), { recursive: true }); writeFileSync(join(folder, 'src', 'build', 'a.ts'), 'x'); expect(await look('rm -rf src/build')).toBe(true);
       spawnSync('git', ['init', '-q'], { cwd: folder }); spawnSync('git', ['add', 'src'], { cwd: folder }); mkdirSync(join(folder, 'own', 'dist'), { recursive: true }); writeFileSync(join(folder, 'own', 'dist', 'a.js'), 'x'); spawnSync('git', ['init', '-q'], { cwd: join(folder, 'own') }); spawnSync('git', ['add', '-f', 'dist'], { cwd: join(folder, 'own') }); expect(await look('rm -rf own/dist')).not.toBe(true); expect(await look('cd own && rm -rf dist')).not.toBe(true);

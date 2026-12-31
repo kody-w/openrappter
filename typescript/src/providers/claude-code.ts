@@ -66,7 +66,11 @@ function start({ model, system, schema, path }: Kind): Started {
     { cwd: folder, env: { ...env, PATH: path, CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const atExit = () => { child.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }); };
     const it: Started = { child, folder, wrong: '', over: new Promise(done => { child.on('error', error => { it.failed = error; done(); }); child.on('close', () => done()); }),
-      end: () => { closed(atExit); if (child.exitCode === null) child.kill('SIGTERM'); rmSync(folder, { recursive: true, force: true }); } };
+      end: () => {
+        rmSync(folder, { recursive: true, force: true }); keepsUs(it, false);
+        if (child.exitCode !== null || child.signalCode || it.failed) { closed(atExit); return; }
+        child.kill('SIGTERM'); const hard = setTimeout(() => child.kill('SIGKILL'), 1500); hard.unref(); void it.over.then(() => { clearTimeout(hard); closed(atExit); });
+      } };
     opened(atExit);
     child.stderr.setEncoding('utf8').on('data', text => { it.wrong = (it.wrong + text).slice(-2000); });
     child.stdin.on('error', () => { /* It ended first: `close` tells. */ });

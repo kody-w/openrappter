@@ -19,7 +19,7 @@ import { homeDir } from '../lan/peers.js';
 import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
-import { gitHasIt } from '../security/command-rules.js';
+import { LeftByAI } from '../security/left-by-ai.js';
 import { lookAhead, mayRunAlone } from '../security/auto-mode.js';
 import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
@@ -179,7 +179,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
   /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
-  let since = Date.now(); const ofGit = new Set<string>(), wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
+  const byAI = new LeftByAI(cwd), wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
   /** The settings let it ask nobody, so nothing that would ask runs. */
   const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
   /** Second looks begun early, at what comes later in the same go. They hold as long as all before it went well and the person said nothing new. */
@@ -193,7 +193,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (auto.on && !never) {
       const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
       const begun = ahead.get(command); ahead.delete(command);
-      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...unfinished(command)] }, judged, stop, begun?.wishes === wishes.length && begun.mishaps === mishaps ? begun.said : undefined);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, left: byAI, done: [...did, ...unfinished(command)] }, judged, stop, begun?.wishes === wishes.length && begun.mishaps === mishaps ? begun.said : undefined);
       if (busy?.doing === 'Looking it over') busy.doing = was;
       if (turn.over) return undefined;
       if (stop.aborted) return false;
@@ -303,7 +303,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; ofGit.clear(); since = Date.now(); // What was allowed there is not allowed here.
+  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; byAI.clear(); // What was allowed there is not allowed here.
     asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
@@ -423,8 +423,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const first = [now];
       for (const one of follows) {
         const { command } = one.args;
-        if (one.tool === 'Shell' && one.args.action === 'bash' && typeof command === 'string' && !fine.has(command) && !ahead.has(command) && ahead.size < 4) {
-          const said = lookAhead(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...first.map(it => JSON.stringify({ ...it, comes_first: true }))] }, judged, signal);
+        if (one.tool === 'Shell' && one.args.action === 'bash' && typeof command === 'string' && !first.some(it => it.args.command === command) && !fine.has(command) && !ahead.has(command) && ahead.size < 4) {
+          const said = lookAhead(command, { folder: cwd, person: wishes, pasted, left: byAI, done: [...did, ...first.map(it => JSON.stringify({ ...it, comes_first: true }))] }, judged, signal);
           if (said) ahead.set(command, { said, wishes: wishes.length, mishaps });
         }
         first.push(one);
@@ -433,11 +433,12 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const hear: Hear = ({ tool: called, args, result, failed, follows }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (auto.on && (args.action === 'edit' || args.action === 'write') && typeof args.path === 'string' && gitHasIt(resolve(cwd, args.path))) ofGit.add(resolve(cwd, args.path)); if (follows) lookOver({ tool, args }, follows); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (tool === 'Shell') byAI.before(args); if (follows) lookOver({ tool, args }, follows); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);
         did.push(JSON.stringify(saidNo(it) ? { the_person_said_no_to: args } : { tool, args, ...(failed || notRun(it) ? { failed: true } : {}) }));
+        if (tool === 'Shell') byAI.after(!saidNo(it) && !notRun(it));
         if (notRun(it) && !saidNo(it)) held++;
         if (failed || notRun(it)) { mishaps++; ahead.clear(); } // What comes after it was looked at as if this went well.
         // A change is shown at once and whole, after what was done before it.

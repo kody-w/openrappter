@@ -1,3 +1,4 @@
+import { gitEnv } from './git-places.js';
 import { spawnSync } from 'node:child_process';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -122,19 +123,13 @@ const CODE = /rmtree|unlink|\.remove\(|\brm(?:dir)?(?:Sync)?\(|environ|getenv|\b
 const AGAIN = /^(?:\.\/)?(?:[\w-][\w.-]*\/)*(?:node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.next|\.turbo|\.parcel-cache|\.nyc_output|coverage|dist|build|target|\.venv|venv)(?:\/|$)/;
 
 /** What is known besides the command: where it runs, what the person typed, and which files the AI made. */
-export interface About { folder: string; person: string; made: Set<string>; /** When they began to talk. What came to be since then is no file of before. */ since?: number; /** Files that git had as they were before the AI touched them. */ held?: Set<string> }
+export interface About { folder: string; person: string; made: Set<string>; /** Where it is known how the AI left the files, that counts, and not `made`. */ left?: { has: (path: string) => boolean } }
 interface Here { about?: About; /** Where it is by now. Undefined: that is not sure. */ at?: string; deep: number; /** More words come in that do not stand here. */ unseen?: boolean }
 
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
 const isFolder = (file: string) => { try { return statSync(file).isDirectory(); } catch { return false; } };
 /** Whether git keeps something there: then it is no build, whatever it is called. */
 const kept = (path: string, folder: string) => { if (!there(path)) return false; const said = spawnSync('git', ['ls-files', '--', path], { cwd: isFolder(dirname(path)) ? dirname(path) : folder, timeout: 3000, encoding: 'utf8', windowsHide: true }); return !!said.error || !!said.stdout; };
-/** Whether git has a file exactly as it is now, so that nothing of it can be lost. */
-export function gitHasIt(path: string): boolean {
-  try { if (!lstatSync(path).isFile()) return false; } catch { return false; }
-  const ask = (...words: string[]) => { const said = spawnSync('git', [...words, '--', path], { cwd: dirname(path), timeout: 3000, encoding: 'utf8', windowsHide: true }); return said.error || said.status ? undefined : said.stdout; };
-  return !!ask('ls-files', '-v')?.startsWith('H ') && ask('status', '--porcelain') === ''; // H: one that git watches. Of others it would not say that they were changed.
-}
 /** Whether the person typed the name of this very file. An everyday word is no name: `test` is one only as `./test` or `in/test`. */
 const spoken = (path: string, { folder, person }: About) => (person.match(/[\w@~./-]+/g) ?? []).map(one => one.replace(/[.,]+$/, '')).some(one => /[./]/.test(one) && one.length > 2 && (resolve(folder, one) === path || path.endsWith(`/${one.replace(/^\.\//, '')}`)));
 
@@ -144,8 +139,7 @@ function touches(file: string, how: string, { about, at }: Here): string | undef
   if (/[*?[{$~]/.test(file) || (at === undefined && !isAbsolute(file))) return `it would ${how} something, and which file cannot be read off it`;
   if (!about || !file) return undefined;
   const path = resolve(at!, file); if (/^\/(?:usr|bin|sbin|opt|Applications|System|Library)\//.test(path)) return THIS;
-  if (!there(path) || about.made.has(path) || (about.since && lstatSync(path).birthtimeMs > about.since) || spoken(path, about)) return undefined;
-  if (about.held?.has(path) || gitHasIt(path)) { about.held?.add(path); return undefined; }
+  if (!there(path) || (about.left ? about.left.has(path) : about.made.has(path)) || spoken(path, about)) return undefined;
   const own = relative(about.folder, path); return AGAIN.test(own) && own.includes('/') && !kept(path, about.folder) ? undefined : `it would ${how} ${file.slice(0, 60)}`;
 }
 /** Whether a folder may go because tools make it again, and really lies below the one it works in. */
@@ -344,13 +338,22 @@ export function alwaysAsks(command: string, about?: About, windows = process.pla
 }
 
 const ONLY_LOOKS = new Set(['cat', 'ls', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc', 'cut', 'diff', 'cmp', 'stat', 'du', 'echo', 'pwd', 'which', 'cd', 'test', 'true', 'false']);
-/** Whether it does nothing but look at what lies in the folder. Asked only after `alwaysAsks` had nothing to say. Then nobody needs to think about it. */
-export function onlyLooks(command: string, windows = process.platform === 'win32'): boolean {
-  const all = windows ? undefined : parts(command); // The names there mean other programs.
-  return !!all?.length && all.every(({ words: [name = '', ...rest], into, from, given }) => given === undefined && !from.length && into.every(({ file }) => file === '/dev/null')
-    && !rest.some(one => /^[/~]|(?:^|[/=])\.\.(?:\/|$)|\$|=[/~]/.test(one))
-    && (ONLY_LOOKS.has(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files|blame|rev-parse)$/.test(rest[0] ?? ''))));
+/** Whether git here starts nothing that the repository itself names, such as a program that shows changes. */
+function plainGit(folder?: string): boolean {
+  if (!folder) return false;
+  const said = spawnSync('git', ['config', '--list', '--show-scope', '--name-only'], { cwd: folder, env: gitEnv('git status'), timeout: 3000, encoding: 'utf8', windowsHide: true });
+  return !said.error && !said.status && !said.stdout.split('\n').some(line => /^(?:local|worktree)\s+(?:diff|filter|include|includeif|pager|alias|gpg|core\.(?:fsmonitor|pager|hookspath|worktree|attributesfile))\b/i.test(line));
 }
+/** Whether it does nothing but look, at names in the folder. Asked only after `alwaysAsks` had nothing to say. Then nobody needs to think about it. */
+export function onlyLooks(command: string, folder?: string, windows = process.platform === 'win32'): boolean {
+  const all = windows ? undefined : parts(command); // The names there mean other programs.
+  if (!all?.length || !all.every(({ words: [name = '', ...rest], into, from, given }) => given === undefined && !from.length && into.every(({ file }) => file === '/dev/null')
+    && !rest.some(one => /^\/|~|\.\.(?:\/|$)|[$=,{]\/|\$/.test(one)) && (name !== 'cd' || (rest.length === 1 && /^[\w.]/.test(rest[0]))) && !(name === 'tail' && rest.some(one => /^-\w*[fF]|^--[fr]/.test(one)))
+    && (ONLY_LOOKS.has(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files|blame|rev-parse)$/.test(rest[0] ?? ''))))) return false;
+  return !all.some(({ words }) => words[0] === 'git') || (!all.some(({ words }) => words[0] === 'cd') && plainGit(folder));
+}
+/** Whether what is new after it was made by it: it starts programs and writes, but brings back nothing from elsewhere, as git, tar or mv do. */
+export const startsOnly = (all: Part[]) => all.every(({ words: [name = '', ...rest] }) => ONLY_LOOKS.has(name) || LANGUAGE.test(name) || TESTS.has(name) || /^(?:printf|touch|mkdir|sed|rm|sort|tee)?$/.test(name) || /^\w+=/.test(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files)$/.test(rest[0] ?? '')));
 
 /** The files the AI made by what it did, as full paths: written anew by its own tool or by a plain command that worked. */
 export function madeBy(done: string[], folder: string): Set<string> {

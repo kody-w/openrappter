@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
+import { tellKeys } from '../estate/keys.js';
 import { unchosen } from '../agents/python.js';
 import { chosen, choose, due, forget, round, share, wake } from '../estate/everywhere.js';
 import { where, writeMap } from '../estate/map.js';
@@ -49,6 +50,8 @@ export function told(p: Plan, all = false): string {
   if (p.rooms.length) lines.push('', 'And these rooms, for projects that need several of them:', ...p.rooms.map(r => `  🚪 ${r.name}: ${r.members.join(', ')}`));
   if (p.passed.length) lines.push('', 'Newer, but in Downloads, so your own version is taken. If you want one of these, put it where yours is:', ...some(p.passed.map(f => f.path)));
   if (s.private.length) lines.push('', `${many(s.private.length, 'file')} may hold a password or a key and ${s.private.length === 1 ? 'is' : 'are'} left out.`, ...(all ? s.private.map(f => `      ${f}`) : []));
+  const keys = tellKeys(s.keys ?? [], all ? Infinity : 10);
+  if (keys) lines.push('', keys);
   if (p.tidy.length) lines.push('', `Loose copies in Downloads, on the Desktop or in the home folder that can be moved aside:`, ...some(p.tidy.map(f => f.path)));
   return lines.join('\n');
 }

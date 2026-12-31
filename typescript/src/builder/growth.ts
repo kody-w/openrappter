@@ -3,11 +3,11 @@ import { promisify } from 'node:util';
 import { findingId } from '../findings/index.js';
 import { workList } from '../findings/pack.js';
 import { cap } from '../lan/repos.js';
-import { buildState, isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
+import { buildState, growthsTurn, isFailOnMain, isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
 
 /**
  * A step of growth: something OpenRappter does not do yet and should, chosen by somebody who looks at the goal (docs/growth.md), as
- * a file growth/<name>.md on main. The builder takes one when nothing is broken. It is read from what is installed, which is a commit
+ * a file growth/<name>.md on main. The builder takes one when nothing is broken, and after every third fault. It is read from what is installed, which is a commit
  * of main: more people can write an issue, a comment or a branch.
  */
 const place = 'growth/', most = 8000;
@@ -38,14 +38,17 @@ export async function steps(root: string): Promise<Step[]> {
   } catch { return []; }
 }
 
-/** What it would build now. What is broken comes first; a step of growth waits until nothing is, until the owner allowed them, and
- * until the one before it is merged or closed. */
+/** What it would build now. What is broken comes first; a step of growth waits until nothing is or it has its turn (growthsTurn), until
+ * the owner allowed them, and until the one before it is merged or closed. A test that fails on main itself goes before growth until it was tried. */
 export async function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Promise<Job | undefined> {
-  const broken = () => next<Job>(workList(home, set.faults, now), s);
-  const mayGrow = () => set.grow && !openPulls(s).some(([id, a]) => isStep(id, a));
-  const fault = broken();
-  if (fault || !mayGrow()) return fault;
+  const look = () => {
+    const faults = workList(home, set.faults, now), fault = next<Job>(faults, s);
+    return { fault, wait: !set.grow || openPulls(s).some(([id, a]) => isStep(id, a)) || !!fault && (!growthsTurn(s) || !!next(faults.filter(isFailOnMain), s)) };
+  };
+  const first = look();
+  if (first.wait) return first.fault;
   const grown = (await steps(root)).flatMap(step => 'job' in step ? [step.job] : []);
   s = buildState(home); // While those were read, a fault can have been noted and a pull request opened.
-  return broken() ?? (mayGrow() ? next(grown, s) : undefined);
+  const { fault, wait } = look();
+  return (wait ? undefined : next(grown, s)) ?? fault;
 }

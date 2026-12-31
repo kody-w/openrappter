@@ -30,7 +30,7 @@ export function registerBuilderCommand(program: Command): void {
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
     .option('--proven', 'With --merge: also what ran on a live throwaway member, in the places such a run tries')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
-    .option('--grow', 'When nothing is broken, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
+    .option('--grow', 'When nothing is broken, and after every third fault, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
     .action(async (opts: { merge?: boolean; proven?: boolean; pack?: boolean; grow?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;

@@ -160,5 +160,6 @@ it('shows help for help, and says the rest', () => {
   expect(helpWords(['tools', '--json', 'run', 'Memory', 'list'], program)).toEqual(['tools', 'run', 'Memory', 'list']);
   expect(helpWords(['tools', '--json', 'list'], program)).toEqual(['tools', 'list', '--json']);
   expect(helpWords(['tools', '--json'], program)).toEqual(['tools', '--json']);
-  for (const words of [['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
+  for (const folder of ['/work/my notes', './work', '..', '.', 'work/notes', 'C:\\work']) expect(helpWords(['estate', folder], program)).toEqual(['estate', 'look', '--in', folder]);
+  for (const words of [['estate'], ['estate', 'build'], ['estate', 'lok'], ['estate', 'ask', 'helper', 'what is in /tmp?'], ['help', 'me', 'move', 'house'], ['help', 'lease', 'me', 'a', 'car'], ['help me'], ['lease'], []]) expect(helpWords(words, program)).toEqual(words);
 });

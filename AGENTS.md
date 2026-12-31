@@ -1,5 +1,7 @@
 # Working side by side
 
+Before changing a part, read [the map](CLAUDE.md#the-map): what each level is for, and what was tried and settled.
+
 Follow [Side by side](docs/side-by-side.md): open a bench before editing,
 read the other workers' intentions, and use your own worktree. Lease the
 live gateway before using it for a build round. Close with a note.

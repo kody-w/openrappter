@@ -277,13 +277,17 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('takes back with /undo what the AI changed, question by question, and tells the AI', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'undo-')), path = join(dir, 'a.txt'), shell = new ShellAgent(), seen: unknown[] = []; const now = () => existsSync(path) ? readFileSync(path, 'utf8') : null;
-    const getResponseStreaming = vi.fn(async (asked: string) => { if (asked === 'one') await shell.execute({ action: 'write', path, content: 'one' }); if (asked === 'two') await shell.execute({ action: 'edit', path, old_text: 'one', new_text: 'two' }); return answer('ok'); });
+    const getResponseStreaming = vi.fn(async (asked: string) => { if (asked === 'one') await shell.execute({ action: 'write', path, content: 'one' }); if (asked === 'two') await shell.execute({ action: 'edit', path, old_text: 'one', new_text: 'two' }); return answer(`Answer to ${asked.split('\n').at(-1)}`); });
     try {
-      const { out } = await talk(async type => { for (const text of ['one', 'two', 'three', '/undo', '/undo', '/undo', 'go on']) { await type(`${text}\r`); await new Promise(done => { setTimeout(done, 60); }); seen.push(now()); } }, { getResponseStreaming });
+      const { out } = await talk(async (type, screen) => {
+        for (const [text, says] of [['one', 'Answer to one'], ['two', 'Answer to two'], ['three', 'Answer to three'], ['/undo', 'As before: '], ['/undo', 'Removed, because it was new: '], ['/undo', 'nothing to take back'], ['go on', 'Answer to go on']]) {
+          await type(`${text}\r`); await vi.waitFor(() => { expect(screen()).toContain(says); }, 10_000); await type(''); seen.push(now()); // However slow the computer is.
+        }
+      }, { getResponseStreaming });
       expect(seen).toEqual(['one', 'two', 'two', 'one', null, null, null]); expect(out).toContain('nothing to take back');
       expect(getResponseStreaming.mock.calls.at(-1)![0]).toMatch(/took_back_your_changes>\nAs before: .*a\.txt.*Removed, because it was new: .*a\.txt.*go on$/s);
     } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+  }, 30_000);
 
   it('never lets an answer or a tool steer the terminal', async () => {
     const { out, names } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {

@@ -6,6 +6,7 @@
  * lan/model.ts). As a backup the cloud is asked first; when its credits are used up, it is closed for a while, cannot be
  * reached or was never signed in to, the same question goes here, tools included. The cloud's sign-in is never sent to it.
  */
+import { localSettings } from './local-settings.js';
 import { ModelClosedError } from './model-closed.js';
 
 export interface LocalModelOptions {
@@ -42,11 +43,14 @@ export function cloudIsOut(error: unknown): string | null {
 }
 
 /** Whole words of the name only: "democracy" is no OCR. */
-const notForTalk = /(?:^|[-_.: ])(?:embed\w*|rerank\w*|whisper\w*|clip|tts|\w*ocr\d*|moderation)(?=$|[-_.: ])/i;
+const notForTalk = /(?:^|[-_.: @])(?:embed\w*|rerank\w*|whisper\w*|\w*clip\d*|\w*tts\d*|\w*ocr\d*|moderation)(?=$|[-_.: @])/i;
 /** Ollama lists models of its cloud among the others. Whoever takes one sends questions out. */
 export const inCloud = (model: string) => /[:-]cloud$/i.test(model);
 /** Models of a server that can hold a conversation, by their names, and run there. A name can be the path of a file: its folders say nothing. */
 export const talkers = (models: string[]) => models.filter(m => !inCloud(m) && !notForTalk.test(m.split(/[\\/]/).at(-1)!));
+
+/** For a shell: a computer can be called Kim's Mac. */
+const word = (text: string) => /^\w[\w.:/@+-]*$/.test(text) ? text : `"${text.replace(/["$`\\]/g, '\\$&')}"`;
 
 export class LocalModel {
   readonly only: boolean;
@@ -84,7 +88,7 @@ export class LocalModel {
     const model = this.wanted ? list.find(m => m.id === this.wanted || m.id === `${this.wanted}:latest`)
       : list.find(m => talkers([m.id]).length) ?? list.find(m => !inCloud(m.id));
     if (!model) throw new Error(this.wanted ? `it does not offer ${this.wanted}` : !list.length ? 'it offers no model'
-      : `it offers only models of a cloud (${list.map(m => m.id).slice(0, 5).join(', ')}). To send your questions there: ${process.env.OPENRAPPTER_LOCAL_URL ? 'set OPENRAPPTER_LOCAL_MODEL to one of these' : `raptr local use ${this.url} --model ${list[0].id}`}`);
+      : `it offers only models of a cloud (${list.map(m => m.id).slice(0, 5).join(', ')}). To send your questions there: ${process.env.OPENRAPPTER_LOCAL_URL ? 'set OPENRAPPTER_LOCAL_MODEL to one of these' : `raptr local use ${word(this.url)} --model ${word(list[0].id)}${localSettings()?.only ? ' --only' : ''}`}`);
     return (this.chosen = { model: model.id, bytes: Math.min(MOST_BYTES, (model.tokens ?? USUAL_TOKENS) * BYTES_PER_TOKEN) });
   }
 

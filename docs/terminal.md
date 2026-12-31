@@ -31,8 +31,10 @@ While a command you allowed runs, the last lines it printed stand under it. Ctrl
 
 It changes who looks at a command that would have asked you:
 
-1. **Fixed rules come first, and no AI can talk its way past them.** Always yours to answer: deleting folders (other than caches and builds that tools make again), working as the administrator, `git push` within a longer command and whatever throws work away in git, publishing, services such as `gh` or `aws`, other computers, sending something out, sign-ins and keys, settings of this computer, of git or of its AIs, and whatever hides what it does.
-2. **Then the model that works here is asked anew**, with what you typed, what it did since, and the command. It never sees a web page or what a command printed: that is where somebody else's words could come in. Only a clear yes counts. Doubt, a mistake or no answer within 30 seconds is a question to you, as before.
+1. **Fixed rules come first, and what they catch no AI can say yes to.** They read a command as a shell does. Yours to answer: deleting folders (other than caches and builds that tools make again), deleting or writing over a file that is there and that the AI did not make, unless you named it, working as the administrator, throwing work away in git or pushing it, publishing and deploying, services such as `gh` or `aws`, other computers, sending something out, sign-ins and keys, settings of this computer, of git or of its AIs, and whatever cannot be read off the command.
+2. **Then the model that works here is asked anew**, with what you typed, the steps so far, which of them failed or got your no, and the command. What you pasted is marked as such, and allows nothing. It never sees a web page or what a command printed: that is where somebody else's words could come in. Only a clear yes counts. Doubt, a mistake or no answer within 30 seconds is a question to you, as before.
+
+The rules know the usual forms of a command. No list knows them all, and a program can do anything whatever it is called, so the second look has to catch the rest.
 
 It is the model you chose with `/model`. When a model on your own machines answers in its place, or is the only one, every command asks as before. Each look is one more short question to that model.
 

@@ -178,7 +178,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
   /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
-  const wishes: string[] = [], did: string[] = [], unasked = new Set<string>();
+  const wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
   /** The settings let it ask nobody, so nothing that would ask runs. */
   const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
@@ -187,7 +187,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (fine.has(command)) return true;
     if (auto.on && !never) {
       const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
-      const said = await mayRunAlone(command, { folder: cwd, person: wishes, done: did.filter((one, at) => at < did.length - 1 || !one.includes(JSON.stringify(command))) }, (messages, signal) => assistant.askAside(messages, signal), stop);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
       if (busy?.doing === 'Looking it over') busy.doing = was;
       if (turn.over) return undefined;
       if (stop.aborted) return false;
@@ -297,7 +297,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
+  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; // What was allowed there is not allowed here.
+    asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
   const hand = (args: string[]) => new Promise<void>(done => {
@@ -325,7 +326,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     switch (command.toLowerCase()) {
       case '': case 'help': case '?': say(HELP); return false;
       case 'quit': case 'exit': case 'q': return true;
-      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); wishes.length = did.length = 0; beside = ''; got = []; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
+      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); beside = ''; got = []; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
       case 'resume': {
         const all = kept(home).chats.filter(one => one.id !== chat.id), here = all.filter(one => one.cwd === cwd), list = (here.length ? here : all).slice(0, 9);
         const one = list[Number(told) - 1];
@@ -394,7 +395,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
-    wishes.push(typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
+    // Somebody else may have written what was pasted.
+    let own = typed; for (const text of [...line.pasted].sort((a, b) => b.length - a.length)) if (own.includes(text)) { own = own.replaceAll(text, '[pasted text]'); pasted.push(text); }
+    wishes.push(own); held = 0; questions++; got = []; todo = []; asked ||= typed;
     const { text, read } = withFiles(told, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = `${beside ? `${beside}\n` : ''}${text}${plan.on ? `\n\n${PLAN}` : ''}`;
@@ -412,10 +415,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const hear: Hear = ({ tool: called, args, result, failed }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); did.push(JSON.stringify({ tool, args })); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);
+        did.push(JSON.stringify(saidNo(it) ? { the_person_said_no_to: args } : { tool, args, ...(failed || notRun(it) ? { failed: true } : {}) }));
         if (notRun(it) && !saidNo(it)) held++;
         // A change is shown at once and whole, after what was done before it.
         if (isChange(it) && !failed && !calls.some(other => other.result === undefined)) {

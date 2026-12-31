@@ -34,7 +34,10 @@ export class Line {
   sent(words: string): string[] { return [...new Set([...this.earlier].reverse())].filter(one => one.toLowerCase().includes(words.toLowerCase())).slice(0, 50); }
   insert(text: string) { this.put(graphemes(text)); }
   private put(letters: string[]) { this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
+  /** All that was pasted, for whoever has to tell it from what was typed. */
+  readonly pasted = new Set<string>();
   private paste(text: string) {
+    if (text.trim().length >= 12) this.pasted.add(text.trim());
     if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
   }
   private fold(text: string): string {

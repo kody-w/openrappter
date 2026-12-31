@@ -39,6 +39,10 @@ export class ReminderAgent extends BasicAgent {
     if (action === 'remove') {
       const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];
       if (named && !meant.length) return say('error', { message: `There is no such ${named.kind}.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
+      if (named?.every && meant.length > 1) {
+        for (const one of meant) dropReminder(one.id);
+        return say('success', { message: `I will not remind you of these:\n${meant.map(one => `- ${spoken(new Date(one.due))}: ${one.what}`).join('\n')}` });
+      }
       if (meant.length > 1) return say('error', { message: `Which one? Nothing was taken away yet:\n${meant.map(one => `- ${spoken(new Date(one.due))}: ${one.what} (${one.id})`).join('\n')}\nSay: Reminder remove ${meant[0].id}` });
       const it = meant[0] ?? here.find(one => one.id === id?.trim().toLowerCase());
       if (!it) return say('error', { message: `${id ? `There is no reminder ${id}` : 'Which one?'}${here.length ? `. There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : '. None is set.'}` });

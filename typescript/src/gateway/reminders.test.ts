@@ -270,6 +270,23 @@ describe('a reminder', () => {
       'give me a timer for the web', 'wake me when it is done', 'set the timer of the oven', 'set a timer for 5 to 10 minutes', 'set a timer for 7 am', 'how do I set a timer for 5 minutes', 'the 5 minute timer did not work', 'the 5 minute timer', 'the timer for 5 minutes']) expect([words, timerFrom(words, now)]).toEqual([words, undefined]);
   });
 
+  it('takes all of them away when the sentence says so', async () => {
+    const say = (words: string) => asked(words, tools), left = () => reminders().map(it => it.what).sort();
+    for (const words of ['delete all reminders', 'cancel all my reminders', 'remove all of my reminders please']) {
+      await say('remind me tomorrow at 9 to call Sam'); await say('set a timer for 5 minutes');
+      const said = await say(words);
+      expect(said, words).toContain('I will not remind you of these:'); expect(said).toContain('call Sam'); expect(said).toContain('time is up');
+      expect(left()).toEqual([]);
+    }
+    expect(await say('delete all reminders')).toContain('There is no such reminder');
+    await say('remind me tomorrow at 9 to call Sam'); await say('remind me tomorrow at 10 to call the bank'); await say('set a timer for 5 minutes'); await say('set a timer for 9 minutes');
+    await say('cancel all timers'); expect(left()).toEqual(['call Sam', 'call the bank']);
+    await askedIn.run(kim, async () => { await say('delete all reminders'); }); // Another chat has none of these.
+    expect(left()).toEqual(['call Sam', 'call the bank']);
+    for (const words of ['delete all reminders from the code', 'remove all the reminder emails', 'do not delete all reminders']) expect(await say(words), words).toBeUndefined();
+    await say('cancel all reminders about the bank'); expect(left()).toEqual(['call Sam']);
+  });
+
   it('sets and cancels a timer in plain words, and takes nothing away that is not certain', async () => {
     const say = (words: string) => asked(words, tools), left = () => reminders().map(it => it.what).sort();
     expect(await say('set a timer for 15 minutes')).toContain('time is up (15 minutes)'); expect(await say('set an alarm for 7 am')).toContain('Do not count on it to wake you.');

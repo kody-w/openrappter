@@ -231,11 +231,11 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
 }
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of|is|it)$/.test(word));
-/** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant. Undefined when it is no such sentence. */
-export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[] } | undefined {
+/** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant, and whether the sentence says "all". Undefined when it is no such sentence. */
+export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[]; every: boolean } | undefined {
   // "Cancel the 5 minute timer" is "cancel the timer for 5 minutes".
   const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, '').replace(new RegExp(`\\b(the|my|that) (${LONG}) timer$`, 'i'), '$1 timer for $2');
-  const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off)(?: (?:all )?(?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
+  const it = new RegExp(String.raw`${PLEASE}(?:cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
   if (!it) return;
   const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
   if (it.rest && !wanted.length) return; // "The timer from firing twice".
@@ -245,7 +245,7 @@ export function cancels(message: string, all: Reminder[], now = new Date()): { k
   const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); 
     if (minutes) return Math.abs((due.getTime() - Date.parse(one.set)) / 60_000 - minutes) < 0.5; // For how long it was set, not a number that stands in it.
     return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && due.getTime() === time.getTime(); });
-  return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant }; // None of that kind is set, so it is about something else.
+  return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant, every: !!it.every }; // None of that kind is set, so it is about something else.
 }
 
 /** Of "remind me to call the bank", with no time in it: what to do. */

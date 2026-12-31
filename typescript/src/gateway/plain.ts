@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { elsewhere as fromElsewhere } from './elsewhere.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { askedIn, cancels, isReminder, reminders, spoken, timerFrom } from './reminders.js';
@@ -146,11 +148,59 @@ export const howTo = (tools: Tools) => [...tools].map(([name, agent]) => {
   return `- ${name}${actions.length ? ` ${actions.slice(0, 6).join('|')}` : ''}${needs.length === 1 ? ` <${needs[0]}>` : needs.map(n => ` ${n}="…"`).join('')}`;
 }).join('\n');
 
+/** "Weather tomorrow in the morning", "for my trip", "for hiking": a time or a purpose, for the AI. "The Hague" and "the Bronx" are places. */
+const NO_PLACE = /^(?:[Tt]he (?![Hh]ague)\p{Ll}|(?:[Mm]y|[Oo]ur|[Yy]our|[Hh]is|[Hh]er|[Tt]heir|[Tt]his|[Tt]hat|an?) \p{Ll}|(?:me|us|here|home|now|work|school|general|golf|travel|hiking|running|biking|cycling|camping|fishing|swimming|sailing|walking|skiing|driving|flying|gardening)$)/u;
+
+/** "For Friday", "tomorrow night in Oslo". Friday Harbor is a place. */
+const A_TIME = /^(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: (?:morning|afternoon|evening|night))?(?: in\b.*)?$/i;
+
+/** Sentences that can mean only one thing, done without an AI. They only look. */
+export async function meant(message: string, agents: Tools): Promise<string | undefined> {
+  const text = said(message);
+  // The clock and the disk of this computer know it better than any AI.
+  const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
+    : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'
+    : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space' : undefined;
+  if (fact && agents.has('ThisComputer')) {
+    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
+    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown } } | null).catch(() => null);
+    if (fact !== 'space' && typeof it?.now === 'string' && typeof it.time_zone === 'string') return `It is ${fact === 'day' ? it.now.replace(/(\d{4}).*$/, '$1') : `${it.now} (${it.time_zone})`}.`;
+    if (fact === 'space' && typeof it?.disk?.free_gb === 'number' && typeof it.disk.total_gb === 'number') return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
+  }
+  const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
+  if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
+  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:for\s+)?(?:today|now|right now|tonight|(?<before>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?\s+(?:in|for)\s+(?<where>[\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:for\s+)?(?:today|now|right now|tonight|(?<after>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text.replace(/\s+/g, ' '))?.groups;
+  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place.where) && !NO_PLACE.test(place.where) && !A_TIME.test(place.where)) return agents.get('Weather')!.execute({ place: place.where, ...(place.before || place.after ? { days: 7 } : {}) }); // So that the day asked for is among them.
+  if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
+    return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
+  return undefined;
+}
+
 /** In the main chat, where a message can come from others too: only what looks, and its own memory. */
 const CHAT: Record<string, string[] | undefined> = { ThisComputer: [], Memory: ['remember', 'recall', 'list'], Cron: ['list', 'status'], Weather: [], Reminder: ['set', 'list', 'remove'] };
 const NO_AI = '(No AI answers right now. I did this without one.)';
+/** What it says of itself when no AI answers. Each line is something to type that works then. */
+export const ALONE = /^\s*(?:help|help me|i need help|what can you do(?: (?:without|with no) (?:an )?(?:ai|a\.i\.|model))?|what works without (?:an )?ai|what do you do|who are you|what are you)[?.!\s]*$/i;
+/** The same in a chat, where fewer things are done. Every line is done by plainChat() itself. */
+function whatWorks(agents: Tools): string {
+  const try_ = ([['ThisComputer', 'how is this computer?'], ['WeekNote', 'what needs me?'], ['Memory', 'remember: the spare key is with Alex'], ['Memory', 'what do you remember about the spare key?'], ['Memory', 'add milk to my shopping list'],
+    ['Reminder', 'set a timer for 5 minutes'], ['Reminder', 'remind me tomorrow at 9 to call the bank'], ['Weather', 'weather in Paris, France']] as const).filter(([tool]) => agents.has(tool) && !(tool === 'WeekNote' && fromElsewhere())).map(([, words]) => words as string);
+  return `No AI answers right now, so I cannot think things over. These work without one:\n${[...try_, 'what is 15% of 80?'].map(words => `- ${words}`).join('\n')}\n\nAnything else you ask is kept, and answered when an AI is there again.`;
+}
 export async function plainChat(text: string, agents: Tools): Promise<string | undefined> {
-  const did = await asked(text, agents) ?? await basics(text, agents);
+  // Who it is, the AI tells better. "Help me" from somebody else in a chat is meant for a person or for the AI.
+  if (ALONE.test(text) && !/(?:who|what) are you/i.test(text) && !(fromElsewhere() && /help me|need help/i.test(text))) return whatWorks(agents);
+  // The time, the date, the room on the disk and the weather. Not what lies in a folder: others can ask here too.
+  const look = async () => {
+    const it = await meant(text, new Map([...agents].filter(([name]) => name !== 'Shell'))).catch(() => undefined);
+    // What did not work is better kept for when there is an AI again. Only the place can be asked for at once.
+    try { const { status, message } = JSON.parse(it ?? '') as { status?: unknown; message?: unknown }; if (status === 'error') return String(message).startsWith('Which place?') ? String(message).replace(/raptr ("[^"]+")/g, '$1') : ''; } catch { /* Told in plain words. */ }
+    return it && readable(it);
+  };
+  // First what is certain: "weather in Oslo" is also the name of a tool with a place called "in Oslo".
+  const seen = await look();
+  if (seen === '') return; // It was meant, and failed: asked once more, a network that hangs would take as long again.
+  const did = seen ?? await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 
@@ -270,6 +320,7 @@ const USUAL: [RegExp, string, Record<string, unknown>?][] = [
   [new RegExp(`^(?:clean|clean up|tidy up|tidy) ${MACHINE}$|^(?:free up|free|make) (?:some |more )?(?:disk )?(?:space|room)(?: on ${MACHINE}| on (?:my|the) disk)?$|^(?:my|the) disk is (?:almost |nearly )?full$`, 'i'), 'CleanUp'],
   [/^(?:what needs (?:me|my (?:attention|answer|ok|yes))|(?:is there |does )?(?:anything|something) (?:that )?(?:needs?|waits?|waiting) (?:for )?me|is (?:anything|something) waiting for me|what(?:'s|’s| is) waiting for me)$/i, 'WeekNote', { action: 'waiting' }],
   [/^(?:(?:which|what) (?:version|build) (?:are you|do i have|is this|of (?:open)?rappter (?:is this|do i have))|are you up to date|is there an update|is there a new(?:er)? version)$/i, 'Update', { action: 'check' }],
+  [new RegExp(`^(?:am i|are we|is ${MACHINE}) (?:still )?(?:online|offline|connected(?: to the internet)?)$|^(?:is|does) (?:the|my) (?:internet|wi-?fi|(?:internet )?connection) (?:working|work|down|up|ok|okay)$|^(?:do i|do we) have (?:an )?internet(?: connection)?$|^is there (?:an )?internet(?: connection)?$`, 'i'), 'ThisComputer', { action: 'online' }],
 ];
 const usual = (text: string) => { const words = said(text).replace(/^(?:can|could) you (?:please )?|,? please$/gi, ''); return USUAL.find(([one]) => one.test(words)); };
 

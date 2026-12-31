@@ -36,17 +36,25 @@ pub fn unread(came: Option<Duration>) -> bool { came.is_some_and(|t| t < UNREAD)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept { No, Stays, GoesOn }
 
+/// The cards of one sign-in: finding the mind, asking, and its code.
+fn step(id: &str) -> bool { matches!(id, "creature:mind" | "creature:sign-in" | "creature:signing-in" | "creature:tools") }
+
+/// How many other questions wait behind the card on screen. The steps of a sign-in are one question.
+pub fn more(shown: &Need, asking: &[String]) -> usize {
+    let one = |id: &str| if step(id) { "creature:sign-in".to_string() } else { id.to_string() };
+    asking.iter().map(|id| one(id)).filter(|id| *id != one(&shown.id)).collect::<std::collections::BTreeSet<_>>().len()
+}
+
 /// While the person looks at a card that still waits for them, no other card is drawn in its place, also not right after a
 /// press on it. It goes into the view itself, so that it is drawn again when its words or its size changed.
 /// A sign-in goes on where it began: after "Sign in" comes its code, or why it failed, and no "Allow" of another card.
 pub fn keep(view: &mut CreaturePresentation, shown: Option<&Need>, looking: bool) -> Kept {
     let (Some(s), Some(next)) = (shown.filter(|_| looking), view.need.as_ref()) else { return Kept::No };
     if next.id == s.id { return Kept::No; }
-    let step = |n: &Need| matches!(n.id.as_str(), "creature:mind" | "creature:sign-in" | "creature:signing-in" | "creature:tools");
     let waits = view.waiting.contains(&s.id);
     let (card, kept) = match view.own.as_ref() {
         Some(own) if own.id == s.id => (own.clone(), Kept::Stays),
-        Some(own) if !waits && step(s) && step(own) => (own.clone(), Kept::GoesOn),
+        Some(own) if !waits && step(&s.id) && step(&own.id) => (own.clone(), Kept::GoesOn),
         _ if waits => (s.clone(), Kept::Stays),
         _ => return Kept::No,
     };
@@ -118,6 +126,15 @@ mod tests {
     fn a_press_right_after_a_card_came_is_not_meant_for_it() {
         assert!(unread(Some(Duration::ZERO)) && unread(Some(Duration::from_millis(499))));
         assert!(!unread(Some(UNREAD)) && !unread(None));
+    }
+    #[test]
+    fn the_questions_behind_a_card_are_counted_and_a_sign_in_is_one() {
+        let card = |id: &str| -> Need { serde_json::from_value(serde_json::json!({"id": id, "title": id, "opts": []})).unwrap() };
+        let asking = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        assert_eq!(more(&card("a"), &asking(&["a"])), 0);
+        assert_eq!(more(&card("a"), &asking(&["b", "a", "c"])), 2);
+        assert_eq!(more(&card("creature:signing-in"), &asking(&["creature:mind", "creature:signing-in"])), 0);
+        assert_eq!(more(&card("a"), &asking(&["a", "creature:mind", "creature:signing-in"])), 1);
     }
     #[test]
     fn a_new_card_waits_while_one_is_on_screen() {

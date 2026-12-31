@@ -99,3 +99,21 @@ fn show_puts_a_checked_file_in_line_for_the_card_once() {
     assert_eq!(missing.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&h);
 }
+
+/// All of the chat page is one function, where a second `var` of the same name quietly takes the first one's place: the example
+/// questions in the box once became "undefined" that way.
+#[test]
+fn the_chat_page_gives_no_name_twice() {
+    let page = include_str!("../ui/chat.html");
+    let mut seen = std::collections::BTreeSet::new();
+    for line in page.lines() {
+        let mut names = vec![];
+        if let Some(rest) = line.strip_prefix("  function ") { names.push(rest.split('(').next().unwrap_or("")); }
+        if line.starts_with("  var ") {
+            let parts: Vec<_> = line.split(" = ").collect();
+            names.extend(parts[..parts.len() - 1].iter().filter_map(|p| p.rsplit_once(' ').filter(|(before, _)| before.ends_with("var") || before.ends_with(',')).map(|(_, name)| name)));
+        }
+        for name in names { assert!(seen.insert(name), "{name} is declared twice"); }
+    }
+    assert!(seen.len() > 100 && seen.contains("ASKS"), "the page is written another way now: {}", seen.len());
+}

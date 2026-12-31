@@ -95,10 +95,6 @@ function fingerprint(payload: Payload) {
 
 /** It is what was asked for, whole, and has a key in it. */
 export class KeyHeld extends Error { constructor(name: string) { super(`${name} holds a key, so it stays where it is`); } }
-export function carriesKey(payload: unknown) {
-  const { bytes, files } = z.object({ bytes: z.string().optional(), files: z.record(z.string(), z.string()).optional() }).safeParse(payload).data ?? {};
-  return [...(bytes === undefined ? [] : [bytes]), ...Object.values(files ?? {})].some(b => holdsKey(Buffer.from(b, 'base64').toString()));
-}
 export function verify(i: Item, input: unknown) {
   const payload = i.kind !== 'skill' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);

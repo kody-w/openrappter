@@ -523,6 +523,10 @@ fn a_card_still_waits_while_it_talks_and_behind_another() {
     let mut state = ready();
     state.send(Ev::NeedsChanged(vec![card("b"), card("a")]));
     assert_eq!(state.presentation.waiting, ["b", "a"]);
+    let mut idea = card("idea"); idea.source = Some("habit".into());
+    state.send(Ev::NeedsChanged(vec![card("b"), idea, card("a")]));
+    assert!(state.presentation.waiting.contains(&"idea".to_string()) && state.presentation.asking == ["b", "a"], "a suggestion asks for no answer");
+    state.send(Ev::NeedsChanged(vec![card("b"), card("a")]));
     state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
     assert!(state.presentation.need.is_none() && state.presentation.waiting == ["b", "a"]);
     state.send(Ev::Later(card("a")));

@@ -42,6 +42,10 @@ export class ReminderAgent extends BasicAgent {
       return say('success', { message: those.length ? `${day === 'today' ? 'Today' : 'Tomorrow'} I will remind you:\n${those.map(({ one, when: at }) => `- ${at.getTime() <= Date.now() ? `was due ${spoken(at)}, not said yet` : `at ${time(at)}`}: ${one.what} (${one.id})`).join('\n')}`
         : `No reminder is set for ${day === 'today' ? 'the rest of today' : 'tomorrow'}.${first ? ` The next one: ${spoken(new Date(first.due))}, ${first.what}` : ''}` });
     }
+    if (action === 'list' && (what === 'timer' || what === 'alarm')) { // How long is left.
+      const those = here.filter(one => one.kind === what);
+      return say('success', { message: those.length ? those.map(one => `${one.what}: ${spokenOf(one)}${Date.parse(one.due) > Date.now() ? `, in ${spanOf(Date.parse(one.due) - Date.now())}` : ''} (${one.id})`).join('\n') : `No ${what} is set.` });
+    }
     if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spokenOf(it)}${it.kind === 'timer' && Date.parse(it.due) > Date.now() ? `, in ${spanOf(Date.parse(it.due) - Date.now())}` : ''}: ${it.what} (${it.id})`).join('\n')}\n\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
     if (action === 'remove') {
       const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];

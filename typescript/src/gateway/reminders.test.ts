@@ -363,8 +363,8 @@ describe('a reminder', () => {
   it('tells how long is left', async () => {
     const ask = async (words: string) => { const did = await reminded(words, tools); return did && JSON.parse(did).message as string; };
     await say({ action: 'set', query: 'set a timer for 90 minutes' }); await say({ action: 'set', query: 'remind me at 4pm to feed the cat' }); vi.setSystemTime(new Date(2026, 11, 29, 14, 30, 20));
-    for (const words of ['how long is left on my timer?', 'how much time is left on my timer', 'how much time do I have left on my timer?', 'when does my timer end?', 'when will my timer go off']) expect(await ask(words), words).toContain('- today at 3:50 PM, in 1 hour and 20 minutes: time is up');
-    expect(await ask('my reminders')).toContain('- today at 4:00 PM: feed the cat');
+    for (const words of ['how long is left on my timer?', 'how much time is left on my timer', 'how much time do I have left on my timer?', 'when does my timer end?', 'when will my timer go off']) expect(await ask(words), words).toMatch(/^time is up \(90 minutes\): today at 3:50 PM, in 1 hour and 20 minutes \([0-9a-f]{6}\)$/); expect(await ask('how long is left on my alarm?')).toBe('No alarm is set.');
+    expect(await ask('my reminders')).toContain('- today at 4:00 PM: feed the cat'); expect(await ask('my timers')).toContain('- today at 3:50 PM, in 1 hour and 20 minutes: time is up');
     for (const words of ['how long is the timer function?', 'how much time is left on the download', 'when does the timer event fire in this code?']) expect(await ask(words), words).toBeUndefined();
   });
 

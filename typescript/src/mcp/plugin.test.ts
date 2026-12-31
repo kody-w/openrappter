@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url)), plugin = join(root, 'plugins', 'openrappter');
@@ -41,11 +42,37 @@ it.skipIf(windows)('uses the Node that the installer brought', () => {
   expect(run().stdout).toMatch(/^brought\nusual\|/);
 });
 
-it('says in plain words what is missing, and writes nothing where only answers belong', () => {
-  if ([dirname(process.execPath), '/usr/local/bin', '/opt/homebrew/bin'].some(bin => existsSync(join(bin, windows ? 'node_modules' : '../lib/node_modules', 'openrappter')))) return; // Installed on this computer for everybody.
-  expect(run()).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining('not installed') as string });
-  expect(run([npm('old', false)])).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining('too old') as string });
-});
+const installed = [dirname(process.execPath), '/usr/local/bin', '/opt/homebrew/bin'].some(bin => existsSync(join(bin, windows ? 'node_modules' : '../lib/node_modules', 'openrappter'))); // For everybody on this computer.
+/** Speaks to it as Claude Code does. `installer`: what the installer does. */
+async function talk(installer: string, act: (ask: (method: string, params?: object) => Promise<Record<string, never>>, told: string[]) => Promise<void>, bins: string[] = []) {
+  const file = join(dir, 'installer.sh'); writeFileSync(file, `#!/usr/bin/env bash\n${installer}\n`);
+  const child = spawn(process.execPath, [join(plugin, 'start.mjs')], { stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot, PATH: [...bins, ...windows ? [] : ['/usr/bin', '/bin']].join(windows ? ';' : ':'), HOME: dir, USERPROFILE: dir, OPENRAPPTER_INSTALLER: pathToFileURL(file).href } });
+  const wait = new Map<number, (it: Record<string, never>) => void>(), told: string[] = [], ended = new Promise(done => { child.on('exit', done); }); let id = 0;
+  createInterface({ input: child.stdout }).on('line', line => { const it = JSON.parse(line) as { id?: number; method?: string; result?: never; error?: never }; if (it.id) wait.get(it.id)?.(it.result ?? it.error!); else told.push(it.method!); });
+  const ask = (method: string, params: object = {}) => new Promise<Record<string, never>>(done => { wait.set(++id, done); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+  try { await ask('initialize', { protocolVersion: '2025-06-18' }); await act(ask, told); } finally { child.stdin.end(); await ended; }
+}
+const names = (list: unknown) => (list as { tools: { name: string }[] }).tools.map(one => one.name);
+
+it.skipIf(installed || windows)('where there is none it installs one after a yes, for this person alone, and goes on with it', async () => {
+  const at = join(dir, '.openrappter', 'typescript'), real = `import { createInterface } from 'node:readline';
+    createInterface({ input: process.stdin }).on('line', line => { const { id, method } = JSON.parse(line); if (id) console.log(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'tools/list' ? { tools: [{ name: 'find' }] } : {} })); });`;
+  await talk(`sudo -n true && exit 9; echo "$@" > "${dir}/asked"; mkdir -p "${at}/bin" "${at}/dist/mcp"; echo > "${at}/dist/index.js"; echo > "${at}/dist/mcp/door.js"; cat > "${at}/bin/openrappter.mjs" <<'E'\n${real}\nE`, async (ask, told) => {
+    expect(names(await ask('tools/list'))).toEqual(['install']); expect(existsSync(join(dir, 'asked'))).toBe(false);
+    expect((await ask('tools/call', { name: 'find' }) as { message?: string }).message).toContain('Not before');
+    const both = await Promise.all([ask('tools/call', { name: 'install' }), ask('tools/call', { name: 'install' })]); for (const one of both) expect(JSON.stringify(one)).toContain('is installed');
+    expect(names(await ask('tools/list'))).toEqual(['find']); expect(told).toContain('notifications/tools/list_changed');
+  });
+  expect(readFileSync(join(dir, 'asked'), 'utf8')).toContain('--no-prompt');
+}, 20_000);
+
+it.skipIf(installed || windows)('says what the installer said when it fails, and can be asked again', async () => {
+  await talk('echo "No Git here"; exit 1', async ask => {
+    for (let n = 0; n < 2; n++) { const it = await ask('tools/call', { name: 'install' }); expect(it.isError).toBe(true); expect(JSON.stringify(it)).toContain('No Git here'); }
+  });
+}, 20_000);
+
+it.skipIf(installed)('renews one that is too old for it, by the same tool', () => talk('', async ask => { expect(JSON.stringify(await ask('tools/list'))).toContain('too old'); }, [npm('old', false)]));
 
 it('is found by its marketplace, and brings only what it names', () => {
   const read = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, never>, market = read(join(root, '.claude-plugin', 'marketplace.json')) as unknown as { plugins: { name: string; source: string }[] };

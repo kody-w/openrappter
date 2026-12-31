@@ -25,6 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
+import { asChat, forChat } from './chat-may.js';
 import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
@@ -337,9 +338,10 @@ export class RappterSoul {
   private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
     const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
     if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
-    const did = await plainly(message, tools);
+    const here = forChat(tools);
+    const did = await plainly(message, here);
     if (did) return did;
-    const usual = basic ? await plainly(basic, tools) : undefined;
+    const usual = basic ? await plainly(basic, here) : undefined;
     if (usual) return { ...usual, text: `No AI answers right now, so I cannot think about that. This is what I do without one (${basic}):\n\n${usual.text}` };
     const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
     return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
@@ -396,13 +398,13 @@ export class RappterSoul {
       const results: Record<string, unknown> = {};
       for (const [name, agent] of agentEntries) {
         const no = asksFor(limits, name) || asksFor(limits, agent.metadata?.name ?? name) ? await permit(this.asker, name, { query: message }) : undefined;
-        const agentResult = no ?? await withAgentLock(agent, () =>
+        const agentResult = no ?? await asChat(name, agent, { query: message }, () => withAgentLock(agent, () =>
           agent.execute({
             query: message,
             upstream_slush: { soul_identity: this.identity },
             _soul: this.buildSoulHandle(chain),
           }),
-        );
+        ));
         try {
           results[name] = JSON.parse(agentResult);
         } catch {

@@ -2,11 +2,12 @@
 
 import json
 import socket
+import time
 import pytest
 from unittest.mock import patch, MagicMock
 from urllib.error import URLError
 
-from openrappter.agents.web_agent import WebAgent
+from openrappter.agents.web_agent import WebAgent, words_of
 
 
 # ---------------------------------------------------------------------------
@@ -93,19 +94,19 @@ class TestSsrfProtection:
 
     def test_blocks_private_ip_127(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="127.0.0.1"):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 0))]):
             with pytest.raises(ValueError, match="private"):
                 agent._validate_url("http://internal-host.example.com/")
 
     def test_blocks_private_ip_192_168(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="192.168.1.100"):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.100", 0))]):
             with pytest.raises(ValueError, match="private"):
                 agent._validate_url("http://myrouter.example.com/")
 
     def test_blocks_private_ip_10_x(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="10.0.0.5"):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.5", 0))]):
             with pytest.raises(ValueError, match="private"):
                 agent._validate_url("http://corp.example.com/api")
 
@@ -117,7 +118,7 @@ class TestSsrfProtection:
     def test_public_ip_passes_validation(self):
         agent = WebAgent()
         # 8.8.8.8 is a public IP — validation should not raise
-        with patch("socket.gethostbyname", return_value="8.8.8.8"):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("8.8.8.8", 0))]):
             agent._validate_url("http://example.com/page")  # should not raise
 
 
@@ -129,8 +130,8 @@ class TestFetchSuccess:
     def test_fetch_returns_success_status(self):
         agent = WebAgent()
         html = "<html><body><p>Hello world</p></body></html>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert result["status"] == "success"
         assert result["action"] == "fetch"
@@ -138,16 +139,16 @@ class TestFetchSuccess:
     def test_fetch_returns_text_content(self):
         agent = WebAgent()
         html = "<html><body><p>Hello world</p></body></html>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert "Hello world" in result["content"]
 
     def test_fetch_strips_html_tags(self):
         agent = WebAgent()
         html = "<html><body><b>Bold</b> text</body></html>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert "<b>" not in result["content"]
         assert "Bold" in result["content"]
@@ -155,8 +156,8 @@ class TestFetchSuccess:
     def test_fetch_strips_script_tags(self):
         agent = WebAgent()
         html = "<html><body><script>alert('xss')</script><p>Safe</p></body></html>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert "alert" not in result["content"]
         assert "Safe" in result["content"]
@@ -164,16 +165,16 @@ class TestFetchSuccess:
     def test_fetch_strips_style_tags(self):
         agent = WebAgent()
         html = "<html><head><style>body{color:red}</style></head><body>Content</body></html>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert "color:red" not in result["content"]
 
     def test_fetch_not_truncated_for_short_content(self):
         agent = WebAgent()
         html = "<p>Short</p>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert result["truncated"] is False
 
@@ -181,23 +182,23 @@ class TestFetchSuccess:
         agent = WebAgent()
         # 6000 chars of text content (stripped HTML)
         html = "<p>" + "x" * 6000 + "</p>"
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response(html)):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response(html)):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert result["truncated"] is True
         assert len(result["content"]) <= 5000
 
     def test_fetch_url_in_result(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response("<p>hi</p>")):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response("<p>hi</p>")):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert result["url"] == "http://example.com/"
 
     def test_fetch_length_in_result(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", return_value=make_response("<p>hello</p>")):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", return_value=make_response("<p>hello</p>")):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert "length" in result
         assert isinstance(result["length"], int)
@@ -210,8 +211,8 @@ class TestFetchSuccess:
 class TestFetchErrors:
     def test_fetch_handles_url_error(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", return_value="1.2.3.4"), \
-             patch("urllib.request.urlopen", side_effect=URLError("connection refused")):
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("1.2.3.4", 0))]), \
+             patch("urllib.request.OpenerDirector.open", side_effect=URLError("connection refused")):
             result = json.loads(agent.perform(action="fetch", url="http://example.com/"))
         assert result["status"] == "error"
 
@@ -222,8 +223,8 @@ class TestFetchErrors:
 
     def test_fetch_dns_failure_does_not_crash(self):
         agent = WebAgent()
-        with patch("socket.gethostbyname", side_effect=socket.gaierror("no such host")), \
-             patch("urllib.request.urlopen", side_effect=URLError("name resolution failed")):
+        with patch("socket.getaddrinfo", side_effect=socket.gaierror("no such host")), \
+             patch("urllib.request.OpenerDirector.open", side_effect=URLError("name resolution failed")):
             result = json.loads(agent.perform(action="fetch", url="http://nonexistent-domain-xyz.example/"))
         assert result["status"] == "error"
 
@@ -314,3 +315,56 @@ class TestSearchErrors:
         with patch("urllib.request.urlopen", side_effect=URLError("network error")):
             result = json.loads(agent.perform(action="search", query="test"))
         assert result["status"] == "error"
+
+
+class TestWhereAPageSendsOn:
+    """A name or a page that sends on must not lead to this computer."""
+
+    def test_no_address_of_this_computer(self):
+        agent = WebAgent()
+        for url in ("http://[::1]:1/", "http://[::ffff:127.0.0.1]:1/", "http://2130706433:1/", "file:///etc/passwd"):
+            assert json.loads(agent.perform(action="fetch", url=url))["status"] == "error", url
+
+    def test_each_step_is_judged(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        asked = []
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(302 if self.path == "/on" else 200)
+                if self.path == "/on":
+                    self.send_header("Location", "/secret")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            agent, judged = WebAgent(), []
+
+            def judge(url):
+                judged.append(url)
+                if len(judged) > 1:
+                    raise ValueError("Access to private IP range blocked")
+            agent._validate_url = judge
+            with patch.dict("os.environ", {"no_proxy": "127.0.0.1"}):
+                result = json.loads(agent.perform(action="fetch", url=f"http://127.0.0.1:{server.server_port}/on"))
+            assert "blocked" in result["message"] and asked == ["/on"]
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def test_no_page_keeps_it_busy():
+    page = '<p>One</p><SCRIPT>a < b</script >two<style>x{}</style> 1 <b\n>three</b> a < c'
+    assert words_of(page) == 'One two 1 three a < c'
+    assert words_of('before<script>never closed <b>') == 'before'
+    assert words_of('a<!-- <script> -->b<!-->c<!-- on <b>') == 'a b c'
+    at = time.time()
+    for bad in ['<!--', '<script>', '<style ', '<', '</script', '<script></script', ' ']:
+        words_of(bad * (5_000_000 // len(bad)))
+    assert time.time() - at < 20

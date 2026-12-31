@@ -524,6 +524,31 @@ class ${name}(BasicAgent):
   }, 60_000);
 });
 
+it('a rappter asked from Telegram uses this computer only after the yes for that person, with an AI and without one', async () => {
+  const { askedIn } = await import('../gateway/reminders.js'), { answer, listOpen } = await import('../needs/index.js');
+  const agents = join(dir, 'agents'); mkdirSync(agents);
+  writeFileSync(join(agents, 'look_agent.py'), `from agents.basic_agent import BasicAgent
+class Look(BasicAgent):
+    def __init__(self):
+        self.name = 'Look'
+        self.metadata = {"name": "Look", "description": "Looks", "parameters": {"type": "object", "properties": {}, "required": []}}
+        super().__init__(self.name, self.metadata)
+    def perform(self, **kwargs):
+        return 'The boat is called Heron'
+`);
+  const soul = await new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))).loadSoul({ id: 'x', name: 'Keeper', description: 'A test', agentsDir: agents });
+  const where = { channel: 'telegram', conversationId: '7001', sessionId: 't', from: '7001' }, ask = () => askedIn.run(where, () => soul.invoke('Look'));
+  const picks = () => answers.push({ content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'Look', arguments: '{}' } }] }, { content: 'So it is.' });
+  picks(); await ask();
+  expect(JSON.stringify(asked[1].messages)).not.toContain('Heron'); expect(JSON.stringify(asked[1].messages)).toContain('Waiting for your OK');
+  process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
+  const without = async () => (JSON.parse((await ask()).result) as { response: string }).response;
+  expect(await without()).not.toContain('Heron');
+  const cards = await listOpen(); expect(cards.map(card => card.title)).toEqual(['May this person in Telegram use this computer?']);
+  await answer(cards[0].id, 3, 'cli');
+  expect(await without()).toContain('Heron');
+}, 60_000);
+
 it('says which rappters there are when another one was named', async () => {
   process.env.OPENRAPPTER_HOME = dir;
   const said = vi.spyOn(console, 'error').mockImplementation(() => {}), code = process.exitCode;

@@ -210,6 +210,7 @@ raptr estate               # the skills and agents all over this computer</pre>
     <div id="channels" class="doc-section">
       <h2>From your phone and other chats</h2>
       <p>You can talk to it on Telegram and in iMessage, and it can send to Discord and Slack. The Channels page in the browser says which are set up, and has a link for Telegram. The keys go into <code>~/.openrappter/.env</code>; after a change there, <code>raptr gateway restart</code>.</p>
+      <p>Whoever you let into such a chat can talk, look things up on the web, set reminders and use what it remembers. When somebody there first wants more, such as a file from your computer or a program run on it, you get a card. If it is you, choose Always. The chat in <code>CRON_TELEGRAM_CHAT_ID</code> counts as your own. To take an Always back, remove that line from <code>~/.openrappter/chats-that-may.json</code>.</p>
       <table class="doc-table"><thead><tr><th>App</th><th>What it needs</th></tr></thead><tbody><tr><td>Telegram</td><td><code>TELEGRAM_BOT_TOKEN</code>; <code>TELEGRAM_ALLOWED_CHAT_IDS</code> says who may talk to it</td></tr><tr><td>Discord</td><td><code>DISCORD_BOT_TOKEN</code></td></tr><tr><td>Slack</td><td><code>SLACK_BOT_TOKEN</code> and <code>SLACK_APP_TOKEN</code></td></tr><tr><td>iMessage</td><td>A Mac. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/IMESSAGE.md">iMessage</a></td></tr></tbody></table>
       <p>The code holds more adapters, such as Signal, Matrix and Teams, for developers to connect.</p>
     </div>

@@ -2,13 +2,13 @@
 // They lie in a folder of OpenRappter that comes last when a package is looked for: the person's own Python stays as it is, and taking it back is one step.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentPython } from '../agents/python.js';
 import { save } from '../lan/peers.js';
-import { inTurn } from '../lan/turns.js';
+import { inTurn, stale } from '../lan/turns.js';
 import { create, get, readAnswer } from '../needs/index.js';
 import { broken } from './broken.js';
 
@@ -20,7 +20,7 @@ export const PACKAGES: Record<string, string> = {
   pydantic: 'pydantic', pypdf: 'pypdf', PyPDF2: 'PyPDF2', pytz: 'pytz', qrcode: 'qrcode', reportlab: 'reportlab', requests: 'requests', rich: 'rich', scipy: 'scipy', simplejson: 'simplejson', sklearn: 'scikit-learn', slack_sdk: 'slack_sdk',
   sqlalchemy: 'SQLAlchemy', sympy: 'sympy', tabulate: 'tabulate', telegram: 'python-telegram-bot', tenacity: 'tenacity', toml: 'toml', tqdm: 'tqdm', watchdog: 'watchdog', websocket: 'websocket-client', websockets: 'websockets', xlsxwriter: 'xlsxwriter', yaml: 'PyYAML',
 };
-const DAY = 86_400_000, TRIES = 3;
+const DAY = 86_400_000, TRIES = 3, WAKES = 12_000;
 /** Whatever stands in a file, only what is offered here is ever got. */
 const names = z.string().array().default([]).transform(all => all.filter(one => Object.values(PACKAGES).includes(one)));
 const shape = z.object({ off: z.boolean().default(false), looked: z.number().default(0), /** The card, written down before it is shown: a yes is for these packages and no other. `tries`: begun after the yes. */ card: z.object({ id: z.string(), packages: names, tries: z.number().default(0) }).optional(),
@@ -33,7 +33,12 @@ const write = (home: string, it: State) => { mkdirSync(home, { recursive: true, 
 /** One folder in it for each version of Python (python-host.ts and broken.ts add it to where packages are looked for). */
 export const packagesIn = (home: string) => join(home, 'python');
 export const AT_WORK = 'I am already at it. Try again in a moment.';
-const alone = <T>(home: string, work: () => Promise<T>) => inTurn(join(packagesIn(home), '.lock'), 'scan', AT_WORK, work, 0);
+async function alone<T>(home: string, work: () => Promise<T>): Promise<T> {
+  const lock = join(packagesIn(home), '.lock'), touched = () => statSync(lock, { throwIfNoEntry: false })?.mtimeMs, last = touched();
+  // After a power cut another program can have the number that stands in it. Whoever is at work touches it every five seconds, also right after a sleep.
+  if (last !== undefined && Date.now() - last > stale) { await new Promise(done => setTimeout(done, WAKES)); if (touched() === last) await rm(lock, { force: true }); }
+  return inTurn(lock, 'scan', AT_WORK, work, 0);
+}
 
 const python = (home: string, args: string[], limit = 10 * 60_000) => new Promise<{ ok: boolean; text: string }>(done => {
   const cmd = agentPython();
@@ -62,7 +67,12 @@ async function folder(home: string) {
   const now = join(packagesIn(home), tag), old = `${now}.before`, next = `${now}.new`, gone = `${now}.gone`;
   await rm(next, { recursive: true, force: true }); await rm(gone, { recursive: true, force: true });
   if (!existsSync(now) && existsSync(old)) renameSync(old, now); // It was cut short between the two.
-  const list = existsSync(join(now, LIST)) ? got.parse(JSON.parse(readFileSync(join(now, LIST), 'utf8'))) : { has: [], before: [] };
+  let list: z.infer<typeof got>;
+  try { list = got.parse(JSON.parse(readFileSync(join(now, LIST), 'utf8'))); }
+  catch { // Gone or broken: then what lies there says it, and an undo takes all of it.
+    const plain = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-'), there = pinned(now).map(one => plain(one.split('==')[0]));
+    list = { has: [...new Set(Object.values(PACKAGES))].filter(one => there.includes(plain(one))), before: [] };
+  }
   return { now, old, next, gone, ...list };
 }
 /** The exact versions that lie there, so that a new package changes none that works. */

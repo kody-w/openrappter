@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -74,13 +74,21 @@ it('holds when it is cut short: the yes still counts, and no folder is lost', as
   expect(await cut(6)).toBe('I could not get pillow: it was cut short each time.'); expect(await go(8)).not.toContain('asked');
 });
 
+it('goes by what lies there when the list in the folder is gone or broken', async () => {
+  for (const spoil of [(at: string) => rmSync(at), (at: string) => writeFileSync(at, '{')]) {
+    await get(1, 'requests', 'bs4'); spoil(join(packagesIn(home), tag(), '.got.json')); await get(2, 'yaml'); expect(lies()).toEqual(['PyYAML', 'beautifulsoup4', 'requests']);
+    spoil(join(packagesIn(home), tag(), '.got.json')); expect((await takeBack(home)).sort()).toEqual(['PyYAML', 'beautifulsoup4', 'requests']); expect(lies()).toEqual([]);
+  }
+});
+
 it('gets nothing but what is offered, whoever wrote the note, and one at a time', async () => {
   all = [lacks('invoice', 'requests')]; await go(1); const it = state(); await says(1);
   writeFileSync(join(home, 'mend.json'), JSON.stringify({ ...it, card: { ...it.card, packages: ['--index-url=http://x', 'evil', 'requests'] } }));
   // Another program is at it: the gateway, say. When that one is gone, its lock does not count.
   const lock = join(packagesIn(home), '.lock'); mkdirSync(packagesIn(home), { recursive: true }); writeFileSync(lock, `${process.ppid} scan x`);
   await expect(go(1)).rejects.toThrow(AT_WORK); await expect(takeBack(home)).rejects.toThrow(AT_WORK); expect(asked).toEqual([]);
-  writeFileSync(lock, '999999999 scan x'); await go(1);
+  utimesSync(lock, new Date(0), new Date(0)); vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const late = go(1); await vi.advanceTimersByTimeAsync(12_000); vi.useRealTimers(); await late; // Left there by a power cut, and that number is another's now.
   expect(asked).toEqual([['requests']]);
 });
 

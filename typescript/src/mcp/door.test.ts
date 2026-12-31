@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
@@ -85,6 +85,22 @@ it('a file that calls itself Memory needs the yes too, input may be words, and a
   expect((await (await client()).call('use', { tool: 'Memory', input: '{"action":"list"}' })).isError).toBeUndefined();
   const input = new PassThrough(), served = server.serve(input); input.end('null\n[]\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n'); await served;
   expect(lines.map(line => (JSON.parse(line) as { id: unknown }).id)).toEqual([null, null, 7]);
+});
+
+it('an Always that was taken back stays so, whether the AI waited for it or not', async () => {
+  const read = { tool: 'Shell', input: { action: 'read', path: secret } }, may = join(home, 'chats-that-may.json');
+  const waits = await client('claude-code', 5), going = waits.call('use', read);
+  await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1)); await answer((await listOpen())[0].id, 3, 'cli'); expect((await going).text).toContain('Heron');
+  const gone = await client('codex'); await gone.call('use', read); await answer((await listOpen())[0].id, 3, 'cli'); expect((await gone.call('use', read)).text).toContain('Heron');
+  expect(readdirSync(join(home, 'asked-by-ais'))).toEqual([]); rmSync(may);
+  for (const name of ['claude-code', 'codex']) expect((await (await client(name)).call('use', read)).text).not.toContain('Heron');
+  expect(existsSync(may)).toBe(false);
+});
+
+it('a yes for this session to one without a name is none for the others', async () => {
+  const read = { tool: 'Shell', input: { action: 'read', path: secret } };
+  await (await client('')).call('use', read); await answer((await listOpen())[0].id, 3, 'cli');
+  expect((await (await client('!!!')).call('use', { tool: 'Shell', input: { action: 'list', path: home } })).text).toContain('has not answered yet'); expect(existsSync(join(home, 'chats-that-may.json'))).toBe(false);
 });
 
 it('a reminder comes to the person', async () => {

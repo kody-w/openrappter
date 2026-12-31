@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path';
 /** Puts OpenRappter into the settings of the other AIs on this computer, and takes it out again. The desktop app does the same (app/src/connect.rs):
  * the same name, the same places, and the same note in `connect/ledger.json`, so neither connects what the other one did. */
 export const NAME = 'openrappter';
-const TABLE_OF = /^[ \t]*\[\s*mcp_servers\s*\.\s*"?openrappter"?\s*\][ \t]*(?:#.*)?$/m;
+/** A line that begins a table, with its name. The name of a folder there can hold brackets. */
+const HEAD = /^\s*\[{1,2}\s*((?:[^[\]"'#]|"(?:[^"\\]|\\.)*"|'[^']*')+?)\s*\]{1,2}\s*(?:#.*)?$/;
+const OURS = /^["']?mcp_servers["']?\s*\.\s*["']?openrappter["']?\s*(?:\.|$)/;
 const TOML = '# added by openrappter connect (openrappter disconnect takes it away)', TABLE = `[mcp_servers.${NAME}]`;
 interface Entry { command: string; args: string[]; env?: Record<string, string>; [more: string]: unknown }
 interface Ai { ai: string; label: string; file: string; there: boolean; more?: object; toml?: true }
@@ -45,7 +47,15 @@ function list(text: string, key: string): { from: number; each: { name: string; 
 
 class Left extends Error {}
 /** Whether this TOML has a server of our name, in whatever way it is written. */
-const names = (toml: string) => /^\s*(?:\[\s*)?["']?mcp_servers["']?\s*\.\s*["']?openrappter["']?\s*[\].]|^\s*["']?openrappter["']?\s*[.=]|^\s*["']?mcp_servers["']?\s*=.*[{,]\s*["']?openrappter["']?\s*[.=]/m.test(toml);
+function names(toml: string): boolean {
+  let table = '';
+  return toml.replace(/^\uFEFF/, '').split('\n').some(line => {
+    const head = HEAD.exec(line);
+    if (head) { table = head[1]; return OURS.test(table); }
+    return /^["']?mcp_servers["']?$/.test(table) ? /^\s*["']?openrappter["']?\s*[.=]/.test(line)
+      : !table && /^\s*["']?mcp_servers["']?\s*(?:\.\s*["']?openrappter["']?\s*[.=]|=.*[{,]\s*["']?openrappter["']?\s*[.=])/.test(line);
+  });
+}
 /** The settings with this one entry in them. Everything else stays letter for letter. `item` is what was put in, to be cut out again. */
 export function withEntry(old: string | undefined, entry: Entry, toml = false): { text: string; item: string } {
   if (toml) {
@@ -120,6 +130,7 @@ export interface Came { ai: string; label: string; done: boolean; why?: string }
 /** The AIs that are here and do not have it yet. */
 export const open = (user: string) => ais(user).filter(one => one.there && !has(one));
 
+const label = (ai: string) => ais('').find(one => one.ai === ai)?.label ?? ai;
 const words = (error: unknown) => error instanceof Left ? error.message : `could not be written: ${(error as Error).message}`;
 export function connect(home: string, user: string, start: Entry, which?: string): Came[] {
   const wanted = ais(user).filter(one => which ? one.ai === which : one.there), failed = (error: unknown) => wanted.map(({ ai, label }) => ({ ai, label, done: false, why: words(error) }));
@@ -128,14 +139,17 @@ export function connect(home: string, user: string, start: Entry, which?: string
 function put1(home: string, start: Entry, one: Ai): Came {
   const { ai, label, file, more, toml } = one, came = { ai, label };
   if (has(one) && book(home).connected[ai]) return { ...came, done: true, why: 'is connected already' };
+  // It was put in elsewhere before: that comes out first, as there is one note for each AI.
+  const old = book(home).connected[ai];
+  if (old && old.file !== file) { const out = take(home, [ai, old]); if (!out.done) return out; }
   let noted = false;
   const before = join(home, 'connect', `${ai}.before`);
   try {
-    const old = read(file), { text, item } = withEntry(old, { ...start, ...more }, toml), made = existsSync(dirname(file)) ? null : dirname(file);
-    if (old !== undefined) put(before, old, 0o600);
+    const was = read(file), { text, item } = withEntry(was, { ...start, ...more }, toml), made = existsSync(dirname(file)) ? null : dirname(file);
+    if (was !== undefined) put(before, was, 0o600);
     // First the note: whatever breaks off here can be taken back.
-    note(home, ai, { file, existed: old !== undefined, before, written: text, made_dir: made, item }); noted = true;
-    if (read(file) !== old) throw new Left('changed its settings at this very moment. Try again');
+    note(home, ai, { file, existed: was !== undefined, before, written: text, made_dir: made, item }); noted = true;
+    if (read(file) !== was) throw new Left('changed its settings at this very moment. Try again');
     mkdirSync(dirname(file), { recursive: true }); put(file, text);
     return { ...came, done: true };
   } catch (error) {
@@ -144,22 +158,22 @@ function put1(home: string, start: Entry, one: Ai): Came {
   }
 }
 
+/** Takes out what one note says was put in. */
+function take(home: string, [ai, it]: [string, Receipt]): Came {
+  try {
+    const now = read(it.file);
+    if (now === it.written && it.existed && existsSync(it.before)) put(it.file, readFileSync(it.before, 'utf8'));
+    else if (now === it.written && !it.existed) { rmSync(it.file); if (it.made_dir) try { rmdirSync(it.made_dir); } catch { /* Something else lies there by now. */ } }
+    else if (now !== undefined) { const text = without(now, it); if (text !== now) put(it.file, text); }
+    note(home, ai); rmSync(it.before, { force: true });
+    return { ai, label: label(ai), done: true };
+  } catch (error) { return { ai, label: label(ai), done: false, why: words(error) }; }
+}
 /** Takes out what was put in: the file as it was, or, when it changed since, only this entry. */
 export function disconnect(home: string, which?: string): Came[] {
-  const label = (ai: string) => ais('').find(one => one.ai === ai)?.label ?? ai;
-  const take = ([ai, it]: [string, Receipt]): Came => {
-    try {
-      const now = read(it.file);
-      if (now === it.written && it.existed && existsSync(it.before)) put(it.file, readFileSync(it.before, 'utf8'));
-      else if (now === it.written && !it.existed) { rmSync(it.file); if (it.made_dir) try { rmdirSync(it.made_dir); } catch { /* Something else lies there by now. */ } }
-      else if (now !== undefined) { const text = without(now, it); if (text !== now) put(it.file, text); }
-      note(home, ai); rmSync(it.before, { force: true });
-      return { ai, label: label(ai), done: true };
-    } catch (error) { return { ai, label: label(ai), done: false, why: words(error) }; }
-  };
   const all = () => Object.entries(book(home).connected).filter(([ai]) => !which || ai === which);
   if (!all().length) return [];
-  try { return alone(home, () => all().map(take)); } catch (error) { return all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })); }
+  try { return alone(home, () => all().map(it => take(home, it))); } catch (error) { return all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })); }
 }
 
 function without(now: string, it: Receipt): string {
@@ -177,14 +191,21 @@ function without(now: string, it: Receipt): string {
   if (right === undefined) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`);
   return right;
 }
-/** Up to the next table that is not a part of this one. A note that stands before that table belongs to it, and what somebody added to ours goes along. */
+/** Every table of ours, up to the next one that is not. A note that stands before that one belongs to it, and what somebody added to ours goes along. */
 function withoutTable(now: string): string {
-  const head = TABLE_OF.exec(now);
-  if (!head) { if (names(now)) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`); return now; }
-  const own = now.lastIndexOf(TOML, head.index), from = own >= 0 && !now.slice(own + TOML.length, head.index).trim() ? own : head.index;
-  const lines = now.slice(head.index).split('\n');
-  let end = lines.findIndex((line, at) => at > 0 && /^\s*\[{1,2}[^[\]]+\]{1,2}\s*(?:#.*)?$/.test(line) && !/^\s*\[\s*mcp_servers\s*\.\s*"?openrappter"?\s*\./.test(line));
-  if (end < 0) end = lines.length;
-  while (end > 1 && /^\s*(?:#.*)?$/.test(lines[end - 1])) end--;
-  return now.slice(0, from) + lines.slice(end).join('\n');
+  const keep: string[] = [];
+  let ours = false, loose: string[] = [];
+  for (const line of now.split('\n')) {
+    const head = HEAD.exec(line);
+    if (head) {
+      const were = ours; ours = OURS.test(head[1]);
+      if (were && !ours) keep.push(...loose);
+      if (ours && !were) { let at = keep.length; while (at && !keep[at - 1].trim()) at--; if (at && keep[at - 1].trim() === TOML) keep.length = at - 1; }
+      loose = [];
+    }
+    if (!ours) keep.push(line); else if (/^\s*(?:#.*)?$/.test(line)) loose.push(line); else loose = [];
+  }
+  const left = [...keep, ...ours ? loose : []].join('\n');
+  if (names(left)) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`);
+  return left;
 }

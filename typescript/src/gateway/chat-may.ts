@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { grownAgents, type BasicAgent } from '../agents/BasicAgent.js';
 import { bodyDir } from '../agents/body.js';
@@ -22,20 +22,21 @@ export function free(tool: string, agent: BasicAgent): boolean {
 
 const file = () => join(homeDir(), 'chats-that-may.json');
 const those = (): string[] => { try { const all = JSON.parse(readFileSync(file(), 'utf8')) as unknown; return Array.isArray(all) ? all.filter(one => typeof one === 'string') : []; } catch { return []; } };
-const write = (to: string, all: unknown) => { const next = `${to}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify(all, null, 1)}\n`, { mode: 0o600 }); renameSync(next, to); };
-const forGood = (who: string) => { if (!those().includes(who)) write(file(), [...those(), who]); };
-/** Cards that are out, and for whom. An Always counts also when nobody waited for it any more, or whoever asked has ended since. */
-const out = () => join(homeDir(), 'chats-that-asked.json');
-const waiting = (): Record<string, string> => { try { return { ...JSON.parse(readFileSync(out(), 'utf8')) as Record<string, string> }; } catch { return {}; } };
+const forGood = (who: string) => { const next = `${file()}.${randomUUID()}`; writeFileSync(next, `${JSON.stringify([...new Set([...those(), who])], null, 1)}\n`, { mode: 0o600 }); renameSync(next, file()); };
+/** An AI can end, or give up, before the person answers. So the cards that offer it an Always are noted, a file for each, and an Always is heard then too.
+ * Each answer counts once: what the owner takes back later stays taken back. */
+const asked = () => join(homeDir(), 'asked-by-ais');
 async function heard(): Promise<void> {
-  const all = waiting(), closed: string[] = [];
-  for (const [id, who] of Object.entries(all)) {
-    const [card, reply] = await Promise.all([get(id), readAnswer(id)]).catch(() => [null, null] as const);
-    const over = !card?.expires || card.expires <= Date.now() / 1000;
-    if (reply?.choice === 3 && card?.expires && reply.answered <= card.expires) forGood(who);
-    if (reply || over) closed.push(id);
+  if (!existsSync(asked())) return;
+  for (const id of readdirSync(asked())) {
+    const [card, reply] = await Promise.all([get(id), readAnswer(id)]).catch(() => [null, null] as const), final = reply && !reply.standIn;
+    if (!final && card?.expires && card.expires > Date.now() / 1000) continue;
+    try {
+      const note = join(asked(), id), who = readFileSync(note, 'utf8');
+      unlinkSync(note); // Whoever takes the note away is the one that acts on it.
+      if (final && reply.choice === 3 && card?.expires && reply.answered <= card.expires) { forGood(who); sessions.delete(who); } // The session would take the same answer once more.
+    } catch { /* Another AI's OpenRappter was first. */ }
   }
-  if (closed.length) write(out(), Object.fromEntries(Object.entries(waiting()).filter(([id]) => !closed.includes(id))));
 }
 const sessions = new Map<string, ApprovalSession>();
 const NAMES: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp', signal: 'Signal', matrix: 'Matrix', imessage: 'iMessage', teams: 'Teams', googlechat: 'Google Chat' };
@@ -53,28 +54,29 @@ export function may(): boolean { const where = askedIn.getStore(); return !elsew
 
 /** Runs a tool. Asked from another chat, it runs only once the owner said on a card that this person may use this computer: always, or this once. */
 export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<string, unknown>, act: () => Promise<string>): Promise<string> {
-  if (free(tool, agent) || may()) return act();
-  await heard();
+  if (free(tool, agent)) return act();
+  const where = askedIn.getStore(), who = whoAsks(), ai = where?.channel === 'mcp';
+  if (ai) await heard();
   if (may()) return act();
-  const where = askedIn.getStore(), who = whoAsks();
   let session = sessions.get(who);
   if (!session) sessions.set(who, session = new ApprovalSession());
   const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.
   const words = JSON.stringify(kwargs), place = where ? NAMES[where.channel] ?? where.channel : 'another chat';
-  const asked = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
+  const wants = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
   // An AI can end long before the person looks at the card. One without a name gets no yes for good: it would be for all of those.
-  const ai = where?.channel === 'mcp', seconds = ai ? 3600 : 300, always = ai && !where.conversationId ? undefined : () => { forGood(who); };
-  const ask = (outer = waitsForCard.getStore()) => waitsForCard.run(one => { write(out(), { ...waiting(), [one.card]: who }); outer?.(one); }, () => askFirst(`chat.${who}`, ai ? `May ${where.conversationId ? `another AI, ${shown(where.conversationId, 60)},` : 'another AI that gives no name'} use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
-    ai ? `${always ? 'Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\n' : ''}Now asked for:\n${asked}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
-    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${asked}`,
+  const seconds = ai ? 3600 : 300, always = ai && !where.conversationId ? undefined : () => { forGood(who); };
+  const ask = (outer = waitsForCard.getStore()) => waitsForCard.run(one => { if (ai && always) { mkdirSync(asked(), { recursive: true, mode: 0o700 }); writeFileSync(join(asked(), one.card), who, { mode: 0o600 }); } outer?.(one); }, () => askFirst(`chat.${who}`, ai ? `May ${where.conversationId ? `another AI, ${shown(where.conversationId, 60)},` : 'another AI that gives no name'} use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
+    ai ? `${always ? 'Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\n' : ''}Now asked for:\n${wants}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
+    + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${wants}`,
     { session, request: words, waitSeconds: seconds, ...(always ? { always } : {}), again,
       approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' })); // "Never ask me" is for the owner's own chat.
+  const answered = async () => { const said = await ask(); if (ai && said !== 'pending') await heard(); return said; };
   const again = async (): Promise<string> => {
-    const said = await ask();
+    const said = await answered();
     if (said !== 'allowed') return blocked(said, seconds, true);
     const result = await (where ? askedIn.run(where, act) : act());
     return JSON.stringify({ status: failed(result) ? 'error' : 'success', message: readable(result) });
   };
-  const said = await ask();
+  const said = await answered();
   return said === 'allowed' ? act() : blocked(said, seconds, !!waitsForCard.getStore());
 }

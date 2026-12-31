@@ -107,3 +107,17 @@ it('two at once lose no note', async () => {
   expect(Object.keys((JSON.parse(readFileSync(join(home, 'connect', 'ledger.json'), 'utf8')) as { connected: object }).connected).sort()).toEqual(['claude', 'cursor', 'gemini']);
   expect(existsSync(join(home, 'connect', 'lock'))).toBe(false);
 }, 60_000);
+
+it('knows a table by its whole name, takes every one of ours, and no line that only looks like it', () => {
+  mkdirSync(at('.codex')); const own = '[projects."/work/app/[id]"]\ntrust_level = "trusted"\n[things]\nopenrappter = 1\n';
+  writeFileSync(at('.codex', 'config.toml'), 'model = "x"\n'); expect(connect(home, user, start)[0].done).toBe(true);
+  writeFileSync(at('.codex', 'config.toml'), `${text('.codex', 'config.toml')}${own}[mcp_servers.openrappter.tools.use]\nask = true\n[z]\na = 1\n`);
+  expect(disconnect(home)[0].done).toBe(true); expect(text('.codex', 'config.toml').replace(/\n+/g, '\n')).toBe(`model = "x"\n${own}[z]\na = 1\n`);
+});
+
+it('leaves none behind when an AI keeps its settings elsewhere by now', () => {
+  writeFileSync(at('.claude.json'), '{"a": 1}'); connect(home, user, start);
+  mkdirSync(at('moved')); vi.stubEnv('CLAUDE_CONFIG_DIR', at('moved')); connect(home, user, start);
+  expect(text('.claude.json')).toBe('{"a": 1}'); expect(text('moved', '.claude.json')).toContain('openrappter');
+  disconnect(home); expect(existsSync(at('moved', '.claude.json'))).toBe(false);
+});

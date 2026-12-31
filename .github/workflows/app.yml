@@ -4,10 +4,10 @@ name: App
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/app.yml']
+    paths: ['app/**', '.github/workflows/app.yml', 'typescript/src/cli/window.ts']
   pull_request:
     branches: [main]
-    paths: ['app/**', '.github/workflows/app.yml']
+    paths: ['app/**', '.github/workflows/app.yml', 'typescript/src/cli/window.ts']
 
 permissions:
   contents: read
@@ -69,3 +69,21 @@ jobs:
             H=$(mktemp -d)
             (cd "$(dirname "$t")" && HOME=$H PYTHONDONTWRITEBYTECODE=1 python3 "$(basename "$t")") || { echo "FAILED $t"; exit 1; }
           done
+
+  window:
+    name: raptr window on Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: typescript
+        shell: bash
+      - name: It is packed, fetched and checked, takes the place of an older one, runs, and is joined to the gateway
+        run: bash app/scripts/try-window.sh
+        shell: bash

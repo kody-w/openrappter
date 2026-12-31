@@ -45,6 +45,23 @@ describe('readBorrowedBrainstemToken', () => {
     expect(readBorrowedBrainstemToken()).toBeNull();
   });
 
+  it("takes the desktop app's own sign-in when the Brainstem has none, and never one before a file named by hand", async () => {
+    vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', '');
+    vi.stubEnv('HOME', dir); vi.stubEnv('USERPROFILE', dir);
+    vi.stubEnv('OPENRAPPTER_HOME', path.join(dir, '.openrappter'));
+    vi.resetModules();
+    const { appTokenPath, borrowedTokenPath, readBorrowedBrainstemToken: read } = await import('../borrowed-token.js');
+    expect(appTokenPath().startsWith(dir)).toBe(true);
+    const put = (at: string, token: string) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify({ access_token: token })); };
+    expect(read()).toBeNull();
+    put(appTokenPath(), 'ghu_app');
+    expect(read()).toBe('ghu_app');
+    put(borrowedTokenPath(), 'ghu_brainstem');
+    expect(read()).toBe('ghu_brainstem');
+    vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', path.join(dir, 'nothing'));
+    expect(read()).toBeNull();
+  });
+
   it('can be switched off', () => {
     fs.writeFileSync(file, JSON.stringify({ access_token: 'ghu_borrowed' }));
     vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '0');

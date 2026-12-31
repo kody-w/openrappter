@@ -22,6 +22,7 @@ import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
+import { registerWindowCommand } from './cli/window.js';
 import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerBenchCommand } from './cli/bench.js';
@@ -1226,6 +1227,8 @@ program
     }
     await launchBar(options);
   });
+
+registerWindowCommand(program);
 
 // Channel command — release channel switching (stable / experimental)
 const channelCmd = program

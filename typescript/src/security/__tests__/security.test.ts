@@ -850,8 +850,9 @@ describe('ExecSafety — single-use approval tokens', () => {
     safety = createExecSafety();
   });
 
-  it('normalizes commands consistently for matching', () => {
-    expect(safety.normalizeCommand('  ls   -la  ')).toBe('ls -la');
+  it('takes off the blanks around a command and changes nothing inside', () => {
+    expect(safety.normalizeCommand('  ls   -la \n')).toBe('ls   -la');
+    expect(safety.normalizeCommand('echo a\ntouch b')).toBe('echo a\ntouch b');
     expect(safety.normalizeCommand('ls -la')).toBe('ls -la');
   });
 
@@ -877,12 +878,12 @@ describe('ExecSafety — single-use approval tokens', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('normalizes whitespace when matching the command at consume time', () => {
-    const token = safety.issueApprovalToken('rm   -rf  /tmp/data');
+  it('a yes is for the same words: blanks around them do not count, blanks inside do', () => {
+    const token = safety.issueApprovalToken('rm "my  file"');
     safety.resolveApprovalToken(token.id, true);
 
-    const result = safety.consumeApprovalToken(token.id, '  rm -rf /tmp/data ');
-    expect(result.ok).toBe(true);
+    expect(safety.consumeApprovalToken(token.id, 'rm "my file"').ok).toBe(false);
+    expect(safety.consumeApprovalToken(token.id, ' rm "my  file" ').ok).toBe(true);
   });
 
   it('rejects consumption for a mismatched command', () => {

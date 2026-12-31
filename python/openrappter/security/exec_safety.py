@@ -59,6 +59,13 @@ INJECTION_PATTERNS = [
 ]
 
 
+def _not_by_name(cmd: str, binary: str) -> Optional[str]:
+    """A name is on the safe list for the program the system has under it. `./ls` is some file, `PATH=. ls` can be one
+    too, and `./a=b ls` starts `./a=b`."""
+    named = re.match(r'(?:(?:/usr)?/bin/)?([A-Za-z0-9_.+-]+)(?=[ \t]|\Z)', cmd.lstrip(' \t'))
+    return None if named and named.group(1) == binary else f'this may not be the usual {binary}'
+
+
 @dataclass
 class SafetyCheckResult:
     safe: bool
@@ -111,10 +118,10 @@ class ExecSafety:
 
     @staticmethod
     def normalize_command(cmd: str) -> str:
-        """Trim outer whitespace and collapse internal whitespace runs to a
-        single space. Case is preserved since shell commands are
-        case-sensitive."""
-        return re.sub(r'\s+', ' ', cmd.strip())
+        """The command without the blanks around it. Nothing inside is changed:
+        what is checked, approved and run must be the same words. A line break
+        that was turned into a blank here once hid a second command."""
+        return cmd.strip(' \t\r\n')
 
     def _parse_binary(self, cmd: str) -> str:
         trimmed = cmd.strip()
@@ -149,7 +156,7 @@ class ExecSafety:
             self._record_audit(cmd, binary, result, 'blocked')
             return result
 
-        risk = git_risk(cmd) if binary == 'git' else None
+        risk = git_risk(cmd) if binary == 'git' else _not_by_name(cmd, binary)
         result = (
             SafetyCheckResult(
                 safe=True,

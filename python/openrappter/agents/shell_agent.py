@@ -198,6 +198,7 @@ class ShellAgent(BasicAgent):
             })
 
         normalized = self._exec_safety.normalize_command(command)
+        command = normalized  # These words are checked, and these run.
         safety = self._exec_safety.check_command(normalized)
 
         git = safety.binary == 'git'

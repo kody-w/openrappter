@@ -154,6 +154,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     const normalized = this.execSafety.normalizeCommand(command);
+    command = normalized; // These words are checked, and these run.
     const safety = this.execSafety.checkCommand(normalized);
 
     const git = safety.binary === 'git';

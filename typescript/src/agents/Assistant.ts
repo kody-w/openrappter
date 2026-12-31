@@ -12,7 +12,7 @@
  */
 
 import { asChat, forChat, may } from '../gateway/chat-may.js';
-import { somebodyElse } from '../gateway/whose-memory.js';
+import { ownTalk, somebodyElse } from '../gateway/whose-memory.js';
 import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -297,7 +297,7 @@ const now = learn.getLoadedAgents();
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     // Get or create conversation history
-    const key = conversationKey ?? 'default';
+    const key = ownTalk(conversationKey ?? 'default');
     const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {
@@ -430,7 +430,7 @@ const now = learn.getLoadedAgents();
     const memoryContext = await this.loadMemoryContext();
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
-    const key = conversationKey ?? 'default';
+    const key = ownTalk(conversationKey ?? 'default');
     const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {

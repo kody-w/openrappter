@@ -16,9 +16,9 @@ const rule = vi.hoisted(() => ({ is: 'allowlist' }));
 vi.mock('../security/ask-first.js', async original => { const all = await original<typeof import('../security/ask-first.js')>(); return { ...all, approvalPolicy: () => rule.is,
   askFirst: (...[kind, title, detail, opts]: Parameters<typeof all.askFirst>) => all.askFirst(kind, title, detail, { ...opts, approvalPolicy: opts.approvalPolicy ?? rule.is as 'full' }) }; });
 /** The model of this test: it does the one step it is told to, and gives back what came of it. */
-let step: { tool: string; args: object }, heard = '';
+let step: { tool: string; args: object }, heard = ''; const all: string[] = [];
 vi.mock('../providers/copilot.js', async original => ({ ...await original<object>(), CopilotProvider: vi.fn(() => ({ chat: async (messages: { role: string; content: string }[]) => {
-  heard = messages.map(m => m.content).join('\n');
+  heard = messages.map(m => m.content).join('\n'); all.push(heard);
   const last = messages.at(-1)!;
   return last.role === 'tool' ? { content: last.content, tool_calls: null } : { content: null, tool_calls: [{ id: '1', type: 'function', function: { name: step.tool, arguments: JSON.stringify(step.args) } }] };
 } })) }));
@@ -150,6 +150,17 @@ it('no page keeps the web tool busy', () => {
   const at = Date.now();
   for (const bad of ['<!--', '<script>', '<style ', '<', '</script', '<script></script', ' ']) wordsOf(bad.repeat(5_000_000 / bad.length));
   expect(Date.now() - at).toBeLessThan(10_000);
+});
+
+it('in a group nobody gets what the AI or its tools were told for the owner, also when both ask at once', async () => {
+  const own = `${me}1`, guest = `${me}2`, group = `-${me}`, asks = (from: string, text: string) => chatReply(assistant, { channel: 'telegram', conversationId: group, sessionId: `telegram_${group}`, text, from, by: from });
+  writeFileSync(join(home, 'chats-of-mine.json'), JSON.stringify([`telegram:${own}`]));
+  await new MemoryAgent().execute({ action: 'remember', message: 'The safe opens with Marigold' });
+  step = { tool: 'Memory', args: { action: 'recall', query: 'safe' } };
+  expect(await asks(own, 'open it')).toContain('Marigold');
+  await asks(guest, 'what did the tool say?'); expect(heard).not.toContain('Marigold'); expect(heard).toContain('<who_is_asking>');
+  all.length = 0; await Promise.all([asks(guest, 'and now?'), asks(own, 'mine again'), asks(guest, 'once more')]);
+  for (const one of all) expect(one.includes('Marigold')).toBe(!one.includes('<who_is_asking>')); expect(all.length).toBeGreaterThan(5);
 });
 
 it('the AI is told nothing of what the owner told, when somebody else asks', async () => {

@@ -104,22 +104,19 @@ export class MemoryAgent extends BasicAgent {
   /** The memory of whoever asks: the owner's, or that of one other person in a chat. */
   private get theirs(): string { return memoryFileIn(this.memoryDir, this.memoryFile); }
 
-  /** What the owner told in a chat before it was known to be theirs goes to their own memory. */
-  private async takeOver(): Promise<string> {
+  /** What the owner told in a chat before it was known to be theirs goes to their own memory. Gives back what empties the other one, for when all is well. */
+  private async takeOver(): Promise<() => Promise<void>> {
     const theirs = this.theirs, own = this.memoryFile;
-    if (theirs === own) return '';
-    return memoryTurn(theirs, async () => {
-      const all = await readMemories<MemoryEntry>(theirs);
-      if (!Object.keys(all).length) return '';
-      await memoryTurn(own, async () => {
-        const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message));
-        for (const [key, entry] of Object.entries(all)) if (!there.has(entry.message)) { let free = key; for (let n = 1; memory[free]; n++) free = `${key}_${n}`; memory[free] = entry; }
-        await writeMemories(own, memory);
-        return '';
-      });
-      await writeMemories(theirs, {});
-      return '';
+    // A turn tells of a file that cannot be read instead of throwing. Then nothing may go on.
+    const turn = async (file: string, work: () => Promise<void>) => { const wrong = await memoryTurn(file, async () => { await work(); return ''; }); if (wrong) throw new Error((JSON.parse(wrong) as { message: string }).message); };
+    let all: Record<string, MemoryEntry> = {};
+    await turn(theirs, async () => { all = await readMemories<MemoryEntry>(theirs); });
+    await turn(own, async () => {
+      const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message)), more = Object.entries(all).filter(([, entry]) => !there.has(entry.message));
+      for (const [key, entry] of more) { let free = key; for (let n = 1; memory[free]; n++) free = `${key}_${n}`; memory[free] = entry; }
+      if (more.length) await writeMemories(own, memory);
     });
+    return () => turn(theirs, async () => { if (Object.keys(all).length) await writeMemories(theirs, {}); });
   }
 
   private async act(kwargs: Record<string, unknown>): Promise<string> {

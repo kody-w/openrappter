@@ -427,7 +427,10 @@ export async function basics(text: string, agents: Tools, mayTake = false): Prom
 
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
-  if (agents.has('Memory') && somebodyElse() && /^(?:it(?:'s|’s| is) me|this is me|this is my (?:own )?(?:chat|account|number|openrappter)|i(?:'m|’m| am) (?:the|your) owner)$/i.test(said(text))) return readable(await agents.get('Memory')!.execute({ action: 'mine' }));
+  if (agents.has('Memory') && somebodyElse() && /^(?:it(?:'s|’s| is) me|this is me|this is my (?:own )?(?:chat|account|number|openrappter)|i(?:'m|’m| am) (?:the|your) owner)$/i.test(said(text))) {
+    const did = await agents.get('Memory')!.execute({ action: 'mine' });
+    try { return String((JSON.parse(did) as { message: unknown }).message); } catch { return readable(did); }
+  }
   const reminder = await reminded(text, agents);
   if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });

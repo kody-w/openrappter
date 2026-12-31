@@ -61,7 +61,24 @@ it('the owner says "this is me", and only a yes on the computer makes it so', as
   expect(Object.values(own()).map(it => it.message).sort()).toEqual(['The boat is called Heron', 'The key is under the blue pot']); expect(await memory({ action: 'list' }, ana)).toContain('blue pot');
   expect(await askedIn.run(ana, () => asked('this is me', tools))).toBeUndefined(); expect(await asked('this is me', tools)).toBeUndefined(); // Known already.
   // Somebody else says so too: a no stays a no.
-  await claim(ben, "it's me"); const [other] = await listOpen(); await answer(other.id, 2, 'cli'); expect(await claim(ben)).toContain('declined'); expect(askedIn.run(ben, somebodyElse)).toBe(true); expect(await memory({ action: 'list' }, ben)).not.toContain('blue pot');
+  await claim(ben, "it's me"); const [other] = await listOpen(); await answer(other.id, 2, 'cli'); expect(await claim(ben)).toBe('The owner of this computer was asked, and did not say that this is them.'); await claim({ ...ben, by: 'Benny' }); expect(await listOpen()).toEqual([]); expect(askedIn.run(ben, somebodyElse)).toBe(true); expect(await memory({ action: 'list' }, ben)).not.toContain('blue pot');
+});
+
+it('one card for one person, whatever they call themselves, and none for who writes in the name of a group', async () => {
+  for (const by of ['Ben', 'Benny', 'The owner', 'B']) await askedIn.run({ ...ben, by }, () => asked('this is me', tools));
+  expect(await listOpen()).toHaveLength(1);
+  for (const from of ['-1001', 'unknown']) expect(await askedIn.run({ ...ben, from }, () => asked('this is me', tools))).toContain('cannot tell who writes here');
+  expect(await listOpen()).toHaveLength(1);
+});
+
+it.each(['own', 'theirs'])('loses nothing when the %s file is damaged, and makes nobody the owner then', async which => {
+  await memory({ action: 'remember', message: 'The key is under the blue pot' }); await memory({ action: 'remember', message: 'My doctor is Dr Lee' }, ana);
+  const files = { own: join(home, 'memory.json'), theirs: join(home, 'memory', readdirSync(join(home, 'memory'))[0], 'user_memory.json') }, before = readFileSync(files.own, 'utf8'), told = readFileSync(files.theirs, 'utf8');
+  const claim = () => askedIn.run(ana, () => asked('this is me', tools)), file = files[which as 'own'], whole = readFileSync(file, 'utf8');
+  await claim(); await answer((await listOpen())[0].id, 1, 'cli'); writeFileSync(file, whole.slice(0, 20));
+  expect(await claim()).toContain('nothing was changed'); expect(askedIn.run(ana, somebodyElse)).toBe(true);
+  writeFileSync(file, whole); expect(readFileSync(files.own, 'utf8')).toBe(before); expect(readFileSync(files.theirs, 'utf8')).toBe(told);
+  await claim(); await answer((await listOpen())[0].id, 1, 'cli'); expect(await claim()).toContain('It is you.'); expect(await memory({ action: 'list' }, ana)).toMatch(/Dr Lee[^]*blue pot|blue pot[^]*Dr Lee/);
 });
 
 it('that somebody may use this computer does not make them the owner', async () => {

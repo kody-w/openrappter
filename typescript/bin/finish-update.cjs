@@ -59,6 +59,8 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
   }
   // Cut short between two moves: the old files belong together, and the next update goes on from there.
   const { moving } = parsed(notes) ?? {}, modules = join(ts, 'node_modules');
+  const whole = join(ts, '..', '.openrappter-previous'); // A copy from npm moves as one folder.
+  if (!fs.existsSync(ts) && fs.existsSync(whole)) fs.renameSync(whole, ts);
   if (!fs.existsSync(join(ts, 'dist')) && fs.existsSync(join(ts, 'dist.previous'))) fs.renameSync(join(ts, 'dist.previous'), join(ts, 'dist'));
   if (!fs.existsSync(modules) && fs.existsSync(`${modules}.previous`)) fs.renameSync(`${modules}.previous`, modules);
   else if (moving?.modules && stamp() !== moving.to && fs.existsSync(`${modules}.previous`)) try {

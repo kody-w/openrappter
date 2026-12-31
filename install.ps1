@@ -333,6 +333,15 @@ function Install-ViaNpm {
         $pkg = "${NPM_PACKAGE}@beta"
     }
 
+    # The app only brings what is missing. One that npm put here already stays as it is, whatever its version.
+    if ($env:OPENRAPPTER_ONLY_IF_MISSING -eq "1") {
+        $there = Join-Path "$(Invoke-Npm config get prefix)".Trim() "openrappter.cmd"
+        if (Test-Path $there) {
+            Write-Success "openrappter binary found at $there"
+            return
+        }
+    }
+
     Write-Info "Running: npm install -g $pkg"
     if ($DryRun) {
         Write-Info "[dry-run] Would run: npm install -g $pkg"
@@ -357,10 +366,12 @@ function Install-ViaNpm {
         $ErrorActionPreference = $prevEAP
     }
 
+    Write-Success "npm install succeeded"
+
     # Verify
     $bin = Get-Command openrappter -ErrorAction SilentlyContinue
     if ($bin) {
-        Write-Success "openrappter installed at: $($bin.Source)"
+        Write-Success "openrappter binary found at $($bin.Source)"
     } else {
         Write-Warn "openrappter not found on PATH after install. You may need to restart your terminal."
     }

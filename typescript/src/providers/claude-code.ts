@@ -24,14 +24,17 @@ export const CLAUDE_MODELS: Record<string, string> = { opus: 'for complex work a
 export const asClaude = (model: string) => model.startsWith(MARK) ? model : Object.hasOwn(CLAUDE_MODELS, model.toLowerCase()) ? MARK + model.toLowerCase() : undefined;
 export const claudeModel = (model?: string) => model?.startsWith(MARK) ? model.slice(MARK.length) : undefined;
 
-const HOW = `You cannot act by yourself here. In "tool_calls" you name the tools to use, and their results come with the next message. In "say" you write what the person reads, as Markdown: a short sentence on what you are doing, or your whole answer. Leave "tool_calls" empty only when you are done or need the person.`;
-const schemaFor = (tools: Tool[]) => ({ type: 'object', properties: { say: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', enum: tools.map(tool => tool.function.name) }, arguments: { type: 'string', description: 'A JSON object, as text' } }, required: ['name', 'arguments'] } } }, required: ['say', 'tool_calls'] });
+const HOW = `You cannot act by yourself here. In "tool_calls" you name the tools to use, and their results come with the next message. In "say" you write what the person reads, as Markdown: your whole answer when you are done, and before that at most a short sentence when you found something out or change course. Otherwise leave it empty: the person sees the tools at work. Leave "tool_calls" empty only when you are done or need the person.`;
+const schemaFor = (tools: Tool[]) => ({ type: 'object', properties: { say: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', enum: tools.map(tool => tool.function.name) }, arguments: { type: 'object', description: 'What that tool takes' } }, required: ['name', 'arguments'] } } }, required: ['say', 'tool_calls'] });
+
+/** As it names them itself. Text within text is full of backslashes, and those take time to write. */
+const asObject = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
 
 /** Each message is a line of JSON, so that nothing in a file or a web page can pass for a message of its own. Claude Code puts a file in the
  * place of `@path`, and that would go past our cards: here no @ is one, besides the switch below. */
 export function asked(messages: Message[]): string {
   const rest = messages.filter(one => one.role !== 'system');
-  return `The conversation so far, a message on each line. Go on from the last one.\n${rest.map(({ role, content, tool_calls, tool_call_id }) => JSON.stringify({ role, content, ...(tool_calls ? { tool_calls: tool_calls.map(call => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })) } : {}), ...(tool_call_id ? { result_of: tool_call_id } : {}) }).replaceAll('@', '\\u0040')).join('\n')}`;
+  return `The conversation so far, a message on each line. Go on from the last one.\n${rest.map(({ role, content, tool_calls, tool_call_id }) => JSON.stringify({ role, content, ...(tool_calls ? { tool_calls: tool_calls.map(call => ({ id: call.id, name: call.function.name, arguments: asObject(call.function.arguments) })) } : {}), ...(tool_call_id ? { result_of: tool_call_id } : {}) }).replaceAll('@', '\\u0040')).join('\n')}`;
 }
 
 /** What stands in `say` so far, of JSON that is still coming in. */

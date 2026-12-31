@@ -57,8 +57,8 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const posix = process.platform === 'win32' ? it.skip : it;
 
-it('four files lie in a folder of their own, and each is an agent', () => {
-  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs']);
+it('five files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs', 'WhatTheyKnow']);
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

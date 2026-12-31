@@ -3,7 +3,7 @@
  */
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
-import { askedIn } from '../gateway/reminders.js';
+import { elsewhere } from '../gateway/elsewhere.js';
 import { homeDir } from '../lan/peers.js';
 import { forMember } from '../security/ask-first.js';
 import { setWeekly, week, weekly } from '../story/week.js';
@@ -22,7 +22,7 @@ export class WeekNoteAgent extends BasicAgent {
     const { action = 'tell' } = kwargs, home = homeDir(), say = (status: 'success' | 'error', message: string) => JSON.stringify({ status, message });
     if (forMember()) return say('error', 'What happened on a computer is told to its own person only.');
     // Others can write in a chat such as Telegram, and what waits here is not for them.
-    if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return say('error', 'This is told only on the computer itself: in the terminal or on its page.');
+    if (elsewhere()) return say('error', 'This is told only on the computer itself: in the terminal or on its page.');
     if (action === 'on' || action === 'off') {
       const was = weekly(home);
       setWeekly(home, action === 'on');

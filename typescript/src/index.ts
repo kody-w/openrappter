@@ -228,7 +228,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     process.platform === 'darwin'
     && imessageSelfId
   ) {
-    imessage.onMessage(async (incoming) => {
+    const { fromOutside } = await import('./gateway/elsewhere.js');
+    imessage.onMessage((incoming) => fromOutside.run(true, async () => {
       try {
         const contactKey = (incoming.conversationId || '').toLowerCase();
         const isGroupChat = !!(incoming.metadata as any)?.isGroupChat;
@@ -451,7 +452,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
         await imessage.send(conversationId, { channel: 'imessage', content });
       }
-    });
+    }));
 
     try {
       await imessage.connect();

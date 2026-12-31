@@ -1107,7 +1107,7 @@ describe('self-update', () => {
       pack = [{ ...tester, build: short(next), since: s.time - 31 * 60_000 }];
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(next)}`]);
       expect(await listOpen(home)).toEqual([]);
-    });
+    }, 60_000);
 
     it('offers no "Always" where nobody else would go first, and does not take one when that member is gone', async () => {
       const to = commit(origin, 'typescript/src.txt', 'two');

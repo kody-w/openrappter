@@ -1,3 +1,4 @@
+import { byItself } from '../gateway/elsewhere.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -115,7 +116,7 @@ export class Automation {
   async run(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     if (this.running.has(job.id)) throw new JobWaits('It is still at work from the time before.');
     this.running.add(job.id); this.removed.delete(job.id);
-    try { return await typed.run('', () => this.once(job, main)); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
+    try { return await typed.run('', () => byItself.run(true, () => this.once(job, main))); } finally { this.running.delete(job.id); } // Nobody typed it now, whichever way it is done.
   }
   private async once(job: CronJob, main: (agentId: string) => boolean): Promise<string> {
     const over = () => this.change(k => { delete k.waiting[job.id]; });

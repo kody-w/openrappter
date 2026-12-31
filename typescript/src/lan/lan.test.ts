@@ -2972,7 +2972,8 @@ process.exit(${code});
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
     expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
-    expect(warnings).not.toHaveBeenCalled(); // A warning would become a finding here, for what is no fault of this machine.
+    // A warning would become a finding here, for what is no fault of this machine. That it was slow itself is one it may give.
+    expect(warnings.mock.calls.flat().filter(line => !/^LAN gateway stalled \d+ ms/.test(String(line)))).toEqual([]);
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);

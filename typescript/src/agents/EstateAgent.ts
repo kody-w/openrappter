@@ -10,7 +10,7 @@ import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { chosen, choose, everywhere } from '../estate/everywhere.js';
 import { search } from '../estate/find.js';
 import { tellKeys } from '../estate/keys.js';
-import { askedIn } from '../gateway/reminders.js';
+import { elsewhere } from '../gateway/elsewhere.js';
 import { writeMap } from '../estate/map.js';
 import { homeDir } from '../lan/peers.js';
 import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
@@ -60,7 +60,7 @@ export class EstateAgent extends BasicAgent {
   /** Another member hears how many, never names or places. */
   private summary(p: Plan, /** A card can be shown on another computer. */ onCard = false) {
     // That a real one lies here is for its own person only.
-    const keys = onCard || forMember() || (askedIn.getStore()?.channel ?? 'webchat') !== 'webchat' ? '' : tellKeys(p.search.keys ?? []);
+    const keys = onCard || forMember() || elsewhere() ? '' : tellKeys(p.search.keys ?? []);
     const s = p.search, unique = p.rappters.reduce((n, r) => n + r.agents.length + r.skills.length, 0);
     return [`${s.found.length} agents and skills, ${s.copies} of them exact copies and ${p.older.length} other versions: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
       ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${r.agents.length} agents, ${r.skills.length} skills`)),

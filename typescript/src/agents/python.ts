@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
 import { installedPath } from '../lan/holding-files.js';
@@ -66,7 +67,7 @@ const terminated = (signal: NodeJS.Signals) => {
 };
 
 /** One run of one file. Past its time it is stopped, with everything it started. */
-function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256: string; [key: string]: unknown }, limit: number): Promise<Reply> {
+function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
   const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
@@ -74,7 +75,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
     });
     const out: Buffer[] = [];
     let size = 0, said = '', settled = false;
@@ -127,13 +128,14 @@ export class PythonAgent extends BasicAgent {
   async perform({ _context, ...args }: Record<string, unknown>): Promise<string> {
     const { asks_first, takes_seconds } = this.metadata, asks = Array.isArray(asks_first);
     if (asks) delete args.approved; // A model cannot say yes for its owner.
-    const first = await this.once(args, _context, takes_seconds);
+    const outside = elsewhere() || !!byItself.getStore(); // As it is asked: a later yes is given in another place.
+    const first = await this.once(args, _context, takes_seconds, outside);
     if (!asks) return first;
     let q: { status?: unknown; title?: unknown; detail?: unknown; approved?: unknown };
     try { q = JSON.parse(first) as typeof q; } catch { return first; }
     if (q?.status !== 'asks' || typeof q.title !== 'string' || typeof q.approved !== 'string') return first;
     const go = async () => {
-      const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds);
+      const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds, outside);
       // It asks anew when what it was about changed since: that yes was for something else.
       return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
     };
@@ -144,9 +146,9 @@ export class PythonAgent extends BasicAgent {
     if (said !== 'allowed') return blocked(said, undefined, !!waitsForCard.getStore());
     return go();
   }
-  private async once(args: Record<string, unknown>, context: unknown, longer?: number): Promise<string> {
+  private async once(args: Record<string, unknown>, context: unknown, longer?: number, outside = false): Promise<string> {
     const usual = seconds('OPENRAPPTER_AGENT_SECONDS', 120), most = typeof longer === 'number' && longer > 0 ? Math.max(usual, Math.min(longer, 7200) * 1000) : usual;
-    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most);
+    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most, outside);
     if (error) throw new Error(error);
     return result ?? 'Agent completed successfully';
   }

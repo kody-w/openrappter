@@ -45,7 +45,7 @@ export interface Hands {
   others(): string[];
   joinThem(): string;
   /** The no is for those to come as well. */
-  notThem(): void;
+  notThem(): string | undefined;
   /** Is it running now, and does it come back after a restart? */
   running(): Promise<boolean>;
   stayOn(): Promise<string | undefined>;
@@ -223,7 +223,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
   if (others.length) {
     const join = await ui.yes(`You also use ${list(others)}. Shall I be at hand there too, and in those you add later? Then each finds what you told the others, once you allowed that.`);
     if (join === null) return ui.bye(later);
-    if (join) ui.say(hands.joinThem()); else hands.notThem();
+    if (join) ui.say(hands.joinThem()); else { const wrong = hands.notThem(); if (wrong) ui.say(wrong); }
   }
 
   // Last, so that it starts with everything that is there by now.

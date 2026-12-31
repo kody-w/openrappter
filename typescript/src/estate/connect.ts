@@ -193,7 +193,11 @@ export function disconnect(home: string, which?: string): Came[] {
       if (it) keepLater(home, which ? it : { ...it, yes: false }, which ? [which] : all().map(([ai]) => ai)); // Out of all of them is a no for those to come as well.
       return all().map(one => take(home, one));
     });
-  } catch (error) { return all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })); }
+  } catch (error) {
+    // A no that is not kept must be heard, also when it is in none of them now.
+    const lost = !which && later(home)?.yes ? [{ ai: '', label: 'Your no to AIs you add later', done: false, why: 'could not be kept just now. Try again: raptr disconnect' }] : [];
+    return [...all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })), ...lost];
+  }
 }
 
 function without(now: string, it: Receipt): string {

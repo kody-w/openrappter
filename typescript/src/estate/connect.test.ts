@@ -163,3 +163,9 @@ it('a file that is odd is no yes', () => {
   for (const odd of ['', 'null', '{"yes":true}', '{"yes":true,"known":[],"joined":null}', '{"yes":1,"known":[],"joined":[]}']) { writeFileSync(join(home, 'connect', 'later.json'), odd); expect(joinNew(home, user, () => start)).toEqual([]); expect(joinedIn(home, () => true)).toEqual([]); }
   expect(existsSync(at('.cursor', 'mcp.json'))).toBe(false); alsoLater(home, user, true); expect(joinNew(home, user, () => start)).toEqual([]);
 });
+
+it('says when a no could not be kept, also when it is in none of them', () => {
+  alsoLater(home, user, true); mkdirSync(join(home, 'connect', 'lock')); const soon = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+  try { expect(disconnect(home)).toMatchObject([{ done: false, why: expect.stringContaining('raptr disconnect') as string }]); } finally { soon.mockRestore(); }
+  rmSync(join(home, 'connect', 'lock'), { recursive: true }); expect(disconnect(home)).toEqual([]); mkdirSync(at('.cursor')); expect(joinNew(home, user, () => start)).toEqual([]);
+});

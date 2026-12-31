@@ -104,6 +104,9 @@ it.skipIf(installed || windows)('begins afresh after a download that lost its po
   mkdirSync(join(dir, 'lost')); writeFileSync(join(dir, 'lost', 'git'), '#!/bin/sh\n[ "$1" != -C ]\n', { mode: 0o755 });
   await again(); writeFileSync(join(git, 'half'), ''); await again(); expect(existsSync(join(git, 'half'))).toBe(false);
   writeFileSync(join(git, 'half'), ''); writeFileSync(join(dir, '.openrappter', 'memory.json'), '{}'); await again(); expect(existsSync(join(git, 'half'))).toBe(true);
+  rmSync(git, { recursive: true }); mkdirSync(join(dir, '.openrappter', 'source', '.git'), { recursive: true }); // Beside a home that holds something already, and with a number that was never written out.
+  writeFileSync(join(dir, '.openrappter.installing', '3', 'pid'), ''); await again();
+  expect(existsSync(join(dir, '.openrappter', 'source'))).toBe(false); expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\nx\nx\n');
 }, 20_000);
 
 it.skipIf(installed || windows)('says so when it is installed and does not start', async () => {

@@ -8,7 +8,7 @@ import { secret } from '../lan/holding-files.js';
 import { save } from '../lan/peers.js';
 
 /** The conversations of the terminal, and what is set for it. What was said is a transcript like every other chat's. */
-const schema = z.looseObject({ voice: z.boolean().optional(), model: z.string().optional(), clicks: z.boolean().optional(), chats: z.object({ id: z.string(), cwd: z.string(), title: z.string(), at: z.string() }).array().default([]) });
+const schema = z.looseObject({ voice: z.boolean().optional(), model: z.string().optional(), clicks: z.boolean().optional(), auto: z.boolean().optional(), chats: z.object({ id: z.string(), cwd: z.string(), title: z.string(), at: z.string() }).array().default([]) });
 export type Kept = z.infer<typeof schema>;
 const file = (home: string) => join(home, 'terminal.json');
 export function kept(home: string): Kept {
@@ -19,6 +19,8 @@ const change = (home: string, how: (all: Kept) => void) => { const all = kept(ho
 export const setVoice = (home: string, voice: boolean) => change(home, all => { all.voice = voice; });
 /** Who answers in the terminal from now on. Nothing: whoever the settings of OpenRappter name. */
 export const setModel = (home: string, model?: string) => change(home, all => { all.model = model; });
+/** Whether a second look decides on commands from now on, or the person each time. */
+export const setAuto = (home: string, auto: boolean) => change(home, all => { all.auto = auto; });
 export const setClicks = (home: string, clicks: boolean) => change(home, all => { all.clicks = clicks; });
 
 /** What was asked in this folder, the newest last. Not what holds a key: a conversation can be taken along to another folder. */

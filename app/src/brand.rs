@@ -1,7 +1,7 @@
 //! The name people see. The program, its folder (`OpenRappter.app`), its bundle id and its home folder keep the old
 //! name so an installed copy updates in place; only the words on screen change.
 pub const NAME: &str = "OpenRappter";
-pub const TAGLINE: &str = "One raptor answers. A pack gets it done.";
+pub const TAGLINE: &str = "The AI that eats other AIs. Specialization is for insects.";
 /// The family saying (brand/FAMILY.md). It always comes first, before the tagline.
 pub const SAYING: &str = "Your AI lives on.";
 /// The credit line: credit points down only, to what OpenRappter is built on (brand/STACK.md).

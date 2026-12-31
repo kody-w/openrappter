@@ -44,11 +44,11 @@ it.skipIf(windows)('uses the Node that the installer brought', () => {
 
 const installed = [dirname(process.execPath), '/usr/local/bin', '/opt/homebrew/bin'].some(bin => existsSync(join(bin, windows ? 'node_modules' : '../lib/node_modules', 'openrappter'))); // For everybody on this computer.
 /** Speaks to it as Claude Code does. `installer`: what the installer does. */
-async function talk(installer: string, act: (ask: (method: string, params?: object) => Promise<Record<string, never>>, told: string[]) => Promise<void>, bins: string[] = []) {
+async function talk(installer: string, act: (ask: (method: string, params?: object) => Promise<Record<string, never>>, told: string[]) => Promise<void>, bins: string[] = [], options = '') {
   const file = join(dir, 'installer.sh'); writeFileSync(file, `#!/usr/bin/env bash\n${installer}\n`);
   const has = join(dir, 'has'); mkdirSync(has, { recursive: true }); // What a computer has that is ready for it. npm knows no openrappter.
   for (const name of ['git', 'make', 'g++', 'npm', 'xcode-select']) writeFileSync(join(has, name), '#!/bin/sh\n[ "$1" != ls ]\n', { mode: 0o755 });
-  const child = spawn(process.execPath, [join(plugin, 'start.mjs')], { stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot, PATH: [...bins, has, ...windows ? [] : ['/usr/bin', '/bin']].join(windows ? ';' : ':'), HOME: dir, USERPROFILE: dir, OPENRAPPTER_INSTALLER: pathToFileURL(file).href } });
+  const child = spawn(process.execPath, [join(plugin, 'start.mjs')], { stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot, PATH: [...bins, has, ...windows ? [] : ['/usr/bin', '/bin']].join(windows ? ';' : ':'), HOME: dir, USERPROFILE: dir, OPENRAPPTER_INSTALLER: pathToFileURL(file).href, ...options ? { NODE_OPTIONS: options } : {} } });
   const wait = new Map<number, (it: Record<string, never>) => void>(), told: string[] = [], ended = new Promise(done => { child.on('exit', done); }); let id = 0;
   createInterface({ input: child.stdout }).on('line', line => { const it = JSON.parse(line) as { id?: number; method?: string; result?: never; error?: never }; if (it.id) wait.get(it.id)?.(it.result ?? it.error!); else told.push(it.method!); });
   const ask = (method: string, params: object = {}) => new Promise<Record<string, never>>(done => { wait.set(++id, done); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
@@ -87,10 +87,26 @@ it.skipIf(installed || windows)('goes on when the window is closed, and the next
 }, 20_000);
 
 it.skipIf(installed || windows)('two windows at the same moment start one installer, also after a failed one', async () => {
-  const once = `echo x >> "${dir}/began"; sleep 4; exit 1`, call = async (ask: (method: string, params?: object) => Promise<unknown>) => { await ask('tools/call', { name: 'install' }); };
-  await talk(once, call); await Promise.all([talk(once, call), talk(once, call), talk(once, call)]);
-  expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\n');
-}, 30_000);
+  const once = `echo x >> "${dir}/began"; sleep 4; exit 1`;
+  /** That many windows, and none asks before all are open. */
+  const open = async (count: number, options = '') => {
+    let up = 0, all: () => void; const ready = new Promise<void>(done => { all = done; });
+    await Promise.all(Array.from({ length: count }, () => talk(once, async ask => { if (++up === count) all(); await ready; await ask('tools/call', { name: 'install' }); }, [], options)));
+  };
+  await open(1); await open(3); expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\n');
+  // The first writes down the number of its installer just while another looks: whoever asks whether it is there gets the answer when it is.
+  writeFileSync(join(dir, 'slow.mjs'), `import fs from 'node:fs'; import { dirname } from 'node:path'; import { syncBuiltinESMExports } from 'node:module';
+    const nap = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), its = at => dirname(String(at)).includes('.installing') && String(at).endsWith('pid'), { writeFileSync, renameSync, existsSync } = fs;
+    fs.writeFileSync = (at, ...more) => { if (its(at)) nap(1000); writeFileSync(at, ...more); }; fs.renameSync = (from, to) => { if (its(to)) nap(1000); renameSync(from, to); };
+    fs.existsSync = at => { for (let n = 0; n < 60 && its(at) && existsSync(dirname(at)) && !existsSync(at); n++) nap(50); return existsSync(at); }; syncBuiltinESMExports();`);
+  await open(3, `--import ${pathToFileURL(join(dir, 'slow.mjs')).href}`); expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\nx\n');
+}, 60_000);
+
+it.skipIf(installed || windows)('writes down the number of its installer also where it cannot be renamed', async () => {
+  writeFileSync(join(dir, 'held.mjs'), "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; fs.renameSync = () => { throw Object.assign(new Error('held'), { code: 'EPERM' }); }; syncBuiltinESMExports();");
+  await talk('sleep 1; echo the end; exit 1', async ask => { expect(JSON.stringify(await ask('tools/call', { name: 'install' }))).toContain('the end'); }, [], `--import ${pathToFileURL(join(dir, 'held.mjs')).href}`);
+  expect(Number(readFileSync(join(dir, '.openrappter.installing', '1', 'pid'), 'utf8'))).toBeGreaterThan(0);
+}, 20_000);
 
 it.skipIf(installed || windows)('after a failed one it still finds what somebody put here since', async () => {
   const fail = async () => { await talk('exit 1', async ask => { expect((await ask('tools/call', { name: 'install' })).isError).toBe(true); }); };

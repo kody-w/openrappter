@@ -39,6 +39,13 @@ export class ReminderAgent extends BasicAgent {
     if (action === 'remove') {
       const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];
       if (named && !meant.length) return say('error', { message: `There is no such ${named.kind}.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
+      if (named?.every) {
+        // The command line sees those of every chat, and somebody else may wait for one of them.
+        const mine = askedIn.getStore() || scheduler.jobs ? meant : meant.filter(one => one.channel === OWN.channel && one.conversationId === OWN.conversationId && one.sessionId === OWN.sessionId), others = meant.length - mine.length;
+        for (const one of mine) dropReminder(one.id);
+        const stay = others ? `${others === 1 ? 'One was' : `${others} were`} set in another chat and ${others === 1 ? 'stays' : 'stay'}. To see ${others === 1 ? 'it' : 'them'}: Reminder list` : '';
+        return say(mine.length ? 'success' : 'error', { message: [mine.length ? `I will not remind you of ${mine.length === 1 ? `that: ${mine[0].what}` : `these:\n${mine.map(one => `- ${spoken(new Date(one.due))}: ${one.what}`).join('\n')}`}` : 'Nothing was taken away.', stay].filter(Boolean).join('\n') });
+      }
       if (meant.length > 1) return say('error', { message: `Which one? Nothing was taken away yet:\n${meant.map(one => `- ${spoken(new Date(one.due))}: ${one.what} (${one.id})`).join('\n')}\nSay: Reminder remove ${meant[0].id}` });
       const it = meant[0] ?? here.find(one => one.id === id?.trim().toLowerCase());
       if (!it) return say('error', { message: `${id ? `There is no reminder ${id}` : 'Which one?'}${here.length ? `. There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : '. None is set.'}` });

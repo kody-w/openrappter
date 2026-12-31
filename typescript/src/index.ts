@@ -42,6 +42,7 @@ import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
+import { asClaude } from './providers/claude-code.js';
 import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
@@ -937,7 +938,7 @@ program
     const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
 
-    if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
+    if (options.model) { process.env.OPENRAPPTER_MODEL = asClaude(options.model) ?? options.model; modelNamed = true; }
     if (options.print || options.continue || options.resume) {
       const { Chat } = await import('./terminal/chats.js');
       const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
@@ -1224,6 +1225,7 @@ async function statusCommand(json?: (text: string) => void): Promise<void> {
 /** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
 /** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
 /** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+let modelNamed = false;
 async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
   const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
@@ -1245,7 +1247,7 @@ async function thinker(silent = false, person = true, once = false) {
 // Interactive mode — direct-API chat with streaming (no gateway needed)
 async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+  await startInteractiveChat({ ...await thinker(), ...with_, modelNamed, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
     commands: [...program.commands.map(command => command.name()), ...rarNames()] });
   process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }

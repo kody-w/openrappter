@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,7 +10,7 @@ import type { Assistant } from '../agents/Assistant.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
-import { Chat } from '../terminal/chats.js';
+import { Chat, kept } from '../terminal/chats.js';
 import { onlyPlans } from '../security/plan-only.js';
 import { width } from './screen.js';
 import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
@@ -46,7 +46,7 @@ describe('the conversation in the terminal', () => {
       onDelta('**Do'); onDelta('ne** now'); return answer('**Done** now');
     });
     const { out, it: assistant } = await talk(async type => { await type('make it polite'); await type('\r'); }, { getResponseStreaming });
-    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '-hi', '+good day', '● Done now', 'raptr -c', 'OpenRappter', '\\VVv']) expect(out).toContain(part);
+    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '-hi', '+good day', '● Done now', 'raptr -c', 'done!', '\\VVv']) expect(out).toContain(part);
     expect(assistant.setCharacter).toHaveBeenCalledWith({ voice: false });
     const kept = Chat.open(home, process.cwd())!;
     expect(kept.messages.map(({ content }) => content)).toEqual(['make it polite', '**Done** now']);
@@ -59,6 +59,22 @@ describe('the conversation in the terminal', () => {
     let mine = true; const getResponseStreaming = vi.fn(async (...[, onDelta]: Streams) => { for (const part of ['So:\n| a | b |\n', '|---|---|\n| 1', '1 | 2 |\n', 'End']) onDelta(part); return { ...answer('So:\n| a | b |\n|---|---|\n| 11 | 2 |\nEnd'), ...(mine ? { model: 'some/Qwen4-35B-GGUF:IQ3' } : {}) }; });
     const { out } = await talk(async (type, seen) => { await type('one'); await type('\r'); await type('two'); await type('\r'); expect(seen().lastIndexOf('· Qwen4-35B ·')).toBeGreaterThan(seen().lastIndexOf('· gpt-4.1 ·')); mine = false; await type('three'); await type('\r'); expect(seen().lastIndexOf('· gpt-4.1 ·')).toBeGreaterThan(seen().lastIndexOf('· Qwen4-35B ·')); }, { getResponseStreaming });
     expect(out.match(/Qwen4-35B on your own machines answered this/g)).toHaveLength(1); expect(out).not.toContain('IQ3'); expect(out).toContain('● So:'); expect(out).toMatch(/ a {2}│ b\s+───┼──\s+11 │ 2\s/); expect(out).not.toContain('|---|');
+  });
+
+  it('the raptr hears a click, and gives the mouse back for everything else', async () => {
+    const plain = await talk(async type => { await type('/buddy'); await type('\r'); }); expect(plain.out).toMatch(/rawr!|hehe/);
+    let raw = ''; const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} }), output = Object.assign(new EventEmitter(), { isTTY: true, columns: 100, rows: 30, write: (text: string) => { raw += text; return true; } });
+    const over = startInteractiveChat({ assistant: plain.it as never, home, input: input as never, output: output as never }), type = async (text: string) => { input.write(text); await new Promise(done => { setTimeout(done, 90); }); };
+    await type('hi'); expect(raw).not.toContain('\x1b[?1000h'); await type('\x03'); await type('/buddy clicks'); await type('\r'); expect(raw).toContain('\x1b[?1000h');
+    raw = ''; await type('\x1b[<0;95;20M\x1b[<0;95;20m'); expect(raw).toContain('\x1b[6n'); await type('\x1b[20;3R'); expect(stripVTControlCharacters(raw)).toMatch(/hehe|again!/); expect(raw).not.toContain('1000l');
+    raw = ''; await type('\x1b[<64;10;5M'); expect(raw).toContain('\x1b[?1000l'); expect(stripVTControlCharacters(raw)).not.toContain('64;10'); await type('a'); expect(raw).toContain('\x1b[?1000h');
+    raw = ''; input.write('\x03\x03\x03\x03'); await over; expect(raw).toContain('\x1b[?1000l');
+  });
+
+  it('/model offers those of Claude Code where it is, and keeps the choice', async () => {
+    vi.stubEnv('PATH', home); writeFileSync(join(home, 'claude'), '#!/bin/sh\n', { mode: 0o755 });
+    const { out, it: assistant } = await talk(async type => { await type('/model'); await type('\r'); await type('/model opus'); await type('\r'); });
+    if (process.platform !== 'win32') { expect(out).toContain('Your Claude Code'); expect(assistant.setModel).toHaveBeenLastCalledWith('claude:opus'); expect(kept(home).model).toBe('claude:opus'); expect((await talk(async () => {})).it.setModel).toHaveBeenCalledWith('claude:opus'); expect((await talk(async () => {}, {}, { modelNamed: true })).it.setModel).not.toHaveBeenCalled(); }
   });
 
   it('stops at Esc, forgets what waited, and gives the question back', async () => {

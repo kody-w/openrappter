@@ -2263,6 +2263,8 @@ process.exit(${code});
     put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: false, name: 'A' }, homeostasis: { minFreeGB: 0.001 } }));
     await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
     expect(waits()).toContainEqual(expect.stringContaining('The network part is off here'));
+    writeFileSync(file, '{ damaged');
+    await expect(tend({ gateway: true, rhythm: 'heal' }, a.local.home)).resolves.toMatchObject({ ran: ['heal'] });
   });
 
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {

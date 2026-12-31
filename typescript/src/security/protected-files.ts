@@ -19,8 +19,10 @@ export function unplaced(file: string): boolean {
   if (share === undefined && !/^[a-z]:/i.test(file)) return false;
   return /\?/.test(file) || file.slice(2).includes(':') || /^[a-z]:\\\$extend(?:\\|$)/i.test(file) || share !== undefined && (['.', 'localhost', os.hostname().toLowerCase()].includes(share) || share.startsWith('127.'));
 }
+/** Zero and all ones say that there is no number. */
+export function numbered(dev: bigint, ino: bigint): string | undefined { const n = BigInt.asUintN(64, ino); return n && n !== BigInt.asUintN(64, -1n) ? `${BigInt.asUintN(32, dev)}:${n}` : undefined; }
 /** Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers. */
-const which = (file: string) => fs.stat(file, { bigint: true }).then(s => s.ino ? `${BigInt.asUintN(32, s.dev)}:${BigInt.asUintN(64, s.ino)}` : undefined, () => undefined);
+const which = (file: string) => fs.stat(file, { bigint: true }).then(s => numbered(s.dev, s.ino), () => undefined);
 /** The nearest folder above a path that is one of these. */
 async function liesIn(file: string, folders: string[]): Promise<string | undefined> {
   const known = new Map<string, string>();
@@ -88,7 +90,7 @@ export async function isProtectedFile(file: string): Promise<boolean> {
     if (within(at, root)) return !within(at, path.join(root, 'workspace')) || at === path.join(root, 'workspace');
     const own = same(await real(code)).replace(/[/\\]$/, ''), workspace = path.join(root, 'workspace');
     if (within(at, own)) return true;
-    const near = await liesIn(at, [root, own, workspace, ...(needs ? [await real(path.resolve(tilde(needs)))] : [])]);
+    const near = await liesIn(at, [root, path.join(root, 'needs'), own, workspace, ...(needs ? [await real(path.resolve(tilde(needs)))] : [])]);
     return near !== undefined && near !== workspace;
   } catch { return true; }
 }

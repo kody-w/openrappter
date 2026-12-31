@@ -40,7 +40,8 @@ def _is(path):
     """Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers."""
     try:
         it = os.stat(path)
-        return (it.st_dev & 0xFFFFFFFF, it.st_ino & 0xFFFFFFFFFFFFFFFF) if it.st_ino else None
+        number = it.st_ino & 0xFFFFFFFFFFFFFFFF
+        return (it.st_dev & 0xFFFFFFFF, number) if number not in (0, 0xFFFFFFFFFFFFFFFF) else None  # Those two say that there is none.
     except (OSError, ValueError):
         return None
 
@@ -133,7 +134,7 @@ def is_protected_file(path) -> bool:
         if _within(at, code):
             return True
         workspace = os.path.join(root, 'workspace')
-        near = _lies_in(at, [root, code, workspace] + ([_real(needs)] if needs else []))
+        near = _lies_in(at, [root, os.path.join(root, 'needs'), code, workspace] + ([_real(needs)] if needs else []))
         return near is not None and near != workspace
     except Exception:
         return True

@@ -49,7 +49,8 @@ except ModuleNotFoundError:
         def which(p):
             try:
                 it = os.stat(p)
-                return it.st_dev & 0xFFFFFFFF, it.st_ino & 0xFFFFFFFFFFFFFFFF
+                number = it.st_ino & 0xFFFFFFFFFFFFFFFF
+                return (it.st_dev & 0xFFFFFFFF, number) if number not in (0, 0xFFFFFFFFFFFFFFFF) else None
             except (OSError, ValueError):
                 return None
         homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]

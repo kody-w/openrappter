@@ -14,7 +14,7 @@ import pytest
 from openrappter import needs
 from openrappter.agents.shell_agent import ShellAgent
 from openrappter.security.exec_safety import ExecSafety
-from openrappter.security.git_places import git_place
+from openrappter.security.git_places import as_place, git_place
 from openrappter.security.git_safety import shell_words
 from openrappter.security import protected_files as guard
 from openrappter.security.protected_files import is_protected_file, one_spelling, unplaced
@@ -78,6 +78,17 @@ def test_one_place_has_one_spelling_and_what_has_none_is_protected():
         assert unplaced(one_spelling(path)), path
     for path in ["\\\\nas\\h$\\a", "C:\\$Extended\\a", "/a/what?:b"]:
         assert not unplaced(path), path
+
+
+def test_an_address_is_no_place_on_windows_and_a_number_that_says_nothing_is_none(home, monkeypatch, tmp_path_factory):
+    for word, is_ in [("https://a.b:80/c?d", "https_//a.b_80/c_d"), ("git@a.b:c/d", "git@a.b_c/d"), ("C:\\x", "C:\\x"), ("\\\\?\\C:\\x", "\\\\?\\C:\\x"), ("a/b:c", "a/b:c")]:
+        assert as_place(word, True) == is_ and as_place(word, False) == word
+    real = os.stat
+    for number in (0, 2 ** 64 - 1, 5 * 2 ** 64):
+        monkeypatch.setattr(guard.os, "stat", lambda path, *a, n=number, **k: type("It", (), {"st_dev": 1, "st_ino": n})())
+        assert guard._is(home) is None
+    monkeypatch.setattr(guard.os, "stat", real)
+    assert guard._is(home) is not None
 
 
 def test_a_file_is_known_by_what_it_is_however_it_is_reached(home, monkeypatch, tmp_path_factory):

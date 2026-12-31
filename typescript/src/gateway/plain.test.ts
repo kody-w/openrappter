@@ -125,6 +125,10 @@ it('looks at the computer for an everyday question, only without an AI, and only
   for (const answer of ['All fine.', '{"response":"All fine."}', '{"status":"success","result":"All fine."}']) expect(await basics('is my computer ok?', own(answer)), answer).toBe('All fine.');
   for (const answer of ['{"ok":false,"message":"m"}', '{"error":"bad","message":"m"}', '{"status":"error","message":"m"}']) expect(await basics('is my computer ok?', own(answer)), answer).toBeUndefined();
   for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?']) expect(await basics(words, more), words).toBeUndefined();
+  const net = look('The internet answers (I asked github.com).'), wired = new Map([['ThisComputer', net]]);
+  for (const words of ['am I online?', 'Am I offline?', 'is my computer connected to the internet?', 'is the internet down?', 'is the wifi working', 'does my internet work?', 'do I have internet', 'is there an internet connection?']) expect(await basics(words, wired), words).toContain('internet answers');
+  for (const [kwargs] of vi.mocked(net.execute).mock.calls) expect(kwargs).toEqual({ action: 'online' });
+  for (const words of ['is Sam online?', 'am I online on Slack?', 'is the internet good for kids?', 'is my computer connected to the printer?', 'is the connection to the database up?']) expect(await basics(words, wired), words).toBeUndefined();
   // Somebody in a chat outside may mean something else, and it is not theirs to know.
   vi.mocked(health.execute).mockClear();
   await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 't1' }, async () => { for (const words of ['is everything ok?', 'is my computer ok?', 'make room']) expect(await plainChat(words, tools), words).toBeUndefined(); });

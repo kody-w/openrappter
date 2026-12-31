@@ -61,3 +61,13 @@ it('names the days of that place in words, and a person reads only the words', a
   expect(readable(JSON.stringify({ status: 'error', message: 'No', message_has_all: true, why: 'closed' }))).toContain('closed');
   expect(readable(JSON.stringify({ status: 'success', message: 'Two songs', count: 2 }))).toContain('count: 2');
 });
+
+it('tells whether the internet answers, and else which half of the way is missing', async () => {
+  const { online } = await import('./ThisComputerAgent.js'), net = (address: string, internal = false) => () => ({ en0: [{ address, internal }] }) as never;
+  const no = async () => false, asked: string[] = [];
+  expect(await online(async url => { asked.push(url); return url.includes('github'); }, net('10.0.0.5'))).toBe('The internet answers (I asked github.com).');
+  expect(asked).toEqual(['https://github.com', 'https://api.open-meteo.com']); // Nobody else hears of it.
+  expect(await online(async url => url.includes('meteo'), net('10.0.0.5'))).toContain('api.open-meteo.com');
+  expect(await online(no, net('10.0.0.5'))).toMatch(/does not answer me\. This computer is in a network/);
+  for (const nets of [net('127.0.0.1', true), net('169.254.3.4'), net('fe80::1'), () => ({})]) expect(await online(no, nets)).toMatch(/in no network/);
+});

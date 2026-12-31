@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- What a card allowed later is done in the room it was asked in, and for the one who asked. A card for a rappter's limit says when somebody else asks.
+- What a card allowed later is done in the room it was asked in, and for the one who asked. Two people in a chat app who call themselves the same get a card each. A card for a rappter's limit says when somebody else asks, and who.

@@ -43,7 +43,7 @@ export async function permit(who: Asker, tool: string, kwargs: Record<string, un
   const words = JSON.stringify(kwargs, null, 1), more = words.length - SHOWN;
   // Shown in part and pinned as a whole: a yes counts for exactly these.
   const beside = from?.file && basename(dirname(from.file)) === 'more' ? `From ${basename(from.file)}, which lies beside its other tools.\n` : '';
-  const where = askedIn.getStore(), other = somebodyElse() ? `Somebody else asks${where ? ` in ${NAMES[where.channel] ?? where.channel}${where.by ? `. They call themselves ${shown(where.by, 60)}` : ''}` : ''}, and gets the answer.\n` : '';
+  const where = askedIn.getStore(), other = somebodyElse() ? `Somebody else asks${where ? ` in ${NAMES[where.channel] ?? where.channel}${where.by ? `. They call themselves ${shown(where.by, 60)}` : ''}. Their number or name there is ${shown(where.from ?? where.conversationId, 80)}` : ''}. The answer goes to them.\n` : '';
   const detail = `${other}${beside}${tool}: ${words.slice(0, SHOWN)}${more > 0 ? `\n(${more} more characters are not shown here)` : ''}`;
   const turn = asking.getStore(); // A later yes thinks with the same sign-in, and that chat's stop is over by then.
   const ask = () => askFirst(`${code ? 'first' : 'limits'}.${who.id}.${tool}`, `May ${who.name} use ${tool}?`, code ? `The chat chose ${who.name} by itself.\n${detail}` : detail,

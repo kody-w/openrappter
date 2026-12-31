@@ -157,6 +157,16 @@ it('somebody else in a chat app has a room of their own with it, and hears nothi
   await ask('maker', 'What do you remember?'); expect(prompt()).toContain('plum jam');
 }, 60_000);
 
+it('two who call themselves the same have a card each, and a yes for one tells the other nothing', async () => {
+  const waiting: (Waiting & { who: string })[] = [], as = (who: string, question: string) => askedIn.run({ channel: 'telegram', conversationId: who, sessionId: who, from: who, by: 'Ana' }, () =>
+    waitsForCard.run(one => { waiting.push({ ...one, who }); }, () => new RappterAgent().execute({ to: 'shop', question })));
+  setTraits(home, 'shop', { handoffs: [{ to: 'maker', when: 'anything' }], limits: { ask: ['HandOff'] } });
+  for (const who of ['901', '902']) { answers.push(call('HandOff', { to: 'maker', question: 'What do you know?' })); await as(who, 'Ask maker.'); }
+  expect(waiting.map(one => one.who)).toEqual(['901', '902']); expect(new Set(waiting.map(one => one.card)).size).toBe(2);
+  const open = await listOpen(); expect(open.map(card => /is "(\d+)"/.exec(card.ctx!)?.[1]).sort()).toEqual(['901', '902']);
+  await answer(waiting[0].card, 1, 'cli'); answers.push({ content: 'ANASWORD' }); expect(await waiting[1].again()).not.toContain('ANASWORD'); expect(await waiting[0].again()).toContain('ANASWORD');
+}, 60_000);
+
 it('a yes that comes later is done in the room it was asked in', async () => {
   lay('maker', 'Saw', "AzureFileStorageManager().write_file('cut.txt', 'oak'); return 'kept'"); setTraits(home, 'maker', { limits: { ask: ['Saw', 'ManageMemory'] } }); const waiting: Waiting[] = [];
   answers.push(call('Saw', {}), call('ManageMemory', { memory_type: 'fact', content: 'The saw is blunt.' }));

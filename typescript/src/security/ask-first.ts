@@ -5,8 +5,9 @@ import { securityConfigSchema } from '../config/sections/security.js';
 import { CONFIG_FILE } from '../env.js';
 import { create, get, readAnswer, wait, type Card } from '../needs/index.js';
 import { inRoom } from '../agents/room.js';
-import { byItself, fromOutside } from '../gateway/elsewhere.js';
+import { byItself, elsewhere, fromOutside } from '../gateway/elsewhere.js';
 import { askedIn } from '../gateway/reminders.js';
+import { whoAsks } from '../gateway/whose-memory.js';
 import type { ApprovalPolicy } from './approvals.js';
 
 export function approvalPolicy(): ApprovalPolicy {
@@ -71,6 +72,9 @@ function asItWas(act: () => Promise<string>): () => Promise<string> {
   return () => inRoom.run(room, () => askedIn.run(where, () => fromOutside.run(outside, () => byItself.run(job, act))));
 }
 
+/** Somebody in a chat app. Nobody by name on this computer itself. */
+const asker = () => elsewhere() ? whoAsks() : null;
+
 export async function askFirst(kind: string, title: string, detail: string, opts: {
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
@@ -91,7 +95,8 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const everyTime = kind === 'publish' || kind.startsWith('limits.') || kind.startsWith('delete.');
   if (!everyTime && ((!peer && policy === 'full') || session.allowed.has(kind))) return 'allowed';
 
-  const key = JSON.stringify([kind, title, detail, opts.request]);
+  // Each person has a card of their own, also two who call themselves the same: what comes of a yes goes to whoever waits for the card.
+  const key = JSON.stringify([kind, title, detail, opts.request ?? null, asker()]);
   let pending = session.pending.get(key);
   if (!pending) {
     pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', opts.always && !peer ? 'Always' : 'Allow for this session'], {
@@ -146,8 +151,8 @@ export async function othersWillSee(title: string, detail: string): Promise<stri
 export async function wasAllowed(session: ApprovalSession, kind: string, request: string): Promise<boolean> {
   if (peerSession.getStore()) return false;
   for (const [key, pending] of session.pending) {
-    const [of, , , about] = JSON.parse(key) as (string | undefined)[];
-    if (of !== kind || about !== request) continue;
+    const [of, , , about, who] = JSON.parse(key) as (string | null)[];
+    if (of !== kind || about !== request || who !== asker()) continue;
     const { id } = await pending;
     const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
     return card?.expires != null && card.expires > Date.now() / 1000 && (reply?.choice === 1 || reply?.choice === 3);

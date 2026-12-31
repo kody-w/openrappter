@@ -8,6 +8,7 @@ import { readAnswer } from '../needs/index.js';
 import { config, identity, save, type Peer } from './peers.js';
 import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
+import { holdsKey } from './key-shapes.js';
 import { log } from './fold.js';
 import { choices } from './choices.js';
 import { cached, fresh, invalidate, seed, serve, serving, type Builder } from './inventory-cache.js';
@@ -107,6 +108,8 @@ export function verify(i: Item, input: unknown) {
         (i.kind !== 'skill' && i.kind !== 'agent' && (text.includes('\0') || !Buffer.from(text).equals(bytes))) ||
         (i.kind === 'brainstem-agent' && !declaresAgent(text)) ||
         (i.kind === 'memory-store' && entryCount(text) !== i.entries)) throw new Error('Unsafe holding');
+    // A computer with an older version still offers these.
+    if (holdsKey(text)) throw new Error(`${i.name} holds a key, so it stays where it is`);
     files.set(path, bytes);
   }
   if (size !== i.size || fingerprint(payload) !== i.sha256) throw new Error('Holding hash mismatch');
@@ -122,6 +125,7 @@ export function inspect(home: string, kind: 'agent' | 'skill', file: string) {
   const files = new Map<string, string>();
   let size = 0;
   let large = false;
+  let inPlace = false; // With a key in it, it works here and is copied nowhere.
   function walk(path: string, rel: string) {
     const info = stat(path);
     if (info?.isDirectory() && kind === 'skill') {
@@ -142,6 +146,7 @@ export function inspect(home: string, kind: 'agent' | 'skill', file: string) {
       large = size > MB;
       return false;
     }
+    inPlace ||= holdsKey(bytes.toString());
     files.set(rel, bytes.toString('base64'));
     return true;
   }
@@ -157,7 +162,7 @@ export function inspect(home: string, kind: 'agent' | 'skill', file: string) {
   const description = (/description["']?\s*:\s*["']?([^"'\r\n]{1,200})/i.exec(source)?.[1] ?? name)
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ');
   const big = kind === 'agent' && size > MB;
-  return { item: { kind, name, description, large: big || undefined,
+  return { item: { kind, name, description, large: big || undefined, inPlace: inPlace || undefined,
     sha256: fingerprint(payload), size }, payload };
 }
 

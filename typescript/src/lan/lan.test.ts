@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -40,7 +40,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, tur
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion, verify } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
@@ -490,6 +490,22 @@ describe('LAN peers', () => {
     await discoverRepos(home, false);
     expect(permissions(home).repos).toEqual([]);
     expect(permissions(home).discovery).toBeUndefined();
+  });
+
+  it('leaves what holds a key where it is: it works there, is not sent, and is not taken from an older version', () => {
+    const { home } = b.local, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'agents/slack.py', text); put(home, 'skills/chat/SKILL.md', 'description: chat'); put(home, 'skills/chat/run.py', text); put(home, 'workspace/USER.md', `Me\n${text}`);
+    put(home, 'agents/plain.py', 'print(1)');
+    const { items } = holdings(home), of = (name: string) => items.find(i => i.name === name)!;
+    for (const name of ['slack.py', 'chat', 'USER.md']) {
+      expect(of(name), name).toMatchObject({ inPlace: true });
+      expect(() => fetchHolding(home, of(name)), name).toThrow('unavailable');
+    }
+    expect(of('plain.py').inPlace).toBeUndefined(); expect(fetchHolding(home, of('plain.py'))).toBeDefined();
+    useVersion(home, `slack.py@${of('slack.py').sha256.slice(0, 12)}`);
+    expect(activeVersion(home, 'agent', 'slack.py')).toBe('slack.py');
+    const sent = { ...of('slack.py'), inPlace: undefined };
+    expect(() => verify(sent, { bytes: Buffer.from(text).toString('base64') })).toThrow('slack.py holds a key');
   });
 
   it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {

@@ -71,7 +71,10 @@ export async function takeBack(changes: Change[]): Promise<Back> {
     try {
       if (to) await restore(file, to, now); else await rm(file);
       (left ? told.partly : to ? told.back : told.gone).push(path);
-    } catch (error) { told.failed.push({ path, why: (error as Error).message }); told.again.push(...mine); }
+    } catch (error) { told.failed.push({ path, why: (error as Error).message });
+      const stands = await standing(file); // Broken off half way, the file holds a part of the old text now. The next try has to know that.
+      if (to && stands && !stands.equals(now)) { last.after = to; last.whole = false; }
+      told.again.push(...mine); }
   }
   return told;
 }

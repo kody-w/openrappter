@@ -4,6 +4,7 @@
  */
 import { execFile } from 'node:child_process';
 import { statfs } from 'node:fs/promises';
+import { request } from 'node:https';
 import { arch, freemem, homedir, networkInterfaces, totalmem, uptime } from 'node:os';
 import { promisify } from 'node:util';
 import { BasicAgent } from './BasicAgent.js';
@@ -20,10 +21,16 @@ export function battery(said: string) {
 
 /** Two that OpenRappter asks anyway, for updates and for the weather. Any answer counts, also a refusal: somebody was there. */
 const ASKED = ['https://github.com', 'https://api.open-meteo.com'];
-const answers = (url: string) => fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
+/** Not with fetch: it lets go of a connection that is never made only after ten seconds, and the command line would stay open that long. */
+export const answers = (url: string, stop: AbortSignal) => new Promise<boolean>(done => {
+  const asked = request(url, { method: 'HEAD', agent: false, signal: stop }, reply => { reply.destroy(); done(true); });
+  asked.on('error', () => done(false)).end();
+});
 /** Whether the internet can be reached, and else which half of the way is missing. */
 export async function online(reach = answers, nets = networkInterfaces): Promise<string> {
-  const who = await Promise.any(ASKED.map(async url => { if (await reach(url)) return new URL(url).hostname; throw new Error('no answer'); })).catch(() => undefined);
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), 5000);
+  const who = await Promise.any(ASKED.map(async url => { if (await reach(url, stop.signal)) return new URL(url).hostname; throw new Error('no answer'); })).catch(() => undefined);
+  clearTimeout(late); stop.abort();
   if (who) return `The internet answers (I asked ${who}).`;
   // 169.254… is what a computer gives itself when no network gave it an address.
   const linked = Object.values(nets()).some(list => list?.some(net => !net.internal && !/^(?:169\.254\.|fe80:)/i.test(net.address)));

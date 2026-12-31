@@ -68,6 +68,8 @@ it('tells whether the internet answers, and else which half of the way is missin
   expect(await online(async url => { asked.push(url); return url.includes('github'); }, net('10.0.0.5'))).toBe('The internet answers (I asked github.com).');
   expect(asked).toEqual(['https://github.com', 'https://api.open-meteo.com']); // Nobody else hears of it.
   expect(await online(async url => url.includes('meteo'), net('10.0.0.5'))).toContain('api.open-meteo.com');
+  let stopped = false; // And then the other one is let go.
+  await online((url, stop) => url.includes('github') ? new Promise<boolean>(() => { stop.addEventListener('abort', () => { stopped = true; }); }) : Promise.resolve(true), net('10.0.0.5')); expect(stopped).toBe(true);
   // The first yes is enough: the other one may hang.
   expect(await online(url => url.includes('github') ? new Promise<boolean>(() => {}) : Promise.resolve(true), net('10.0.0.5'))).toContain('api.open-meteo.com');
   expect(await online(no, net('10.0.0.5'))).toMatch(/does not answer me\. This computer is in a network/);
@@ -77,4 +79,14 @@ it('tells whether the internet answers, and else which half of the way is missin
 it('is a whole command by its bare name, as jobs say it', async () => {
   const { command } = await import('../gateway/plain.js');
   expect(command('Run ThisComputer', new Map([['ThisComputer', new ThisComputerAgent()]]) as never)).toEqual({ tool: 'ThisComputer', kwargs: {} });
+});
+
+it('lets go at once of an address that never answers', async () => {
+  const { answers } = await import('./ThisComputerAgent.js'), { createServer } = await import('node:net');
+  const open = new Set<import('node:net').Socket>(), mute = createServer(socket => { open.add(socket.on('error', () => {}).on('close', () => open.delete(socket)).resume()); });
+  await new Promise<void>(up => mute.listen(0, '127.0.0.1', up));
+  const stop = new AbortController(), said = answers(`https://127.0.0.1:${(mute.address() as { port: number }).port}`, stop.signal);
+  await vi.waitFor(() => expect(open.size).toBe(1)); stop.abort();
+  expect(await said).toBe(false); await vi.waitFor(() => expect(open.size).toBe(0));
+  await new Promise(down => mute.close(down)); expect(await answers('https://127.0.0.1:1', new AbortController().signal)).toBe(false);
 });

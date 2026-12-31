@@ -694,7 +694,9 @@ mod win {
         /// The card its buttons were drawn for.
         card: Option<openrappter::needs::Need>,
         /// Since when it stands there.
-        came: Option<std::time::Instant> }
+        came: Option<std::time::Instant>,
+        /// The words in the box, kept while a card stands there, and whether they are being written.
+        draft: String, writing: openrappter::steady::Writing }
     impl App {
         /// Its line, naming the keys only when they are its own: another program may have them.
         fn says(&self, line: &str) -> String { let l = plain(&for_this_device(line)); if self.mine { l } else { l.replace("Hold Ctrl, Alt and Space", "Press Talk") } }
@@ -738,15 +740,21 @@ mod win {
         let mut v = a.creature.view();
         // U1 (steady.rs): another card does not take the place of the one they are looking at while that one still waits.
         let held = openrappter::steady::keep(&mut v, a.card.as_ref(), !focus && unsafe { IsWindowVisible(a.hwnd) } != 0) == openrappter::steady::Kept::Stays;
+        // Nor of the box while they write in it. The words stay, whatever is drawn meanwhile.
+        if a.edit != 0 { a.draft = typed(a); }
+        // `open`: the X closes the box at once.
+        let writing = a.edit != 0 && a.writing.keeps_out(&a.draft, v.need.as_ref(), std::time::Instant::now()) && a.open && !focus && a.card.is_none() && unsafe { IsWindowVisible(a.hwnd) } != 0;
+        let held = held || writing;
         let tip = if held { "OpenRappter: another card waits behind this one" } else if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
+        if writing { return; }
         // The words appear as they are heard: only that line changes, so the button under it can be pressed meanwhile.
         let hearing = v.posture == Posture::Listening && v.need.is_none();
         let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), if hearing { "" } else { &v.line }, a.open, v.accepts_input, v.posture);
         if key == a.shown && !focus { if hearing && a.line != 0 { let l = a.says(&v.line); unsafe { SetWindowTextW(a.line, wide(&l).as_ptr()); } } return; }
         // Proof only: what stands on the card, for whoever started it (`OPENRAPPTER_SAY_CARD`).
         if std::env::var("OPENRAPPTER_SAY_CARD").is_ok() { println!("card: {:?}: {}", v.posture, v.need.as_ref().map_or_else(|| a.says(&v.line), |n| for_this_device(&n.title))); }
-        let keep = typed(a);
+        let keep = a.draft.clone();
         for p in a.parts.drain(..) { unsafe { DestroyWindow(p); } }
         a.shown = key; a.edit = 0; a.line = 0; 
         if a.card.as_ref().map(|c| &c.id) != v.need.as_ref().map(|n| &n.id) || unsafe { IsWindowVisible(a.hwnd) } == 0 { a.came = Some(std::time::Instant::now()); }
@@ -795,6 +803,7 @@ mod win {
         let text = typed(a).trim().to_string();
         if text.is_empty() { return; }
         unsafe { SetWindowTextW(a.edit, wide("").as_ptr()); }
+        a.draft.clear();
         a.creature.send(CreatureEvent::Submit(TalkMode::Ask, text));
     }
 
@@ -873,7 +882,7 @@ mod win {
             let mine = RegisterHotKey(hwnd, 1, 0x4000 | 2 | 1, 0x20) != 0;
             if !mine { super::log_line("another program has Ctrl, Alt and Space"); }
             if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
-            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false, card: None, came: None }); });
+            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false, card: None, came: None, draft: String::new(), writing: Default::default() }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, 0, 0, 0) > 0 {

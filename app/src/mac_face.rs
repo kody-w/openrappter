@@ -97,7 +97,7 @@ struct App {
     opening: opening::State,
 }
 #[derive(Default)]
-struct Steady { shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
+struct Steady { writing: openrappter::steady::Writing, /** The box that was drawn takes words: not while it listens or thinks. */ can_write: bool, shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1071,6 +1071,7 @@ fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool, in_box: bool)
 
 /// Another card waits behind the one on screen: counted once, and the icon says so.
 fn held_back(a: &mut App, next: &Option<String>) {
+    if next.is_none() { return; }   // The card on screen is over and stays until they act: nothing waits behind it.
     let held_key = format!("{next:?}");
     if a.steady.held_key == held_key { return; }
     a.steady.held_key = held_key; a.steady.held += 1;
@@ -1088,6 +1089,9 @@ fn refresh(a: &mut App, focus: bool) {
     let behind = v.need.as_ref().map(|n| n.id.clone());
     let kept = openrappter::steady::keep(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
     if kept == openrappter::steady::Kept::Stays { held_back(a, &behind); }
+    let words = a.input.as_ref().filter(|t| t.window().is_some()).map_or_else(|| a.draft.clone(), |t| t.stringValue().to_string());
+    let writing = a.steady.writing.keeps_out(&words, v.need.as_ref(), Instant::now());
+    if behind.is_none() && a.steady.held > 0 { a.steady.held = 0; a.steady.held_key.clear(); a.shown_title.clear(); }   // It is over.
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
@@ -1098,6 +1102,9 @@ fn refresh(a: &mut App, focus: bool) {
         held_back(a, &next);
         return;
     }
+    // Nor does a card take the place of the box while they write in it.
+    if writing && !focus && a.panel.isVisible() && a.input.is_some() && a.steady.can_write && a.steady.card.is_none() && a.perm.is_none() { held_back(a, &next); return; }
+    if a.steady.held > 0 && a.steady.held_key == format!("{next:?}") { a.steady.held = 0; a.steady.held_key.clear(); a.shown_title.clear(); }   // It comes now.
     let card = v.need.clone().filter(|_| a.perm.is_none());   // A permission is drawn over it.
     if a.steady.card.as_ref().map(|c| &c.id) != card.as_ref().map(|c| &c.id) || !a.panel.isVisible() { a.steady.came = Some(Instant::now()); }
     a.steady.shown_need = next; a.steady.card = card;
@@ -1111,7 +1118,7 @@ fn refresh(a: &mut App, focus: bool) {
     // A card that is loaded again has its cursor in the box, unless they may have been typing in a page inside it.
     let in_box = a.input.is_some() && (a.page.sha.is_empty() || !a.draft.is_empty())
         && typing_in.as_ref().zip(a.page_web.as_ref()).is_some_and(|(t, w)| Retained::as_ptr(t) == Retained::as_ptr(w));
-    a.shown = key; a.input = None; a.steer_field = None;
+    a.shown = key; a.input = None; a.steer_field = None; a.steady.can_write = v.accepts_input;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
     // The opening is on the screen: one thing at a time.

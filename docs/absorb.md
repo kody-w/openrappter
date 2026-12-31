@@ -358,7 +358,10 @@ loose runtime records when the checkout is also the private home. Git history an
 snapshots are not secret-scanned. For `agents/` and `skills/`, no home
 backup, config, credentials, tokens, peer records, memory, environment
 or logs are requested. Hidden and private paths, links, unsafe paths
-and recognizable embedded secrets are excluded. Don't embed secrets
+and files that speak of a password or a token are excluded. A file with
+a key of a known shape in it, such as one for Slack or Google, is used in
+place: it works where it is and is not copied, and one that an older version
+still offers is left out of the fold. Don't embed secrets
 in code: pattern checks cannot recognize arbitrary private text.
 Single files above 1 MiB get a separate **Large** line and require a
 card even in automatic mode. The hard transfer limit is 5 MiB. Skills

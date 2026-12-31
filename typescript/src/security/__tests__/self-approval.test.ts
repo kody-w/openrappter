@@ -49,7 +49,7 @@ it('writes nothing in the home but the workspace', async () => {
 
 it('counts what does not say where it lies as protected', () => {
   for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\nas\\d$', 'c:\\$extend\\$deleted\\1']) expect(unplaced(path), path).toBe(true);
-  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\work$\\a', '/home/x', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
+  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\work$\\a', '/srv/x', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
 });
 
 it('knows a file by every spelling Windows has for it, in both runtimes', async () => {

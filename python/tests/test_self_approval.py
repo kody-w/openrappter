@@ -69,7 +69,7 @@ def test_no_file_the_settings_name_and_not_the_running_code(home, monkeypatch, t
 def test_one_place_has_one_spelling_and_what_has_none_is_protected():
     assert one_spelling("\\\\?\\C:\\a\\b") == "C:\\a\\b"
     assert one_spelling("\\\\?\\UNC\\nas\\work\\b") == "\\\\nas\\work\\b"
-    for path in ["C:\\a", "\\\\nas\\work\\b", "/home/x", "/a/\\\\?\\C:\\b"]:
+    for path in ["C:\\a", "\\\\nas\\work\\b", "/srv/x", "/a/\\\\?\\C:\\b"]:
         assert one_spelling(path) == path and not unplaced(path), path
     for path in ["\\\\?\\Volume{1}\\a", "\\\\.\\C:\\a", "\\\\localhost\\C$\\a", "\\\\nas\\d$", "C:\\$Extend\\$Deleted\\1"]:
         assert unplaced(one_spelling(path)), path

@@ -109,6 +109,7 @@ it('knows the time, the disk and the weather in a chat, but no folder', async ()
   // What did not work is kept for the AI, and the service was asked once.
   vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'error', message: 'The weather could not be read: fetch failed' }));
   for (const words of ['weather in Oslo, Norway', "what's the weather in Paris, should I take an umbrella?", 'what is the weather for Kim']) expect(await plainChat(words, tools), words).toBeUndefined();
+  expect(weather.execute).toHaveBeenCalledTimes(3);
   vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'success', message: 'Oslo: snow' })); expect(await first('weather in Oslo')).toBe('Oslo: snow'); expect(weather.execute).toHaveBeenCalledOnce();
   expect(await plainChat('who are you?', tools)).toBeUndefined();
   expect(await plainChat('list my downloads', tools)).toBeUndefined(); expect(shell.execute).not.toHaveBeenCalled();

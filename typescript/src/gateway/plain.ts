@@ -194,11 +194,13 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
   const look = async () => {
     const it = await meant(text, new Map([...agents].filter(([name]) => name !== 'Shell'))).catch(() => undefined);
     // What did not work is better kept for when there is an AI again. Only the place can be asked for at once.
-    try { const { status, message } = JSON.parse(it ?? '') as { status?: unknown; message?: unknown }; if (status === 'error') return String(message).startsWith('Which place?') ? String(message).replace(/raptr ("[^"]+")/g, '$1') : undefined; } catch { /* Told in plain words. */ }
+    try { const { status, message } = JSON.parse(it ?? '') as { status?: unknown; message?: unknown }; if (status === 'error') return String(message).startsWith('Which place?') ? String(message).replace(/raptr ("[^"]+")/g, '$1') : ''; } catch { /* Told in plain words. */ }
     return it && readable(it);
   };
   // First what is certain: "weather in Oslo" is also the name of a tool with a place called "in Oslo".
-  const did = await look() ?? await asked(text, agents) ?? await basics(text, agents);
+  const seen = await look();
+  if (seen === '') return; // It was meant, and failed: asked once more, a network that hangs would take as long again.
+  const did = seen ?? await asked(text, agents) ?? await basics(text, agents);
   return did && `${did}\n\n${NO_AI}`;
 }
 

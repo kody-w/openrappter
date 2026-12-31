@@ -155,9 +155,12 @@ it('finds and reads the skills of each AI, after a yes that speaks of them, and 
   expect(card.title).toBe("May your AIs use each other's skills? Claude Code, Codex, Gemini have some.");
   for (const there of ['no order and no permission', 'letters of their Claude Code', join('skills', 'letters'), 'Write kindly.', 'may hold a password is left out', 'first name']) expect(message).toContain(there);
   expect(message).not.toContain('Hunter2');
-  const found = await known('customers letters'); expect(found).toMatch(/Claude Code, skill, .*\n {3}> letters: How we write letters to customers/); expect(found).toContain('ask with skill');
+  const found = await known('customers letters'); expect(found).toMatch(/Claude Code, letters\n {3}> letters: How we write letters to customers/); expect(found).toContain('ask with skill');
+  for (let n = 0; n < 12; n++) put(`.claude/skills/paint${n}/SKILL.md`, `---\ndescription: Paint for the hull of a boat, way ${n}\n---\nx`, '2026-12-30');
+  const both = await known('paint hull'); expect(both).toContain('Epoxy primer for the hull'); expect(both.match(/way \d/g)).toHaveLength(3); expect(both.indexOf('Epoxy')).toBeLessThan(both.indexOf('way '));
+  put('.copilot/skills/knots/SKILL.md', 'A bowline.'); expect((await yes({ skill: 'knots' })).message).toContain('A bowline.');
   expect((await ask({ skill: 'TIDES' })).message).toContain('Look twice.'); expect((await ask({ skill: 'varnish' })).message).toContain('Two thin coats.');
-  expect(await ask({ skill: '../../boat' })).toMatchObject({ status: 'error', message: expect.stringContaining('There are: letters, tides, varnish.') as string });
+  expect(await ask({ skill: '../../boat' })).toMatchObject({ status: 'error', message: expect.stringContaining('There are: knots, letters, paint0, paint1,') as string });
   for (const where of ['telegram', 'mcp']) expect((await askedIn.run({ channel: where, conversationId: '1', sessionId: 's' }, () => ask({ skill: 'letters' }))).message).not.toContain('kindly');
   expect((await byItself.run(true, () => ask({ skill: 'letters' }))).message).not.toContain('kindly');
   await ask({ action: 'stop' }); expect((await ask({ skill: 'letters' })).approval).toBe('pending');

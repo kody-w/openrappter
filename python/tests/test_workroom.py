@@ -25,6 +25,7 @@ def top(tmp_path, monkeypatch):
     at = tmp_path / "project"
     at.mkdir()
     git(at, "init", "-q", "-b", "main")
+    git(at, "remote", "add", "origin", "https://someone@github.com/Example/Project.git")  # Never asked.
     (at / "src").mkdir()
     (at / "src/a.txt").write_text("".join(f"line {n}\n" for n in range(20)))
     (at / "src/b.txt").write_text("b\n")
@@ -151,7 +152,7 @@ def test_a_program_stays_a_program(top):
     assert os.access(folder / "run.sh", os.X_OK) and git(folder, "diff", "--summary") == ""
 
 
-@pytest.mark.parametrize("path", ["../out.txt", "/tmp/out.txt", ".git/hooks/post-checkout", "src/.GIT/config", "rooms/two/room.json", "a/../../b", "c:x", "a\\b"])
+@pytest.mark.parametrize("path", ["../out.txt", "/tmp/out.txt", ".git/hooks/post-checkout", "src/.GIT/config", "rooms/two/room.json", "a/../../b", "c:x", "a\\b", "src/con.py", "a.", "e\u0301.txt"])
 def test_a_strangers_room_reaches_nothing_outside(top, path):
     with pytest.raises(workroom.No):
         workroom.safe(path)
@@ -162,6 +163,7 @@ def test_a_strangers_room_reaches_nothing_outside(top, path):
 
 
 def test_a_room_needs_a_plain_name_and_a_reason(top):
+    assert do("open", "a--b", "--who", "a", "--asked", "b", "--serves", "c") == 1
     assert do("open", "../x", "--who", "a", "--asked", "b", "--serves", "c") == 1
     assert do("open", "x", "--who", "a", "--asked", " ", "--serves", "c") == 1
     assert do("open", "x", "--who", "a", "--asked", "b", "--serves", "c") == 0
@@ -341,3 +343,27 @@ def test_line_ends_made_for_windows_are_no_change(top):
     edit(top / "src/a.txt", "line 17\n", "line seventeen\n")
     commit(top, "main goes on")
     assert do("clash", "one") == 0
+
+
+def test_a_room_can_travel_as_rapp_1_has_it(top):
+    folder = begin(top, "one")
+    first = (top / "rooms/one/rappid.json").read_text()
+    (folder / "new.sh").write_text("#!/bin/sh\n")
+    git(folder, "add", "--chmod=+x", "-N", "new.sh")
+    (folder / "new.sh").chmod(0o755)
+    assert do("save", folder) == 0
+    said = json.loads((top / "rooms/one/room.json").read_text())
+    assert said["source"] == {"repository": "https://github.com/Example/Project", "object_format": "sha1",
+                              "commit": git(top, "rev-parse", "main"), "tree": git(top, "rev-parse", "main^{tree}")}
+    assert (top / "rooms/one/rappid.json").read_text() == first
+    who = json.loads(first)
+    assert who["schema"] == "rapp/1" and workroom.RAPPID.match(who["rappid"]) and who["rappid"].startswith("rappid:@example/one:")
+    if os.name != "nt":
+        assert said["mode"] == {"new.sh": "100755"}
+        (top / "rooms/one/files/new.sh").chmod(0o644)  # What an egg does to it.
+        assert do("unload", folder) == 0 and do("load", folder, "one") == 0 and os.access(folder / "new.sh", os.X_OK)
+
+
+def test_without_a_repository_that_others_can_find_no_room_is_opened(top):
+    git(top, "remote", "remove", "origin")
+    assert do("open", "one", "--who", "a", "--asked", "b", "--serves", "c") == 1 and not (top / "rooms").exists()

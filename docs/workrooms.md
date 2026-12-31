@@ -23,7 +23,7 @@ python3 scripts/workroom.py unload ../calmer-card               # main again, by
 What came off a folder stays in git on that computer as `refs/workrooms/...`, also when the room itself is gone.
 
 `rooms/<name>/room.json` says who works there, what was asked, which line of [the product](product.md) it brings closer, and which version of
-each file it began from. `files/` holds only the files that the room changes or adds, whole, where they would lie.
+each file it began from. `source` names the repository and the commit, and `mode` which files are programs. `files/` holds only the files that the room changes or adds, whole, where they would lie.
 
 - **Bringing a save to `main`:** a pull request with nothing in it but your room. Its checks look for private text and leave the tests out,
   so it is quick. On `main` it is a merge like any other: all tests run, and a copy that
@@ -44,6 +44,12 @@ each file it began from. `files/` holds only the files that the room changes or 
 - A room that rests is not deleted. Its owner says whether it goes on, is handed over, or is closed.
 
 A new ability needs none of this. It is one agent.py, loaded and unloaded as it is.
+
+## It speaks RAPP/1
+
+A room is made so that it can travel to another hive as it is: `rappid.json` is its identity ([RAPP/1](https://github.com/kody-w/rapp-1/blob/main/SPEC.md)
+sections 6 and 9), `source` has the four words of `rapp-cicd/1`, and names that an egg refuses are refused here too. `who` is only a claim; in a
+hive the signature proves it. Sending a room to another hive is not built.
 
 ## What it can't do
 

@@ -2,6 +2,7 @@
 """Work on main without touching it: a piece of work is a room, a folder of plain files that is laid over main and taken off again.
 
   rooms/NAME/room.json    who works here, what was asked, what it brings closer, and which version of each file it began from
+  rooms/NAME/rappid.json  its RAPP/1 identity, made once
   rooms/NAME/files/...    only the files it changes or adds, whole, where they would lie
 
   python3 scripts/workroom.py open NAME --who WHO --asked "the words" --serves "what it brings closer"
@@ -22,9 +23,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
+import uuid
 from pathlib import Path, PurePosixPath
 
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
+NAME = re.compile(r"(?=.{1,60}\Z)[a-z0-9]+(-[a-z0-9]+)*\Z")  # What RAPP/1 section 6.1 takes as a slug.
+RAPPID = re.compile(r"rappid:@[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*:[0-9a-f]{64}\Z")
 MARK = "workroom.json"  # In git's own folder for FOLDER: which rooms lie over it, and how it looked then.
 
 
@@ -50,22 +54,40 @@ def safe(path):
     if not parts or path.startswith("/") or "\\" in path or ":" in path or str(PurePosixPath(path)) != path or parts[0].lower() == "rooms" \
             or any(p == ".." or p.lower().rstrip(". ") == ".git" or p.lower().startswith("git~") for p in parts):
         raise No(f"A room can't hold a file at {path!r}")
+    # A RAPP/1 egg (section 9.1) refuses these too, so a room that holds one could not travel.
+    for p in parts:
+        if p != unicodedata.normalize("NFC", p) or p[-1] in ". " or any(c < " " for c in p) \
+                or re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", p.split(".")[0].lower()):
+            raise No(f"{path!r} is no name that every computer can keep")
     return path
+
+
+def source(top, base):
+    """Which repository and which commit the room lies over, in the words of rapp-cicd/1. A stranger can fetch it from this."""
+    at = re.search(r"github\.com[:/]+([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?\Z", line(top, "remote", "get-url", "origin", ok=False) or "")
+    if not at:
+        raise No("origin is no repository on GitHub, so nobody could tell what this room lies over")
+    return at[1].lower(), {"repository": f"https://github.com/{at[1]}/{at[2]}", "object_format": line(top, "rev-parse", "--show-object-format"),
+                           "commit": line(top, "rev-parse", "--verify", base + "^{commit}"), "tree": line(top, "rev-parse", "--verify", base + "^{tree}")}
 
 
 def room(top, name):
     if not NAME.match(name):
         raise No(f"{name!r} is no name for a room: small letters, digits and -")
     at = top / "rooms" / name
-    if any(p.is_symlink() for p in (top / "rooms", at, at / "files", at / "room.json")):
+    if any(p.is_symlink() for p in (top / "rooms", at, at / "files", at / "room.json", at / "rappid.json")):
         raise No(f"{name} is or holds a link")
     try:
         said = json.loads((at / "room.json").read_text(encoding="utf-8"))
         began, gone = dict(said["began"]), list(said["gone"])
         if not all(v is None or re.fullmatch(r"\d{6} [0-9a-f]{40,64}", v) for v in began.values()):
             raise ValueError
+        if not all(v in ("100644", "100755") for v in dict(said["mode"]).values()):
+            raise ValueError
+        if not RAPPID.match(json.loads((at / "rappid.json").read_text(encoding="utf-8"))["rappid"]):
+            raise ValueError
     except FileNotFoundError:
-        raise No(f"There is no room {name}") from None
+        raise No(f"There is no whole room {name}") from None
     except (ValueError, KeyError, TypeError):
         raise No(f"The room.json of {name} can't be read") from None
     here = {}
@@ -106,7 +128,7 @@ def over(top, names, base):
     """{path: (mode, bytes) or None} for main with the rooms over it, and [(room, the other, path)] that don't go together."""
     now, by, clash = {}, {}, []
     for name in names:
-        _, here, began, gone = room(top, name)
+        said, here, began, gone = room(top, name)
         for path in [*here, *(p for p in gone if p not in here)]:
             on_main = entry(top, base, path)
             if path in now:
@@ -120,9 +142,7 @@ def over(top, names, base):
             if path in gone and path not in here:
                 mine = None
             else:
-                mode = "100755" if here[path].stat().st_mode & 0o111 else "100644"
-                if os.name == "nt":  # It has no such bit, so there it says nothing.
-                    mode = old_mode or "100644"
+                mode = said["mode"].get(path, "100644")  # Written down, since neither Windows nor an egg keeps the bit.
                 if there and mode == old_mode:
                     mode = there[0]  # Only the other side can have changed it.
                 # Through git, so that line ends made for Windows are no change.
@@ -150,7 +170,7 @@ def over(top, names, base):
 def looks(top, name):
     """What the room holds now, as one fingerprint. A save over a room that somebody else changed since is refused."""
     said, here, _, _ = room(top, name)
-    return hashlib.sha256(repr([json.dumps(said, sort_keys=True), *((p, bool(f.stat().st_mode & 0o111), f.read_bytes().replace(b"\r\n", b"\n")) for p, f in here.items())]).encode()).hexdigest()
+    return hashlib.sha256(repr([json.dumps(said, sort_keys=True), *((p, f.read_bytes().replace(b"\r\n", b"\n")) for p, f in here.items())]).encode()).hexdigest()
 
 
 def mark(folder):
@@ -282,15 +302,16 @@ def save(top, folder):
         to.parent.mkdir(parents=True, exist_ok=True)
         to.write_bytes(body)
         to.chmod(0o755 if mode == "100755" else 0o644)
-    write(top, name, {**said, "began": began, "gone": gone})
+    write(top, name, "room.json", {**said, "source": source(top, was["base"])[1], "began": began, "gone": gone,
+                                  "mode": {path: mode for path, (mode, _) in files.items()}})
     f.write_text(json.dumps({**was, "tree": now, "looks": {name: looks(top, name)}}), encoding="utf-8")
     return name, len(began), paths(folder, "ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory")
 
 
-def write(top, name, said):
-    at = top / "rooms" / name / "room.json"
+def write(top, name, what, said):
+    at = top / "rooms" / name / what
     at.parent.mkdir(parents=True, exist_ok=True)
-    new = at.with_name("room.json.new")
+    new = at.with_name(what + ".new")
     new.write_text(json.dumps(said, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(new, at)  # Whole or not at all.
 
@@ -324,7 +345,12 @@ def main(argv=None):
                 raise No(f"There is a room {a.name} already")
             if not (a.who.strip() and a.asked.strip() and a.serves.strip()):
                 raise No("Say who works here, what was asked and what it brings closer")
-            write(top, a.name, {"name": a.name, "who": a.who, "asked": a.asked, "serves": a.serves, "began": {}, "gone": []})
+            owner, over_what = source(top, a.base)
+            # RAPP/1 section 6.2: the tail comes from chance, once, and never from the name.
+            tail = hashlib.sha256(b"rapp/1:rappid\n" + uuid.uuid4().bytes).hexdigest()
+            write(top, a.name, "rappid.json", {"schema": "rapp/1", "rappid": f"rappid:@{owner}/{a.name}:{tail}"})
+            write(top, a.name, "room.json", {"name": a.name, "who": a.who, "asked": a.asked, "serves": a.serves, "source": over_what,
+                                             "began": {}, "gone": [], "mode": {}})
             print(f"rooms/{a.name} is open. Next: python3 scripts/workroom.py load ../{a.name} {a.name}")
         elif a.do == "load":
             load(top, a.folder.resolve(), a.names, a.base)

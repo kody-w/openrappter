@@ -35,7 +35,7 @@ export class ReminderAgent extends BasicAgent {
     // What a person wants to be reminded of is theirs. And a chat sees only its own; all of them only who sits at the command line.
     if (forMember()) return say('error', { message: 'Reminders stay on their own computer: another member of the pack neither sees nor sets them.' });
     const here = reminders(askedIn.getStore() ?? (scheduler.jobs ? OWN : undefined));
-    if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
+    if (action === 'list') return say('success', here.length ? { message: `I will remind you:\n${here.map(it => `- ${spoken(new Date(it.due))}: ${it.what} (${it.id})`).join('\n')}\n\nTo take one away: Reminder remove ${here[0].id}` } : { message: 'No reminders are set.' });
     if (action === 'remove') {
       const named = !id && query ? cancels(query, here) : undefined, meant = named?.meant ?? [];
       if (named && !meant.length) return say('error', { message: `There is no such ${named.kind}.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });

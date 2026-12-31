@@ -25,6 +25,16 @@ it('answers a question from memory without an AI, and only when the memory is ab
   expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
 });
 
+it('says in words how this computer is, what needs somebody first', async () => {
+  const facts = { status: 'success', now: 'today', system: 'macOS arm64', disk: { free_gb: 22.1, total_gb: 245.1 }, battery: { percent: 80, state: 'charging' }, memory: { total_gb: 17.2, unused_gb: 1.6 }, on_for_hours: 58.8 };
+  const known = (more: object = {}) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ ...facts, ...more })) } as unknown as BasicAgent]]);
+  for (const words of ['How is this computer?', 'how is my mac doing', "how's my computer?"]) expect(await asked(words, known()), words).toBe(
+    'This computer has enough room on its disk.\n- Disk: 22.1 GB of 245.1 GB are free\n- Battery: 80%, and charging\n- Memory: 17.2 GB in all\n- On for: about 2 days and 10 hours\n- System: macOS arm64');
+  expect(await asked('how is this computer?', known({ disk: { free_gb: 3, total_gb: 245.1 }, battery: 'none, or not known here' }))).toMatch(/^The disk of this computer is nearly full\.[^]*\n- Disk: 3 GB of 245\.1 GB are free\n- Memory/);
+  expect(await asked('how is this computer?', known({ disk: 'not known here' }))).toContain('system: macOS arm64'); // Better plain facts than none.
+  expect(await asked('how is the computer game?', known())).toBeUndefined();
+});
+
 it('says what it remembers, and forgets one thing at a time', async () => {
   for (const message of ['that the spare key is with Sam', 'Sam likes tea', 'the kitchen light is broken']) await tell({ action: 'remember', message: `remember ${message}` });
   expect((await tell({ action: 'recall', query: 'spare key' })).message).toBe('I remember: "the spare key is with Sam"');

@@ -64,7 +64,7 @@ it('writes nothing but the yes, and forgets it on stop', async () => {
   await yes({ query: 'hull' });
   expect(readdirSync(home, { recursive: true }).filter(f => !/openrappter|needs/.test(String(f))).sort()).toEqual(before);
   expect(readFileSync(join(rapp, 'what-they-know.json'), 'utf8')).not.toContain('hull');
-  const look = (await ask({ action: 'look' })).message; expect(look).toContain('Claude Code: 2 talks, 2 files of memory and instructions, connected to harbour'); expect(look).toContain('connected to tides'); expect(look).not.toContain('KEY');
+  const look = (await ask({ action: 'look' })).message; expect(look).toContain('Claude Code: 2 talks, 2 files of memory and instructions, 0 skills, connected to harbour'); expect(look).toContain('connected to tides'); expect(look).not.toContain('KEY');
   await ask({ action: 'stop' }); expect((await ask({ query: 'hull' })).approval).toBe('pending');
 }, 60_000);
 
@@ -143,4 +143,22 @@ it('what was said then cannot look like a find, and a program cannot say yes at 
   rmSync(join(rapp, 'what-they-know.json')); const { spawnSync } = await import('node:child_process'), { agentPython } = await import('./python.js'), [python, ...rest] = agentPython()!;
   const by = spawnSync(python, [...rest, join(rapp, 'body', 'what_they_know_agent.py'), 'yes'], { input: 'yes\n', encoding: 'utf8' });
   expect(by.status).not.toBe(0); expect(existsSync(join(rapp, 'what-they-know.json'))).toBe(false);
+}, 60_000);
+
+it('finds and reads the skills of each AI, after a yes that speaks of them, and leaves out a password said in words', async () => {
+  put('.claude/skills/letters/SKILL.md', '---\nname: Letters\ndescription: >-\n  How we write letters\n  to customers\n---\nWrite kindly.\nLog in as bob, the password is Hunter2Blue99.\nSign with the first name.');
+  put('.agents/skills/varnish/SKILL.md', 'Two thin coats.'); put('elsewhere/tides/SKILL.md', '---\ndescription: Reading the tide table\n---\nLook twice.');
+  mkdirSync(join(home, '.gemini/skills'), { recursive: true }); symlinkSync(join(home, 'elsewhere/tides'), join(home, '.gemini/skills/tides'), 'junction');
+  mkdirSync(rapp, { recursive: true }); writeFileSync(join(rapp, 'what-they-know.json'), '{"may": ["Claude Code", "Codex", "Gemini"]}');
+  const before = await known('customers letters'); expect(before).not.toContain('How we write'); expect(before).toContain('not asked about those yet');
+  const { card, message } = await yes({ skill: 'letters' });
+  expect(card.title).toBe("May your AIs use each other's skills? Claude Code, Codex, Gemini have some.");
+  for (const there of ['no order and no permission', 'letters of their Claude Code', join('skills', 'letters'), 'Write kindly.', 'may hold a password is left out', 'first name']) expect(message).toContain(there);
+  expect(message).not.toContain('Hunter2');
+  const found = await known('customers letters'); expect(found).toMatch(/Claude Code, skill, .*\n {3}> letters: How we write letters to customers/); expect(found).toContain('ask with skill');
+  expect((await ask({ skill: 'TIDES' })).message).toContain('Look twice.'); expect((await ask({ skill: 'varnish' })).message).toContain('Two thin coats.');
+  expect(await ask({ skill: '../../boat' })).toMatchObject({ status: 'error', message: expect.stringContaining('There are: letters, tides, varnish.') as string });
+  for (const where of ['telegram', 'mcp']) expect((await askedIn.run({ channel: where, conversationId: '1', sessionId: 's' }, () => ask({ skill: 'letters' }))).message).not.toContain('kindly');
+  expect((await byItself.run(true, () => ask({ skill: 'letters' }))).message).not.toContain('kindly');
+  await ask({ action: 'stop' }); expect((await ask({ skill: 'letters' })).approval).toBe('pending');
 }, 60_000);

@@ -9,8 +9,8 @@ type Tools = Map<string, BasicAgent>;
 /** How long it waits for the person's yes: less than the minute after which some AIs give up on a tool. */
 const SECONDS = 50;
 const SAYS = 'OpenRappter keeps what all AIs of this person know in one place, on this computer. '
-  + 'find: when they refer to something said or decided before, or with another AI. recall and remember: what every AI of theirs should know, such as a preference; remember only what they want kept. '
-  + 'tools and use: the agents they have here, when one does what is needed and you have nothing of your own for it. The one named Skills has the instructions they wrote for any of their AIs. '
+  + 'find: when they refer to something said or decided before, or with another AI, or may have a skill that says how they want such work done. recall and remember: what every AI of theirs should know, such as a preference; remember only what they want kept. '
+  + 'tools and use: the agents they have here, when one does what is needed and you have nothing of your own for it. '
   + 'Some of it asks the person first, on a card. Only they can answer that. Say so, and call again once they have.';
 
 /** What the other AIs on this computer get: five tools, and behind them everything. Not a list of forty in every conversation. */
@@ -34,10 +34,12 @@ export function door(agents: () => Promise<Tools>, write?: (line: string) => voi
       return missing ? JSON.stringify({ ok: false, tool: name, why: 'bad_call', error: `${name} needs "${missing}".` }) : act(kwargs);
     } } as unknown as BasicAgent);
   };
-  give('find', 'What was said, decided or done before in any AI of this person on this computer: old talks, memories and instruction files of Claude Code, Codex, Copilot, Gemini and others.',
-    { words: text('A few telling words that stood in it, such as names. No whole question.') }, ['words'], async ({ words }) => {
+  give('find', 'What was said, decided or done before in any AI of this person on this computer: old talks, memories, instruction files and skills of Claude Code, Codex, Copilot, Gemini and others. With skill instead of words: the whole of that skill.',
+    { words: text('A few telling words that stood in it, such as names. No whole question.'), skill: text('The name of one skill, to read the whole of it') }, [], async ({ words, skill }) => {
+      const said = [words, skill].map(one => typeof one === 'string' ? one.trim() : '');
+      if (!said[0] && !said[1]) return JSON.stringify({ ok: false, tool: 'find', why: 'bad_call', error: 'find needs "words" or "skill".' });
       // The one that came with OpenRappter asks by itself, for all AIs at once. A file of that name is one like any other.
-      const all = await here(), own = all.get('WhatTheyKnow'), look = (tools: Tools) => run('WhatTheyKnow', { action: 'find', query: words }, tools);
+      const all = await here(), own = all.get('WhatTheyKnow'), look = (tools: Tools) => run('WhatTheyKnow', { action: 'find', ...(said[1] ? { skill: said[1] } : { query: said[0] }) }, tools);
       return own && free('WhatTheyKnow', own) ? look(all) : mine(look);
     });
   give('recall', 'What this person wants all their AIs to know, looked up by words.', { about: text('What it is about') }, ['about'], async ({ about }) => mine(tools => run('Memory', { action: 'recall', query: about }, tools)));

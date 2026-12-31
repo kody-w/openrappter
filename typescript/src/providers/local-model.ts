@@ -63,8 +63,8 @@ export class LocalModel {
     return send(`${this.url}/${path}`, init);
   }
 
-  async models(): Promise<Array<{ id: string; tokens?: number }>> {
-    const res = await this.send('models', { signal: AbortSignal.timeout(10_000) });
+  async models(within = 10_000): Promise<Array<{ id: string; tokens?: number }>> {
+    const res = await this.send('models', { signal: AbortSignal.timeout(within) });
     if (!res.ok) throw new Error(`HTTP ${res.status} for its list of models`);
     const list = ((await res.json()) as { data?: Array<{ id?: string; context_length?: number }> }).data ?? [];
     return list.flatMap(m => (m.id ? [{ id: m.id, tokens: m.context_length }] : []));

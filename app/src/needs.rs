@@ -84,6 +84,14 @@ impl Need {
     pub fn is_decision(&self) -> bool { matches!(self.source.as_deref(), Some("decide") | Some(crate::keeper::CARD_SOURCE)) }
     /// Something they asked to be reminded of (clock.rs): it stays until they have seen it, however long they are away.
     pub fn reminds(&self) -> bool { [crate::clock::TIMER, crate::clock::REMINDS].contains(&self.source.as_deref().unwrap_or("")) }
+    /// Whose turn it is, lowest first. Only one card shows at a time, so an old one must not hide one that runs out:
+    /// ten notices and a request from two days ago once stood before three questions that had an hour.
+    fn turn(&self) -> u8 {
+        if self.is_quiet() { return 4; }
+        if self.is_gateway() && self.opts.len() == 1 { return 3; } // News of the gateway: nothing waits for its "Got it".
+        if self.is_gateway() && self.expires.is_some() { return 0; }
+        if self.is_door() { 1 } else { 2 }
+    }
     /// Shows only when the person opens the box (quiet suggestions and decisions).
     pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
@@ -308,9 +316,8 @@ impl NeedsQueue {
             }
             open.push(n);
         }
-        // A door request has a caller waiting: it goes before older notices; someone waiting comes before a
-        // suggestion; then oldest first.
-        open.sort_by(|a, b| b.is_door().cmp(&a.is_door()).then(a.is_quiet().cmp(&b.is_quiet())).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
+        // Who waits comes first (see `turn`), then oldest first.
+        open.sort_by(|a, b| a.turn().cmp(&b.turn()).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
         self.needs = open;
     }
 

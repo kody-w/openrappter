@@ -199,8 +199,8 @@ const CODE = /\b(?:app|code|script|function|component|callback|website|web ?page
 /** "Wake me up at 7", said at 8 in the morning or at 6 in the evening, is for the next morning. A nap is short and by day, and nobody means three at night by "at 3". */
 function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
   const nap = when !== 'half' && when.getTime() - now.getTime() < (now.getHours() < 18 ? 4 : 0) * 3_600_000;
-  if (nap || /^in\b|\b(?:min|minutes?|mins|h|hours?|hrs?)$/i.test(said)) return when;
-  const early = `${said.replace(/^(?:at )?(.+?),? ((?:(?:on|this|next) )?(?:tomorrow|\w+day))$/i, '$2 at $1')} in the morning`, at = timeOrHalf(early, now) ?? timeOrHalf(`at ${early}`, now);
+  if (nap || /^in\b(?!.* at )|\b(?:min|minutes?|mins|h|hours?|hrs?)$/i.test(said)) return when;
+  const early = `${said.replace(/^(?:at )?(.+?),? ((?:(?:on|this|next) )?(?:tomorrow|\w+day)|on \w.*)$/i, '$2 at $1')} in the morning`, at = timeOrHalf(early, now) ?? timeOrHalf(`at ${early}`, now);
   return at instanceof Date && at > now && at.getHours() >= 4 ? at : when;
 }
 

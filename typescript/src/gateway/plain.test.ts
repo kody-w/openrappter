@@ -55,6 +55,7 @@ it('puts things on an everyday list, and tells the list', async () => {
   expect(await asked('Add milk to my shopping list.', agents)).toBe('Remembered: "on my shopping list: milk"');
   expect(await asked('can you put eggs and bread on my shopping list?', agents)).toBe('Remembered: "on my shopping list: eggs and bread"');
   expect(await asked('add call the plumber to our to-do list please', agents)).toBe('Remembered: "on our to-do list: call the plumber"');
+  for (const words of ["what's on our to-do list?", "what's on our to do list?", "what's on our todo list?"]) expect(await recollect(words, agents), words).toContain('call the plumber');
   const list = await recollect("what's on my shopping list?", agents);
   expect(list).toContain('milk'); expect(list).toContain('eggs and bread'); expect(list).not.toContain('plumber');
   for (let i = 0; i < 9; i++) await asked(`add thing${i} to my shopping list`, agents);
@@ -62,7 +63,12 @@ it('puts things on an everyday list, and tells the list', async () => {
   expect(long.split('\n- ')).toHaveLength(12); expect(long).toContain('milk'); expect(long).not.toContain('more'); // All eleven, not the last five.
   for (let i = 0; i < 45; i++) await asked(`add piece${i} to my shopping list`, agents);
   expect(await recollect("what's on my shopping list?", agents)).toMatch(/\nand 6 more$/);
-  for (const words of ['add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await asked(words, agents), words).toBeUndefined();
+  expect(readable(await agents.get('Memory')!.execute({ action: 'recall', query: 'my shopping list' }))).toMatch(/\nand 7 more$/); // The to-do list touches on it too.
+  for (let i = 0; i < 12; i++) await tell({ action: 'remember', message: `long story ${i} ${'x'.repeat(1500)}` });
+  const stories = (await recollect('what is in the long story?', agents))!;
+  expect(stories.length).toBeLessThan(9000); expect(stories).toMatch(/\nand 7 more$/); // Five are told whatever their length.
+  for (const words of ['add a due date to the todo list', 'can you add dark mode to the to-do list?', 'add a delete button to my todo list', 'add milk to my shopping list and eggs to my to-do list', 'put the kids to bed, then add milk to my shopping list', 'put butter on toast, not on my shopping list',
+    'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await asked(words, agents), words).toBeUndefined();
 });
 
 it('says what it remembers, and forgets one thing at a time', async () => {

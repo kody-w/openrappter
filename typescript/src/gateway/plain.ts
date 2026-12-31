@@ -127,7 +127,7 @@ export function readable(result: unknown): string {
   // What Memory found stands in its words already; the rest is for programs.
   const again = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every(one => typeof one?.message === 'string' && !!(said as string | undefined)?.includes(one.message));
   const forPrograms = String(o.key).startsWith('mem_') || Array.isArray(o.memories) && !o.memories.length && o.count === 0 || o.duplicate === true || Object.values(o).some(again);
-  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
+  const more = Object.entries(o).filter(([k, v]) => !again(v) && !(forPrograms && ['key', 'theme', 'duplicate', 'words', 'count', 'showing', 'more', 'memories'].includes(k)) && !(k === 'status' && v !== 'error') && !['data_slush', 'approval', 'next'].includes(k) && v !== said && v !== null && v !== '' && !(Array.isArray(v) && !v.length));
   return [said, ...more.map(([k, v]) => v && typeof v === 'object' && !Array.isArray(v) ? `\n${plain(k)}:\n${Object.entries(v).map(([a, b]) => `- ${plain(a)}: ${line(b)}`).join('\n')}\n` : named(v) ? `\n${plain(k)}:\n${named(v)}\n` : `${plain(k)}: ${line(v)}`)].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MOST) || 'Done.';
 }
 
@@ -216,6 +216,11 @@ async function ofThisComputer(text: string, agents: Tools): Promise<string | und
   } catch { return; }
 }
 
+/** "Add milk to my shopping list": the everyday lists of a person, kept as memories. "The" to-do list is often one in a program. */
+const LISTED = /^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+((?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list)(?:,? please)?[.!?]*$/i;
+/** Two wishes in one sentence, and work on a program. */
+const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
+
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
   const reminder = await reminded(text, agents);
@@ -226,7 +231,7 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
-    .replace(/^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our|the)\s+((?:shopping|grocery|to-?do|packing|wish|reading|watch|gift|christmas) ?list)(?:,? please)?[.!?]*$/i, 'Memory remember on $2 $3: $1')
+    .replace(LISTED, (all, thing: string, whose: string, list: string) => NOT_LISTED.test(thing) ? all : `Memory remember on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}`)
     .replace(/^what do you remember(?: about me)?(?: so far)?\s*\??$/i, 'Memory list')
     .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');

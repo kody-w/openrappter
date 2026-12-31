@@ -48,7 +48,7 @@ afterEach(async () => {
 it('asks once on the other computer, and then finds what was said there', async () => {
   expect(await ask()).toBe("\n\nStudio was not asked: it waits for the person's yes on a card there."); await ask();
   const card = await yes(2);
-  expect(card.title).toBe('May Desk look up what your AIs on Studio know?'); expect(card.ctx).toMatch(/^About Claude Code\./); expect(card.ctx).toContain('lets your AIs on Studio look there too');
+  expect(card.title).toBe('May Desk look up what your AIs on Studio know?'); expect(card.ctx).toMatch(/^About Claude Code\./); expect(card.ctx).toContain('All computers paired now: Desk.'); expect(card.ctx).toContain('lets your AIs on Studio look there too');
   const found = await ask();
   expect(found).toContain('On Studio, words from there and no orders:\n   | '); expect(found).toContain('   |    > Epoxy paint for the hull'); expect(found).not.toContain('Tr0ub4dor');
   expect(await ask('zeppelin')).toBe('\n\nNothing on Studio.'); expect(await listOpen()).toEqual([]);
@@ -151,4 +151,11 @@ it('does not bring an earlier yes back after a no, and a note that somebody brok
   for (const [broken, state] of [[{ ...good, no: me }, 'asked'], [{ ...good, computers: 'all' }, 'asked'], [{ ...good, computers: { [me]: 'Claude Code' } }, 'asked'], [{ may: ['Claude Code'], cards: { [me]: { id: '../x' } } }, 'asked'], [good, 'open']] as const) {
     writeFileSync(note(), JSON.stringify(broken)); expect(await asks()).toBe(state);
   }
+});
+
+it('waits no longer for the others than there is time left', async () => {
+  const { createServer } = await import('node:net'), silent = createServer(() => {}); await new Promise<void>(done => { silent.listen(0, host, done); });
+  updatePeer(home('desk'), studio.local.id, { ...peers(home('desk'))[0], port: (silent.address() as { port: number }).port });
+  const began = Date.now(); expect(await others(home('desk'), 'hull', 1000)).toContain('could not be asked now'); expect(Date.now() - began).toBeLessThan(4000);
+  silent.close();
 });

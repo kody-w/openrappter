@@ -9,6 +9,8 @@ import { unchosen } from './python.js';
 import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { chosen, choose, everywhere } from '../estate/everywhere.js';
 import { search } from '../estate/find.js';
+import { tellKeys } from '../estate/keys.js';
+import { askedIn } from '../gateway/reminders.js';
 import { writeMap } from '../estate/map.js';
 import { homeDir } from '../lan/peers.js';
 import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
@@ -40,7 +42,7 @@ export class EstateAgent extends BasicAgent {
     if (action === 'map') { const { file, count } = writeMap(home, p); return say(forMember() ? `The map there is up to date: ${count} agents and skills.` : `${sum}\n\nWhere each of the ${count} is: ${file}`); }
     if (action === 'build') {
       if (!p.rappters.length) return say('There is nothing here to make a rappter from.');
-      return this.asked('build', 'Make these rappters?', `${sum}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
+      return this.asked('build', 'Make these rappters?', `${this.summary(p, true)}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
         const { rappters, changed } = build(home, p); writeMap(home, p);
         return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''} The gateway knows new ones after its next start.`);
       });
@@ -56,12 +58,15 @@ export class EstateAgent extends BasicAgent {
   }
 
   /** Another member hears how many, never names or places. */
-  private summary(p: Plan) {
+  private summary(p: Plan, /** A card can be shown on another computer. */ onCard = false) {
+    // That a real one lies here is for its own person only.
+    const keys = onCard || forMember() || (askedIn.getStore()?.channel ?? 'webchat') !== 'webchat' ? '' : tellKeys(p.search.keys ?? []);
     const s = p.search, unique = p.rappters.reduce((n, r) => n + r.agents.length + r.skills.length, 0);
     return [`${s.found.length} agents and skills, ${s.copies} of them exact copies and ${p.older.length} other versions: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
       ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${r.agents.length} agents, ${r.skills.length} skills`)),
       ...(p.rappters.some(r => [...r.agents, ...r.skills].some(f => f.on)) ? [`${p.rappters.flatMap(r => [...r.agents, ...r.skills]).filter(f => f.on).length} of them came from your other computers. As part of a rappter they can run here.`] : []),
-      ...(s.private.length ? [`${s.private.length} may hold a password or a key and are left out.`] : [])].join('\n');
+      ...(s.private.length ? [`${s.private.length} may hold a password or a key and are left out.`] : []),
+      ...(keys ? [keys] : [])].join('\n');
   }
   private async asked(what: string, title: string, detail: string, go: () => Promise<string>): Promise<string> {
     const ask = (): ReturnType<typeof askFirst> => askFirst(`estate.${what}`, title, detail, { session: this.session, again: async () => { const said = await ask(); return said === 'allowed' ? go() : blocked(said, undefined, true); } });

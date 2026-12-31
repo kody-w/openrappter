@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
 import { matchAndExecuteAgent } from '../chat.js';
-import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed } from './plain.js';
+import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed, isBasic } from './plain.js';
+import { reckon } from './sums.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
 const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
@@ -24,7 +25,7 @@ it('answers a question from memory without an AI, and only when the memory is ab
   expect(await recollect('where is the spare key?', agents)).toBe('This is what I remember about that:\n- the spare key is with Sam');
   for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
   expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
-  expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
+  expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false, full: false }]);
 });
 
 it('says in words how this computer is, what needs somebody first', async () => {
@@ -86,6 +87,33 @@ it('puts things on an everyday list, and tells the list', async () => {
     'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await basics(words, agents), words).toBeUndefined();
 });
 
+it('keeps a note without an AI, and reminds when a time is in it', async () => {
+  const kept = vi.fn(async ({ message }: { message: string }) => JSON.stringify({ status: 'success', message: `Remembered: "${message}"` }));
+  const remind = vi.fn(async ({ query }: { query: string }) => JSON.stringify(/\d/.test(query) ? { status: 'success', message: `I will remind you: ${query}` } : /before/.test(query) ? { status: 'error', message: 'I am not sure which time you mean' } : { status: 'error', message: 'When? Nothing was set yet.' }));
+  const tools = new Map([['Memory', { metadata: {}, execute: kept }], ['Reminder', { metadata: {}, execute: remind }]] as never) as Map<string, BasicAgent>;
+  expect(await basics('Note: buy stamps', tools)).toBe('Remembered: "buy stamps"'); expect(await basics('make a note that Sam is away', tools)).toBe('Remembered: "Sam is away"'); expect(remind).not.toHaveBeenCalled();
+  expect(await basics("don't forget that Kim likes tea", tools)).toBe('Remembered: "Kim likes tea"');
+  expect(await basics('Don’t forget to water the plants!', tools, true)).toBe('Remembered: "water the plants!"\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 to water the plants');
+  kept.mockClear(); expect(await basics("don't forget to call Kim at 5pm", tools)).toBe('I will remind you: remind me to call Kim at 5pm'); expect(kept).not.toHaveBeenCalled();
+  expect(await basics("don't forget to call Kim before lunch", tools)).toBe('I am not sure which time you mean'); expect(kept).not.toHaveBeenCalled();
+  // In a chat it may be work, and is kept for the AI. So is what holds more than one thing.
+  expect(await basics("don't forget to add tests", tools)).toBeUndefined();
+  for (const words of ['note that the build fails. Fix it', 'note that the server is down, please restart it', "don't forget to call Kim at 5pm and then write me a poem", "don't forget to call Kim at 5pm. Tell me a joke"]) expect(await basics(words, tools, true), words).toBeUndefined();
+  expect(kept).not.toHaveBeenCalled(); expect(await basics('note: Dr. Miller is away', tools)).toBe('Remembered: "Dr. Miller is away"');
+  for (const [words, asks] of [["don't forget to call Kim at 5 p.m. tomorrow", 'call Kim at 5 p.m. tomorrow'], ["don't forget to call Prof. Miller at 5pm, please", 'call Prof. Miller at 5pm'], ["don't forget to pay No. 5 at 5pm", 'pay No. 5 at 5pm'], ["don't forget to meet J. Smith at 5pm", 'meet J. Smith at 5pm']])
+    expect(await basics(words, tools)).toBe(`I will remind you: remind me to ${asks}`);
+  remind.mockResolvedValueOnce('I set it.'); expect(await basics("don't forget to call Kim at 6", tools, true)).toBe('I set it.');
+  for (const words of ["don't forget me", "don't forget the milk", 'note the difference between a and b', "don't forget to ask: what is it?", 'notes: a']) expect(await basics(words, tools), words).toBeUndefined();
+  for (const words of ['note: buy stamps', "don't forget to water the plants"]) expect(await asked(words, tools), words).toBeUndefined(); // With an AI, it is the AI's.
+});
+
+it('lists for "my next reminder" and for what it was told', async () => {
+  const did = (name: string) => ({ metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: name })) }) as unknown as BasicAgent;
+  const tools = new Map([['Memory', did('Memory')], ['Reminder', did('Reminder')]]);
+  for (const words of ["what's my next reminder?", 'when is my next alarm']) { expect(await asked(words, tools), words).toBe('Reminder'); expect(tools.get('Reminder')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+  for (const words of ['what did I ask you to remember?', 'what have I told you to remember']) { expect(await asked(words, tools), words).toBe('Memory'); expect(tools.get('Memory')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+});
+
 it('tells in a chat what works without an AI, and does every line of it', async () => {
   const did = (name: string) => [name, { metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: `${name} did it`, disk: { free_gb: 50, total_gb: 100 } })) } as unknown as BasicAgent] as const;
   const tools = new Map(['ThisComputer', 'WeekNote', 'Memory', 'Reminder', 'Weather'].map(did)), list = (await plainChat('What can you do?', tools))!;
@@ -113,6 +141,88 @@ it('knows the time, the disk and the weather in a chat, but no folder', async ()
   vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'success', message: 'Oslo: snow' })); expect(await first('weather in Oslo')).toBe('Oslo: snow'); expect(weather.execute).toHaveBeenCalledOnce();
   expect(await plainChat('who are you?', tools)).toBeUndefined();
   expect(await plainChat('list my downloads', tools)).toBeUndefined(); expect(shell.execute).not.toHaveBeenCalled();
+});
+
+it('tells what is on a list, without an AI', async () => {
+  expect(await basics("What's on my shopping list?", agents)).toBe('Nothing is on your shopping list. To put something on it: add milk to my shopping list');
+  // Remembered in other words: never "nothing".
+  for (const message of ["The user's shopping list: milk, eggs and bread", 'milk is on my shopping list', 'my shopping list is milk and bread', 'the shopping list is on the fridge']) {
+    await tell({ action: 'remember', message }); expect(await basics("what's on my shopping list?", agents), message).toBe(`I remember:\n- ${message}`); await tell({ action: 'forget', query: message });
+  }
+  await tell({ action: 'remember', message: "The user's watchlist: Heat" }); expect(await basics("what's on my watch list?", agents)).toBe("I remember:\n- The user's watchlist: Heat"); await tell({ action: 'forget', query: 'Heat' });
+  await basics('add Dune to my watchlist', agents); await basics('add a bike to my wish list', agents); expect(await basics("what's on my watch list?", agents)).toBe('On your watch list:\n- Dune'); expect(await basics("what's on my wishlist?", agents)).toBe('On your wishlist:\n- a bike');
+  for (const thing of ['milk', 'eggs']) { await basics(`add ${thing} to my shopping list`, agents); await new Promise(done => setTimeout(done, 5)); } // Of two in the same millisecond neither is the newer one.
+  await basics('add call Bob to my to-do list', agents);
+  for (const words of ["what's on my shopping list?", 'what is on my shopping list', 'Show me my shopping list, please', 'my shopping list', 'read me my shopping list', "what's still on my shopping list?"]) { expect(isBasic(words), words).toBe(true); expect(await basics(words, agents), words).toBe('On your shopping list:\n- eggs\n- milk'); }
+  await tell({ action: 'remember', message: 'the shopping list is on the fridge' }); expect(await basics('my shopping list', agents)).toBe('On your shopping list:\n- eggs\n- milk\n\nI also remember:\n- the shopping list is on the fridge');
+  for (const words of ['my todo list', 'my to do list', 'what is on our to-do list?']) expect(await basics(words, agents), words).toMatch(/^On (?:y)?our (?:todo|to do|to-do) list:\n- call Bob$/);
+  for (const words of ["what's on the shopping list page?", 'show my shopping list component', 'what is on my list', 'sort my shopping list']) expect(isBasic(words), words).toBe(false);
+  expect(await askedIn.run({ channel: 'telegram', conversationId: '-5', sessionId: 't5', from: '7' }, () => basics('what is on my shopping list?', agents))).toMatch(/^Nothing is on your shopping list\..*say: this is me\)$/s); // They have a memory of their own.
+  for (const answer of ['{"status":"error","message":"damaged"}', 'null', 'busy', '{"ok":false}', '{"status":"success","matches":[],"more":3}']) expect(await basics('my shopping list', new Map([['Memory', { metadata: {}, execute: vi.fn().mockResolvedValue(answer) }]] as never))).toBeUndefined();
+});
+
+it('tells the notes and takes one away, without an AI', async () => {
+  expect(await basics('what are my notes?', agents, true)).toBe('No memories stored yet.');
+  for (const message of ['the milk is in the garage', 'Sam is allergic to milk', 'the spare key is with Sam']) await tell({ action: 'remember', message });
+  for (const words of ['what are my notes?', 'Show me my notes, please', 'my notes', 'list my notes', 'read my notes', 'what did I note?', 'what have I told you?', 'do I have any notes?', 'what notes do I have']) { expect(isBasic(words), words).toBe(true); expect(await basics(words, agents), words).toMatch(/^3 memories:\n/); }
+  expect(await basics('delete my note about milk', agents, true)).toContain('I forgot none yet'); expect((await tell({ action: 'list' })).count).toBe(3);
+  expect(await basics('delete my note about the spare key', agents)).toBeUndefined(); // In a chat nothing is taken away.
+  expect(await basics('Please delete my note about the spare key.', agents, true)).toBe('Forgotten: "the spare key is with Sam"'); expect((await tell({ action: 'list' })).count).toBe(2);
+  expect(await basics('remove the note about the bike', agents, true)).toContain('No memories found');
+  expect(await basics('Can you delete the note that says the milk is in the garage, please?', agents, true)).toBe('Forgotten: "the milk is in the garage"');
+  // A place or a day of the note is not what it says.
+  for (const words of ['remove the note on the fridge', 'remove the note on Friday', 'delete the note with the red car', 'delete the note that Kim wrote', 'delete the note about the deploy from the README and push', 'delete the note about milk. Then restart']) { expect(isBasic(words), words).toBe(false); expect(await basics(words, agents, true), words).toBeUndefined(); }
+  for (const [answer, told] of [['{"status":"error","error":"unknown action"}', 'unknown action'], ['{"status":"error","message":"locked"}', 'locked'], [new Error('db locked'), 'Memory did not work: db locked']] as const) {
+    const own = new Map([['Memory', { metadata: {}, execute: answer instanceof Error ? vi.fn().mockRejectedValue(answer) : vi.fn().mockResolvedValue(answer) }]] as never) as Map<string, BasicAgent>;
+    expect(JSON.parse((await basics('delete my note about milk', own, true))!)).toEqual({ status: 'error', message: told });
+  }
+  const other = new Map([['Memory', { metadata: {}, execute: vi.fn().mockResolvedValue('{"status":"success","result":"gone"}') }]] as never) as Map<string, BasicAgent>; expect(await basics('delete my note about milk', other, true)).toBe('gone');
+  for (const words of ['delete my notes', 'delete all my notes', 'what are my notes about?', 'what are my notes on Kim', 'show my notes app', 'read my notes to Sam', 'delete the note in the README', 'what have I told you about Kim?']) expect(isBasic(words), words).toBe(false);
+  expect(await askedIn.run({ channel: 'telegram', conversationId: '-5', sessionId: 't5', from: '7' }, () => basics('what are my notes?', agents))).toBeUndefined();
+});
+
+describe('a day it remembers', () => {
+  /** The real memory, with these in it in this order. */
+  const kept = async (...all: string[]) => {
+    const own = mkdtempSync(join(dir, 'day-')), it: MemoryAgent = Object.assign(new MemoryAgent(), { memoryDir: own, memoryFile: join(own, 'memory.json') });
+    for (const message of all) await it.execute({ action: 'remember', message });
+    return new Map<string, BasicAgent>([['Memory', it]]);
+  };
+  const year = new Date().getFullYear() + 1, days = reckon(`how many days until January 20, ${year}`)!, concert = `the concert is on January 20, ${year}`;
+
+  it('is counted to, where nothing else is remembered about it', async () => {
+    const tools = await kept(concert, "Kim's birthday is March 3", 'my car is red');
+    for (const words of ['how many days until the concert?', 'How long is it until the concert', 'when is the concert?', 'how many days are left until the concert']) expect(await recollect(words, tools), words).toBe(`${days}\nThis is what I remember about that:\n- ${concert}`);
+    expect(await recollect('how many days until Kim’s birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- Kim's birthday is March 3$/);
+    for (const words of ['how many days until the wedding?', 'how many days until my car', 'when is the concert over?', 'how long is the concert?']) expect(await recollect(words, tools) ?? '', words).not.toMatch(/^\d/);
+    expect(await recollect('when does my vacation start?', await kept(`my vacation starts February 12, ${year}`))).toMatch(/^\d+ days?, until .*February 12/);
+  });
+
+  it.each([
+    [concert, 'the concert is moved to February 3', 'when is the concert?'], [concert, "the concert's been cancelled", 'when is the concert?'], [concert, 'The concert’s cancelled', 'when is the concert?'], [concert, 'no, the concert is on January 27', 'how many days until the concert?'],
+    [`the trip to Oslo is on January 20, ${year}`, 'the Oslo trip is cancelled', 'when is the trip to Oslo?'], ['my appointment with the dentist is on January 20', 'the dentist appointment is moved to March 1', 'when is my appointment with the dentist?'],
+    ["Kim's birthday is March 3", 'Kim has a birthday on March 4', "when is Kim's birthday?"], ['the birthday of Kim is March 3', "Kim's birthday is March 4", 'when is the birthday of Kim?'],
+  ])('is not counted to where more is remembered: %s / %s', async (first, later, question) => {
+    const said = await recollect(question, await kept(first, later)); expect(said).toMatch(/^This is what I remember/); expect(said).toContain(first); expect(said).toContain(later); });
+
+  it('"my birthday" is counted to beside those of others, and a cut list says so', async () => {
+    const tools = await kept("Bob's birthday is April 4", 'my birthday is March 3', 'Kim’s 40th birthday is on May 5');
+    expect(await recollect('how many days until my birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- my birthday is March 3$/);
+    expect(await recollect('how many days until my birthday?', await kept("Bob's birthday is April 4", 'my birthday is March 3', 'my birthday is really March 4'))).toMatch(/^This is[^]*March 3[^]*$/);
+    for (const later of ["the user's birthday is March 4", "The user's birthday is really March 4, not March 3", "it's my birthday on March 4", "Bob's birthday is April 4, and my birthday is March 4"]) {
+      const said = await recollect('how many days until my birthday?', await kept('my birthday is March 3', later)); expect(said, later).toMatch(/^This is/); expect(said).toContain(later);
+    }
+    expect(await recollect('how many days until my birthday?', await kept("The user's birthday is March 4", "Bob's birthday is April 4"))).toMatch(/^\d+ days?, until .*March 4/);
+    expect(await recollect('when is my exam?', await kept('my exam is on May 3', "tomorrow's exam is cancelled"))).toContain("- tomorrow's exam is cancelled");
+    const many = await recollect('when is the concert?', await kept(concert, ...Array.from({ length: 8 }, (_, i) => `the concert is on May ${i + 1}`))); expect(many).toMatch(/^This is[^]*\nand \d+ more$/);
+  });
+
+  it('that has gone by is not next year, but a birthday is; and "my" is not somebody else\'s', async () => {
+    const gone = new Date(Date.now() - 5 * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }), guest = { channel: 'telegram', conversationId: '-5', sessionId: 'telegram_-5', from: '7' };
+    expect(await recollect('when is the exam?', await kept(`the exam is on ${gone}`))).toBe(`This is what I remember about that:\n- the exam is on ${gone}`); expect(await recollect("when is Kim's birthday?", await kept(`Kim's birthday is ${gone}`))).toMatch(/^3\d\d days/);
+    const tools = await kept(concert, 'my birthday is March 3'); expect(await askedIn.run(guest, () => recollect('when is my birthday?', tools)) ?? '').not.toMatch(/^\d/); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toBeUndefined();
+    await askedIn.run(guest, () => tools.get('Memory')!.execute({ action: 'remember', message: concert })); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toContain(days); // Told by themselves.
+  });
 });
 
 it('takes one thing off a list, and only what stands there in these words', async () => {

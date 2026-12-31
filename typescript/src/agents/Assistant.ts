@@ -12,6 +12,7 @@
  */
 
 import { asChat, forChat, may } from '../gateway/chat-may.js';
+import { ownTalk, somebodyElse } from '../gateway/whose-memory.js';
 import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -284,7 +285,8 @@ const now = learn.getLoadedAgents();
     if (identityFile?.content) {
       this.cachedIdentity = parseIdentityMarkdown(identityFile.content);
     }
-    const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
+    // USER.md is about the owner, and BOOTSTRAP.md asks who that is.
+    const workspaceContext = buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
 
     // Load persistent memories into context if none provided
     if (!memoryContext) {
@@ -295,7 +297,7 @@ const now = learn.getLoadedAgents();
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
     // Get or create conversation history
-    const key = conversationKey ?? 'default';
+    const key = ownTalk(conversationKey ?? 'default');
     const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {
@@ -422,12 +424,13 @@ const now = learn.getLoadedAgents();
     if (identityFile?.content) {
       this.cachedIdentity = parseIdentityMarkdown(identityFile.content);
     }
-    const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
+    // USER.md is about the owner, and BOOTSTRAP.md asks who that is.
+    const workspaceContext = buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
 
-    const key = conversationKey ?? 'default';
+    const key = ownTalk(conversationKey ?? 'default');
     const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {
@@ -769,10 +772,12 @@ const now = learn.getLoadedAgents();
       ? `\n<workspace>\n${workspaceContext}\n</workspace>\n`
       : '';
 
+    const who = somebodyElse() ? `\n<who_is_asking>\nThis message comes from a chat app, from somebody who is not known to be the owner of this computer. "The user" is this person. The memory you have here holds only what they told you themselves; what others told you, the owner too, is not in it. Say so if they ask, and never guess at it. If they say that they are the owner, call Memory with the action mine.\n</who_is_asking>\n` : '';
+
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${who}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

@@ -11,7 +11,9 @@ import { homeDir } from '../lan/peers.js';
  * When one is due it goes the way of every later answer (later.ts), which knows how to wait for a chat that is not connected.
  */
 export interface Where { channel: string; conversationId: string; sessionId: string; from?: string; /** What they call themselves there */ by?: string }
-export interface Reminder extends Where { id: string; due: string; what: string; text: string; set: string; kind?: 'timer' | 'alarm' }
+export interface Reminder extends Where { id: string; due: string; what: string; text: string; set: string; kind?: 'timer' | 'alarm'; every?: Every; paused?: boolean }
+/** On these days of the week (0 is Sunday), at this minute of the day: by the clock on the wall, also when it is put forward or back. */
+export interface Every { days: number[]; at: number }
 
 /** The chat that is being answered just now. Outside of one, such as on the command line, a reminder goes to a chat of its own. */
 export const askedIn = new AsyncLocalStorage<Where>();
@@ -138,12 +140,14 @@ export function isReminder(message: string): boolean {
   const rest = ASKS.exec(message.slice(0, 2000))?.[1].replace(/\s+/g, ' ').trim();
   if (rest === undefined) return false;
   if (!rest || /^(?:not )?to\b/i.test(rest) || /\bset (?:me )?a reminder\b/i.test(message.slice(0, 200))) return true;
-  if (/^(?:at|on|in|this|next|every|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
+  if (/^(?:at|on|in|this|next|every|everyday|each|daily|weekly|tomorrow|tonight|today|later|soon)\b(?! (?:which|what|whose)\b)/i.test(rest)) return true;
   if (/^(?:about|for)\b/i.test(rest)) return /\b(?:tomorrow|tonight|later|at (?:\d|noon|midnight)|in (?:\d+ ?|\w+ |a couple of )(?:h|hours?|min|minutes?|days?|weeks?|months?)|(?:on|next) \w+day|next (?:week|month|year))\b/i.test(rest) || SPOKEN_AT.test(rest) && !REMEMBERED.test(rest);
   return /^(?:when|before|after) (?:i|we|he|she|it|they)\b.* to\b/i.test(rest) && !/\b(?:have|has|had|need|needs|used|want|wanted|going|supposed) to\b/i.test(rest);
 }
 
 const AGAIN = /\b(?:(?:every|each)(?: (?:other|single|second))?|daily|weekly|monthly|yearly)$/i;
+/** "Take the pill every day | at 8". Not "tomorrow at 9 | to write down what I eat every day", nor "a room for each night | on Friday": there it belongs to the thing. */
+const EACH_DAY = /(?<!\b(?:for|after|about|before|of|on|from) )\b(?:every|each) (?:(?:other|single|second) )?(?:day|night|morning|afternoon|evening|noon|weekday|weekend|week|month|year|hour)$/i;
 const DANGLING = /\b(?:before|by|after|past|until|till|or|and|the|from|since|between|of|not|at|to|last|called|than|around|about)$/i;
 /** A day or a time that is left in what to say. Then it is not certain which one was meant. */
 const LEFT = new RegExp(String.raw`(?:^|[\s,])(?:${SPAN}|${DAY}|${TIME})(?![\w-])(?<rest>[^]*)`, 'i');
@@ -166,15 +170,45 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
   if (/^(?:every|each|daily|weekly|monthly)\b/i.test(rest)) return 'again';
   const first = found(one => new RegExp(`^(?:for )?${one}(?=[\\s,:]+(?:to|about|that)\\b|:\\s)`, 'i'));
   const it = first ?? found(one => new RegExp(`(?<=[\\s,])(?:for )?${one}$`, 'i'));
-  if (!it) return AGAIN.test(rest) ? 'again' : undefined;
+  if (!it) return AGAIN.test(rest) || EACH_DAY.test(rest) ? 'again' : undefined;
   const what = told(first ? rest.slice(it[0].length) : rest.slice(0, it.index)), when = timeOf(Object.fromEntries(Object.entries(it.groups ?? {}).map(([k, v]) => [k, v?.toLowerCase()])), now);
   if (!what) return;
   if (!when) return;
-  if (AGAIN.test(what)) return 'again';
+  if (AGAIN.test(what) || !first && EACH_DAY.test(what)) return 'again';
   if (first && TIME_LEFT.test(what)) return 'unclear';
   if (first && /^\d{1,2} ?(?:[ap]\.?m\b|to\b|[:.]\d{2})/i.test(what)) return 'unclear'; // "At 5 to 9 pm" is no "at 5".
   if (!first && (DANGLING.test(what) || ANOTHER.test(what) && !amount(what))) return 'unclear';
   return when === 'half' ? when : { what, when };
+}
+
+const WORKDAYS = [1, 2, 3, 4, 5];
+/** How an alarm is asked for, said in one way: "a daily alarm for 7, please" and "an alarm for every day at 7" are "an alarm ... every day". */
+const alarmText = (text: string) => text.replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '').replace(/\b(?:a|my) daily alarm\b(.*?)(?=$| (?:to|called) )/i, 'an alarm$1 every day').replace(/\balarm for (?=(?:every|each)\b)/i, 'alarm ');
+const DAY_LIST = `(?:${DAYS.join('|')})s?(?:(?:,| and|, and| &) (?:every |on )?(?:${DAYS.join('|')})s?){0,6}`;
+const OFTEN_ON = new RegExp(String.raw`(?<!\b(?:for|after|about|before|of) )\b(?:daily|(?:every|each) (?:(?<from>${DAYS.join('|')})s? ?(?:to|through|thru|until|till|-|–) ?(?<upto>${DAYS.join('|')})s?)|(?:every|each) ?(?<unit>day|weekday|morning|afternoon|evening|night)|on (?<work>weekdays)|(?:(?:on )?(?:every|each) )(?<list>${DAY_LIST})(?! ?(?:to|through|thru|until|till|-|–) ?(?:${DAYS.join('|')}))(?: (?<part>morning|afternoon|evening|night))?)(?![\w-])`, 'gi');
+/** "Every day at 8 to take the pill", "to water the plants every Monday and Thursday". It is read as one such day is ("Monday at 9"), by the same rules.
+ * Undefined when it comes again in another way (every other week, every 2 hours, until Friday): that is not guessed. */
+export function everyFrom(message: string, now = new Date(), read: (one: string, now: Date) => { what: string; when: Date } | string | undefined = reminderFrom): { what: string; when: Date; every: Every } | 'half' | undefined {
+  const text = read === alarmFrom ? alarmText(tidy(message)) : tidy(message), plain = text.replace(/\b(?:the|an?|my|our|your|his|her|their) (?:daily|weekly|monthly)\b/gi, name => '_'.repeat(name.length)); // "The daily standup" is a name.
+  const all = [...plain.matchAll(OFTEN_ON)], [said] = all[0] ?? [''], around = `${plain.slice(0, all[0]?.index)} ${plain.slice((all[0]?.index ?? 0) + said.length)}`;
+  if (all.length !== 1 || OFTEN.test(around) || /\b(?:except|but not|until|till|starting|from now|for (?:the next|a|an|one|two|three|\d+) (?:\w+ )?(?:days?|weeks?|months?|years?))\b/i.test(around)) return;
+  const g = all[0].groups!, unit = g.unit?.toLowerCase(), named = g.list && DAYS.flatMap((day, i) => new RegExp(`\\b${day}`, 'i').test(g.list) ? [i] : []);
+  const from = DAYS.indexOf(g.from?.toLowerCase()), stretch = g.from && [0, 1, 2, 3, 4, 5, 6].filter(day => (day - from + 7) % 7 <= (DAYS.indexOf(g.upto.toLowerCase()) - from + 7) % 7);
+  const days = stretch || named || (g.work || unit === 'weekday' ? WORKDAYS : [0, 1, 2, 3, 4, 5, 6]), part = g.part ?? (unit && !/day$/.test(unit) ? unit : undefined);
+  const it = read(`${text.slice(0, all[0].index)}tomorrow${part ? ` ${part}` : ''}${text.slice(all[0].index + said.length)}`, now);
+  if (it === 'half') return 'half';
+  if (!it || typeof it === 'string' || /^(?:to|about|that|for)$/i.test(it.what)) return;
+  // "Monday night at 1" is on Tuesday by the calendar.
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), late = it.when.getDate() !== midnight.getDate();
+  const every = { days: late ? days.map(day => (day + 1) % 7).sort() : days, at: it.when.getHours() * 60 + it.when.getMinutes() };
+  return { what: it.what, when: nextOf(every, now), every };
+}
+/** The first time after `now`. */
+export function nextOf({ days, at }: Every, now = new Date()): Date {
+  for (let more = 0; ; more++) {
+    const one = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more, 0, at);
+    if (more > 7 || one > now && days.includes(new Date(now.getFullYear(), now.getMonth(), now.getDate() + more).getDay())) return one;
+  }
 }
 
 const PLEASE = String.raw`^(?:(?:ok|okay|hey|please|(?:can|could|will|would) you|i (?:need|want) you to)[\s,]+)*`;
@@ -207,7 +241,7 @@ function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
 export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
 /** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
 export function timerFrom(message: string, now = new Date()): Timed | 'when' | 'short' | 'again' | 'unclear' | 'half' | undefined {
-  const text = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  const text = alarmText(tidy(message));
   if (CODE.test(text)) return;
   const bare = new RegExp(String.raw`${PLEASE}(?:set|start|give)(?: me| up)? (?:an? |the |my )?(?:timer|alarm)(?: (?:for|to|at) \d{1,4})?$`, 'i').exec(text);
   if (bare && !(/alarm/i.test(text) && /\d$/.test(text))) return 'when'; // "A timer for 5": minutes, or five o'clock?
@@ -239,12 +273,15 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
   return OFTEN.test(rest) && ANOTHER.test(rest) ? 'again' : undefined;
 }
 
+/** Of an alarm only: a timer that runs every day is not one thing. */
+export const alarmFrom = (message: string, now = new Date()) => { const it = timerFrom(message.replace(/[.!?\s]+$/, ''), now); return typeof it === 'object' && it.kind !== 'alarm' ? undefined : it; };
+
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of|is|it)$/.test(word));
 /** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant, and whether the sentence says "all". Undefined when it is no such sentence. */
 export function cancels(message: string, all: Reminder[], now = new Date()): { kind: string; meant: Reminder[]; every: boolean } | undefined {
   // "Cancel the 5 minute timer" is "cancel the timer for 5 minutes".
   const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? please$/i, '').replace(new RegExp(`\\b(the|my|that) (${LONG}) timer$`, 'i'), '$1 timer for $2');
-  const it = new RegExp(String.raw`${PLEASE}(?<verb>cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
+  const it = new RegExp(String.raw`${PLEASE}(?<verb>cancel|stop|remove|delete|forget|turn off)(?<every> all(?: of)?)?(?: (?:my|the|that))?(?: daily)? (?<kind>timer|alarm|reminder)s?(?<rest> .+)?$`, 'i').exec(said)?.groups;
   if (!it) return;
   const kind = it.kind.toLowerCase(), about = /^ (?:about|for|to|of|at) (.+)$/i.exec(it.rest ?? '')?.[1], wanted = words(about ?? '');
   if (it.rest && !wanted.length) return; // "The timer from firing twice".
@@ -255,9 +292,101 @@ export function cancels(message: string, all: Reminder[], now = new Date()): { k
   const ofKind = all.filter(one => kind === 'reminder' || one.kind === kind);
   const meant = ofKind.filter(one => { const has = new Set(words(one.what)), due = new Date(one.due); 
     if (minutes) return Math.abs((due.getTime() - Date.parse(one.set)) / 60_000 - minutes) < 0.5; // For how long it was set, not a number that stands in it.
-    return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && due.getTime() === time.getTime(); });
+    return !wanted.length || wanted.every(word => has.has(word)) && has.has('not') === wanted.includes('not') || !!time && (due.getTime() === time.getTime() || one.every?.at === time.getHours() * 60 + time.getMinutes()); });
   return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant, every: !!it.every && (!/\?\s*$/.test(message) || /^\s*(?:can|could|would|will) you\b/i.test(message)) }; // "All reminders?" can be a question back. // None of that kind is set, so it is about something else.
 }
+
+/** "Move my pill reminder to 9", "change the reminder about the bank to Friday": which ones are meant, and the words for the new time. Undefined
+ * when no time is named: "change the alarm to something louder" is for the AI. */
+export function moves(message: string, all: Reminder[], now = new Date()): { meant: Reminder[]; to: string } | undefined {
+  const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  const it = new RegExp(`${PLEASE}(?:move|change|reschedule|shift|postpone|push(?: back)?) (?:my|the|that) (?:(?<name>[^,]{1,80}?) )?(?<kind>reminder|alarm)(?<rest> .{1,200})$`, 'i').exec(said)?.groups;
+  if (!it) return;
+  const some = { due: new Date(now.getTime() + 86_400_000).toISOString(), every: { days: [now.getDay()], at: 600 } };
+  for (const cut of it.rest.matchAll(/(?<= |^)(?:to|until|till) /gi)) { // "The reminder to go to the gym to 5pm".
+    const to = it.rest.slice(cut.index + cut[0].length).trim(), name = [it.name, it.rest.slice(0, cut.index).trim().replace(/^(?:about|to|for)\b ?/i, '')].filter(Boolean).join(' ');
+    if (!movedTo(some, to, now) && !movedTo({ due: some.due }, to, now)) continue;
+    const found = cancels(`cancel the ${it.kind}${name ? ` about ${name}` : ''}`, all, now);
+    return found && { meant: found.meant, to };
+  }
+}
+
+/** A clock face, on the day of `due`: "9" for one at 8 in the evening is 9 in the evening. The nearer of both is meant, and none at night unless it was there. */
+function nearest(hour: string, due: Date, before: Date): Date | 'half' | undefined {
+  const [am, pm] = ['am', 'pm'].map(half => timeOrHalf(`tomorrow at ${hour} ${half}`, before));
+  if (!(am instanceof Date) || !(pm instanceof Date)) return;
+  if (am.getHours() < 6 && due.getHours() >= 6) return due.getHours() >= 21 ? 'half' : pm;
+  const far = (one: Date) => Math.abs(one.getTime() - due.getTime()) / 3_600_000;
+  return Math.abs(far(am) - far(pm)) < 3 ? 'half' : far(am) < far(pm) ? am : pm;
+}
+
+/** By its mark, and only while it has effect: a later time alone can come from another time zone. */
+export const isPaused = ({ due, every, paused }: Pick<Reminder, 'due' | 'every' | 'paused'>, now = new Date()) => !!paused && !!every && Date.parse(due) > nextOf(every, now).getTime();
+
+/** The new time of one that is set. Only an hour: the same day. Only a day: the same hour. One that comes again keeps its days, or gets new ones. */
+export function movedTo(one: Pick<Reminder, 'due' | 'every' | 'paused'>, words: string, now = new Date()): { when: Date; every?: Every } | 'half' | undefined {
+  if (!words.trim()) return;
+  const due = new Date(one.due), hour = words.trim().replace(/^at /i, ''), before = new Date(due.getFullYear(), due.getMonth(), due.getDate() - 1, 12), same = `at ${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`;
+  const clock = nearest(hour, due, before) ?? timeOrHalf(`tomorrow at ${hour}`, before) ?? timeOrHalf(`tomorrow ${hour}`, before);
+  if (clock === 'half') return clock;
+  if (one.every) {
+    const since = isPaused(one, now) ? new Date(due.getFullYear(), due.getMonth(), due.getDate(), 0, 0, -1) : now; // One that is paused stays so.
+    // Midnight at the end of Friday is on Saturday by the calendar.
+    const every = clock && { days: clock.getDate() === due.getDate() ? one.every.days : one.every.days.map(day => (day + 1) % 7).sort(), at: clock.getHours() * 60 + clock.getMinutes() };
+    if (every) return { when: nextOf(every, since), every };
+    const often = everyFrom(`remind me ${words} ${same} to do it`, now) ?? everyFrom(`remind me ${words} to do it`, now);
+    return typeof often === 'object' ? { when: nextOf(often.every, since), every: often.every } : often;
+  }
+  const when = clock ?? timeOrHalf(`${words} ${same}`, now) ?? timeOrHalf(words, now) ?? timeOrHalf(`at ${words}`, now);
+  return when === 'half' ? when : when && { when };
+}
+
+/** "Skip my pill reminder today", "pause the alarm until Monday", "resume my pill reminder": which ones, and the words for how long. Only for one that comes again. */
+export function rests(message: string, all: Reminder[], now = new Date()): { meant: Reminder[]; how: string; back: boolean } | undefined {
+  // Left to the AI: "resume the work on the reminder", and a name that none has.
+  const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  const it = new RegExp(`${PLEASE}(?<verb>skip|pause|suspend|resume|unpause) (?:(?:my|the|that) )?(?<next>next )?(?:(?!all\\b)(?<name>[^,]{1,80}?) )?(?<kind>reminder|alarm)(?<rest> .{1,200})?$`, 'i').exec(said)?.groups;
+  if (!it) return;
+  const back = /^(?:resume|unpause)$/i.test(it.verb), rest = it.rest ?? '';
+  const how = back ? undefined : new RegExp(String.raw` (?:until|till) .+$| for (?:today|${LONG}|(?:${N}|a few|a couple of) (?:day|week|month)s?)$| (?:just )?(?:today|tonight|tomorrow|once|this time|next time)$| (?:on |this )?(?:${DAYS.join('|')})$`, 'i').exec(rest);
+  const about = rest.slice(0, how?.index ?? rest.length).trim();
+  if (about && !/^(?:about|to|for|at) /i.test(about)) return; // "Pause the reminder service".
+  if (/\b(?:on|the|for|of|before|after|about|to|an?|my|in|with|and)$/i.test(it.name ?? '')) return;
+  const name = [it.name, about.replace(/^(?:about|to|for|at) /i, '')].filter(Boolean).join(' '), found = cancels(`cancel the ${it.kind}${name ? ` about ${name}` : ''}`, all, now)?.meant;
+  // The next one is the one that comes first, whether it comes again or not.
+  return found?.length ? { meant: it.next ? [...found].sort((a, b) => Date.parse(a.due) - Date.parse(b.due)).slice(0, 1) : found, how: how?.[0].trim() ?? (it.next || /^skip$/i.test(it.verb) ? 'once' : ''), back } : undefined;
+}
+/** When one that comes again comes next, after a pause: "today", "once", "until Monday", "for 3 days". 'before': it comes earlier than the day that is to be left out. */
+export function afterRest(one: Reminder & { every: Every }, how: string, now = new Date()): Date | 'before' | 'half' | undefined {
+  const words = how.trim().replace(/^(?:just|for(?= today)) /i, ''), due = new Date(one.due), day = (more: number, from = now) => new Date(from.getFullYear(), from.getMonth(), from.getDate() + more), from = (time: Date) => nextOf(one.every, new Date(Math.max(time.getTime() - 1, now.getTime())));
+  if (/^(?:once|this time|next time)$/i.test(words)) return nextOf(one.every, new Date(Math.max(due.getTime(), now.getTime())));
+  if (/^(?:today|tonight)$/i.test(words)) return from(day(1));
+  const left = /^(?:on |this )?(\p{L}+)$/iu.exec(words)?.[1].toLowerCase(), weekday = DAYS.indexOf(left ?? '');
+  if (left === 'tomorrow' || weekday >= 0) {
+    const out = day(left === 'tomorrow' ? 1 : (weekday - now.getDay() + 7) % 7);
+    return due < out ? 'before' : from(day(1, out));
+  }
+  const until = /^(?:until|till) (.+)$/i.exec(words)?.[1], long = /^for (.+)$/i.exec(words)?.[1];
+  const count = long?.replace(/^a few /i, '3 ').replace(/^a couple of /i, '2 '), months = /^(\S+) months?$/i.exec(count ?? '')?.[1], many = months && (Number(months) || NUMBERS[months.toLowerCase()]);
+  const time = many ? new Date(now.getFullYear(), now.getMonth() + many, Math.min(now.getDate(), new Date(now.getFullYear(), now.getMonth() + many + 1, 0).getDate())) // The last day of a shorter month.
+    : long ? timeOrHalf(`in ${count}`, now) : until ? timeOrHalf(`${until} at 00:00`, now) ?? timeOrHalf(until, now) ?? timeOrHalf(`at ${until}`, now) : undefined;
+  return time instanceof Date ? time > now ? from(time) : undefined : time;
+}
+
+/** "20 minutes", "20", "until 5", "tomorrow": when to say it again. */
+export function againAt(words: string, now = new Date()): Date | 'half' | undefined {
+  const until = /^(?:until|till) /i.test(words), said = words.trim().replace(/^(?:until|till|for) /i, '');
+  return (until ? undefined : timeOrHalf(`in ${said} minutes`, now) ?? timeOrHalf(`in ${said}`, now)) ?? timeOrHalf(said, now) ?? (until ? timeOrHalf(`at ${said}`, now) : undefined);
+}
+/** "Snooze", "snooze it for 20 minutes", "remind me again at 5": when. Undefined where no time is named: "again in French", or "again at 5 to call Kim", which is a new one. */
+export function snoozes(message: string, now = new Date()): Date | 'half' | undefined {
+  const it = new RegExp(String.raw`${PLEASE}(?:snooze(?: (?:it|that|this|(?:the|this|that|my) (?:reminder|alarm)))?(?: (?<rest>.{1,60}))?|(?:remind me |tell me )?again (?<again>.{1,60}))$`, 'i').exec(tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, ''))?.groups;
+  return it && againAt(it.rest ?? it.again ?? '10', now);
+}
+const chatOf = ({ channel, conversationId, sessionId }: Where) => `${channel} ${conversationId} ${sessionId}`;
+/** What was said last in each chat, since this process runs: that is what "snooze" means. */
+const saidLast = new Map<string, Pick<Reminder, 'what' | 'text' | 'kind'>>();
+export const lastSaid = (where: Where) => saidLast.get(chatOf(where));
 
 /** Of "remind me to call the bank", with no time in it: what to do. */
 export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
@@ -268,24 +397,59 @@ export const spoken = (when: Date, now = new Date()) => {
   return `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : when.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(when.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })} at ${time}`;
 };
 
+/** "6 hours and 43 minutes": a part of a minute counts as one. */
+export function spanOf(ms: number): string {
+  const all = Math.max(1, Math.ceil(ms / 60_000)), h = Math.floor(all / 60), m = all % 60;
+  return [h && `${h} hour${h === 1 ? '' : 's'}`, m && `${m} minute${m === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+}
+/** When it comes: "tomorrow at 9:00 AM", "every Monday and Thursday at 9:00 AM". */
+export function spokenOf(one: Pick<Reminder, 'due' | 'every' | 'paused'>, now = new Date()): string {
+  const { due, every } = one;
+  if (!every) return spoken(new Date(due), now);
+  const names = [...every.days].sort((a, b) => (a + 6) % 7 - (b + 6) % 7).map(day => DAYS[day][0].toUpperCase() + DAYS[day].slice(1));
+  const days = names.length === 7 ? 'day' : `${every.days}` === `${WORKDAYS}` ? 'weekday' : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const paused = isPaused(one, now) ? `, paused until ${spoken(new Date(due), now)}` : '';
+  return `every ${days} at ${new Date(2026, 0, 1, 0, every.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${paused}`;
+}
+
 const folder = () => join(homeDir(), 'reminders');
+const keep = (it: Reminder) => {
+  const next = join(folder(), `${it.id}.tmp`);
+  writeFileSync(next, JSON.stringify(it), { mode: 0o600 }); renameSync(next, join(folder(), `${it.id}.json`));
+};
+const isEvery = (it: unknown): boolean => { const { days, at } = (it ?? {}) as Partial<Every>; return Array.isArray(days) && days.length > 0 && days.every(day => Number.isInteger(day) && day >= 0 && day < 7) && Number.isInteger(at) && at! >= 0 && at! < FULL; };
 /** All of them, or those of one chat. A group is one chat: who is in it saw them set. */
 export function reminders(where?: Where): Reminder[] {
   if (!existsSync(folder())) return [];
   return readdirSync(folder()).filter(name => /^[a-z0-9]+\.json$/.test(name)).flatMap(name => {
     try {
       const it = JSON.parse(readFileSync(join(folder(), name), 'utf8')) as Reminder;
-      return it.id === name.slice(0, -5) && typeof it.what === 'string' && typeof it.channel === 'string' && Number.isFinite(Date.parse(it.due)) ? [it] : [];
+      return it.id === name.slice(0, -5) && typeof it.what === 'string' && typeof it.channel === 'string' && Number.isFinite(Date.parse(it.due)) && (it.every === undefined || isEvery(it.every)) ? [it] : [];
     } catch { return []; }
   }).filter(it => !where || it.channel === where.channel && it.conversationId === where.conversationId && it.sessionId === where.sessionId).sort((a, b) => a.due < b.due ? -1 : 1);
 }
-export function setReminder(what: string, when: Date, text = what, kind?: Reminder['kind']): Reminder {
+export function setReminder(what: string, when: Date, text = what, kind?: Reminder['kind'], every?: Every): Reminder {
   const { channel, conversationId, sessionId, from } = askedIn.getStore() ?? OWN;
-  const it: Reminder = { id: randomBytes(3).toString('hex'), due: when.toISOString(), what: what.slice(0, 1000), text: text.slice(0, 1000), set: new Date().toISOString(), channel, conversationId, sessionId, ...(from ? { from } : {}), ...(kind ? { kind } : {}) };
+  const it: Reminder = { id: randomBytes(3).toString('hex'), due: when.toISOString(), what: what.slice(0, 1000), text: text.slice(0, 1000), set: new Date().toISOString(), channel, conversationId, sessionId, ...(from ? { from } : {}), ...(kind ? { kind } : {}), ...(every ? { every } : {}) };
   mkdirSync(folder(), { recursive: true, mode: 0o700 });
-  const next = join(folder(), `${it.id}.tmp`);
-  writeFileSync(next, JSON.stringify(it), { mode: 0o600 }); renameSync(next, join(folder(), `${it.id}.json`));
+  keep(it);
   return it;
+}
+/** Those that still come on that day, with the time: one that comes again too, unless it is paused until later. Today has those too that are due and not said yet. */
+export function onDay(all: Reminder[], more: number, now = new Date()): { one: Reminder; when: Date }[] {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + more + 1);
+  return all.flatMap(one => {
+    const due = new Date(one.due);
+    if (due <= now) { const next = one.every && nextOf(one.every, more ? new Date(start.getTime() - 1) : now); return [...(more ? [] : [{ one, when: due }]), ...(next && next >= start && next < end ? [{ one, when: next }] : [])]; }
+    const when = due >= start || !one.every ? due : nextOf(one.every, new Date(start.getTime() - 1));
+    return when >= start && when < end ? [{ one, when }] : [];
+  }).sort((a, b) => a.when.getTime() - b.when.getTime());
+}
+/** The same one, at another time. */
+export function redate(it: Reminder, when: Date, every?: Every, paused = it.paused): Reminder {
+  const next: Reminder = { ...it, due: when.toISOString(), ...(every ? { every } : {}), paused };
+  moved.delete(it.id); keep(next);
+  return next;
 }
 export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`), { force: true });
 
@@ -299,16 +463,30 @@ export function onScreen(text: string, title = 'Reminder', sound = true) {
 
 /** Handed over by this process, though the file could not be removed (held open, or a folder that cannot be written). */
 const handed = new Set<string>();
+/** The next time of one that comes again, where its file could not be written: it goes on, and is not sent twice. */
+const moved = new Map<string, string>();
+/** Still set? One that comes again and was taken away is not said any more, also when it waits for a chat that is not connected. */
+export const isSet = (id: string) => existsSync(join(folder(), `${id}.json`));
 /** What is due now goes to `send`, which keeps it until it is sent and takes none twice. Kept there first, then gone here: a stop in between loses none. */
 export function handOver(send: (it: Reminder, says: string) => boolean, show: (text: string) => void = onScreen, now = new Date()): void {
-  for (const it of reminders()) {
-    if (Date.parse(it.due) > now.getTime()) continue;
-    if (!handed.has(it.id)) {
+  for (const kept of reminders()) {
+    const next = moved.get(kept.id), it = next && next > kept.due ? { ...kept, due: next, paused: undefined } : kept;
+    if (Date.parse(it.due) > now.getTime()) {
+      if (it !== kept) try { keep(it); moved.delete(it.id); } catch { /* The next round tries again. */ }
+      continue;
+    }
+    const id = it.every ? `${it.id}-${Date.parse(it.due)}` : it.id; // Each time is one of its own.
+    if (!handed.has(id)) {
       const late = now.getTime() - Date.parse(it.due) > 5 * 60_000;
-      const isNew = send(it, `Reminder: ${it.what}${late ? `\n\n(This was for ${spoken(new Date(it.due), now)}. I was not running then.)` : ''}`);
-      handed.add(it.id);
+      const isNew = send(it.every ? { ...it, id, set: it.due } : it, `Reminder: ${it.what}${late ? `\n\n(This was for ${spoken(new Date(it.due), now)}. I was not running then.)` : ''}`);
+      handed.add(id);
+      saidLast.set(chatOf(it), { what: it.what, text: it.text, kind: it.kind });
       if (isNew && it.channel === 'webchat') show(it.what);
     }
-    try { dropReminder(it.id); handed.delete(it.id); } catch { /* The next round tries again. */ }
+    try {
+      // The next time, not each one that was missed. One that was taken away meanwhile stays away.
+      if (!it.every) dropReminder(it.id); else { const due = nextOf(it.every, now).toISOString(); moved.set(it.id, due); if (isSet(it.id)) keep({ ...it, due, paused: undefined }); moved.delete(it.id); }
+      handed.delete(id);
+    } catch { /* The next round tries again. */ }
   }
 }

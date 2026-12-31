@@ -111,3 +111,9 @@ it('sends plain text only where the formatting was refused, and says when a part
   const part = await bot.send('7', { channel: 'telegram', content: 'word '.repeat(1500) }).catch((e: Error) => e) as Error;
   expect(part.message).toContain('Only a part was sent'); expect(part.cause).toBeUndefined();
 });
+
+it('who writes in the name of a group is that group, not one person in all of them', async () => {
+  await make(['-5', '-6']); const from: string[] = []; bot.onMessage(async m => { from.push(m.sender); });
+  for (const id of [-5, -6]) await bot.handleWebhookUpdate({ message: { message_id: 1, date: 1, text: 'hi', chat: { id, type: 'supergroup' }, from: { id: 1087968824, first_name: 'Group' }, sender_chat: { id, type: 'supergroup' } } });
+  expect(from).toEqual(['-5', '-6']);
+});

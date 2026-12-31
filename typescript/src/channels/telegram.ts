@@ -360,7 +360,8 @@ export class TelegramChannel extends BaseChannel {
     const incoming: IncomingMessage = {
       id: String(msg.message_id),
       channel: 'telegram',
-      sender: String(from?.id ?? 'unknown'),
+      // Who writes in the name of a group or channel has the same number in all of them: then that group or channel is who writes.
+      sender: String((msg.sender_chat as { id?: unknown } | undefined)?.id ?? from?.id ?? 'unknown'),
       senderName: String(from?.first_name ?? from?.username ?? 'unknown'),
       content: text,
       timestamp: new Date((msg.date as number) * 1000).toISOString(),

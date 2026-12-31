@@ -1120,6 +1120,10 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
+      // What each person in a chat told, by the guid of theirs (gateway/whose-memory.ts). Others keep things in that folder too.
+      ...(fs.existsSync(path.join(HOME_DIR, 'memory')) ? fs.readdirSync(path.join(HOME_DIR, 'memory')).filter(name => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name)) : [])
+        .map(name => ({ path: path.join(HOME_DIR, 'memory', name), label: 'what one person in a chat told' })),
+      { path: path.join(HOME_DIR, 'chats-of-mine.json'), label: 'which chats are you' },
       { path: path.join(HOME_DIR, 'memory-removed.json'), label: 'what a clean-up took out of the memory' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },

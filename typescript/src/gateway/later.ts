@@ -9,7 +9,8 @@ import { ModelClosedError } from '../providers/model-closed.js';
 import { markModel } from './model-state.js';
 import { secret } from '../lan/holding-files.js';
 import { keyLike } from '../lan/life.js';
-import { OWN, askedIn, handOver, onScreen } from './reminders.js';
+import { ownTalk } from './whose-memory.js';
+import { OWN, askedIn, handOver, isSet, onScreen } from './reminders.js';
 import { noteDue } from '../story/week.js';
 import { get, readAnswer } from '../needs/index.js';
 import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
@@ -101,7 +102,8 @@ const atWork = new Set<string>();
 const turns = new Set<{ question: Question; deleted?: true }>();
 /** Said in a conversation without the assistant. It hears of it with the next message there, not in the middle of a turn. */
 const news = new Map<string, string[]>();
-const place = ({ channel, sessionId }: Question) => `${channel} ${sessionId}`;
+/** In a group it is for the one it is about: it can hold what the AI did with their memory. */
+const place = (q: Question) => askedIn.run(from(q), () => ownTalk(`${q.channel} ${q.sessionId}`));
 const wait = (one: Asked) => {
   const same = (other: Asked) => other.card === one.card && other.question.channel === one.question.channel && other.question.sessionId === one.question.sessionId;
   if (!waitingForCards.some(same)) waitingForCards.push(one);
@@ -243,10 +245,14 @@ function neverLeft(error: unknown): boolean {
     /^(?:ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(String(code)) || /\bnot connected$/i.test(String(message)) || (cause != null && neverLeft(cause));
 }
 
+/** The reminder this is one time of, if it is one that comes again. */
+const again = (id: string) => /^([0-9a-f]{6})-\d+$/.exec(id)?.[1];
 /** What is due goes into the file of later answers, and out by its own round: an AI that thinks for minutes over a question holds up no reminder. */
 export async function remind(...to: Parameters<typeof drainLater>) {
   handOver(({ id, set, channel, conversationId, sessionId, from, text }, answer) => {
     if (existsSync(file()) && entries(file()).some(row => row.id === id)) return false; // It stopped between the two the last time.
+    // Of one that comes again only the newest waits for a chat that is not connected.
+    if (existsSync(file())) for (const row of entries(file())) if (row.reminder && row.id !== id && again(row.id) && again(row.id) === again(id)) update(file(), row.id);
     append({ id, at: set, channel, conversationId, sessionId, ...(from ? { from } : {}), text, answer, reminder: true });
     return true;
   });
@@ -283,7 +289,7 @@ export async function drainLater(
       const heard = () => channel === 'webchat' || (channels.hears?.(entry) ?? true);
       if (entry.next && entry.next > Date.now() && entry.next <= Date.now() + waits.at(-1)!) continue; // Further ahead than any wait: the clock was set back.
       try {
-        if (!heard()) { update(path, id); continue; }
+        if (!heard() || due && again(id) && !isSet(again(id)!)) { update(path, id); continue; }
         if (!entry.answer) {
           if (closed) continue;
           available ??= await assistant.isAvailable();

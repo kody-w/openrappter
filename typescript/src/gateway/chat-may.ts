@@ -9,7 +9,8 @@ import { get, readAnswer } from '../needs/index.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
 import { elsewhere } from './elsewhere.js';
 import { readable } from './plain.js';
-import { askedIn, type Where } from './reminders.js';
+import { askedIn } from './reminders.js';
+import { NAMES, owners, shown, whoAsks } from './whose-memory.js';
 
 /** What anybody the owner let into a chat may use: it looks things up on the web, or remembers. WeekNote says no by itself, and Rappter and HandOff
  * pass on to somebody whose tools are looked at in turn. All else reaches this computer, its programs, or other people in the owner's name. */
@@ -39,16 +40,11 @@ async function heard(): Promise<void> {
   }
 }
 const sessions = new Map<string, ApprovalSession>(), noted = new WeakMap<ApprovalSession, string[]>();
-const NAMES: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp', signal: 'Signal', matrix: 'Matrix', imessage: 'iMessage', teams: 'Teams', googlechat: 'Google Chat' };
 
 /** The tools for whoever does without an AI: each looks at who asks, as with one. */
 export const forChat = (tools: ReadonlyMap<string, BasicAgent>) => new Map([...tools].map(([name, agent]) =>
   [name, Object.create(agent, { execute: { value: (kwargs: Record<string, unknown> = {}) => asChat(name, agent, kwargs, () => agent.execute(kwargs)) } }) as BasicAgent]));
 
-/** The chat that gets the results of jobs was named by the owner as their own. A group, with a minus before its number, is more than one person. */
-const owners = ({ channel, conversationId }: Where) => channel === 'telegram' && /^\d+$/.test(conversationId) && process.env.CRON_TELEGRAM_CHAT_ID?.trim() === conversationId;
-
-const whoAsks = (where = askedIn.getStore()) => where ? `${where.channel}:${where.from ?? where.conversationId}` : 'another chat'; // In a group each one by themselves.
 /** Whoever asks now may use this computer without a card. */
 export function may(): boolean { const where = askedIn.getStore(); return !elsewhere() || !!where && owners(where) || those().includes(whoAsks()); }
 
@@ -60,7 +56,6 @@ export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<str
   if (may()) return act();
   const session = sessions.get(who) ?? new ApprovalSession();
   sessions.set(who, session);
-  const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.
   const words = JSON.stringify(kwargs), place = where ? NAMES[where.channel] ?? where.channel : 'another chat';
   const wants = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
   // An AI can end long before the person looks at the card. One without a name gets no yes for good: it would be for all of those.

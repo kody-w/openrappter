@@ -254,8 +254,8 @@ export async function matchAndExecuteAgent(
   /** Only what begins with the word that calls an agent: nothing is guessed from words further on. */
   sure = false,
 ): Promise<string | null> {
-  // "Delete my memories" is "forget everything", which takes nothing away and says how to.
-  if (sure) message = message.replace(/^\s*(?:please )?(?:delete|clear|erase|wipe|remove) (?:all )?(?:of )?(?:my|your|the) (?:memories|memory)(?:,? please)?[.!]?\s*$/i, 'forget everything');
+  // "Delete my memories" is "forget all my memories", which takes nothing away and says how to.
+  if (sure) message = message.replace(/^\s*(?:please )?(?:delete|clear|erase|wipe|remove) (?:all )?(?:of )?(?:(?:my|your|the) )?(?:memories|memory)(?:,? please)?[.!]?\s*$/i, 'forget all my memories');
   const msgLower = message.toLowerCase();
 
   // Keyword patterns for core agents

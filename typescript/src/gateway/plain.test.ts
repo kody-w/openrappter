@@ -36,10 +36,16 @@ it('says honestly that one sentence does not take every memory away', async () =
   }
   expect((await tell({ action: 'forget', query: 'everything', all: true })).message).toContain('I forgot nothing yet');
   expect((await tell({ action: 'list' })).count).toBe(12);
+  // Each of these had a word of one memory in it, and that one went for good.
+  for (const message of ['please call Sam on Friday', 'I saved 200 euros for the trip', 'Ana learned the cello', 'the shop has stored my bike', 'Kim told me the gate code']) await tell({ action: 'remember', message });
+  for (const words of ['forget everything please', 'Forget everything, please.', 'forget everything you have saved about me', 'forget everything you have learned', 'forget all you have stored', 'forget everything I told you',
+    "forget everything I've told you, please", 'forget every memory', 'delete all memories', 'wipe memory']) expect(await typedIn(words), words).toContain('I forgot nothing yet');
+  expect((await tell({ action: 'forget', query: 'forget everything please', all: true })).message).toContain('I forgot nothing yet');
+  expect((await tell({ action: 'list' })).count).toBe(17);
   await tell({ action: 'remember', message: 'everything' }); // A memory with those very words is that one.
   expect((await tell({ action: 'forget', query: 'forget everything' })).message).toBe('Forgotten: "everything"');
   for (const words of ['delete my memory card photos', 'clear the memory of the printer']) expect(await typedIn(words), words).toBeNull();
-  expect((await tell({ action: 'list' })).count).toBe(12);
+  expect((await tell({ action: 'list' })).count).toBe(17);
 });
 
 it('says what it remembers, and forgets one thing at a time', async () => {

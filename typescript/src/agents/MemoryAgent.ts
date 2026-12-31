@@ -34,8 +34,8 @@ const everywhere = new Set(('the a an and or of to in on at for with from by as 
   'i me my mine you your they them their he she his her we us our user s t what who whom whose which when where why how ' +
   'about all any everything anything something know known remember remembered memory memories tell').split(' '));
 
-/** "Everything", "it all", "all my memories", "everything you know about me": no words of one memory. */
-const EVERYTHING = /^(?:everything|it all|all|(?:all )?(?:of )?(?:my|your|the|our)? ?memor(?:y|ies))(?: (?:that )?(?:you|we)(?: have| ever)? (?:know|remember|remembered|saved|stored|learned))?(?: (?:about|of) (?:me|us))?(?: please)?$/;
+/** "Everything", "it all", "all my memories", "everything I told you", also with "please": that is about no single memory. */
+const EVERYTHING = /^(?:everything|it all|all|(?:(?:all|every) )?(?:of )?(?:my |your |the |our )?memor(?:y|ies))(?: (?:that )?(?:you|we|i)(?:['’]ve| have| had| ever)? (?:know|knew|remember|remembered|saved|stored|learned|learnt|noted|told|said|heard)(?: you| to you)?)?(?: (?:about|of|from) (?:me|us))?(?:,? please)?(?:,? now)?$/;
 
 /** The words that say what a text is about. */
 const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
@@ -339,7 +339,7 @@ export class MemoryAgent extends BasicAgent {
 
     // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
     // in nearly every one.
-    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)];
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = EVERYTHING.test(asked) ? [] : [...wordsOf(searchQuery)];
     // "I like coffee" is not "I don't like coffee".
     const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text);
     const look = (entries: [string, MemoryEntry][]) => {

@@ -191,11 +191,12 @@ it('makes no card to share of a character with a key in it, of any kind Absorb k
   };
   const made = createHash('sha256').update('bess').digest('base64').replace(/[^A-Za-z0-9]/g, '');
   for (const key of [`AK${'IA'}${made.toUpperCase().slice(0, 16)}`, `AI${'za'}${made.slice(0, 35)}`, `xox${'b-'}${made.slice(0, 30)}`]) {
-    await save(`You keep the books. Use ${key} for that.`);
-    expect(existsSync(to), key.slice(0, 4)).toBe(false);
+    for (const text of [`Use ${key} for that.`, `Use this:\n${key}\nfor it.`, `Key:\t${key}`]) { await save(text); expect(existsSync(to), key.slice(0, 4)).toBe(false); }
   }
+  await save(`{"password": "${made.slice(0, 16)}"}`);
+  expect(existsSync(to)).toBe(false);
   expect(said.mock.calls.flat().join()).toContain('no card was made of it');
-  await save('You keep the books.');
+  await save('You "keep" the books.\nYou say\t\'aye\'.');
   expect(existsSync(to)).toBe(true);
   process.exitCode = code; said.mockRestore(); log.mockRestore();
 });

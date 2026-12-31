@@ -86,6 +86,25 @@ it('puts things on an everyday list, and tells the list', async () => {
     'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await basics(words, agents), words).toBeUndefined();
 });
 
+it('keeps a note without an AI, and reminds when a time is in it', async () => {
+  const kept = vi.fn(async ({ message }: { message: string }) => JSON.stringify({ status: 'success', message: `Remembered: "${message}"` }));
+  const remind = vi.fn(async ({ query }: { query: string }) => JSON.stringify(/\d/.test(query) ? { status: 'success', message: `I will remind you: ${query}` } : { status: 'error', message: 'When?' }));
+  const tools = new Map([['Memory', { metadata: {}, execute: kept }], ['Reminder', { metadata: {}, execute: remind }]] as never) as Map<string, BasicAgent>;
+  expect(await basics('Note: buy stamps', tools)).toBe('Remembered: "buy stamps"'); expect(await basics('make a note that Sam is away', tools)).toBe('Remembered: "Sam is away"'); expect(remind).not.toHaveBeenCalled();
+  expect(await basics("don't forget that Kim likes tea", tools)).toBe('Remembered: "Kim likes tea"');
+  expect(await basics('Don’t forget to water the plants!', tools)).toBe('Remembered: "water the plants!"\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 to water the plants');
+  kept.mockClear(); expect(await basics("don't forget to call Kim at 5pm", tools)).toBe('I will remind you: remind me to call Kim at 5pm'); expect(kept).not.toHaveBeenCalled();
+  for (const words of ["don't forget me", "don't forget the milk", 'note the difference between a and b', "don't forget to ask: what is it?", 'notes: a']) expect(await basics(words, tools), words).toBeUndefined();
+  for (const words of ['note: buy stamps', "don't forget to water the plants"]) expect(await asked(words, tools), words).toBeUndefined(); // With an AI, it is the AI's.
+});
+
+it('lists for "my next reminder" and for what it was told', async () => {
+  const did = (name: string) => ({ metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: name })) }) as unknown as BasicAgent;
+  const tools = new Map([['Memory', did('Memory')], ['Reminder', did('Reminder')]]);
+  for (const words of ["what's my next reminder?", 'when is my next alarm']) { expect(await asked(words, tools), words).toBe('Reminder'); expect(tools.get('Reminder')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+  for (const words of ['what did I ask you to remember?', 'what have I told you to remember']) { expect(await asked(words, tools), words).toBe('Memory'); expect(tools.get('Memory')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
+});
+
 it('takes one thing off a list, and only what stands there in these words', async () => {
   for (const thing of ['milk', 'almond milk', 'eggs and bread']) await basics(`add ${thing} to my shopping list`, agents);
   await basics('add call Bob to my to-do list', agents); await tell({ action: 'remember', message: 'the shopping list app is called Bring' });

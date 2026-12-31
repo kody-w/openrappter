@@ -250,6 +250,10 @@ let at = -1; // In this order; what is drawn anew stands between them.
       await type('\x1b[Z'); await type('\x1b[200~one\x1b[Ztwo\x12\x1b[201~'); await type('\r');
       await type('\x12'); await type('\x1b[200~one\ttwo\x1b[201~'); await type('\x1b'); await type('\r');
     }, { getResponseStreaming });
+    const later = vi.fn(async () => answer('ok')), again = await talk(async type => { // In a new session it is still no command.
+      await type('\x12'); await type('ran-'); await type('\r'); await type('\r'); await type('\x12'); await type('/quit'); await type('\r'); await type('\r'); await type('\x1b[A'); await type('\r');
+    }, { getResponseStreaming: later });
+    expect(later.mock.calls.map(([asked]: unknown[]) => String(asked).slice(0, 5))).toEqual(['!echo', '/quit', '/quit']); expect(again.out).not.toContain('ran-42');
     expect(out).not.toContain('ran-42'); expect(plans).toEqual([false, false, true, true]);
     expect(getResponseStreaming.mock.calls.map(([asked]: unknown[]) => String(asked).slice(0, 5))).toEqual(['!echo', '/quit', expect.stringMatching(/^one/), 'one\tt']);
   });

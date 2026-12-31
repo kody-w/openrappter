@@ -390,7 +390,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const read = Date.now() - card.since >= 600, number = '123'.indexOf(typed || ' ');
       if (key.name !== 'return') {
         if (!read) { card.writing = true; draw(); return; } // Whoever was typing just now has not read it yet.
-        if (key.name === 'up' || key.name === 'down') { if (card.searching && quiet < 600) { draw(); return; } card.searching = false; } // Still meant for the list that was open.
+        if (key.name === 'up' || key.name === 'down') { if (card.searching) { card.searching = quiet < 600; draw(); return; } } // Still meant for the list that was open.
         if (key.name === 'up' || key.name === 'down') choice = choice < 0 ? key.name === 'up' ? 2 : 0 : Math.max(0, Math.min(2, choice + (key.name === 'up' ? -1 : 1)));
         else if (number >= 0 && !card.writing && quiet >= 600) choice = number;
         else { choice = -1; card.writing = true; }

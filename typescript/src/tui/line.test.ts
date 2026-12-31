@@ -67,6 +67,12 @@ it('shows a block of code as it is', () => {
   expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
 });
 
+it('keeps a question of an earlier session a question', () => {
+  const line = new Line(['![logo](x.png)\nmore', '/new', '/etc/hosts: what is it?', 'one']), up = () => line.key(undefined, { name: 'up' });
+  up(); expect([line.value, line.pastedFirst]).toEqual(['one', false]); up(); expect([line.value, line.pastedFirst]).toEqual(['/etc/hosts: what is it?', false]);
+  up(); expect(line.pastedFirst).toBe(true); up(); expect(line.pastedFirst).toBe(true); expect(line.take()).toBe('![logo](x.png)\nmore');
+});
+
 it('sends again what was sent, and not what only looks like it', () => {
   const line = new Line(), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
   const up = () => line.key(undefined, { name: 'up' }), sign = '[Pasted text #1, 14 lines]', long = `!touch x #\n${'a\n'.repeat(12)}b`;

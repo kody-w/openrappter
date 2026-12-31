@@ -16,7 +16,10 @@ export class Line {
   private readonly folded = new Map<string, string>();
   /** How what was sent looked in the line. */
   private readonly asShown = new Map<string, string[]>();
-  constructor(private readonly earlier: string[] = []) {}
+  /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. */
+  constructor(private readonly earlier: string[] = []) {
+    for (const text of earlier) if (/^\s*(?:!|\/(?!\S*\/))/.test(text)) this.asShown.set(text, [this.fold(text)]);
+  }
 
   get value() { return this.text.join(''); }
   set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; }
@@ -29,10 +32,12 @@ export class Line {
   insert(text: string) { this.put(graphemes(text)); }
   private put(letters: string[]) { this.text = [...this.text.slice(0, this.at), ...letters, ...this.text.slice(this.at)]; this.at += letters.length; }
   private paste(text: string) {
+    if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
+  }
+  private fold(text: string): string {
     const lines = text.split('\n').length;
-    if (lines <= 10 && text.length <= 1000) { this.insert(text); return; }
     const sign = [...this.folded].find(([, body]) => body === text)?.[0] ?? `[Pasted text #${this.folded.size + 1}, ${lines > 1 ? `${lines} lines` : `${text.length} letters`}]`;
-    this.folded.set(sign, text); this.put([sign]);
+    this.folded.set(sign, text); return sign;
   }
   /** Puts `text` in the place of the last `count` characters before the cursor. */
   complete(count: number, text: string) { this.text.splice(this.at - count, count); this.at -= count; this.insert(text); }

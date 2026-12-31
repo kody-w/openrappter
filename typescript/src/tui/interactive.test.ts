@@ -281,7 +281,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
     const getResponseStreaming = vi.fn(async (asked: string) => { if (asked === 'one') await shell.execute({ action: 'write', path, content: 'one' }); if (asked === 'two') await shell.execute({ action: 'edit', path, old_text: 'one', new_text: 'two' }); return answer(`Answer to ${asked.split('\n').at(-1)}`); });
     try {
       const { out } = await talk(async (type, screen) => {
-        for (const [text, says] of [['one', 'Answer to one'], ['two', 'Answer to two'], ['three', 'Answer to three'], ['/undo', 'As before: '], ['/undo', 'Removed, because it was new: '], ['/undo', 'nothing to take back'], ['go on', 'Answer to go on']]) {
+        for (const [text, says] of [['one', 'Answer to one'], ['two', 'Answer to two'], ['three', 'Answer to three'], ['/undo', 'As before:'], ['/undo', 'Removed, because it was new:'], ['/undo', 'nothing to take back'], ['go on', 'Answer to go on']]) {
           await type(`${text}\r`); await vi.waitFor(() => { expect(screen()).toContain(says); }, 10_000); await type(''); seen.push(now()); // However slow the computer is.
         }
       }, { getResponseStreaming });

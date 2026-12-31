@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, lastSaid, movedTo, moves, redate, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -14,14 +14,14 @@ export class ReminderAgent extends BasicAgent {
   constructor() {
     const metadata: AgentMetadata = {
       name: 'Reminder',
-      description: 'Remind the person in this chat at a set time, once or every day or on set days of the week. Actions: set (what, when), list, remove (id). For work that is done again and again, use Cron. Look at the clock with ThisComputer before you work out a date.',
+      description: 'Remind the person in this chat at a set time, once or every day or on set days of the week. Actions: set (what, when), move (id, when), snooze (when: the one that came last here), list, remove (id). For work that is done again and again, use Cron. Look at the clock with ThisComputer before you work out a date.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['set', 'list', 'remove'], description: 'What to do.' },
+          action: { type: 'string', enum: ['set', 'move', 'snooze', 'list', 'remove'], description: 'What to do.' },
           what: { type: 'string', description: "What to remind of (for 'set'), such as 'call the bank'." },
-          when: { type: 'string', description: "When (for 'set'), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm', 'every day at 8 am', 'every Monday and Thursday at 9 am'." },
-          id: { type: 'string', description: "Which one (for 'remove'), as 'list' shows it." },
+          when: { type: 'string', description: "When (for 'set', 'move' and 'snooze'), by this computer's clock: '2026-05-04 15:00', 'in 20 minutes', 'tomorrow at 9', 'Friday at 3 pm', 'every day at 8 am', 'every Monday and Thursday at 9 am'." },
+          id: { type: 'string', description: "Which one (for 'move' and 'remove'), as 'list' shows it." },
         },
         required: [],
       },
@@ -52,7 +52,27 @@ export class ReminderAgent extends BasicAgent {
       dropReminder(it.id);
       return say('success', { message: `I will not remind you of that: ${it.what}` });
     }
-    if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, list or remove` });
+    if (action === 'move') {
+      const named = !id && query ? moves(query, here) : undefined, meant = named?.meant ?? here.filter(one => one.id === id?.trim().toLowerCase());
+      if (!meant.length) return say('error', { message: `There is no such reminder.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
+      if (meant.length > 1) return say('error', { message: `Which one? Nothing was moved yet:\n${meant.map(one => `- ${spokenOf(one)}: ${one.what} (${one.id})`).join('\n')}` });
+      const [one] = meant, to = movedTo(one, named?.to ?? when ?? '');
+      if (to === 'half') return say('error', { message: 'Morning or evening? Nothing was moved yet. Say it once more with am or pm, such as: to 6:30 am' });
+      if (!to) return say('error', { message: `I did not understand the new time, so it stays as it was: ${spokenOf(one)}. For example: ${one.every ? 'to 9 am' : 'to tomorrow at 9'}` });
+      if (to.when.getTime() <= Date.now()) return say('error', { message: `That time is over (${spoken(to.when)}), so it stays as it was: ${spokenOf(one)}.` });
+      return say('success', { message: `I will remind you ${spokenOf(redate(one, to.when, to.every))} instead: ${one.what}`, id: one.id });
+    }
+    if (action === 'snooze') {
+      const last = lastSaid(askedIn.getStore() ?? OWN), said = (query ? snoozes(query) : undefined) ?? when ?? true;
+      if (!last) return say('error', { message: 'No reminder came here since I was started, so there is none to say again.' });
+      const again = said === true ? new Date(Date.now() + 10 * 60_000) : timeOrHalf(said.replace(/^(?:for|until|till) /i, '')) ?? timeOrHalf(`in ${said.replace(/^for /i, '')}`) ?? timeOrHalf(`at ${said.replace(/^(?:until|till) /i, '')}`);
+      if (again === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: snooze until 6:30 am' });
+      if (!again || again.getTime() <= Date.now()) return say('error', { message: 'I did not understand for how long, so nothing was set. For example: snooze for 20 minutes' });
+      if (here.length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
+      const it = setReminder(last.what, again, last.text, last.kind);
+      return say('success', { message: `I will remind you again ${spoken(again)}: ${it.what}`, id: it.id });
+    }
+    if (action !== 'set') return say('error', { message: `Unknown action: ${action}. Use set, move, snooze, list or remove` });
     const time = what && when ? timeOrHalf(when) : undefined;
     const timer = !what && query ? timerFrom(query) : undefined;
     if (timer === 'when') return say('error', { message: 'For how long, or for when? Nothing was set yet. Say it in one sentence: set a timer for 5 minutes' });

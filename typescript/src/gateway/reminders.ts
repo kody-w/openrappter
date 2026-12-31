@@ -296,6 +296,40 @@ export function cancels(message: string, all: Reminder[], now = new Date()): { k
   return !meant.length && about && (!ofKind.length || CODE.test(message)) ? undefined : { kind, meant, every: !!it.every && (!/\?\s*$/.test(message) || /^\s*(?:can|could|would|will) you\b/i.test(message)) }; // "All reminders?" can be a question back. // None of that kind is set, so it is about something else.
 }
 
+/** "Move my pill reminder to 9", "change the reminder about the bank to Friday": which ones are meant, and the words for the new time. */
+export function moves(message: string, all: Reminder[], now = new Date()): { meant: Reminder[]; to: string } | undefined {
+  const said = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  const it = new RegExp(String.raw`${PLEASE}(?:move|change|reschedule|shift|postpone|push(?: back)?|set) (?:my|the|that) (?:(?<name>[^,]{1,80}?) )?(?<kind>reminder|alarm)(?: (?:about|to|for) (?<about>[^,]{1,80}?))? (?:to|until|till) (?<to>.{1,60})$`, 'i').exec(said)?.groups;
+  if (!it) return;
+  const about = [it.name, it.about].filter(Boolean).join(' '), found = cancels(`cancel the ${it.kind}${about ? ` about ${about}` : ''}`, all, now);
+  return found && { meant: found.meant, to: it.to.trim() };
+}
+
+/** The new time of one that is set. Only an hour: the same day. Only a day: the same hour. One that comes again keeps its days, or gets new ones. */
+export function movedTo(one: Pick<Reminder, 'due' | 'every'>, words: string, now = new Date()): { when: Date; every?: Every } | 'half' | undefined {
+  const due = new Date(one.due), hour = words.replace(/^at /i, ''), before = new Date(due.getFullYear(), due.getMonth(), due.getDate() - 1, 12);
+  const clock = timeOrHalf(`tomorrow at ${hour}`, before) ?? timeOrHalf(`tomorrow ${hour}`, before);
+  if (one.every) {
+    if (clock === 'half') return clock;
+    const every = clock && { days: one.every.days, at: clock.getHours() * 60 + clock.getMinutes() };
+    if (every) return { when: nextOf(every, now), every };
+    const often = everyFrom(`remind me ${words} to do it`, now);
+    return typeof often === 'object' ? { when: often.when, every: often.every } : often;
+  }
+  const when = clock ?? timeOrHalf(`${words} at ${String(due.getHours()).padStart(2, '0')}:${String(due.getMinutes()).padStart(2, '0')}`, now) ?? timeOrHalf(words, now) ?? timeOrHalf(`at ${words}`, now);
+  return when === 'half' ? when : when && { when };
+}
+
+/** "Snooze", "snooze it for 20 minutes", "remind me again at 5": the words for when, or that none were said. */
+export function snoozes(message: string): string | true | undefined {
+  const it = new RegExp(String.raw`${PLEASE}(?:snooze(?: (?:it|that|this|(?:the|this|that|my) (?:reminder|alarm)))?(?: (?<rest>.{1,60}))?|(?:remind me |tell me )?again (?<again>(?:in|at|tomorrow|tonight|on) ?.{0,60}))$`, 'i').exec(tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, ''))?.groups;
+  return it && ((it.rest ?? it.again)?.trim() ?? true);
+}
+const chatOf = ({ channel, conversationId, sessionId }: Where) => `${channel} ${conversationId} ${sessionId}`;
+/** What was said last in each chat, since this process runs: that is what "snooze" means. */
+const saidLast = new Map<string, Pick<Reminder, 'what' | 'text' | 'kind'>>();
+export const lastSaid = (where: Where) => saidLast.get(chatOf(where));
+
 /** Of "remind me to call the bank", with no time in it: what to do. */
 export const taskOf = (message: string) => /^to (.+)$/i.exec(tidy(ASKS.exec(tidy(message))?.[1] ?? '').replace(/[.!?]+$/, ''))?.[1];
 
@@ -336,6 +370,12 @@ export function setReminder(what: string, when: Date, text = what, kind?: Remind
   keep(it);
   return it;
 }
+/** The same one, at another time. */
+export function redate(it: Reminder, when: Date, every?: Every): Reminder {
+  const next: Reminder = { ...it, due: when.toISOString(), ...(every ? { every } : {}) };
+  moved.delete(it.id); keep(next);
+  return next;
+}
 export const dropReminder = (id: string) => rmSync(join(folder(), `${id}.json`), { force: true });
 
 /** On the screen of this computer too: the page need not be open. Where there is no such thing, the chat has it all the same. */
@@ -365,6 +405,7 @@ export function handOver(send: (it: Reminder, says: string) => boolean, show: (t
       const late = now.getTime() - Date.parse(it.due) > 5 * 60_000;
       const isNew = send(it.every ? { ...it, id, set: it.due } : it, `Reminder: ${it.what}${late ? `\n\n(This was for ${spoken(new Date(it.due), now)}. I was not running then.)` : ''}`);
       handed.add(id);
+      saidLast.set(chatOf(it), { what: it.what, text: it.text, kind: it.kind });
       if (isNew && it.channel === 'webchat') show(it.what);
     }
     try {

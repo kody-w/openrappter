@@ -19,7 +19,8 @@ import { homeDir } from '../lan/peers.js';
 import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
-import { askedHere, Chat, kept, setClicks, setModel, setVoice } from '../terminal/chats.js';
+import { mayRunAlone } from '../security/auto-mode.js';
+import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
 import { isCommand, Line, type Key } from './line.js';
@@ -114,7 +115,7 @@ export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'(
 
 const OWN: Record<string, string> = {
   help: 'What you can type here', new: 'Begin a new conversation', resume: 'Go on with an earlier conversation', compact: 'Sum up what was said, to have room again',
-  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers, also those of your Claude Code: /model opus', tools: 'What it can use', notes: 'Which notes of this project it has read', init: 'Let the AI write those notes (AGENTS.md), or mend them', context: 'How long this conversation has become', rars: 'The other AIs, and which you have met', buddy: 'Pet the raptr. /buddy clicks: it hears your mouse, too', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
+  undo: 'Take back what the AI changed in files for your last question; again: the one before', auto: 'Ordinary steps run without asking you, risky ones still ask; again: off', model: 'Which model answers, also those of your Claude Code: /model opus', tools: 'What it can use', notes: 'Which notes of this project it has read', init: 'Let the AI write those notes (AGENTS.md), or mend them', context: 'How long this conversation has become', rars: 'The other AIs, and which you have met', buddy: 'Pet the raptr. /buddy clicks: it hears your mouse, too', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
 };
 const HELP = `${chalk.bold('Type')}
   @name            a file or folder goes along with your question
@@ -127,7 +128,7 @@ ${chalk.bold('Keys')}
   \\ and Enter      a new line (also Alt+Enter or Ctrl+J)
   Up, Down         what you sent before
   Tab              complete a file or command
-  Shift+Tab        plan only: it looks, and changes nothing; again: back
+  Shift+Tab        goes round: asks first, auto, plan only (it looks, and changes nothing)
   Ctrl+O           all that came of what it did for your last question
   Ctrl+R           find what you sent before, also in earlier sessions
   Ctrl+C           empty the line; again: leave
@@ -142,7 +143,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0, /** What came of all it did for the last question. */ got: Call[] = [];
   /** Shift+Tab: it looks and plans, and changes nothing. */
-  const plan = { on: false }; let finding = false, todo: Step[] = [];
+  const plan = { on: false }, auto = { on: !!kept(home).auto }; let finding = false, todo: Step[] = [];
   /** The files each question changed, the newest last. */
   let changes: Change[][] = [];
   let leave: () => void = () => {};
@@ -176,10 +177,23 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
+  /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
+  const wishes: string[] = [], did: string[] = [], unasked = new Set<string>();
+  /** The settings let it ask nobody, so nothing that would ask runs. */
+  const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
     if (fine.has(command)) return true;
+    if (auto.on && !never) {
+      const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, done: did.filter((one, at) => at < did.length - 1 || !one.includes(JSON.stringify(command))) }, (messages, signal) => assistant.askAside(messages, signal), stop);
+      if (busy?.doing === 'Looking it over') busy.doing = was;
+      if (turn.over) return undefined;
+      if (stop.aborted) return false;
+      if (said === true && auto.on) { unasked.add(command); return true; }
+      if (said !== true) why = `Auto mode leaves this one to you: ${said}`;
+    }
     return new Promise<boolean>(done => {
       const card: Card = { command, why, since: Date.now(), answer: yes => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) front(cards[0]); done(yes); draw(); } };
       stop.addEventListener('abort', () => card.answer(false), { once: true });
@@ -198,8 +212,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const lines = box(card.above ? [chalk.dim(`    all ${rows.length} line${rows.length === 1 ? '' : 's'} of it stand${rows.length === 1 ? 's' : ''} above`)] : rows), shown = [...work, ...lines].slice(-room);
     screen.show({ lines: shown, at: [shown.length - 1, 0] });
   };
+  /** Round from what the person has set for good: whoever leaves a plan is back there. */
+  const nextMode = () => {
+    const all = never ? ['asks', 'plan'] : kept(home).auto ? ['auto', 'asks', 'plan'] : ['asks', 'auto', 'plan'], next = all[(all.indexOf(plan.on ? 'plan' : auto.on ? 'auto' : 'asks') + 1) % all.length];
+    plan.on = next === 'plan'; auto.on = next === 'auto'; hint = '';
+  };
   /** What it may do by itself, as the settings have it. */
   const rule = (() => { try { return { deny: 'safe commands only', allowlist: 'asks first', full: 'asks first' }[approvalPolicy()]; } catch { return 'asks first'; } })();
+  const mode = () => plan.on ? 'plans, changes nothing' : auto.on && !never ? 'auto' : rule;
   const near = (path: string) => { const at = relative(cwd, path); return at && !at.startsWith('..') && !isAbsolute(at) ? at : short(path); };
   const commands = [...Object.keys(OWN), ...(opts.commands ?? []).filter(one => !(one in OWN))];
   /** What could be meant by what stands before the cursor. */
@@ -246,15 +266,15 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     else if (menu.length) for (const [row, one] of menu.slice(from, from + most).entries()) { const text = cut(finding ? `  ${clean(one.slice(0, 500)).split('\n').join(' ')}` : `  ${one.padEnd(18)}${one[0] === '/' ? OWN[one.slice(1)] ?? (one.includes(' ') ? '' : `raptr ${one.slice(1)}`) : ''}`, wide); lines.push(row + from === chosen ? mint(text) : chalk.dim(text)); }
     else {
       const keys = busy ? 'esc to interrupt' : '/help', place = `${folderName(cwd)}${on ? ` (${on})` : ''}`;
-      const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(plan.on ? 'plans, changes nothing' : rule) + width(some) + 20 <= wide) ?? '';
-      lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? '‖ plans, changes nothing' : `▸▸ ${rule}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
+      const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(mode()) + width(some) + 20 <= wide) ?? '';
+      lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? `‖ ${mode()}` : `▸▸ ${mode()}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
     if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
     const gone = Math.max(0, lines.length - (screen.high - 1)); cursorAt = Math.max(0, top + at[0] - gone); petAt = pet ? first - gone : undefined;
     screen.show({ lines: lines.slice(-(screen.high - 1)), at: [cursorAt, at[1] + 2] });
   };
   const say = (text: string) => screen.print(text);
-  const asLine = ({ tool, args }: Call) => tool === 'Shell' && !['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? `$ ${clean(String(args.command ?? args.query ?? '')).trim().split('\n').join(' ')}` : doing(tool, args);
+  const asLine = ({ tool, args }: Call) => tool === 'Shell' && !['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? `${unasked.has(String(args.command ?? args.query ?? '')) ? 'auto ' : ''}$ ${clean(String(args.command ?? args.query ?? '')).trim().split('\n').join(' ')}` : doing(tool, args);
   /** How the raptr feels, for a moment. */
   let mood: { is: Mood; until: number } | undefined, petted = 0;
   const feels = (is: Mood, ms = 2500) => { mood = { is, until: Date.now() + ms }; if (is === 'petted') petted++; if (!away) draw(); };
@@ -305,7 +325,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     switch (command.toLowerCase()) {
       case '': case 'help': case '?': say(HELP); return false;
       case 'quit': case 'exit': case 'q': return true;
-      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); beside = ''; got = []; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
+      case 'new': case 'clear': case 'reset': assistant.clearConversation(chat.id); begin(new Chat(home, cwd)); wishes.length = did.length = 0; beside = ''; got = []; say(chalk.dim('A new conversation. The one before stays: /resume')); return false;
       case 'resume': {
         const all = kept(home).chats.filter(one => one.id !== chat.id), here = all.filter(one => one.cwd === cwd), list = (here.length ? here : all).slice(0, 9);
         const one = list[Number(told) - 1];
@@ -358,6 +378,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
           chalk.dim(`  ${all > most / 2 ? 'Soon the oldest goes. ' : ''}/compact sums it up, /new begins anew.`)].join('\n')); return false;
       }
       case 'tools': say([...(opts.agents ?? new Map<string, BasicAgent>()).values()].map(agent => cut(`  ${agent.name.padEnd(18)} ${chalk.dim(clean(agent.metadata.description))}`, screen.wide - 1)).join('\n') || 'None.'); return false;
+      case 'auto':
+        if (never) { say(chalk.yellow('Your settings let only safe commands run, so there is nothing to decide here.')); return false; }
+        auto.on = told ? told !== 'off' : !(auto.on && !plan.on); plan.on = false; setAuto(home, auto.on);
+        say(chalk.dim(auto.on ? 'Auto mode, from now on: the AI that works here looks at each command a second time, and ordinary steps of what you asked for run without asking you. What deletes, publishes, signs in, changes this computer or is unclear still asks. It can be wrong, so use it where you could live with that. Off: /auto off'
+          : 'You are asked before a command that could change something.')); return false;
       case 'voice': voice = told ? told === 'on' : !voice; setVoice(home, voice); assistant.setCharacter({ voice }); say(chalk.dim(voice ? process.platform === 'darwin' ? 'Answers are said aloud.' : 'On, but only a Mac can say them aloud here.' : 'Answers are not said aloud.')); return false;
       default:
         if (!commands.includes(command)) { say(chalk.yellow(`There is no /${clean(command)}. What there is: /help`)); return false; }
@@ -369,7 +394,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
-    held = 0; questions++; got = []; todo = []; asked ||= typed;
+    wishes.push(typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
     const { text, read } = withFiles(told, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = `${beside ? `${beside}\n` : ''}${text}${plan.on ? `\n\n${PLAN}` : ''}`;
@@ -387,7 +412,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const hear: Hear = ({ tool: called, args, result, failed }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); did.push(JSON.stringify({ tool, args })); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);
@@ -417,6 +442,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const other = answer.model && answer.model !== assistant.getModel() && !localSettings(home)?.only ? answer.model : undefined;
       if (other && other !== instead) say(chalk.dim(`  ${called(other)} on your own machines answered this, and does until ${clean(assistant.getModel())} is back.`));
       instead = other;
+      did.push(JSON.stringify({ told_the_person: shown(answer.content).text.slice(0, 3000) }));
       chat.add(typed, shown(answer.content).text, answer.agentLogs, answer.model);
       if (voice && process.platform === 'darwin' && spoke) void speakAloud(forSpeech(spoke));
     } catch (error) {
@@ -489,7 +515,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       if (said === 2) hint = 'What should it do instead?';
       card.answer(said < 2); return;
     }
-    if (!into && key.name === 'tab' && key.shift) { plan.on = !plan.on; hint = ''; draw(); return; }
+    if (!into && key.name === 'tab' && key.shift) { nextMode(); draw(); return; }
     if (!into && key.ctrl && key.name === 'o') {
       const all = got; got = [];
       if (all.length) say(all.map(one => `\n  ${mint('●')} ${cut(asLine(one), (screen.wide - 7) * 3)}\n${allOf(one).flatMap(text => wrap(text, screen.wide - 5)).map(text => `    ${text}`).join('\n')}`).join('\n')); else hint = 'Nothing more to show';

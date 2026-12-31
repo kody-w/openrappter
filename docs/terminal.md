@@ -19,11 +19,24 @@ It looks at your files, changes them and says what it does while it does it. Bef
 | `/rars` `/claude` `/pi` | [The other AIs](rars.md). One of them has the terminal until you leave it. |
 | `/status` `/doctor` … | Every other command of raptr. |
 
-**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent, also in earlier sessions in this folder, and Ctrl+R finds it by its words. Shift+Tab switches to planning: it looks and answers with a plan, and nothing it could change runs until you press Shift+Tab again. What already runs when you press it goes on.
+**Keys.** Esc stops it, and gives your question back to change. What you send while it works waits its turn. A backslash and Enter begin a new line, as do Alt+Enter and Ctrl+J. Up and Down bring back what you sent, also in earlier sessions in this folder, and Ctrl+R finds it by its words. Shift+Tab goes round from asking first to [auto](#auto-mode) to planning. While it plans it looks and answers with a plan, and nothing it could change runs until you press Shift+Tab again. What already runs when you press it goes on.
 
 While a command you allowed runs, the last lines it printed stand under it. Ctrl+O shows all that came of what the AI did for your last question, as far as the AI got it.
 
 `/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
+
+## Auto mode
+
+`/auto` lets ordinary work go on without asking you, and stays on in later sessions until `/auto off`. Shift+Tab switches it for this session only. A command that ran this way has `auto` before it.
+
+It changes who looks at a command that would have asked you:
+
+1. **Fixed rules come first, and no AI can talk its way past them.** Always yours to answer: deleting folders (other than caches and builds that tools make again), working as the administrator, `git push` within a longer command and whatever throws work away in git, publishing, services such as `gh` or `aws`, other computers, sending something out, sign-ins and keys, settings of this computer, of git or of its AIs, and whatever hides what it does.
+2. **Then the model that works here is asked anew**, with what you typed, what it did since, and the command. It never sees a web page or what a command printed: that is where somebody else's words could come in. Only a clear yes counts. Doubt, a mistake or no answer within 30 seconds is a question to you, as before.
+
+It is the model you chose with `/model`. When a model on your own machines answers in its place, or is the only one, every command asks as before. Each look is one more short question to that model.
+
+It can be wrong. It is for work you could live with going wrong, not for the only copy of something. What OpenRappter asks you elsewhere, on cards and in chat apps, is not changed by it, nor are `raptr -p` and jobs.
 
 ## Claude Code as the one who thinks
 

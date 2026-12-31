@@ -115,3 +115,22 @@ A card holds the name, the persona, voice, senses (with your own ones inside), s
 **No AI is needed for any of this,** and the main chat, a [scheduled job](device.md) or whoever leads the pack can ask for it: `Estate look`, `Estate map`, `Estate build`, `Estate tidy`, `Estate undo`. The last three put up a card first. They count what your other computers gave before and ask them for nothing. Another computer of the pack hears how many there are, never names or places. The card itself does name them, so if you let another computer show your cards, it shows them there too.
 
 **Tidying is small on purpose.** Only an agent file lying straight in Downloads, on the Desktop or in the home folder is moved, not one in a folder there, only when a rappter has the very same file, and never from a repo or a backup. It goes to `~/.openrappter/estate/aside`; nothing is deleted. `undo` puts it back and leaves alone what you changed since.
+
+## An agent that lacks a package
+
+Once a day the gateway looks which agents cannot start because a Python package is missing. If all that such an agent lacks is
+well known, one card asks for all of them together, and after your yes OpenRappter gets them with pip. The list of what it may
+offer is fixed (`typescript/src/estate/mend.ts`): a name that is only guessed can be a stranger's trap.
+
+They lie in `~/.openrappter/python`, in a folder for each version of Python, and are looked for last, so nothing of your own
+Python changes. Only ready-made packages are taken, since one that is built here would run a program while it is put in.
+
+| | |
+|---|---|
+| Look now | `raptr estate mend` |
+| Take back what came last | `raptr estate mend --undo` |
+
+A no holds for the packages on that card, and one that could not be had is not tried again by itself: `raptr estate mend` asks
+again. What came before keeps its version when something new comes, unless the two do not go together. After a new version of
+Python you are asked anew. What was got, or why not, is in the note of the week. An agent run over a plain Brainstem (`raptr load`) does not see
+this folder.

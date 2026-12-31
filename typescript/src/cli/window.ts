@@ -150,25 +150,27 @@ async function exchange(p: Place, next: string, rest?: Resting): Promise<Put> {
     await move(p, at, aside);
   }
   try {
-    renameSync(next, at);
+    await move(p, next, at);
     if (await versionOf(p) !== p.version) throw new NoWindow('The window did not start in its place.');
   } catch (error) {
-    if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); if (!rest) await openWindow(p).catch(() => undefined); }
+    if (aside) { await clear(p); await move(p, aside, at); if (!rest) await openWindow(p).catch(() => undefined); }
     throw error;
   }
   return { did: 'installed', aside };
 }
-/** Home and applications can lie on two disks. */
-async function move(p: Place, from: string, to: string) {
+const clear = (p: Place) => free(p, () => rmSync(windowPath(p), { recursive: true, force: true }));
+/** Windows lets go of a program only a moment after it has ended, and a virus scanner likes to look at it then. */
+async function free(p: Place, act: () => void) {
   for (let n = 0; ; n++) {
-    try { renameSync(from, to); return; } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (code === 'EXDEV') break;
-      // Windows lets go of a program only a moment after it has ended, and a virus scanner likes to look at it then.
-      if (p.platform !== 'win32' || n >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw error;
+    try { act(); return; } catch (error) {
+      if (p.platform !== 'win32' || n >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       await new Promise(done => setTimeout(done, 500));
     }
   }
+}
+/** Home and applications can lie on two disks. */
+async function move(p: Place, from: string, to: string) {
+  try { await free(p, () => renameSync(from, to)); return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error; }
   if (p.platform === 'darwin') await p.run('ditto', [from, to], 120_000); else throw new NoWindow(`${from} could not be set aside, so nothing was installed.`);
   rmSync(from, { recursive: true, force: true });
 }
@@ -219,7 +221,7 @@ export async function keepWindow(home = HOME_DIR, still = () => true, p: Place =
   const before = updateState(home), last = before.window ?? {};
   // Cut short between its two moves, or not put back then: `moving` is the only word of where it lies.
   if (last.moving) {
-    if (!existsSync(windowPath(p)) && existsSync(last.moving)) await move(p, last.moving, windowPath(p));
+    if (!await versionOf(p) && existsSync(last.moving)) { await clear(p); await move(p, last.moving, windowPath(p)); }
     note({ moving: undefined });
   }
   // A release on its trial may still go back, and the window would then be ahead of it.
@@ -241,7 +243,7 @@ export async function keepWindow(home = HOME_DIR, still = () => true, p: Place =
     return [`The window was brought from ${has} to ${p.version}`];
   } catch (error) {
     return [`The window stays on ${has}: ${error instanceof Error ? error.message.split('\n')[0] : 'it could not be renewed'}`];
-  } finally { if (existsSync(windowPath(p))) note({ moving: undefined }); }
+  } finally { if (await versionOf(p)) note({ moving: undefined }); }
 }
 
 export async function windowCommand(deps: { page(): Promise<void>; gateway(): Promise<void>; say?: (line: string) => void; place?: Place }) {

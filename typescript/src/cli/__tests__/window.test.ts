@@ -218,6 +218,14 @@ it('brings a window back that was cut short between its two moves, also when it 
   renameSync(join(base, 'held'), moving);
   expect(await keep(p, now + 1, () => false)).toEqual([]);
   expect(inPlace(p)).toBe('5.0.0');
+  // The gateway ended when the new one stood there and had not been tried: one that does not start is no window either.
+  renameSync(windowPath(p), moving); old(p, '5.1.0');
+  const state = join(p.home, 'update', 'state.json');
+  writeFileSync(state, JSON.stringify({ window: { version: '5.1.0', next: now + day, tries: 1, moving } }));
+  p.run = async (file, args, wait) => args[0] === '--version' && inPlace(p) === '5.1.0' ? Promise.reject(new Error('no')) : run(file, args, wait);
+  expect(await keep(p, now + 2, () => false)).toEqual([]);
+  expect(inPlace(p)).toBe('5.0.0');
+  expect(JSON.parse(readFileSync(state, 'utf8')).window.moving).toBeUndefined();
 });
 
 it('brings none where there is none, and leaves a newer one, a Mac and switched off updates alone', async () => {

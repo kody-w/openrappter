@@ -642,7 +642,7 @@ describe('one sentence, with an AI that has its tools', () => {
     try {
       for (const here of [{ url: 'http://127.0.0.1:11434/v1', model: 'qwen3:4b' }, undefined]) {
         const { chat } = await load(false, here), said = await chat('write a poem', { getAllAgents: async () => agents() } as never, '', false, vi.fn());
-        expect(said.includes('raptr local use')).toBe(!!here); expect(said).toContain('raptr onboard');
+        expect(said.includes('raptr local use')).toBe(!!here); expect(said).toContain('raptr onboard'); expect(said).toContain('What works without an AI: raptr "what can you do?"'.replaceAll('"', said.startsWith('{') ? '\\"' : '"'));
       }
     } finally { Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); }
   });

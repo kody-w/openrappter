@@ -124,7 +124,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     comesBack: startsWithComputer,
     stayOn: async () => {
       let wrong: string | undefined;
-      try { gatewayAutostart('on'); } catch (error) { wrong = (error instanceof Error ? error.message : String(error)).split('\n')[0].replace(/\.+$/, ''); }
+      try { gatewayAutostart('on'); } catch (error) { wrong = (error instanceof Error ? error.message : String(error)).split('\n')[0].replace(/^Command failed: systemctl .*/, 'systemd did not take it for your account').replace(/\.+$/, ''); }
       await startGateway(true); return wrong;
     },
     done: async () => {

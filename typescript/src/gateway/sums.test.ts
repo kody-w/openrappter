@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { asked } from './plain.js';
+import { reckon } from './sums.js';
+
+const now = new Date(2026, 11, 30, 16, 30);
+
+describe('sums', () => {
+  it.each([
+    ['what is 12 * 7', '12 × 7 = 84.'], ['12*7', '12 × 7 = 84.'], ["What's 2+2?", '2 + 2 = 4.'], ['what is 3 times 4 plus 5', '3 × 4 + 5 = 17.'],
+    ['5 + 3 * 2', '5 + 3 × 2 = 11.'], ['(5 + 3) * 2 =', '(5 + 3) × 2 = 16.'], ['what is 10 - 2 - 3', '10 - 2 - 3 = 5.'], ['what is 100 / 10 / 2', '100 ÷ 10 ÷ 2 = 5.'],
+    ['what is 0.1 + 0.2', '0.1 + 0.2 = 0.3.'], ['1,200 * 3', '1,200 × 3 = 3,600.'], ['4 * -2', '4 × -2 = -8.'], ['what is 10 divided by 3', '10 ÷ 3 is about 3.3333.'],
+    ['calculate 9/3', '9 ÷ 3 = 3.'], ['10-4=', '10 - 4 = 6.'], ['6 x 7', '6 × 7 = 42.'], ['please calculate 6 × 7', '6 × 7 = 42.'], ['(2 + 3) - 1', '(2 + 3) - 1 = 4.'],
+    ['15% of 80', '15% of 80 = 12.'], ['what is 20 percent of $45.50?', '20% of $45.50 = $9.10.'], ['how much is 7.5% of 200', '7.5% of 200 = 15.'],
+    ...['what is 1 / 0', '0 / 0 =', 'calculate 1/(1/0)', '2 / (3 / 0) + 1'].map(text => [text, 'Nothing can be divided by zero.']),
+    ['what is 1000000000 / 7', '1,000,000,000 ÷ 7 is about 142,857,142.8571.'], ['calculate 10000000000000001 - 10000000000000000', '10,000,000,000,000,001 - 10,000,000,000,000,000 = 1.'],
+    ['3 * 0.00005', '3 × 0.00005 = 0.00015.'], ['0.00125 * 0.5', '0.00125 × 0.5 = 0.000625.'], ['what is 1 / 6000', '1 ÷ 6,000 is about 0.0001667.'], ['what is 2 / 3 - 1', '2 ÷ 3 - 1 is about -0.3333.'],
+    ['10 minus 4', '10 - 4 = 6.'], ['10 divided by 4', '10 ÷ 4 = 2.5.'], ['100 ÷ 4', '100 ÷ 4 = 25.'], ['10 − 4', '10 - 4 = 6.'], ['50% of $0.999', '50% of $0.999 is about $0.50.'], ['0.000097 * 0.000094', '0.000097 × 0.000094 = 0.000000009118.'],
+    ['33% of $10.01', '33% of $10.01 is about $3.30.'], ['5% of $3,000', '5% of $3,000 = $150.'], ['1 - 1 + 0', '1 - 1 + 0 = 0.'],
+  ])('%s', (text, said) => expect(reckon(text, now)).toBe(said));
+
+  it.each(['what is 9/11', 'what is 24/7', 'what is 1/2', '555-1234', 'what is 867-5309', '2026-12-30', '10-4', '9/3', '42', 'what is 42', '-5', '(3)', '2x4', '1,5 * 2', '1.2.3 * 4', '12 * 7 apples', '80 + 15%', '15% of 80 + 20',
+    '2 ** 3', '2 * ', '* 2', '(2 * 3', '2 * 3)', '2 (3)', 'what is 5 -', '3 * 1000000000000000', 'what is 5 * 3!', '3 + 4!', '404 - 555 - 0100', '12 / 25 / 2026', '24 / 7', '9 - 5', '- 5\n- 3\n+ 8', '5 +\n3', '1.000 * 3', '15% of 1.000', '10% of $1.500', '0.1% of $1', 'what is love', 'what is C++', 'call 12 * 7', '+1 404 555', 'Alex + Kim', 'what is + 2'])('leaves %s to somebody who thinks', text => expect(reckon(text, now)).toBeUndefined());
+
+  it('agrees with the computer on many sums', () => {
+    for (let i = 0; i < 2000; i++) {
+      const [a, b, c] = [i * 7919 % 997, i * 104729 % 89 + 1, i * 31 % 13 / 4], text = `what is (${a} - ${b}) * ${c} + ${a} / ${b}`, want = (a - b) * c + a / b;
+      const got = Number(/(?:= |about )(-?[\d,.]+)\.$/.exec(reckon(text, now)!)![1].replace(/,/g, ''));
+      expect(Math.abs(got - want), text).toBeLessThan(6e-5);
+    }
+  });
+
+  it('is quick, however a line is made', () => {
+    const began = Date.now();
+    for (const text of ['('.repeat(200), '1,'.repeat(100), '- '.repeat(100), `what is ${'1'.repeat(190)}`, `what is ${'9 * '.repeat(47)}9`, `what is ${'9 / 7 / '.repeat(23)}9`, '9'.repeat(5000)]) reckon(text, now);
+    expect(Date.now() - began).toBeLessThan(500);
+  });
+});
+
+describe('days', () => {
+  it.each([
+    ["what's the date tomorrow", 'Tomorrow is Thursday, December 31, 2026.'], ['What day is tomorrow?', 'Tomorrow is Thursday, December 31, 2026.'], ['what day was yesterday', 'Yesterday was Tuesday, December 29, 2026.'],
+    ['what day was Christmas', 'December 25, 2026 was a Friday.'], ['what day was December 29', 'December 29, 2026 was a Tuesday.'], ['what day did February 29 fall on', 'February 29, 2024 was a Thursday.'], ['what day is January 3', 'January 3, 2027 is a Sunday.'], ['what day was July 4, 1976', 'July 4, 1976 was a Sunday.'], ['which day is the 3rd of Jan', 'January 3, 2027 is a Sunday.'],
+    ['how many days until Christmas', '360 days, until Saturday, December 25, 2027.'], ['how many days until December 30', 'That is today, Wednesday, December 30, 2026.'], ['how many days until December 31?', '1 day, until Thursday, December 31, 2026.'],
+    ['how many days is it until 1 April', '92 days, until Thursday, April 1, 2027.'], ['how many days until February 29', '426 days, until Tuesday, February 29, 2028.'],
+  ])('%s', (text, said) => expect(reckon(text, now)).toBe(said));
+
+  it.each(['what day was October 12, 1492', 'what day is January 1 0050', 'what day is February 30', 'how many days until January 3 2020', 'what day is my birthday', 'how many days until the party', 'what is tomorrow', 'what day is it', "what's the date tomorrow in Tokyo"])('leaves %s to somebody who thinks', text => expect(reckon(text, now)).toBeUndefined());
+});
+
+it('is one of the things that work without an AI', async () => expect(await asked('what is 12 * 7', new Map())).toBe('12 × 7 = 84.'));

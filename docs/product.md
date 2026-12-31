@@ -28,7 +28,7 @@ Each line is tried on a computer with a real mess on it, not argued. *Today* is 
 | **5. All of it** | Memories, instruction files, connections and old chats count too. One question finds what any of them knows. | No. Agents and skills only. |
 | **6. It mends** | What is broken is found before it is needed, and mended or named. Versions that drifted apart become one. A password in a file is pointed out. | Partly. Files that may hold a password are left out and counted, and `--all` names them. |
 | **7. Nothing is lost** | A new computer has the AIs, their rooms and what they remember within ten minutes. | Partly. Keeper can carry soul, memory and agents to another computer, by a command. Rooms and what was said in them do not come along. |
-| **8. It says so quietly** | One short note a week: what was sorted, what was mended, what needs you. One undo takes it back. | Partly. There is a log and an undo. Keeper, installed separately, has a daily note, and nothing tells of the estate. |
+| **8. It says so quietly** | One short note a week: what was sorted, what was mended, what needs you. One undo takes it back. | Partly. One note a week in the chat, or none without news, a log, and an undo for the last step. Each computer tells of itself only. Not yet seen over weeks. |
 
 ## The one number
 

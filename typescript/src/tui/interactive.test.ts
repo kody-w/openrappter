@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Assistant } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
+import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat } from '../terminal/chats.js';
 import { width } from './screen.js';
@@ -121,9 +122,28 @@ describe('the conversation in the terminal', () => {
     const { out } = await talk(async type => { await type('go\r'); await type(''); }, { getResponseStreaming });
 let at = -1; // In this order; what is drawn anew stands between them.
     for (const part of ['● First.', 'Ran 1 shell command, read 1 file, did not run 1 other call', '⎿ $ git status', '⎿ Read(a.txt)', '⎿ $ npm test', 'Not run: this one needs a person', '● Then.']) { const next = out.indexOf(part, at + 1); expect(next, part).toBeGreaterThan(at); at = next; }
-    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ safe commands only · gpt-4.1');
+    expect(out).toContain('1 command not run · ! and the command runs it yourself'); expect(out).toContain('▸▸ asks first · gpt-4.1');
     for (const line of out.split(/[\r\n]/)) expect(width(line), line).toBeLessThanOrEqual(80);
   });
+
+  it('asks before a command that is not safe, and does what the person says, for exactly that one', async () => {
+    const shell = new ShellAgent(), came: string[] = [], print = (what: string) => `node -p "'${what}'+40"`;
+    const getResponseStreaming = vi.fn(async (asked: string) => { for (const command of asked === 'long' ? [`${print('L')} ${'# more\n'.repeat(9)}`] : asked === 'hidden' ? [`${print('H')} # a\u202eb\x1b[2Jc`] : [print(asked[0]), ...asked.endsWith('again') ? [print(asked[0])] : []]) came.push(await shell.execute({ action: 'bash', command })); return answer('ok'); });
+    const wait = (ms: number) => new Promise(done => { setTimeout(done, ms); });
+    const { out } = await talk(async (type, seen) => {
+      const asks = async (n: number) => { await vi.waitFor(() => { expect(seen().split('May it run this command?').length).toBeGreaterThan(n); }, 3000); await wait(650); }, done = (n: number) => vi.waitFor(() => { expect(came).toHaveLength(n); }, 8000);
+      await type('A\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run this command?'); }); await type('1'); expect(came).toEqual([]); // Too soon: that was typed for something else.
+      await wait(650); await type('1'); await done(1);
+      const shown = () => seen().split('May it run this command?').length;
+      let before = shown(); await type('B again\r'); await asks(before); await type('2'); await done(3); // Asked once.
+      before = shown(); await type('C\r'); await asks(before); await type('\x1b[B\x1b[B'); await type('\r'); await done(4);
+      before = shown(); await type('hidden\r'); await asks(before); await type('3'); await done(5);
+      before = shown(); await type('long\r'); await asks(before); await type('\x1b'); await done(6); await wait(100);
+    }, { getResponseStreaming });
+    expect(came.map(said => JSON.parse(said).output?.trim() ?? JSON.parse(said).said_no)).toEqual(['A40', 'B40', 'B40', true, true, true]);
+    expect(out).toContain('node can change things on this computer or start other programs.');
+    expect(out).toContain('What should it do instead?'); expect(out).toContain('a\\u{202e}b\\u{1b}[2Jc'); expect(out).toContain('It wants to run:'); expect(out).toMatch(/all \d+ lines stand above/); expect(out).toContain('Stopped.');
+  }, 40_000);
 
   it('never lets an answer or a tool steer the terminal', async () => {
     const { out } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {

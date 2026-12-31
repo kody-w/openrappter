@@ -12,12 +12,12 @@ import { forSpeech, speakAloud } from '../channels/speak.js';
 import { modelHere, noAi, withoutAi } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
 import { homeDir } from '../lan/peers.js';
-import { approvalPolicy, typed as byHand } from '../security/ask-first.js';
+import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { Chat, kept, setVoice } from '../terminal/chats.js';
 import { Line, type Key } from './line.js';
-import { BESIDE, change, isChange, lasted, mint, notRun, raptor, something, tally, thousands, type Call } from './look.js';
+import { BESIDE, change, isChange, lasted, mint, notRun, raptor, saidNo, something, tally, thousands, type Call } from './look.js';
 import { markdownLine } from './markdown.js';
 import { branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
@@ -73,6 +73,7 @@ export function doing(tool: string, args: Record<string, unknown>): string {
 export function outcome(tool: string, args: Record<string, unknown>, result: string, failed = false): string[] {
   let it: Record<string, unknown> | undefined;
   try { const read = JSON.parse(result); if (read && typeof read === 'object') it = read; } catch { /* Plain words. */ }
+  if (it?.said_no) return [chalk.yellow('You said no.')];
   if (it?.approval_required) return [chalk.yellow('Not run: this one needs a person. You can run it yourself: type ! and the command.')];
   if (tool === 'Shell' && args.action === 'edit' && !failed) return [...String(args.old_text ?? '').split('\n').slice(0, 6).map(line => chalk.red(`- ${clean(line)}`)), ...String(args.new_text ?? '').split('\n').slice(0, 6).map(line => chalk.green(`+ ${clean(line)}`))];
   if (tool === 'Shell' && args.action === 'read' && !failed && typeof it?.content === 'string') return [`${it.content.split('\n').length} lines`];
@@ -82,6 +83,15 @@ export function outcome(tool: string, args: Record<string, unknown>, result: str
   if (lines.length > 3) some.push(chalk.dim(`… ${lines.length - 3} more lines`));
   return failed ? some.map(line => chalk.red(line)) : some;
 }
+
+/** Why it asks, for somebody who does not know the words of the safety check. */
+const plainly = (why: string) => {
+  const name = /^(?:Dual-use binary|Binary) '([^']*)'/.exec(why)?.[1];
+  return name !== undefined ? `${clean(name) || 'It'} can change things on this computer or start other programs.` : /^Injection pattern/.test(why) ? 'It holds signs that can start something more, so read all of it.' : clean(why[0]?.toUpperCase() + why.slice(1));
+};
+
+/** So many lines of a command are shown in the question itself. */
+const ROWS = 6;
 
 /** A line as a shell takes it apart: at spaces, with quotes around what has some. */
 export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)].map(([, double, single, plain]) => double?.replace(/\\(["\\])/g, '$1') ?? single ?? plain);
@@ -117,8 +127,20 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   /** Who answers: a model of one's own where that is the only one. */
   const who = () => { const local = localSettings(home); return local?.only ? local.model ?? 'your own model' : assistant.getModel(); };
+  /** A command that waits for the person here. */
+  const cards: { command: string; why: string; since: number; answer: (yes: boolean) => void }[] = [], fine = new Set<string>(); let choice = 0;
+  const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`); // Nothing in it stays unseen, and nothing steers the terminal.
+  const mayRun = (stop: AbortSignal) => (command: string, why: string) => fine.has(command) ? Promise.resolve(true) : new Promise<boolean>(done => {
+    const card = { command, why, since: 0, answer: (yes: boolean) => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = 0; if (cards[0]) present(); done(yes); draw(); } };
+    stop.addEventListener('abort', () => card.answer(false), { once: true });
+    if (stop.aborted) { done(false); return; }
+    cards.push(card); if (cards.length === 1) present(); draw();
+  });
+  /** A long one stands above, whole: nobody says yes to what they cannot see. */
+  const present = () => { cards[0].since = Date.now(); const rows = wrap(seen(cards[0].command), screen.wide - 5); if (rows.length > ROWS) say(`\n  ${chalk.bold('It wants to run:')}\n${rows.map(row => `    ${row}`).join('\n')}`); };
+  const CHOICES = ['Yes', 'Yes, and do not ask again for exactly this one until I leave', 'No, and I say what to do instead'];
   /** What it may do by itself, as the settings have it. */
-  const rule = (() => { try { return { deny: 'asks nobody, runs nothing risky', allowlist: 'safe commands only', full: 'never asks' }[approvalPolicy()]; } catch { return 'safe commands only'; } })();
+  const rule = (() => { try { return { deny: 'safe commands only', allowlist: 'asks first', full: 'asks first' }[approvalPolicy()]; } catch { return 'asks first'; } })();
   const near = (path: string) => { const at = relative(cwd, path); return at && !at.startsWith('..') && !isAbsolute(at) ? at : short(path); };
   const commands = [...Object.keys(OWN), ...(opts.commands ?? []).filter(one => !(one in OWN))];
   /** What could be meant by what stands before the cursor. */
@@ -140,6 +162,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const now = busy.calls?.filter(one => one.result === undefined) ?? [];
       if (now.length) lines.push('', cut(`  ${tally(now, true)}`, all), ...now.slice(-3).map(one => chalk.dim(cut(`  ⎿ ${asLine(one)}`, all))));
       lines.push('', cut(`${mint('·∙•●•∙'[turn % 6])} ${mint(`${busy.doing || something(questions)}…`)} ${chalk.dim(`(${lasted(Date.now() - busy.from)}${busy.came ? ` · ↓ ~${thousands(Math.ceil(busy.came / 4))} tokens` : ''})`)}`, all));
+    }
+    if (cards.length) { // It takes the place of the line one types in, which comes back as it was.
+      const [{ command, why }] = cards, rows = wrap(seen(command), screen.wide - 5);
+      lines.push('', mint('─'.repeat(all)), cut(`  ${chalk.bold('May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...rows.length > ROWS ? [chalk.dim(`    all ${rows.length} lines stand above`)] : rows.map(row => `    ${row}`), chalk.dim(cut(`    ${plainly(why)}`, all)), '',
+        ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut('  Up and down, Enter · Esc stops everything', all)));
+      const some = lines.slice(-(screen.high - 1));
+      screen.show({ lines: some, at: [some.length - 1, 0] }); return;
     }
     for (const one of waiting) lines.push(chalk.dim(cut(`  waits: ${clean(one)}`, all)));
     if (held && !busy) lines.push('');
@@ -254,7 +283,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!;
-        if (notRun(it)) held++;
+        if (notRun(it) && !saidNo(it)) held++;
         // A change is shown at once and whole, after what was done before it.
         if (isChange(it) && !failed && !calls.some(other => other.result === undefined)) {
           const before: Call[] = [];
@@ -270,7 +299,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear));
+      const answer = await asksHere.run({ ask: mayRun(signal), signal }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear)));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -310,6 +339,17 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const LEAVE = 'Ctrl+C again to leave';
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
+    if (cards.length) {
+      if (key.name === 'escape' || (key.ctrl && key.name === 'c')) { busy?.stop.abort(); return; }
+      if (Date.now() - cards[0].since < 600) return; // Whoever was typing just now has not read it yet.
+      const pressed = '123'.indexOf(typed || ' ');
+      if (key.name === 'up' || key.name === 'down') { choice = (choice + (key.name === 'up' ? 2 : 1)) % 3; draw(); return; }
+      if (key.name !== 'return' && pressed < 0) return;
+      const said = key.name === 'return' ? choice : pressed, [card] = cards;
+      if (said === 1) fine.add(card.command);
+      if (said === 2) hint = 'What should it do instead?';
+      card.answer(said < 2); return;
+    }
     const again = hint === LEAVE; // Only while it stands there.
     hint = '';
     if (menu.length && !key.ctrl && !key.meta) {

@@ -11,8 +11,10 @@ export const mint = chalk.hex('#6cc3a8');
 export interface Call { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }
 const kind = ({ tool, args }: Call) => tool !== 'Shell' ? tool : ['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? String(args.action) : 'run';
 export const isChange = (call: Call) => ['edit', 'write'].includes(kind(call)) && call.tool === 'Shell';
-/** It waits for a person, so nothing of it ran. */
-export const notRun = ({ result }: Call) => { try { return (JSON.parse(result ?? '') as { approval_required?: unknown } | null)?.approval_required === true; } catch { return false; } };
+const says = ({ result }: Call, what: string) => { try { return (JSON.parse(result ?? '') as Record<string, unknown> | null)?.[what] === true; } catch { return false; } };
+export const saidNo = (call: Call) => says(call, 'said_no');
+/** It waits for a person, or a person said no, so nothing of it ran. */
+export const notRun = (call: Call) => says(call, 'approval_required') || saidNo(call);
 
 const many = (n: number, one: string, more = `${one}s`) => `${chalk.bold(n)} ${n === 1 ? one : more}`;
 const WORDS: Record<string, [doing: string, did: string, what: (n: number) => string]> = {

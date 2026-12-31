@@ -25,6 +25,6 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 ## What it does not do by itself
 
-Commands that can change something outside a file, such as `npm` or `node`, are not run for the AI here. It says so, and you can run them yourself with `!`. It can write files wherever you can, except where OpenRappter keeps its own settings, approvals and code, and in a repository's `.git` folder.
+Before a command that can change something outside a file, such as `npm test`, it asks you: yes, yes for exactly this one until you leave, or no. With `raptr -p` nobody is there to ask, so it is not run, and the answer says so. It can write files wherever you can, except where OpenRappter keeps its own settings, approvals and code, and in a repository's `.git` folder.
 
 Conversations stay on this computer, in `~/.openrappter/transcripts`.

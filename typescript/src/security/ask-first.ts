@@ -54,6 +54,8 @@ export function runPeerTask(name: string, task: string, run: () => Promise<strin
 export interface Waiting { card: string; again: () => Promise<string> }
 /** What the person typed in this turn, and nothing that came along with it: no file, no page, no news of an earlier card. Unset where nobody typed. */
 export const typed = new AsyncLocalStorage<string>();
+/** Set around a turn while somebody sits at the terminal and can answer at once: whether this very command may run. */
+export const asksHere = new AsyncLocalStorage<{ ask: (command: string, why: string) => Promise<boolean>; /** The person stops all of it. */ signal: AbortSignal }>();
 /** Set around a turn of a conversation that can be answered later (gateway/later.ts). */
 export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
 /** Cards whose answer was used. Each counts once: whoever says "go on" and what goes on by itself must not both use it. */

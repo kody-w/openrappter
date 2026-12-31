@@ -182,19 +182,21 @@ export function reminderFrom(message: string, now = new Date()): { what: string;
 }
 
 const WORKDAYS = [1, 2, 3, 4, 5];
+/** "A daily alarm for 7" is "an alarm for 7 every day". */
+const daily = (text: string) => text.replace(/\b(?:a|my) daily alarm\b(.*?)(?=$| (?:to|called) )/i, 'an alarm$1 every day');
 const DAY_LIST = `(?:${DAYS.join('|')})s?(?:(?:,| and|, and| &) (?:every |on )?(?:${DAYS.join('|')})s?){0,6}`;
-const OFTEN_ON = new RegExp(String.raw`(?<!\b(?:for|after|about|before|of) )\b(?:daily|(?:every|each) (?<from>${DAYS.join('|')}) ?(?:to|through|thru|until|till|-|–) ?(?<upto>${DAYS.join('|')})|(?:every|each) ?(?<unit>day|weekday|morning|afternoon|evening|night)|on (?<work>weekdays)|(?:(?:on )?(?:every|each) )(?<list>${DAY_LIST})(?: (?<part>morning|afternoon|evening|night))?)(?![\w-])`, 'gi');
+const OFTEN_ON = new RegExp(String.raw`(?<!\b(?:for|after|about|before|of) )\b(?:daily|(?:every|each) (?:(?<from>${DAYS.join('|')})s? ?(?:to|through|thru|until|till|-|–) ?(?<upto>${DAYS.join('|')})s?)|(?:every|each) ?(?<unit>day|weekday|morning|afternoon|evening|night)|on (?<work>weekdays)|(?:(?:on )?(?:every|each) )(?<list>${DAY_LIST})(?! ?(?:to|through|thru|until|till|-|–) ?(?:${DAYS.join('|')}))(?: (?<part>morning|afternoon|evening|night))?)(?![\w-])`, 'gi');
 /** "Every day at 8 to take the pill", "to water the plants every Monday and Thursday". It is read as one such day is ("Monday at 9"), by the same rules.
  * Undefined when it comes again in another way (every other week, every 2 hours, until Friday): that is not guessed. */
-export function everyFrom(message: string, now = new Date()): { what: string; when: Date; every: Every } | 'half' | undefined {
-  const text = tidy(message), plain = text.replace(/\b(?:the|an?|my|our|your|his|her|their) (?:daily|weekly|monthly)\b/gi, name => '_'.repeat(name.length)); // "The daily standup" is a name.
+export function everyFrom(message: string, now = new Date(), read: (one: string, now: Date) => { what: string; when: Date } | string | undefined = reminderFrom): { what: string; when: Date; every: Every } | 'half' | undefined {
+  const text = daily(tidy(message)), plain = text.replace(/\b(?:the|an?|my|our|your|his|her|their) (?:daily|weekly|monthly)\b/gi, name => '_'.repeat(name.length)); // "The daily standup" is a name.
   const all = [...plain.matchAll(OFTEN_ON)], [said] = all[0] ?? [''], around = `${plain.slice(0, all[0]?.index)} ${plain.slice((all[0]?.index ?? 0) + said.length)}`;
   if (all.length !== 1 || OFTEN.test(around) || /\b(?:except|but not|until|till|starting|from now|for (?:the next|a|an|one|two|three|\d+) (?:\w+ )?(?:days?|weeks?|months?|years?))\b/i.test(around)) return;
   const g = all[0].groups!, unit = g.unit?.toLowerCase(), named = g.list && DAYS.flatMap((day, i) => new RegExp(`\\b${day}`, 'i').test(g.list) ? [i] : []);
   const from = DAYS.indexOf(g.from?.toLowerCase()), stretch = g.from && [0, 1, 2, 3, 4, 5, 6].filter(day => (day - from + 7) % 7 <= (DAYS.indexOf(g.upto.toLowerCase()) - from + 7) % 7);
   const days = stretch || named || (g.work || unit === 'weekday' ? WORKDAYS : [0, 1, 2, 3, 4, 5, 6]), part = g.part ?? (unit && !/day$/.test(unit) ? unit : undefined);
-  const it = reminderFrom(`${text.slice(0, all[0].index)}tomorrow${part ? ` ${part}` : ''}${text.slice(all[0].index + said.length)}`, now);
-  if (it === 'half') return it;
+  const it = read(`${text.slice(0, all[0].index)}tomorrow${part ? ` ${part}` : ''}${text.slice(all[0].index + said.length)}`, now);
+  if (it === 'half') return 'half';
   if (!it || typeof it === 'string' || /^(?:to|about|that|for)$/i.test(it.what)) return;
   // "Monday night at 1" is on Tuesday by the calendar.
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), late = it.when.getDate() !== midnight.getDate();
@@ -239,7 +241,7 @@ function wakes(said: string, when: Date | 'half', now: Date): Date | 'half' {
 export type Timed = { what: string; when: Date; kind: 'timer' | 'alarm' };
 /** A timer or an alarm is a reminder in other words. Undefined unless it is certain that one is meant; the words say what is missing then. */
 export function timerFrom(message: string, now = new Date()): Timed | 'when' | 'short' | 'again' | 'unclear' | 'half' | undefined {
-  const text = tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, '');
+  const text = daily(tidy(message).replace(/[.!?]+$/, '').replace(/,? (?:please|thanks|thank you)$/i, ''));
   if (CODE.test(text)) return;
   const bare = new RegExp(String.raw`${PLEASE}(?:set|start|give)(?: me| up)? (?:an? |the |my )?(?:timer|alarm)(?: (?:for|to|at) \d{1,4})?$`, 'i').exec(text);
   if (bare && !(/alarm/i.test(text) && /\d$/.test(text))) return 'when'; // "A timer for 5": minutes, or five o'clock?
@@ -270,6 +272,9 @@ export function timerFrom(message: string, now = new Date()): Timed | 'when' | '
   }
   return OFTEN.test(rest) && ANOTHER.test(rest) ? 'again' : undefined;
 }
+
+/** Of an alarm only: a timer that runs every day is not one thing. */
+export const alarmFrom = (message: string, now = new Date()) => { const it = timerFrom(message.replace(/[.!?\s]+$/, ''), now); return typeof it === 'object' && it.kind !== 'alarm' ? undefined : it; };
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !/^(?:the|a|an|my|to|at|for|of|is|it)$/.test(word));
 /** "Cancel the timer", "forget my reminder about the bank": those of `all` that are meant, and whether the sentence says "all". Undefined when it is no such sentence. */

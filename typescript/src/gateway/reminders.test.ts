@@ -7,7 +7,7 @@ import { scheduler } from '../agents/CronAgent.js';
 import { asked } from './plain.js';
 import { execFile } from 'node:child_process';
 import { chatReply, cancelDeferredChat, drainLater, remind } from './later.js';
-import { askedIn, everyFrom, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
+import { alarmFrom, askedIn, everyFrom, handOver, spokenOf, onScreen, isReminder, reminderFrom, reminders, setReminder, spoken, timeFrom, timeOrHalf, timerFrom, dropReminder } from './reminders.js';
 
 vi.mock('node:child_process', async real => ({ ...await real<object>(), execFile: vi.fn() })); // Nothing on the screen of whoever runs this.
 const pack = vi.hoisted(() => ({ asks: false }));
@@ -94,12 +94,18 @@ describe('the time in a sentence', () => {
     ['to water the plants every Monday and Thursday at 9 am', 'every Monday and Thursday at 9:00 AM', 'water the plants', '2026-12-31 9:00'], ['every tuesday at 3pm to call', 'every Tuesday at 3:00 PM', 'call', '2026-12-29 15:00'], ['every tuesday at 2pm to call', 'every Tuesday at 2:00 PM', 'call', '2027-1-5 14:00'],
     ['every Monday to Friday at 9 to join the call', 'every weekday at 9:00 AM', 'join the call', '2026-12-30 9:00'], ['to join the call every monday - wednesday at 9 am', 'every Monday, Tuesday and Wednesday at 9:00 AM', 'join the call', '2026-12-30 9:00'], ['every Friday through Sunday at 10am to rest', 'every Friday, Saturday and Sunday at 10:00 AM', 'rest', '2027-1-1 10:00'],
     ['to join the daily standup every weekday at 9', 'every weekday at 9:00 AM', 'join the daily standup', '2026-12-30 9:00'],
+    ['every Mondays to Fridays at 9 to join the call', 'every weekday at 9:00 AM', 'join the call', '2026-12-30 9:00'],
     ['on weekdays at 8:30 to join the call', 'every weekday at 8:30 AM', 'join the call', '2026-12-30 8:30'], ['every evening at 9 to lock the door', 'every day at 9:00 PM', 'lock the door', '2026-12-29 21:00'], ['to lock the door every monday night at 1', 'every Tuesday at 1:00 AM', 'lock the door', '2027-1-5 1:00'],
   ])('knows how often: remind me %s', (words, often, what, first) => {
     const it = everyFrom(`remind me ${words}`, now); if (!it || it === 'half') throw new Error(`${it}`);
     expect([spokenOf({ due: it.when.toISOString(), every: it.every }), it.what, at(it.when)]).toEqual([often, what, first]);
   });
-  it.each(['every other day at 8 to run', 'every 2 hours to drink', 'every week on Monday at 9 to call', 'every month on the 1st to pay rent', 'every day until Friday at 8 to run', 'every day at 8am and 8pm to run', 'every day except Sunday at 8 to run', 'every monday at 9 or tuesday at 10 to run', 'every day', 'every day to', 'to buy food for each day', 'to clean up after each day at 8', 'tomorrow at 9 to call'])('does not guess how often: remind me %s', words => expect(everyFrom(`remind me ${words}`, now)).toBeUndefined());
+  it.each(['every other day at 8 to run', 'every 2 hours to drink', 'every week on Monday at 9 to call', 'every month on the 1st to pay rent', 'every day until Friday at 8 to run', 'every day at 8am and 8pm to run', 'every day except Sunday at 8 to run', 'every monday at 9 or tuesday at 10 to run', 'every day', 'every day to', 'every Monday and Wednesday to Friday at 9 to join', 'to buy food for each day', 'to clean up after each day at 8', 'tomorrow at 9 to call'])('does not guess how often: remind me %s', words => expect(everyFrom(`remind me ${words}`, now)).toBeUndefined());
+  it.each([['wake me up every day at 7', 'every day at 7:00 AM', 'wake up'], ['wake me at 6:30 every weekday', 'every weekday at 6:30 AM', 'wake up'], ['set a daily alarm for 7am to take the pill', 'every day at 7:00 AM', 'take the pill'], ['Set an alarm for 10pm every monday to friday called lights out.', 'every weekday at 10:00 PM', 'lights out']])('knows how often an alarm comes: %s', (words, often, what) => {
+    const it = everyFrom(words, now, alarmFrom); if (!it || it === 'half') throw new Error(`${it}`);
+    expect([spokenOf({ due: '', every: it.every }), it.what]).toEqual([often, what]);
+  });
+  it.each(['set a timer for 5 minutes every day', 'set an alarm every other day at 7', 'wake me up at 7 every day until friday', 'the daily alarm is broken'])('does not guess it: %s', words => expect(everyFrom(words, now, alarmFrom)).toBeUndefined());
   it('asks which half of the day', () => expect(everyFrom('remind me every day at 6:30 to get up', now)).toBe('half'));
   it.each([['tomorrow at 9 to write down what I eat every day', 'write down what I eat every day'], ['tomorrow at 9 to cancel the gym I pay every month', 'cancel the gym I pay every month'], ['in 20 minutes to buy food for each day', 'buy food for each day'], ['to book a room for each night on Friday', 'book a room for each night'], ['tomorrow at 9 to call the nightly', 'call the nightly']])('sees that only the thing itself comes again: remind me %s', (words, what) => expect(reminderFrom(`remind me ${words}`)).toMatchObject({ what }));
   it.each(['to water the plants every monday at 9', 'every day at 9 to stretch', 'daily to stretch', 'to stretch every other friday', 'to take the pill daily at 9', 'to take the pill every day at 8', 'to take the pill at 8 every day', 'to take the pill every morning at 8', 'to pay rent every month on friday'])('sees that it comes again: remind me %s', words => expect(reminderFrom(`remind me ${words}`, now)).toBe('again'));
@@ -278,6 +284,9 @@ describe('a reminder', () => {
     expect(message).toContain(`I will remind you every Monday and Thursday at 9:00 AM: water the plants\nThe first time is Thursday, December 31 at 9:00 AM. To stop it: Reminder remove ${id}`);
     await say({ action: 'set', what: 'take the pill', when: 'every day at 8 am' });
     expect((await say({ action: 'list' })).message).toMatch(/- every day at 8:00 AM: take the pill \(\w+\)\n- every Monday and Thursday at 9:00 AM: water the plants/);
+    const alarm = await say({ action: 'set', query: 'wake me up at 7 every weekday' }) as { message: string; id: string };
+    expect(alarm.message).toMatch(/^I will remind you every weekday at 7:00 AM: wake up\nThe first time is tomorrow at 7:00 AM[^]*no alarm clock/); expect(reminders().find(it => it.id === alarm.id)).toMatchObject({ kind: 'alarm', every: { days: [1, 2, 3, 4, 5], at: 420 } });
+    expect((await say({ action: 'remove', query: 'cancel my alarm' })).status).toBe('success');
     expect((await say({ action: 'set', query: 'remind me to get up every friday at 6:30' })).message).toContain('Morning or evening?');
     expect((await say({ action: 'set', what: 'wait until the daily standup', when: 'every Monday to Friday at 9 am' })).message).toContain('every weekday at 9:00 AM: wait until the daily standup');
     expect((await say({ action: 'remove', query: 'cancel the reminder at 8 am' })).message).toContain('will not remind you of that: take the pill'); await say({ action: 'remove', query: 'cancel the reminder about the standup' });

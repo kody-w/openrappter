@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, askedIn, cancels, dropReminder, everyFrom, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -58,7 +58,7 @@ export class ReminderAgent extends BasicAgent {
     if (timer === 'when') return say('error', { message: 'For how long, or for when? Nothing was set yet. Say it in one sentence: set a timer for 5 minutes' });
     if (timer === 'short') return say('error', { message: 'I look at the clock only every few seconds, so a minute is the shortest. Nothing was set.' });
     const first = timer ?? (what && when ? /\b(?:every|each|daily|weekly|monthly)\b/i.test(when) ? 'again' : time === 'half' ? time : { what, when: time } : query ? reminderFrom(query) : undefined);
-    const often = timer || first && typeof first === 'object' && first.when ? undefined : what && when ? everyFrom(`remind me ${when} to do it`) : everyFrom(query ?? '');
+    const often = timer === 'again' ? everyFrom(query!, undefined, alarmFrom) : timer || first && typeof first === 'object' && first.when ? undefined : what && when ? everyFrom(`remind me ${when} to do it`) : everyFrom(query ?? '');
     const it = typeof often === 'object' && what && when ? { ...often, what } : often ?? first, every = typeof often === 'object' ? often.every : undefined;
     if (it === 'unclear') return say('error', { message: `I am not sure which time you mean, so nothing was set. Say the time first. ${example}` });
     if (it === 'half') return say('error', { message: 'Morning or evening? Nothing was set yet. Say it once more with am or pm, such as: at 6:30 am' });
@@ -70,7 +70,7 @@ export class ReminderAgent extends BasicAgent {
     if (at <= now) return say('error', { message: `That time is over (${spoken(it.when)}), so nothing was set.` });
     if (at > now + 5 * 366 * 86_400_000) return say('error', { message: 'That is more than five years away, so nothing was set.' });
     if (here.length >= MOST) return say('error', { message: `${MOST} reminders are set already, and that is the most I keep. Remove one first.` });
-    const kind = timer && typeof timer === 'object' ? timer.kind : undefined, kept = setReminder(it.what.trim(), it.when, query ?? it.what, kind, every);
+    const kind = timer && typeof timer === 'object' ? timer.kind : timer ? 'alarm' : undefined, kept = setReminder(it.what.trim(), it.when, query ?? it.what, kind, every);
     // The running gateway says it. From another process: is there one?
     const off = !scheduler.jobs && await runningJobs().list().then(() => false, () => true);
     return say('success', { message: `I will remind you ${spokenOf(kept)}: ${kept.what}${every ? `\nThe first time is ${spoken(it.when)}. To stop it: Reminder remove ${kept.id}` : ''}${kind === 'alarm' ? '\nIt is one message and no alarm clock. Do not count on it to wake you.' : ''}${process.platform === 'win32' && kept.channel === 'webchat' ? `\nWindows shows no notice of it. You find it on OpenRappter's web page, in the chat${kept.sessionId === OWN.sessionId ? ' "reminders"' : ' where you asked'}.` : ''}${off ? '\nOpenRappter\'s background service is not running, and only it can remind you. Start it with: raptr gateway start' : ''}`, id: kept.id });

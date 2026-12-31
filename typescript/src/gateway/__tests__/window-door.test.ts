@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Once } from '../once.js';
+import { Assistant } from '../../agents/Assistant.js';
+import { BasicAgent } from '../../agents/BasicAgent.js';
+import { offering } from '../../agents/hands.js';
+import type { Message, Tool } from '../../providers/types.js';
 import { GatewayServer } from '../server.js';
+import { asMessages, asTranscript, readTranscript } from '../transcript.js';
 import type { AgentRequest } from '../types.js';
 
 let server: GatewayServer, home: string, asked: AgentRequest[];
@@ -126,4 +131,91 @@ it('forgets old keys, and never one that is being answered', async () => {
   expect(asks).toBe(2);
   for (let i = 0; i < 300; i++) await once.ask(`n${i}`, 'q', yes, 11 * 60_000);
   expect(once.stop('waiting')).toBe(true);
+});
+
+/** The real assistant behind the real door, with an AI that says what it is told to. */
+const thinking = () => {
+  const sent: { tools: string[]; said: string[] }[] = [], answers: (object | (() => Promise<object>))[] = [];
+  class Shell extends BasicAgent { constructor() { super('Shell', { name: 'Shell', description: 'Runs it.', parameters: { type: 'object', properties: {}, required: [] } }); } async perform() { return 'ran'; } }
+  const chat = new Assistant(new Map([['Shell', new Shell()]]), { model: 'x' });
+  (chat as unknown as { provider: unknown }).provider = { chat: async (messages: Message[], { tools }: { tools?: Tool[] }) => {
+    sent.push({ tools: (tools ?? []).map(t => t.function.name), said: messages.slice(1).map(m => String(m.content)) });
+    const next = answers.shift() ?? { content: 'ok' };
+    return typeof next === 'function' ? next() : next;
+  } };
+  server.setAgentHandler(async request => {
+    chat.recall(request.sessionId!, request.history ?? [], request.missed);
+    const { content } = await offering.run(request.hands ?? [], () => chat.getResponse(request.message, undefined, undefined, request.sessionId));
+    return { sessionId: request.sessionId!, content };
+  });
+  return { sent, answers };
+};
+const back = { content: '', tool_calls: [{ id: 'c', type: 'function', function: { name: 'HandBack', arguments: '{"ability":"Calendar"}' } }] };
+const hands = [{ name: 'Calendar', description: 'What is on their week.' }];
+const ask = (user_input: string, more: object = {}, session_id = 'window-1') => post('/chat', { user_input, session_id, hands, ...more });
+const turns = (...said: string[]) => said.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
+
+it('gives the first question of a talk back, leaves no trace of it, and goes on from what the window tells', async () => {
+  const { sent, answers } = thinking();
+  answers.push(back);
+  expect(await ask('am I free on Friday?')).toEqual({ status: 200, body: { handed_back: 'Calendar', response: '', session_id: 'window-1', agent_logs: '' } });
+  expect(readTranscript(home, 'window-1')).toBeUndefined();
+  // The window's own history has it already: it is not told twice.
+  const meanwhile = [{ id: 'a', user: 'am I free on Friday?', assistant: 'Yes.' }];
+  await ask('and Saturday?', { meanwhile, conversation_history: turns('am I free on Friday?', 'Yes.') });
+  expect(sent[1].said).toEqual(['am I free on Friday?', 'Yes.', 'and Saturday?']);
+  await ask('thanks', { meanwhile });
+  expect(sent[2].said).toEqual(['am I free on Friday?', 'Yes.', 'and Saturday?', 'ok', 'thanks']);
+  // One that keeps no history tells it with `meanwhile` alone.
+  await ask('and Sunday?', { meanwhile }, 'window-2');
+  expect(sent[3].said).toEqual(['am I free on Friday?', 'Yes.', 'and Sunday?']);
+});
+
+it('hears of a later one with the next question, once, and leaves it out of the file, for the window has it', async () => {
+  const { sent, answers } = thinking();
+  answers.push({ content: 'hello' }, back, async () => { throw new Error('no line'); });
+  await ask('hi'); await ask('am I free?');
+  const meanwhile = [{ id: 'a', user: 'am I free?', assistant: 'Yes.' }], conversation_history = turns('hi', 'hello', 'am I free?', 'Yes.');
+  expect((await ask('good', { meanwhile, conversation_history })).status).toBe(502);
+  await ask('good', { meanwhile, conversation_history });
+  expect(sent[3].said.filter(s => s === 'am I free?')).toHaveLength(1);
+  expect(sent[3].said.at(-1)).toBe('good');
+  expect(readTranscript(home, 'window-1')!.turns.map(t => t.content)).not.toContain('am I free?');
+  // What the window says of the past alone adds nothing, whatever stands in it.
+  await ask('bye', { conversation_history: turns('hi', 'hello', 'something else', 'that was only said there') });
+  expect(sent[4].said.join()).not.toContain('only said there');
+});
+
+it('takes back only the question that was handed back, not another one asked meanwhile', async () => {
+  const { sent, answers } = thinking();
+  let go = (_: object) => {};
+  answers.push({ content: 'hello' }, () => new Promise(resolve => { go = resolve; }), { content: 'four' });
+  await ask('hi');
+  const first = ask('am I free?');
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  await ask('two and two?');
+  go(back);
+  expect((await first).body.handed_back).toBe('Calendar');
+  await ask('good');
+  expect(sent[3].said).toEqual(['hi', 'hello', 'two and two?', 'four', 'good']);
+  expect(readTranscript(home, 'window-1')!.turns.map(t => t.content)).toEqual(['hi', 'hello', 'two and two?', 'four', 'good', 'ok']);
+});
+
+it('leaves out a hand that is not right, and answers', async () => {
+  const { sent } = thinking();
+  expect((await ask('hi', { hands: [null, { name: 'not a name', description: 'x' }, { name: 'Tide', description: `🌊${'x'.repeat(500)}` }] })).body.response).toBe('ok');
+  expect(sent[0].tools).toEqual(['HandBack', 'Shell']);
+  await ask('hi', { hands: [{ name: 'a b' }] }, 'window-3');
+  expect(sent[1].tools).toEqual(['Shell']);
+});
+
+it('hears of it too when only the file of the talk is left, and leaves out one that is not right', async () => {
+  const { sent } = thinking();
+  mkdirSync(join(home, 'transcripts'), { recursive: true });
+  writeFileSync(join(home, 'transcripts', 'window-1.json'), JSON.stringify(asTranscript('window-1', asMessages(turns('hi', 'hello')))));
+  const meanwhile = [null, { id: 'x' }, { id: 'a', user: 'am I free?', assistant: 'Yes.' }];
+  await ask('good', { meanwhile });
+  expect(sent[0].said).toEqual(['hi', 'hello', 'am I free?', 'Yes.', 'good']);
+  await ask('bye', { meanwhile });
+  expect(sent[1].said).toEqual(['hi', 'hello', 'am I free?', 'Yes.', 'good', 'ok', 'bye']);
 });

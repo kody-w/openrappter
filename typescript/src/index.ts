@@ -16,6 +16,7 @@ import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
+import { offering } from './agents/hands.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
@@ -509,16 +510,16 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
-    if (req.history) assistant.recall(conversationKey, req.history);
+    if (req.history) assistant.recall(conversationKey, req.history, req.missed);
     let agentLogs: string[] = [], model: string | undefined;
-    const content = await chatReply(
+    const content = await offering.run(req.hands ?? [], () => chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
       stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, (logs, by) => { agentLogs = logs; model = by; },
-    ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
+    )).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,

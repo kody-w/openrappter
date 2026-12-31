@@ -15,7 +15,10 @@ import { promisify } from 'node:util';
 import type { Command } from 'commander';
 import { HOME_DIR } from '../env.js';
 import { save } from '../lan/peers.js';
+import { newer } from '../update/package.js';
+import { isInstalled, updateSettings, updateState, storeState, type State } from '../update/state.js';
 import { VERSION } from '../version.js';
+import { WINDOWS_IDLE } from '../visits/index.js';
 
 export const WINDOW_ID = 'com.airaptr.openrappter';
 const releases = 'https://github.com/kody-w/openrappter/releases/download';
@@ -106,8 +109,11 @@ async function signedAs(p: Place, app: string): Promise<string | undefined> {
 /** `kept`: the signed window of this version is not out yet, and the one that is there goes on. */
 export type Put = { did: 'there' | 'installed' | 'kept'; aside?: string };
 
+/** Asked for by nobody just now (keepWindow): it steps back when the person is there, and leaves a window open or closed as it was. */
+interface Resting { has: string; still(): boolean; moves(aside: string): void }
+
 /** Have the window of this version in its place. Nothing that stood there is deleted. */
-export async function put(p: Place): Promise<Put> {
+export async function put(p: Place, rest?: Resting): Promise<Put> {
   const at = windowPath(p);
   if (await versionOf(p) === p.version && (p.platform !== 'darwin' || await idOf(p, at) === WINDOW_ID)) return { did: 'there' };
   mkdirSync(p.apps, { recursive: true });
@@ -121,27 +127,51 @@ export async function put(p: Place): Promise<Put> {
     if (says !== p.version) throw new NoWindow(says ? `What came is version ${says}, not ${p.version}, so nothing was installed.` : 'The window does not start on this computer, so nothing was installed.');
     const known = await signedAs(p, at);
     if (known && !await p.run('codesign', ['--verify', `-R=${known}`, next], 60_000).then(() => true, () => false)) return { did: 'kept' };
-    await quit(p);
-    let aside: string | undefined;
-    if (existsSync(at)) {
-      const kept = join(p.home, 'backups');
-      mkdirSync(kept, { recursive: true, mode: 0o700 });
-      aside = join(kept, `window-${new Date().toISOString().replace(/[:.]/g, '-')}${p.platform === 'darwin' ? '.app' : '.exe'}`);
-      await move(p, at, aside);
+    let open: boolean | undefined;
+    if (rest) {
+      // The fetch took minutes. It is asked again who is there, and what lies there.
+      const now = await look(p);
+      if (now.not) throw new NoWindow(now.not);
+      open = now.open;
+      if (!rest.still() || await versionOf(p) !== rest.has) throw new NoWindow('the computer is in use again.');
     }
-    try {
-      renameSync(next, at);
-      if (await versionOf(p) !== p.version) throw new NoWindow('The window did not start in its place.');
-    } catch (error) {
-      if (aside) { rmSync(at, { recursive: true, force: true }); await move(p, aside, at); await openWindow(p).catch(() => undefined); }
-      throw error;
-    }
-    return { did: 'installed', aside };
+    try { return await exchange(p, next, rest); } finally { if (open) await openWindow(p).catch(() => undefined); }
   } finally { rmSync(work, { recursive: true, force: true }); }
+}
+/** The new one takes the place, and the old one comes back when it does not start there. */
+async function exchange(p: Place, next: string, rest?: Resting): Promise<Put> {
+  const at = windowPath(p);
+  await quit(p);
+  let aside: string | undefined;
+  if (existsSync(at)) {
+    const kept = join(p.home, 'backups');
+    mkdirSync(kept, { recursive: true, mode: 0o700 });
+    aside = join(kept, `window-${new Date().toISOString().replace(/[:.]/g, '-')}${p.platform === 'darwin' ? '.app' : '.exe'}`);
+    rest?.moves(aside);
+    await move(p, at, aside);
+  }
+  try {
+    await move(p, next, at);
+    if (await versionOf(p) !== p.version) throw new NoWindow('The window did not start in its place.');
+  } catch (error) {
+    if (aside) { await clear(p); await move(p, aside, at); if (!rest) await openWindow(p).catch(() => undefined); }
+    throw error;
+  }
+  return { did: 'installed', aside };
+}
+const clear = (p: Place) => free(p, () => rmSync(windowPath(p), { recursive: true, force: true }));
+/** Windows lets go of a program only a moment after it has ended, and a virus scanner likes to look at it then. */
+async function free(p: Place, act: () => void) {
+  for (let n = 0; ; n++) {
+    try { act(); return; } catch (error) {
+      if (p.platform !== 'win32' || n >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await new Promise(done => setTimeout(done, 500));
+    }
+  }
 }
 /** Home and applications can lie on two disks. */
 async function move(p: Place, from: string, to: string) {
-  try { renameSync(from, to); return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error; }
+  try { await free(p, () => renameSync(from, to)); return; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error; }
   if (p.platform === 'darwin') await p.run('ditto', [from, to], 120_000); else throw new NoWindow(`${from} could not be set aside, so nothing was installed.`);
   rmSync(from, { recursive: true, force: true });
 }
@@ -162,6 +192,57 @@ export function useGateway(home: string) {
 export async function openWindow(p: Place) {
   if (p.platform === 'darwin') await p.run('open', [windowPath(p)]);
   else await powershell(p, `Start-Process -FilePath ${quoted(windowPath(p))}`);
+}
+
+/**
+ * What may be done with the window on Windows now: 'open' and 'closed' when it may be replaced, or why not. An open one is left
+ * alone until nobody has touched the computer for five minutes. The answer is asked for afresh each time.
+ */
+export async function look(p: Place): Promise<{ open?: boolean; not?: string }> {
+  const said = await powershell(p, `$o = [bool](Get-Process openrappter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quoted(windowPath(p))} })
+if (-not $o) { 'closed'; exit }
+'open ' + $(${WINDOWS_IDLE})`).catch(() => '');
+  const at = /^\s*(?:(closed)|open(?: (\d+))?)\s*$/.exec(said);
+  if (!at) return { not: 'it cannot be told whether it is open.' };
+  if (at[1]) return { open: false };
+  return at[2] === undefined ? { open: true, not: 'it is open, and it cannot be told whether somebody uses it.' } : { open: true, ...(Number(at[2]) < 300 ? { not: 'it is open and somebody is there.' } : {}) };
+}
+
+const hour = 3_600_000;
+/**
+ * One pass of the resting gateway on Windows: the window that `raptr window` put into this home goes to the version of this gateway,
+ * which its person has said yes to. On a Mac the app renews itself (app/src/bin/openrappter.rs). `still`: whether the gateway rests yet.
+ * After each time it did not work the next one is twice as far away, from six hours up to a week.
+ */
+export async function keepWindow(home = HOME_DIR, still = () => true, p: Place = here(), now = Date.now(), installed = isInstalled()): Promise<string[]> {
+  if (p.platform !== 'win32' || !installed || updateSettings(home).mode === 'off') return [];
+  const note = (window: State['window']) => storeState(home, { ...updateState(home), window: { ...updateState(home).window, ...window } });
+  const before = updateState(home), last = before.window ?? {};
+  // Cut short between its two moves, or not put back then: `moving` is the only word of where it lies.
+  if (last.moving) {
+    if (!await versionOf(p) && existsSync(last.moving)) { await clear(p); await move(p, last.moving, windowPath(p)); }
+    note({ moving: undefined });
+  }
+  // A release on its trial may still go back, and the window would then be ahead of it.
+  if (!still() || before.running && now - before.running.at < 45 * 60_000 || before.packaged && now - before.packaged.at < 600_000) return [];
+  const same = last.version === p.version;
+  if (same && now < (last.next ?? 0)) return [];
+  const has = await versionOf(p);
+  if (!has || !newer(p.version, has)) return [];
+  // Before anything is fetched: a window in use costs nothing but this question, once an hour.
+  if ((await look(p)).not) { note({ version: p.version, next: now + hour, ...(same ? {} : { tries: 0 }) }); return []; }
+  const tries = same ? last.tries ?? 0 : 0;
+  note({ version: p.version, tries: tries + 1, next: now + Math.min(6 * 2 ** tries, 7 * 24) * hour });
+  try {
+    const { did, aside } = await put(p, { has, still, moves: moving => note({ moving }) });
+    if (did !== 'installed') return [];
+    // Of those that this step set aside, the one from before is kept.
+    if (last.aside && last.aside !== aside) rmSync(last.aside, { recursive: true, force: true });
+    note({ aside });
+    return [`The window was brought from ${has} to ${p.version}`];
+  } catch (error) {
+    return [`The window stays on ${has}: ${error instanceof Error ? error.message.split('\n')[0] : 'it could not be renewed'}`];
+  } finally { if (await versionOf(p)) note({ moving: undefined }); }
 }
 
 export async function windowCommand(deps: { page(): Promise<void>; gateway(): Promise<void>; say?: (line: string) => void; place?: Place }) {

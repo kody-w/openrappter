@@ -84,6 +84,15 @@ impl Need {
     pub fn is_decision(&self) -> bool { matches!(self.source.as_deref(), Some("decide") | Some(crate::keeper::CARD_SOURCE)) }
     /// Something they asked to be reminded of (clock.rs): it stays until they have seen it, however long they are away.
     pub fn reminds(&self) -> bool { [crate::clock::TIMER, crate::clock::REMINDS].contains(&self.source.as_deref().unwrap_or("")) }
+    /// Whose turn it is, lowest first. Only one card shows at a time, so an old one must not hide one that runs out:
+    /// ten notices and a request from two days ago once stood before three questions that had an hour.
+    fn turn(&self) -> u8 {
+        if self.is_quiet() { return 4; }
+        // Soon over: an approval, a sign-in code, a pairing code. One with a day left can stand in line like the others.
+        if self.is_gateway() && self.expires.is_some_and(|e| e - self.created.unwrap_or(0.0) <= SOON) { return 0; }
+        if self.is_gateway() && self.expires.is_none() && self.opts.len() == 1 { return 3; } // News: nothing waits for its "Got it".
+        if self.is_door() { 1 } else { 2 }
+    }
     /// Shows only when the person opens the box (quiet suggestions and decisions).
     pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
@@ -98,6 +107,8 @@ impl Need {
 /// Where suggestions come from, and how long one lasts (seconds).
 pub const QUIET_SOURCES: [&str; 4] = ["follow-up", "sense", "checkin", "habit"];
 pub const QUIET_LIFE: f64 = 3600.0;
+/// A gateway's card that lives no longer than this (seconds) goes before the others.
+const SOON: f64 = 7200.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct NeedAnswer {
@@ -308,9 +319,9 @@ impl NeedsQueue {
             }
             open.push(n);
         }
-        // A door request has a caller waiting: it goes before older notices; someone waiting comes before a
-        // suggestion; then oldest first.
-        open.sort_by(|a, b| b.is_door().cmp(&a.is_door()).then(a.is_quiet().cmp(&b.is_quiet())).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
+        // Who waits comes first (see `turn`); of those that are soon over the one with the least time, else oldest first.
+        let over = |n: &Need| if n.turn() == 0 { n.expires.unwrap_or(0.0) } else { 0.0 };
+        open.sort_by(|a, b| a.turn().cmp(&b.turn()).then(over(a).total_cmp(&over(b))).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
         self.needs = open;
     }
 

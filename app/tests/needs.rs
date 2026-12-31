@@ -172,6 +172,24 @@ fn a_gateway_card_is_never_answered_moved_or_dropped_by_itself() {
 }
 
 #[test]
+fn a_question_that_runs_out_is_not_hidden_behind_old_news() {
+    let d = temp_dir("turn");
+    let write = |id: &str, body: &str| std::fs::write(d.join(format!("{id}.json")), format!(r#"{{"id":"{id}","title":"{id}",{body}}}"#)).unwrap();
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+    let two = r#""opts":[{"label":"Allow"},{"label":"Not now"}]"#;
+    write("news", r#""v":1,"opts":[{"label":"Got it"}],"source":"update","created":1.0"#);
+    write("door", &format!(r#""v":1,{two},"source":"doors","created":2.0"#));
+    write("asks", &format!(r#""v":1,{two},"source":"task","created":3.0"#));
+    write("post2", &format!(r#""v":1,{two},"source":"publish","created":{},"expires":{}"#, t - 1.0, t + 60.0));
+    write("post1", &format!(r#""v":1,{two},"source":"publish","created":{},"expires":{}"#, t - 2.0, t + 3600.0));
+    write("code", &format!(r#""v":1,"opts":[{{"label":"I approved it"}}],"source":"github-login","created":{t},"expires":{}"#, t + 900.0));
+    write("join", &format!(r#""v":1,"opts":[{{"label":"Got it"}}],"source":"lan","created":{},"expires":{}"#, t - 3.0, t + 86400.0));
+    let q = NeedsQueue::new(Some(d));
+    // The one with a minute left before the one with an hour; a day is time enough to stand in line; a code is no news.
+    assert_eq!(ids(&q.needs), ["post2", "code", "post1", "door", "asks", "join", "news"]);
+}
+
+#[test]
 fn a_press_on_a_gateway_card_is_an_answer_the_gateway_reads() {
     let d = temp_dir("gw2");
     gateway_card(&d, "u1", "");

@@ -100,6 +100,7 @@ pub mod voice;
 pub mod settings;
 pub mod estate;
 pub mod grow;
+pub mod hands;
 pub mod helper_mind;
 pub mod here_mind;
 pub mod feed;

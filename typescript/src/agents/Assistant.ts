@@ -31,6 +31,7 @@ import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
+import { HandedBack, handed, handTool, offering } from './hands.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
@@ -313,10 +314,12 @@ const now = learn.getLoadedAgents();
     let maxRounds = this.config.maxToolRounds ?? 10;
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
+    let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
       signal?.throwIfAborted(); // Stopped: no further call to the model.
       const tools = this.buildTools(history); // Anew for each step: one can have been learned or asked for a moment ago.
+      if (hands.length) tools.unshift(handTool(hands));
 
       let response;
       try {
@@ -335,6 +338,14 @@ const now = learn.getLoadedAgents();
 
       // If the LLM responded with tool calls, execute them
       if (response.tool_calls && response.tool_calls.length > 0) {
+        const hand = hands.length ? handed(response.tool_calls, hands) : undefined;
+        if (hand) {
+          add.undo(); // It comes back with its answer (`recall`), or it was private there.
+          throw new HandedBack(hand.name);
+        }
+        // Once something was done here, giving it away would do it a second time.
+        if (!response.tool_calls.every(tc => this.opens(tc.function.name))) hands = [];
+
         // Add assistant message with tool calls to history
         add(history, {
           role: 'assistant',
@@ -575,8 +586,11 @@ const now = learn.getLoadedAgents();
     return typeof (this.provider as any).chatStream === 'function';
   }
 
-  /** Bring back what was said before, unless this conversation is still in mind. */
-  recall(key: string, history: Pick<Message, 'role' | 'content'>[]): void {
+  /** Bring back what was said before, unless this conversation is still in mind: then only what was `missed`, answered elsewhere since. */
+  recall(key: string, history: Pick<Message, 'role' | 'content'>[], missed: Pick<Message, 'role' | 'content'>[] = []): void {
+    const mind = this.conversations.get(key);
+    if (mind && mind.length > 1) { mind.push(...missed.map(m => ({ ...m }))); return; }
+    this.conversations.delete(key); // Nothing in it but who it is: its only question was given back.
     // The first entry is the system prompt, written anew for every message.
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
   }
@@ -586,17 +600,17 @@ const now = learn.getLoadedAgents();
    * that: others can be asking in the same conversation.
    */
   private adder(key: string, signal?: AbortSignal) {
-    if (!signal) return (list: Message[], message: Message) => { list.push(message); };
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const run = Symbol('run');
-    signal.addEventListener('abort', () => {
+    const undo = () => {
       const list = this.conversations.get(key);
       for (let at = (list?.length ?? 0) - 1; at >= 0; at--) if ((list![at] as Message & Tagged)[ofRun] === run) list!.splice(at, 1);
-    }, { once: true });
-    return (list: Message[], message: Message) => {
-      signal.throwIfAborted();
-      list.push(Object.assign(message, { [ofRun]: run }));
     };
+    signal?.addEventListener('abort', undo, { once: true });
+    return Object.assign((list: Message[], message: Message) => {
+      signal?.throwIfAborted();
+      list.push(Object.assign(message, { [ofRun]: run }));
+    }, { undo });
   }
 
   /** A shorter list in the place of `old`, unless the conversation has gone back or on without it. */
@@ -699,7 +713,8 @@ const now = learn.getLoadedAgents();
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
       // A rappter thinks with what this chat thinks with, and stops with it.
-      const result = await (agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
+      // What the window can do is for this chat to give back, not for whoever is asked in turn.
+      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : agent.execute(params));
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

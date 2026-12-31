@@ -71,6 +71,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 | Python library and CLI: `raptr needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
 | Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `raptr needs install-claude-hook` | `python/openrappter/needs.py` |
 | iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card; `all` (or `approve all`, `all 2`) gives one choice to every open card that was texted, except cards that delete something | `python/openrappter/imessage/service.py` |
+| Dashboard: the page "Waiting for you", and a notice on every other page. A question that is over stays in its place until the page is left, so no button moves under the pointer, and a click within half a second of the page changing its shape does not count; before it answers, the page reads the card again and answers only the one that was read | `typescript/ui/src/components/waiting.ts` |
 | TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |
 
 ## Telling the person (notify hook)
@@ -79,6 +80,10 @@ Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY
 once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
 your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
 `raptr needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
+A notifier listens for as long as the question looks open to the person: until the card's `expires`, and without one for as
+long as the phone takes a reply. One that stops earlier loses an answer nobody then knows of. It stops when
+`<id>.answer.json` holds a numbered choice, when the card is gone, or when its `expires` has passed. Read the card again
+each time: `expires` can be moved forward to now.
 On Windows a `.mjs`, `.cjs` or `.js` notifier is run by Node and a `.ps1` by PowerShell, within that machine's own script
 policy: where unsigned scripts are blocked, use a Node script. A `.cmd` or `.bat` file cannot be a notifier.
 Notifier stdout and nonnumeric replies passed to `needs answer` are kept as private

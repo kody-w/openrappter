@@ -1332,6 +1332,15 @@ ensure_build_tools() {
 
 # ── npm Global Install ─────────────────────────────────────
 install_via_npm() {
+    # The app only brings what is missing. One that npm put beside this Node.js stays as it is, whatever its version.
+    local there
+    if [[ "${OPENRAPPTER_ONLY_IF_MISSING:-0}" == "1" ]]; then
+        there="$(npm config get prefix 2>/dev/null)/bin/openrappter"
+        if [[ -e "$there" ]]; then
+            ui_success "openrappter binary found at $there"
+            return 0
+        fi
+    fi
     ui_info "Installing openrappter via npm (global)"
 
     # Determine version spec
@@ -1372,19 +1381,16 @@ install_via_npm() {
     if [[ "${PATH%%:*}" == "$INSTALL_DIR/node/bin" ]]; then
         ensure_path "$INSTALL_DIR/node/bin"
     fi
-    # Verify binary is on PATH
-    if command -v openrappter &>/dev/null; then
-        ui_success "openrappter binary found on PATH"
+    # Its place is always named: whoever started this may not have Node.js on the path (an app opened by a click).
+    local npm_bin_dir
+    npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin"
+    if [[ -x "$npm_bin_dir/openrappter" ]]; then
+        [[ ":$PATH:" == *":$npm_bin_dir:"* ]] || ensure_path "$npm_bin_dir"
+        ui_success "openrappter binary found at $npm_bin_dir/openrappter"
+    elif command -v openrappter &>/dev/null; then
+        ui_success "openrappter binary found at $(command -v openrappter)"
     else
-        # Check npm global bin directory
-        local npm_bin_dir
-        npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin"
-        if [[ -x "$npm_bin_dir/openrappter" ]]; then
-            ensure_path "$npm_bin_dir"
-            ui_success "openrappter binary found at $npm_bin_dir/openrappter"
-        else
-            ui_warn "openrappter binary not found on PATH — you may need to restart your shell"
-        fi
+        ui_warn "openrappter binary not found on PATH — you may need to restart your shell"
     fi
 }
 

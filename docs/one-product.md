@@ -73,7 +73,8 @@ Read in the code of both, not yet run.
 - **Four things the gateway drops without a word:** the key that keeps a question from being answered twice, whether the person sits here, the picture of the window in front, and which rappter is meant.
 - **A gateway with a password** refuses the window, which sends none.
 - **Private stays home.** The app promises that a password or a bank number goes to no account. From this step on the gateway has to keep that promise, before the window asks it anything. It may not get weaker on the way.
-- **The app's hands:** files, calendar, mail, forms and buttons, with the permissions a Mac asks for. The gateway runs them or has its own.
+- **The app's hands:** files, calendar, mail, forms and buttons, with the permissions a Mac asks for. The window tells them with each question (`hands`), and the
+  gateway gives the question back when it needs one. So they stay where the permissions and the private gate are, until the gateway runs them itself.
 - **Without an AI** the window still tells the time, takes notes and answers what it knows. That stays so, from the gateway.
 
 ### What is copied in step 4
@@ -90,7 +91,7 @@ starts with the computer. Both programs already use the same names in `~/.openra
 | 4.x program for the terminal on a Mac | is overwritten, without a copy to go back to | cannot keep the old one, which is gone by the time it starts. The way back is to fetch 4.27.0 again from its release; the note of the release says how |
 | 4.x on Windows and Linux | only prints that there is something newer | the page for the download says how; nobody is told by the program |
 | 3.x from the installer | builds beside, checks, goes back by itself | comes this way |
-| 3.x from npm | is told to run the installer again | the same |
+| 3.x from npm | is told to run the installer again | the same, once. From then on `raptr update` takes releases, and goes back by itself |
 
 **Going back brings the data back too,** because step 4 only copies: the old app finds its own files as it left them. What was said since stays with the
 gateway. The copied originals are not cleared before the owner says so.

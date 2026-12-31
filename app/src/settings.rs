@@ -9,6 +9,9 @@ pub fn read(home: &Path) -> Map<String, Value> {
     std::fs::read(file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
+/// There, but not to be read: what somebody chose in it is not known.
+pub fn unreadable(home: &Path) -> bool { std::fs::read(file(home)).is_ok_and(|b| !serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object())) }
+
 pub fn get(home: &Path, key: &str) -> Option<Value> { read(home).get(key).cloned() }
 
 /// Set one key (None takes it away). Written whole or not at all: a failed write says so and leaves no temp file;

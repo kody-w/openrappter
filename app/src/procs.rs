@@ -74,7 +74,7 @@ pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
     // The Windows Store Python stub can start and then fail to start the real Python under load
     // (exit 101, "Unable to create process using ..."). Nothing ran, so run it again a few times.
     for n in 0..5u64 {
-        let out = run_once(cmd, limit)?;
+        let out = run_known(cmd, limit, |_| {})?;
         let refused = cfg!(windows) && out.status.code() == Some(101) && out.stdout.is_empty()
             && out.stderr.starts_with(b"Unable to create process using");
         if !refused || n == 4 { return Some(out); }
@@ -102,8 +102,10 @@ pub fn run_within_input(cmd: &mut Command, input: &[u8], limit: Duration) -> Opt
     }
 }
 
-fn run_once(cmd: &mut Command, limit: Duration) -> Option<Output> {
+/// The same, once, and `known` hears its number as soon as it runs: for work that goes on when this program is closed.
+pub fn run_known(cmd: &mut Command, limit: Duration, known: impl FnOnce(u32)) -> Option<Output> {
     let mut child = spawn_again(own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    known(child.id());
     let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);
     let out = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });
     let err = std::thread::spawn(move || { let mut b = vec![]; let _ = se.read_to_end(&mut b); b });

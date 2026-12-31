@@ -26,10 +26,11 @@ __manifest__ = {
     "category": "productivity",
 }
 
-WINDOW = "openrappter-app"
+WINDOW = ("openrappter-app", "window-openrappter-app")  # Its talk, and the same one as the gateway keeps it.
 
-def folder(home):
-    """Where the talks of this home lie: the person's own in OpenRappter's folder, another raptr's in one of its own."""
+def folders(home):
+    """Where the talks of this home lie: the person's own in OpenRappter's folder, and what stayed on this computer beside
+    the gateway in one apart (src/transcript.rs, `mine`); another raptr's in one of its own."""
     mind = os.path.dirname(os.path.dirname(home))
     try:
         with open(os.path.join(mind, "me.guid"), encoding="utf-8") as f:
@@ -37,7 +38,9 @@ def folder(home):
     except OSError:
         me = ""
     here = os.path.basename(home)
-    return os.path.join(os.path.dirname(mind), "transcripts") if here == me else os.path.join(mind, "synapse", "talks", here, "transcripts")
+    def talks(who):
+        return os.path.join(mind, "synapse", "talks", who, "transcripts")
+    return [os.path.join(os.path.dirname(mind), "transcripts"), talks("private")] if here == me else [talks(here)]
 
 
 def gate(home):
@@ -54,10 +57,10 @@ def local(stamp):
         return None
 
 
-def pairs(where, rules):
+def pairs(places, rules):
     """Every question with its answer, the private ones left out: (when, asked, answered, in the window, which talk)."""
     out, seen, kept_back = [], set(), 0
-    for path in sorted(glob.glob(os.path.join(where, "*.json"))):
+    for path in sorted(p for where in places for p in glob.glob(os.path.join(where, "*.json"))):
         try:
             with open(path, encoding="utf-8") as f:
                 turns = json.load(f).get("turns") or []
@@ -136,7 +139,7 @@ class PastTalksAgent(BasicAgent):
         except Exception:
             return json.dumps({"status": "error", "message": "I can't look through the talks just now."})
         roots, marks = rules.roots, rules.marks
-        all_, private = pairs(folder(home), rules)
+        all_, private = pairs(folders(home), rules)
         gone = forgotten(home)
 
         def is_gone(when, asked, answered):

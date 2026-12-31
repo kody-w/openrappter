@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { delimiter, dirname } from 'node:path';
 import type { Command } from 'commander';
 import { check, realDeps, rollbackNow, short, tried as triedHere, update, updateSettings, updateState } from '../update/index.js';
+import { packageNews, packageRoot, realShop } from '../update/package.js';
 import { homeDir } from '../lan/peers.js';
 import { gatewaysNode } from './gateway.js';
 
@@ -40,6 +41,7 @@ export function registerUpdateCommand(program: Command): void {
         process.exitCode = done.status === 'rolled-back' ? 0 : 1;
         return;
       }
+      if (opts.check && packageRoot()) return console.log((await packageNews(home, realShop(deps.database))).message);
       if (opts.check) {
         const found = await check(home, undefined, opts.to);
         const { channel, mode } = updateSettings(home);

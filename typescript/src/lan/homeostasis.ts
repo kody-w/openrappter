@@ -22,6 +22,7 @@ import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { keepWindow } from '../cli/window.js';
 import { updateSettings } from '../update/state.js';
 import { askPack, tendAll } from '../builder/watch.js';
 
@@ -169,7 +170,9 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: raptr update --check']));
+    const spare = v.memoryGB >= updateSettings(home).minFreeGB;
+    record('update', [...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
+      ...await keepWindow(home, () => spare && !v.active && !busy() && !opts.stopped?.()).catch(() => ['Check the window: raptr window'])]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {

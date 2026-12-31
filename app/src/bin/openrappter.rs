@@ -690,7 +690,9 @@ mod win {
 
     struct App { creature: Driver, open: bool, shown: String, parts: Vec<H>, edit: H, big: H, small: H, hwnd: H, tip: String,
         /// The keys that are held to talk (senses.rs, `follow_keys`), whether they are this program's, and where the words appear.
-        keys: std::sync::mpsc::Sender<(TalkMode, bool)>, mine: bool, line: H, held: bool }
+        keys: std::sync::mpsc::Sender<(TalkMode, bool)>, mine: bool, line: H, held: bool,
+        /// The card its buttons were drawn for.
+        card: Option<openrappter::needs::Need> }
     impl App {
         /// Its line, naming the keys only when they are its own: another program may have them.
         fn says(&self, line: &str) -> String { let l = plain(&for_this_device(line)); if self.mine { l } else { l.replace("Hold Ctrl, Alt and Space", "Press Talk") } }
@@ -731,9 +733,14 @@ mod win {
     /// Draw what the creature wants seen: a card that needs an answer, or (after a click on the icon) its line and
     /// a box to type in. Called whenever the creature says something changed.
     fn refresh(a: &mut App, focus: bool) {
-        let v = a.creature.view();
-        let tip = if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
+        let mut v = a.creature.view();
+        openrappter::steady::renew(&mut v, a.card.as_ref(), !focus && unsafe { IsWindowVisible(a.hwnd) } != 0);
+        // U1 (steady.rs): another card does not take the place of the one they are looking at while that one still waits.
+        let on = a.card.as_ref().is_some_and(|c| v.waiting.contains(&c.id) && v.need.as_ref().is_some_and(|n| n.id != c.id));
+        let held = on && !focus && unsafe { IsWindowVisible(a.hwnd) } != 0;
+        let tip = if held { "OpenRappter: another card waits behind this one" } else if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
+        if held { return; }
         // The words appear as they are heard: only that line changes, so the button under it can be pressed meanwhile.
         let hearing = v.posture == Posture::Listening && v.need.is_none();
         let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), if hearing { "" } else { &v.line }, a.open, v.accepts_input, v.posture);
@@ -742,7 +749,7 @@ mod win {
         if std::env::var("OPENRAPPTER_SAY_CARD").is_ok() { println!("card: {:?}: {}", v.posture, v.need.as_ref().map_or_else(|| a.says(&v.line), |n| for_this_device(&n.title))); }
         let keep = typed(a);
         for p in a.parts.drain(..) { unsafe { DestroyWindow(p); } }
-        a.shown = key; a.edit = 0; a.line = 0;
+        a.shown = key; a.edit = 0; a.line = 0; a.card = v.need.clone();
         if v.need.is_none() && !a.open { unsafe { ShowWindow(a.hwnd, SW_HIDE); } return; }
         let mut y = px(20);
         if let Some(n) = &v.need {
@@ -776,6 +783,12 @@ mod win {
         }
     }
 
+    /// The card a press is for: the one that was drawn, while it still waits.
+    fn on_screen(a: &App) -> Option<openrappter::needs::Need> {
+        let v = a.creature.view();
+        openrappter::steady::meant(a.card.as_ref(), v.need.as_ref(), &v.waiting)
+    }
+
     fn send_typed(a: &mut App) {
         let text = typed(a).trim().to_string();
         if text.is_empty() { return; }
@@ -800,12 +813,13 @@ mod win {
                 WM_COMMAND if (w & 0xffff) == TALK => { let _ = a.keys.send((TalkMode::Ask, true)); let _ = a.keys.send((TalkMode::Ask, false)); done = true; }
                 WM_COMMAND if (w & 0xffff) == SEND => { send_typed(a); done = true; }
                 WM_COMMAND if (w & 0xffff) >= 100 => {
-                    if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get((w & 0xffff) - 100) { a.creature.send(CreatureEvent::Answer(n.clone(), o.clone())); } }
+                    if let Some(n) = on_screen(a) { if let Some(o) = n.opts.get((w & 0xffff) - 100) { a.creature.send(CreatureEvent::Answer(n.clone(), o.clone())); } }
                     done = true;
                 }
                 // The X means "not now": a card steps aside and nothing is answered; the typing box just closes.
                 WM_CLOSE => {
-                    match a.creature.view().need { Some(n) => a.creature.send(CreatureEvent::Later(n)), None => { a.open = false; a.creature.send(CreatureEvent::DismissLine); } }
+                    let v = a.creature.view();
+                    match openrappter::steady::put_away(a.card.as_ref(), v.need.as_ref(), &v.waiting) { Some(n) => a.creature.send(CreatureEvent::Later(n)), None => { a.open = false; a.creature.send(CreatureEvent::DismissLine); } }
                     refresh(a, false); done = true;
                 }
                 _ => {}
@@ -857,7 +871,7 @@ mod win {
             let mine = RegisterHotKey(hwnd, 1, 0x4000 | 2 | 1, 0x20) != 0;
             if !mine { super::log_line("another program has Ctrl, Alt and Space"); }
             if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
-            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false }); });
+            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false, card: None }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, 0, 0, 0) > 0 {

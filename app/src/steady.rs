@@ -4,6 +4,8 @@
 //! person acts (a press, a typed ask, opening or closing the box); until then it is counted and the icon shows "+N".
 //! U6: `bench/ready.sh` writes `~/.openrappter/ready.json`; a failed check marks the icon and names the failures.
 
+use crate::creature::CreaturePresentation;
+use crate::needs::Need;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -15,6 +17,31 @@ pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: boo
     if !visible || asked_for_it || acted_recently || shown == next { return false; }
     // A different card would take the place of one on screen, or of anything the person pinned.
     shown.is_some() || pinned
+}
+
+/// The card a press or a "not now" is meant for: the one that was drawn, never the one that took its place meanwhile.
+/// None when none was drawn, or when it is over: then the press does nothing. `now` is the card that would be drawn next.
+pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {
+    shown.filter(|s| now.is_some_and(|n| n.id == s.id) || waiting.contains(&s.id)).cloned()
+}
+
+/// A sign-in without its code helps nobody. While the person looks at the app's own card and its words change, it is drawn
+/// again in its place; the card before it goes on waiting, so no "Allow" comes up where "Cancel sign-in" just was.
+pub fn renew(view: &mut CreaturePresentation, shown: Option<&Need>, looking: bool) {
+    if !looking || !outdated(shown, view.own.as_ref()) { return; }
+    if let Some(own) = view.own.clone() { view.line = own.title.clone(); view.need = Some(own); }
+}
+
+/// The app's own card says something else now than when it was drawn.
+fn outdated(shown: Option<&Need>, own: Option<&Need>) -> bool {
+    let words = |n: &Need| (n.title.clone(), n.opts.iter().map(|o| (o.label.clone(), o.action.clone())).collect::<Vec<_>>());
+    shown.zip(own).is_some_and(|(s, o)| s.id == o.id && words(s) != words(o))
+}
+
+/// The card that Escape or the X puts away. None while no card asks to be shown, as during a talk: then only the panel
+/// closes, and the card that stood there comes back after it.
+pub fn put_away(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {
+    now.and_then(|_| meant(shown, now, waiting))
 }
 
 /// The last `ready.sh` result: None when there is none or it is older than `stale`.
@@ -98,6 +125,22 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(health(&d, Duration::from_millis(5)), None);
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_press_is_for_the_card_that_was_drawn() {
+        let card = |id: &str| Need::new(id, id, vec![crate::needs::NeedOption::new("Allow")]);
+        let (a, b, both) = (card("a"), card("b"), ["b".to_string(), "a".to_string()]);
+        let id = |n: Option<Need>| n.map(|n| n.id);
+        assert_eq!(id(meant(Some(&a), Some(&a), &both)).as_deref(), Some("a"));
+        assert_eq!(id(meant(Some(&a), Some(&b), &both)).as_deref(), Some("a"), "b moved in front while a was on screen");
+        assert_eq!(meant(Some(&a), Some(&b), &both[..1]), None, "a is over: b was not what the person pressed");
+        assert_eq!(meant(None, Some(&b), &both), None, "nothing was drawn yet");
+        // While it talks no card is due: a click elsewhere closes the panel, and a comes back afterwards.
+        assert_eq!(put_away(Some(&a), None, &both), None);
+        assert_eq!(id(put_away(Some(&a), Some(&b), &both)).as_deref(), Some("a"));
+        // One of the app's own cards stands in no queue: while it is the one to show, the press is its.
+        assert_eq!(id(meant(Some(&a), Some(&a), &[])).as_deref(), Some("a"));
     }
 
     #[test]

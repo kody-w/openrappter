@@ -256,6 +256,7 @@ fn health_answers_while_a_long_chat_runs() {
 #[test]
 fn chats_are_kept_as_the_file_a_brainstem_exports() {
     let r = rig("kept", 4, 2000);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap(); // Where its own talks lie when it is apart.
     for w in ["one", "two"] { post(r.port, json!({"user_input": w, "session_id": "work"})); }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(r.home.join("transcripts/work.json")).unwrap()).unwrap();
     let turns: Vec<_> = v["turns"].as_array().unwrap().iter().map(|t| (t["role"].as_str().unwrap(), t["content"].as_str().unwrap())).collect();
@@ -302,6 +303,7 @@ fn an_empty_question_wakes_no_mind_and_gets_the_brainstems_own_words() {
 #[test]
 fn the_same_send_twice_is_answered_once() {
     let r = rig("once", 4, 5000);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap(); // Where its own talks lie when it is apart.
     let ask = json!({"user_input": "remember milk", "session_id": "s", "idempotency_key": "k1"});
     // Both at the same moment, as a phone does when the line drops: one of them does the work, both get the answer.
     let p = r.port;

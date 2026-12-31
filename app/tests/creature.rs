@@ -513,3 +513,47 @@ fn what_is_said_over_the_answer_is_the_next_question_and_stop_is_only_quiet() {
     let quiet = state.send(Ev::CutIn("".into()));
     assert!(quiet.contains(&E::StopVoice) && !quiet.iter().any(|e| matches!(e, E::Chat(..))), "{quiet:?}");
 }
+
+/// steady.rs asks this to know whether the card on screen can still be answered.
+#[test]
+fn a_card_still_waits_while_it_talks_and_behind_another() {
+    let card = |id: &str| Need::new(id, id, vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
+    let mut state = ready();
+    state.send(Ev::NeedsChanged(vec![card("b"), card("a")]));
+    assert_eq!(state.presentation.waiting, ["b", "a"]);
+    state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
+    assert!(state.presentation.need.is_none() && state.presentation.waiting == ["b", "a"]);
+    state.send(Ev::Later(card("a")));
+    assert_eq!(state.presentation.waiting, ["b"]);
+    let (mut signing, _) = signing_in();
+    signing.send(Ev::NeedsChanged(vec![card("b")]));
+    assert_eq!(signing.presentation.waiting, ["b", "creature:signing-in"], "its own card can be pressed too");
+}
+
+#[test]
+fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed() {
+    use openrappter::steady::{hold, meant, renew};
+    let other = Need::new("b", "b", vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
+    // "I can't think yet": Sign in works, whatever came before it meanwhile.
+    let mut hungry = ready_with(self::hungry());
+    let drawn = hungry.presentation.need.clone().unwrap();
+    assert_eq!(drawn.id, "creature:mind");
+    hungry.send(Ev::NeedsChanged(vec![other.clone()]));
+    let now = &hungry.presentation;
+    assert_eq!(now.need.as_ref().unwrap().id, "b");
+    assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
+    assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
+    // A card drawn before its code came is drawn again with it, in its own place: nothing else comes under the pointer.
+    let mut state = ready_with(self::hungry());
+    let id = effect_id(&state.send(Ev::SignIn));
+    let early = state.presentation.need.clone().unwrap();
+    state.send(Ev::NeedsChanged(vec![other]));
+    let seen = |state: &CreatureStateMachine, shown: &Need, looking| { let mut v = state.presentation.clone(); renew(&mut v, Some(shown), looking); v.need.unwrap() };
+    assert_eq!(seen(&state, &early, true).id, "b", "nothing changed yet, so stillness decides");
+    state.send(Ev::LoginStarted(id, Ok(code())));
+    let late = seen(&state, &early, true);
+    assert!(late.id == early.id && late.title.contains("ABCD-1234"), "{late:?}");
+    assert_eq!(seen(&state, &early, false).id, "b", "nobody looks: the first in line is shown");
+    let next = seen(&state, &late, true);
+    assert!(next.id == "b" && hold(true, false, false, false, Some(&late.id), Some(&next.id)), "drawn once, then still");
+}

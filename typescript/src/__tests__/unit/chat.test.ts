@@ -299,7 +299,7 @@ describe('chat auto-auth', () => {
     expect([await chat('Cron list', mockRegistry), unanswered()]).toEqual([expect.stringContaining('not running'), true]);
   });
 
-  it('should re-auth on 404 auth error when TTY available', async () => {
+  it('should re-auth when the sign-in is refused and somebody is there', async () => {
     const mockDeviceCodeLogin = vi.fn().mockResolvedValue('ghu_new_token');
     const mockChangeEnv = vi.fn().mockResolvedValue(undefined);
     const mockLoadEnv = vi.fn().mockResolvedValue({});
@@ -319,7 +319,7 @@ describe('chat auto-auth', () => {
       CopilotProvider: class {
         async chat() {
           callCount++;
-          if (callCount === 1) throw new Error('HTTP 404 - not found');
+          if (callCount === 1) throw new Error('HTTP 401 unauthorized');
           return { content: 'Success after re-auth!' };
         }
       },
@@ -365,7 +365,7 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('expired or invalid');
+      expect(parsed.response).toContain('did not accept your sign-in');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
@@ -396,10 +396,36 @@ describe('chat auto-auth', () => {
       const result = await chat('hello', mockRegistry);
       const parsed = JSON.parse(result);
       expect(parsed.status).toBe('error');
-      expect(parsed.response).toContain('raptr onboard');
+      expect(parsed.response).toContain('raptr login');
     } finally {
       Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
     }
+  });
+
+  it('does not ask for a sign-in when a model is gone', async () => {
+    const login = vi.fn();
+    vi.doMock('../../providers/copilot-auth.js', () => ({ deviceCodeLogin: login }));
+    vi.doMock('../../copilot-check.js', () => ({ saveDeviceLogin: vi.fn(), hasCopilotAvailable: vi.fn().mockResolvedValue(true), resolveGithubToken: vi.fn().mockResolvedValue('ghu_good') }));
+    vi.doMock('../../providers/copilot.js', () => ({ CopilotProvider: class { async chat() { throw new Error('Copilot API error: HTTP 404 \u2014 no such model'); } } }));
+    vi.stubEnv('OPENRAPPTER_MODEL', 'old-model');
+    const origIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    try {
+      const { chat } = await import('../../chat.js');
+      const said = await chat('hello', mockRegistry);
+      expect(login).not.toHaveBeenCalled();
+      expect(said).toContain('HTTP 404'); expect(said).toContain('old-model');
+    } finally {
+      vi.unstubAllEnvs();
+      Object.defineProperty(process.stdin, 'isTTY', { value: origIsTTY, configurable: true });
+    }
+  });
+
+  it('knows a refused sign-in from everything else', async () => {
+    const { CopilotAccessDenied, signInRefused } = await import('../../providers/copilot-token.js');
+    for (const [error, is] of [[new CopilotAccessDenied('x'), true], [new Error('Copilot API error: HTTP 401 \u2014 bad'), true], [new Error('Copilot API error: HTTP 403'), true],
+      [new Error('Copilot token exchange failed: HTTP 503'), false], [new Error('Copilot API error: HTTP 500 \u2014 upstream said HTTP 401'), false], [new Error('Copilot API error: HTTP 404'), false],
+      [new Error('The local model did not answer: HTTP 401'), false], [new Error('file 403.txt is missing'), false], ['HTTP 401', true]] as const) expect([String(error), signInRefused(error)]).toEqual([String(error), is]);
   });
 
   it('greets with what works meanwhile, while the AI service is closed', async () => {

@@ -371,7 +371,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         const errMsg = (err as Error).message || 'Unknown error';
         console.error(`${EMOJI} iMessage reply error:`, errMsg);
 
-        if (/(?:401|403|Copilot token|does not have Copilot)/i.test(errMsg)) {
+        const { signInRefused } = await import('./providers/copilot-token.js');
+        if (signInRefused(err)) {
           // ── Self-healing: auto-refresh token, or send device code via iMessage ──
           try {
             log(`${EMOJI} Auth error detected — attempting auto-refresh…`);
@@ -405,7 +406,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
                 });
                 log(`${EMOJI} iMessage → ${incoming.conversationId}: (retry) ${retryReply.slice(0, 80)}…`);
                 return; // Success — skip error message
-              } catch {
+              } catch (error) {
+                if (!signInRefused(error)) throw error; // GitHub is out: a new sign-in would not help.
                 log(`${EMOJI} Token refresh failed — falling back to device code flow`);
               }
             }

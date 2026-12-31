@@ -278,12 +278,12 @@ export class RappterSoul {
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
   private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
-    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent, besideIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent, besideIn, namedIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
     const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
     const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
     // What it used lately comes along from what lies beside it. The files stay where they are.
-    const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
-    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key)) own.set(key, agent);
+    const late = beside ? [...new Set([...namedIn(beside.folder, beside.files, this.traitsNow().basic), ...lately(this.home, beside.files, MOST_LATELY)])] : [];
+    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !['Beside', 'Skill', 'HandOff'].includes(key)) own.set(key, agent);
     for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
@@ -311,8 +311,8 @@ export class RappterSoul {
     }
     const { modelUnavailable } = await import('./later.js');
     // To look among the others is no work and asks for nothing: what is found there does. Without a model it is not there, for it takes thinking.
-    const rest = beside?.files.filter(file => !late.includes(file)) ?? [];
-    const looks = rest.length ? kept(new Map<string, BasicAgent>([['Beside', new BesideAgent(beside!.folder, rest, agents => counted(within(noting(agents, this.home), traits.limits, this.asker)))]]), traits.limits) : [];
+    // It knows also those that came along, so that what worked once works again.
+    const looks = beside?.files.length ? kept(new Map<string, BasicAgent>([['Beside', new BesideAgent(beside.folder, beside.files, agents => counted(within(noting(agents, this.home), traits.limits, this.asker)))]]), traits.limits) : [];
     thinker.setAgents(new Map([...looks, ...counted(tools)]));
     let answered: { content: string; agentLogs: string[] };
     try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`, asking.getStore()?.signal); }

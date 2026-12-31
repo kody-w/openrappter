@@ -464,6 +464,21 @@ class ${name}(BasicAgent):
     expect(readFileSync(ran, 'utf8')).toBe('TrainTicket Weather Two ');
   }, 90_000);
 
+  it('loses nothing to a name that is there twice, and keeps what works without AI', async () => {
+    const { manager, soul } = await make(), say = async (args: object) => { answers.push(call(args), { content: 'Ok.' }); await soul.invoke('Do it'); return told(-1); };
+    writeFileSync(join(more, 'video1_agent.py'), file('Video1', 'x', `'v1'`)); writeFileSync(join(more, 'video_1_agent.py'), file('Video01', 'x', `'v 1'`));
+    expect(await say({ use: 'video_1_agent', input: {} })).toBe('v 1'); expect(await say({ use: 'video1_agent', input: {} })).toBe('v1');
+    // The same name as one that is carried, or as this tool itself: each is still to be had, and none takes a place.
+    writeFileSync(join(more, 'other_agent.py'), file('Good', 'x', `'the other'`)); writeFileSync(join(more, 'beside_agent.py'), file('Beside', 'x', `'not the tool'`));
+    for (let n = 0; n < 2; n++) { expect(await say({ use: 'other', input: {} })).toBe('the other'); expect(await say({ use: 'beside_agent', input: {} })).toBe('not the tool'); }
+    // A remark is no order, and what stands beside an empty "input" is not lost.
+    expect(await say({ use: 'train_ticket_agent', reason: 'to read what goes in' })).toContain('Nothing was done yet');
+    expect(await say({ use: 'train_ticket_agent', input: {}, place: 'Rome' })).toBe('done with Rome');
+    writeFileSync(join(dir, 'estate', 'used.json'), '{}'); manager.traits('x', { basic: 'TrainTicket place=Oslo' });
+    process.env.OPENRAPPTER_LOCAL_URL = 'http://127.0.0.1:9/v1';
+    expect((await soul.invoke('What now?')).result).toContain('done with Oslo');
+  }, 90_000);
+
   it('says no more than services allow, and looking is no work that was done', async () => {
     for (let n = 0; n < 60; n++) writeFileSync(join(more, `a_rather_long_name_for_number_${n}_agent.py`), file(`N${n}`, 'x'));
     const { soul } = await make();

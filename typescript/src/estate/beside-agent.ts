@@ -1,5 +1,5 @@
 // What a rappter has and does not carry (its `more` folder): it finds one of them, reads what goes in, and uses it. What it used lately it carries.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { agentsIn } from '../agents/python.js';
@@ -26,11 +26,16 @@ export function besideIn(agentsDir: string, home: string): { folder: string; fil
   const ours = agentsDir.startsWith(join(home, 'rappters') + sep) && basename(agentsDir) === 'agents' && existsSync(folder);
   return { folder, files: ours ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name)).sort() : [] };
 }
+/** Those of them that have the tool this line begins with, as in "Price red boat": what a rappter does without AI is always there. */
+export function namedIn(folder: string, files: string[], line = ''): string[] {
+  const tool = /^\s*(?:(?:please|run|use|call)\s+)*([\w-]+)/i.exec(line)?.[1].toLowerCase();
+  return tool ? files.filter(file => { try { const text = readFileSync(join(folder, file), 'utf8').toLowerCase(); return text.includes(`'${tool}'`) || text.includes(`"${tool}"`); } catch { return false; } }) : [];
+}
 
 export class BesideAgent extends BasicAgent {
   /** `wrap`: the limits of this rappter, so that what lies beside asks and is left out as what it carries. */
   constructor(private readonly folder: string, private readonly files: string[], private readonly wrap: (agents: Map<string, BasicAgent>) => Map<string, BasicAgent>) {
-    super('Beside', { name: 'Beside', description: `You have ${files.length} more tools that are not in your list. Look here before you say that you cannot do something. First "find" with a few words, then "use" with its name to read what goes in, then "use" with "input". They are: ${some(files)}.`,
+    super('Beside', { name: 'Beside', description: `You have ${files.length} more tools beside your list. Look here before you say that you cannot do something. First "find" with a few words, then "use" with its name to read what goes in, then "use" with "input". They are: ${some(files)}.`,
       parameters: { type: 'object', properties: {
         find: { type: 'string', description: 'What it should do or be called, in a few words' },
         use: { type: 'string', description: 'The name of one, as "find" gave it' },
@@ -45,7 +50,7 @@ export class BesideAgent extends BasicAgent {
   }
   async perform({ find, use, input, _context, ...flat }: Record<string, unknown>): Promise<string> {
     if (typeof use !== 'string' || !use.trim()) return typeof find === 'string' && find.trim() ? this.find(find) : say('error', { message: 'Say what to find, or which one to use.' });
-    const [name, which] = use.split('/'), file = this.files.find(one => plain(one) === plain(name));
+    const [name, which] = use.split('/'), exact = name.trim().toLowerCase().replace(/\.py$/, ''), file = this.files.find(one => basename(one, '.py').toLowerCase() === exact) ?? this.files.find(one => plain(one) === plain(name));
     if (!file) return say('error', { message: `None of them is called ${use}. Find it first.` });
     const inIt = await agentsIn(this.folder, [file]), agents = [...this.wrap(inIt).values()];
     if (!inIt.size) return say('error', { message: `${file} cannot be used here.` });
@@ -55,8 +60,10 @@ export class BesideAgent extends BasicAgent {
     if (!agent) return say('success', { found: agents.map(says), message: 'There are several in that file. Nothing was done yet: use one of these names.' });
     let given = input;
     if (typeof given === 'string') try { given = JSON.parse(given); } catch { /* Told below. */ }
-    if (given === undefined || given === null) given = Object.keys(flat).length ? flat : undefined; // What goes in was not put into "input".
-    if (given === undefined) return say('success', { ...says(agent), message: 'Nothing was done yet. Use it again with "input".' });
+    // What goes in may stand beside "input" instead of in it. Only what this tool knows counts: a remark is no order.
+    const known = Object.fromEntries(Object.entries(flat).filter(([key]) => Object.hasOwn((agent.metadata.parameters as { properties?: object } | undefined)?.properties ?? {}, key)));
+    if (Object.keys(known).length && (given === undefined || given === null || typeof given === 'object' && !Array.isArray(given))) given = { ...known, ...given as object | undefined };
+    if (given === undefined || given === null) return say('success', { ...says(agent), message: 'Nothing was done yet. Use it again with "input".' });
     if (typeof given !== 'object' || Array.isArray(given)) return say('error', { message: 'Nothing was done: "input" is one JSON object.', ...says(agent) });
     return agent.execute(given as Record<string, unknown>);
   }

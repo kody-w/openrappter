@@ -261,8 +261,12 @@ export function registerEstateCommand(program: Command): void {
       // A limit on a tool that is spelled wrong would hold nothing back, and nobody would know.
       const tools = [...(o.without ? unless(o.without) : []), ...(o.askFirst ? unless(o.askFirst) : [])].filter(t => t !== EVERYBODY);
       if (tools.length) {
-        const has = new Set(['Skill', 'HandOff']);
-        for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) for (const [key, a] of await agentsIn(c.agentsDir)) has.add(a.metadata.name ?? key);
+        const has = new Set(['Skill', 'HandOff']), { besideIn } = await import('../estate/beside-agent.js');
+        for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) {
+          const beside = besideIn(c.agentsDir, homeDir());
+          if (beside.files.length) has.add('Beside');
+          for (const agents of [await agentsIn(c.agentsDir), await agentsIn(beside.folder, beside.files)]) for (const [key, a] of agents) has.add(a.metadata.name ?? key);
+        }
         for (const c of mine) if (!id || id === EVERYBODY || c.id === id) c.agents?.forEach(a => has.add(a));
         // One that names no agents has all of them.
         if (mine.some(c => (!id || id === EVERYBODY || c.id === id) && !c.agentsDir && !c.skillsDir && !c.agents)) {

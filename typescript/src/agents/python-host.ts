@@ -12,6 +12,8 @@ answer = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
 ask = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+# What OpenRappter got for agents after a yes (estate/mend.ts). Last, so that it takes no other one's place.
+if os.environ.get("OPENRAPPTER_PACKAGES"): sys.path.append(os.path.join(os.environ["OPENRAPPTER_PACKAGES"], sys.implementation.cache_tag))
 root, path = ask["data"], ask["file"]
 GUID = ask.get("guid")  # Set in the room of one AI: there is only this one, whatever an agent or the model asks for.
 

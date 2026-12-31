@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,10 +9,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.setConfig({ testTimeout: 90_000 });
 const script = fileURLToPath(new URL('../../bin/finish-update.cjs', import.meta.url));
-let dir: string, home: string, ts: string, port: number;
+let dir: string, home: string, ts: string, port: number, said: string, gone: boolean;
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'finish-')); home = join(dir, 'h'); ts = join(dir, 'ts');
+  said = ''; gone = false; dir = mkdtempSync(join(tmpdir(), 'finish-')); home = join(dir, 'h'); ts = join(dir, 'ts');
   for (const at of ['h/update', 'h/leases', 'ts/dist']) mkdirSync(join(dir, at), { recursive: true });
   writeFileSync(join(ts, 'dist/index.js'), `require('fs').appendFileSync(${JSON.stringify(join(dir, 'called'))}, process.argv.slice(2).join(' ') + '\\n')`);
   writeFileSync(join(home, 'update/guard'), 'mine');
@@ -27,15 +27,16 @@ const called = () => existsSync(join(dir, 'called')) ? readFileSync(join(dir, 'c
 async function guard(whileItLives: (updater: ReturnType<typeof spawn>) => void, ...more: string[]) {
   const updater = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   await once(updater, 'spawn');
-  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts, ...more], { stdio: 'ignore', env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
-  const ended = once(it, 'exit');
+  const it = spawn(process.execPath, [script, String(updater.pid), 'mine', ts, ...more], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) } });
+  for (const out of [it.stdout, it.stderr]) out.on('data', text => { said += text; });
+  const ended = once(it, 'exit').then(() => { gone = true; });
   await new Promise(done => setTimeout(done, 1500));
   expect(called()).toBe('');
   whileItLives(updater);
   return async () => { await ended; updater.kill('SIGKILL'); };
 }
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
-async function until(what: () => boolean) { while (!what()) await sleep(200); }
+async function until(what: () => boolean) { while (!what()) { if (gone) { await sleep(200); if (what()) return; throw new Error(`It has ended: ${said}`); } await sleep(200); } }
 /** Something that answers on the gateway's port. */
 async function answers() {
   const gateway = createServer(socket => socket.end()).listen(port, '127.0.0.1');
@@ -57,6 +58,17 @@ it('starts the gateway when the updater died, and gives back what that had reser
   gateway.close();
   expect(called()).toBe('gateway start\n');
   expect([existsSync(join(home, 'leases/install.json')), existsSync(join(home, 'leases/gateway.json')), existsSync(join(home, 'update/guard'))]).toEqual([true, false, false]);
+});
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('waits for old files that are held for a moment, and still starts the gateway', async () => {
+  renameSync(join(ts, 'dist'), join(ts, 'dist.previous')); chmodSync(ts, 0o500);
+  const over = await guard(kill);
+  await sleep(2500); chmodSync(ts, 0o700);
+  await until(() => !!called());
+  const gateway = await answers();
+  await over();
+  gateway.close();
+  expect(called()).toBe('gateway start\n'); expect(existsSync(join(ts, 'dist.previous'))).toBe(false);
 });
 
 it('does nothing when the updater says it is done, or another one is at work', async () => {

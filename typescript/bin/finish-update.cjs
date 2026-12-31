@@ -13,6 +13,12 @@ const marker = join(home, 'update', 'guard');
 const read = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; } };
 const parsed = file => { try { return JSON.parse(read(file)); } catch { return undefined; } };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
+/** Windows refuses to move or remove what a virus scanner or a program that is just ending still holds. Nobody comes after this one, so it waits. */
+async function patient(what) {
+  for (const until = Date.now() + 30_000; ; await sleep(300)) try { return what(); } catch (error) {
+    if (!['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes(error.code) || Date.now() > until) return say(`This could not be done: ${error.message}`);
+  }
+}
 /** Gone, or another updater is at work, with one of these of its own. */
 const over = () => read(marker) !== id;
 const lives = () => { try { process.kill(Number(pid), 0); return true; } catch (error) { return error.code === 'EPERM'; } };
@@ -66,13 +72,13 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
   // What it had reserved, nobody uses any more.
   for (const thing of ['install', 'gateway']) {
     const file = join(home, 'leases', `${thing}.json`);
-    if (parsed(file)?.who === `update-${pid}`) fs.rmSync(file, { force: true });
+    if (parsed(file)?.who === `update-${pid}`) await patient(() => fs.rmSync(file, { force: true }));
   }
   // Cut short between two moves: the old files belong together, and the next update goes on from there.
   const { moving } = parsed(notes) ?? {}, modules = join(ts, 'node_modules');
-  if (!fs.existsSync(ts)) for (const at of [beside, undone]) if (fs.existsSync(join(at, 'dist', 'index.js'))) { fs.renameSync(at, ts); break; }
-  if (!fs.existsSync(join(ts, 'dist')) && fs.existsSync(join(ts, 'dist.previous'))) fs.renameSync(join(ts, 'dist.previous'), join(ts, 'dist'));
-  if (!fs.existsSync(modules) && fs.existsSync(`${modules}.previous`)) fs.renameSync(`${modules}.previous`, modules);
+  if (!fs.existsSync(ts)) for (const at of [beside, undone]) if (fs.existsSync(join(at, 'dist', 'index.js'))) { await patient(() => fs.renameSync(at, ts)); break; }
+  if (!fs.existsSync(join(ts, 'dist')) && fs.existsSync(join(ts, 'dist.previous'))) await patient(() => fs.renameSync(join(ts, 'dist.previous'), join(ts, 'dist')));
+  if (!fs.existsSync(modules) && fs.existsSync(`${modules}.previous`)) await patient(() => fs.renameSync(`${modules}.previous`, modules));
   else if (moving?.modules && stamp() !== moving.to && fs.existsSync(`${modules}.previous`)) try {
     fs.rmSync(`${modules}.failed`, { recursive: true, force: true });
     fs.renameSync(modules, `${modules}.failed`);
@@ -85,10 +91,10 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
     }
     fs.rmSync(`${modules}.failed`, { recursive: true, force: true });
   } catch (error) { // Windows keeps what is in use. The update that comes next sees to it.
-    if (!fs.existsSync(modules)) fs.renameSync(`${modules}.failed`, modules);
+    if (!fs.existsSync(modules)) await patient(() => fs.renameSync(`${modules}.failed`, modules));
     say(`The dependencies could not be put back yet: ${error.message}`);
   }
-  if (only === 'files') return void fs.rmSync(marker, { force: true }); // It did not run before either.
+  if (only === 'files') return void await patient(() => fs.rmSync(marker, { force: true })); // It did not run before either.
   // Was the old gateway told to stop? Then it is waited for. Without a word of that it may be stopping all the same, or just run on.
   const told = first?.id && fs.existsSync(join(home, `stop-${first.id}.json`));
   for (const until = Date.now() + (told ? 180_000 : await elder() ? 15_000 : 60_000); Date.now() < until && first && run()?.id === first.id; await sleep(500)) if (over()) return;
@@ -111,5 +117,5 @@ const say = text => console.log(`${new Date().toISOString()} ${text}`);
     }
   }
   say(await held() ? 'The gateway runs.' : 'The gateway does not run.');
-  if (!over()) fs.rmSync(marker, { force: true });
+  if (!over()) await patient(() => fs.rmSync(marker, { force: true }));
 })();

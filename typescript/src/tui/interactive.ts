@@ -75,8 +75,9 @@ export function doing(tool: string, args: Record<string, unknown>): string {
   const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object').map(([name, value]) => name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
     : args.action === 'read' ? ['Read', args.offset ? `${args.path}, from line ${args.offset}` : args.path ?? args.query] : args.action === 'write' ? ['Write', args.path] : args.action === 'edit' ? ['Edit', args.path]
       : args.action === 'list' ? ['List', args.path ?? '.'] : args.action === 'search' ? ['Search', `${args.pattern ?? args.query}${args.path ? ` in ${args.path}` : ''}`] : ['Run', args.command ?? args.query];
-  const text = String(what ?? ''), here = `${process.cwd()}${sep}`; // A file in this folder by its short name, as the person would say it.
-  return `${verb}(${firstLine(tool === 'Shell' && text.startsWith(here) ? text.slice(here.length) : what)})`;
+  // A file in this folder by its short name, as the person would say it. Never where that would name another one, and never a command.
+  const text = String(what ?? ''), here = `${process.cwd()}${sep}`, rest = text.slice(here.length);
+  return `${verb}(${firstLine(tool === 'Shell' && ['Read', 'Write', 'Edit', 'List'].includes(verb as string) && text.startsWith(here) && /^[^/\\~]/.test(rest) ? rest : what)})`;
 }
 /** What came of it, in a few lines. */
 export function outcome(tool: string, args: Record<string, unknown>, result: string, failed = false): string[] {
@@ -93,10 +94,16 @@ export function outcome(tool: string, args: Record<string, unknown>, result: str
   return failed ? some.map(line => chalk.red(line)) : some;
 }
 
+/** What makes a command more than one plain one, by the name the safety check has for it. */
+const MORE: Record<string, string> = {
+  'command-substitution': 'A command inside it runs first', 'backtick-substitution': 'A command inside it runs first', 'process-substitution': 'A command inside it runs first',
+  'or-chain': 'It is more than one command', 'and-chain': 'It is more than one command', 'background-chain': 'It can be more than one command (&)', 'semicolon-chain': 'It is more than one command', 'newline-injection': 'It has more than one line',
+  'pipe-chain': 'What one command says goes into the next one (|)', 'output-redirect': 'It can write into a file (>)', 'brace-expansion': 'A part of it is filled in only when it runs',
+};
 /** Why it asks, for somebody who does not know the words of the safety check. */
-const plainly = (why: string) => {
+export const plainly = (why: string) => {
   const name = /^(?:Dual-use binary|Binary) '([^']*)'/.exec(why)?.[1];
-  return name !== undefined ? `${clean(name) || 'It'} can change things on this computer or start other programs.` : /^Injection pattern/.test(why) ? 'It holds signs that can start something more, so read all of it.' : clean(why[0]?.toUpperCase() + why.slice(1));
+  return name !== undefined ? `${clean(name) || 'It'} can change things on this computer or start other programs.` : /^Injection pattern/.test(why) ? `${MORE[why.split(': ')[1]] ?? 'It holds signs that can start something more'}, so read all of it.` : clean(why[0]?.toUpperCase() + why.slice(1));
 };
 
 /** So many lines of a command are shown in the question itself. */

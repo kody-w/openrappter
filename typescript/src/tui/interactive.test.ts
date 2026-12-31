@@ -13,7 +13,7 @@ import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat, kept } from '../terminal/chats.js';
 import { onlyPlans } from '../security/plan-only.js';
 import { width } from './screen.js';
-import { doing, outcome, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
+import { doing, outcome, plainly, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
 /** A terminal that is none: what is written to it, without the steering. */
 async function talk(keys: (type: (text: string) => Promise<void>, seen: () => string) => Promise<void>, assistant: Record<string, unknown> = {}, more: Partial<InteractiveChatOptions> = {}, rows = 30) {
@@ -336,10 +336,15 @@ let at = -1; // In this order; what is drawn anew stands between them.
     expect(names.join()).not.toContain('owned');
   });
 
-  it('says which command waits for a person, and does not run it', () => {
+  it('says which command waits for a person, and does not run it', async () => {
     expect(stripVTControlCharacters(outcome('Shell', { action: 'bash', command: 'npm test' }, '{"status":"error","blocked":true,"approval_required":true,"approval_id":"x"}', true).join())).toMatch(/^Not run: this one needs a person/);
     expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)');
     expect([doing('Shell', { action: 'read', path: join(process.cwd(), 'src', 'a.ts') }), doing('Shell', { action: 'read', path: `${process.cwd()}-old/a.ts` })]).toEqual([`Read(${join('src', 'a.ts')})`, `Read(${process.cwd()}-old/a.ts)`]);
+    const cwd = process.cwd(); for (const [action, path] of [['write', `${cwd}//etc/hosts`], ['write', `${cwd}/~/.zshrc`], ['list', `${cwd}/`]]) expect(doing('Shell', { action, path })).toContain(`(${path})`); // The short name would be another file.
+    expect(doing('Shell', { command: `${cwd}/git push` })).toBe(`Run(${cwd}/git push)`);
+    const { ExecSafety: Safety } = await import('../security/exec-safety.js'), why = (command: string) => plainly(new Safety().checkCommand(command).reason ?? '');
+    expect(why('python3 -m pytest | tail -4')).toBe('What one command says goes into the next one (|), so read all of it.'); expect(why('cd x && ls')).toBe('It is more than one command, so read all of it.'); expect(why('echo $(whoami)')).toBe('A command inside it runs first, so read all of it.');
+    for (const command of ['a `b`', 'a <(b)', 'a || b', 'a & b', 'a; b', 'a > b', 'a ${b}', 'a\nb']) expect(why(command)).not.toContain('It holds signs');
   });
 
   it('keeps what is only to be heard off the screen', () => {

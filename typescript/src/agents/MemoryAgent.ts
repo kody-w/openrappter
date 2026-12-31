@@ -7,12 +7,14 @@
  * Mirrors Python agents/manage_memory_agent.py and context_memory_agent.py
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
+import { memoryFileIn, ownHere, thisIsMe } from '../gateway/whose-memory.js';
 import { memoryTurn, readMemories, removedFile, wordForWord, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
@@ -44,6 +46,9 @@ const ASKING = new Set('please thanks thank kindly told said saved stored learne
 const wordsOf = (text: string) => new Set((text.replace(/\bto(?:-| (?=do lists?\b))do\b/gi, 'todo').match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
 
+/** The file that an action works on. */
+const inFile = new AsyncLocalStorage<string>();
+
 export class MemoryAgent extends BasicAgent {
   private memoryDir: string;
   private memoryFile: string;
@@ -57,8 +62,8 @@ export class MemoryAgent extends BasicAgent {
         properties: {
           action: {
             type: 'string',
-            description: 'The action to perform.',
-            enum: ['remember', 'recall', 'list', 'forget'],
+            description: 'The action to perform. mine: somebody in a chat app says that they are the owner of this OpenRappter; the owner is then asked on the computer.',
+            enum: ['remember', 'recall', 'list', 'forget', 'mine'],
           },
           message: {
             type: 'string',
@@ -95,8 +100,37 @@ export class MemoryAgent extends BasicAgent {
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
-  perform(kwargs: Record<string, unknown>): Promise<string> {
-    return memoryTurn(this.memoryFile, () => this.act(kwargs));
+  async perform(kwargs: Record<string, unknown>): Promise<string> {
+    if (kwargs.action === 'mine') return thisIsMe(() => this.takeOver());
+    for (;;) {
+      const file = this.theirs; let moved = false;
+      // One file from beginning to end. A chat that became the owner's while this waited for its turn has another one now.
+      const did = await memoryTurn(file, async () => (moved = this.theirs !== file) ? '' : inFile.run(file, () => this.act(kwargs)));
+      if (!moved) return did;
+    }
+  }
+
+  /** The memory of whoever asks: the owner's, or that of one other person in a chat. */
+  private get theirs(): string { return inFile.getStore() ?? memoryFileIn(this.memoryDir, this.memoryFile); }
+
+  /** What the owner told in a chat before it was known to be theirs goes to their own memory. Gives back what empties the other one, for when all is well. */
+  private async takeOver(): Promise<() => Promise<void>> {
+    const theirs = this.theirs, own = this.memoryFile;
+    // A turn tells of a file that cannot be read instead of throwing. Then nothing may go on.
+    const turn = async (file: string, work: () => Promise<void>) => { const wrong = await memoryTurn(file, async () => { await work(); return ''; }); if (wrong) throw new Error((JSON.parse(wrong) as { message: string }).message); };
+    const bring = (some: Record<string, MemoryEntry>) => turn(own, async () => {
+      const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message)), more = Object.entries(some).filter(([, entry]) => !there.has(entry.message));
+      for (const [key, entry] of more) { let free = key; for (let n = 1; memory[free]; n++) free = `${key}_${n}`; memory[free] = entry; }
+      if (more.length) await writeMemories(own, memory);
+    });
+    let all: Record<string, MemoryEntry> = {};
+    await turn(theirs, async () => { all = await readMemories<MemoryEntry>(theirs); });
+    await bring(all);
+    return () => turn(theirs, async () => {
+      const now = await readMemories<MemoryEntry>(theirs), late = Object.fromEntries(Object.entries(now).filter(([key]) => !all[key])); // Told while the rest was brought over.
+      if (Object.keys(late).length) await bring(late);
+      if (Object.keys(now).length) await writeMemories(theirs, {});
+    });
   }
 
   private async act(kwargs: Record<string, unknown>): Promise<string> {
@@ -149,7 +183,7 @@ export class MemoryAgent extends BasicAgent {
 
   /** Load all memory entries — used by Assistant for context injection */
   static async loadAllMemories(): Promise<Record<string, MemoryEntry>> {
-    const memFile = path.join(HOME_DIR, 'memory.json');
+    const memFile = memoryFileIn(HOME_DIR, path.join(HOME_DIR, 'memory.json'));
     try {
       const data = await fs.readFile(memFile, 'utf-8');
       return JSON.parse(data);
@@ -159,11 +193,11 @@ export class MemoryAgent extends BasicAgent {
   }
 
   private loadMemory(): Promise<Record<string, MemoryEntry>> {
-    return readMemories<MemoryEntry>(this.memoryFile);
+    return readMemories<MemoryEntry>(this.theirs);
   }
 
   private saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
-    return writeMemories(this.memoryFile, memory);
+    return writeMemories(this.theirs, memory);
   }
 
   private async remember(message: string, theme: string, importance?: number, tags?: string[]): Promise<string> {
@@ -231,7 +265,7 @@ export class MemoryAgent extends BasicAgent {
     if (entries.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: 'No memories stored yet.',
+        message: `No memories stored yet.${ownHere()}`,
         matches: [],
       });
     }
@@ -278,7 +312,7 @@ export class MemoryAgent extends BasicAgent {
       return JSON.stringify({
         status: 'info',
         // "Everything about the user" matches no word of what is stored, and is still no reason to say that nothing is.
-        message: `No memories found matching "${query}". What was stored last is in recent (${recent.length} of ${entries.length}); it may be about something else.${entries.length > recent.length ? ' The action list gives more.' : ''}`,
+        message: `No memories found matching "${query}". What was stored last is in recent (${recent.length} of ${entries.length}); it may be about something else.${entries.length > recent.length ? ' The action list gives more.' : ''}${ownHere()}`,
         matches: [],
         recent,
       });
@@ -304,7 +338,7 @@ export class MemoryAgent extends BasicAgent {
     if (entries.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: 'No memories stored yet.',
+        message: `No memories stored yet.${ownHere()}`,
         count: 0,
         memories: [],
       });
@@ -355,7 +389,7 @@ export class MemoryAgent extends BasicAgent {
       return { found, other: !exact.length && found.length > 0 && words.every(w => ASKING.has(w)) || !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
     };
     // What a clean-up took out is forgotten as well: by the same rules when the memory itself has nothing, else what is the same.
-    const removed = await readMemories<MemoryEntry>(removedFile(this.memoryFile)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
+    const removed = await readMemories<MemoryEntry>(removedFile(this.theirs)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
     let { found, other } = look(Object.entries(memory));
     const from = found.length ? memory : removed;
     if (!found.length) ({ found, other } = look(out));
@@ -382,14 +416,14 @@ export class MemoryAgent extends BasicAgent {
     if (toDelete.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: `No memories found matching "${searchQuery}"`,
+        message: `No memories found matching "${searchQuery}"${ownHere()}`,
       });
     }
 
     const whose = (entry: MemoryEntry) => JSON.stringify([wordForWord(entry.message), (entry.trust as { custodians?: unknown } | undefined)?.custodians ?? null]);
     const gone = from === removed ? toDelete : out.filter(([, entry]) => found.some(([, one]) => whose(one) === whose(entry))).map(([key]) => key);
     for (const key of gone) delete removed[key];
-    if (gone.length) await writeMemories(removedFile(this.memoryFile), removed);
+    if (gone.length) await writeMemories(removedFile(this.theirs), removed);
     if (from === memory) {
       for (const key of toDelete) delete memory[key];
       await this.saveMemory(memory);

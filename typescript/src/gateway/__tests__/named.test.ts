@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { RappterAgent } from '../../agents/RappterAgent.js';
 import { guidOf, homeOf, memoryOf } from '../../estate/homes.js';
 import { listOpen } from '../../needs/index.js';
+import { RappterManager } from '../rappter-manager.js';
+import { SoulStore } from '../soul-store.js';
 import { setTraits } from '../traits.js';
 import { GatewayServer } from '../server.js';
 
@@ -116,6 +118,17 @@ it('a guid in capitals is the same one, a stray copy is nobody, and two that are
 it('what an agent file says of itself with system_context counts for the one who is named, as in a Brainstem', async () => {
   lay('maker', 'Saw', "return 'x'\n    def system_context(self): return 'I speak for the makers.'"); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('I speak for the makers.');
   await post({ user_input: 'hi', user_guid: shop }); expect(prompt()).not.toContain('I speak for the makers.');
+}, 60_000);
+
+it('whoever was never loaded has a guid too once OpenRappter has started, keeps it, and is in the list with it', async () => {
+  const agentsDir = join(homeOf(home, 'new'), 'agents'), at = join(homeOf(home, 'new'), 'guid'); mkdirSync(agentsDir, { recursive: true });
+  writeFileSync(join(home, 'souls', 'new.json'), JSON.stringify({ id: 'new', name: 'New', description: 'The new one', agentsDir })); writeFileSync(join(homeOf(home, 'shop'), 'guid'), 'broken');
+  const start = () => new RappterManager(new Map(), new SoulStore(join(home, 'souls'))).restoreSouls();
+  expect((await start()).restored).toEqual(['maker', 'new', 'shop']); const guid = readFileSync(at, 'utf8').trim(); await start(); expect(readFileSync(at, 'utf8').trim()).toBe(guid);
+  await post({ user_input: 'hi', user_guid: guid }); expect(prompt()).toContain('You are New');
+  const said: string[] = [], log = vi.spyOn(console, 'log').mockImplementation(text => { said.push(String(text)); });
+  try { const { Command } = await import('commander'), { registerEstateCommand } = await import('../../cli/estate.js'), program = new Command(); registerEstateCommand(program); await program.parseAsync(['node', 'raptr', 'load']); } finally { log.mockRestore(); }
+  expect(said.join('\n')).toContain(guid); expect(said.join('\n')).toContain(maker); expect(said.join('\n')).toContain('holds no guid');
 }, 60_000);
 
 it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {

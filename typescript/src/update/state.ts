@@ -58,6 +58,9 @@ const state = z.object({
   running: z.object({ pid: z.number(), at: z.number(), to: z.string() }).optional(),
   /** For a copy from npm (package.ts): the newest release it knows of, and the last one it put in. */
   release: z.object({ at: z.number(), version: z.string() }).optional(),
+  /** The window (cli/window.ts, keepWindow): the version it goes to, how often that was tried and when it is next; where the one
+   * from before lies, or lies for the moment of the exchange. */
+  window: z.object({ version: z.string(), next: z.number(), tries: z.number(), aside: z.string(), moving: z.string() }).partial().optional(),
   packaged: z.object({ from: z.string(), to: z.string(), at: z.number() }).optional(),
 });
 export type State = z.infer<typeof state>;

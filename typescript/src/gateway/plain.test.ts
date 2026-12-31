@@ -51,6 +51,20 @@ it('says honestly that one sentence does not take every memory away', async () =
   expect((await tell({ action: 'list' })).count).toBe(17);
 });
 
+it('puts things on an everyday list, and tells the list', async () => {
+  expect(await asked('Add milk to my shopping list.', agents)).toBe('Remembered: "on my shopping list: milk"');
+  expect(await asked('can you put eggs and bread on my shopping list?', agents)).toBe('Remembered: "on my shopping list: eggs and bread"');
+  expect(await asked('add call the plumber to our to-do list please', agents)).toBe('Remembered: "on our to-do list: call the plumber"');
+  const list = await recollect("what's on my shopping list?", agents);
+  expect(list).toContain('milk'); expect(list).toContain('eggs and bread'); expect(list).not.toContain('plumber');
+  for (let i = 0; i < 9; i++) await asked(`add thing${i} to my shopping list`, agents);
+  const long = (await recollect("what's on my shopping list?", agents))!;
+  expect(long.split('\n- ')).toHaveLength(12); expect(long).toContain('milk'); expect(long).not.toContain('more'); // All eleven, not the last five.
+  for (let i = 0; i < 45; i++) await asked(`add piece${i} to my shopping list`, agents);
+  expect(await recollect("what's on my shopping list?", agents)).toMatch(/\nand 6 more$/);
+  for (const words of ['add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await asked(words, agents), words).toBeUndefined();
+});
+
 it('says what it remembers, and forgets one thing at a time', async () => {
   for (const message of ['that the spare key is with Sam', 'Sam likes tea', 'the kitchen light is broken']) await tell({ action: 'remember', message: `remember ${message}` });
   expect((await tell({ action: 'recall', query: 'spare key' })).message).toBe('I remember: "the spare key is with Sam"');

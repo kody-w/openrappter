@@ -284,11 +284,14 @@ export class MemoryAgent extends BasicAgent {
       });
     }
 
+    // Five are enough of what only touches on it. What has every word, such as each thing on a shopping list, is told up to fifty.
+    const told = matches.filter((m, i) => i < 5 || (queryWords.size > 1 && m.relevance === 1 && i < 50)), more = matches.filter(m => m.relevance === 1).length - told.length;
     return JSON.stringify({
       status: 'success',
       // Whoever asks without a model sees only this.
-      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${matches.slice(0, 5).map(m => `• ${m.message}`).join('\n')}`,
-      matches: matches.slice(0, 5),
+      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${told.map(m => `• ${m.message}`).join('\n')}${matches.length > told.length ? `\nand ${matches.length - told.length} more` : ''}`,
+      matches: told,
+      ...(more > 0 ? { more } : {}),
       words: queryWords.size,
     });
   }

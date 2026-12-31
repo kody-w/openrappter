@@ -156,15 +156,15 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
 /** A question is answered from memory only when all it is about stands in one memory. That need not be the answer, so whoever
  * asked in a chat still gets one from the AI later. */
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
-  const found = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? (await remembered(text, agents)).filter(m => m.all) : [];
-  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}` : undefined;
+  const known = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? await remembered(text, agents) : [], found = known.filter(m => m.all), more = found[0]?.more;
+  return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}${more ? `\nand ${more} more` : ''}` : undefined;
 }
 
 /** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
-export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean }[]> {
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; more?: number }[]> {
   try {
-    const { matches = [], words = 0 } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number };
-    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1 }));
+    const { matches = [], words = 0, more } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number; more?: number };
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, ...(more ? { more } : {}) }));
   } catch { return []; }
 }
 
@@ -226,6 +226,7 @@ export async function asked(text: string, agents: Tools): Promise<string | undef
   if (sum) return sum;
   const words = text.trim()
     .replace(/^(?:please\s+)?remember(?:\s+that)?(?:\s*:)?\s+(?=\S)(?![^]*\?\s*$)/i, 'Memory remember ')
+    .replace(/^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our|the)\s+((?:shopping|grocery|to-?do|packing|wish|reading|watch|gift|christmas) ?list)(?:,? please)?[.!?]*$/i, 'Memory remember on $2 $3: $1')
     .replace(/^what do you remember(?: about me)?(?: so far)?\s*\??$/i, 'Memory list')
     .replace(/^what do you (?:remember|know) about\s+(\S.*?)\??$/i, 'Memory recall $1')
     .replace(/^how is (?:this|the|my) computer(?: doing)?\??$/i, 'ThisComputer');

@@ -17,6 +17,8 @@ export const settings = z.object({
   /** This machine never goes first: by itself it takes, or asks about, only a build another member has proven. For one that
    * must not be the place where something new is tried, such as an employer's PC. */
   onlyProven: z.boolean().default(false),
+  /** Newer agent files, taken while the gateway runs (renew.ts). Left out, `mode` counts for them too, and `onlyProven` means none. */
+  agents: z.enum(['off', 'ask', 'auto']).optional(),
 // Settings that cannot be read are the cautious ones: a slip of the pen must not send this machine ahead of the others.
 }).catch({ mode: 'ask', channel: 'main', soakMinutes: 30, minFreeGB: 1, onlyProven: true });
 export type Settings = z.infer<typeof settings>;

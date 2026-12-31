@@ -130,7 +130,7 @@ Say what you want, and the right one is used. `raptr tools list` shows them all,
 
 | For | Agents |
 |---|---|
-| This computer | `ThisComputer` `Health` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
+| This computer | `ThisComputer` `Health` `Renew` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
 | Every day | `Weather` `Memory` `WhatTheyKnow` `Reminder` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
 | The web | `Web` `Browser` ([also your own Chrome](docs/signed-in-browser.md)) `HackerNews` `YouTube` |
 | Making things | `Git` `CodeReview` `Image` `TTS` `DemoRecorder` `Skills` |

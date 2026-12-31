@@ -198,6 +198,13 @@ export async function forComputer(agent: PythonAgent, args: Record<string, unkno
   return result;
 }
 
+/** What the owner's own setting or their answer on a card already allowed, for exactly what `approved` stands for. Never for a model's call. */
+export async function allowedByOwner(agent: PythonAgent, args: Record<string, unknown>): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 300_000);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
+}
+
 interface Looked { sha256: string; at: number; agents: PythonAgent[]; wrong: string[] }
 const looked = new Map<string, Looked>();
 const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();

@@ -1,0 +1,2 @@
+### Added
+- Newer agent files come in while OpenRappter runs. When the repository has a newer version of an agent file that came with it, or a new one, `Renew` fetches it, tries it, and the next message uses it: nothing restarts. As with builds, one card asks (`Take`, `Not now`, `Always`), or it happens by itself where `update.mode` or `update.agents` is `auto`. What you changed or took out stays as it is, and `raptr "Renew back"` returns to the versions from before. See `docs/update.md`.

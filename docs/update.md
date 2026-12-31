@@ -106,6 +106,26 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 cannot open a database, and names the repair (`npm rebuild better-sqlite3 --ignore-scripts=false`: without
 the flag, npm's `ignore-scripts` setting makes a rebuild print success and build nothing).
 
+## Agent files need no restart
+
+The agent files in `~/.openrappter/body/` are read anew for every message. So a newer one need not wait for a build: `Renew`, itself one
+of these files, brings it in while the gateway runs.
+
+```
+raptr "Renew look"      # what is newer in the repository
+raptr "Renew take"      # put it in; it asks you first
+raptr "Renew back"      # return to the versions from before
+```
+
+While idle, the gateway looks every six hours, or every hour where it takes them by itself. `update.mode` counts here as well: one card for each set of
+files, or none on `auto`. To choose for agent files alone, set `update.agents` to `ask`, `auto` or `off`; "Always" on the card sets it to `auto`.
+
+- The files are those of one exact commit of the main branch, compared with what the repository lists for it. Each has to load in a run
+  of its own and still hold the agents that the old one had. One that does not is left out, and the old one stays.
+- A file you changed or took out stays so. A restart does not bring an older one back.
+- With `onlyProven` or the `stable` channel, for a copy from npm (unless `update.agents` is set), and in a copy with its own commits, nothing comes in by itself.
+- It is for agent files only. A change to OpenRappter's own program (`typescript/`) still comes as a build, with the short restart above.
+
 ## What it needs
 
 - A copy installed by the installer (a git checkout). A copy with no checkout is told to run the installer again.

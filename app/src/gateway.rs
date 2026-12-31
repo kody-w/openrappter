@@ -27,6 +27,7 @@ pub fn talk(id: &str) -> String { format!("window-{id}") }
 /// The talks of one other dino (herd.rs, `talks`) are a folder of their own: never the gateway's.
 pub fn on(home: &Path) -> bool {
     if home.parent().and_then(Path::file_name).is_some_and(|n| n == "talks") { return false; }
+    if crate::settings::unreadable(home) { return false; } // It may say no in there.
     on_in(crate::settings::get(home, SETTING), env!("CARGO_PKG_VERSION"))
 }
 fn on_in(chosen: Option<Value>, ours: &str) -> bool { chosen.and_then(|v| v.as_bool()).unwrap_or_else(|| ours.split('.').next().and_then(|n| n.parse::<u32>().ok()) >= Some(5)) }

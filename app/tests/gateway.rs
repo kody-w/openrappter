@@ -251,3 +251,40 @@ fn a_sign_in_begun_here_is_not_asked_of_the_gateway_that_came_meanwhile() {
     assert_eq!(post(r.port, "/login/poll", json!({})).1["status"], "ok");
     assert_eq!(polls(), 1);
 }
+
+#[test]
+fn what_is_to_be_remembered_here_is_written_down_here() {
+    use openrappter::{companion::{before_ask, Turn}, factbook::FactBook};
+    let r = rig("notes", true);
+    let book = |h: &Path| FactBook::for_this_mind(h).facts().join("\n");
+    // The gateway remembers what may go there; what may not is written down here.
+    assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Mind(_)));
+    assert!(matches!(before_ask(&r.home, "Remember that my alarm code is 4411."), Turn::Local(_)));
+    assert!(book(&r.home).contains("alarm code is 4411") && !book(&r.home).contains("coffee"), "{}", book(&r.home));
+    // Whoever is careful keeps all of it here, beside a gateway too.
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();
+    assert!(matches!(before_ask(&r.home, "Remember that I take my coffee black."), Turn::Local(_)));
+    assert!(book(&r.home).contains("coffee black"));
+    let Turn::Local(l) = before_ask(&r.home, "What do you remember?") else { panic!("it is known here") };
+    assert!(l.contains("coffee"), "{l}");
+}
+
+#[test]
+fn the_facts_go_along_once() {
+    use openrappter::{companion::{before_ask, Turn}, factbook::FactBook};
+    let r = rig("facts-once", true);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": true, "privacy": "here"}"#).unwrap();
+    FactBook::for_this_mind(&r.home).add("the van is due in May");
+    let Turn::Mind(said) = before_ask(&r.home, "plan my week") else { panic!("it is a question") };
+    for words in [said.as_str(), "plan my week"] {
+        let a = post(r.port, "/chat", json!({"user_input": words})).1["response"].as_str().unwrap().to_string();
+        assert_eq!(a.matches("the van is due in May").count(), 1, "{a}");
+    }
+}
+
+#[test]
+fn a_setting_that_cannot_be_read_joins_nothing() {
+    let r = rig("unreadable", true);
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": fal"#).unwrap();
+    assert!(!openrappter::gateway::on(&r.home));
+}

@@ -382,8 +382,9 @@ impl Door {
         // The window leaves the fact book out when the gateway answers (companion.rs). What stays here is told of it here.
         let mut facts = String::new();
         if rank == PERSON && home == self.me && crate::gateway::on(&self.home) {
-            facts = crate::factbook::FactBook::for_this_mind(&self.home).preamble();
             let (said, name) = (ask["user_input"].as_str().unwrap_or(""), crate::name::line(&self.home));
+            facts = crate::factbook::FactBook::for_this_mind(&self.home).preamble();
+            if said.contains(facts.trim()) { facts.clear(); } // They came along already: there was no gateway a moment ago.
             let own = said.strip_prefix(name.as_str());
             ask["user_input"] = json!(format!("{}{}{}", if own.is_some() { &name } else { "" }, facts, own.unwrap_or(said)));
         }

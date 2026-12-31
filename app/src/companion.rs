@@ -51,8 +51,17 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     if let Some(provider) = crate::settings::get(home, "relay") { return Turn::Local(crate::onboard::relay(home, asked, &provider)); }
     // One memory: the gateway remembers, and has this book already (bring.rs). While there is none yet, it is written down here
     // as before, and copied there later.
-    if crate::gateway::in_use(home) { return Turn::Mind(format!("{}{message}", crate::name::line(home))); }
+    // So is what stays on this computer whatever happens: a private line, one about such a line, and every one of somebody who is careful.
+    let there = crate::gateway::in_use(home) && !crate::gateway::careful(home);
     let book = FactBook::for_this_mind(home);
-    if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }
+    if !there || stays(home, asked) { if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); } }
+    if there { return Turn::Mind(format!("{}{message}", crate::name::line(home))); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))
+}
+
+/// Words about remembering that may not leave this computer. Only for such words the gate is asked at all.
+fn stays(home: &Path, asked: &str) -> bool {
+    let low = asked.to_lowercase();
+    ["remember", "remind", "forget", "note", "jot"].iter().any(|w| low.contains(w))
+        && (crate::bring::about_what_stayed(home, asked) || crate::one_mind::each_plain(&[asked], &crate::brainstem::python()) != Some(vec![true])) // The rule for what is kept for good.
 }

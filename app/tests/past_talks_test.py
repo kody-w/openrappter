@@ -51,4 +51,10 @@ json.dump({now: {"when": now, "marks": gate.marks("The person drinks tea and nev
 assert ask(find="tea")["found"] == [] and ask(find="roof")["found"]
 keep(talks, "openrappter-app.2.json", [("2026-12-11T18:00:00Z", "I drink tea again, never coffee", "Good.")])
 assert len(ask(find="tea")["found"]) == 1
+# Beside the gateway: what it answered lies in the same folder under its own name, and what stayed here in one apart. Both are found.
+apart = os.path.join(mind, "synapse", "talks", "private", "transcripts"); os.makedirs(apart)
+keep(talks, "window-openrappter-app.json", [("2026-12-12T18:00:00Z", "Where do the tulips go?", "By the fence.")])
+keep(apart, "openrappter-app.json", [("2026-12-13T18:00:00Z", "And the tulips by the gate?", "Red ones."), ("2026-12-13T18:01:00Z", "The password for the tulips shed is hunter23", "Kept here.")])
+r = ask(find="tulips"); assert len(r["found"]) == 2 and "hunter23" not in json.dumps(r) and all(x["when"] for x in r["found"]), r
+assert "tulips" not in json.dumps(ask(home=rex, find="tulips")["found"])
 print("older talks are found, all right")

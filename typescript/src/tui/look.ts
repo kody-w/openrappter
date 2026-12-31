@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
+import type { Step } from '../agents/TodoAgent.js';
 import { clean, cut, width, wrap } from './screen.js';
 
 /** The green of the app's chat (app/ui/chat.html). */
@@ -11,8 +12,10 @@ export const mint = chalk.hex('#6cc3a8');
 export interface Call { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }
 const kind = ({ tool, args }: Call) => tool !== 'Shell' ? tool : ['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? String(args.action) : 'run';
 export const isChange = (call: Call) => ['edit', 'write'].includes(kind(call)) && call.tool === 'Shell';
-/** It waits for a person, so nothing of it ran. */
-export const notRun = ({ result }: Call) => { try { return (JSON.parse(result ?? '') as { approval_required?: unknown } | null)?.approval_required === true; } catch { return false; } };
+const says = ({ result }: Call, what: string) => { try { return (JSON.parse(result ?? '') as Record<string, unknown> | null)?.[what] === true; } catch { return false; } };
+export const saidNo = (call: Call) => says(call, 'said_no');
+/** It waits for a person, or a person said no, so nothing of it ran. */
+export const notRun = (call: Call) => says(call, 'approval_required') || saidNo(call);
 
 const many = (n: number, one: string, more = `${one}s`) => `${chalk.bold(n)} ${n === 1 ? one : more}`;
 const WORDS: Record<string, [doing: string, did: string, what: (n: number) => string]> = {
@@ -68,9 +71,9 @@ function around(rows: Row[], most: number): Row[] {
   return rows.map(row => {
     const [n, sign, text] = row;
     if (text.length <= most) return row;
-    const other = sign === '-' ? came[gone.indexOf(row)]?.[2] : sign === '+' ? gone[came.indexOf(row)]?.[2] : undefined;
+    // The line it was, or became, is the one that begins like it for the longest.
     let same = 0;
-    if (other !== undefined) while (same < text.length && text[same] === other[same]) same++;
+    for (const [, , other] of sign === '-' ? came : sign === '+' ? gone : []) { let to = 0; while (to < text.length && text[to] === other[to]) to++; same = Math.max(same, to); }
     const from = Math.max(0, Math.min(same - 20, text.length - most));
     return [n, sign, `${from ? '…' : ''}${text.slice(from, from + most)}${from + most < text.length ? '…' : ''}`];
   });
@@ -114,6 +117,13 @@ export const thousands = (n: number) => n < 1000 ? String(n) : `${(n / 1000).toF
 
 const DOES = ['Sniffing', 'Stalking', 'Tracking', 'Digging', 'Scratching', 'Foraging', 'Nesting', 'Hatching', 'Prowling', 'Pouncing', 'Head-tilting', 'Tail-swishing', 'Claw-tapping', 'Screeching softly'];
 export const something = (n: number) => DOES[n % DOES.length];
+
+/** The steps of the work: what is done, what it is at, and what comes. As many as there is room for, around the one it is at. */
+export function listed(all: Step[], most: number, wide: number): string[] {
+  const at = all.findIndex(one => one.state !== 'done'), from = Math.max(0, Math.min((at < 0 ? all.length : at) - 1, all.length - most)), some = all.slice(from, from + most);
+  return some.map(({ text, state }) => cut(state === 'done' ? chalk.dim(`  ${mint('✔')} ${chalk.strikethrough(firstRow(text))}`) : state === 'doing' ? `  ${mint('◼')} ${chalk.bold(firstRow(text))}` : `  ☐ ${firstRow(text)}`, wide));
+}
+const firstRow = (text: string) => clean(text).split('\n')[0];
 
 /** The raptor. It blinks now and then, and runs while it works. */
 export const BESIDE = 16;

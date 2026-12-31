@@ -111,7 +111,7 @@ export const DUAL_USE_BINS = new Set([
 const notByName = (cmd: string, binary: string) =>
   /^(?:(?:\/usr)?\/bin\/)?([\w.+-]+)(?=[ \t]|$)/.exec(cmd.replace(/^[ \t]+/, ''))?.[1] === binary ? undefined : `this may not be the usual ${binary}`;
 
-/** The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within quotes they are only text. */
+/** The message of a commit has several lines. A git command nobody is asked about runs without a shell, so within quotes they are only text. Not for anything that a shell gets. */
 const withoutQuotedBreaks = (cmd: string) => cmd.replace(process.platform === 'win32' ? /"[^"\\]*"/g : /'[^']*'|"[^"\\]*"/g, quoted => quoted.replace(/[\r\n]/g, ' '));
 
 // Injection detection patterns

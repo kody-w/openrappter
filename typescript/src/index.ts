@@ -1212,13 +1212,14 @@ async function thinker(silent = false, person = true, once = false) {
   const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
   const { place } = await import('./terminal/place.js');
-  return { agents, assistant: new Assistant(agents, {
+  const { TodoAgent } = await import('./agents/TodoAgent.js');
+  return { agents, assistant: new Assistant(once ? agents : new Map([...agents, ['Todo', new TodoAgent()]]), {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-    maxToolRounds: 50,
+    maxToolRounds: once ? 50 : 200, // Work on a project takes many steps. In a conversation the person sees each and can stop it.
     place: () => place(),
     ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
   }) };

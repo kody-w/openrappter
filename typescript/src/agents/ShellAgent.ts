@@ -15,13 +15,25 @@ import os from 'os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
-import { gitEnv, gitPlace } from '../security/git-places.js';
+import { gitEnv, gitOnlyTells, gitPlace } from '../security/git-places.js';
 import { shellWords } from '../security/git-safety.js';
+import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
+import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+
+/** Settings that cannot be read ask nobody. */
+const mayAsk = () => { try { return approvalPolicy() !== 'deny'; } catch { return false; } };
+const asked = async (command: string, signal: AbortSignal) => {
+  try {
+    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000 }); // Tests and builds take their time.
+    if (stopped) return JSON.stringify({ status: 'error', message: stopped === 'person' ? 'The person stopped it.' : 'Command timed out after 10 minutes', output });
+    return JSON.stringify(code === 0 ? { status: 'success', command, output: output || '(no output)', return_code: 0 } : { status: 'error', message: `It ended with code ${code}.${output ? `\n${output}` : ''}`, return_code: code });
+  } catch (error) { return JSON.stringify({ status: 'error', message: (error as Error).message }); }
+};
 
 export class ShellAgent extends BasicAgent {
   /** Enforces injection detection, safe-binary allowlisting, and approval tokens. */
@@ -80,23 +92,12 @@ export class ShellAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    let action = kwargs.action as string | undefined;
-    let command = kwargs.command as string | undefined;
-    let filePath = kwargs.path as string | undefined;
+    const { action, command, path: filePath } = this.meant(kwargs);
     const content = kwargs.content as string | undefined;
     const query = kwargs.query as string | undefined;
-    const approvalId = kwargs.approval_id as string | undefined;
 
-    // Try to infer action from query if not specified
-    if (!action && query) {
-      const parsed = this.parseQuery(query);
-      action = parsed.action;
-      command = parsed.command || command;
-      filePath = parsed.path || filePath;
-    }
-
-    if (action === 'bash' || (command && !action)) {
-      return this.executeBash(command || query || '', approvalId);
+    if (action === 'bash') {
+      return this.executeBash(command || '', kwargs.approval_id as string | undefined);
     } else if (action === 'read') {
       return this.readFile(filePath || query || '', kwargs.offset as number | undefined, kwargs.limit as number | undefined);
     } else if (action === 'edit') {
@@ -108,15 +109,33 @@ export class ShellAgent extends BasicAgent {
     } else if (action === 'list') {
       return this.listDirectory(filePath || '.');
     } else {
-      // Default: try as bash command
-      if (query) {
-        return this.executeBash(query, approvalId);
-      }
       return JSON.stringify({
         status: 'error',
         message: 'No action specified. Use: bash, read, write, edit, search, or list',
       });
     }
+  }
+
+  /** What a call asks for. It is worked out here only, so that what is checked is what runs. */
+  private meant(kwargs: Record<string, unknown>): { action?: string; command?: string; path?: string } {
+    const query = kwargs.query as string | undefined;
+    let action = kwargs.action as string | undefined, command = kwargs.command as string | undefined, path = kwargs.path as string | undefined;
+    if (!action && query) {
+      const parsed = this.parseQuery(query);
+      action = parsed.action; command = parsed.command || command; path = parsed.path || path;
+    }
+    if (action === 'bash' || (command && !action)) return { action: 'bash', command: command || query };
+    if (['read', 'edit', 'search', 'write', 'list'].includes(action as string)) return { action, path };
+    return query ? { action: 'bash', command: query } : {}; // Not a word it knows: what is left is a command.
+  }
+
+  /** Whether this call changes nothing: reading, searching, and commands nobody has to be asked about that only tell something. */
+  async onlyLooks(kwargs: Record<string, unknown>): Promise<boolean> {
+    const { action, command: asked } = this.meant(kwargs);
+    if (action === 'read' || action === 'list' || action === 'search') return true;
+    if (action !== 'bash' || typeof asked !== 'string') return false;
+    const command = this.execSafety.normalizeCommand(asked), { safe, requiresApproval, binary } = this.execSafety.checkCommand(command);
+    return safe && !requiresApproval && (binary !== 'git' || (gitOnlyTells(command) && !await gitPlace(command)));
   }
 
   private parseQuery(query: string): { action?: string; command?: string; path?: string } {
@@ -162,6 +181,17 @@ export class ShellAgent extends BasicAgent {
 
     if (!safety.safe || safety.requiresApproval || place) {
       const reason = place ?? safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
+      // At the terminal the person is asked, and their yes is for these words, once.
+      const here = approvalId || forMember() ? undefined : asksHere.getStore();
+      if (here && mayAsk()) {
+        const yes = await here.ask(command, reason);
+        if (yes === false) return JSON.stringify({ status: 'error', message: 'The person at the terminal said no to this command, so it did not run. Do not try the same in another way: ask what to do instead.', said_no: true });
+        if (yes) {
+          const token = this.execSafety.issueApprovalToken(normalized); // It stands in the list of what was approved.
+          this.execSafety.resolveApprovalToken(token.id, true); const used = this.execSafety.consumeApprovalToken(token.id, normalized);
+          if (used.ok) return asked(command, here.signal);
+        }
+      }
       if (approvalId) {
         const consumed = this.execSafety.consumeApprovalToken(approvalId, normalized);
         if (!consumed.ok) {
@@ -201,7 +231,7 @@ export class ShellAgent extends BasicAgent {
       return JSON.stringify({
         status: 'success',
         command,
-        output: output ? output.slice(0, 2000) : '(no output)',
+        output: output ? ends(output) : '(no output)',
         return_code: 0,
       });
     } catch (error) {

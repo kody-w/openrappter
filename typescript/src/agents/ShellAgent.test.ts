@@ -43,6 +43,11 @@ describe('ShellAgent — safety wiring', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('says so when it leaves out some of a long output, and gives its end', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shell-')), path = join(dir, 'long.txt'); writeFileSync(path, `begin\n${'x'.repeat(20_000)}\nend`);
+    try { const { output } = JSON.parse(await new ShellAgent().execute({ action: 'bash', command: `cat ${path.replaceAll('\\', '/')}` })); if (process.platform !== 'win32') { expect(output).toMatch(/^begin/); expect(output).toMatch(/end$/); expect(output).toMatch(/\d+ letters left out/); } } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   describe('dangerous commands', () => {
     it('blocks a command with a binary outside the safe list', async () => {
       const agent = new ShellAgent();

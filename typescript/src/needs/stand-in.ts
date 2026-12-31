@@ -218,6 +218,10 @@ export function permitted(card: Card, choice: number, known: boolean, relay?: Re
 // Absorb asks about these even when it is set to fold by itself, so the switch does not answer them either.
 const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 
+// What the owner took back before is theirs to decide, whoever would answer. So is everything while that list cannot be read.
+const back = (card: Card) => /^Taken back before: /m.test(card.ctx ?? '') ? 'You took this back before' :
+  /^Not known whether you took this back before: /m.test(card.ctx ?? '') ? 'The list of what you took back cannot be read' : undefined;
+
 // What the pack says yes to by itself. Each is the first option of a card this product issues, and each can be undone.
 const packYes: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
 const routine = /^ holds \d+ things? this machine lacks$/;
@@ -236,7 +240,8 @@ export function rules(card: Card, kind: CardClass, facts: Decision['facts']): { 
   // The same things absorb asks about even when it is set to fold by itself.
   if (kind === 'absorb-fold' && !/ holds \d+ things? this machine lacks$/.test(card.title)) return { reason: 'Unsaved work: the owner decides' };
   if (kind !== 'join' && /^Large: /m.test(card.ctx ?? '')) return { reason: 'Large item: the owner decides' };
-  if (kind === 'absorb-fold' && /^Taken back before: /m.test(card.ctx ?? '')) return { reason: 'You took this back before' };
+  const no = kind === 'join' ? undefined : back(card);
+  if (no) return { reason: no };
   if (kind === 'collapse' && /^First version: /m.test(card.ctx ?? '')) return { reason: 'Cannot be undone: the first version' };
   if (!facts.known) return { reason: kind === 'join' ? 'No pack member knows this machine' : 'From a member only this machine knows' };
   const who = facts.vouchedBy?.join(', ') || 'the pack';
@@ -294,8 +299,9 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
       if (config.builtin && event.class === 'join') await packAnswers(card, event, home);
       return;
     }
-    if (large(card) || /^Taken back before: /m.test(card.ctx ?? '')) {
-      event.reason = large(card) ? 'Large item: the owner decides' : 'You took this back before';
+    const no = large(card) ? 'Large item: the owner decides' : back(card);
+    if (no) {
+      event.reason = no;
       return;
     }
     const recommended = card.opts.findIndex(o => o.rec);
@@ -308,6 +314,12 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
     event.hash = 'built-in';
     if (relay || card.source?.startsWith('relay:')) event.reason = 'Left to the machine that asked';
     else await packAnswers(card, event, home);
+    return;
+  }
+  // The command is not told that they took it back, so it is not asked either.
+  const no = back(card);
+  if (no) {
+    event.reason = no;
     return;
   }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');

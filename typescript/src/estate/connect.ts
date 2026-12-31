@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
  * the same name, the same places, and the same note in `connect/ledger.json`, so neither connects what the other one did. */
 export const NAME = 'openrappter';
 /** A line that begins a table, with its name. The name of a folder there can hold brackets. */
-const HEAD = /^\s*\[{1,2}\s*((?:[^[\]"'#]|"(?:[^"\\]|\\.)*"|'[^']*')+?)\s*\]{1,2}\s*(?:#.*)?$/;
+const head = (line: string) => /^\[{1,2}((?:[^[\]"'#]|"(?:[^"\\]|\\.)*"|'[^']*')+)\]{1,2}\s*(?:#.*)?$/.exec(line.trim())?.[1].trim();
 const OURS = /^["']?mcp_servers["']?\s*\.\s*["']?openrappter["']?\s*(?:\.|$)/;
 const TOML = '# added by openrappter connect (openrappter disconnect takes it away)', TABLE = `[mcp_servers.${NAME}]`;
 interface Entry { command: string; args: string[]; env?: Record<string, string>; [more: string]: unknown }
@@ -50,8 +50,8 @@ class Left extends Error {}
 function names(toml: string): boolean {
   let table = '';
   return toml.replace(/^\uFEFF/, '').split('\n').some(line => {
-    const head = HEAD.exec(line);
-    if (head) { table = head[1]; return OURS.test(table); }
+    const name = head(line);
+    if (name) { table = name; return OURS.test(table); }
     return /^["']?mcp_servers["']?$/.test(table) ? /^\s*["']?openrappter["']?\s*[.=]/.test(line)
       : !table && /^\s*["']?mcp_servers["']?\s*(?:\.\s*["']?openrappter["']?\s*[.=]|=.*[{,]\s*["']?openrappter["']?\s*[.=])/.test(line);
   });
@@ -196,9 +196,9 @@ function withoutTable(now: string): string {
   const keep: string[] = [];
   let ours = false, loose: string[] = [];
   for (const line of now.split('\n')) {
-    const head = HEAD.exec(line);
-    if (head) {
-      const were = ours; ours = OURS.test(head[1]);
+    const name = head(line);
+    if (name) {
+      const were = ours; ours = OURS.test(name);
       if (were && !ours) keep.push(...loose);
       if (ours && !were) { let at = keep.length; while (at && !keep[at - 1].trim()) at--; if (at && keep[at - 1].trim() === TOML) keep.length = at - 1; }
       loose = [];

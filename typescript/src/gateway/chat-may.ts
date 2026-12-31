@@ -29,16 +29,16 @@ const asked = () => join(homeDir(), 'asked-by-ais');
 async function heard(): Promise<void> {
   if (!existsSync(asked())) return;
   for (const id of readdirSync(asked())) {
-    const [card, reply] = await Promise.all([get(id), readAnswer(id)]).catch(() => [null, null] as const), final = reply && !reply.standIn;
-    if (!final && card?.expires && card.expires > Date.now() / 1000) continue;
+    const [card, reply] = await Promise.all([get(id), readAnswer(id)]).catch(() => [null, null] as const), always = reply?.choice === 3 && !reply.standIn;
+    if (!always && card?.expires && card.expires > Date.now() / 1000) continue; // An Allow is for the one that asked.
     try {
       const note = join(asked(), id), who = readFileSync(note, 'utf8');
       unlinkSync(note); // Whoever takes the note away is the one that acts on it.
-      if (final && reply.choice === 3 && card?.expires && reply.answered <= card.expires) { forGood(who); sessions.delete(who); } // The session would take the same answer once more.
+      if (always && card?.expires && reply.answered <= card.expires) forGood(who);
     } catch { /* Another AI's OpenRappter was first. */ }
   }
 }
-const sessions = new Map<string, ApprovalSession>();
+const sessions = new Map<string, ApprovalSession>(), noted = new WeakMap<ApprovalSession, string[]>();
 const NAMES: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp', signal: 'Signal', matrix: 'Matrix', imessage: 'iMessage', teams: 'Teams', googlechat: 'Google Chat' };
 
 /** The tools for whoever does without an AI: each looks at who asks, as with one. */
@@ -58,18 +58,22 @@ export async function asChat(tool: string, agent: BasicAgent, kwargs: Record<str
   const where = askedIn.getStore(), who = whoAsks(), ai = where?.channel === 'mcp';
   if (ai) await heard();
   if (may()) return act();
-  let session = sessions.get(who);
-  if (!session) sessions.set(who, session = new ApprovalSession());
+  let session = sessions.get(who) ?? new ApprovalSession();
+  sessions.set(who, session);
   const shown = (name: string, most: number) => JSON.stringify(name.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, '').slice(0, most)); // None that turns the line around.
   const words = JSON.stringify(kwargs), place = where ? NAMES[where.channel] ?? where.channel : 'another chat';
   const wants = `${tool}: ${words.slice(0, 2000).replace(/\p{Cf}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`)}${words.length > 2000 ? `\n(${words.length - 2000} more characters are not shown here)` : ''}`;
   // An AI can end long before the person looks at the card. One without a name gets no yes for good: it would be for all of those.
   const seconds = ai ? 3600 : 300, always = ai && !where.conversationId ? undefined : () => { forGood(who); };
-  const ask = (outer = waitsForCard.getStore()) => waitsForCard.run(one => { if (ai && always) { mkdirSync(asked(), { recursive: true, mode: 0o700 }); writeFileSync(join(asked(), one.card), who, { mode: 0o600 }); } outer?.(one); }, () => askFirst(`chat.${who}`, ai ? `May ${where.conversationId ? `another AI, ${shown(where.conversationId, 60)},` : 'another AI that gives no name'} use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
+  const ask = (outer = waitsForCard.getStore()) => {
+    // A card whose note is gone gave its Always already, here or in another of this AI's sessions. Remembered here, it would give it again.
+    if (noted.get(session)?.some(id => !existsSync(join(asked(), id)))) sessions.set(who, session = new ApprovalSession());
+    return waitsForCard.run(one => { if (ai && always) { mkdirSync(asked(), { recursive: true, mode: 0o700 }); writeFileSync(join(asked(), one.card), who, { mode: 0o600 }); noted.set(session, [...noted.get(session) ?? [], one.card]); } outer?.(one); }, () => askFirst(`chat.${who}`, ai ? `May ${where.conversationId ? `another AI, ${shown(where.conversationId, 60)},` : 'another AI that gives no name'} use this computer through OpenRappter?` : `May this person in ${place} use this computer?`,
     ai ? `${always ? 'Always means: it can do here what OpenRappter can, such as read and change files and start programs. What asks you by itself still asks.\n' : ''}Now asked for:\n${wants}` : `${where?.by ? `They call themselves ${shown(where.by, 60)}. ` : ''}Their number or name there is ${shown(where?.from ?? where?.conversationId ?? 'not known', 80)}.\n`
     + `Always means: they can read and change files here and start programs, as you can. If it is you, choose that.\nNow asked for:\n${wants}`,
     { session, request: words, waitSeconds: seconds, ...(always ? { always } : {}), again,
-      approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' })); // "Never ask me" is for the owner's own chat.
+      approvalPolicy: approvalPolicy() === 'deny' ? 'deny' : 'allowlist' }));
+  }; // "Never ask me" is for the owner's own chat.
   const answered = async () => { const said = await ask(); if (ai && said !== 'pending') await heard(); return said; };
   const again = async (): Promise<string> => {
     const said = await answered();

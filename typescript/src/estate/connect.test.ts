@@ -121,3 +121,12 @@ it('leaves none behind when an AI keeps its settings elsewhere by now', () => {
   expect(text('.claude.json')).toBe('{"a": 1}'); expect(text('moved', '.claude.json')).toContain('openrappter');
   disconnect(home); expect(existsSync(at('moved', '.claude.json'))).toBe(false);
 });
+
+it('sees a table with a note behind it in a file with the line ends of Windows, and is quick with odd lines', () => {
+  mkdirSync(at('.codex')); const own = '[projects."/y"] # work\r\na = 1\r\n[mcp_servers.z] # mine\r\ncommand = "z"\r\n';
+  writeFileSync(at('.codex', 'config.toml'), 'model = "x"\r\n'); connect(home, user, start);
+  writeFileSync(at('.codex', 'config.toml'), text('.codex', 'config.toml') + own); disconnect(home);
+  expect(text('.codex', 'config.toml')).toMatch(/^model = "x"\r\n\s*\[/); expect(text('.codex', 'config.toml').endsWith(own)).toBe(true);
+  expect(() => withEntry('[mcp_servers.openrappter] # mine\r\ncommand = "a"\r\n', start, true)).toThrow('has it already');
+  const began = performance.now(); withEntry(`[${' '.repeat(50_000)}x`, start, true); expect(performance.now() - began).toBeLessThan(1000);
+});

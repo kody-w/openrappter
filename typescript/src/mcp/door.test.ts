@@ -97,6 +97,13 @@ it('an Always that was taken back stays so, whether the AI waited for it or not'
   expect(existsSync(may)).toBe(false);
 });
 
+it('nor does a session that still remembers the card bring it back', async () => {
+  const read = { tool: 'Shell', input: { action: 'read', path: secret } }, may = join(home, 'chats-that-may.json');
+  const first = await client(); await first.call('use', read); await answer((await listOpen())[0].id, 3, 'cli');
+  writeFileSync(may, '["mcp:claude-code"]'); for (const id of readdirSync(join(home, 'asked-by-ais'))) rmSync(join(home, 'asked-by-ais', id)); // As its other session does.
+  rmSync(may); expect((await first.call('use', read)).text).not.toContain('Heron'); expect(existsSync(may)).toBe(false);
+});
+
 it('a yes for this session to one without a name is none for the others', async () => {
   const read = { tool: 'Shell', input: { action: 'read', path: secret } };
   await (await client('')).call('use', read); await answer((await listOpen())[0].id, 3, 'cli');

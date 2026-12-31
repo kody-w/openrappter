@@ -49,7 +49,7 @@ export function registerNeedsCommand(program: Command): void {
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list', { isDefault: true }).description('Open approval cards').action(async () => {
     const open = await listOpen();
-    if (!open.length) return console.log('No open cards.');
+    if (!open.length) return console.log('Nothing waits for your answer.');
     for (const c of open) {
       console.log(`${c.id}  ${c.title}${c.ctx ? `  (${c.ctx.replace(/\s+/g, ' ').slice(0, 80)})` : ''}`);
       c.opts.forEach((o, i) => console.log(`    ${i + 1}. ${o.label}`));

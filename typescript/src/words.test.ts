@@ -50,7 +50,7 @@ describe('words after raptr', () => {
   });
 
   it('knows what people try because other programs have it', () => {
-    for (const [said, meant] of [['agents', 'raptr tools'], ['jobs', 'raptr "Cron list"'], ['Stop', 'raptr gateway stop'], ['upgrade', 'raptr update']]) {
+    for (const [said, meant] of [['agents', 'raptr tools'], ['jobs', 'raptr "Cron list"'], ['Stop', 'raptr gateway stop'], ['upgrade', 'raptr update'], ['remind', 'raptr "remind me to call Sam tomorrow at 9"'], ['Reminders', 'raptr "my reminders"'], ['memory', 'raptr "Memory list"']]) {
       expect(readWords([said], commands).problem).toContain(`What does that here: ${meant}\n`);
     }
     // More words, or a command of that name: not taken for it.

@@ -158,7 +158,7 @@ function gitAsks(words: string[], here: Here): string | undefined {
   const only = (allowed: RegExp) => flags.every(one => allowed.test(one)) ? undefined : GIT;
   switch (what) {
     case 'status': case 'diff': case 'log': case 'show': case 'ls-files': case 'blame': case 'grep': case 'rev-parse': case 'rev-list': case 'shortlog': case 'merge-base': case 'ls-tree': case 'show-ref': case 'cat-file': case 'describe': case 'add': case 'init': case 'check-ignore': case 'version': case '--version': return undefined;
-    case 'commit': return only(/^(?:-[aqvsm]+|--(?:message|all|quiet|verbose|signoff|allow-empty|no-gpg-sign)(?:=.*)?)$/s);
+    case 'commit': return only(/^(?:-[aqvsm]+|--(?:message|all|quiet|verbose|signoff|allow-empty|no-gpg-sign)(?:=.*)?|--)$/s);
     case 'branch': return names.length <= 1 ? only(/^(?:-[avrq]+|--(?:all|list|show-current|remotes|verbose|sort=.*))$/) : GIT;
     // A name that is also a file would throw away what was changed in it.
     case 'checkout': return flags.length ? flags.length === 1 && rest[0] === '-b' && names.length <= 2 ? undefined : GIT : names.length === 1 && /^[\w/-]+$/.test(names[0]) && !moved && here.at !== undefined && !(here.about && there(resolve(here.at, names[0]))) ? undefined : GIT;

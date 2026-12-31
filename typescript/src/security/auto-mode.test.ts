@@ -109,6 +109,8 @@ it.skipIf(process.platform === 'win32')('a second look begun early counts for it
   for (const bad of [Promise.resolve(undefined), Promise.resolve('RUN it'), Promise.reject(new Error('gone'))]) expect(await mayRunAlone('npm test', about, judge, never, bad)).not.toBe(true);
 });
 
+it('a commit of named files is everyday git', () => { expect(alwaysAsks("git commit -m 'a' -- cart.py", undefined, false)).toBeUndefined(); for (const one of ['git commit --amend -- a', 'git commit --no-verify -m a -- a', 'git checkout -- a.py', 'git push -- origin']) expect(alwaysAsks(one, undefined, false), one).toBeTruthy(); });
+
 it('needs no second look at what only looks', async () => {
   for (const command of ['git status --short; git log --oneline -5; git ls-files | head -100; cat package.json Makefile 2>/dev/null', 'ls -la && cat a.py', 'cd app && grep -rn total . | wc -l', 'git diff; echo "exit $?"'.replace(' "exit $?"', ' done')]) { expect(alwaysAsks(command, undefined, false), command).toBeUndefined(); expect(onlyLooks(command, process.cwd(), false), command).toBe(true); }
   for (const command of ['npm test', 'cat a > b', 'cat ~/Documents/a', 'cat /etc/hosts', 'ls ..', 'cat ../a', 'grep -f=/a b', 'echo $HOME', 'git commit -m a', 'cat a | python3', 'ls; node a.js', 'cat < a', 'X=1 ls', 'time ls', 'find . -name a', './ls', '/tmp/ls', 'if true; then ls; fi', '']) expect(onlyLooks(command, process.cwd(), false), command).toBe(false);

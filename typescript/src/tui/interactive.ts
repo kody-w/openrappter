@@ -111,7 +111,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
   const screen = new Screen(output), line = new Line(), waiting: string[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
-  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[] } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', hint = '', beside = '', away = false, turn = 0;
+  let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[] } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0;
   let leave: () => void = () => {};
   const left = new Promise<void>(done => { leave = done; });
 
@@ -132,8 +132,15 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   };
   const pick = () => { const one = menu[chosen], from = one[0] === '@' ? (/@\S*$/.exec(line.before)?.[0] ?? '') : line.before; line.complete([...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(from)].length, one.endsWith('/') ? one : `${one} `); };
 
+  /** The window is named after what this conversation is about, so that one finds it among others. A sign before it turns while it works. */
+  let named = '';
+  const nameWindow = () => {
+    const about = clean(chat.messages.find(one => one.role === 'user')?.content ?? asked).trim().split('\n')[0], text = `${busy ? '⠂⠐'[(turn >> 2) % 2] : emoji} ${cut(about || `${name} · ${folderName(cwd)}`, 60)}`;
+    if (text !== named) output.write(`\x1b]0;${named = text}\x07`);
+  };
   const draw = () => {
     if (away) return;
+    nameWindow();
     const all = screen.wide - 1, pet = all >= 76 && screen.high >= 16, wide = pet ? all - BESIDE : all, line_ = '─'.repeat(wide), lines: string[] = [];
     if (busy) {
       if (busy.partial) lines.push(...clean(busy.partial).split('\n').slice(-1).map(part => cut(`  ${part}`, all)));
@@ -181,14 +188,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
+  const begin = (next: Chat) => { chat = next; asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
   const hand = (args: string[]) => new Promise<void>(done => {
     away = true; screen.clear(); input.setRawMode(false); output.write('\x1b[?2004l'); input.pause();
     const child = spawn(process.execPath, [process.argv[1], ...args], { stdio: 'inherit' }), none = () => {};
     process.on('SIGINT', none); // Ctrl+C there ends that, and not this.
-    const back = () => { process.off('SIGINT', none); away = false; input.setRawMode(true); output.write('\x1b[?2004h'); input.resume(); done(); };
+    const back = () => { process.off('SIGINT', none); away = false; named = ''; input.setRawMode(true); output.write('\x1b[?2004h'); input.resume(); done(); };
     child.on('error', error => { back(); say(chalk.red(error.message)); }); child.on('close', back);
   });
 
@@ -234,7 +241,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   const ask = async (typed: string) => {
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls }, { signal } = mine.stop;
-    held = 0; questions++;
+    held = 0; questions++; asked ||= typed;
     const { text, read } = withFiles(typed, cwd), code = { in: false };
     for (const path of read) under([chalk.dim(`Goes along: ${clean(near(path))}`)]);
     const question = beside ? `${beside}\n${text}` : text;
@@ -342,7 +349,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     await left;
   } finally {
     clearInterval(clock); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
-    screen.clear(); output.write('\x1b[?2004l'); input.setRawMode(false); input.pause();
+    screen.clear(); output.write('\x1b]0;\x07\x1b[?2004l'); input.setRawMode(false); input.pause();
     output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }
 }

@@ -79,8 +79,9 @@ class Storage:
         file = os.path.realpath(os.path.join(base, str(name)))
         if file != base and not file.startswith(base + os.sep): raise ValueError("That path leaves the storage folder")
         if not GUID: return file
-        plain, own = os.path.abspath(os.path.join(self.base, str(name))), os.path.abspath(self.base)
-        if plain != own and not plain.startswith(own + os.sep): raise ValueError("That path leaves the storage folder")  # A link in between can hide it from the first look.
+        plain = os.path.abspath(os.path.join(self.base, str(name)))
+        real = os.path.realpath(plain)  # A link in between can hide from the first look where this one leads.
+        if real != base and not real.startswith(base + os.sep): raise ValueError("That path leaves the storage folder")
         return plain
     def _file(self, name=None):
         if name: return self._at(name)

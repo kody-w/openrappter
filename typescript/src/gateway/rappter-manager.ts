@@ -286,7 +286,7 @@ export class RappterSoul {
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
   private async think(message: string, start: number, chain: string[], sessionId?: string, history?: Before): Promise<RappterInvokeResult> {
     const room = inRoom.getStore();
-    const [{ Assistant }, { agentsIn, RememberAgent }, { SkillAgent }, { BesideAgent, besideIn, namedIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const [{ Assistant }, { agentsIn, pythonContext, RememberAgent }, { SkillAgent }, { BesideAgent, besideIn, namedIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
     const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
     const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
     // What it used lately comes along from what lies beside it. The files stay where they are.
@@ -310,7 +310,7 @@ export class RappterSoul {
       try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
     } } }) as BasicAgent]));
     const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
-    const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), room ? toldIn(room) : ''].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
+    const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), ...(room ? [toldIn(room), await pythonContext(tools)] : [])].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
     const thinker = sessionId ? this.thinker ??= fresh() : fresh();

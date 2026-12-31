@@ -113,6 +113,11 @@ it('a guid in capitals is the same one, a stray copy is nobody, and two that are
   writeFileSync(join(homeOf(home, 'shop'), 'guid'), maker); expect(await post({ user_input: 'hi', user_guid: maker })).toMatchObject({ status: 503, error: expect.stringContaining('maker and shop have the same guid') });
 }, 60_000);
 
+it('what an agent file says of itself with system_context counts for the one who is named, as in a Brainstem', async () => {
+  lay('maker', 'Saw', "return 'x'\n    def system_context(self): return 'I speak for the makers.'"); await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('I speak for the makers.');
+  await post({ user_input: 'hi', user_guid: shop }); expect(prompt()).not.toContain('I speak for the makers.');
+}, 60_000);
+
 it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {
   const film = guidOf(homeOf(home, 'film')); writeFileSync(join(home, 'souls', 'film.json'), JSON.stringify({ id: 'film', name: 'Film', description: 'x', room: ['film.maker'] }));
   expect(await post({ user_input: 'hi', user_guid: film })).toMatchObject({ status: 503, error: expect.stringContaining('Film is a room') });

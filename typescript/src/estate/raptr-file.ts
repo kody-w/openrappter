@@ -569,7 +569,7 @@ def home(own):
         with open(os.path.join(own, "home.json"), encoding="utf-8") as f:
             at = json.load(f)
         with open(os.path.join(at["home"], "guid"), encoding="utf-8") as f:
-            if f.read().strip() == GUID:
+            if f.read().strip().lower() == GUID:
                 return at["home"], at["agents"]
     except (OSError, ValueError, KeyError, TypeError):
         pass

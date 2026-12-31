@@ -3,13 +3,13 @@
  * lie: nothing is copied and no list is made. A computer answers another one only after a yes on a card there, and the words of the question
  * go only to one that said it. All of that stands in the one note of that agent, so its `stop` ends this too, also by hand.
  */
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { agentsIn, forComputer, PythonAgent } from '../agents/python.js';
 import { bodyDir } from '../agents/body.js';
 import { call, PeerError } from '../lan/client.js';
 import { config, localPeer, peers, type LocalPeer, type Peer } from '../lan/peers.js';
-import { hash } from '../lan/repos.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 
 const FILE = 'what_they_know_agent.py';
@@ -22,9 +22,8 @@ export const knownRequest = z.strictObject({ query: z.string().trim().min(1).max
 const knownReply = z.object({ state: z.enum(['open', 'asked', 'no', 'nothing', 'old']), found: z.boolean().default(false), text: z.string().max(200_000).default('') });
 type KnownReply = z.infer<typeof knownReply>;
 const names = z.string().array();
-const stands = z.object({ there: names, may: names, never: z.boolean(), stopped: z.boolean(), open: z.boolean(), no: z.boolean(), named: names, round: z.string() });
+const stands = z.object({ there: names, may: names, never: z.boolean(), stopped: z.boolean(), open: z.boolean(), no: z.boolean(), cards: z.record(z.string(), z.object({ id: z.string(), names, pairings: names })) });
 const pairing = (peer: Peer) => `${peer.id} ${peer.paired_at}`;
-const cardFor = (peer: Peer, round: string) => `known-${hash(JSON.stringify([pairing(peer), round]))}`;
 
 let turn: Promise<unknown> = Promise.resolve();
 /** One after the other: two answers that come in together would write over each other. */
@@ -42,26 +41,24 @@ export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<
   if (!first.success) return reply('old'); // The person has a file of their own there, or one from before.
   const state = await inTurn(async (): Promise<KnownReply['state']> => {
     let now = stands.parse(await ask({ action: 'stands' }));
-    const all = peers(home), whose = () => now.never ? now.named : now.may;
-    await noCards(home, now.round ? all.map(one => cardFor(one, now.round)) : []);
+    const paired = peers(home).map(pairing), me = pairing(peer), waiting = () => Object.entries(now.cards).filter(([one]) => paired.includes(one));
+    // All answers at once, for a yes to all on one card does not go over a no on another one.
+    const said: Record<string, { id: string; choice: number }> = {};
+    for (const [one, { id }] of waiting()) { const got = await readAnswer(id, home); if (got && !got.standIn) said[one] = { id, choice: got.choice }; }
+    if (Object.keys(said).length) now = stands.parse(await ask({ action: 'heard', said }));
+    // After a yes to all, the cards of the others that it was for have nothing to ask any more.
+    const all = Object.values(said).some(one => one.choice === 1);
+    await noCards(home, all ? [] : waiting().map(([, { id }]) => id));
     if (now.stopped || now.no) return 'no';
-    if (!now.there.length) return 'nothing';
     if (now.open) return 'open';
-    if (!now.round) now = stands.parse(await ask({ action: 'round' }));
-    const id = cardFor(peer, now.round), said = await readAnswer(id, home);
-    if (said && !said.standIn) {
-      // What the card named was kept with it, for others may have come since.
-      const about = shown.safeParse((await get(id, home))?.ctx).data;
-      now = stands.parse(await ask({ action: 'heard', round: now.round, choice: said.choice, names: about ?? [], pairings: all.map(pairing) }));
-      if (now.open) await noCards(home, all.filter(one => pairing(one) !== pairing(peer) && said.choice !== 1).map(one => cardFor(one, now.round)));
-      return now.open ? 'open' : 'no';
-    }
-    if (!await get(id, home)) {
-      const here = config(home).lan.name;
-      await create(`May ${peer.name} look up what your AIs on ${here} know?`, ['Yes, all computers paired now', `Only ${peer.name}`, 'No'], { id, class: 'other', source: 'known',
-        ctx: `${WHOSE}${whose().join(', ')}.\nThen one question there also finds what was said to them on ${here}: old talks, memories and instruction files, each with its date, project and file. What fits goes to ${peer.name}, to the model that answers you there and to the AIs and programs there that use OpenRappter's tools.\n`
-          + `Lines that may hold a password are left out, as well as that can be seen. Skills are not shown. Nothing is copied or changed. A computer that you pair later, and an AI that you begin to use later, are not meant.${now.never ? ` This yes lets your AIs on ${here} look there too.` : ''}\nTake it back: WhatTheyKnow stop, on ${here}.` }, home);
-    }
+    if (now.cards[me] && await get(now.cards[me].id, home)) return 'asked';
+    const about = now.never ? now.there : now.may;
+    if (!about.length) return 'nothing';
+    const id = `known-${randomUUID()}`, here = config(home).lan.name;
+    await ask({ action: 'card', card: { id, names: about, pairings: paired } }); // What it asks is written down before anybody sees it.
+    await create(`May ${peer.name} look up what your AIs on ${here} know?`, ['Yes, all computers paired now', `Only ${peer.name}`, 'No'], { id, class: 'other', source: 'known',
+      ctx: `About ${about.join(', ')}.\nThen one question there also finds what was said to them on ${here}: old talks, memories and instruction files, each with its date, project and file. What fits goes to ${peer.name}, to the model that answers you there and to the AIs and programs there that use OpenRappter's tools.\n`
+        + `Lines that may hold a password are left out, as well as that can be seen. Skills are not shown. Nothing is copied or changed. A computer that you pair later, and an AI that you begin to use later, are not meant.${now.never ? ` This yes lets your AIs on ${here} look there too.` : ''}\nTake it back: WhatTheyKnow stop, on ${here}.` }, home);
     return 'asked';
   });
   if (state !== 'open' || !query) return reply(state);
@@ -70,7 +67,6 @@ export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<
   if (!stands.parse(await ask({ action: 'stands' })).open || !peers(home).some(one => pairing(one) === pairing(peer))) return reply('no');
   return { state, found, text: found ? message.slice(0, 200_000) : '' };
 }
-const WHOSE = 'About ', shown = z.string().transform(ctx => ctx.split('.\n')[0].slice(WHOSE.length).split(', '));
 
 /** What the other computers know about it, as words to put under what was found here. Empty when there is no other one. */
 export async function others(home: string, query: string): Promise<string> {

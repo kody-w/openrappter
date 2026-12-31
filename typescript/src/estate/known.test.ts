@@ -118,3 +118,21 @@ function waits() {
   const file = join(home('studio'), 'body/what_they_know_agent.py');
   writeFileSync(file, readFileSync(file, 'utf8').replace('        result = find(str(query), may, time.time() + FOR_ANOTHER)\n', `        result = find(str(query), may, time.time() + FOR_ANOTHER)\n        open(${JSON.stringify(join(root, 'looks'))}, "w").close()\n        while not os.path.exists(${JSON.stringify(join(root, 'go'))}): time.sleep(0.01)\n`));
 }
+
+it('lets no yes to all go over a no on another card, whoever asks first, and means those that were paired when it asked', async () => {
+  for (const later of [false, true]) {
+    const other = laptop(later ? 'x' : 'z'); await asks(other); await ask(); const cards = await listOpen(); expect(cards).toHaveLength(2);
+    const [mine, theirs] = [cards.find(c => c.title.includes('Desk'))!, cards.find(c => c.title.includes('Laptop'))!];
+    for (const [card, choice] of later ? [[mine, 1], [theirs, 3]] as const : [[theirs, 3], [mine, 1]] as const) await answer(card.id, choice, 'cli');
+    const newcomer = laptop(later ? 'v' : 'w');
+    expect(await asks()).toBe('open'); expect(await asks(other)).toBe('no'); expect(await asks(newcomer)).toBe('asked'); await yes(3);
+    const here = await own(); await here.perform({ action: 'stop' }); rmSync(note());
+  }
+});
+
+it('leaves nobody stuck: a card that was put away counts, and one for AIs that are gone is asked anew', async () => {
+  await ask(); const [{ id }] = await listOpen(); await yes(2); rmSync(join(root, 'needs', `${id}.json`)); expect(await asks()).toBe('open');
+  rmSync(join(root, 'studio/.claude'), { recursive: true }); mkdirSync(join(root, 'studio/.codex/sessions'), { recursive: true });
+  writeFileSync(join(root, 'studio/.codex/sessions/a.jsonl'), '{}\n'); writeFileSync(note(), JSON.stringify({ ...kept(), may: ['Codex'] }));
+  expect(await asks()).toBe('asked'); const card = await yes(2); expect(card.ctx).toMatch(/^About Codex\./); expect(await asks()).toBe('open');
+});

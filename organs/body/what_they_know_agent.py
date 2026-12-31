@@ -463,14 +463,12 @@ def write(data):
 
 def allow(names, skills):
     """What another computer may know was said for the AIs of that day: a new one here is none for them. After a no they may ask once more."""
-    had = kept()
-    if texts(had.get("no")):
-        had = {key: value for key, value in had.items() if key not in ("no", "round")}
+    had = {key: value for key, value in kept().items() if key != "no"}
     write({**had, **({"may": sorted(names)} if names or "may" in had else {}), "skills": sorted(skills)})
 
 
 def stop():
-    """All of it, the other computers too. Without its round no card of before counts any more."""
+    """All of it, the other computers too, and what stood on their cards: an answer to one counts for nothing any more."""
     if note().exists():
         write({"may": [], "skills": []})
 
@@ -481,38 +479,46 @@ def texts(value):
 
 # ---- what another computer of the person's may know
 
-def opened(had):
-    """pairing: the AIs that the card named."""
-    all_ = had.get("computers")
-    return {str(pairing): texts(names) for pairing, names in all_.items()} if isinstance(all_, dict) else {}
+def table(value):
+    return {key: one for key, one in value.items() if isinstance(one, dict)} if isinstance(value, dict) else {}
+
+
+def told_to(had, pairing):
+    """The AIs that a card named and a yes allowed this computer. A no goes before every yes."""
+    names = had.get("computers")
+    return [] if pairing in texts(had.get("no")) or not isinstance(names, dict) else [name for name in texts(names.get(pairing)) if name in allowed()]
 
 
 def stands(pairing):
     had, there, may = kept(), list(here()), allowed()
-    yours = [name for name in opened(had).get(pairing, []) if name in may]
-    return answer("", there=there, may=[name for name in may if name in there], never="may" not in had, stopped="may" in had and not may, no=pairing in texts(had.get("no")),
-                  open=bool(yours), named=texts(had.get("named")), round=had["round"] if isinstance(had.get("round"), str) else "")
+    return answer("", there=there, may=[name for name in may if name in there], never="may" not in had, stopped="may" in had and not may, no=pairing in texts(had.get("no")), open=bool(told_to(had, pairing)),
+                  cards={key: {"id": str(card.get("id")), "names": texts(card.get("names")), "pairings": texts(card.get("pairings"))} for key, card in table(had.get("cards")).items()})
 
 
 def for_computer(pairing, action, query, more):
-    """Only OpenRappter calls it so, and it alone shows the card. The note keeps what was said on it."""
+    """Only OpenRappter calls it so, and it alone shows the card. What a card asks is written down before it is shown, and what was said on it after."""
     had = kept()
-    if action == "round":  # A new one each time, so that an answer from before a stop, or before the note was gone, fits no card.
-        write({**had, "round": os.urandom(16).hex(), "named": list(here())})
+    if action == "card":
+        write({**had, "cards": {**table(had.get("cards")), pairing: more.get("card")}})
     elif action == "heard":
-        choice, names = more.get("choice"), texts(more.get("names"))
-        if not had.get("round") or had["round"] != more.get("round"):
-            return stands(pairing)  # Stopped since.
-        if choice in (1, 2):
-            had["computers"] = {**opened(had), **dict.fromkeys([pairing] + (texts(more.get("pairings")) if choice == 1 else []), names)}
-            if "may" not in had:  # The card said that it counts here too.
-                had.update(may=sorted(name for name in names if name in places()), skills=texts(had.get("skills")))
-        else:
-            had["no"] = texts(had.get("no")) + [pairing]
-        write(had)
+        cards, said, computers, no = table(had.get("cards")), table(more.get("said")), had.get("computers"), texts(had.get("no"))
+        computers = dict(computers) if isinstance(computers, dict) else {}
+        # Only a card that is written down here still: a stop has forgotten them.
+        said = {key: one.get("choice") for key, one in said.items() if key in cards and cards[key].get("id") == one.get("id")}
+        if not said:
+            return stands(pairing)
+        no += [key for key, choice in said.items() if choice not in (1, 2)]
+        for key, choice in said.items():
+            card = cards.pop(key)
+            if choice in (1, 2):
+                names, theirs = texts(card.get("names")), [key] + (texts(card.get("pairings")) if choice == 1 else [])
+                computers.update({one: names for one in theirs if one not in no})
+                if "may" not in had:  # The card said that it counts here too.
+                    had.update(may=sorted(name for name in names if name in places()), skills=texts(had.get("skills")))
+        write({**had, "cards": cards, "computers": computers, "no": no})
     elif action == "find":
-        there, names = here(), opened(had).get(pairing, [])
-        may = [name for name in allowed() if name in names and name in there]
+        there = here()
+        may = [name for name in told_to(had, pairing) if name in there]
         if not may:
             return answer("The person did not allow that.", "error")
         result = find(str(query), may, time.time() + FOR_ANOTHER)

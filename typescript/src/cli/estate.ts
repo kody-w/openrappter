@@ -38,7 +38,7 @@ export function told(p: Plan, all = false): string {
   lines.push('', 'They would become these rappters:');
   for (const r of p.rappters) {
     const more = r.agents.length - MOST_TOOLS;
-    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (${MOST_TOOLS} at hand, what you use first; it finds the other ${more} when it needs one)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
+    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand; it finds the other ${more} when it needs one)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
     if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${where(f)}`);
   }
   if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);

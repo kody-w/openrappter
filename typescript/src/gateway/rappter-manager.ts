@@ -173,6 +173,8 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 
 /** Maximum soul-to-soul summon nesting (root invoke = depth 1). */
 export const MAX_SOUL_SUMMON_DEPTH = 3;
+/** So many of the tools that lie beside a rappter come along because it used them lately. */
+const MOST_LATELY = 12;
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
 export type ThinksWith = () => { githubToken?: string; model?: string; waits?: Asker['waits'] };
@@ -276,8 +278,13 @@ export class RappterSoul {
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
   private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
-    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent }, { noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
-    const own = this.config.agentsDir ? noting(await agentsIn(this.config.agentsDir), this.home) : new Map<string, BasicAgent>();
+    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent, besideIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
+    const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
+    // What it used lately comes along from what lies beside it. The files stay where they are.
+    const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
+    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key)) own.set(key, agent);
+    for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
@@ -285,8 +292,13 @@ export class RappterSoul {
     // Only to those that are here, and never back to one that is waiting for this answer.
     const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
     const handOff = ways.length ? new HandOffAgent(ways, (to, question) => this.handOver(to, question, chain)) : undefined;
-    const beside = this.config.agentsDir ? BesideAgent.of(this.config.agentsDir, this.home, agents => within(noting(agents, this.home), traits.limits, this.asker)) : undefined;
-    const tools = within(new Map([...own, ...(beside && !own.has(beside.name) ? [[beside.name, beside] as const] : []), ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
+    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
+    const did: { tool: string; result: string }[] = [];
+    const counted = (agents: Map<string, BasicAgent>) => new Map([...agents].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
+      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
+      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+    } } }) as BasicAgent]));
+    const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
     const name = traits.name ?? this.config.name, character = { name, character: inWords({ ...traits, handoffs: ways }), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
@@ -298,12 +310,10 @@ export class RappterSoul {
       if (githubToken !== undefined && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
     const { modelUnavailable } = await import('./later.js');
-    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
-    const did: { tool: string; result: string }[] = [];
-    thinker.setAgents(new Map([...tools].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
-      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
-      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
-    } } }) as BasicAgent])));
+    // To look among the others is no work and asks for nothing: what is found there does. Without a model it is not there, for it takes thinking.
+    const rest = beside?.files.filter(file => !late.includes(file)) ?? [];
+    const looks = rest.length ? kept(new Map<string, BasicAgent>([['Beside', new BesideAgent(beside!.folder, rest, agents => counted(within(noting(agents, this.home), traits.limits, this.asker)))]]), traits.limits) : [];
+    thinker.setAgents(new Map([...looks, ...counted(tools)]));
     let answered: { content: string; agentLogs: string[] };
     try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`, asking.getStore()?.signal); }
     catch (error) {
@@ -321,10 +331,8 @@ export class RappterSoul {
   }
   /** Basic work goes on: what is named is done, by the same tools within the same limits. What needs thinking is not made up. */
   private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
-    const { BesideAgent } = await import('../estate/beside-agent.js');
     const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
     if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
-    tools = new Map([...tools].filter(([, agent]) => !(agent instanceof BesideAgent))); // To look for something takes thinking.
     const did = await plainly(message, tools);
     if (did) return did;
     const usual = basic ? await plainly(basic, tools) : undefined;

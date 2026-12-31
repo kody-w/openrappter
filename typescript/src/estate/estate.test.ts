@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
 import { places, writeMap } from './map.js';
-import { used } from './use.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
 import { told } from '../cli/estate.js';
@@ -119,25 +118,6 @@ it('a second build takes the newer version, keeps the number at hand, moves what
   build(home, plan(await search(join(root, 'b'), { home: root })), new Date(4)); expect(list('agents')).toHaveLength(MOST_TOOLS);
   put('b/video3_agent.py', agent('V3', 'x').replace('"description"', '"category": "devtools", "description"'), 95); build(home, await look(), new Date(5));
   expect(existsSync(join(home, 'rappters/builder/agents/video3_agent.py'))).toBe(true); expect([...list('agents'), ...list('more')]).not.toContain('video3_agent.py');
-});
-
-it('puts at hand what was used, keeps room for the newest, and changes nothing while nothing changed', async () => {
-  for (let n = 0; n < 40; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
-  const list = (d: string) => readdirSync(join(home, 'rappters/maker', d)).sort(), first = [...Array(MOST_TOOLS)].map((_, n) => `video${39 - n}_agent.py`).sort();
-  build(home, await look(), new Date(1)); expect(list('agents')).toEqual(first);
-  used(home, '/any/where/video0_agent.py', new Date('2026-12-01')); used(home, 'video1_agent.py', new Date('2026-12-02'));
-  build(home, await look(), new Date(2));
-  // The two that were used came to hand, the two oldest that never ran stepped back, and nothing is gone.
-  expect(list('agents')).toEqual([...first.filter(f => !['video16_agent.py', 'video17_agent.py'].includes(f)), 'video0_agent.py', 'video1_agent.py'].sort());
-  expect(list('more')).toHaveLength(16);
-  const before = readFileSync(join(home, 'estate/log.json'), 'utf8');
-  used(home, 'video0_agent.py', new Date('2026-12-03')); build(home, await look(), new Date(3));
-  expect(readFileSync(join(home, 'estate/log.json'), 'utf8')).toBe(before);
-  for (let n = 0; n < 30; n++) used(home, `video${n}_agent.py`, new Date(Date.UTC(2027, 0, n + 1)));
-  build(home, await look(), new Date(4));
-  expect(list('agents')).toEqual([...[...Array(18)].map((_, n) => `video${29 - n}_agent.py`), ...[...Array(6)].map((_, n) => `video${39 - n}_agent.py`)].sort());
-  undo(home, new Date(5)); undo(home, new Date(6)); expect(list('agents')).toEqual(first);
-  writeFileSync(join(home, 'estate/used.json'), '[broken'); build(home, await look(), new Date(7)); expect(list('agents')).toEqual(first);
 });
 
 it('leaves a rappter of the same name alone and makes the next one', async () => {

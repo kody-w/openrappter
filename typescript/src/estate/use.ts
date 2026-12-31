@@ -5,23 +5,27 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { failed } from '../lan/life.js';
 
 const folder = (home: string) => join(home, 'estate'), file = (home: string) => join(folder(home), 'used.json');
-const called = (path: string) => basename(path, '.py').toLowerCase();
+const called = (path: string) => basename(path, '.py').toLowerCase(), day = (at: Date) => at.toISOString().slice(0, 10);
+function days(home: string): Map<string, string> {
+  try {
+    const all = JSON.parse(readFileSync(file(home), 'utf8')) as unknown;
+    return new Map(Object.entries(all && typeof all === 'object' && !Array.isArray(all) ? all : {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch { return new Map(); }
+}
 
-/** The last day each was used. One of each name lies in the rappters, so the name of its file says which. */
-export function lastUsed(home: string): (path: string) => string {
-  let days: Record<string, unknown> = {};
-  try { days = JSON.parse(readFileSync(file(home), 'utf8')) as Record<string, unknown>; } catch { /* Nothing was used yet. */ }
-  return path => { const day = days && Object.hasOwn(days, called(path)) ? days[called(path)] : ''; return typeof day === 'string' ? day : ''; };
+const WITHIN_DAYS = 60;
+/** Of these files, those that did their work lately: the latest first. */
+export function lately(home: string, files: string[], most: number, now = new Date()): string[] {
+  const all = days(home), since = day(new Date(now.getTime() - WITHIN_DAYS * 86_400_000)), when = (path: string) => all.get(called(path)) ?? '';
+  return files.filter(path => when(path) >= since && when(path) <= day(now)).sort((a, b) => when(a) < when(b) ? 1 : when(a) > when(b) ? -1 : 0).slice(0, most);
 }
 export function used(home: string, path: string, now = new Date()) {
-  const day = now.toISOString().slice(0, 10);
   try {
-    if (lastUsed(home)(path) >= day) return;
-    let days: object = {};
-    try { const all = JSON.parse(readFileSync(file(home), 'utf8')) as unknown; if (all && typeof all === 'object' && !Array.isArray(all)) days = all; } catch { /* It begins here. */ }
+    const all = days(home), name = called(path);
+    if (all.get(name) === day(now)) return;
     mkdirSync(folder(home), { recursive: true, mode: 0o700 });
     const next = `${file(home)}.${process.pid}`;
-    writeFileSync(next, `${JSON.stringify({ ...days, [called(path)]: day }, null, 1)}\n`, { mode: 0o600 }); renameSync(next, file(home));
+    writeFileSync(next, `${JSON.stringify(Object.fromEntries(all.set(name, day(now))), null, 1)}\n`, { mode: 0o600 }); renameSync(next, file(home));
   } catch { /* What worked must not fail because it could not be noted. */ }
 }
 /** The same agents, and each that comes from a file is noted when it did its work. */

@@ -51,7 +51,7 @@ raptr "remember that the spare key is with Sam"
 raptr "where is the spare key?"
 ```
 
-Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:18790. There you chat, see what its agents can do, plan jobs, and read what went wrong.
+Or in the browser: while OpenRappter runs, its dashboard is at http://localhost:18790. There you chat, see what its agents can do, plan jobs, answer what waits for your yes or no, and read what went wrong.
 
 `raptr --help` lists everything by what it is for. If something does not work, `raptr doctor` looks for the reason.
 

@@ -19,6 +19,7 @@ import { homeDir } from '../lan/peers.js';
 import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
+import { gitHasIt } from '../security/command-rules.js';
 import { mayRunAlone } from '../security/auto-mode.js';
 import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
@@ -178,7 +179,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
   /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
-  let since = Date.now(); const wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
+  let since = Date.now(); const ofGit = new Set<string>(), wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
   /** The settings let it ask nobody, so nothing that would ask runs. */
   const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
@@ -187,7 +188,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (fine.has(command)) return true;
     if (auto.on && !never) {
       const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
-      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, since, held: ofGit, done: [...did, ...(busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== command && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }))] }, (messages, signal) => assistant.askAside(messages, signal), stop);
       if (busy?.doing === 'Looking it over') busy.doing = was;
       if (turn.over) return undefined;
       if (stop.aborted) return false;
@@ -297,7 +298,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; since = Date.now(); // What was allowed there is not allowed here.
+  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; ofGit.clear(); since = Date.now(); // What was allowed there is not allowed here.
     asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
@@ -414,7 +415,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const hear: Hear = ({ tool: called, args, result, failed }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (auto.on && (args.action === 'edit' || args.action === 'write') && typeof args.path === 'string' && gitHasIt(resolve(cwd, args.path))) ofGit.add(resolve(cwd, args.path)); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);

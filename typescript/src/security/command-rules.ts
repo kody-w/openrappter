@@ -122,13 +122,19 @@ const CODE = /rmtree|unlink|\.remove\(|\brm(?:dir)?(?:Sync)?\(|environ|getenv|\b
 const AGAIN = /^(?:\.\/)?(?:[\w-][\w.-]*\/)*(?:node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.next|\.turbo|\.parcel-cache|\.nyc_output|coverage|dist|build|target|\.venv|venv)(?:\/|$)/;
 
 /** What is known besides the command: where it runs, what the person typed, and which files the AI made. */
-export interface About { folder: string; person: string; made: Set<string>; /** When they began to talk. What came to be since then is no file of before. */ since?: number }
+export interface About { folder: string; person: string; made: Set<string>; /** When they began to talk. What came to be since then is no file of before. */ since?: number; /** Files that git had as they were before the AI touched them. */ held?: Set<string> }
 interface Here { about?: About; /** Where it is by now. Undefined: that is not sure. */ at?: string; deep: number; /** More words come in that do not stand here. */ unseen?: boolean }
 
 const there = (file: string) => { try { lstatSync(file); return true; } catch { return false; } };
 const isFolder = (file: string) => { try { return statSync(file).isDirectory(); } catch { return false; } };
 /** Whether git keeps something there: then it is no build, whatever it is called. */
 const kept = (path: string, folder: string) => { if (!there(path)) return false; const said = spawnSync('git', ['ls-files', '--', path], { cwd: isFolder(dirname(path)) ? dirname(path) : folder, timeout: 3000, encoding: 'utf8', windowsHide: true }); return !!said.error || !!said.stdout; };
+/** Whether git has a file exactly as it is now, so that nothing of it can be lost. */
+export function gitHasIt(path: string): boolean {
+  try { if (!lstatSync(path).isFile()) return false; } catch { return false; }
+  const ask = (...words: string[]) => { const said = spawnSync('git', [...words, '--', path], { cwd: dirname(path), timeout: 3000, encoding: 'utf8', windowsHide: true }); return said.error || said.status ? undefined : said.stdout; };
+  return !!ask('ls-files', '-v')?.startsWith('H ') && ask('status', '--porcelain') === ''; // H: one that git watches. Of others it would not say that they were changed.
+}
 /** Whether the person typed the name of this very file. An everyday word is no name: `test` is one only as `./test` or `in/test`. */
 const spoken = (path: string, { folder, person }: About) => (person.match(/[\w@~./-]+/g) ?? []).map(one => one.replace(/[.,]+$/, '')).some(one => /[./]/.test(one) && one.length > 2 && (resolve(folder, one) === path || path.endsWith(`/${one.replace(/^\.\//, '')}`)));
 
@@ -139,6 +145,7 @@ function touches(file: string, how: string, { about, at }: Here): string | undef
   if (!about || !file) return undefined;
   const path = resolve(at!, file); if (/^\/(?:usr|bin|sbin|opt|Applications|System|Library)\//.test(path)) return THIS;
   if (!there(path) || about.made.has(path) || (about.since && lstatSync(path).birthtimeMs > about.since) || spoken(path, about)) return undefined;
+  if (about.held?.has(path) || gitHasIt(path)) { about.held?.add(path); return undefined; }
   const own = relative(about.folder, path); return AGAIN.test(own) && own.includes('/') && !kept(path, about.folder) ? undefined : `it would ${how} ${file.slice(0, 60)}`;
 }
 /** Whether a folder may go because tools make it again, and really lies below the one it works in. */

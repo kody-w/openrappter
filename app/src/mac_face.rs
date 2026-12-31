@@ -1070,7 +1070,8 @@ fn refresh(a: &mut App, focus: bool) {
     if key == a.shown && !focus { return; }
     // U1: a different card never replaces the one the person is looking at by itself; it waits for their next act.
     let next = v.need.as_ref().map(|n| n.id.clone());
-    let acted = a.steady.acted.map(|t| t.elapsed() < openrappter::steady::ACTED_GRACE).unwrap_or(false);
+    let acted = a.steady.acted.map(|t| t.elapsed() < openrappter::steady::ACTED_GRACE).unwrap_or(false)
+        && !(a.perm.is_none() && openrappter::steady::stands(a.steady.card.as_ref().map(|c| c.id.as_str()), &v));
     if openrappter::steady::hold(a.panel.isVisible(), focus, acted, a.pinned, a.steady.shown_need.as_deref(), next.as_deref()) {
         let held_key = format!("{next:?}");
         if a.steady.held_key != held_key {

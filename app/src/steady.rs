@@ -19,6 +19,12 @@ pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: boo
     shown.is_some() || pinned
 }
 
+/// The card on screen still waits for the person, and another one would come in its place. It stays, also right after they
+/// pressed something on it: what a press brings is that card's own next words, or the next card once it is over.
+pub fn stands(shown: Option<&str>, now: &CreaturePresentation) -> bool {
+    shown.is_some_and(|s| now.waiting.iter().any(|w| w == s) && now.need.as_ref().is_some_and(|n| n.id != s))
+}
+
 /// The card a press or a "not now" is meant for: the one that was drawn, never the one that took its place meanwhile.
 /// None when none was drawn, or when it is over: then the press does nothing. `now` is the card that would be drawn next.
 pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {
@@ -27,8 +33,11 @@ pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Op
 
 /// A sign-in without its code helps nobody. While the person looks at the app's own card and its words change, it is drawn
 /// again in its place; the card before it goes on waiting, so no "Allow" comes up where "Cancel sign-in" just was.
+/// The same from one step of a sign-in to the next: after "Sign in" comes the sign-in.
 pub fn renew(view: &mut CreaturePresentation, shown: Option<&Need>, looking: bool) {
-    if !looking || !outdated(shown, view.own.as_ref()) { return; }
+    let sign_in = |n: &Need| matches!(n.id.as_str(), "creature:mind" | "creature:sign-in" | "creature:signing-in");
+    let goes_on = shown.zip(view.own.as_ref()).is_some_and(|(s, o)| sign_in(s) && sign_in(o) && !view.waiting.contains(&s.id));
+    if !looking || !(goes_on || outdated(shown, view.own.as_ref())) { return; }
     if let Some(own) = view.own.clone() { view.line = own.title.clone(); view.need = Some(own); }
 }
 
@@ -106,6 +115,18 @@ mod tests {
         assert!(!hold(true, true, false, false, Some("a"), Some("b")), "asked for it");
         assert!(!hold(false, false, false, false, Some("a"), Some("b")), "nothing on screen");
         assert!(!hold(true, false, false, false, Some("a"), Some("a")), "same card updates in place");
+    }
+
+    #[test]
+    fn a_card_that_still_waits_stands_and_one_that_is_over_does_not() {
+        let mut v = CreaturePresentation { waiting: vec!["a".into(), "b".into()], need: Some(Need::new("b", "b", vec![])), ..Default::default() };
+        assert!(stands(Some("a"), &v));
+        assert!(!stands(Some("b"), &v), "the same card updates in place");
+        assert!(!stands(None, &v), "none on screen");
+        v.waiting.remove(0);
+        assert!(!stands(Some("a"), &v), "answered: the next one may come");
+        v.waiting.push("a".into()); v.need = None;
+        assert!(!stands(Some("a"), &v), "a talk takes the place of any card");
     }
 
     #[test]

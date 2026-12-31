@@ -543,6 +543,15 @@ fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed()
     assert_eq!(now.need.as_ref().unwrap().id, "b");
     assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
     assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
+    // After "Sign in" comes the sign-in, not the other card's "Allow", and it stays there while its code is fetched.
+    let mut pressed = ready_with(self::hungry());
+    pressed.send(Ev::NeedsChanged(vec![other.clone()]));
+    pressed.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone()));
+    let mut v = pressed.presentation.clone();
+    assert_eq!(v.need.as_ref().unwrap().id, "b");
+    renew(&mut v, Some(&drawn), true);
+    assert_eq!(v.need.as_ref().unwrap().id, "creature:signing-in");
+    assert!(openrappter::steady::stands(Some("creature:signing-in"), &pressed.presentation));
     // A card drawn before its code came is drawn again with it, in its own place: nothing else comes under the pointer.
     let mut state = ready_with(self::hungry());
     let id = effect_id(&state.send(Ev::SignIn));

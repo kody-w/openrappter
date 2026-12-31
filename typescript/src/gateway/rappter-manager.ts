@@ -295,7 +295,7 @@ export class RappterSoul {
     const { basic } = this.traitsNow(), usual = basic && beside && !command(basic, own) ? await namedIn(beside.folder, beside.files, basic) : undefined;
     if (usual && !own.has(usual.name) && !OF_ITS_OWN.includes(usual.name)) own.set(usual.name, usual);
     for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
-    const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
+    const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir, this.home) : undefined;
     if (skills) own.set(skills.name, skills);
     if (room && !own.has('ManageMemory')) own.set('ManageMemory', new RememberAgent()); // Before its limits, which count for this one too.
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);

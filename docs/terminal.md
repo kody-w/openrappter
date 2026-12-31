@@ -25,6 +25,18 @@ While a command you allowed runs, the last lines it printed stand under it. Ctrl
 
 `/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
 
+## Claude Code as the one who thinks
+
+Where Claude Code is on your computer, `/model` offers its models too: `/model opus`, `fable`, `sonnet` or `haiku` for the newest of each, `/model claude:claude-opus-5-5` for one by its whole name. The choice stays for later conversations in the terminal, and `/model default` takes it back. `raptr -m opus` is for one time.
+
+It is your own `claude`, started as it is and signed in by you, so it counts on your own plan. OpenRappter never sees that sign-in. Claude says what to do, and raptr does it with its own tools: what asks you first still asks. It answers only the person at this computer, in the terminal: never a chat app, a job, the web page or another member of the pack. Where your own model is set as the only one, it is not asked at all.
+
+`raptr claude` is something else: that is Claude Code itself.
+
+## The raptr
+
+The one beside your line is a raptr. Several of them, in more than one window or on more than one computer, are rappter. It runs while it works, and shows when something is done or went wrong. `/buddy` pets it. After `/buddy clicks` it hears your mouse as well. A terminal then leaves scrolling and selecting to raptr, so with the first turn of the wheel or press elsewhere the terminal gets the mouse back, until you type again.
+
 ## For scripts and other AIs
 
 `raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.

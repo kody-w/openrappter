@@ -542,6 +542,7 @@ const now = learn.getLoadedAgents();
           tool_calls: assembledToolCalls,
         });
 
+        if (fullContent.trim() && !fullContent.endsWith('\n') && assembledToolCalls.every(tc => this.opens(tc.function.name))) onDelta('\n'); // Nothing is shown of that, and what it says next is a new sentence.
         for (const tc of assembledToolCalls) {
           signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
           add(history, await this.executeToolCall(tc, signal));

@@ -317,6 +317,11 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
     for (const agent of found) {
       if (now.has(agent.name) && body.includes(paths[n])) continue;
       const has = now.get(agent.name) ?? agents.get(agent.name);
+      if (has instanceof PythonAgent && !mine.has(has) && has.file === agent.file && !now.has(agent.name)) {
+        // It is this one: these agents were handed on from others that have it. After a change the new one takes its place, but not that of one with limits around it.
+        if (has.sha256 === agent.sha256) continue;
+        if (Object.getPrototypeOf(has) === PythonAgent.prototype) { now.set(agent.name, agent); continue; }
+      }
       if (has && !now.has(agent.name) && (hidden.has(agent.name) || !mine.has(has as PythonAgent))) {
         if (agent.metadata.replaces !== agent.name) { why.push(`there is already an agent called ${agent.name}`); continue; }
         if (!hidden.has(agent.name)) hidden.set(agent.name, has);

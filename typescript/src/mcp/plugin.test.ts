@@ -87,10 +87,10 @@ it.skipIf(installed || windows)('goes on when the window is closed, and the next
 }, 20_000);
 
 it.skipIf(installed || windows)('two windows at the same moment start one installer, also after a failed one', async () => {
-  const once = `echo x >> "${dir}/began"; sleep 1; exit 1`, call = async (ask: (method: string, params?: object) => Promise<unknown>) => { await ask('tools/call', { name: 'install' }); };
+  const once = `echo x >> "${dir}/began"; sleep 4; exit 1`, call = async (ask: (method: string, params?: object) => Promise<unknown>) => { await ask('tools/call', { name: 'install' }); };
   await talk(once, call); await Promise.all([talk(once, call), talk(once, call), talk(once, call)]);
   expect(readFileSync(join(dir, 'began'), 'utf8')).toBe('x\nx\n');
-}, 20_000);
+}, 30_000);
 
 it.skipIf(installed || windows)('after a failed one it still finds what somebody put here since', async () => {
   const fail = async () => { await talk('exit 1', async ask => { expect((await ask('tools/call', { name: 'install' })).isError).toBe(true); }); };

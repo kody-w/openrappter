@@ -7,7 +7,7 @@
 import { findings, note, settle } from '../findings/index.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -710,7 +710,10 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       const file = join(folder(home), 'guard'), id = randomUUID();
       mkdirSync(folder(home), { recursive: true, mode: 0o700 });
       save(file, id);
-      detach(home, 'finish-update', [String(process.pid), id, installed, ...(filesOnly ? ['files'] : [])], ['OPENRAPPTER_PORT'], undefined, guardian);
+      // From a copy beside the state: the folder it came from is about to move, maybe before the new process has read it.
+      const watchman = join(folder(home), 'finish-update.cjs');
+      copyFileSync(guardian, watchman);
+      detach(home, 'finish-update', [String(process.pid), id, installed, ...(filesOnly ? ['files'] : [])], ['OPENRAPPTER_PORT'], undefined, watchman);
       return () => { try { if (readFileSync(file, 'utf8') === id) rmSync(file); } catch { /* Gone already. */ } };
     },
     async announce() {

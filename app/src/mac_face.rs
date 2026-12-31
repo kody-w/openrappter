@@ -412,8 +412,8 @@ fn chat_now(a: &mut App) {
     openrappter::steady::keep(&mut v, a.chat_card.as_ref(), seen);
     let state = match v.posture { Posture::Listening => "listening", Posture::Thinking => "thinking", Posture::Speaking => "speaking", _ => "awake" };
     // A suggestion stays out of the talk; it is in the dino's box when the person looks there.
-    a.chat_card = v.need.filter(|n| !n.is_quiet());
-    let need = a.chat_card.as_ref().map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>()}));
+    a.chat_card = v.need.take().filter(|n| !n.is_quiet());
+    let need = a.chat_card.as_ref().map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>(), "more": openrappter::steady::more(n, &v.asking)}));
     let now = (openrappter::chat::event_script(&serde_json::json!({"type": "now", "state": state})), openrappter::chat::event_script(&serde_json::json!({"type": "need", "need": need})));
     let Ok(mut told) = TOLD.lock() else { return };
     if told.0 != now.0 { chat_js(a, &now.0); }

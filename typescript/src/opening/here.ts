@@ -112,6 +112,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     others: () => open(userInfo().homedir).map(one => one.label),
     joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); alsoLater(homeDir(), userInfo().homedir, true); return said; },
+    notThem: () => { alsoLater(homeDir(), userInfo().homedir, false); },
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {

@@ -148,6 +148,18 @@ it('the yes at the setup is for an AI that comes later too, once, and out of all
   connect(home, user, start); alsoLater(home, user, true); disconnect(home, 'gemini');
   expect(joinNew(home, user, from)).toEqual([]); // What was taken out stays out.
   mkdirSync(at('.cursor')); expect(joinNew(home, user, from)).toMatchObject([{ ai: 'cursor', done: true }]); expect(joinNew(home, user, from)).toEqual([]);
-  expect(joinedIn(home, () => true)).toEqual(['Cursor']); disconnect(home, 'cursor'); expect(joinedIn(home, () => true)).toEqual([]); expect(joinNew(home, user, from)).toEqual([]);
+  expect(joinedIn(home, () => true)).toEqual([{ ai: 'cursor', label: 'Cursor' }]); disconnect(home, 'cursor'); expect(joinedIn(home, () => true)).toEqual([]); expect(joinNew(home, user, from)).toEqual([]);
   alsoLater(home, user, false); mkdirSync(at('.codex')); expect(joinNew(home, user, from)).toEqual([]); expect(existsSync(at('.codex', 'config.toml'))).toBe(false);
+});
+
+it('what was taken out or refused stays out, whoever had put it in, and also when that no comes at the same moment', () => {
+  const from = () => start; alsoLater(home, user, true);
+  mkdirSync(at('.cursor')); connect(home, user, start, 'cursor'); disconnect(home, 'cursor'); expect(joinNew(home, user, from)).toEqual([]);
+  mkdirSync(at('.gemini')); expect(joinNew(home, user, from)).toHaveLength(1); rmSync(at('.gemini', 'settings.json')); expect(joinNew(home, user, from)).toEqual([]); expect(joinedIn(home, () => true)).toEqual([]);
+  mkdirSync(at('.codex')); alsoLater(home, user, false); alsoLater(home, user, true); expect(joinNew(home, user, from)).toEqual([]); // The no at a second setup, and a yes after it to others.
+});
+it('a file that is odd is no yes', () => {
+  mkdirSync(join(home, 'connect'), { recursive: true }); mkdirSync(at('.cursor'));
+  for (const odd of ['', 'null', '{"yes":true}', '{"yes":true,"known":[],"joined":null}', '{"yes":1,"known":[],"joined":[]}']) { writeFileSync(join(home, 'connect', 'later.json'), odd); expect(joinNew(home, user, () => start)).toEqual([]); expect(joinedIn(home, () => true)).toEqual([]); }
+  expect(existsSync(at('.cursor', 'mcp.json'))).toBe(false); alsoLater(home, user, true); expect(joinNew(home, user, () => start)).toEqual([]);
 });

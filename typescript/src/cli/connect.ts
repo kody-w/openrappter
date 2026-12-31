@@ -4,7 +4,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import type { BasicAgent } from '../agents/BasicAgent.js';
-import { ais, alsoLater, connect, disconnect, type Came } from '../estate/connect.js';
+import { ais, connect, disconnect, type Came } from '../estate/connect.js';
 import { homeDir } from '../lan/peers.js';
 import { door } from '../mcp/door.js';
 import { apart } from './tools.js';
@@ -34,7 +34,6 @@ export function registerConnectCommand(program: Command, agents: () => Promise<M
   program.command('disconnect [ai]').description('Take that back: their settings are as they were').action((which?: string) => {
     if (wrong(which)) return;
     const came = disconnect(homeDir(), which);
-    if (!which) alsoLater(homeDir(), user(), false); // Out of all of them is a no for those to come as well.
     end(came, came.map(one => one.done ? `${one.label} is without me again.` : `${one.label} ${one.why}.`).join('\n') || 'I am in none of them.');
   });
   program.command('mcp', { hidden: true }).description('What another AI starts to use OpenRappter: MCP on stdin and stdout').action(async () => {

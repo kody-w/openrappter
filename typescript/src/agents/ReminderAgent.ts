@@ -6,7 +6,7 @@ import type { AgentMetadata } from './types.js';
 import { forMember } from '../security/ask-first.js';
 import { scheduler } from './CronAgent.js';
 import { runningJobs } from '../gateway/running-jobs.js';
-import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, againAt, lastSaid, movedTo, afterRest, moves, nextOf, redate, rests, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
+import { MOST, OWN, alarmFrom, askedIn, cancels, dropReminder, everyFrom, againAt, lastSaid, movedTo, afterRest, isPaused, moves, nextOf, redate, rests, snoozes, reminderFrom, reminders, setReminder, spoken, spokenOf, taskOf, timeOrHalf, timerFrom } from '../gateway/reminders.js';
 
 const example = 'For example: remind me tomorrow at 9 to call the bank';
 
@@ -63,12 +63,14 @@ export class ReminderAgent extends BasicAgent {
       return say('success', { message: `I will remind you ${spokenOf(redate(one, to.when, to.every))} instead: ${one.what}`, id: one.id });
     }
     if (action === 'pause' || action === 'resume') {
-      const named = !id && query ? rests(query, here) : undefined, found = named?.meant ?? here.filter(one => one.id === id?.trim().toLowerCase()), again = found.filter(one => one.every), meant = again.length ? again : found;
+      const named = !id && query ? rests(query, here) : undefined, meant = named?.meant ?? here.filter(one => one.id === id?.trim().toLowerCase());
       if (!meant.length) return say('error', { message: `There is no such reminder.${here.length ? ` There are: ${here.map(one => `${one.id} (${one.what})`).join(', ')}` : ''}` });
       if (meant.length > 1) return say('error', { message: `Which one? Nothing was changed yet:\n${meant.map(one => `- ${spokenOf(one)}: ${one.what} (${one.id})`).join('\n')}` });
       const one = meant[0], { every } = one;
       if (!every) return say('error', { message: `This one comes only once, ${spokenOf(one)}: ${one.what}. Nothing was changed. It can be moved or taken away.` });
-      if (action === 'resume') return say('success', { message: `I will remind you ${spokenOf(redate(one, nextOf(every)))} again: ${one.what}\nThe next time is ${spoken(nextOf(every))}.`, id: one.id });
+      // Not touched when it is not paused: one that is due just now would never be said.
+      if (action === 'resume' && !isPaused(one)) return say('success', { message: `It is not paused. I will remind you ${spokenOf(one)}: ${one.what}`, id: one.id });
+      if (action === 'resume') return say('success', { message: `I will remind you ${spokenOf(redate(one, nextOf(every), undefined, false))} again: ${one.what}\nThe next time is ${spoken(nextOf(every))}.`, id: one.id });
       const how = named?.how ?? when ?? '';
       if (!how) return say('error', { message: `Until when? Nothing was changed yet. For example: pause my reminder until Monday, or for 3 days. To take it away for good: Reminder remove ${one.id}` });
       const next = afterRest({ ...one, every }, how);
@@ -76,7 +78,9 @@ export class ReminderAgent extends BasicAgent {
       if (next === 'half') return say('error', { message: 'Morning or evening? Nothing was changed yet. Say it once more with am or pm, such as: until 6:30 am' });
       if (!next) return say('error', { message: `I did not understand until when, so it stays as it was: ${spokenOf(one)}. For example: until Monday, or for 3 days` });
       if (next.getTime() <= Date.parse(one.due)) return say('success', { message: `It does not come before ${spoken(new Date(one.due))} anyway: ${one.what}`, id: one.id });
-      redate(one, next);
+      // "Until December 29", said on that day, is a year. So long, a pill is better taken off the list by name.
+      if (next.getTime() > Date.now() + 70 * 86_400_000) return say('error', { message: `That would be a long time, until ${spoken(next)}, so nothing was changed. I pause for two months at most. To take it away for good: Reminder remove ${one.id}` });
+      redate(one, next, undefined, true);
       return say('success', { message: `The next time I will remind you is ${spoken(next)}: ${one.what}`, id: one.id });
     }
     if (action === 'snooze') {

@@ -319,7 +319,7 @@ describe('a reminder', () => {
   it.each([
     ['once', '2026-12-30 20:00'], ['today', '2026-12-30 20:00'], ['just today', '2026-12-30 20:00'], ['tonight', '2026-12-30 20:00'], ['tomorrow', 'before'], ['on Friday', 'before'], ['on Tuesday', '2026-12-30 20:00'],
     ['until tomorrow', '2026-12-30 20:00'], ['until Monday', '2027-1-4 20:00'], ['till January 5', '2027-1-5 20:00'], ['until Friday at 9pm', '2027-1-2 20:00'], ['until 9pm', '2026-12-30 20:00'],
-    ['for 3 days', '2027-1-1 20:00'], ['for a week', '2027-1-5 20:00'], ['for two weeks', '2027-1-12 20:00'], ['for a few days', '2027-1-1 20:00'], ['for an hour', '2026-12-29 20:00'], ['for 6 hours', '2026-12-30 20:00'], ['until the cows come home', undefined], ['', undefined],
+    ['for 3 days', '2027-1-1 20:00'], ['for a week', '2027-1-5 20:00'], ['for two weeks', '2027-1-12 20:00'], ['for a few days', '2027-1-1 20:00'], ['for a month', '2027-1-29 20:00'], ['for 2 months', '2027-3-1 20:00'], ['for today', '2026-12-30 20:00'], ['for an hour', '2026-12-29 20:00'], ['for 6 hours', '2026-12-30 20:00'], ['until the cows come home', undefined], ['', undefined],
   ])('leaves a daily one out "%s"', (how, then) => { const it = afterRest({ ...pill, due: new Date(2026, 11, 29, 20).toISOString() }, how, now); expect(it instanceof Date ? at(it) : it).toBe(then); });
 
   it('pauses and goes on with one that comes again', async () => {
@@ -335,9 +335,29 @@ describe('a reminder', () => {
     expect(await list()).not.toContain('paused'); go(new Date(2026, 11, 29, 21, 0, 5)); expect(sent.filter(one => one.includes('pill'))).toHaveLength(1);
     expect(await ask('pause my pill reminder')).toContain('Until when? Nothing was changed yet');
     await say({ action: 'set', query: 'remind me tomorrow at 9 to call the bank' }); expect(await ask('pause my bank reminder until Friday')).toContain('This one comes only once');
-    await say({ action: 'set', query: 'remind me every Monday at 7 to water the plants' }); expect(await ask('pause the reminder until Friday')).toContain('Which one?'); expect(await ask('pause my dog reminder')).toContain('There is no such reminder');
+    expect(await ask('pause my pill reminder until December 29')).toContain('I pause for two months at most'); expect(await ask('pause my pill reminder for 2 months')).toContain('The next time');
+    await say({ action: 'set', query: 'remind me every Monday at 7 to water the plants' }); expect(await ask('pause the reminder until Friday')).toContain('Which one?');
     const { id } = reminders().find(it => it.what.includes('plants'))!; expect((await say({ action: 'pause', id, when: 'once' })).message).toContain('January 11'); expect((await say({ action: 'resume', id })).message).toContain('January 4');
-    for (const words of ['pause the music', 'pause all my reminders', 'resume the reminder service', 'skip the reminder emails', 'pause my reminder app until Monday', 'skip this step', 'resume my alarm clock project']) expect(await ask(words), words).toBeUndefined();
+    for (const words of ['pause my dog reminder', 'resume work on the reminder', 'pause building the reminder', 'skip step 3 of the reminder', 'skip the part about the reminder', 'resume fixing the reminder for Kim', 'pause the song before the alarm', 'resume session reminder', 'resume writing the alarm', 'pause the music', 'pause all my reminders', 'resume the reminder service', 'skip the reminder emails', 'pause my reminder app until Monday', 'skip this step', 'resume my alarm clock project']) expect(await ask(words), words).toBeUndefined();
+  });
+
+  it('leaves out only the one that is meant', async () => {
+    const ask = async (words: string) => JSON.parse((await reminded(words, tools))!).message as string;
+    vi.setSystemTime(new Date(2026, 11, 29, 21)); await say({ action: 'set', query: 'remind me tomorrow at 9 am to call the bank' }); await say({ action: 'set', query: 'remind me every day at 8pm to take the pill' }); const before = reminders();
+    for (const words of ['skip my next reminder', 'skip the next reminder']) expect(await ask(words), words).toContain('This one comes only once, tomorrow at 9:00 AM: call the bank');
+    for (const words of ['skip my reminder tomorrow', 'skip the reminder', 'pause my reminder until Friday']) expect(await ask(words), words).toContain('Which one?');
+    expect(reminders()).toEqual(before);
+  });
+
+  it('"resume" leaves one alone that is due just now, or not paused', async () => {
+    await say({ action: 'set', query: 'remind me every day at 8pm to take the pill' }); vi.setSystemTime(new Date(2026, 11, 29, 20, 30)); // The gateway was off.
+    expect(JSON.parse((await reminded('resume my pill reminder', tools))!).message).toContain('It is not paused'); const sent: string[] = [];
+    handOver((_, says) => { sent.push(says); return true; }, () => {}, new Date(2026, 11, 29, 21)); expect(sent).toHaveLength(1); expect(sent[0]).toContain('This was for today at 8:00 PM');
+    // A later time alone is no pause: it can come from another time zone.
+    const [one] = reminders(), later = { ...one, due: new Date(2026, 11, 31, 2).toISOString() }; expect(spokenOf(later, now)).not.toContain('paused'); expect(at((movedTo(later, '9pm', now) as { when: Date }).when)).toBe('2026-12-29 21:00');
+    // After the pause it is one like the others.
+    expect(JSON.parse((await reminded('skip my pill reminder', tools))!).message).toContain('The next time'); expect(reminders()[0].paused).toBe(true);
+    handOver(() => true, () => {}, new Date(2027, 0, 5, 20, 0, 5)); expect(reminders()[0].paused).toBeUndefined();
   });
 
   it('sets a new one where a new one is meant, also beside others', async () => {

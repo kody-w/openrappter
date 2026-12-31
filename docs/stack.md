@@ -84,6 +84,7 @@ in the same room, in the same shape and behind the same lock, so it knows what i
 
 - A call that names nobody goes to OpenRappter itself, also when there is only one raptr.
 - The AI's own limits, voice, senses and handoffs count, and whom it hands a question to works in a room of its own.
+- Nobody has to name the guid for that: a rappter that the main chat, a job or `raptr estate ask` gives a question works in the same room.
 - A group room (next section) still answers over the Brainstem only. Its guid gets that as an answer (503), and never another AI. Each of its
   members can be named.
 
@@ -295,7 +296,6 @@ The code is `typescript/src/agents/python.ts` and `python-host.ts`.
   Brainstem's own page and `/chat`, not yet in `raptr`. The aim is one: a conversation in OpenRappter goes down to the Brainstem with the
   rappter over it, and the engine here answers only when no Brainstem does.
 - The gateway does not load anything over the Brainstem by itself yet. `raptr load` does.
-- **Inside OpenRappter's own engine** a rappter's agent.py still uses the memory all agents there share, not its own.
 - An entry says what changed, but not yet through which agent or for whom, so it can be brought back but not replayed as the tiles of
   Living Holograms can.
 - Synapse homes have their own runner. The aim is this one, pointed at a home's `agents/` and `memory/`.

@@ -43,7 +43,7 @@ export function told(p: Plan, all = false): string {
   lines.push('', 'They would become these rappters:');
   for (const r of p.rappters) {
     const more = r.agents.length - MOST_TOOLS;
-    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand; it finds the other ${more} when it needs one)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
+    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (${MOST_TOOLS} at hand, those you use first and then the newest; it finds the other ${more} when it needs one)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
     if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${where(f)}`);
   }
   if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);
@@ -120,14 +120,15 @@ function registerOverBrainstem(program: Command): void {
   const souls = async () => new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls'));
   const moved = (kept: string[]) => { if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`); };
   program.command('load [rappter]').description('Load a rappter over your Brainstem, beside those that are there; without a name: which there are').action(safe(async (id?: string) => {
-    const { loaded, recheck } = await over(), { loadAll } = await import('../estate/rooms.js'), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
+    const { loaded, recheck } = await over(), { loadAll } = await import('../estate/rooms.js'), { guidOf, homeOf } = await import('../estate/homes.js'), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
     if (said) console.log(said);
     if (!id) {
+      const named = (one: string) => { try { return guidOf(homeOf(homeDir(), one)); } catch (error) { return (error as Error).message; } };
       const all = await store.list(), wide = Math.max(14, ...all.map(soul => soul.id.length + 2));
-      for (const soul of all) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(wide)}${soul.description}${now[soul.id] ? `\n  ${''.padEnd(wide)}${now[soul.id].guid}` : ''}`);
+      for (const soul of all) console.log(`${now[soul.id] ? '●' : '○'} ${soul.id.padEnd(wide)}${soul.description}\n  ${''.padEnd(wide)}${now[soul.id]?.guid ?? named(soul.id)}`);
       const many = Object.keys(now).length;
       return console.log(many ? `\n${many === 1 ? 'It answers whoever names its guid, and whoever names nobody.' : 'Each answers whoever names its guid. Who names nobody gets the plain Brainstem.'} Take one out: raptr unload <name>`
-        : `\nNothing is loaded: this is the plain Brainstem. ${(await store.list()).length ? 'Load one: raptr load <name>' : 'Make rappters of the agents you have: raptr estate'}`);
+        : `\nNothing is loaded: this is the plain Brainstem. ${all.length ? 'Load one: raptr load <name>\nOpenRappter\'s own /chat needs no loading: name one that has agents by its guid there, as user_guid or as the first message.' : 'Make rappters of the agents you have: raptr estate'}`);
     }
     const soul = await store.load(id);
     if (!soul) throw nobody(id, await store.list());

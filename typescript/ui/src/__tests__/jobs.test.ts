@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { PRESET_JOBS } from '../components/cron.js';
+import { inWords, PRESET_JOBS } from '../components/cron.js';
 import { gateway } from '../services/gateway.js';
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); });
@@ -18,5 +18,6 @@ it('offers first what runs without an AI, only where its agent is, and adds it p
   cards()[0].querySelector('button')!.click();
   await vi.waitFor(() => expect(cards()[0].textContent).toContain('✓ Added'));
   expect(call).toHaveBeenCalledWith('cron.add', { name: 'Is this computer well?', enabled: false, schedule: '0 9 * * *', message: 'Health look' });
+  expect(inWords(PRESET_JOBS.find(job => job.agent === 'Network')!.schedule)).toBe('Every minute');
   expect(PRESET_JOBS.filter(job => job.agent).every(job => job.message.split(' ')[0] === job.agent && job.message.split(' ').length === 2)).toBe(true);
 });

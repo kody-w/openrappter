@@ -79,12 +79,12 @@ describe('Soul Config Persistence', () => {
   let store: SoulStore;
 
   beforeEach(async () => {
-    soulsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openrappter-souls-'));
+    soulsDir = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'openrappter-souls-')), 'souls'); // What belongs to a soul is made beside this folder.
     store = new SoulStore(soulsDir);
   });
 
   afterEach(async () => {
-    await fs.rm(soulsDir, { recursive: true, force: true });
+    await fs.rm(path.dirname(soulsDir), { recursive: true, force: true });
   });
 
   // ── SoulStore basics ──

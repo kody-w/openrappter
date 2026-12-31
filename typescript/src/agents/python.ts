@@ -158,7 +158,7 @@ export class PythonAgent extends BasicAgent {
   /** What it wants known before every answer, as a memory agent does. One that is slow or fails is left out of this answer. */
   async systemContext(): Promise<string | undefined> {
     if (!this.tells) return;
-    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000);
+    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000, elsewhere() || !!byItself.getStore());
     if (error) console.warn(`${this.name} did not tell what it knows: ${error}.`);
     return result?.trim().slice(0, 16_000) || undefined;
   }
@@ -249,7 +249,7 @@ export function unchosen(home: string): Map<string, string> {
 }
 
 /** The agent files that the owner put here, or chose. One that came from another computer waits for that choice. */
-function files(home: string): string[] {
+export function files(home: string): string[] {
   const folder = join(home, 'agents');
   try { if (!lstatSync(folder).isDirectory()) return []; } catch { return []; }
   const here = readdirSync(folder).filter(name => /^[^_.].*_agent\.py(@[a-f0-9]{12})?$/.test(name) && !name.startsWith('basic_agent.py'));

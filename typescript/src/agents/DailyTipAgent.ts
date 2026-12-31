@@ -1,17 +1,15 @@
 /**
- * DailyTipAgent - Onboarding drip campaign via native notifications.
+ * DailyTipAgent - a tip a day, as a notification.
  *
  * Sends a daily tip as a macOS/Linux notification that teaches the user
- * one openrappter feature per day for the first 30 days. Each tip includes
- * a command they can try immediately.
+ * one thing a day for 30 days, with a command to try at once.
  *
- * Auto-created during onboard. Users can customize or disable via cron.
+ * Switched on and off in `raptr onboard --more`.
  *
  * Actions: tip (show today's), preview (show all), send (force specific day)
  */
 
-import { execFileSync, execSync } from 'child_process';
-import { BAR_OPEN_COMMAND, resolveAppPath } from '../cli/bar.js';
+import { onScreen } from '../gateway/reminders.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { HOME_DIR } from '../env.js';
@@ -25,44 +23,38 @@ interface Tip {
   command: string;
 }
 
-const TIPS: Tip[] = [
-  // Week 1: Basics
-  { day: 1, title: 'Welcome to openrappter! 🦖', body: 'I\'m your AI agent running in the background. Click this notification to chat with me, or try the command below.', command: 'raptr "what can you do?"' },
-  { day: 2, title: 'I remember things 🧠', body: 'Tell me facts and I\'ll remember them forever. Try it:', command: 'raptr "remember that I prefer dark mode"' },
-  { day: 3, title: 'I can run shell commands 🖥️', body: 'Ask me to check disk space, find files, or run any command.', command: 'raptr --exec Shell "df -h"' },
-  { day: 4, title: 'Check my status anytime 📊', body: 'See all connected agents, channels, and services at a glance.', command: 'raptr --status' },
-  { day: 5, title: 'I have 20 specialized agents 🤖', body: 'Each one handles a different task. See them all:', command: 'raptr --list-agents' },
-  { day: 6, title: 'I browse the web for you 🌐', body: 'I can search the web and fetch pages. Ask me anything current.', command: 'raptr --exec Web "search latest AI news"' },
-  { day: 7, title: 'Weekly recap 📅', body: 'You\'ve been using openrappter for a week! I\'ve been running cron jobs, remembering facts, and learning your preferences. Check what I remember:', command: 'raptr --exec Memory "list"' },
-
-  // Week 2: Power features
-  { day: 8, title: 'I can read code 🔍', body: 'Point me at a repo and I\'ll review it. The CodeReview agent catches bugs, security issues, and style problems.', command: 'raptr --exec Git "status"' },
-  { day: 9, title: 'Cron jobs = set and forget ⏱️', body: 'I run scheduled tasks automatically. You already have some! Check them:', command: 'raptr --exec Cron "list"' },
-  { day: 10, title: 'I can speak! 🎙️', body: 'The TTS agent converts text to speech. Try hearing something:', command: 'raptr --exec TTS "speak Hello from openrappter"' },
-  { day: 11, title: 'Dream Mode cleans my brain 🧹', body: 'I can review my memories, and remove what is saved twice or stale. What I remove stays in a file beside them. To see first what I would do:', command: 'raptr --exec Dream "audit"' },
-  { day: 12, title: 'I read Hacker News 📰', body: 'Get top stories from HN without opening a browser.', command: 'raptr --exec HackerNews "top 5 stories"' },
-  { day: 13, title: 'Open the web dashboard 🖥️', body: 'I have a full web UI with agents, memory, sessions, and more.', command: 'raptr --web' },
-  { day: 14, title: 'Two weeks in! 🎉', body: 'You\'re a power user now. Fun fact: I\'ve been evolving myself. The Ouroboros agent rewrites its own code across 5 generations.', command: 'raptr --exec Ouroboros "evolve"' },
-
-  // Week 3: Customization
-  { day: 15, title: 'Create your own agents ✨', body: 'Describe an agent in English and I\'ll build it. No code required.', command: 'raptr --exec LearnNew "Create an agent that checks my git repos for uncommitted changes"' },
-  { day: 16, title: 'I have different personalities 👻', body: 'Soul templates let you summon specialized versions of me: coder, researcher, ops, narrator, oracle.', command: 'raptr --exec Shell "cat ~/.openrappter/typescript/src/gateway/soul-templates/index.ts | head -20"' },
-  { day: 17, title: 'Chain agents together ⛓️', body: 'The Pipeline agent runs multiple agents in sequence. Output from one feeds into the next.', command: 'raptr --exec Pipeline "Shell:date | Memory:remember today\'s date"' },
-  { day: 18, title: 'Customize this tip! ✏️', body: 'This daily tip is just a cron job. Edit cron.json to change the schedule, or disable it anytime.', command: 'cat ~/.openrappter/cron.json' },
-  { day: 19, title: 'I self-heal 🏥', body: 'SelfHealingCron monitors services and auto-restarts them when they go down.', command: 'raptr --exec SelfHealingCron "status"' },
-  { day: 20, title: 'Browse the agent marketplace 🏪', body: 'RappterHub has community-built agents you can install with one command.', command: 'openrappter rappterhub search "productivity"' },
-  { day: 21, title: 'Three weeks! 🌟', body: 'You\'ve explored most of my features. Next week: the advanced stuff that makes openrappter truly unique.', command: 'raptr --exec Memory "recall openrappter"' },
-
-  // Week 4: Advanced
-  { day: 22, title: 'I watch myself improve 🧬', body: 'Watchmaker evaluates agent quality, A/B tests new versions, and promotes winners. It\'s Darwinian evolution for AI.', command: 'raptr --exec Watchmaker "status"' },
-  { day: 23, title: 'Data sloshing = context magic 🌊', body: 'Before every action, I auto-enrich your request with temporal, memory, and behavioral signals. You get smarter answers without asking smarter questions.', command: 'raptr "what time is it and what was I working on recently?"' },
-  { day: 24, title: 'Multi-channel messaging 📱', body: 'I can send messages to Telegram, Slack, Discord, and more — all from one interface.', command: 'raptr --exec Message "list channels"' },
-  { day: 25, title: 'Screenshot & analyze 📸', body: 'The Browser agent can navigate websites, take screenshots, and the Image agent analyzes them.', command: 'raptr --exec Browser "screenshot https://github.com"' },
-  { day: 26, title: 'Your data stays local 🔒', body: 'Memory, config, sessions, and agent state all live in ~/.openrappter/. Nothing leaves your machine except LLM API calls.', command: 'ls ~/.openrappter/' },
-  { day: 27, title: 'Write skills, share them 📦', body: 'Skills are portable agent packages. Write one and publish it to RappterHub for others to use.', command: 'cat ~/.openrappter/skills.md | head -30' },
-  { day: 28, title: 'The daemon log 📋', body: 'Everything the daemon does is logged. Check what\'s been happening while you weren\'t looking.', command: 'tail -30 ~/.openrappter/daemon.log' },
-  { day: 29, title: 'Morning Brief ☀️', body: 'Every day at 8am, MorningBrief checks weather, your calendar, and priorities from memory. Add a ~/calendar.md to personalize it.', command: 'raptr --exec MorningBrief ""' },
-  { day: 30, title: 'You\'ve graduated! 🎓', body: 'You now know everything openrappter can do. This tip series is done — but I\'m always here. Disable this cron job or keep it for the reminder. Happy hacking! 🦖', command: 'raptr "thanks for everything"' },
+/** Each command does what its tip says, also with no AI. Before you change one, type it. */
+export const TIPS: Tip[] = [
+  { day: 1, title: 'Welcome! 🦖', body: 'I run in the background of this computer. Ask me what I can do:', command: 'raptr "what can you do?"' },
+  { day: 2, title: 'I remember things 🧠', body: 'Tell me something once, and it stays on this computer.', command: 'raptr "remember that I prefer dark mode"' },
+  { day: 3, title: 'Ask me back 💬', body: 'What I remember, I can tell you again, also when no AI answers.', command: 'raptr "what do you remember about dark mode?"' },
+  { day: 4, title: 'How am I doing? 📊', body: 'Whether I run, what I think with, and what is set up.', command: 'raptr status' },
+  { day: 5, title: 'Timers and reminders ⏰', body: 'Say it as you would to a person. I tell you when it is time.', command: 'raptr "set a timer for 5 minutes"' },
+  { day: 6, title: 'The weather 🌦️', body: 'For any town, now and for the next days.', command: 'raptr "weather in Paris, France"' },
+  { day: 7, title: 'One week 📅', body: 'What happened on this computer, and what needs you.', command: 'raptr "what did you do this week?"' },
+  { day: 8, title: 'Is this computer well? 🩺', body: 'Space, battery and how busy it is.', command: 'raptr "how is this computer?"' },
+  { day: 9, title: 'I also work by myself ⏱️', body: 'This tip is a scheduled job. No more tips: raptr onboard --more. All jobs:', command: 'raptr "Cron list"' },
+  { day: 10, title: 'Quick sums 🧮', body: 'Exact, and without asking an AI.', command: 'raptr "what is 15% of 80?"' },
+  { day: 11, title: 'A tidy memory 🧹', body: 'I can take out what is saved twice. This only shows what I would do.', command: 'raptr "Dream audit"' },
+  { day: 12, title: 'What others read 📰', body: 'The top stories of Hacker News, without a browser.', command: 'raptr "HackerNews top 5"' },
+  { day: 13, title: 'My page 🖥️', body: 'Chat, agents, memory and jobs in your browser.', command: 'raptr --web' },
+  { day: 14, title: 'Two weeks! 🎉', body: 'Miles, pounds, degrees: just ask.', command: 'raptr "10 miles to km"' },
+  { day: 15, title: 'Agents you already have 🔎', body: 'I look for agents and skills on this computer and ask before I make anything of them.', command: 'raptr estate' },
+  { day: 16, title: 'Your rappters 🦕', body: 'AIs made of your own agents, each with a memory of its own. Which there are:', command: 'raptr load' },
+  { day: 17, title: 'A model of your own 🏠', body: 'With one on this computer I need no account, and keep thinking when the cloud is out.', command: 'raptr local' },
+  { day: 18, title: 'The time elsewhere 🌍', body: 'Before you call somebody far away:', command: 'raptr "what time is it in Tokyo?"' },
+  { day: 19, title: 'What runs here by itself 🔧', body: 'The background jobs of this computer, and which of them fail.', command: 'raptr device' },
+  { day: 20, title: 'Skills 📦', body: 'Instructions for one kind of work each. Which there are, and what they need:', command: 'raptr "Skills list"' },
+  { day: 21, title: 'Three weeks! 🌟', body: 'Everything you asked me to remember:', command: 'raptr "Memory list"' },
+  { day: 22, title: 'I notice my own mistakes 📋', body: 'What went wrong with me, and what became of it.', command: 'raptr findings' },
+  { day: 23, title: 'Other AIs 🤝', body: 'Claude Code, Copilot and others you have met on this computer.', command: 'raptr rars' },
+  { day: 24, title: 'More than one computer? 🖧', body: 'They can share the work, and I show how to connect them.', command: 'raptr pack' },
+  { day: 25, title: 'I ask first ✋', body: 'What I may not do by myself waits for your answer here:', command: 'raptr needs' },
+  { day: 26, title: 'Something is wrong? 🩹', body: 'This looks for it and says what to do.', command: 'raptr doctor' },
+  { day: 27, title: 'A tool for other AIs 🛠️', body: 'Any program can use my agents, with no model.', command: 'raptr tools list' },
+  { day: 28, title: 'Stay up to date ⬆️', body: 'Whether there is a newer version. Getting it is raptr update.', command: 'raptr update --check' },
+  { day: 29, title: 'Who am I? 🥚', body: 'When I was born, and what has happened to me since.', command: 'raptr story' },
+  { day: 30, title: 'You have seen it all! 🎓', body: 'This was the last tip. Every command there is:', command: 'raptr --help' },
 ];
 
 export class DailyTipAgent extends BasicAgent {
@@ -113,56 +105,6 @@ export class DailyTipAgent extends BasicAgent {
     return Math.floor((now - start) / 86400000) + 1;
   }
 
-  private sendNotification(title: string, body: string, command: string): void {
-    const port = process.env.OPENRAPPTER_PORT ?? '18790';
-    const webUrl = `http://127.0.0.1:${port}`;
-    const hasTerminalNotifier = (() => { try { execSync('which terminal-notifier', { stdio: 'pipe' }); return true; } catch { return false; } })();
-
-    if (process.platform === 'darwin' && hasTerminalNotifier) {
-      // Clickable notification — opens web UI or menu bar app on click
-      try {
-        const barApp = resolveAppPath();
-        const target = barApp
-          ? ['-execute', BAR_OPEN_COMMAND, '-appIcon', `${barApp}/Contents/Resources/AppIcon.icns`]
-          : ['-open', webUrl];
-        execFileSync('terminal-notifier', [
-          '-title', title, '-subtitle', barApp ? 'Click to open OpenRappter' : 'Click to open web dashboard',
-          '-message', `${body}\n\n💡 Try: ${command}`, ...target, '-group', 'openrappter',
-        ], { timeout: 5000, stdio: 'pipe' });
-      } catch {
-        // Fall back to osascript
-        this.sendOsascriptNotification(title, body, command);
-      }
-    } else if (process.platform === 'darwin') {
-      this.sendOsascriptNotification(title, body, command);
-    } else if (process.platform === 'linux') {
-      const escapedTitle = title.replace(/"/g, '\\"');
-      const fullBody = `${body}\n\n💡 Try: ${command}`.replace(/"/g, '\\"');
-      try {
-        // notify-send with --action for clickable on modern desktops
-        execSync(
-          `notify-send "${escapedTitle}" "${fullBody}" --app-name=openrappter`,
-          { timeout: 5000, stdio: 'pipe' },
-        );
-      } catch {
-        // notify-send not available
-      }
-    }
-  }
-
-  private sendOsascriptNotification(title: string, body: string, command: string): void {
-    const escapedTitle = title.replace(/"/g, '\\"');
-    const escapedBody = `${body}\\n\\n💡 Try: ${command}`.replace(/"/g, '\\"');
-    try {
-      execSync(
-        `osascript -e 'display notification "${escapedBody}" with title "${escapedTitle}"'`,
-        { timeout: 5000, stdio: 'pipe' },
-      );
-    } catch {
-      // Notification failed — not critical
-    }
-  }
-
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     let action = (kwargs.action as string) || 'tip';
     const forcedDay = kwargs.day as number | undefined;
@@ -187,7 +129,7 @@ export class DailyTipAgent extends BasicAgent {
       case 'preview':
         return this.previewAll();
       case 'send':
-        return this.sendSpecificDay(forcedDay ?? parseInt(query ?? '1', 10));
+        return this.sendSpecificDay(forcedDay ?? Number(/\d+/.exec(query ?? '')?.[0] ?? 1));
       default:
         return JSON.stringify({ status: 'error', message: `Unknown action: ${action}` });
     }
@@ -220,7 +162,7 @@ export class DailyTipAgent extends BasicAgent {
       return JSON.stringify({ status: 'error', message: `No tip for day ${dayNum}` });
     }
 
-    this.sendNotification(tip.title, tip.body, tip.command);
+    onScreen(`${tip.body}\nTry: ${tip.command}`, tip.title, false);
 
     state.lastDay = dayNum;
     await this.saveState(state);
@@ -256,12 +198,12 @@ export class DailyTipAgent extends BasicAgent {
   }
 
   private async sendSpecificDay(day: number): Promise<string> {
-    if (day < 1 || day > 30) {
+    if (!Number.isInteger(day) || day < 1 || day > 30) {
       return JSON.stringify({ status: 'error', message: 'Day must be 1-30' });
     }
 
     const tip = TIPS[day - 1];
-    this.sendNotification(tip.title, tip.body, tip.command);
+    onScreen(`${tip.body}\nTry: ${tip.command}`, tip.title, false);
 
     return JSON.stringify({
       status: 'success',

@@ -69,3 +69,6 @@ export interface JobExecutor {
 
 /** Thrown by an executor: the job did not fail, it waits for something and is done later. */
 export class JobWaits extends Error {}
+
+/** Thrown by an executor: the job was done and has nothing to tell (`"quiet": true` in an agent's answer). */
+export class JobQuiet extends Error {}

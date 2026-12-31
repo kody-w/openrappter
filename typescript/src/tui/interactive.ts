@@ -3,7 +3,7 @@
  * own history (screen.ts), and has the keys and ways of the other AIs that live there.
  */
 import { spawn } from 'node:child_process';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import readline from 'node:readline';
 import chalk from 'chalk';
 import type { Assistant, Hear } from '../agents/Assistant.js';
@@ -75,7 +75,8 @@ export function doing(tool: string, args: Record<string, unknown>): string {
   const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object').map(([name, value]) => name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
     : args.action === 'read' ? ['Read', args.offset ? `${args.path}, from line ${args.offset}` : args.path ?? args.query] : args.action === 'write' ? ['Write', args.path] : args.action === 'edit' ? ['Edit', args.path]
       : args.action === 'list' ? ['List', args.path ?? '.'] : args.action === 'search' ? ['Search', `${args.pattern ?? args.query}${args.path ? ` in ${args.path}` : ''}`] : ['Run', args.command ?? args.query];
-  return `${verb}(${firstLine(what)})`;
+  const text = String(what ?? ''), here = `${process.cwd()}${sep}`; // A file in this folder by its short name, as the person would say it.
+  return `${verb}(${firstLine(tool === 'Shell' && text.startsWith(here) ? text.slice(here.length) : what)})`;
 }
 /** What came of it, in a few lines. */
 export function outcome(tool: string, args: Record<string, unknown>, result: string, failed = false): string[] {

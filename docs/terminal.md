@@ -29,7 +29,7 @@ While a command you allowed runs, the last lines it printed stand under it. Ctrl
 
 Where Claude Code is on your computer, `/model` offers its models too: `/model opus`, `fable`, `sonnet` or `haiku` for the newest of each, `/model claude:claude-opus-5-5` for one by its whole name. The choice stays for later conversations in the terminal, and `/model default` takes it back. `raptr -m opus` is for one time.
 
-It is your own `claude`, started as it is and signed in by you, so it counts on your own plan. OpenRappter never sees that sign-in. Claude says what to do, and raptr does it with its own tools: what asks you first still asks. It answers only the person at this computer, in the terminal: never a chat app, a job, the web page or another member of the pack. Where your own model is set as the only one, it is not asked at all.
+It is your own `claude`, started as it is and signed in by you, so it counts on your own plan. OpenRappter never sees that sign-in. Claude says what to do, and raptr does it with its own tools: what asks you first still asks. It answers only the person at this computer, in the terminal: never a chat app, a job, the web page or another member of the pack. What starts `raptr -p` on your computer counts as you there, also a command in a job. Where your own model is set as the only one, it is not asked at all.
 
 `raptr claude` is something else: that is Claude Code itself.
 

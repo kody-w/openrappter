@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ChatOptions, Message, ProviderResponse, StreamDelta, Tool, ToolCall } from './types.js';
@@ -13,6 +13,11 @@ const MARK = 'claude:';
 export const atTerminal = new AsyncLocalStorage<true>();
 const open = new Set<() => void>();
 process.on('exit', () => { for (const end of open) end(); }); // Nothing of a conversation stays behind, and nothing goes on alone.
+/** Also when a signal ends this program, which is no `exit`. Listened to only during a call: elsewhere a signal does what it always does. */
+const ended = (sign: NodeJS.Signals) => { for (const end of open) end(); process.off(sign, ended); if (!process.listenerCount(sign)) process.exit(128 + constants.signals[sign]); };
+const SIGNS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const opened = (end: () => void) => { if (!open.size) for (const sign of SIGNS) process.on(sign, ended); open.add(end); };
+const closed = (end: () => void) => { if (open.delete(end) && !open.size) for (const sign of SIGNS) process.off(sign, ended); };
 /** The newest of each kind. A whole name, such as `claude-opus-5-5`, does as well. */
 export const CLAUDE_MODELS: Record<string, string> = { opus: 'for complex work and everyday tasks', fable: 'for the toughest', sonnet: 'for simpler tasks', haiku: 'the fastest' };
 /** `opus` and `claude-opus-5-5` are Claude Code's. A name with a dot in it, as in `claude-opus-5.5`, is another service's. */
@@ -48,7 +53,8 @@ function named(calls: unknown): { name: string; arguments: string }[] {
 export async function* streamClaude(messages: Message[], options: ChatOptions = {}): AsyncGenerator<StreamDelta> {
   // It is the plan of the person at this computer, and for nobody else.
   const [{ byItself, elsewhere }, { forMember }, { ownPath }] = await Promise.all([import('../gateway/elsewhere.js'), import('../security/ask-first.js'), import('../builder/watch.js')]);
-  if (!atTerminal.getStore() || byItself.getStore() || elsewhere() || forMember()) throw new Error('Claude Code answers only the person at this computer, in the terminal.');
+  // An agent that works for somebody else can start `raptr -p`: its marks come along.
+  if (!atTerminal.getStore() || process.env.OPENRAPPTER_NOT_HERE || process.env.OPENRAPPTER_FOR_MEMBER || byItself.getStore() || elsewhere() || forMember()) throw new Error('Claude Code answers only the person at this computer, in the terminal.');
   options.signal?.throwIfAborted();
   const tools = options.tools ?? [], folder = mkdtempSync(join(tmpdir(), 'raptr-claude-')), system = join(folder, 'system.txt');
   try {
@@ -59,9 +65,9 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
       '--system-prompt-file', system, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...(tools.length ? ['--json-schema', JSON.stringify(schemaFor(tools))] : [])],
     { cwd: folder, env: { ...env, PATH: ownPath(), CLAUDE_CODE_DISABLE_ATTACHMENTS: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let wrong = '', failed: Error | undefined;
-    const ended = new Promise<void>(done => { child.on('error', error => { failed = error; done(); }); child.on('close', () => done()); });
+    const over = new Promise<void>(done => { child.on('error', error => { failed = error; done(); }); child.on('close', () => done()); });
     const stop = () => { child.kill('SIGTERM'); }, atExit = () => { child.kill('SIGKILL'); rmSync(folder, { recursive: true, force: true }); };
-    open.add(atExit);
+    opened(atExit);
     options.signal?.addEventListener('abort', stop, { once: true });
     child.stderr.setEncoding('utf8').on('data', text => { wrong = (wrong + text).slice(-2000); });
     child.stdin.on('error', () => { /* It ended first: `close` tells. */ });
@@ -77,15 +83,15 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
         const now = event.delta?.type === 'input_json_delta' && tools.length ? sayOf(json += event.delta.partial_json ?? '') : event.delta?.type === 'text_delta' && !tools.length ? told + (event.delta.text ?? '') : '';
         if (now.length > told.length && now.startsWith(told)) { yield { content: now.slice(told.length), done: false }; told = now; }
       }
-      await ended;
-    } finally { options.signal?.removeEventListener('abort', stop); open.delete(atExit); if (child.exitCode === null) stop(); }
+      await over;
+    } finally { options.signal?.removeEventListener('abort', stop); closed(atExit); if (child.exitCode === null) stop(); }
     options.signal?.throwIfAborted();
     if ((failed as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') throw new Error('Claude Code is not on this computer. To get it: raptr rars get claude');
     if (failed) throw failed;
     if (!last || last.is_error || (tools.length && !last.structured_output)) throw new Error(`Claude Code did not answer: ${String(last?.result || wrong.trim().split('\n').at(-1) || 'it ended without a word').slice(0, 400)}${/log ?in|auth/i.test(`${String(last?.result)} ${wrong}`) ? ' Start it once with: raptr claude' : ''}`);
     const say = String((tools.length ? last.structured_output!.say : last.result) ?? '');
     // It can begin a second time with other words. Then those are the answer.
-    if (!say.startsWith(told)) yield { content: `\n\n${say}`, done: false }; else if (say.length > told.length) yield { content: say.slice(told.length), done: false };
+    if (say.startsWith(told)) { if (say.length > told.length) yield { content: say.slice(told.length), done: false }; } else if (say.trim() !== told.trim()) yield { content: `\n\n${say}`, done: false };
     const calls = named(last.structured_output?.tool_calls);
     options.answered?.(null);
     if (calls.length) yield { tool_calls: calls.map((call, index) => ({ index, id: `call_${folder.slice(-6)}_${index}`, type: 'function', function: call })), done: false };

@@ -286,7 +286,11 @@ fn what_is_to_be_remembered_here_is_written_down_here() {
     // One line, and it stays here with its new words too, though nothing in them says that it is private.
     assert!(matches!(before_ask(&r.home, "What is my locker code?"), Turn::Local(_)) && matches!(before_ask(&r.home, "That's wrong, it's green\nhouse"), Turn::Local(_)));
     assert!(book(&r.home).contains("locker code is green house"), "{}", book(&r.home));
+    // Said whole, as the app itself advises, and once more: the line before had nothing private in its words by then.
+    for word in ["swordfish", "tuna"] { assert!(matches!(before_ask(&r.home, &format!("That's wrong, my locker code is {word}")), Turn::Local(_)), "{word}"); }
+    assert!(book(&r.home).contains("locker code is tuna") && !book(&r.home).contains("green house"), "{}", book(&r.home));
     openrappter::bring::bring(&r.home, |w| Some(vec![true; w.len()])).unwrap();
+    assert!(!std::fs::read_to_string(r.home.join("memory.json")).unwrap().contains("tuna"));
     assert!(!std::fs::read_to_string(r.home.join("memory.json")).unwrap().contains("green house"));
     b.add("the time of my chemo appointment is 3 pm");
     assert!(matches!(before_ask(&r.home, "What time is it?"), Turn::Local(_)));

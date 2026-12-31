@@ -123,7 +123,12 @@ fn stays(home: &Path, book: &FactBook, asked: &str, line: &mut Option<String>) -
     let new: Vec<&str> = after.iter().filter(|l| !before.contains(l)).map(String::as_str).collect();
     let lines: Vec<&str> = before.iter().filter(|l| !after.contains(l)).map(String::as_str).chain(new.iter().copied()).collect();
     *line = new.last().map(|l| l.to_string());
-    if !lines.is_empty() && crate::one_mind::each_plain(&lines, &crate::brainstem::python()).is_none_or(|v| v.contains(&false)) { return true; }
+    if !lines.is_empty() && (before.iter().any(|l| !after.contains(l) && crate::bring::is_kept_here(home, l))
+        || crate::one_mind::each_plain(&lines, &crate::brainstem::python()).is_none_or(|v| v.contains(&false))) {
+        // What takes the place of such a line stays too, whatever the new words look like.
+        if lines.len() > new.len() { for l in &new { crate::bring::keep_here(home, l); } }
+        return true;
+    }
     let asked_about = crate::bring::which_stayed(home, asked);
     if lines.is_empty() { *line = asked_about.clone(); }
     if asked_about.is_none() { *line = None; }

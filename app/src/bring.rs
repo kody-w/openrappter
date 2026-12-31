@@ -97,6 +97,9 @@ pub fn keep_here(home: &Path, line: &str) -> bool {
     crate::kept::write_private(&record(home), &serde_json::to_vec_pretty(&seen).unwrap_or_default()).is_ok()
 }
 
+/// Whether it was looked at before and stayed.
+pub fn is_kept_here(home: &Path, line: &str) -> bool { looked_at(home).get(&mark(&theirs(line))).is_some_and(|v| v == "stays here") }
+
 /// Whether they ask about something that stayed here ("what is my alarm code?"): the gateway does not know it, and must not
 /// be told that there is one. Two words of the line in common are enough, or all that the question has.
 pub fn about_what_stayed(home: &Path, asked: &str) -> bool { which_stayed(home, asked).is_some() }

@@ -524,6 +524,7 @@ export class RappterManager {
 
     if (options?.persist) {
       await this.store.save(config);
+      await this.nameable(config.id);
     }
 
     return soul;
@@ -654,6 +655,11 @@ export class RappterManager {
     return this.store.list();
   }
 
+  /** Gives it its guid, if it has none: a call can only name one that has. One that cannot be written keeps nobody from working. */
+  private async nameable(id: string): Promise<void> {
+    try { const { guidOf, homeOf } = await import('../estate/homes.js'); guidOf(homeOf(this.home, id)); } catch (error) { console.warn(`Nobody can call ${id} by a guid yet: ${(error as Error).message}`); }
+  }
+
   /** Load every saved config into the manager, reporting restored/skipped/failed IDs */
   async restoreSouls(): Promise<RestoreSoulsResult> {
     const result: RestoreSoulsResult = { restored: [], skipped: [], errors: [] };
@@ -665,6 +671,7 @@ export class RappterManager {
       }
       try {
         await this.loadSoul(config);
+        await this.nameable(config.id);
         result.restored.push(config.id);
       } catch (err) {
         result.errors.push({ id: config.id, error: (err as Error).message });

@@ -180,11 +180,13 @@ fn a_question_that_runs_out_is_not_hidden_behind_old_news() {
     write("news", r#""v":1,"opts":[{"label":"Got it"}],"source":"update","created":1.0"#);
     write("door", &format!(r#""v":1,{two},"source":"doors","created":2.0"#));
     write("asks", &format!(r#""v":1,{two},"source":"task","created":3.0"#));
-    write("post2", &format!(r#""v":1,{two},"source":"publish","created":5.0,"expires":{}"#, t + 60.0));
-    write("post1", &format!(r#""v":1,{two},"source":"publish","created":4.0,"expires":{}"#, t + 3600.0));
+    write("post2", &format!(r#""v":1,{two},"source":"publish","created":{},"expires":{}"#, t - 1.0, t + 60.0));
+    write("post1", &format!(r#""v":1,{two},"source":"publish","created":{},"expires":{}"#, t - 2.0, t + 3600.0));
+    write("code", &format!(r#""v":1,"opts":[{{"label":"I approved it"}}],"source":"github-login","created":{t},"expires":{}"#, t + 900.0));
+    write("join", &format!(r#""v":1,"opts":[{{"label":"Got it"}}],"source":"lan","created":{},"expires":{}"#, t - 3.0, t + 86400.0));
     let q = NeedsQueue::new(Some(d));
-    // Between two that run out the older one keeps its place: nothing new slips under the pointer.
-    assert_eq!(ids(&q.needs), ["post1", "post2", "door", "asks", "news"]);
+    // The one with a minute left before the one with an hour; a day is time enough to stand in line; a code is no news.
+    assert_eq!(ids(&q.needs), ["post2", "code", "post1", "door", "asks", "join", "news"]);
 }
 
 #[test]

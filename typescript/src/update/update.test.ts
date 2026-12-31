@@ -109,13 +109,13 @@ describe('self-update', () => {
 
   it('leaves one notice where one update after the other fails', async () => {
     const put = (title: string, opts: string[], source: string) => create(title, opts, { class: 'other', source, gateway: false }, home);
-    await put('Update to build 1111 was undone here', ['Got it'], 'update');
-    await put('Update to build 2222 was undone here', ['Got it'], 'update'); await put('Update to build 3333?', ['Yes', 'No'], 'update');
+    await put('Update to build 1111 was undone on here', ['Got it'], 'update'); await put('Update to build 4444 needs you on here', ['Got it'], 'update');
+    await put('Update to build 2222 was undone on here', ['Got it'], 'update'); await put('Update to build 3333?', ['Yes', 'No'], 'update');
     commit(origin, 'typescript/src.txt', 'two');
     let asked = 0;
     const d = deps({ reach: async () => [{ id: 'b', name: 'B', out: true, in: asked++ === 0 }], notify: async (title, detail) => { await put(title, ['Got it'], 'update'); void detail; } });
     expect((await update(home, d, { root: install })).status).toBe('rolled-back');
-    expect((await listOpen(home)).map(card => card.title.replace(/build \w{8} /, 'build NEW ')).sort()).toEqual(['Update to build 3333?', expect.stringMatching(/^Update to build NEW was undone on /)]);
+    expect((await listOpen(home)).map(card => card.title.replace(/build \w{8} /, 'build NEW ')).sort()).toEqual(['Update to build 3333?', 'Update to build 4444 needs you on here', expect.stringMatching(/^Update to build NEW was undone on /)]);
   });
 
   it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {

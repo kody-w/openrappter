@@ -97,7 +97,7 @@ struct App {
     opening: opening::State,
 }
 #[derive(Default)]
-struct Steady { shown_need: Option<String>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
+struct Steady { shown_need: Option<String>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -881,7 +881,7 @@ fn page_msg(a: &mut App, raw: &str, to: Option<&str>) {
         // Only an option the card already offers; the note rides along in the answer ("Approve: 1,3").
         Msg::Choose { label, note } => {
             engaged(a);
-            if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.iter().find(|o| o.label == label) {
+            if let Some(n) = on_screen(a) { if let Some(o) = n.opts.iter().find(|o| o.label == label) {
                 let mut o = o.clone();
                 if !note.trim().is_empty() { o.label = format!("{}: {}", o.label, note.trim()); }
                 println!("chose: {} on {}", o.label, n.id);
@@ -1080,7 +1080,7 @@ fn refresh(a: &mut App, focus: bool) {
         }
         return;
     }
-    a.steady.shown_need = next;
+    a.steady.shown_need = next; a.steady.card = v.need.clone();
     let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_else(|| a.draft.clone());
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
@@ -1795,11 +1795,12 @@ fn close(a: &mut App) {
         if a.quiet.dismissed() { super::log_line("three cards in a row closed without a look: cards now wait for a click"); println!("quiet: cards now wait for a click"); }
         a.quiet.save(&creature_home());
     }
-    match a.creature.view().need {
+    let v = a.creature.view();
+    match openrappter::steady::meant(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting) {
         Some(n) => a.creature.send(CreatureEvent::Later(n)),   // Escape on a card means "not now"; nothing is answered
         None => { a.open = false; a.ais = None; a.creature.send(CreatureEvent::DismissLine); }
     }
-    a.panel.orderOut(None); a.shown.clear(); a.steady.shown_need = None; acted(a);
+    a.panel.orderOut(None); a.shown.clear(); a.steady.shown_need = None; a.steady.card = None; acted(a);
 }
 
 fn send_typed(a: &mut App) {
@@ -1822,26 +1823,26 @@ fn steer(a: &mut App) {
     send_steer(a, &words);
 }
 fn send_steer(a: &mut App, words: &str) {
-    if stale_card(a) { return; }
-    if let Some(n) = a.creature.view().need { if let Some(action) = n.steer.clone() {
+    if let Some(n) = on_screen(a) { if let Some(action) = n.steer.clone() {
         println!("steered: {words} on {}", n.id);
         a.creature.send(CreatureEvent::Answer(n.clone(), openrappter::needs::NeedOption::new(words).action(&action)));
     } }
 }
 
 /// U1: the card on screen may have been handled elsewhere while it was held; its buttons never answer the next one.
-/// True (and the next card shown) when that happened.
-fn stale_card(a: &mut App) -> bool {
-    let current = a.creature.view().need.map(|n| n.id);
-    if a.steady.shown_need.is_none() || a.steady.shown_need == current { return false; }
-    println!("pressed on {:?}, already handled; showing the next card", a.steady.shown_need);
-    refresh(a, true);
-    true
+/// None (and the next card shown) when that happened.
+fn on_screen(a: &mut App) -> Option<openrappter::needs::Need> {
+    let v = a.creature.view();
+    let card = openrappter::steady::meant(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting);
+    if card.is_none() && a.steady.shown_need.is_some() {
+        println!("pressed on {:?}, already handled; showing the next card", a.steady.shown_need);
+        refresh(a, true);
+    }
+    card
 }
 
 fn choose(a: &mut App, i: isize) {
-    if stale_card(a) { return; }
-    if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get(i.max(0) as usize) { answer_need(a, &n, o); } }
+    if let Some(n) = on_screen(a) { if let Some(o) = n.opts.get(i.max(0) as usize) { answer_need(a, &n, o); } }
 }
 /// The person's answer to a card, from its panel or from the window.
 fn answer_need(a: &mut App, n: &openrappter::needs::Need, o: &openrappter::needs::NeedOption) {

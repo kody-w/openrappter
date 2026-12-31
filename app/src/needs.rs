@@ -88,8 +88,9 @@ impl Need {
     /// ten notices and a request from two days ago once stood before three questions that had an hour.
     fn turn(&self) -> u8 {
         if self.is_quiet() { return 4; }
-        if self.is_gateway() && self.opts.len() == 1 { return 3; } // News of the gateway: nothing waits for its "Got it".
-        if self.is_gateway() && self.expires.is_some() { return 0; }
+        // Soon over: an approval, a sign-in code, a pairing code. One with a day left can stand in line like the others.
+        if self.is_gateway() && self.expires.is_some_and(|e| e - self.created.unwrap_or(0.0) <= SOON) { return 0; }
+        if self.is_gateway() && self.expires.is_none() && self.opts.len() == 1 { return 3; } // News: nothing waits for its "Got it".
         if self.is_door() { 1 } else { 2 }
     }
     /// Shows only when the person opens the box (quiet suggestions and decisions).
@@ -106,6 +107,8 @@ impl Need {
 /// Where suggestions come from, and how long one lasts (seconds).
 pub const QUIET_SOURCES: [&str; 4] = ["follow-up", "sense", "checkin", "habit"];
 pub const QUIET_LIFE: f64 = 3600.0;
+/// A gateway's card that lives no longer than this (seconds) goes before the others.
+const SOON: f64 = 7200.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct NeedAnswer {
@@ -316,8 +319,9 @@ impl NeedsQueue {
             }
             open.push(n);
         }
-        // Who waits comes first (see `turn`), then oldest first.
-        open.sort_by(|a, b| a.turn().cmp(&b.turn()).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
+        // Who waits comes first (see `turn`); of those that are soon over the one with the least time, else oldest first.
+        let over = |n: &Need| if n.turn() == 0 { n.expires.unwrap_or(0.0) } else { 0.0 };
+        open.sort_by(|a, b| a.turn().cmp(&b.turn()).then(over(a).total_cmp(&over(b))).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
         self.needs = open;
     }
 

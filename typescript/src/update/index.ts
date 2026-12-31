@@ -604,15 +604,15 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   rmSync(join(ts, 'dist.failed'), { recursive: true, force: true });
   rmSync(join(ts, 'node_modules.failed'), { recursive: true, force: true });
   const message = `Build ${short(to)} was put back to ${short(from)}: ${reason}. ${after}`;
-  await settled(home, `Build ${short(to)} was tried since.`).catch(() => {}); // Else each failure leaves one more card.
+  await settled(home, `Build ${short(to)} was tried since.`, ' was undone on ').catch(() => {}); // Else each failure leaves one more card.
   await deps.notify(`Update to build ${short(to)} was undone on ${config(home).lan.name}`, message).catch(() => {});
   return { status: 'rolled-back', from, to, message, healthy };
 }
 
-/** Earlier updates that failed are news of yesterday once one worked, or a newer one failed. Nobody has to click them away. A question stays. */
-async function settled(home: string, why: string) {
+/** Earlier updates that failed are news of yesterday once one worked. A newer failure takes away `only` those that were undone: a build that could not be put back still needs the person. Nobody has to click them away. A question stays. */
+async function settled(home: string, why: string, only = '') {
   for (const card of await listOpen(home)) {
-    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to build ')) await expire(card.id, why, home);
+    if (card.source === 'update' && card.opts.length === 1 && card.title.startsWith('Update to build ') && card.title.includes(only)) await expire(card.id, why, home);
   }
 }
 

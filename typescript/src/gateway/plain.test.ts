@@ -121,7 +121,9 @@ it('looks at the computer for an everyday question, only without an AI, and only
   for (const words of ['which version are you?', 'what version is this?', 'are you up to date?', 'is there an update?']) expect(await basics(words, more), words).toBe('Already on the newest build (abc).');
   for (const [kwargs] of vi.mocked(note.execute).mock.calls) expect(kwargs).toEqual({ action: 'waiting' }); // Never the update itself.
   for (const [kwargs] of vi.mocked(news.execute).mock.calls) expect(kwargs).toEqual({ action: 'check' });
-  for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?', 'something needs me']) expect(await basics(words, new Map([['Health', health]])), words).toBeUndefined();
+  const own = (answer: string) => new Map([['Health', { metadata: {}, execute: async () => answer } as unknown as BasicAgent]]);
+  for (const answer of ['All fine.', '{"response":"All fine."}', '{"status":"success","result":"All fine."}']) expect(await basics('is my computer ok?', own(answer)), answer).toBe('All fine.');
+  for (const answer of ['{"ok":false,"message":"m"}', '{"error":"bad","message":"m"}', '{"status":"error","message":"m"}']) expect(await basics('is my computer ok?', own(answer)), answer).toBeUndefined();
   for (const words of ['what needs me to be there on Friday?', 'which version of Python do I have?', 'is there an update on the weather?']) expect(await basics(words, more), words).toBeUndefined();
   // Somebody in a chat outside may mean something else, and it is not theirs to know.
   vi.mocked(health.execute).mockClear();

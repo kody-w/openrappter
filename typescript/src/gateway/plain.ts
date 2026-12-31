@@ -278,10 +278,13 @@ export const isBasic = (text: string) => { const thing = LISTED.exec(text.trim()
  * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
 export async function basics(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
   const look = fromElsewhere() ? undefined : usual(text), agent = look && agents.get(look[1]); // How this computer is, is not for everybody in a chat, and a friend may mean something else.
-  if (agent) try { // Its sentence, without the fields for programs beside it.
-    const { status, message } = JSON.parse(await agent.execute(look?.[2] ?? { action: 'look' })) as { status?: unknown; message?: unknown };
-    return status !== 'error' && typeof message === 'string' && message ? message : undefined;
-  } catch { return; }
+  if (agent) {
+    const did = await agent.execute(look?.[2] ?? { action: 'look' }).catch(() => '{"status":"error"}');
+    let it: Record<string, unknown> | null | undefined;
+    try { it = JSON.parse(did) as Record<string, unknown> | null; } catch { /* Told in plain words. */ }
+    if (it?.status === 'error' || it?.error || it?.ok === false) return;
+    return typeof it?.message === 'string' && it.message.trim() ? it.message : readable(did); // Its sentence, without the fields for programs. A person's own agent may answer in another shape.
+  }
   if (!agents.has('Memory')) return;
   const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
   if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }

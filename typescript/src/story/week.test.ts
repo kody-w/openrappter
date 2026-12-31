@@ -107,6 +107,8 @@ it('names what waits, and does not say "nothing" when it could not look', async 
   expect(await needsYou(home, { ...none, cards: cards(1) })).toBe('Needs you:\n- 1 question waits for your answer: raptr needs\n    Question 1');
   expect(await needsYou(home, { ...none, cards: cards(7) })).toMatch(/Question 5\n    and 2 more$/);
   expect(await needsYou(home, { ...none, device: async () => ({ bad: 2, all: true }) })).toBe('Needs you:\n- 2 background jobs fail or hang: raptr device');
+  // A name from another computer can stand in a title: nothing in it colours the terminal or turns the words around.
+  expect(await needsYou(home, { ...none, cards: async () => [{ title: '\u001b[31mRun it\u202e now?' }, { title: ' ' }] })).toMatch(/\n {4}\[31mRun it now\?\n {4}\(no title\)$/);
   const blind = await needsYou(home, { ...none, cards: async () => { throw new Error('x'); } });
   expect(blind).toBe('Could not be read this time: the questions for you.');
 });

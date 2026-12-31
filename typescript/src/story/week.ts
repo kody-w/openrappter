@@ -27,7 +27,7 @@ async function waiting(from: (what: string, tell: () => void | Promise<void>) =>
 /** Only that, with what is asked. It says so when it could not look: "nothing" would be a guess then. */
 export async function needsYou(home: string, asks = real(home)): Promise<string> {
   const blind: string[] = [], from = async (what: string, tell: () => void | Promise<void>) => { try { await tell(); } catch { blind.push(what); } };
-  const { waits, titles } = await waiting(from, asks, blind), asked = titles.slice(0, 5).map(title => `    ${title.replace(/\s+/g, ' ').trim().slice(0, 120)}`);
+  const { waits, titles } = await waiting(from, asks, blind), asked = titles.slice(0, 5).map(title => `    ${title.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 120) || '(no title)'}`);
   if (titles.length > 5) asked.push(`    and ${titles.length - 5} more`);
   const lines = waits.flatMap((one, n) => [`- ${one}`, ...n === 0 ? asked : []]);
   return [lines.length ? `Needs you:\n${lines.join('\n')}` : blind.length ? '' : 'Nothing waits for you.', blind.length ? `Could not be read this time: ${blind.join(', ')}.` : ''].filter(Boolean).join('\n');

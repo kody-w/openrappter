@@ -226,7 +226,9 @@ export function registerEstateCommand(program: Command): void {
   }));
   cmd.command('forget').description('Forget what your other computers showed; rappters stay').action(safe(() => { forget(homeDir()); console.log('Forgotten. The rappters that were made stay.'); }));
   cmd.command('log').description('What was made and moved').action(safe(() => {
-    for (const e of entries(homeDir())) console.log(`${e.at}  ${e.what}  ${many(e.steps.length, 'file')}${e.undone ? '  taken back' : ''}`);
+    const all = entries(homeDir());
+    if (!all.length) console.log('Nothing was made or moved yet. To look what there is: raptr estate');
+    for (const e of all) console.log(`${e.at}  ${e.what}  ${many(e.steps.length, 'file')}${e.undone ? '  taken back' : ''}`);
   }));
   cmd.command('ask <rappter> <question>').description('Ask one of your rappters').action(safe(async (id: string, question: string) => {
     const { RappterManager } = await import('../gateway/rappter-manager.js'), { SoulStore } = await import('../gateway/soul-store.js');

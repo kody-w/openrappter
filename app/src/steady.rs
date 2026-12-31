@@ -22,15 +22,25 @@ pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: boo
 /// How long a pause may be before somebody with words in the box no longer counts as writing.
 pub const WRITING: Duration = Duration::from_secs(20);
 
+/// The longest a card waits for somebody who goes on writing: some are over after two minutes.
+pub const WRITING_MOST: Duration = Duration::from_secs(60);
+
 /// The words in the box and when they last changed. While they write, no card takes the place of the box; after a pause it
 /// does, or half a sentence left behind would keep every question away.
 #[derive(Default)]
-pub struct Writing { words: String, at: Option<Instant> }
+pub struct Writing { words: String, at: Option<Instant>, held: Option<Instant> }
 impl Writing {
     /// Are they writing now? Asked at every look, with the words that stand in the box.
     pub fn look(&mut self, words: &str, now: Instant) -> bool {
         if words != self.words { self.words = words.into(); self.at = Some(now); }
         !words.trim().is_empty() && self.at.is_some_and(|t| now.duration_since(t) < WRITING)
+    }
+    /// Does this card wait for them? Not what they asked to be reminded of, nor its own cards: those say why it cannot hear
+    /// them or think, often in answer to what they just did.
+    pub fn keeps_out(&mut self, words: &str, card: Option<&Need>, now: Instant) -> bool {
+        let writing = self.look(words, now);
+        if !writing || !card.is_some_and(|n| !n.reminds() && !n.id.starts_with("creature:")) { self.held = None; return false; }
+        now.duration_since(*self.held.get_or_insert(now)) < WRITING_MOST
     }
 }
 
@@ -150,6 +160,14 @@ mod tests {
         assert!(!w.look("half", t + WRITING), "a pause");
         assert!(w.look("half a", t + WRITING) && w.look("half a", t + WRITING + WRITING / 2), "they go on");
         assert!(!w.look("", t + WRITING), "sent");
+        let card = |id: &str, source: &str| -> Need { serde_json::from_value(serde_json::json!({"id": id, "title": id, "opts": [], "source": source})).unwrap() };
+        assert!(w.keeps_out("so", Some(&card("a", "doors")), t));
+        assert!(!w.keeps_out("so", Some(&card("creature:permission-Microphone", "")), t), "its own");
+        assert!(!w.keeps_out("so", None, t));
+        assert!(!w.keeps_out("so", Some(&card("tea", crate::clock::REMINDS)), t), "they asked for it at its time");
+        let mut last = true;
+        for n in 0..=6 { last = w.keeps_out(&"o".repeat(n + 1), Some(&card("a", "doors")), t + Duration::from_secs(10 * n as u64)); if n < 6 { assert!(last, "{n}"); } }
+        assert!(!last, "a minute at most, also when they go on");
     }
     #[test]
     fn the_questions_behind_a_card_are_counted_and_a_sign_in_is_one() {

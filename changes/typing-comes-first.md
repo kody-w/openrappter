@@ -1,6 +1,6 @@
 ### Changed
 
-- A question that comes while you write in the small window waits until you send your words, clear them, or stop writing for 20 seconds. The icon says meanwhile that something waits.
+- A question that comes while you write in the small window waits until you send your words, clear them, or stop writing for 20 seconds, and a minute at most. The icon says meanwhile that something waits.
 
 ### Fixed
 

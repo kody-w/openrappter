@@ -742,7 +742,8 @@ mod win {
         let held = openrappter::steady::keep(&mut v, a.card.as_ref(), !focus && unsafe { IsWindowVisible(a.hwnd) } != 0) == openrappter::steady::Kept::Stays;
         // Nor of the box while they write in it. The words stay, whatever is drawn meanwhile.
         if a.edit != 0 { a.draft = typed(a); }
-        let writing = a.edit != 0 && a.writing.look(&a.draft, std::time::Instant::now()) && !focus && a.card.is_none() && v.need.is_some() && unsafe { IsWindowVisible(a.hwnd) } != 0;
+        // `open`: the X closes the box at once.
+        let writing = a.edit != 0 && a.writing.keeps_out(&a.draft, v.need.as_ref(), std::time::Instant::now()) && a.open && !focus && a.card.is_none() && unsafe { IsWindowVisible(a.hwnd) } != 0;
         let held = held || writing;
         let tip = if held { "OpenRappter: another card waits behind this one" } else if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }

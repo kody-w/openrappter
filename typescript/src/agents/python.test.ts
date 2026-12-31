@@ -66,6 +66,13 @@ describe('agent.py files', () => {
     expect([...agents.keys()]).toEqual(['Shell']);
   });
 
+  it('says nothing when these agents were handed on with the file already in them', async () => {
+    put('double_agent.py', agent('Double', 'return "2"')); await takeInPython(agents);
+    const more = new Map(agents); await takeInPython(more);
+    expect(await more.get('Double')!.execute({})).toBe('2'); expect(console.warn).not.toHaveBeenCalled(); expect([...setAside.values()].join()).not.toContain('Double');
+    put('double_agent.py', agent('Double', 'return "3"')); await takeInPython(more); expect(await more.get('Double')!.execute({})).toBe('3'); // Edited while it is open.
+  });
+
   it('never runs other bytes than those that were looked at', async () => {
     put('x_agent.py', agent('X', 'return "old"'));
     await takeInPython(agents);
@@ -106,7 +113,7 @@ describe('agent.py files', () => {
     put('later_agent.py', agent('Later', 'async def go():\n    return "awaited"\nreturn go()'));
     await takeInPython(agents);
     expect(JSON.parse(await ask('Loud'))).toEqual({ status: 'ok', 'é': [1] });
-    await expect(ask('Bad')).rejects.toThrow('ValueError: no such thing');
+    await expect(ask('Bad')).rejects.toThrow('no such thing');
     expect(await ask('Later')).toBe('awaited');
   });
 
@@ -134,6 +141,26 @@ return json.dumps([AzureFileStorageManager().read_json(), len(tries)])`, 'import
     await takeInPython(agents);
     expect(JSON.parse(await ask('Busy', { times: 3 }))).toEqual([{ a: 3 }, 4]);
     expect(JSON.parse(await ask('Busy', { times: 99 }))).toEqual([{ a: 3 }, 21]);
+  });
+
+  it('looks again when Windows spells a path otherwise for a moment, and refuses what leads out at every look', async () => {
+    put('spelt_agent.py', agent('Spelt', `real, looks = os.path.realpath, []
+def odd(path, *a, **k):
+    looks.append(1)
+    is_file = str(path).endswith("memory.json")
+    return ("\\\\\\\\?\\\\" if is_file and len(looks) <= kwargs["odd"] else "") + real(path, *a, **k)
+s = AzureFileStorageManager()
+os.path.realpath = odd
+try: s.write_json({"a": 1}); out = s.read_json()
+except ValueError as e: out = str(e)
+finally: os.path.realpath = real
+try: s.read_file("../../outside.txt"); away = "read"
+except ValueError as e: away = str(e)
+return json.dumps([out, away])`, 'import json, os\nfrom utils.azure_file_storage import AzureFileStorageManager'));
+    await takeInPython(agents);
+    const no = 'That path leaves the storage folder';
+    expect(JSON.parse(await ask('Spelt', { odd: 2 }))).toEqual([{ a: 1 }, no]);
+    expect(JSON.parse(await ask('Spelt', { odd: 999 }))).toEqual([no, no]);
   });
 
   it('keeps memory between runs, tells it before an answer, and keeps two people apart', async () => {

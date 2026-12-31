@@ -8,7 +8,9 @@ kept in the owner's ops notes as `orp-climb/ui-contract.md`) still governs every
 
 ## Order of words
 1. The family saying, always first: **Your AI lives on.**
-2. The product tagline, second: **One raptor answers. A pack gets it done.**
+2. The product tagline, second: **The AI that eats other AIs. Specialization is for insects.** One raptr does everything. There is no raptr for code and no raptr for
+   design: a skill is an agent.py that is loaded and let go again, and without it the plain Brainstem is left. No "for finance",
+   "for business" or "for this app" either: whoever uses it or sells it has one name to know. The words name no other product.
 3. The credit line, last and small: **Built on RAPP · Brainstem inside · RarKeeper inside**
 
 This order holds in the README top line, the about screen (`openrappter about` and the app's About sheet), the

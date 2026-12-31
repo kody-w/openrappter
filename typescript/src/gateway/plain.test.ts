@@ -248,9 +248,12 @@ it('takes one thing off a list, and only what stands there in these words', asyn
 
 it('looks at the computer for an everyday question, only without an AI, and only looks', async () => {
   const look = (message: string) => ({ metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message, well: true })) }) as unknown as BasicAgent;
-  const health = look('Disk: 22 GB free.\nNothing needs a hand.'), clean = look('There is nothing to clear on my list.'), tools = new Map([['Health', health], ['CleanUp', clean]]);
+  const health = look('Disk: 22 GB free.\nNothing needs a hand.'), clean = look('There is nothing to clear on my list.'), tools = new Map([['Health', health], ['CleanUp', clean]]), all = new Map([...tools, ['Network', look('The internet answers.')]]);
   for (const words of ['Is my computer ok?', 'is this mac healthy', 'is everything ok?', 'why is my mac so slow?', 'why is my laptop running slow today', 'check my computer please']) { expect(await basics(words, tools), words).toBe('Disk: 22 GB free.\nNothing needs a hand.'); expect(await asked(words, tools), words).toBeUndefined(); }
-  for (const words of ['clean up my computer', 'can you please clean my Mac?', 'free up some space', 'Free up disk space on my mac', 'make room', 'my disk is almost full']) expect(await basics(words, tools), words).toBe('There is nothing to clear on my list.');
+  for (const words of ['clean up my computer', 'can you please clean my Mac?', 'tidy my computer', 'scan this mac']) expect(await basics(words, all), words).toBe('Disk: 22 GB free.\nNothing needs a hand.\n\nThe internet answers.\n\nThere is nothing to clear on my list.');
+  for (const words of ['why does my internet keep dropping?', 'why is the wifi so bad today', 'check my connection', 'did my internet drop?']) expect(await basics(words, all), words).toBe('The internet answers.');
+  for (const words of ['why does my connection to the database keep dropping?', 'check the network code']) expect(await basics(words, all), words).toBeUndefined();
+  for (const words of ['free up some space', 'Free up disk space on my mac', 'make room', 'my disk is almost full']) expect(await basics(words, tools), words).toBe('There is nothing to clear on my list.');
   for (const agent of [health, clean]) for (const [kwargs] of vi.mocked(agent.execute).mock.calls) expect(kwargs).toEqual({ action: 'look' });
   for (const words of ['is everything ok with Sam?', 'clean up my code', 'why is my website slow?', 'clean my computer screen, how?', 'make room for a second user in the app', 'is my computer science paper ok?', 'delete everything on my computer']) expect(await basics(words, tools), words).toBeUndefined();
   expect(await basics('is my computer ok?', new Map([['Health', { metadata: {}, execute: async () => { throw new Error('x'); } } as unknown as BasicAgent]]))).toBeUndefined();

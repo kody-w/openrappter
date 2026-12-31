@@ -217,8 +217,10 @@ export class ShellAgent extends BasicAgent {
       }
     }
 
+    // Somebody who sits there sees it run, and can stop it. Nobody else could.
+    const here = asksHere.getStore(), seconds = here ? 120 : 30;
     try {
-      const options = { timeout: 30000, cwd: process.cwd(), windowsHide: true };
+      const options = { timeout: seconds * 1000, cwd: process.cwd(), windowsHide: true, maxBuffer: 2 ** 24, ...(here ? { signal: here.signal } : {}) };
       // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
       // checked, without a shell that could make others of them.
       const asked = !safety.safe || safety.requiresApproval || place;
@@ -226,7 +228,7 @@ export class ShellAgent extends BasicAgent {
         ? execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
         // Windows looks in the folder before it looks where its programs are.
         : execAsync(command, process.platform === 'win32' && !asked ? { ...options, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } } : options);
-      if (git) running.child.stdin?.end(); // Some git commands read a list from there and would wait for it.
+      running.child.stdin?.on('error', () => {}).end(); // Nobody types there: what reads from it ends, instead of waiting for its time to run out.
       const { stdout, stderr } = await running;
 
       const output = stdout || stderr;
@@ -237,17 +239,11 @@ export class ShellAgent extends BasicAgent {
         return_code: 0,
       });
     } catch (error) {
-      const err = error as Error & { code?: number; killed?: boolean };
-      if (err.killed) {
-        return JSON.stringify({
-          status: 'error',
-          message: 'Command timed out after 30 seconds',
-        });
-      }
-      return JSON.stringify({
-        status: 'error',
-        message: err.message,
-      });
+      const err = error as Error & { code?: number | string; killed?: boolean; stdout?: string };
+      const printed = err.stdout?.trim() ? { output: ends(err.stdout) } : {}; // Often it stands there what went wrong.
+      const why = here?.signal.aborted ? 'The person stopped it.' : err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'It printed too much, and was stopped. Ask for less of it.'
+        : err.killed ? `Command timed out after ${seconds} seconds` : ends(err.message);
+      return JSON.stringify({ status: 'error', message: why, ...printed });
     }
   }
 

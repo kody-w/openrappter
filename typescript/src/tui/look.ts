@@ -156,11 +156,14 @@ export function lastLines(text: string, most: number, wide: number): string[] {
   return rows.slice(Math.max(0, rows.length - Math.max(0, most))).map(row => chalk.dim(cut(`    ${row}`, wide)));
 }
 
-/** The raptor. It blinks now and then, and runs while it works. */
+/** The raptr: one of them, and many are rappter. It blinks now and then, runs while it works, and shows how it feels for a moment. */
 export const BESIDE = 16;
-export function raptor(turn: number, works: boolean, name: string): string[] {
-  const eye = works ? 'o' : turn % 24 === 23 ? '-' : 'o', step = works && turn % 2;
-  const art = ['  ___', ` / ${eye} \\_`, `${step ? ' VVv ' : ' \\VVv'}  \\__,-~`, step ? '   "\\_\\>_/' : '   "\\_/_/'];
-  const room = Math.max(...art.map(one => one.length)), label = cut(name, room);
+export type Mood = 'petted' | 'glad' | 'sorry';
+const PETTED = ['♥ rawr! ♥', 'hehe', 'again!', '*happy tail*', 'mrrrp ♥'];
+export function raptor(turn: number, works: boolean, name: string, mood?: Mood, times = 0): string[] {
+  const eye = mood === 'sorry' ? 'x' : mood ? '^' : works ? 'o' : turn % 24 === 23 ? '-' : 'o', step = (works || mood === 'petted') && turn % 2;
+  const heart = mood === 'petted' ? [['   ♥', '♥   '], ['  ♥ ♥', ' ♥  ♥']][times % 2][turn % 2] : '';
+  const art = [`  ___${heart}`, ` / ${eye} \\_`, `${step ? ' VVv ' : ' \\VVv'}  \\__,${mood === 'petted' && turn % 2 ? '~-' : '-~'}`, step ? '   "\\_\\>_/' : '   "\\_/_/'];
+  const room = 13, label = cut(mood === 'petted' ? PETTED[times % PETTED.length] : mood === 'glad' ? 'done!' : mood === 'sorry' ? 'oh no' : name, room);
   return [...art.map(one => mint(one.padEnd(room))), mint(`${' '.repeat(Math.max(0, Math.floor((room - width(label)) / 2)))}${label}`)];
 }

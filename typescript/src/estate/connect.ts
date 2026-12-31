@@ -143,7 +143,7 @@ const label = (ai: string) => ais('').find(one => one.ai === ai)?.label ?? ai;
 const words = (error: unknown) => error instanceof Left ? error.message : `could not be written: ${(error as Error).message}`;
 export function connect(home: string, user: string, start: Entry, which?: string): Came[] {
   const wanted = ais(user).filter(one => which ? one.ai === which : one.there), failed = (error: unknown) => wanted.map(({ ai, label }) => ({ ai, label, done: false, why: words(error) }));
-  try { return alone(home, () => wanted.map(one => put1(home, start, one))); } catch (error) { return failed(error); }
+  try { return alone(home, () => { const came = wanted.map(one => put1(home, start, one)); know(home, came.filter(one => one.done).map(one => one.ai)); return came; }); } catch (error) { return failed(error); }
 }
 function put1(home: string, start: Entry, one: Ai): Came {
   const { ai, label, file, more, toml } = one, came = { ai, label };
@@ -186,8 +186,18 @@ function take(home: string, [ai, it]: [string, Receipt]): Came {
 /** Takes out what was put in: the file as it was, or, when it changed since, only this entry. */
 export function disconnect(home: string, which?: string): Came[] {
   const all = () => Object.entries(book(home).connected).filter(([ai]) => !which || ai === which);
-  if (!all().length) return [];
-  try { return alone(home, () => all().map(it => take(home, it))); } catch (error) { return all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })); }
+  if (!all().length && !later(home)) return [];
+  try {
+    return alone(home, () => {
+      const it = later(home);
+      if (it) keepLater(home, which ? it : { ...it, yes: false }, which ? [which] : all().map(([ai]) => ai)); // Out of all of them is a no for those to come as well.
+      return all().map(one => take(home, one));
+    });
+  } catch (error) {
+    // A no that is not kept must be heard, also when it is in none of them now.
+    const lost = !which && later(home)?.yes ? [{ ai: '', label: 'Your no to AIs you add later', done: false, why: 'could not be kept just now. Try again: raptr disconnect' }] : [];
+    return [...all().map(([ai]) => ({ ai, label: label(ai), done: false, why: words(error) })), ...lost];
+  }
 }
 
 function without(now: string, it: Receipt): string {
@@ -223,3 +233,30 @@ function withoutTable(now: string): string {
   if (names(left)) throw new Left(`has settings in a form I do not know. Take out "${NAME}" there by hand`);
   return left;
 }
+
+/** The yes at the first setup is also for the AIs that come later. In a file of its own: the app writes the ledger anew, and knows nothing of this. */
+interface Later { yes: boolean; /** Those it was offered, put into or taken out of before: it goes into none of them by itself again. */ known: string[]; joined: { ai: string; at: string }[] }
+const laterFile = (home: string) => join(home, 'connect', 'later.json');
+/** Undefined when there is none, or none that can be read whole: that is no yes. */
+function later(home: string): Later | undefined {
+  try { const it = JSON.parse(readFileSync(laterFile(home), 'utf8')) as Later; return typeof it.yes === 'boolean' && Array.isArray(it.known) && Array.isArray(it.joined) && it.joined.every(one => one && typeof one.at === 'string') ? it : undefined; } catch { return undefined; }
+}
+/** Only under the lock. */
+const keepLater = (home: string, it: Later, more: string[]) => put(laterFile(home), `${JSON.stringify({ ...it, known: [...new Set([...it.known, ...more])] })}\n`, 0o600);
+const know = (home: string, more: string[]) => { const it = later(home); if (it && more.some(ai => !it.known.includes(ai))) keepLater(home, it, more); };
+export function alsoLater(home: string, user: string, yes: boolean): void {
+  alone(home, () => { keepLater(home, { known: [], joined: [], ...later(home), yes }, ais(user).filter(one => one.there).map(one => one.ai)); });
+}
+/** Puts it into an AI that came since. Nothing is said here: the note of the week tells it. */
+export function joinNew(home: string, user: string, start: () => Entry, now = new Date()): Came[] {
+  if (!later(home)?.yes) return [];
+  return alone(home, () => {
+    const all = ais(user).filter(one => one.there); know(home, all.filter(has).map(one => one.ai)); // Whoever put it in there: taken out again, it stays out.
+    const it = later(home); if (!it?.yes) return []; // It may have been taken back while this waited.
+    const came = all.filter(one => !it.known.includes(one.ai)).map(one => put1(home, start(), one)), done = came.filter(one => one.done).map(one => one.ai);
+    if (done.length) keepLater(home, { ...it, joined: [...it.joined, ...done.map(ai => ({ ai, at: now.toISOString() }))].slice(-50) }, done);
+    return came;
+  });
+}
+/** Where it was put by itself in that time and still is. */
+export const joinedIn = (home: string, within: (at: number) => boolean) => (later(home)?.joined ?? []).filter(it => { const put = book(home).connected[it.ai]; return !!put && within(Date.parse(it.at)) && has({ ai: it.ai, file: put.file, toml: put.file.endsWith('.toml') } as Ai); }).map(({ ai }) => ({ ai, label: label(ai) }));

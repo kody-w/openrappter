@@ -29,6 +29,7 @@ import { ModelClosedError } from './model-closed.js';
 import { noteClosed, noteOpen } from './closed-note.js';
 import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
 import { localSettings } from './local-settings.js';
+import { chatClaude, claudeModel, streamClaude } from './claude-code.js';
 
 export { ModelClosedError } from './model-closed.js';
 
@@ -455,6 +456,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
+    if (claudeModel(options?.model) && !this.local?.only) return chatClaude(messages, options);
     const data = await this.request(messages, options, false, async res => (await res.json()) as OpenAIChatResponse);
     const choice = data.choices?.[0];
 
@@ -481,6 +483,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
+    if (claudeModel(options?.model) && !this.local?.only) { yield* streamClaude(messages, options); return; }
     const res = await this.request(messages, options, true, async res => res);
 
     if (!res.body) {

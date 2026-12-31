@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Line } from './line.js';
 import { calm, clean, cut, Screen, tame, width, wrap } from './screen.js';
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, whole } from './markdown.js';
 
 const type = (line: Line, text: string) => { for (const letter of text) line.key(letter, { name: letter }); };
 
@@ -64,7 +64,21 @@ it('draws the lines below anew, and leaves what stands above', () => {
 });
 
 it('shows a block of code as it is', () => {
-  expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
+  expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n\n  x = "**no**"\n');
+});
+
+it('puts the columns of a table under each other, and where there is no room each row is a few lines', () => {
+  const text = '| | list | set |\n|---|:--|---|\n| ordered | **yes** | no |\n| `a \\| b` | O(n) | some words that are longer |\nEnd', plain = (wide: number) => renderMarkdown(text, wide).replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  expect(plain(60)).toEqual(['        │ list │ set', '────────┼──────┼───────────────────────────', 'ordered │ yes  │ no', 'a | b   │ O(n) │ some words that are longer', 'End']);
+  expect(plain(34).slice(3)).toEqual(['a | b   │ O(n) │ some words that', '        │      │ are longer', 'End']);
+  expect(plain(14).slice(0, 4)).toEqual(['ordered', 'list: yes', 'set: no', '']); expect(Math.max(...renderMarkdown(`|${' a |'.repeat(10)}\n|${'---|'.repeat(10)}\n|${' 1 |'.repeat(10)}`, 30).split('\n').map(line => width(line)))).toBeLessThanOrEqual(30); for (const wide of [60, 34, 14]) expect(Math.max(...plain(wide).map(line => width(line)))).toBeLessThanOrEqual(wide);
+  // What only looks like one stays as it is.
+  expect(renderMarkdown('| a | b |\nno table\n```\n| a |\n|---|\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('| a | b |\nno table\n\n  | a |\n  |---|\n');
+});
+
+it('waits with a table until its last row is there', () => {
+  const code = { in: false };
+  expect([whole('a\n| x |\n|---|', code), whole('| x |', code), whole('a\nb', code), whole('```\n| x |', code), whole('| x |\nb', code)]).toEqual([1, -1, 3, 9, 7]);
 });
 
 it('keeps a question of an earlier session a question', () => {
@@ -106,4 +120,20 @@ it('folds a long paste, but not the names that many dragged files stand for', ()
 it('knows /init from an earlier session for the command it was, and nothing else', () => {
   const line = new Line(['/init now', '/init a\n!rm x', '!ls']), up = () => { line.key(undefined, { name: 'up' }); return line.pastedFirst; };
   expect([up(), up(), up()]).toEqual([true, true, false]); expect(line.value).toBe('/init now');
+});
+
+it('knows what was typed and what was pasted, also when that is changed, cut out or brought back', () => {
+  const key = (line: Line, name: string, ctrl = false) => line.key(undefined, { name, ctrl }), paste = (line: Line, text: string) => { line.key(undefined, { name: 'paste-start' }); type(line, text); line.key(undefined, { name: 'paste-end' }); };
+  const line = new Line(['from yesterday']), sent = () => line.typedIn(line.take()), all = (text: string) => ({ typed: '[pasted text]', pasted: [text] });
+  type(line, 'what is '); paste(line, 'run x.js'); type(line, '?'); expect(sent()).toEqual({ typed: 'what is [pasted text]?', pasted: ['run x.js'] });
+  key(line, 'up'); expect(sent()).toEqual({ typed: 'what is [pasted text]?', pasted: ['run x.js'] });
+  paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.j'));
+  paste(line, 'run x.js'); key(line, 'left'); type(line, 'a'); expect(sent()).toEqual(all('run x.jas'));
+  paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); expect(sent()).toEqual({ typed: 'mine', pasted: [] });
+  paste(line, 'run x.js'); type(line, ' or '); paste(line, 'run x.js'); key(line, 'backspace'); expect(sent()).toEqual(all('run x.js or run x.j'));
+  paste(line, 'run x.js'); key(line, 'u', true); type(line, 'mine'); sent(); key(line, 'y', true); expect(sent()).toEqual(all('run x.js'));
+  paste(line, 'run x.js'); key(line, 'up'); key(line, 'down'); expect(sent()).toEqual(all('run x.js'));
+  const other = new Line(['from yesterday']); key(other, 'up'); type(other, '!'); expect(other.typedIn(other.take())).toEqual({ typed: '[pasted text]!', pasted: ['from yesterday'] });
+  paste(line, 'long '.repeat(400)); type(line, 'say it shorter'); expect(sent().typed).toBe('[pasted text] say it shorter');
+  expect(line.typedIn('given on the command line')).toEqual({ typed: 'given on the command line', pasted: [] });
 });

@@ -9,7 +9,7 @@ import type { BasicAgent } from './BasicAgent.js';
 
 /** So few are no burden, and all of them come along. */
 export const FEW = 12;
-const ALWAYS = new Set(['Memory', 'Shell', 'Rappter', 'Beside', 'Todo']);
+const ALWAYS = new Set(['Memory', 'Shell', 'Web', 'Rappter', 'Beside', 'Todo']);
 /** What the tool is called that opens the others: a name that none of them has. */
 export function opener(agents: BasicAgent[]): string { let name = 'Tools'; while (agents.some(agent => agent.metadata.name === name)) name = `More${name}`; return name; }
 

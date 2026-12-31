@@ -241,7 +241,7 @@ export function recheck(home = homeDir(), history = false): string | undefined {
     const folder = brainAgents(home), strange = folder ? readdirSync(folder).filter(name => name.endsWith('_agent.py') && !Object.keys(loaded(home)?.raptrs ?? {}).some(id => fileOf(id) === name)) : [];
     for (const file of strange) {
       const text = bytesOf(join(folder!, file))?.toString('utf8') ?? '', homes = join(home, 'rappters');
-      const id = (existsSync(homes) ? readdirSync(homes) : []).find(one => existsSync(join(homes, one, 'guid')) && text.includes(`GUID = "${readFileSync(join(homes, one, 'guid'), 'utf8').trim()}"`));
+      const id = (existsSync(homes) ? readdirSync(homes) : []).find(one => existsSync(join(homes, one, 'guid')) && text.includes(`GUID = "${readFileSync(join(homes, one, 'guid'), 'utf8').trim().toLowerCase()}"`));
       if (!id) continue;
       let soul: RappterSoulConfig = { id, name: id, description: '', agentsDir: folder }; try { soul = soulOf(home, id); } catch { /* its limits still hold */ }
       try { permitted(home, soul); } catch (error) { told.push(`${soul.name} was taken out of your Brainstem: ${(error as Error).message} The copy is here: ${alone(home, () => aside(home, join(folder!, file), file, new Date()))}`); }

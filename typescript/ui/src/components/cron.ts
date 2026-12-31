@@ -32,6 +32,7 @@ export function scheduleOf(how: How, { time, weekday, amount, expr }: { time: st
 export function inWords(schedule: string): string {
   const [minute, hour, date, month, day, more] = schedule.trim().split(/\s+/), step = (part: string) => /^\*\/(\d+)$/.exec(part)?.[1];
   if (date === '*' && month === '*' && !more) {
+    if (day === '*' && hour === '*' && (minute === '*' || step(minute) === '1')) return 'Every minute';
     if (day === '*' && hour === '*' && step(minute)) return `Every ${step(minute)} minutes`;
     if (day === '*' && minute === '0' && (hour === '*' || step(hour) === '1')) return 'Every hour';
     if (day === '*' && minute === '0' && step(hour)) return `Every ${step(hour)} hours`;
@@ -52,6 +53,14 @@ export const PRESET_JOBS: PresetJob[] = [
     description: 'Room on the disk, and where this computer tells it: load, memory, and background jobs that fail. It only looks.',
     schedule: '0 9 * * *',
     message: 'Health look',
+  },
+  {
+    id: 'internet-there', agent: 'Network',
+    name: 'Is the internet there?',
+    emoji: '📶',
+    description: 'Looks every minute, says something only after a drop: how long it was, and whether this computer, your router or what lies behind it was the cause.',
+    schedule: '* * * * *',
+    message: 'Network watch',
   },
   {
     id: 'what-can-go', agent: 'CleanUp',

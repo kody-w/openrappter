@@ -44,6 +44,7 @@ import { VERSION } from '../version.js';
 import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat, modelUnavailable, putAside } from './later.js';
+import { closed, namedBy } from './named.js';
 import { Shares } from './share.js';
 import { fit, HandedBack, type Hand } from '../agents/hands.js';
 import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
@@ -62,13 +63,30 @@ const UNAUTHENTICATED_PAYLOAD = 65_536;
 
 const words = z.string().refine(text => !!text.trim());
 const exchange = z.object({ id: words, user: words, assistant: words });
+/** What a Brainstem refuses, in its order and its words (RAPP/1, section 8): one that asks here is told the same. `message` and `query` are other names for the question. */
+function refused(asked: unknown): string | undefined {
+  if (!asked || typeof asked !== 'object' || Array.isArray(asked)) return 'Request body must be a JSON object';
+  const it = asked as Record<string, unknown>, question = it.user_input ?? it.message ?? it.query, told = it.conversation_history;
+  if (question !== undefined && question !== null && typeof question !== 'string' || it.user_input === null && !it.message && !it.query) return 'user_input must be a string';
+  if (told !== undefined && told !== null) {
+    if (!Array.isArray(told)) return 'conversation_history must be an array';
+    for (const [n, one] of (told as unknown[]).entries()) {
+      if (!one || typeof one !== 'object' || Array.isArray(one)) return `conversation_history[${n}] must be an object`;
+      const { role, content } = one as { role?: unknown; content?: unknown };
+      if (!['user', 'assistant', 'tool'].includes(role as string)) return `conversation_history[${n}].role is invalid`;
+      if (typeof content !== 'string') return `conversation_history[${n}].content must be a string`;
+    }
+  }
+  return question?.trim() ? undefined : 'user_input is required';
+}
+/** What it does not know, or cannot use, is passed over and never refused. */
 const chatQuestion = z.object({
-  user_input: words.optional(), message: words.optional(), query: words.optional(),
-  conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
-  session_id: z.string().trim().min(1).max(200).nullish(),
-  hands: z.array(z.unknown()).nullish().transform((list): Hand[] => fit(list ?? [])),
-  meanwhile: z.array(z.unknown()).nullish().transform(list => (list ?? []).flatMap(one => { const read = exchange.safeParse(one); return read.success ? [read.data] : []; }).slice(-40)),
-}).refine(q => q.user_input ?? q.message ?? q.query);
+  user_input: words.optional().catch(undefined), message: words.optional().catch(undefined), query: words.optional().catch(undefined),
+  conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish(),
+  session_id: z.string().trim().min(1).max(200).nullish().catch(undefined),
+  hands: z.array(z.unknown()).nullish().catch(undefined).transform((list): Hand[] => fit(list ?? [])),
+  meanwhile: z.array(z.unknown()).nullish().catch(undefined).transform(list => (list ?? []).flatMap(one => { const read = exchange.safeParse(one); return read.success ? [read.data] : []; }).slice(-40)),
+});
 
 const turnsOf = (one: { user: string; assistant: string }) => [{ role: 'user' as const, content: one.user }, { role: 'assistant' as const, content: one.assistant }];
 
@@ -574,7 +592,7 @@ export class GatewayServer {
           }
         } catch {
           res.writeHead(400);
-          res.end(JSON.stringify({ error: 'Invalid JSON' }));
+          res.end(JSON.stringify({ error: 'Request body must be a JSON object' }));
         }
       });
       return;
@@ -652,7 +670,8 @@ export class GatewayServer {
     if (filePath === '/') {
       tryServe(path.join(webRoot, 'index.html'), false);
     } else {
-      tryServe(resolved, true);
+      // A person's browser gets the page, whatever stands behind the address. A program is told that nothing is there.
+      tryServe(resolved, !!req.headers.accept?.includes('text/html'));
     }
   }
 
@@ -1243,11 +1262,13 @@ export class GatewayServer {
   }
 
   private async think(asked: unknown, signal?: AbortSignal): Promise<Answer> {
-    const read = chatQuestion.safeParse(asked);
-    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }, hands one of { name, description }, and meanwhile one of { id, user, assistant }.' } };
-    const { conversation_history: told, session_id: id, hands, meanwhile } = read.data;
-    const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
+    const wrong = refused(asked);
+    if (wrong) return { status: 400, answer: { error: wrong } };
+    const read = chatQuestion.parse(asked), { session_id: id, hands, meanwhile } = read, told = read.conversation_history ?? [];
+    const message = (read.user_input ?? read.message ?? read.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
+    const ai = namedBy(this.home(), asked as object), shut = ai && closed(this.home(), ai);
+    if (shut) return { status: 503, answer: { error: shut } };
     // More room than for the plain `agent` method: a person can sit behind a program that talks through here.
     // Questions that stand alone have no name to count by: they share one count.
     let giveBack: () => void;
@@ -1274,7 +1295,10 @@ export class GatewayServer {
     if (now) this.storeSession({ ...now, metadata: { ...now.metadata, heard: [...new Set([...heard, ...meanwhile.map(one => one.id)])].slice(-100) },
       messages: [...now.messages, ...asMessages(missed).map(m => ({ ...m, elsewhere: true as const }))] });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
-    const history = (kept.length && !(earlier.length && told.length) ? kept : told).flatMap(({ role, content }) =>
+    // As in a Brainstem, what a call brings is all that was said before, also when that is nothing. Only who asks by OpenRappter's own names
+    // (`message`, or with what it answered `meanwhile`) and brings no history goes on from what is kept here.
+    const exact = !!read.conversation_history || !(read.message ?? read.query) && !meanwhile.length;
+    const history = (exact || !kept.length ? told : kept).flatMap(({ role, content }) =>
       // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
       (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !(role === 'assistant' && content.startsWith('Received: '))
         ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
@@ -1285,18 +1309,19 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id, ...(hands.length ? { hands } : {}),
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, exact, once: !id, ...(ai ? { ai } : {}), ...(hands.length ? { hands } : {}),
         ...(missed.length ? { missed } : {}), ...(signal ? { signal } : {}) });
       if (signal?.aborted) return { status: 499, answer: { error: 'It was called off.' } }; // No answer is kept. That it was asked stays in the talk.
-      const { text, voiceText } = parseVoiceDelimiter(content || '');
+      // Words to be spoken only when the answer brought some.
+      const { text, voiceText } = parseVoiceDelimiter(content || ''), spoken = !!content?.includes(VOICE_DELIMITER);
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');
       const gone = deleted();
       if (id && gone && putAside(text)) cancelDeferredChat(id, message); // Its question was put aside for later meanwhile.
       if (!gone) say('assistant', text, { agentLogs: ran, model });
       if (!id) this.keep({ id: sessionId, messages: said }); // Not among the conversations, but still kept to run again.
-      return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: !!voiceText, model, requested_model: this.modelName(),
-        ...(voiceText ? { voice_response: voiceText } : {}) } };
+      return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: spoken, model, requested_model: this.modelName(),
+        ...(spoken && voiceText ? { voice_response: voiceText } : {}) } };
     } catch (error) {
       if (error instanceof HandedBack) {
         // Not a word of it stays: it can turn out to be private there.

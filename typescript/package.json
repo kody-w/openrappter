@@ -1,7 +1,7 @@
 {
   "name": "openrappter",
   "version": "3.9.1",
-  "description": "🦖 Local-first AI agent powered by GitHub Copilot SDK — no API keys required",
+  "description": "🦖 The AI that eats other AIs. Specialization is for insects. One local-first raptr for everything.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {

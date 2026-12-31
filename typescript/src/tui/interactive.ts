@@ -3,7 +3,7 @@
  * own history (screen.ts), and has the keys and ways of the other AIs that live there.
  */
 import { spawn } from 'node:child_process';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import readline from 'node:readline';
 import chalk from 'chalk';
 import type { Assistant, Hear } from '../agents/Assistant.js';
@@ -20,10 +20,14 @@ import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { dropped, picturesIn } from '../terminal/pictures.js';
-import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
+import { LeftByAI } from '../security/left-by-ai.js';
+import { lookAhead, mayRunAlone } from '../security/auto-mode.js';
+import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '../terminal/chats.js';
+import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
+import { placeOf as placeOfRar, rardex } from '../rars/index.js';
 import { isCommand, Line, type Key } from './line.js';
-import { BESIDE, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
-import { markdownLine } from './markdown.js';
+import { BESIDE, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
+import { markdownRows, whole as ready } from './markdown.js';
 import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
 
@@ -39,6 +43,8 @@ export interface InteractiveChatOptions {
   chat?: Chat;
   /** What to begin with, as if it were typed. */
   first?: string;
+  /** Which model was said with this start, so it goes before the one that was kept. */
+  modelNamed?: boolean;
   /** The commands of this program, so that `/status` is `raptr status`. */
   commands?: string[];
   input?: NodeJS.ReadStream;
@@ -47,7 +53,7 @@ export interface InteractiveChatOptions {
 
 /** What stands in the window when the AI did not answer. */
 export async function whenNoAnswer(message: string, error: unknown, agents?: Map<string, BasicAgent>): Promise<string> {
-  const why = error instanceof Error ? error.message : String(error);
+  const why = clean(error instanceof Error ? error.message : String(error));
   // It may have done what was asked, or half of it, before it broke off. Then nothing is done here: it could be done twice.
   const used = [...new Set(((error as { ran?: { tool: string }[] } | null)?.ran ?? []).map(step => step.tool))];
   if (used.length) return `${chalk.red(`Error: ${why}`)}\nBefore that the AI used ${used.join(', ')}. Look whether it is done before you ask again.`;
@@ -72,7 +78,9 @@ export function doing(tool: string, args: Record<string, unknown>): string {
   const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object').map(([name, value]) => name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
     : args.action === 'read' ? ['Read', args.offset ? `${args.path}, from line ${args.offset}` : args.path ?? args.query] : args.action === 'write' ? ['Write', args.path] : args.action === 'edit' ? ['Edit', args.path]
       : args.action === 'list' ? ['List', args.path ?? '.'] : args.action === 'search' ? ['Search', `${args.pattern ?? args.query}${args.path ? ` in ${args.path}` : ''}`] : ['Run', args.command ?? args.query];
-  return `${verb}(${firstLine(what)})`;
+  // A file in this folder by its short name, as the person would say it. Never where that would name another one, and never a command.
+  const text = String(what ?? ''), here = `${process.cwd()}${sep}`, rest = text.slice(here.length);
+  return `${verb}(${firstLine(tool === 'Shell' && ['Read', 'Write', 'Edit', 'List'].includes(verb as string) && text.startsWith(here) && /^[^/\\~]/.test(rest) ? rest : what)})`;
 }
 /** What came of it, in a few lines. */
 export function outcome(tool: string, args: Record<string, unknown>, result: string, failed = false): string[] {
@@ -89,10 +97,16 @@ export function outcome(tool: string, args: Record<string, unknown>, result: str
   return failed ? some.map(line => chalk.red(line)) : some;
 }
 
+/** What makes a command more than one plain one, by the name the safety check has for it. */
+const MORE: Record<string, string> = {
+  'command-substitution': 'A command inside it runs first', 'backtick-substitution': 'A command inside it runs first', 'process-substitution': 'A command inside it runs first',
+  'or-chain': 'It is more than one command', 'and-chain': 'It is more than one command', 'background-chain': 'It can be more than one command (&)', 'semicolon-chain': 'It is more than one command', 'newline-injection': 'It has more than one line',
+  'pipe-chain': 'What one command says goes into the next one (|)', 'output-redirect': 'It can write into a file (>)', 'brace-expansion': 'A part of it is filled in only when it runs',
+};
 /** Why it asks, for somebody who does not know the words of the safety check. */
-const plainly = (why: string) => {
+export const plainly = (why: string) => {
   const name = /^(?:Dual-use binary|Binary) '([^']*)'/.exec(why)?.[1];
-  return name !== undefined ? `${clean(name) || 'It'} can change things on this computer or start other programs.` : /^Injection pattern/.test(why) ? 'It holds signs that can start something more, so read all of it.' : clean(why[0]?.toUpperCase() + why.slice(1));
+  return name !== undefined ? `${clean(name) || 'It'} can change things on this computer or start other programs.` : /^Injection pattern/.test(why) ? `${MORE[why.split(': ')[1]] ?? 'It holds signs that can start something more'}, so read all of it.` : clean(why[0]?.toUpperCase() + why.slice(1));
 };
 
 /** So many lines of a command are shown in the question itself. */
@@ -103,7 +117,7 @@ export const words = (line: string) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'(
 
 const OWN: Record<string, string> = {
   help: 'What you can type here', new: 'Begin a new conversation', resume: 'Go on with an earlier conversation', compact: 'Sum up what was said, to have room again',
-  undo: 'Take back what the AI changed in files for your last question; again: the one before', model: 'Which model answers', tools: 'What it can use', notes: 'Which notes of this project it has read', init: 'Let the AI write those notes (AGENTS.md), or mend them', context: 'How long this conversation has become', rars: 'The other AIs, and which you have met', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
+  undo: 'Take back what the AI changed in files for your last question; again: the one before', auto: 'Ordinary steps run without asking you, risky ones still ask; again: off', model: 'Which model answers, also those of your Claude Code: /model opus', tools: 'What it can use', notes: 'Which notes of this project it has read', init: 'Let the AI write those notes (AGENTS.md), or mend them', context: 'How long this conversation has become', rars: 'The other AIs, and which you have met', buddy: 'Pet the raptr. /buddy clicks: it hears your mouse, too', voice: 'Say answers aloud (Mac): on or off', quit: 'Leave',
 };
 const HELP = `${chalk.bold('Type')}
   @name            a file or folder goes along with your question
@@ -116,7 +130,7 @@ ${chalk.bold('Keys')}
   \\ and Enter      a new line (also Alt+Enter or Ctrl+J)
   Up, Down         what you sent before
   Tab              complete a file or command
-  Shift+Tab        plan only: it looks, and changes nothing; again: back
+  Shift+Tab        goes round: asks first, auto, plan only (it looks, and changes nothing)
   Ctrl+O           all that came of what it did for your last question
   Ctrl+R           find what you sent before, also in earlier sessions
   Ctrl+C           empty the line; again: leave
@@ -131,14 +145,33 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0, /** What came of all it did for the last question. */ got: Call[] = [];
   /** Shift+Tab: it looks and plans, and changes nothing. */
-  const plan = { on: false }; let finding = false, todo: Step[] = [];
+  const plan = { on: false }, auto = { on: !!kept(home).auto }; let finding = false, todo: Step[] = [];
   /** The files each question changed, the newest last. */
   let changes: Change[][] = [];
   let leave: () => void = () => {};
   const left = new Promise<void>(done => { leave = done; });
 
+  const placeOf = (id: string) => { try { const rar = rardex(home, true).find(one => one.id === id); return rar && placeOfRar(rar); } catch { return undefined; } };
+  /** Who answers when nobody chose. */
+  const usual = opts.modelNamed && claudeModel(assistant.getModel()) ? COPILOT_DEFAULT_MODELS[0] : assistant.getModel(), chose = kept(home).model;
+  if (chose && !opts.modelNamed && (!claudeModel(chose) || placeOf('claude'))) assistant.setModel(chose);
+  /** The mouse is asked for only where the person wants it: a terminal then no longer scrolls or selects by itself. */
+  let clicks = !!kept(home).clicks, listening = false, sign: string | undefined, spot: ((row: number) => void) | undefined, petAt: number | undefined, cursorAt = 0;
+  const mouse = (want: boolean) => { if (want !== listening) { listening = want; output.write(want ? '\x1b[?1000h\x1b[?1006h' : '\x1b[?1006l\x1b[?1000l'); } };
+  /** A press on the raptr pets it. Whatever else is done with the mouse is meant for the terminal, which has it back until the next key. */
+  const pressedAt = (what: string) => {
+    const [, button, x, y, end] = /^<(\d+);(\d+);(\d+)([Mm])$/.exec(what) ?? []; if (end !== 'M') return;
+    if (Number(button) || petAt === undefined || Number(x) < screen.wide - 14) { mouse(false); return; }
+    spot = row => { const line = Number(y) - row + cursorAt; if (line >= petAt! - 1 && line < petAt! + 5) feels('petted'); else mouse(false); };
+    output.write('\x1b[6n'); // Where the cursor stands: from there on the lines are counted.
+  };
+
   /** Who answers: a model of one's own where that is the only one. */
-  const who = () => { const local = localSettings(home); return local?.only ? local.model ?? 'your own model' : assistant.getModel(); };
+  const who = () => { const local = localSettings(home); return instead ?? (local?.only ? local.model ?? 'your own model' : assistant.getModel()); };
+  /** The one that answered in its place, for as long as it does. */
+  let instead: string | undefined;
+  /** `Qwen4-35B` says who it is: not who packed it, nor how. */
+  const called = (model: string) => claudeModel(model) ? `${claudeModel(model)!.replace(/^[a-z]+$/, one => one[0].toUpperCase() + one.slice(1))} (Claude Code)` : clean(model).replace(/^.*\//, '').replace(/:[^:]*$/, '').replace(/[-_.]gguf$/i, '');
   /** A command that waits for the person here. */
   interface Card { command: string; why: string; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean) => void; /** A search stood open when it came. */ searching?: boolean }
   const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0, pasting: 'line' | 'nowhere' | undefined;
@@ -146,10 +179,29 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
-  const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
+  /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
+  const byAI = new LeftByAI(cwd), wishes: string[] = [], pasted: string[] = [], did: string[] = [], unasked = new Set<string>();
+  /** The settings let it ask nobody, so nothing that would ask runs. */
+  const never = (() => { try { return approvalPolicy() === 'deny'; } catch { return true; } })();
+  /** Second looks begun early, at what comes later in the same go. They hold as long as all before it went well and the person said nothing new. */
+  const ahead = new Map<string, { said: Promise<string | undefined>; wishes: number; mishaps: number }>(); let mishaps = 0;
+  const judged = (messages: Parameters<Assistant['askAside']>[0], signal: AbortSignal) => assistant.askAside(messages, signal);
+  const unfinished = (but?: string) => (busy?.calls ?? []).filter(one => one.result === undefined && one.args.command !== but && one.tool !== 'Todo').map(({ tool, args }) => JSON.stringify({ tool, args, not_finished: true }));
+  const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => { const asks = decide(turn, stop); return async (command: string, why: string) => { const yes = await asks(command, why); if (yes) byAI.starts(command); return yes; }; };
+  const decide = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
     if (fine.has(command)) return true;
+    if (auto.on && !never) {
+      const was = busy?.doing ?? ''; if (busy) { busy.doing = 'Looking it over'; draw(); }
+      const begun = ahead.get(command); ahead.delete(command);
+      const said = await mayRunAlone(command, { folder: cwd, person: wishes, pasted, left: byAI, done: [...did, ...unfinished(command)] }, judged, stop, begun?.wishes === wishes.length && begun.mishaps === mishaps ? begun.said : undefined);
+      if (busy?.doing === 'Looking it over') busy.doing = was;
+      if (turn.over) return undefined;
+      if (stop.aborted) return false;
+      if (said === true && auto.on) { unasked.add(command); return true; }
+      if (said !== true) why = `Auto mode leaves this one to you: ${said}`;
+    }
     return new Promise<boolean>(done => {
       const card: Card = { command, why, since: Date.now(), answer: yes => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) front(cards[0]); done(yes); draw(); } };
       stop.addEventListener('abort', () => card.answer(false), { once: true });
@@ -168,8 +220,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const lines = box(card.above ? [chalk.dim(`    all ${rows.length} line${rows.length === 1 ? '' : 's'} of it stand${rows.length === 1 ? 's' : ''} above`)] : rows), shown = [...work, ...lines].slice(-room);
     screen.show({ lines: shown, at: [shown.length - 1, 0] });
   };
+  /** Round from what the person has set for good: whoever leaves a plan is back there. */
+  const nextMode = () => {
+    const all = never ? ['asks', 'plan'] : kept(home).auto ? ['auto', 'asks', 'plan'] : ['asks', 'auto', 'plan'], next = all[(all.indexOf(plan.on ? 'plan' : auto.on ? 'auto' : 'asks') + 1) % all.length];
+    plan.on = next === 'plan'; auto.on = next === 'auto'; hint = '';
+  };
   /** What it may do by itself, as the settings have it. */
   const rule = (() => { try { return { deny: 'safe commands only', allowlist: 'asks first', full: 'asks first' }[approvalPolicy()]; } catch { return 'asks first'; } })();
+  const mode = () => plan.on ? 'plans, changes nothing' : auto.on && !never ? 'auto' : rule;
   const near = (path: string) => { const at = relative(cwd, path); return at && !at.startsWith('..') && !isAbsolute(at) ? at : short(path); };
   const commands = [...Object.keys(OWN), ...(opts.commands ?? []).filter(one => !(one in OWN))];
   /** What could be meant by what stands before the cursor. */
@@ -216,14 +274,18 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     else if (menu.length) for (const [row, one] of menu.slice(from, from + most).entries()) { const text = cut(finding ? `  ${clean(one.slice(0, 500)).split('\n').join(' ')}` : `  ${one.padEnd(18)}${one[0] === '/' ? OWN[one.slice(1)] ?? (one.includes(' ') ? '' : `raptr ${one.slice(1)}`) : ''}`, wide); lines.push(row + from === chosen ? mint(text) : chalk.dim(text)); }
     else {
       const keys = busy ? 'esc to interrupt' : '/help', place = `${folderName(cwd)}${on ? ` (${on})` : ''}`;
-      const rest = [[who(), place, keys], [who(), keys], [keys]].map(some => some.join(' · ')).find(some => width(plan.on ? 'plans, changes nothing' : rule) + width(some) + 20 <= wide) ?? '';
-      lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? '‖ plans, changes nothing' : `▸▸ ${rule}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
+      const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(mode()) + width(some) + 20 <= wide) ?? '';
+      lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? `‖ ${mode()}` : `▸▸ ${mode()}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
-    if (pet) for (const [row, part] of raptor(turn, !!busy, 'OpenRappter').entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
-    screen.show({ lines: lines.slice(-(screen.high - 1)), at: [Math.max(0, top + at[0] - Math.max(0, lines.length - (screen.high - 1))), at[1] + 2] });
+    if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
+    const gone = Math.max(0, lines.length - (screen.high - 1)); cursorAt = Math.max(0, top + at[0] - gone); petAt = pet ? first - gone : undefined;
+    screen.show({ lines: lines.slice(-(screen.high - 1)), at: [cursorAt, at[1] + 2] });
   };
   const say = (text: string) => screen.print(text);
-  const asLine = ({ tool, args }: Call) => tool === 'Shell' && !['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? `$ ${clean(String(args.command ?? args.query ?? '')).trim().split('\n').join(' ')}` : doing(tool, args);
+  const asLine = ({ tool, args }: Call) => tool === 'Shell' && !['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? `${unasked.has(String(args.command ?? args.query ?? '')) ? 'auto ' : ''}$ ${clean(String(args.command ?? args.query ?? '')).trim().split('\n').join(' ')}` : doing(tool, args);
+  /** How the raptr feels, for a moment. */
+  let mood: { is: Mood; until: number } | undefined, petted = 0;
+  const feels = (is: Mood, ms = 2500) => { mood = { is, until: Date.now() + ms }; if (is === 'petted') petted++; if (!away) draw(); };
   /** What it did since it last said something: in a few words, with the commands, and what came of it where that is short or went wrong. */
   const settle = (calls: Call[]) => {
     const done = calls.splice(0);
@@ -237,20 +299,21 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const under = (lines: string[]) => say(lines.flatMap(one => wrap(one, screen.wide - 7)).map((one, row) => `  ${row ? ' ' : chalk.dim('⎿')} ${one}`).join('\n'));
 
   const welcome = () => {
-    const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${who()} · /help · /rars for the other AIs`)];
+    const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${called(who())} · /help · /rars for the other AIs`)];
     const found = notes(cwd);
     if (found.length) inside.push(chalk.dim(`Has read ${found.map(({ path }) => clean(near(path))).join(', ')}`));
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
   };
   const replay = () => { for (const { role, content } of chat.messages.slice(-6)) say(role === 'user' ? `\n${chalk.dim(`❯ ${clean(content)}`)}` : `\n${chalk.dim(clean(shown(content).text).split('\n').flatMap(one => wrap(one, screen.wide - 3)).map(one => `  ${one}`).join('\n'))}`); };
-  const begin = (next: Chat) => { chat = next; asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
+  const begin = (next: Chat) => { chat = next; wishes.length = pasted.length = did.length = 0; byAI.clear(); // What was allowed there is not allowed here.
+    asked = ''; assistant.recall(chat.id, chat.messages.filter(one => one.role !== 'system').map(({ role, content }) => ({ role: role as 'user' | 'assistant', content }))); };
 
   /** Another program has the terminal until it ends: a command of raptr, or another AI. */
   const hand = (args: string[]) => new Promise<void>(done => {
-    away = true; screen.clear(); input.setRawMode(false); output.write('\x1b[?2004l'); input.pause();
+    away = true; mouse(false); screen.clear(); input.setRawMode(false); output.write('\x1b[?2004l'); input.pause();
     const child = spawn(process.execPath, [process.argv[1], ...args], { stdio: 'inherit' }), none = () => {};
     process.on('SIGINT', none); // Ctrl+C there ends that, and not this.
-    const back = () => { process.off('SIGINT', none); away = false; named = ''; input.setRawMode(true); output.write('\x1b[?2004h'); input.resume(); done(); };
+    const back = () => { process.off('SIGINT', none); away = false; named = ''; mouse(clicks); input.setRawMode(true); output.write('\x1b[?2004h'); input.resume(); done(); };
     child.on('error', error => { back(); say(chalk.red(error.message)); }); child.on('close', back);
   });
 
@@ -291,10 +354,29 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       }
       case 'compact': {
         busy = { stop: new AbortController(), from: Date.now(), doing: 'Summing up', partial: '' };
-        const count = await assistant.condense(chat.id, busy.stop.signal);
+        const { signal } = busy.stop, count = await atTerminal.run(true, () => assistant.condense(chat.id, signal));
         say(chalk.dim(count ? `${count} messages are now one summary.` : 'There is not much to sum up yet.')); return false;
       }
-      case 'model': if (told) { assistant.setModel(told); say(chalk.dim(`${told} answers from now on, in this conversation.`)); } else say(`${COPILOT_DEFAULT_MODELS.map(one => `  ${one === assistant.getModel() ? '●' : '○'} ${one}`).join('\n')}\n${chalk.dim('Choose: /model gpt-4.1   Your own sign-in may have others.')}`); return false;
+      case 'buddy': case 'pet':
+        if (told === 'clicks' || told === 'clicks on' || told === 'clicks off') {
+          clicks = told !== 'clicks off'; setClicks(home, clicks); mouse(clicks);
+          say(chalk.dim(clicks ? 'It hears your clicks. Scrolling or selecting with the mouse gives the mouse back until you type again. Off: /buddy clicks off' : 'It leaves the mouse alone.')); return false;
+        }
+        feels('petted'); return false;
+      case 'model': {
+        const mine = placeOf('claude'), now = assistant.getModel();
+        if (told) {
+          const model = asClaude(told) ?? told;
+          if (claudeModel(model) && localSettings(home)?.only) { say(chalk.yellow('Your own model is set as the only one, so nothing goes to a cloud. To change that: raptr local')); return false; }
+          if (claudeModel(model) && !mine) { say(chalk.yellow('Claude Code is not on this computer. To get it: raptr rars get claude')); return false; }
+          assistant.setModel(told === 'default' ? usual : model); instead = undefined; setModel(home, told === 'default' ? undefined : model);
+          say(chalk.dim(`${called(assistant.getModel())} answers in the terminal from now on.${claudeModel(model) ? ' It is your own Claude Code with your own sign-in, and counts there.' : ''}${told === 'default' ? '' : ' Back: /model default'}`)); return false;
+        }
+        const row = (one: string, about = '') => `  ${(asClaude(one) ?? one) === now ? '●' : '○'} ${one.padEnd(12)} ${chalk.dim(about)}`.trimEnd();
+        const others = [...new Set([usual, ...COPILOT_DEFAULT_MODELS])].filter(one => !claudeModel(one));
+        say([...(mine ? [chalk.bold('  Your Claude Code'), ...Object.entries(CLAUDE_MODELS).map(([one, about]) => row(one, about)), ...(claudeModel(now) && !Object.hasOwn(CLAUDE_MODELS, claudeModel(now)!) ? [row(now)] : []), ''] : []), chalk.bold('  Your GitHub Copilot'), ...others.map(one => row(one)),
+          chalk.dim(`Choose: /model ${mine ? 'opus' : others[0]}   ${mine ? 'An older one by its whole name: /model claude:claude-opus-5-5   ' : ''}Your own sign-in may have others.`)].join('\n')); return false;
+      }
       case 'notes': { const found = notes(cwd); say(found.length ? found.map(({ path, text }) => `  ${short(path)} ${chalk.dim(`${text.split('\n').length} lines`)}`).join('\n') : 'None. Write an AGENTS.md in this folder, and every AI knows how to work here.'); return false; }
       case 'init': await ask(typed, typed, askForNotes(cwd, told)); return false;
       case 'context': {
@@ -305,6 +387,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
           chalk.dim(`  ${all > most / 2 ? 'Soon the oldest goes. ' : ''}/compact sums it up, /new begins anew.`)].join('\n')); return false;
       }
       case 'tools': say([...(opts.agents ?? new Map<string, BasicAgent>()).values()].map(agent => cut(`  ${agent.name.padEnd(18)} ${chalk.dim(clean(agent.metadata.description))}`, screen.wide - 1)).join('\n') || 'None.'); return false;
+      case 'auto':
+        if (never) { say(chalk.yellow('Your settings let only safe commands run, so there is nothing to decide here.')); return false; }
+        auto.on = told ? told !== 'off' : !(auto.on && !plan.on); plan.on = false; setAuto(home, auto.on);
+        say(chalk.dim(auto.on ? 'Auto mode, from now on: the AI that works here looks at each command a second time, and ordinary steps of what you asked for run without asking you. What deletes, publishes, signs in, changes this computer or is unclear still asks. It can be wrong, so use it where you could live with that. Off: /auto off'
+          : 'You are asked before a command that could change something.')); return false;
       case 'voice': voice = told ? told === 'on' : !voice; setVoice(home, voice); assistant.setCharacter({ voice }); say(chalk.dim(voice ? process.platform === 'darwin' ? 'Answers are said aloud.' : 'On, but only a Mac can say them aloud here.' : 'Answers are not said aloud.')); return false;
       default:
         if (!commands.includes(command)) { say(chalk.yellow(`There is no /${clean(command)}. What there is: /help`)); return false; }
@@ -316,7 +403,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
-    held = 0; questions++; got = []; todo = []; asked ||= typed;
+    // Somebody else may have written what was pasted.
+    const own = line.typedIn(typed); pasted.push(...own.pasted); wishes.push(own.typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
     const { text, read } = withFiles(told, cwd, written), code = { in: false };
     const { pictures, seen, not: left } = await picturesIn(written, cwd, signal), not = left.filter(({ path }) => !read.includes(path)); // Named as a picture, and a text all the same.
     for (const { path, why } of not) say(chalk.yellow(`  ${clean(near(path))} does not go along: ${clean(why)}.`));
@@ -325,22 +413,38 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     let whole = '', out = 0, begun = false, spoke = '';
     /** Lines that are whole stay; the one that is still being written is drawn below. */
     const flush = (end = false) => {
-      const now = shown(whole).text, part = now.slice(out), at = end ? part.length : part.lastIndexOf('\n');
+      const now = shown(whole).text, part = now.slice(out), line = part.lastIndexOf('\n'), at = end ? part.length : line < 0 ? -1 : ready(part.slice(0, line), code);
       if (at >= 0 && (end ? part : true)) {
-        const ready = part.slice(0, at);
-        if (ready.trim() || begun) { settle(calls); const lines = clean(ready).split('\n').map(one => markdownLine(one, code)); const rows = lines.flatMap(one => wrap(one, screen.wide - 3)); say([...begun ? [] : [''], ...rows.map((one, row) => `${row || begun ? ' ' : '●'} ${one}`)].join('\n')); begun = true; }
+        const text = part.slice(0, at);
+        if (text.trim() || begun) { settle(calls); const rows = markdownRows(clean(text), code, screen.wide - 3); say([...begun ? [] : [''], ...rows.map((one, row) => `${row || begun ? ' ' : '●'} ${one}`)].join('\n')); begun = true; }
         out += at + (end ? 0 : 1);
       }
       mine.partial = end ? '' : now.slice(out);
     };
-    const hear: Hear = ({ tool: called, args, result, failed }) => {
+    ahead.clear();
+    const lookOver = (now: { tool: string; args: Record<string, unknown> }, follows: { tool: string; args: Record<string, unknown> }[]) => {
+      if (!auto.on || never) return;
+      const first = [now];
+      for (const one of follows) {
+        const { command } = one.args;
+        if (one.tool === 'Shell' && one.args.action === 'bash' && typeof command === 'string' && !first.some(it => it.args.command === command) && !fine.has(command) && !ahead.has(command) && ahead.size < 4) {
+          const said = lookAhead(command, { folder: cwd, person: wishes, pasted, left: byAI, done: [...did, ...first.map(it => JSON.stringify({ ...it, comes_first: true }))] }, judged, signal);
+          if (said) ahead.set(command, { said, wishes: wishes.length, mishaps });
+        }
+        first.push(one);
+      }
+    };
+    const hear: Hear = ({ tool: called, args, result, failed, follows }) => {
       const tool = clean(called);
       if (tool === 'Todo') { if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; } else if (!failed) { todo = steps(args); draw(); } return; } // It is seen while it works.
-      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); } else {
+      if (result === undefined) { flush(true); whole = ''; out = 0; begun = false; code.in = false; calls.push({ tool, args }); if (tool === 'Shell') byAI.before(args); if (follows) lookOver({ tool, args }, follows); } else {
         const key = JSON.stringify(args), one = calls.find(it => it.result === undefined && it.tool === tool && JSON.stringify(it.args) === key) ?? calls.find(it => it.result === undefined && it.tool === tool);
         if (one) Object.assign(one, { result, failed }); else calls.push({ tool, args, result, failed });
         const it = one ?? calls.at(-1)!; got.push(it);
+        did.push(JSON.stringify(saidNo(it) ? { the_person_said_no_to: args } : { tool, args, ...(failed || notRun(it) ? { failed: true } : {}) }));
+        if (tool === 'Shell') byAI.after(!saidNo(it) && !notRun(it));
         if (notRun(it) && !saidNo(it)) held++;
+        if (failed || notRun(it)) { mishaps++; ahead.clear(); } // What comes after it was looked at as if this went well.
         // A change is shown at once and whole, after what was done before it.
         if (isChange(it) && !failed && !calls.some(other => other.result === undefined)) {
           const before: Call[] = [];
@@ -356,21 +460,24 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
-      const answer = await changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures)))));
+      const answer = await atTerminal.run(true, () => changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures))))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
       flush(true); settle(calls); beside = '';
       if (todo.some(one => one.state !== 'done')) say(`\n${listed(todo, 50, screen.wide - 1).join('\n')}`); // Not all of it was done.
-      if (plan.on) hint = 'Shift+Tab, then say go: it does it';
-      if (answer.model && answer.model !== who()) say(chalk.dim(`  ${clean(answer.model)} on your own machines answered this.`));
+      feels('glad'); if (plan.on) hint = 'Shift+Tab, then say go: it does it';
+      const other = answer.model && answer.model !== assistant.getModel() && !localSettings(home)?.only ? answer.model : undefined;
+      if (other && other !== instead) say(chalk.dim(`  ${called(other)} on your own machines answered this, and does until ${clean(assistant.getModel())} is back.`));
+      instead = other;
+      did.push(JSON.stringify({ told_the_person: shown(answer.content).text.slice(0, 3000) }));
       chat.add(typed, shown(answer.content).text, answer.agentLogs, answer.model);
       if (voice && process.platform === 'darwin' && spoke) void speakAloud(forSpeech(spoke));
     } catch (error) {
       const had = !!whole.trim();
       flush(true); settle(calls);
       if (signal.aborted) { say(chalk.yellow('  Stopped. What should it do instead?')); if (asked === typed) asked = ''; if (!line.value && !waiting.length) line.value = typed; } // A conversation forgets a question that was stopped.
-      else say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, planned || plan.on ? undefined : opts.agents) + (planned ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
+      else feels('sorry', 4000), say(had ? chalk.red(`Error: ${clean((error as Error).message)}`) : await whenNoAnswer(typed, error, planned || plan.on ? undefined : opts.agents) + (planned ? chalk.dim('\nNothing was done: only a plan was asked for (Shift+Tab).') : ''));
     } finally { asks.over = true; for (const one of [...cards]) one.answer(false); } // What still goes on asks nobody any more.
   };
 
@@ -401,6 +508,13 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const LEAVE = 'Ctrl+C again to leave'; let alone: NodeJS.Timeout | undefined;
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
+    // A click comes as signs of its own, one after another; so does the answer to where the cursor stands.
+    if (sign !== undefined && key.ctrl) sign = undefined;
+    if (sign !== undefined) { sign += key.sequence ?? typed ?? ''; if (/[Mm]$/.test(sign) || sign.length > 24) { const what = sign; sign = undefined; pressedAt(what); } return; }
+    if (key.sequence === '\x1b[<') { sign = '<'; setTimeout(() => { sign = undefined; }, 150).unref(); return; }
+    const row = spot && /^\x1b\[(\d+);\d+R$/.exec(key.sequence ?? '')?.[1];
+    if (row) { const then = spot!; spot = undefined; then(Number(row)); return; }
+    if (clicks) mouse(true);
     const quiet = Date.now() - pressed; pressed = Date.now();
     // The end of a paste can get lost. Ctrl+C by itself gives the keys back; within a paste more follows at once.
     clearTimeout(alone);
@@ -429,7 +543,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       if (said === 2) hint = 'What should it do instead?';
       card.answer(said < 2); return;
     }
-    if (!into && key.name === 'tab' && key.shift) { plan.on = !plan.on; hint = ''; draw(); return; }
+    if (!into && key.name === 'tab' && key.shift) { nextMode(); draw(); return; }
     if (!into && key.ctrl && key.name === 'o') {
       const all = got; got = [];
       if (all.length) say(all.map(one => `\n  ${mint('●')} ${cut(asLine(one), (screen.wide - 7) * 3)}\n${allOf(one).flatMap(text => wrap(text, screen.wide - 5)).map(text => `    ${text}`).join('\n')}`).join('\n')); else hint = 'Nothing more to show';
@@ -456,21 +570,25 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   };
   readline.emitKeypressEvents(input, { escapeCodeTimeout: 50 } as unknown as readline.Interface);
   input.setRawMode(true); input.resume(); input.on('keypress', heard); output.on('resize', draw); output.write('\x1b[?2004h');
-  const clock = setInterval(() => { turn++; if (busy || turn % 24 === 23 || turn % 24 === 0) draw(); }, 250); // Between questions it only blinks.
+  // Whatever ends this program, the terminal is given back: without paste marks, and with its mouse.
+  const giveBack = () => { mouse(false); output.write('\x1b[?2004l'); }, killed = (sign: NodeJS.Signals) => { giveBack(); process.exit(sign === 'SIGHUP' ? 129 : 143); };
+  process.on('exit', giveBack); process.on('SIGTERM', killed); process.on('SIGHUP', killed);
+  const clock = setInterval(() => { turn++; if (busy || mood || turn % 24 === 23 || turn % 24 === 0) { if (mood && Date.now() >= mood.until) mood = undefined; draw(); } }, 250); // Between questions it only blinks.
   // A warning of some part must not land in the middle of the line one types in.
   const { log, warn, error: err } = console;
   const aside = (...said: unknown[]) => { if (away) log(...said); else say(chalk.dim(clean(said.map(String).join(' ')))); };
   console.log = aside; console.warn = aside; console.error = aside;
   try {
     assistant.setCharacter({ voice });
-    welcome();
+    welcome(); mouse(clicks);
     if (chat.messages.length) { begin(chat); replay(); }
     draw();
     if (opts.first) void send(opts.first);
     await left;
   } finally {
     clearInterval(clock); clearTimeout(alone); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
-    screen.clear(); output.write('\x1b]0;\x07\x1b[?2004l'); input.setRawMode(false); input.pause();
+    process.off('exit', giveBack); process.off('SIGTERM', killed); process.off('SIGHUP', killed);
+    mouse(false); screen.clear(); output.write('\x1b]0;\x07\x1b[?2004l'); input.setRawMode(false); input.pause();
     output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }
 }

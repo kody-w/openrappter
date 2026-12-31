@@ -26,6 +26,8 @@ export function somebodyElse(): boolean { const where = askedIn.getStore(); retu
 const guidOf = (who: string) => createHash('sha256').update(`openrappter:${who}`).digest('hex').replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-8$3-a$4-$5');
 /** The memory of whoever asks now. `own`: the owner's. */
 export const memoryFileIn = (dir: string, own: string) => somebodyElse() ? join(dir, 'memory', guidOf(whoAsks()), 'user_memory.json') : own;
+/** Where somebody else and one of the owner's AIs keep what is between them. The AI's own room is the owner's. */
+export const guidWith = (ai: string) => somebodyElse() ? guidOf(`${whoAsks()} with ${ai}`) : undefined;
 /** For an answer that found nothing: the owner may be asking from a chat that is not known to be theirs. */
 export const ownHere = () => somebodyElse() ? ' (I know only what you told me yourself in this chat app. If this is your own OpenRappter, say: this is me)' : '';
 

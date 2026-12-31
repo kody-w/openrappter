@@ -16,7 +16,7 @@ import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { startOf, tells } from '../cli/connect.js';
-import { connect, open } from '../estate/connect.js';
+import { alsoLater, connect, open } from '../estate/connect.js';
 import { gatewayAutostart, startGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
@@ -58,6 +58,9 @@ export async function facts(): Promise<string> {
 const doing: Record<string, string> = { Shell: 'Looking at this computer', Memory: 'Writing it down', ManageMemory: 'Writing it down', ContextMemory: 'Remembering', Web: 'Looking on the web', Cron: 'Putting it in the calendar of things to do', LearnNew: 'Making a new agent for it' };
 
 const said = ({ content, model }: { content: string; model?: string }) => ({ text: content.split('|||VOICE|||')[0].trim(), by: model });
+
+/** Whether the answer for the AIs that come later is written down. A setup does not end over it. */
+function kept(yes: boolean): boolean { try { alsoLater(homeDir(), userInfo().homedir, yes); return true; } catch { return false; } }
 
 export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands {
   let assistant: Assistant | undefined, at: (text: string) => void = () => {}, told = false;
@@ -111,7 +114,8 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     others: () => open(userInfo().homedir).map(one => one.label),
-    joinThem: () => tells(connect(homeDir(), userInfo().homedir, startOf())),
+    joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); return kept(true) ? said : `${said}\nI could not write down that this is for those you add later too. For those: raptr connect`; },
+    notThem: () => kept(false) ? undefined : 'I could not write that down. If you said yes to this before, say no again with: raptr disconnect',
     running: () => gatewayRunning(),
     stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
     done: async () => {

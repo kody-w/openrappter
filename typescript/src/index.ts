@@ -2,7 +2,7 @@ import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
 import { exec, spawn } from 'child_process';
-import { setPriority } from 'node:os';
+import { setPriority, userInfo } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -42,6 +42,7 @@ import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
+import { asClaude } from './providers/claude-code.js';
 import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
@@ -510,9 +511,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     return list;
   });
 
+  const byName = new (await import('./agents/RappterAgent.js')).RappterAgent();
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
-    if (req.history) assistant.recall(conversationKey, req.history, req.missed);
+    if (req.ai) {
+      const model = assistant.getModel(), said = await byName.named(req.ai, req.message, req.history ?? [], { githubToken: assistant.getGithubToken(), model }, req.signal);
+      return { sessionId: conversationKey, ...said, model, finishReason: 'stop' as const };
+    }
+    if (req.history) assistant.recall(conversationKey, req.history, req.missed, req.exact);
     let agentLogs: string[] = [], model: string | undefined;
     const content = await offering.run(req.hands ?? [], () => chatReply(
       assistant,
@@ -600,6 +606,16 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
 
+  // An AI that was added since the setup, where the one yes was for those as well (estate/connect.ts).
+  const joins = async () => {
+    try {
+      const { joinNew } = await import('./estate/connect.js'), { startOf } = await import('./cli/connect.js');
+      joinNew(homeDir(), userInfo().homedir, startOf);
+    } catch (error) { console.error('Could not look for new AIs:', error instanceof Error ? error.message : error); }
+  };
+  setTimeout(() => void joins(), 90_000).unref();
+  setInterval(() => void joins(), 60 * 60_000).unref();
+
   // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
   let tending = false, traded = Date.now();
   const tend = async () => {
@@ -619,7 +635,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setInterval(() => void tend(), 20_000).unref();
 
   // ── Cron Service — load jobs and start scheduler ──
-  const { JobWaits } = await import('./cron/types.js');
+  const quietJobs = new Set<string>();
+  const { JobQuiet, JobWaits } = await import('./cron/types.js');
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
   setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
   cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
@@ -627,14 +644,15 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   try {
     await cronService.start({
       execute: async (agentId, message, job) => {
-        console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
+        if (!quietJobs.has(job.id)) console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
           const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
           const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
           console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
           return content;
         } catch (err) {
-          if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
+          if (err instanceof JobQuiet) quietJobs.add(job.id); // Every minute would fill the log.
+          else if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
           else console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
           throw err;
         }
@@ -774,6 +792,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
 
     const oldModel = assistant.getModel();
+    if (asClaude(params.model)) throw new Error('Claude Code answers only in the terminal: raptr, then /model opus');
     assistant.setModel(params.model);
 
     // Persist to .env so it survives restarts
@@ -846,7 +865,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
 program
   .name('raptr')
-  .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
+  .description(`${EMOJI} ${NAME} — The AI that eats other AIs. Specialization is for insects.`)
   .version(VERSION);
 
 // Default command: interactive chat
@@ -920,7 +939,7 @@ program
     const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
 
-    if (options.model) process.env.OPENRAPPTER_MODEL = options.model;
+    if (options.model) { process.env.OPENRAPPTER_MODEL = asClaude(options.model) ?? options.model; modelNamed = true; }
     if (options.print || options.continue || options.resume) {
       const { Chat } = await import('./terminal/chats.js');
       const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
@@ -1207,6 +1226,7 @@ async function statusCommand(json?: (text: string) => void): Promise<void> {
 /** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
 /** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
 /** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+let modelNamed = false;
 async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
   const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
@@ -1228,7 +1248,7 @@ async function thinker(silent = false, person = true, once = false) {
 // Interactive mode — direct-API chat with streaming (no gateway needed)
 async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ ...await thinker(), ...with_, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+  await startInteractiveChat({ ...await thinker(), ...with_, modelNamed, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
     commands: [...program.commands.map(command => command.name()), ...rarNames()] });
   process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }

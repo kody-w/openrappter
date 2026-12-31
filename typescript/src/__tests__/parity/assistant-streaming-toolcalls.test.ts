@@ -50,8 +50,9 @@ class MockCopilotProvider {
     this.streamDeltas = deltas;
   }
 
+  // This model streams the same call again and again. The third time it is asked for an answer without tools, and that is not streamed.
   async chat() {
-    throw new Error('Not implemented for streaming tests');
+    return { content: 'Enough.', tool_calls: null };
   }
 
   async *chatStream() {

@@ -114,6 +114,7 @@ def ask(text, session=None, wait=120):
             body = {"user_input": str(text)}
             if session:
                 body["session_id"] = str(session)
+                body["message"] = str(text)  # By this name a conversation goes on from what is kept there.
             said = (_call(door, "/chat", body, wait) or {}).get("response")
             return said if isinstance(said, str) and said else None
     except Exception:

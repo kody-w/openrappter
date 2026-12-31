@@ -1,8 +1,8 @@
 // Starts the OpenRappter that is installed on this computer. The plugin brings no copy of its own, so there is one, and it renews itself.
 // Where there is none yet, it offers one tool that installs it for this person alone, and goes on with it at once.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, uptime } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -21,11 +21,17 @@ const launcher = windows ? join(home, 'bin', 'openrappter.cmd') : join(homedir()
 /** Beside the home, one numbered folder for each time this file started the installer. It goes on when the window is closed, and another window waits for the same one. */
 const mark = `${home}.installing`;
 const last = () => { try { return Math.max(0, ...readdirSync(mark).map(Number).filter(Number.isInteger)); } catch { return 0; } };
-const noted = name => join(mark, String(last()), name), when = file => { try { return statSync(file).mtimeMs; } catch { return 0; } };
+const noted = (name, n = last()) => join(mark, String(n), name), when = file => { try { return statSync(file).mtimeMs; } catch { return 0; } };
+const alive = (n = last()) => { // Not after the computer was started again: then the number can be anybody's.
+  if (when(noted('pid', n)) < Date.now() - uptime() * 1000) return false;
+  try { const pid = Number(readFileSync(noted('pid', n), 'utf8')); return pid > 0 && !!process.kill(pid, 0); } catch (error) { return error.code === 'EPERM'; }
+};
 const working = () => {
-  if (!last() || existsSync(noted('done'))) return false;
-  const quiet = Date.now() - Math.max(when(noted('.')), when(noted('log')));
-  try { return !!process.kill(Number(readFileSync(noted('pid'), 'utf8')), 0) && quiet < 30 * 60_000; } catch (error) { return error.code === 'ENOENT' && quiet < 30_000; }
+  // One attempt, and its number first: when that is written down between two looks, the first would say "not alive" and the second "it had one".
+  const n = last(), numbered = existsSync(noted('pid', n));
+  if (!n || existsSync(noted('done', n))) return false;
+  const quiet = Date.now() - Math.max(when(noted('.', n)), when(noted('log', n)));
+  return numbered ? alive(n) && quiet < 30 * 60_000 : quiet < 30_000;
 };
 /** What was begun here and not finished is no installation. It begins only where the command is not there yet, and lays that last. */
 const half = () => !!last() && !existsSync(noted('done')) && (working() || !existsSync(launcher));
@@ -49,9 +55,13 @@ else {
 function not() {
   const works = (command, ...args) => spawnSync(command, args, { stdio: 'ignore', shell: windows, windowsHide: true, cwd: homedir() }).status === 0;
   if (there().length) return 'There is an OpenRappter on this computer that is older than this plugin, and it stays as it is. The person can renew it in a terminal: raptr update. A copy from npm can be renewed once npm has a version after 3.9.1. Then start Claude Code again.';
+  // Git that lost its power leaves a folder that nothing can go on with. Only what the attempt itself began is taken away.
+  if (half() && !alive() && works('git', '--version')) for (const dir of [home, join(home, 'source')]) {
+    if (existsSync(join(dir, '.git')) && readdirSync(dir).length === 1 && !works('git', '-C', dir, 'rev-parse', 'HEAD')) rmSync(dir === home ? join(dir, '.git') : dir, { recursive: true, force: true });
+  }
   const own = half() && ['.git', 'source/.git'].some(name => existsSync(join(home, name))); // Its own, and not finished.
   const is = [...own ? [] : ['.git', 'typescript', 'source'].map(name => join(home, name)), launcher].find(it => existsSync(it));
-  if (is || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already, and it stays as it is: ${is ?? 'the package openrappter in npm'}. When the person no longer needs it, they can put it aside and ask again.`;
+  if (is || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already, and it stays as it is: ${is ?? 'the package openrappter in npm'}. It can belong to the OpenRappter app or to another copy. Only when the person is sure that nothing needs it, they can put it aside and ask again.`;
   const lacks = [...Number(process.versions.node.split('.')[0]) < 20 || !works('npm', '--version') ? ['Node.js 20 or newer, with npm (nodejs.org)'] : [],
     // On a Mac, asking a Git that is not there opens a window.
     ...process.platform === 'darwin' && !works('xcode-select', '-p') && !['/opt/homebrew/bin/git', '/usr/local/bin/git'].some(git => existsSync(git)) || !works('git', '--version') ? ['Git (git-scm.com)'] : [],
@@ -73,7 +83,8 @@ async function install(tell) {
     const child = spawn(command, args, { detached: true, stdio: ['ignore', log, log], windowsHide: true, cwd: homedir(), env: { ...process.env, FILE: file, DONE: noted('done'),
       FROM: process.env.OPENRAPPTER_INSTALLER || `https://raw.githubusercontent.com/kody-w/openrappter/main/install.${windows ? 'ps1' : 'sh'}`, ...windows ? {} : { PATH: `${next}${delimiter}${process.env.PATH}` } } });
     if (await new Promise(done => { child.once('error', () => done(true)).once('spawn', () => done(false)); })) return `${command} could not be started.`;
-    writeFileSync(noted('pid'), String(child.pid)); child.unref();
+    child.unref(); const pid = join(next, 'pid'); // Never there and empty, unless Windows does not let it be renamed: without any number a second one would begin.
+    try { writeFileSync(`${pid}.new`, String(child.pid)); renameSync(`${pid}.new`, pid); } catch { writeFileSync(pid, String(child.pid)); }
   }
   const said = () => { try { return readFileSync(noted('log'), 'utf8').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().slice(-1500); } catch { return ''; } };
   while (working()) { await new Promise(next => { setTimeout(next, 500); }); const line = said().split('\n').at(-1).trim(); if (line) tell(line.slice(0, 200)); }

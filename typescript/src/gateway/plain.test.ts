@@ -171,6 +171,10 @@ describe('a day it remembers', () => {
     const tools = await kept("Bob's birthday is April 4", 'my birthday is March 3', 'Kim’s 40th birthday is on May 5');
     expect(await recollect('how many days until my birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- my birthday is March 3$/);
     expect(await recollect('how many days until my birthday?', await kept("Bob's birthday is April 4", 'my birthday is March 3', 'my birthday is really March 4'))).toMatch(/^This is[^]*March 3[^]*$/);
+    for (const later of ["the user's birthday is March 4", "The user's birthday is really March 4, not March 3", "it's my birthday on March 4", "Bob's birthday is April 4, and my birthday is March 4"]) {
+      const said = await recollect('how many days until my birthday?', await kept('my birthday is March 3', later)); expect(said, later).toMatch(/^This is/); expect(said).toContain(later);
+    }
+    expect(await recollect('how many days until my birthday?', await kept("The user's birthday is March 4", "Bob's birthday is April 4"))).toMatch(/^\d+ days?, until .*March 4/);
     expect(await recollect('when is my exam?', await kept('my exam is on May 3', "tomorrow's exam is cancelled"))).toContain("- tomorrow's exam is cancelled");
     const many = await recollect('when is the concert?', await kept(concert, ...Array.from({ length: 8 }, (_, i) => `the concert is on May ${i + 1}`))); expect(many).toMatch(/^This is[^]*\nand \d+ more$/);
   });

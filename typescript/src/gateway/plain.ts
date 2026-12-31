@@ -210,11 +210,11 @@ export async function recollect(text: string, agents: Tools): Promise<string | u
   // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
   const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
   if (it && !(fromElsewhere() && /\b(?:my|our)\b/i.test(it.thing))) { // "My birthday", asked by somebody else in a chat, is not the owner's.
-    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the|my|our) /, '').trim();
+    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the user's|the|my|our) /, '').trim();
     // All that is about it, not only the day: "the concert is moved" or "cancelled" may have come later.
     // "My birthday" is not Bob's. Only for these: "tomorrow's exam is cancelled" may well be about mine.
     const others = /^(?:my|our) (?:birthday|anniversary)$/i.test(it.thing) ? /[\p{L}\p{N}]['’]s (?:[\p{L}\p{N}]+ )?(?:birthday|anniversary)\b/iu : undefined;
-    const known = (await remembered(`when is ${it.thing}?`, agents)).filter(m => m.full), more = known[0]?.more, about = known.map(m => m.message).filter(one => !others?.test(one));
+    const known = (await remembered(`when is ${it.thing}?`, agents)).filter(m => m.full), more = known[0]?.more, about = known.map(m => m.message).filter(one => !others?.test(one) || /\b(?:my|our|user)\b/i.test(one)); // An AI writes "the user's birthday".
     const days = about.map(one => {
       const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(one) ?? [], left = day && same(what) === same(it.thing) ? reckon(`how many days until ${day}`) : undefined;
       // A concert on December 30 was yesterday, and is not next year's. A birthday comes every year.

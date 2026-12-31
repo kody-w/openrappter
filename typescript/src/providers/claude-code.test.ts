@@ -1,4 +1,6 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -70,6 +72,25 @@ it.skipIf(windows)('takes what was said in the end, also after a second beginnin
   claude([part('{"say":"Let me look at th'), { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use' } } }, part('{"say":"It is 42.'), { type: 'result', structured_output: { say: 'It is 42.', tool_calls: '[null,{"name":"Shell","arguments":{"action":"list"}}]' } }]);
   const out = await all([{ role: 'user', content: 'x' }]);
   expect(out.map(one => one.content ?? '').join('')).toBe('Let me look at th\n\nIt is 42.'); expect(out.flatMap(one => one.tool_calls ?? [])).toMatchObject([{ function: { name: 'Shell', arguments: '{"action":"list"}' } }]);
+});
+
+it.skipIf(windows)('says an answer once, also when its end is trimmed', async () => {
+  claude([{ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hi there\n' } } }, { type: 'result', result: 'Hi there' }]);
+  expect((await all([{ role: 'user', content: 'x' }], { tools: [] })).map(one => one.content ?? '').join('').trim()).toBe('Hi there');
+});
+
+it.skipIf(windows).each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)('%s leaves nothing of the conversation, and Claude does not go on', async sign => {
+  claude([], `fs.writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(process.pid)); setInterval(() => {}, 1000);`);
+  const tsx = fileURLToPath(new URL('../../node_modules/tsx/dist/cli.mjs', import.meta.url)), here = fileURLToPath(new URL('./claude-code.ts', import.meta.url)), run = join(dir, 'run.mts');
+  writeFileSync(run, `import { atTerminal, chatClaude } from ${JSON.stringify(here)};\nconsole.log(process.pid);\nawait atTerminal.run(true, () => chatClaude([{ role: 'system', content: 'secret' }, { role: 'user', content: 'x' }], { model: 'claude:opus' }));`);
+  const child = spawn(process.execPath, [tsx, run], { stdio: ['ignore', 'pipe', 'inherit'] }), end = new Promise<void>(done => { child.on('close', () => done()); }), own = Number(await new Promise<string>(done => { child.stdout.once('data', data => done(String(data))); }));
+  await vi.waitFor(() => { expect(existsSync(join(dir, 'given.json')) && existsSync(join(dir, 'pid'))).toBe(true); }, { timeout: 10_000 });
+  const { cwd } = given(); expect(existsSync(cwd)).toBe(true); process.kill(own, sign); await end;
+  expect(existsSync(cwd)).toBe(false); await vi.waitFor(() => { expect(() => process.kill(Number(readFileSync(join(dir, 'pid'), 'utf8')), 0)).toThrow(); });
+}, 20_000);
+
+it.skipIf(windows)('an agent that works for somebody else does not get it through raptr -p', async () => {
+  claude([]); vi.stubEnv('OPENRAPPTER_NOT_HERE', '1'); await expect(all([{ role: 'user', content: 'x' }])).rejects.toThrow('only the person at this computer'); expect(readdirSync(dir)).toEqual(['claude']);
 });
 
 it.skipIf(windows)('is never asked where the own model is the only one', async () => {

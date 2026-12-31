@@ -235,15 +235,34 @@ async function ofThisComputer(text: string, agents: Tools): Promise<string | und
 }
 
 /** "Add milk to my shopping list": the everyday lists of a person, kept as memories. "The" to-do list is often one in a program. */
-const LISTED = /^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+((?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list)(?:,? please)?[.!?]*$/i;
+const LISTS = '(?:shopping|grocery|to[- ]?do|packing|wish|reading|watch|gift|christmas) ?list';
+const LISTED = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:add|put)\s+(?!(?:it|this|that|these|those|them|everything|all)\b)(\S[^\n]{0,200}?)\s+(?:to|on)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
+/** "Take milk off my shopping list", "remove milk from my shopping list". */
+const TAKEN = new RegExp(String.raw`^(?:please\s+|(?:can|could) you (?:please )?)?(?:take|remove|delete|cross|tick|check)\s+(?:off\s+)?(\S[^\n]{0,200}?)\s+(?:off(?: of)?|from)\s+(my|our)\s+(${LISTS})(?:,? please)?[.!?]*$`, 'i');
 /** Two wishes in one sentence, and work on a program. */
 const NOT_LISTED = /\b(?:lists?|then|not|add|put|remove|delete|button|field|feature|dates?|mode|page|tests?|sorting|filters?|search|column|component|function|app|code|api|css)\b/i;
 
-export const isListed = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing); };
-/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them. */
-export async function listed(text: string, agents: Tools): Promise<string | undefined> {
+const same = (text: string) => text.toLowerCase().replace(/\bto[- ]do\b/g, 'todo').replace(/\s+/g, ' ').trim();
+/** Takes off only what stands there in just these words, and else says what does: "milk" is not "almond milk". */
+async function takenOff(thing: string, whose: string, list: string, agents: Tools): Promise<string | undefined> {
+  const on = `on ${whose} ${list}: `, { matches = [] } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: `${whose} ${list}` })) as { matches?: { key: string; message: string }[] };
+  const there = matches.filter(m => same(m.message).startsWith(same(on))), what = (m: { message: string }) => m.message.slice(m.message.indexOf(':') + 1).trim(), it = there.find(m => same(what(m)) === same(thing));
+  if (!there.length) return; // It may stand in a memory of another shape, or nowhere.
+  const your = `${whose === 'my' ? 'your' : 'our'} ${list}`;
+  if (!it) return `"${thing}" does not stand on ${your} in these words. These do:\n${there.map(m => `- ${what(m)}`).join('\n')}`;
+  const did = JSON.parse(await agents.get('Memory')!.execute({ action: 'forget', query: it.key })) as { status?: unknown };
+  return did.status === 'success' ? `Taken off ${your}: ${what(it)}` : undefined;
+}
+
+export const isListed = (text: string) => { const thing = LISTED.exec(text.trim())?.[1]; return !!thing && !NOT_LISTED.test(thing) || TAKEN.test(text.trim()); };
+/** Only when no AI answers: with one, "add dark mode to my todo list" may be work, and "the ingredients for a lasagna" need somebody who knows them.
+ * `mayTake`: also takes off, which forgets a memory. Not in a chat, where a message can come from others. */
+export async function listed(text: string, agents: Tools, mayTake = false): Promise<string | undefined> {
+  if (!agents.has('Memory')) return;
+  const off = mayTake ? TAKEN.exec(text.trim()) : undefined;
+  if (off) try { return await takenOff(off[1], off[2].toLowerCase(), off[3].toLowerCase(), agents); } catch { return; }
   const [, thing, whose, list] = LISTED.exec(text.trim()) ?? [];
-  if (!isListed(text) || !agents.has('Memory')) return;
+  if (!thing || NOT_LISTED.test(thing)) return;
   const did = readable(await agents.get('Memory')!.execute({ action: 'remember', message: `on ${whose.toLowerCase()} ${list.toLowerCase()}: ${thing}` }));
   return /^\s*(?:status|error): error/im.test(did) ? undefined : did;
 }

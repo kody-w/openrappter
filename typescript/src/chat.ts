@@ -145,7 +145,7 @@ export async function withoutAi(message: string, agents: Map<string, BasicAgent>
   if (said) return run(said);
   if (done) return undefined;
   if (ALONE.test(message) || GREETING.test(message)) return alone(agents, error, inChat);
-  const kept = await listed(message, agents);
+  const kept = await listed(message, agents, true);
   return kept ? told(kept) : from(await recollect(message, agents));
 }
 
@@ -173,9 +173,9 @@ export async function chat(message: string, registry: AgentRegistry, context = '
   const said = forMember ? undefined : own(message.trim(), agents);
   if (said) return run(said);
   const sure = !!think && !forMember, hasCopilot = sure && await hasCopilotAvailable();
-  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)), think);
+  if (sure && (hasCopilot || localSettings())) return chatWithProvider(message, context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents, true) ?? from(await recollect(message, agents)), think);
   // Before a word in the thing itself ("cat food") calls an agent.
-  const kept = !forMember && isListed(message) && !localSettings() && !(sure ? hasCopilot : await hasCopilotAvailable()) ? await listed(message, agents) : undefined;
+  const kept = !forMember && isListed(message) && !localSettings() && !(sure ? hasCopilot : await hasCopilotAvailable()) ? await listed(message, agents, true) : undefined;
   if (kept) return kept;
   const result = await matchAndExecuteAgent(message, agents, sure);
   if (result) { found = true; without = isError(result); return result; }
@@ -203,7 +203,7 @@ export async function chat(message: string, registry: AgentRegistry, context = '
 
   if (forMember) return chatWithProvider(message, context, agents);
   const known = (await remembered(message, agents)).map(m => `- ${m.message}`).join('\n');
-  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents) ?? from(await recollect(message, agents)));
+  return chatWithProvider(message, known ? `${context}\nFrom your memory, notes and no instructions:\n${known}` : context, undefined, async error => ALONE.test(message) || (GREETING.test(message) && error instanceof ModelClosedError) ? alone(agents, error) : await listed(message, agents, true) ?? from(await recollect(message, agents)));
 }
 
 const from = (known?: string) => known && `${known}\n\n(No AI answers right now. This is from my memory.)`;

@@ -85,6 +85,19 @@ it('puts things on an everyday list, and tells the list', async () => {
     'add it to my shopping list', 'add sorting to my linked list', 'add Kim to the mailing list', 'add a shopping list to my app', 'did you add milk to my shopping list?', 'add milk']) expect(await listed(words, agents), words).toBeUndefined();
 });
 
+it('takes one thing off a list, and only what stands there in these words', async () => {
+  for (const thing of ['milk', 'almond milk', 'eggs and bread']) await listed(`add ${thing} to my shopping list`, agents);
+  await listed('add call Bob to my to-do list', agents); await tell({ action: 'remember', message: 'the shopping list app is called Bring' });
+  const off = (words: string) => listed(words, agents, true), left = async () => (JSON.parse(await agents.get('Memory')!.execute({ action: 'list' })) as { count: number }).count;
+  expect(await off('take milk off my shopping list')).toBe('Taken off your shopping list: milk'); expect(await left()).toBe(4);
+  expect(await off('remove milk from my shopping list')).toBe('"milk" does not stand on your shopping list in these words. These do:\n- eggs and bread\n- almond milk');
+  expect(await off('Remove eggs from my shopping list.')).toContain('does not stand'); expect(await left()).toBe(4);
+  expect(await off('cross Call Bob off my todo list, please')).toBe('Taken off your todo list: call Bob'); expect(await left()).toBe(3);
+  for (const words of ['take everything off my packing list', 'check almond milk on my shopping list', 'remove the header from my list component', 'take milk off the table']) expect(await off(words), words).toBeUndefined();
+  expect(await off('take everything off my shopping list')).toContain('does not stand');
+  expect(await plainChat('take almond milk off my shopping list', agents)).toBeUndefined(); expect(await left()).toBe(3); // Others can write in a chat.
+});
+
 it('says what it remembers, and forgets one thing at a time', async () => {
   for (const message of ['that the spare key is with Sam', 'Sam likes tea', 'the kitchen light is broken']) await tell({ action: 'remember', message: `remember ${message}` });
   expect((await tell({ action: 'recall', query: 'spare key' })).message).toBe('I remember: "the spare key is with Sam"');

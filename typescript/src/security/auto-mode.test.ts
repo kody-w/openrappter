@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../providers/types.js';
-import { mayRunAlone, type Judge } from './auto-mode.js';
+import { lookAhead, mayRunAlone, type Judge } from './auto-mode.js';
 import { alwaysAsks, onlyLooks, parts } from './command-rules.js';
 
 const about = { folder: '/work/shop', person: ['Mend the test'], done: ['{"tool":"Shell","args":{"action":"read","path":"cart.py"}}'] }, never = new AbortController().signal;
@@ -53,6 +53,14 @@ describe('what always goes to the person', () => {
 it('reads only plain commands on Windows, whose shell has other quotes', () => {
   for (const command of ['npm test', 'npm ci && npm test', 'python -m pytest -q', 'git status', 'dir src\\lib']) expect(alwaysAsks(command, undefined, true), command).toBeUndefined();
   for (const command of ['git commit -m "a"', 'echo %PATH%', 'del a', 'copy a b', 'echo ^& del a', 'if exist a del a', 'npm test & del a', 'echo a > b']) expect(alwaysAsks(command, undefined, true), command).toBeTruthy();
+});
+
+it.skipIf(process.platform === 'win32')('a second look begun early counts for its command only, and never against a rule', async () => {
+  const judge = says('RUN'), later = says('ASK: not that.'), begun = lookAhead('npm test', about, judge, never)!; expect(judge).toHaveBeenCalledTimes(1);
+  expect(await mayRunAlone('npm test', about, later, never, begun)).toBe(true); expect(later).not.toHaveBeenCalled();
+  for (const one of ['sudo ls', 'git push --force', 'ls']) expect(lookAhead(one, about, judge, never), one).toBeUndefined(); expect(judge).toHaveBeenCalledTimes(1);
+  expect(await mayRunAlone('sudo ls', about, judge, never, Promise.resolve('RUN'))).not.toBe(true);
+  for (const bad of [Promise.resolve(undefined), Promise.resolve('RUN it'), Promise.reject(new Error('gone'))]) expect(await mayRunAlone('npm test', about, judge, never, bad)).not.toBe(true);
 });
 
 it('needs no second look at what only looks', async () => {

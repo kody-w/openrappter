@@ -169,12 +169,16 @@ export class OpenRappterCron extends LitElement {
       gap: 0.75rem;
     }
     .field {
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
     }
     .field span { font-size: 0.75rem; color: var(--text-secondary); }
     .field input, .field select, .field textarea {
+      box-sizing: border-box;
+      min-width: 0;
+      max-width: 100%;
       padding: 0.5rem 0.625rem;
       background: var(--bg-primary);
       border: 1px solid var(--border);

@@ -4,6 +4,7 @@
 //! person acts (a press, a typed ask, opening or closing the box); until then it is counted and the icon shows "+N".
 //! U6: `bench/ready.sh` writes `~/.openrappter/ready.json`; a failed check marks the icon and names the failures.
 
+use crate::creature::CreaturePresentation;
 use crate::needs::Need;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -22,6 +23,19 @@ pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: boo
 /// None when none was drawn, or when it is over: then the press does nothing. `now` is the card that would be drawn next.
 pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Option<Need> {
     shown.filter(|s| now.is_some_and(|n| n.id == s.id) || waiting.contains(&s.id)).cloned()
+}
+
+/// A sign-in without its code helps nobody. While the person looks at the app's own card and its words change, it is drawn
+/// again in its place; the card before it goes on waiting, so no "Allow" comes up where "Cancel sign-in" just was.
+pub fn renew(view: &mut CreaturePresentation, shown: Option<&Need>, looking: bool) {
+    if !looking || !outdated(shown, view.own.as_ref()) { return; }
+    if let Some(own) = view.own.clone() { view.line = own.title.clone(); view.need = Some(own); }
+}
+
+/// The app's own card says something else now than when it was drawn.
+fn outdated(shown: Option<&Need>, own: Option<&Need>) -> bool {
+    let words = |n: &Need| (n.title.clone(), n.opts.iter().map(|o| (o.label.clone(), o.action.clone())).collect::<Vec<_>>());
+    shown.zip(own).is_some_and(|(s, o)| s.id == o.id && words(s) != words(o))
 }
 
 /// The card that Escape or the X puts away. None while no card asks to be shown, as during a talk: then only the panel

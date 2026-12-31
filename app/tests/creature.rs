@@ -529,3 +529,31 @@ fn a_card_still_waits_while_it_talks_and_behind_another() {
     signing.send(Ev::NeedsChanged(vec![card("b")]));
     assert_eq!(signing.presentation.waiting, ["b", "creature:signing-in"], "its own card can be pressed too");
 }
+
+#[test]
+fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed() {
+    use openrappter::steady::{hold, meant, renew};
+    let other = Need::new("b", "b", vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
+    // "I can't think yet": Sign in works, whatever came before it meanwhile.
+    let mut hungry = ready_with(self::hungry());
+    let drawn = hungry.presentation.need.clone().unwrap();
+    assert_eq!(drawn.id, "creature:mind");
+    hungry.send(Ev::NeedsChanged(vec![other.clone()]));
+    let now = &hungry.presentation;
+    assert_eq!(now.need.as_ref().unwrap().id, "b");
+    assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
+    assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
+    // A card drawn before its code came is drawn again with it, in its own place: nothing else comes under the pointer.
+    let mut state = ready_with(self::hungry());
+    let id = effect_id(&state.send(Ev::SignIn));
+    let early = state.presentation.need.clone().unwrap();
+    state.send(Ev::NeedsChanged(vec![other]));
+    let seen = |state: &CreatureStateMachine, shown: &Need, looking| { let mut v = state.presentation.clone(); renew(&mut v, Some(shown), looking); v.need.unwrap() };
+    assert_eq!(seen(&state, &early, true).id, "b", "nothing changed yet, so stillness decides");
+    state.send(Ev::LoginStarted(id, Ok(code())));
+    let late = seen(&state, &early, true);
+    assert!(late.id == early.id && late.title.contains("ABCD-1234"), "{late:?}");
+    assert_eq!(seen(&state, &early, false).id, "b", "nobody looks: the first in line is shown");
+    let next = seen(&state, &late, true);
+    assert!(next.id == "b" && hold(true, false, false, false, Some(&late.id), Some(&next.id)), "drawn once, then still");
+}

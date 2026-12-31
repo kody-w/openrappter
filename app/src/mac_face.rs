@@ -1063,7 +1063,8 @@ fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool) -> Retained<N
 
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
-    let v = a.creature.view();
+    let mut v = a.creature.view();
+    openrappter::steady::renew(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }

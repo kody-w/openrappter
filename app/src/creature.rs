@@ -155,6 +155,8 @@ pub struct CreaturePresentation {
     pub need: Option<Need>,
     /// Every card that can still be answered, also those behind `need`: the one on screen may be one of these.
     pub waiting: Vec<String>,
+    /// The app's own card as it is now, also while another stands before it: its words change, as when a sign-in code arrives.
+    pub own: Option<Need>,
     pub hungry: bool,
     pub expanded: bool,
     pub can_dismiss_line: bool,
@@ -168,7 +170,7 @@ pub struct CreaturePresentation {
 }
 impl Default for CreaturePresentation {
     fn default() -> Self {
-        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, waiting: vec![], hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
+        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, waiting: vec![], own: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
     }
 }
 
@@ -852,9 +854,7 @@ impl CreatureStateMachine {
             } else { None };
             // A suggestion never stands in front of a sign-in or a missing mind: someone waiting comes first.
             let top = self.needs.iter().find(|n| !n.is_optional_permission() && !(n.is_quiet() && self.mind != M::Ready));
-            let attention: Option<Need> = if self.blocked_is("creature:sleep") { self.blocked.clone() }
-                else if let Some(top) = top { Some(top.clone()) }
-                else if let Some(b) = &self.blocked { Some(b.clone()) }
+            let own: Option<Need> = if let Some(b) = &self.blocked { Some(b.clone()) }
                 else if let Some(login) = &self.login {
                     if login.hidden { None } else {
                         Some(match &login.code {
@@ -872,6 +872,9 @@ impl CreatureStateMachine {
                         _ => optional.or(startup),
                     }
                 } else { optional.or(startup) };
+            if let Some(o) = own.as_ref().filter(|o| !view.waiting.contains(&o.id)) { view.waiting.push(o.id.clone()); }
+            view.own = own.clone();
+            let attention = if self.blocked_is("creature:sleep") { own } else { top.cloned().or(own) };
             if let Some(a) = attention {
                 view.line = a.title.clone();
                 view.need = Some(a);

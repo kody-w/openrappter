@@ -1,6 +1,7 @@
 // From what was found to a set of rappters, and the loose copies out of the way. Everything it does is written down first and can be undone.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync, copyFileSync, constants, lstatSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
+import { brainKernel } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
 import type { RappterSoulConfig } from '../gateway/rappter-manager.js';
 import type { Found, Search } from './find.js';
@@ -325,7 +326,7 @@ function undoAlone(home: string, now: Date): Undone {
     const there = [...ids].flatMap(one => [join(home, 'souls', `${one}.json`), ...under(join(home, 'rappters', one))]).filter(path => lstatSync(path, { throwIfNoEntry: false }));
     // One that is partly aside already: an earlier undo or build was cut off. It goes on from there.
     const parts = partsAside(home, id);
-    if (!parts.some(part => !existsSync(join(home, part))) && there.every(path => print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
+    if (!parts.some(part => !existsSync(join(home, part))) && there.every(path => isGuid(home, path) ? onlyNamed(home, path) : print(path) === was.get(path))) continue; // As it was made: it goes with the rest.
     // An older one that lies there makes room, and is not lost.
     for (const part of parts) if (existsSync(join(home, part))) { const to = join(home, 'estate', 'aside', now.toISOString().replace(/[:.]/g, '-'), 'rooms', id, part); mkdirSync(dirname(to), { recursive: true, mode: 0o700 }); renameSync(join(putAway(home, id), part), to); }
     carry(home, putAway(home, id), ['souls', 'rappters'], name => ids.has(name.replace(/\.json$/, ''))); rooms.push(id);
@@ -344,7 +345,19 @@ function undoAlone(home: string, now: Date): Undone {
       mkdirSync(dirname(s.from), { recursive: true }); move(s.to, s.from); back++;
     }
   }
+  // Its name goes with it, when nothing else is left of it.
+  for (const id of new Set(last.steps.flatMap(s => s.do === 'made' && dirname(s.path) === join(home, 'souls') ? [basename(s.path, '.json')] : []))) {
+    const own = join(home, 'rappters', id), file = join(own, 'guid');
+    try { if (!existsSync(join(home, 'souls', `${id}.json`)) && under(own).join() === file && onlyNamed(home, file)) { rmSync(file); rmdirSync(own); } } catch { /* Something is in there after all, or it cannot be read: it stays. */ }
+  }
   last.undone = now.toISOString(); write(home, all);
   return { what: last.what, back, kept, ...(rooms.length ? { rooms } : {}) };
 }
+/** A guid by which nobody has kept anything yet. Every rappter gets one when OpenRappter starts, so having one does not mean that it was used. */
+const onlyNamed = (home: string, path: string) => {
+  let guid = ''; try { guid = readFileSync(path, 'utf8').trim().toLowerCase(); } catch { return false; }
+  // Only "there is none" counts. What cannot be looked at may be full.
+  try { if (/^[0-9a-f-]{36}$/.test(guid)) lstatSync(join(brainKernel(home), '.brainstem_data', 'rooms', guid)); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+};
+const isGuid = (home: string, path: string) => basename(path) === 'guid' && dirname(dirname(path)) === join(home, 'rappters');
 const over = (home: string) => { try { return Object.keys(loaded(home)?.raptrs ?? {}); } catch { return []; } };

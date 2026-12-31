@@ -1087,7 +1087,7 @@ program.command('status').description('Show status').option('--json', 'Print it 
   // Somebody's own agent can print while it loads.
   let said = '';
   await apart(async () => { await registry.discoverAgents(); await statusCommand(text => { said = text; }); });
-  console.log(said);
+  process.stdout.write(`${said}\n`, () => process.exit()); // An agent can have left something running.
 });
 
 program
@@ -1175,7 +1175,7 @@ async function statusCommand(json?: (text: string) => void): Promise<void> {
   if (json) {
     // An address can hold a key, so of a local model only its name is told.
     return json(JSON.stringify({ version: VERSION, machine: fault ? null : thisMachine(), home: HOME_DIR, running: sure ? running : null, gateway: `${lines[0]}${running && !sure ? '. This home has no note of it, so it can be the one of another home' : ''}`,
-      signed_in: !!signIn, ai_closed_until: closed ? new Date(closed.until).toISOString() : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
+      signed_in: !!signIn, ai_closed_until: closed && closed.until <= 8.64e15 ? new Date(closed.until).toISOString() : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
       telegram: hasTelegram, setup_complete: !fault && !!config.setupComplete, settings_fault: fault ?? null, agents: agents.map((a: AgentInfo) => a.name) }, null, 2));
   }
 

@@ -461,8 +461,8 @@ async function whoAnswers(port: number, run?: string): Promise<'ours' | 'other h
 /** Whether it runs, where, and whether it comes back after a restart of the computer. It changes nothing.
  * `sure`: false when nobody can say it: something is there and silent, or a gateway answers that this home has no note of. */
 export async function gatewayStatus(home = homedir()): Promise<{ running: boolean; sure: boolean; lines: string[] }> {
-  let noted: { port: number; run?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
-  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
+  let noted: { port: number; run?: string; id?: string } | undefined; // Where this home's gateway really is, also when it was started with another port than is set here.
+  try { noted = z.object({ port: z.int().min(1).max(65535), run: z.string().optional(), id: z.string().optional() }).safeParse(JSON.parse(readFileSync(join(homeDir(), 'gateway-run.json'), 'utf8'))).data; } catch { /* none noted */ }
   const word = (process.env.OPENRAPPTER_PORT ?? '').trim() || '18790', set = Number(word);
   if (!/^\d+$/.test(word) || set > 65535) return { running: false, sure: true, lines: [`OPENRAPPTER_PORT is ${word}, and that is no port. Use a number up to 65535, such as 18790.`] };
   let port = set, who = await whoAnswers(set, noted?.run);
@@ -483,7 +483,7 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
   const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
   const installed = byApp || autostartInstalled();
   // One that names its run writes it down in its home. Without that note here it is another home's, or began on a full disk.
-  const stranger = who === 'ours' && !noted?.run && !!await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).then(it => (it as { run?: string } | null)?.run, () => undefined);
+  const its = who === 'ours' && !noted?.run && await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).then(it => (it as { run?: string } | null)?.run, () => undefined), stranger = !!its && its !== noted?.id; // Started in front, its note has only the id.
   return { running: who === 'ours', sure: who !== 'silent' && !stranger, lines: [says, `Starts with the computer: ${installed ? `yes${byApp ? ', by the Mac app' : ''}` : installed === null ? 'not known here' : 'no. To change that: raptr gateway autostart on'}`] };
 }
 

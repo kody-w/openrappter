@@ -210,9 +210,9 @@ export async function recollect(text: string, agents: Tools): Promise<string | u
   // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
   const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
   if (it && !(fromElsewhere() && /\b(?:my|our)\b/i.test(it.thing))) { // "My birthday", asked by somebody else in a chat, is not the owner's.
-    const plain = (one: string) => one.toLowerCase().replace(/’/g, "'"), same = (one: string) => plain(one).replace(/^(?:that )?(?:the|my|our) /, '').trim(), words = same(it.thing).split(/\s+/);
+    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the|my|our) /, '').trim();
     // All that is about it, not only the day: "the concert is moved" or "cancelled" may have come later.
-    const about = (await remembered(`when is ${it.thing}?`, agents)).map(m => m.message).filter(one => { const has = new Set(plain(one).split(/[^\p{L}\p{N}']+/u)); return words.every(word => has.has(word)); });
+    const about = (await remembered(`when is ${it.thing}?`, agents)).filter(m => m.full).map(m => m.message);
     const days = about.map(one => {
       const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(one) ?? [], left = day && same(what) === same(it.thing) ? reckon(`how many days until ${day}`) : undefined;
       // A concert on December 30 was yesterday, and is not next year's. A birthday comes every year.
@@ -225,10 +225,10 @@ export async function recollect(text: string, agents: Tools): Promise<string | u
 }
 
 /** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
-export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; more?: number }[]> {
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; full: boolean; more?: number }[]> {
   try {
     const { matches = [], words = 0, more } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number; more?: number };
-    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, ...(more ? { more } : {}) }));
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, full: m.relevance === 1, ...(more ? { more } : {}) }));
   } catch { return []; }
 }
 

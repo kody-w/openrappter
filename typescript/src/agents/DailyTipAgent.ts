@@ -60,7 +60,7 @@ const TIPS: Tip[] = [
   { day: 25, title: 'Screenshot & analyze 📸', body: 'The Browser agent can navigate websites, take screenshots, and the Image agent analyzes them.', command: 'raptr --exec Browser "screenshot https://github.com"' },
   { day: 26, title: 'Your data stays local 🔒', body: 'Memory, config, sessions, and agent state all live in ~/.openrappter/. Nothing leaves your machine except LLM API calls.', command: 'ls ~/.openrappter/' },
   { day: 27, title: 'Write skills, share them 📦', body: 'Skills are portable agent packages. Write one and publish it to RappterHub for others to use.', command: 'cat ~/.openrappter/skills.md | head -30' },
-  { day: 28, title: 'The daemon log 📋', body: 'Everything the daemon does is logged. Check what\'s been happening while you weren\'t looking.', command: 'tail -30 ~/.openrappter/daemon.log' },
+  { day: 28, title: 'What went wrong 📋', body: 'OpenRappter notes what went wrong while you weren\'t looking, and what became of it.', command: 'raptr findings' },
   { day: 29, title: 'Morning Brief ☀️', body: 'Every day at 8am, MorningBrief checks weather, your calendar, and priorities from memory. Add a ~/calendar.md to personalize it.', command: 'raptr --exec MorningBrief ""' },
   { day: 30, title: 'You\'ve graduated! 🎓', body: 'You now know everything openrappter can do. This tip series is done — but I\'m always here. Disable this cron job or keep it for the reminder. Happy hacking! 🦖', command: 'raptr "thanks for everything"' },
 ];

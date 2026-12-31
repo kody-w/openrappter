@@ -26,7 +26,8 @@ async function talk(keys: (type: (text: string) => Promise<void>, seen: () => st
   await keys(async text => { input.write(text); await wait(90); }, () => stripVTControlCharacters(out));
   input.write('\x03\x03\x03\x03'); await over;
   expect(raw).toBe(false); // The terminal is given back as it was.
-  return { it, out: stripVTControlCharacters(out) };
+  const name = /\x1b\]0;([^\x07]*)\x07/g; // Of the window. Node leaves some of it standing.
+  return { it, out: stripVTControlCharacters(out.replace(name, '')), names: [...out.matchAll(name)].map(([, one]) => one) };
 }
 type Streams = Parameters<Assistant['getResponseStreaming']>;
 const answer = (content: string) => ({ content, agentLogs: [], steps: [] });
@@ -208,12 +209,19 @@ let at = -1; // In this order; what is drawn anew stands between them.
     }, 30_000);
   });
 
+  it('names the window after what the conversation is about, and gives the name back', async () => {
+    const { names } = await talk(async type => { await type('make the \x07page polite\r'); await type('and shorter\r'); await type('/new\r'); }, { getResponseStreaming: vi.fn(async () => { await new Promise(done => { setTimeout(done, 40); }); return answer('ok'); }) });
+    expect(names[0]).toMatch(/^🦖 raptr · /); expect(names).toContain('🦖 make the page polite'); expect(names.some(one => /^[⠂⠐] make the page polite$/u.test(one))).toBe(true);
+    expect(names.join()).not.toContain('shorter'); expect(names.at(-2)).toMatch(/^🦖 raptr · /); expect(names.at(-1)).toBe('');
+  });
+
   it('never lets an answer or a tool steer the terminal', async () => {
-    const { out } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
+    const { out, names } = await talk(async type => { await type('x\r'); }, { getResponseStreaming: async (...[, onDelta, , , hear]: Streams) => {
       hear!({ tool: 'Shell', args: { action: 'bash', command: 'ls\x1b]0;owned\x07' } }); hear!({ tool: 'Shell', args: { action: 'bash' }, result: '{"status":"success","output":"\x1b[2Jgone\x07"}' });
       onDelta('a\x1b[2J\x1b]52;c;aGk=\x07b\n'); return answer('ab');
     } });
     expect(out).not.toContain('owned'); expect(out).not.toContain('\x07'); expect(out).toContain('ab');
+    expect(names.join()).not.toContain('owned');
   });
 
   it('says which command waits for a person, and does not run it', () => {

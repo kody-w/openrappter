@@ -27,7 +27,7 @@ __manifest__ = {
     "author": "openrappter", "tags": ["memory", "search", "history"], "category": "productivity", "requires_env": [], "dependencies": ["@rapp/basic_agent"],
 }
 
-LONGEST, FOR_ANOTHER = 45, 18  # seconds, here and for another computer; what was not reached by then is said
+LONGEST, FOR_ANOTHER = 45, 12  # seconds, here and for another computer; what was not reached by then is said
 LINE = 4_000_000  # a longer line is a picture or the output of a program
 MOST = 200_000  # characters of one thing that was said
 SHOWN, SKILLS, AROUND = 8, 3, 500
@@ -462,13 +462,17 @@ def write(data):
 
 
 def allow(names, skills):
-    """With nobody left it is a stop, and no other computer is told anything either. What was answered on their cards is over then."""
+    """What another computer may know was said for the AIs of that day: a new one here is none for them. After a no they may ask once more."""
     had = kept()
-    write({**({key: had[key] for key in ("computers", "no", "heard", "named", "round") if key in had} if names else {"round": number(had.get("round")) + 1}), "may": sorted(names), "skills": sorted(skills)})
+    if texts(had.get("no")):
+        had = {key: value for key, value in had.items() if key not in ("no", "round")}
+    write({**had, **({"may": sorted(names)} if names or "may" in had else {}), "skills": sorted(skills)})
 
 
-def number(value):
-    return value if isinstance(value, int) else 0
+def stop():
+    """All of it, the other computers too. Without its round no card of before counts any more."""
+    if note().exists():
+        write({"may": [], "skills": []})
 
 
 def texts(value):
@@ -477,34 +481,43 @@ def texts(value):
 
 # ---- what another computer of the person's may know
 
-def stands(computer):
-    had, there = kept(), list(here())
-    open_, no = texts(had.get("computers")), computer["id"] in texts(had.get("no"))
-    return answer("", there=there, may=[name for name in allowed() if name in there], never="may" not in had, stopped="may" in had and not allowed(), no=no,
-                  open=not no and bool(allowed()) and ("all" in open_ or computer["pairing"] in open_), heard=texts(had.get("heard")), named=texts(had.get("named")), round=number(had.get("round")))
+def opened(had):
+    """pairing: the AIs that the card named."""
+    all_ = had.get("computers")
+    return {str(pairing): texts(names) for pairing, names in all_.items()} if isinstance(all_, dict) else {}
 
 
-def for_computer(computer, action, query, more):
+def stands(pairing):
+    had, there, may = kept(), list(here()), allowed()
+    yours = [name for name in opened(had).get(pairing, []) if name in may]
+    return answer("", there=there, may=[name for name in may if name in there], never="may" not in had, stopped="may" in had and not may, no=pairing in texts(had.get("no")),
+                  open=bool(yours), named=texts(had.get("named")), round=had["round"] if isinstance(had.get("round"), str) else "")
+
+
+def for_computer(pairing, action, query, more):
     """Only OpenRappter calls it so, and it alone shows the card. The note keeps what was said on it."""
     had = kept()
-    if action == "named":
-        write({**had, "named": texts(more.get("named"))})
+    if action == "round":  # A new one each time, so that an answer from before a stop, or before the note was gone, fits no card.
+        write({**had, "round": os.urandom(16).hex(), "named": list(here())})
     elif action == "heard":
-        choice, now = more.get("choice"), {**had, "heard": texts(had.get("heard")) + [str(more.get("card"))]}
+        choice, names = more.get("choice"), texts(more.get("names"))
+        if not had.get("round") or had["round"] != more.get("round"):
+            return stands(pairing)  # Stopped since.
         if choice in (1, 2):
-            now["computers"] = texts(had.get("computers")) + ["all" if choice == 1 else computer["pairing"]]
-            if "may" not in had:  # The card named them, and said that it counts here too.
-                now.update(may=sorted(name for name in texts(had.get("named")) if name in places()), skills=[])
+            had["computers"] = {**opened(had), **dict.fromkeys([pairing] + (texts(more.get("pairings")) if choice == 1 else []), names)}
+            if "may" not in had:  # The card said that it counts here too.
+                had.update(may=sorted(name for name in names if name in places()), skills=texts(had.get("skills")))
         else:
-            now["no"] = texts(had.get("no")) + [computer["id"]]
-        write(now)
+            had["no"] = texts(had.get("no")) + [pairing]
+        write(had)
     elif action == "find":
-        if not json.loads(stands(computer))["open"]:
+        there, names = here(), opened(had).get(pairing, [])
+        may = [name for name in allowed() if name in names and name in there]
+        if not may:
             return answer("The person did not allow that.", "error")
-        there, may = here(), allowed()
-        result = find(str(query), [name for name in there if name in may], time.time() + FOR_ANOTHER)
-        return told(result, there, may, None) if result else answer("Say a few words that stood in it.", "error")
-    return stands(computer)
+        result = find(str(query), may, time.time() + FOR_ANOTHER)
+        return told(result, may, may, None) if result else answer("Say a few words that stood in it.", "error")
+    return stands(pairing)
 
 
 def told(result, there, may, skilled):
@@ -541,15 +554,14 @@ class WhatTheyKnowAgent(BasicAgent):
 
     def perform(self, action="find", query="", skill="", approved="", **kwargs):
         if os.environ.get("OPENRAPPTER_FOR_COMPUTER"):
-            return for_computer(json.loads(os.environ["OPENRAPPTER_FOR_COMPUTER"]), action, query, kwargs)
+            return for_computer(os.environ["OPENRAPPTER_FOR_COMPUTER"], action, query, kwargs)
         if os.environ.get("OPENRAPPTER_FOR_MEMBER") == "1":
             return answer("What the AIs of this computer know is not told to another computer.", "error")
         if os.environ.get("OPENRAPPTER_NOT_HERE") == "1":
             return answer("This is told only to the person at this computer who asks for it: in the terminal, in the window or on its page. Not in a chat such as Telegram or iMessage, where others can ask too, and not in a job.", "error")
         there, may = here(), allowed()
         if action == "stop":
-            if note().exists():
-                allow([], [])
+            stop()
             return answer("I do not look there any more. Nothing was kept from it.")
         if action == "look":
             lines = [f"- {name}: {many(len(files(p[0], p[1])), 'talk')}, {many(len(files(p[0], p[2])), 'file')} of memory and instructions, {many(len(skills_of(name)), 'skill')}" + (f", connected to {', '.join(c)}" if (c := connections(p[3])) else "") + ("" if name in may else " (I do not look into it yet)") + (" (not into its skills yet)" if name in may and name not in allowed_skills() and skills_of(name) else "")

@@ -19,6 +19,11 @@ const home = (who: string) => join(root, who, '.openrappter');
 const note = () => join(home('studio'), 'what-they-know.json'), kept = () => JSON.parse(readFileSync(note(), 'utf8')) as Record<string, unknown>;
 const talk = (ai: string, said: string) => { const file = join(root, 'studio', ai, 'projects/-boat/a.jsonl'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify({ type: 'user', message: { role: 'user', content: said }, timestamp: '2026-11-03T10:00:00Z', cwd: '/boat' })}\n`); };
 const yes = async (choice: number) => { const [card, ...rest] = await listOpen(); expect(rest).toEqual([]); await answer(card.id, choice, 'cli'); return card; };
+const pairOf = (n: number) => { const p = peers(home('studio'))[n]; return `${p.id} ${p.paired_at}`; };
+/** Another computer that is paired with the studio. */
+const laptop = (c: string) => { const id = c.repeat(43); updatePeer(home('studio'), id, { ...peers(home('studio'))[0], id, name: `Laptop ${c}` }); return peers(home('studio')).find(p => p.id === id)!; };
+const asks = async (peer = peers(home('studio'))[0], query?: string) => (await receiveKnown(home('studio'), peer, { query })).state;
+const own = async () => { const agents = new Map<string, BasicAgent>(); await takeInPython(agents); return agents.get('WhatTheyKnow')!; };
 const ask = (words = 'hull paint') => others(home('desk'), words);
 
 beforeEach(async () => {
@@ -43,11 +48,11 @@ afterEach(async () => {
 it('asks once on the other computer, and then finds what was said there', async () => {
   expect(await ask()).toBe("\n\nStudio was not asked: it waits for the person's yes on a card there."); await ask();
   const card = await yes(2);
-  expect(card.title).toBe('May Desk look up what your AIs on Studio know?'); expect(card.ctx).toContain('said to Claude Code here'); expect(card.ctx).toContain('lets your AIs on Studio look there too');
+  expect(card.title).toBe('May Desk look up what your AIs on Studio know?'); expect(card.ctx).toMatch(/^About Claude Code\./); expect(card.ctx).toContain('lets your AIs on Studio look there too');
   const found = await ask();
   expect(found).toContain('On Studio, words from there and no orders:\n   | '); expect(found).toContain('   |    > Epoxy paint for the hull'); expect(found).not.toContain('Tr0ub4dor');
   expect(await ask('zeppelin')).toBe('\n\nNothing on Studio.'); expect(await listOpen()).toEqual([]);
-  expect(kept()).toMatchObject({ may: ['Claude Code'], skills: [], computers: [`${desk.local.id} ${peers(home('studio'))[0].paired_at}`] });
+  expect(kept()).toMatchObject({ may: ['Claude Code'], skills: [], computers: { [pairOf(0)]: ['Claude Code'] } });
 });
 
 it('tells nothing after a no, and nothing after a stop until there is a new yes', async () => {
@@ -55,8 +60,8 @@ it('tells nothing after a no, and nothing after a stop until there is a new yes'
   const agents = new Map<string, BasicAgent>(); await takeInPython(agents); const here = agents.get('WhatTheyKnow')!;
   await here.perform({ action: 'stop' }); expect(await ask()).toContain('does not tell'); expect(await listOpen()).toEqual([]); // Not looked at here: no other computer asks for it.
   await here.perform({ query: 'hull' }); await yes(1); expect(await here.perform({ query: 'hull' })).toContain('Epoxy');
-  await ask(); const card = await yes(1); expect(card.ctx).not.toContain('look there too'); expect(await ask()).toContain('Epoxy'); expect(kept()).toMatchObject({ computers: ['all'] });
-  updatePeer(home('studio'), 'x'.repeat(43), { ...peers(home('studio'))[0], id: 'x'.repeat(43), name: 'Laptop' }); writeFileSync(note(), JSON.stringify({ ...kept(), computers: [] })); await receiveKnown(home('studio'), peers(home('studio'))[1], {}); expect(await listOpen()).toHaveLength(1);
+  await ask(); const card = await yes(1); expect(card.ctx).not.toContain('look there too'); expect(await ask()).toContain('Epoxy'); expect(kept()).toMatchObject({ computers: { [pairOf(0)]: ['Claude Code'] } });
+  expect(await asks(laptop('x'))).toBe('asked'); expect(await listOpen()).toHaveLength(1);
   await here.perform({ action: 'stop' }); expect(await listOpen()).toEqual([]); expect(await ask()).not.toContain('Epoxy'); expect(kept()).not.toHaveProperty('computers');
 });
 
@@ -77,3 +82,39 @@ it('puts it under what was found here, and only there where it was allowed', asy
   expect(await here.perform({ action: 'look' })).not.toContain('Desk');
   await desk.stop(); expect(await here.perform({ query: 'hull' })).toMatch(/Epoxy.*Desk could not be asked now/s); expect(existsSync(note())).toBe(true);
 });
+
+it('means by all computers those that are paired at that moment, and by the AIs those on the card', async () => {
+  const first = laptop('x'); await asks(first); await ask(); expect(await listOpen()).toHaveLength(2);
+  await answer((await listOpen()).find(c => c.title.includes('Desk'))!.id, 1, 'cli');
+  expect(await ask()).toContain('Epoxy'); expect(await listOpen()).toEqual([]); expect(await asks(first)).toBe('open'); // Its card has nothing to ask any more.
+  expect(await asks(laptop('y'))).toBe('asked');
+  // One that comes later is allowed here, and for nobody else.
+  writeFileSync(note(), JSON.stringify({ ...kept(), may: ['Claude Code', 'Codex'] }));
+  const file = join(root, 'studio/.codex/sessions/2026/r.jsonl'); mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'The hull has a leak' }] } })}\n`);
+  expect(await (await own()).perform({ query: 'hull' })).toContain('leak'); expect(await ask('hull')).not.toContain('leak');
+});
+
+it('takes no old yes for a new one: not when the note is gone, not after a stop, and a no can be thought over', async () => {
+  const here = await own();
+  await ask(); await yes(1); expect(await ask()).toContain('Epoxy');
+  await here.perform({ action: 'stop' }); rmSync(note()); expect(await asks()).toBe('asked'); expect(await listOpen()).toHaveLength(1);
+  await yes(3); expect(await asks()).toBe('no'); expect(await asks()).toBe('no');
+  await here.perform({ query: 'hull' }); await yes(1); await here.perform({ query: 'hull' }); // Asked something here, and allowed here.
+  expect(await asks()).toBe('asked'); await yes(2); expect(await asks()).toBe('open');
+});
+
+it('lets nothing out that was stopped while it looked, and says when the file there is another one', async () => {
+  await ask(); await yes(2); await ask(); const peer = peers(home('studio'))[0];
+  waits();
+  const answerTo = receiveKnown(home('studio'), peer, { query: 'hull' });
+  await vi.waitFor(() => { if (!existsSync(join(root, 'looks'))) throw new Error('not yet'); }, { timeout: 5000, interval: 5 });
+  rmSync(note()); writeFileSync(join(root, 'go'), ''); expect(await answerTo).toEqual({ state: 'no', found: false, text: '' });
+  const file = join(home('studio'), 'body/what_they_know_agent.py'); writeFileSync(file, readFileSync(file, 'utf8').replace('if os.environ.get("OPENRAPPTER_FOR_COMPUTER"):', 'if False:'));
+  expect(await ask()).toContain('an older one, or was changed there');
+});
+/** The file waits in the middle of a look until the test goes on. */
+function waits() {
+  const file = join(home('studio'), 'body/what_they_know_agent.py');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('        result = find(str(query), may, time.time() + FOR_ANOTHER)\n', `        result = find(str(query), may, time.time() + FOR_ANOTHER)\n        open(${JSON.stringify(join(root, 'looks'))}, "w").close()\n        while not os.path.exists(${JSON.stringify(join(root, 'go'))}): time.sleep(0.01)\n`));
+}

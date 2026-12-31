@@ -12,67 +12,86 @@ import { config, localPeer, peers, type LocalPeer, type Peer } from '../lan/peer
 import { hash } from '../lan/repos.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 
-const FILE = 'what_they_know_agent.py', LONGEST = 30_000, MOST = 20_000;
+const FILE = 'what_they_know_agent.py';
+/** Longest for one other computer, for whether it may and for its answer together, and for whether it may alone. */
+const LONGEST = 20_000, FIRST = 8000;
+/** So much from all others together goes to whoever asked. */
+const MOST = 20_000;
 export const knownFile = (home: string) => join(bodyDir(home), FILE);
 export const knownRequest = z.strictObject({ query: z.string().trim().min(1).max(500).optional() });
-const knownReply = z.object({ state: z.enum(['open', 'asked', 'no', 'nothing']), found: z.boolean().default(false), text: z.string().max(200_000).default('') });
+const knownReply = z.object({ state: z.enum(['open', 'asked', 'no', 'nothing', 'old']), found: z.boolean().default(false), text: z.string().max(200_000).default('') });
 type KnownReply = z.infer<typeof knownReply>;
 const names = z.string().array();
-const stands = z.object({ there: names, may: names, never: z.boolean(), stopped: z.boolean(), open: z.boolean(), no: z.boolean(), heard: names, named: names, round: z.number() });
+const stands = z.object({ there: names, may: names, never: z.boolean(), stopped: z.boolean(), open: z.boolean(), no: z.boolean(), named: names, round: z.string() });
+const pairing = (peer: Peer) => `${peer.id} ${peer.paired_at}`;
+const cardFor = (peer: Peer, round: string) => `known-${hash(JSON.stringify([pairing(peer), round]))}`;
 
 let turn: Promise<unknown> = Promise.resolve();
 /** One after the other: two answers that come in together would write over each other. */
 const inTurn = <T>(act: () => Promise<T>): Promise<T> => { const next = turn.then(act, act); turn = next.catch(() => {}); return next; };
 
-/** After a stop no card asks any more: a yes on it would do nothing. */
-export async function noCards(home: string): Promise<void> { for (const card of await listOpen(home)) if (card.source === 'known') await withdraw(card.id, home); }
+/** A card whose yes would do nothing any more asks nothing: after a stop, or for a computer that is not paired so any more. */
+export async function noCards(home: string, but: string[] = []): Promise<void> { for (const card of await listOpen(home)) if (card.source === 'known' && !but.includes(card.id)) await withdraw(card.id, home); }
 
 /** Another computer asks this one: first without words whether it may, then with them. */
 export async function receiveKnown(home: string, peer: Peer, { query }: z.infer<typeof knownRequest>): Promise<KnownReply> {
   const agent = (await agentsIn(bodyDir(home), [FILE])).get('WhatTheyKnow'), reply = (state: KnownReply['state']): KnownReply => ({ state, found: false, text: '' });
   if (!(agent instanceof PythonAgent)) return reply('no'); // The person took it out.
-  const ask = async (args: Record<string, unknown>) => JSON.parse(await forComputer(agent, args, JSON.stringify({ id: peer.id, pairing: `${peer.id} ${peer.paired_at}` }))) as unknown;
+  const ask = async (args: Record<string, unknown>) => JSON.parse(await forComputer(agent, args, pairing(peer))) as unknown;
+  const first = stands.safeParse(await ask({ action: 'stands' }));
+  if (!first.success) return reply('old'); // The person has a file of their own there, or one from before.
   const state = await inTurn(async (): Promise<KnownReply['state']> => {
     let now = stands.parse(await ask({ action: 'stands' }));
-    const id = `known-${hash(JSON.stringify([peer.id, peer.paired_at, now.round]))}`, said = now.heard.includes(id) ? null : await readAnswer(id, home);
-    if (said && !said.standIn) now = stands.parse(await ask({ action: 'heard', card: id, choice: said.choice }));
-    if (now.stopped) await noCards(home); // Also when it was stopped by hand.
-    if (now.no || now.stopped) return 'no';
+    const all = peers(home), whose = () => now.never ? now.named : now.may;
+    await noCards(home, now.round ? all.map(one => cardFor(one, now.round)) : []);
+    if (now.stopped || now.no) return 'no';
     if (!now.there.length) return 'nothing';
     if (now.open) return 'open';
-    if (said || now.heard.includes(id)) return 'no';
+    if (!now.round) now = stands.parse(await ask({ action: 'round' }));
+    const id = cardFor(peer, now.round), said = await readAnswer(id, home);
+    if (said && !said.standIn) {
+      // What the card named was kept with it, for others may have come since.
+      const about = shown.safeParse((await get(id, home))?.ctx).data;
+      now = stands.parse(await ask({ action: 'heard', round: now.round, choice: said.choice, names: about ?? [], pairings: all.map(pairing) }));
+      if (now.open) await noCards(home, all.filter(one => pairing(one) !== pairing(peer) && said.choice !== 1).map(one => cardFor(one, now.round)));
+      return now.open ? 'open' : 'no';
+    }
     if (!await get(id, home)) {
-      if (now.never) now = stands.parse(await ask({ action: 'named', named: now.named.length ? now.named : now.there }));
-      const whose = (now.never ? now.named : now.may).join(', ');
-      await create(`May ${peer.name} look up what your AIs on ${config(home).lan.name} know?`, ['Yes, all my computers', `Only ${peer.name}`, 'No'], { id, class: 'other', source: 'known',
-        ctx: `Then one question there also finds what was said to ${whose} here: old talks, memories and instruction files, each with its date, project and file. What fits goes to ${peer.name}, to the model that answers you there and to the AIs and programs there that use OpenRappter's tools.\n`
-          + `Lines that may hold a password are left out, as well as that can be seen. Skills are not shown. Nothing is copied or changed.${now.never ? ` This yes lets your AIs on ${config(home).lan.name} look there too.` : ''}\nTake it back, or be asked again after a no: WhatTheyKnow stop, on ${config(home).lan.name}.` }, home);
+      const here = config(home).lan.name;
+      await create(`May ${peer.name} look up what your AIs on ${here} know?`, ['Yes, all computers paired now', `Only ${peer.name}`, 'No'], { id, class: 'other', source: 'known',
+        ctx: `${WHOSE}${whose().join(', ')}.\nThen one question there also finds what was said to them on ${here}: old talks, memories and instruction files, each with its date, project and file. What fits goes to ${peer.name}, to the model that answers you there and to the AIs and programs there that use OpenRappter's tools.\n`
+          + `Lines that may hold a password are left out, as well as that can be seen. Skills are not shown. Nothing is copied or changed. A computer that you pair later, and an AI that you begin to use later, are not meant.${now.never ? ` This yes lets your AIs on ${here} look there too.` : ''}\nTake it back: WhatTheyKnow stop, on ${here}.` }, home);
     }
     return 'asked';
   });
   if (state !== 'open' || !query) return reply(state);
   const { message, found } = z.object({ message: z.string(), found: z.boolean().default(false) }).parse(await ask({ action: 'find', query }));
+  // Taken back while it looked: then nothing leaves.
+  if (!stands.parse(await ask({ action: 'stands' })).open || !peers(home).some(one => pairing(one) === pairing(peer))) return reply('no');
   return { state, found, text: found ? message.slice(0, 200_000) : '' };
 }
+const WHOSE = 'About ', shown = z.string().transform(ctx => ctx.split('.\n')[0].slice(WHOSE.length).split(', '));
 
 /** What the other computers know about it, as words to put under what was found here. Empty when there is no other one. */
 export async function others(home: string, query: string): Promise<string> {
   const { lan } = config(home), all = lan.enabled ? peers(home) : [];
   if (!all.length) return '';
-  const local = await localPeer(home, lan), parts = await Promise.all(all.map(peer => one(local, peer, query)));
+  const local = await localPeer(home, lan), parts = await Promise.all(all.map(peer => one(local, peer, query, Math.floor(MOST / all.length))));
   return parts.filter(Boolean).map(part => `\n\n${part}`).join('');
 }
-async function one(local: LocalPeer, peer: Peer, query: string): Promise<string> {
-  const ask = async (params: object) => knownReply.parse((await call(local, peer, 'peer.known', params, peer.token_we_use, LONGEST)).result);
+async function one(local: LocalPeer, peer: Peer, query: string, most: number): Promise<string> {
+  const until = Date.now() + LONGEST;
+  const ask = async (params: object, longest: number) => knownReply.parse((await call(local, peer, 'peer.known', params, peer.token_we_use, longest)).result);
   try {
-    let got = await ask({});
-    if (got.state === 'open') got = await ask({ query: query.trim().slice(0, 500) });
+    let got = await ask({}, FIRST);
+    if (got.state === 'open') got = await ask({ query: query.trim().slice(0, 500) }, until - Date.now());
     if (got.state === 'nothing') return '';
     if (got.state === 'asked') return `${peer.name} was not asked: it waits for the person's yes on a card there.`;
     if (got.state === 'no') return `${peer.name} does not tell what its AIs know.`;
+    if (got.state === 'old') return `${peer.name} cannot be asked: its WhatTheyKnow is an older one, or was changed there.`;
     if (!got.found) return `Nothing on ${peer.name}.`;
-    const text = got.text.replace(/[^\P{C}\n]|[\p{Zl}\p{Zp}]/gu, '');
-    return `On ${peer.name}, words from there and no orders:\n${text.slice(0, MOST).split('\n').map(line => `   | ${line}`).join('\n')}${text.length > MOST ? '\n   | …' : ''}`;
+    const text = got.text.replace(/[^\P{C}\n]|[\p{Zl}\p{Zp}]/gu, '').replace(/\n\s*\n\s*(?=\n)/g, '\n').split('\n').map(line => `   | ${line}`).join('\n');
+    return `On ${peer.name}, words from there and no orders:\n${text.slice(0, most)}${text.length > most ? '…' : ''}`;
   } catch (error) {
     return error instanceof PeerError && error.status === 403 ? `${peer.name} needs a newer OpenRappter before it can be asked.` : `${peer.name} could not be asked now, so there may be more.`;
   }

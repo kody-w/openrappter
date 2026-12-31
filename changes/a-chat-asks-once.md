@@ -5,3 +5,4 @@
 ### Fixed
 
 - A web page could send the `Web` tool on to an address of your own computer or network, and get what stands there. Each address is judged now before it is opened.
+- One web page could keep the `Web` tool, and with it everything else, busy for a very long time. Its words are taken out in one go now, and a page that never answers is given up.

@@ -25,7 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
-import { asChat } from './chat-may.js';
+import { asChat, forChat } from './chat-may.js';
 import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
@@ -338,7 +338,7 @@ export class RappterSoul {
   private async withoutModel(message: string, tools: Map<string, BasicAgent>, ways: HandOff[], basic: string | undefined, chain: string[]): Promise<{ text: string; tool?: string; to?: string }> {
     const given = /^\s*(?:(?:ask|to)\s+)?([\w-]+)\s*:\s*(\S[\s\S]*)$/i.exec(message), way = given && ways.find(w => w.to.toLowerCase() === given[1].toLowerCase());
     if (way) return { text: await this.handOver(way.to, given[2], chain), to: way.to };
-    const here = new Map([...tools].map(([name, agent]) => [name, Object.create(agent, { execute: { value: (kwargs: Record<string, unknown> = {}) => asChat(name, agent, kwargs, () => agent.execute(kwargs)) } }) as BasicAgent]));
+    const here = forChat(tools);
     const did = await plainly(message, here);
     if (did) return did;
     const usual = basic ? await plainly(basic, here) : undefined;

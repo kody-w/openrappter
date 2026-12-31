@@ -2,11 +2,12 @@
 
 import json
 import socket
+import time
 import pytest
 from unittest.mock import patch, MagicMock
 from urllib.error import URLError
 
-from openrappter.agents.web_agent import WebAgent
+from openrappter.agents.web_agent import WebAgent, words_of
 
 
 # ---------------------------------------------------------------------------
@@ -356,3 +357,13 @@ class TestWhereAPageSendsOn:
         finally:
             server.shutdown()
             server.server_close()
+
+
+def test_no_page_keeps_it_busy():
+    page = '<p>One</p><SCRIPT>a < b</script >two<style>x{}</style> 1 <b\n>three</b> a < c'
+    assert words_of(page) == 'One two 1 three a < c'
+    assert words_of('before<script>never closed <b>') == 'before'
+    at = time.time()
+    for bad in ['<script>', '<style ', '<', '</script', '<script></script', ' ']:
+        words_of(bad * (5_000_000 // len(bad)))
+    assert time.time() - at < 20

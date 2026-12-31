@@ -11,7 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
-import { asChat } from '../gateway/chat-may.js';
+import { asChat, forChat } from '../gateway/chat-may.js';
 import { plainChat, recollect } from '../gateway/plain.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
@@ -224,12 +224,12 @@ const now = learn.getLoadedAgents();
 
   /** What can be done for this message without a model, if anything (gateway/plain.ts). */
   plain(message: string): Promise<string | undefined> {
-    return plainChat(message, this.agents);
+    return plainChat(message, forChat(this.agents));
   }
 
   /** What its memory holds about this question, if it is all in there. */
   recollect(message: string): Promise<string | undefined> {
-    return recollect(message, this.agents);
+    return recollect(message, forChat(this.agents));
   }
 
   /** Who it is from now on, in a conversation that goes on. */

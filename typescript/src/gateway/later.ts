@@ -132,7 +132,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       // Only a new ability has a name; anything else says itself what came of it.
       const isThere = (it: { agent_name?: string; untried?: string; message?: string }) => !it.agent_name && it.message ? it.message : `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
-      let told = 0;
+      let told = 0, anew = false;
       const tell = async (said: string) => {
         told++;
         for (const { question } of asked()) try { // As they are now: one can have been deleted.
@@ -147,13 +147,14 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
         // Not right yet: the next version is written at once, and a card of its own asks for it.
         if (again && asked().length) {
+          anew = true;
           const second = await act(); // With "Allow for this session" it needs no card.
           if (second.status === 'success') await tell(isThere(second));
           else if (!next.length) await tell(`I tried to write it anew at once. ${second.message ?? 'That did not work.'}`); // Never silent.
         }
       }
       for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
-      if (next.length) await tell('I wrote it anew. There is a new card for it.');
+      if (next.length) await tell(anew ? 'I wrote it anew. There is a new card for it.' : 'There is one more card for it.');
       done();
     } finally { atWork.delete(id); }
   }));
@@ -179,7 +180,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     // Where the AI used a tool before it broke off, this could do the same thing a second time.
     const did = (error as { ran?: unknown[] }).ran?.length ? undefined : await askedIn.run(once ? OWN : from(question), async () => assistant.plain?.(question.text)).catch(() => undefined);
     if (did) return did;
-    const known = await assistant.recollect?.(question.text).catch(() => undefined);
+    const known = await askedIn.run(once ? OWN : from(question), async () => assistant.recollect?.(question.text)).catch(() => undefined);
     return [known, saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);

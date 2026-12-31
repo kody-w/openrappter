@@ -2,7 +2,7 @@ import { lookup, type LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib';
 import { isPrivateIP } from './ssrf.js';
 
 const MOST = 5_000_000, HOPS = 5;
@@ -10,7 +10,7 @@ export interface Got { ok: boolean; status: number; statusText: string; text: st
 
 /** Some servers pack what they send without being asked. */
 function unpacked(body: Buffer, how = ''): string {
-  const by = { gzip: gunzipSync, 'x-gzip': gunzipSync, deflate: inflateSync, br: brotliDecompressSync }[how.trim().toLowerCase()];
+  const by = { gzip: gunzipSync, 'x-gzip': gunzipSync, deflate: (body[0] & 15) === 8 ? inflateSync : inflateRawSync, br: brotliDecompressSync }[how.trim().toLowerCase()];
   return (by && body.length ? by(body, { maxOutputLength: MOST * 4 }) : body).toString('utf8');
 }
 

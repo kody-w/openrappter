@@ -24,6 +24,10 @@ const those = (): string[] => { try { const all = JSON.parse(readFileSync(file()
 const sessions = new Map<string, ApprovalSession>();
 const NAMES: Record<string, string> = { telegram: 'Telegram', discord: 'Discord', slack: 'Slack', whatsapp: 'WhatsApp', signal: 'Signal', matrix: 'Matrix', imessage: 'iMessage', teams: 'Teams', googlechat: 'Google Chat' };
 
+/** The tools for whoever does without an AI: each looks at who asks, as with one. */
+export const forChat = (tools: ReadonlyMap<string, BasicAgent>) => new Map([...tools].map(([name, agent]) =>
+  [name, Object.create(agent, { execute: { value: (kwargs: Record<string, unknown> = {}) => asChat(name, agent, kwargs, () => agent.execute(kwargs)) } }) as BasicAgent]));
+
 /** The chat that gets the results of jobs was named by the owner as their own. A group, with a minus before its number, is more than one person. */
 const owners = ({ channel, conversationId }: Where) => channel === 'telegram' && /^\d+$/.test(conversationId) && process.env.CRON_TELEGRAM_CHAT_ID?.trim() === conversationId;
 

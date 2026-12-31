@@ -20,6 +20,31 @@ from urllib.parse import urlparse, quote
 from openrappter.agents.basic_agent import BasicAgent
 
 
+MOST = 5_000_000
+
+
+def words_of(html):
+    """The words of a page, without its tags, scripts and styles. It goes through once, so no page can keep it busy."""
+    words, at = [], 0
+    while at < len(html):
+        tag = html.find('<', at)
+        words.append(html[at:tag] if tag >= 0 else html[at:])
+        if tag < 0:
+            break
+        hidden = re.match(r'(?:script|style)\b', html[tag + 1:tag + 8], re.IGNORECASE)
+        shut = html.find('>', tag)
+        if hidden:
+            end = re.compile(f'</{hidden[0]}', re.IGNORECASE).search(html, tag)
+            shut = html.find('>', end.end()) if end else -1
+        if shut < 0:  # Never closed: a script goes on to the end, as in a browser.
+            if not hidden:
+                words.append(html[tag:])
+            break
+        words.append(' ')
+        at = shut + 1
+    return re.sub(r'\s+', ' ', ''.join(words)).strip()
+
+
 class WebAgent(BasicAgent):
     def __init__(self):
         self.name = 'Web'
@@ -129,13 +154,9 @@ class WebAgent(BasicAgent):
                 "url": url,
             })
 
-        content = response.read().decode('utf-8', errors='replace')
+        content = response.read(MOST).decode('utf-8', errors='replace')
 
-        # Strip HTML tags
-        content = re.sub(r'<script\b[^<]*(?:(?!</script>)<[^<]*)*</script>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<style\b[^<]*(?:(?!</style>)<[^<]*)*</style>', '', content, flags=re.IGNORECASE)
-        content = re.sub(r'<[^>]+>', ' ', content)
-        content = re.sub(r'\s+', ' ', content).strip()
+        content = words_of(content)
 
         # Limit to 5000 characters
         truncated = len(content) > 5000

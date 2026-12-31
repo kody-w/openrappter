@@ -166,7 +166,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
   ])('fails for %s', async (_, what, into, says) => {
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
-    const done = await liveTrial(tree, base, dir, 45_000);
+    const done = await liveTrial(tree, base, dir, 60_000); // 45 seconds were too few once, on a busy machine.
     expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
   });

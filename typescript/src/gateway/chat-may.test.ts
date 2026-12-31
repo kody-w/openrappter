@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
-import { WebAgent } from '../agents/WebAgent.js';
+import { WebAgent, wordsOf } from '../agents/WebAgent.js';
 import { askedIn } from './reminders.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -88,4 +88,30 @@ it('no name, no setting and no public post goes around it', async () => {
   for (const tool of ['HackerNews', 'Pong', 'YouTube', 'Message', 'Git', 'Cron', 'LearnNew', 'Sessions', 'Beside']) expect(await ask(tool, {}), tool).toContain('Waiting for your OK');
   expect((await cards())[0].ctx).toContain('"AlexAllow"'); expect((await cards())[0].ctx).toContain('a\\u{202e}b');
   rule.is = 'full'; me = `${++chats}00`; expect(await says()).not.toContain('Heron');
+});
+
+it('without an AI the same is asked', async () => {
+  const seen = vi.fn(async () => '{"status":"success","message":"mail my doctor about X"}');
+  const { Assistant } = await import('../agents/Assistant.js'), it = new Assistant(new Map(['Cron', 'ThisComputer'].map(name => [name, { name, metadata: { name, description: '', parameters: { type: 'object', properties: name === 'Cron' ? { action: { type: 'string', enum: ['list', 'status'] } } : {}, required: [] } }, file: join(home, 'x.py'), execute: seen } as never])));
+  const plain = async (text: string, channel = 'telegram') => await askedIn.run({ channel, conversationId: me, sessionId: 's', from: me }, () => it.plain(text)) ?? '';
+  for (const text of ['Cron list', 'how is my computer?', 'how much memory do i have?']) expect(await plain(text), text).not.toContain('doctor');
+  expect(seen).not.toHaveBeenCalled(); expect(await cards()).not.toEqual([]); // The question waits for an AI, and the card for the owner.
+  expect(await plain('Cron list', 'webchat')).toContain('doctor');
+});
+
+it('while no AI answers, its memory is looked at as from this chat too', async () => {
+  const seen = vi.fn(async () => JSON.stringify({ matches: [{ message: 'the boat is called Heron', relevance: 1 }], words: 2 }));
+  const { Assistant } = await import('../agents/Assistant.js'), it = new Assistant(new Map([['Memory', { name: 'Memory', metadata: { name: 'Memory' }, file: join(home, 'x.py'), execute: seen } as never]]));
+  it.getResponse = async () => { throw Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }); };
+  const reply = (channel: string) => chatReply(it, { channel, conversationId: me, sessionId: `${channel}_${me}`, text: 'what is the boat called?', from: me });
+  expect(await reply('telegram')).not.toContain('Heron'); expect(seen).not.toHaveBeenCalled();
+  expect(await reply('webchat')).toContain('Heron');
+});
+
+it('no page keeps the web tool busy', () => {
+  expect(wordsOf('<p>One</p><SCRIPT>a < b</script >two<style>x{}</style> 1 <b\n>three</b> a < c')).toBe('One two 1 three a < c');
+  expect(wordsOf('before<script>never closed <b>')).toBe('before');
+  const at = Date.now();
+  for (const bad of ['<script>', '<style ', '<', '</script', '<script></script', ' ']) wordsOf(bad.repeat(5_000_000 / bad.length));
+  expect(Date.now() - at).toBeLessThan(10_000);
 });

@@ -50,18 +50,28 @@ export interface McpServerOptions {
   name?: string;
   /** Server version (defaults to the package version) */
   version?: string;
+  /** What the other AI is told about all of it, once. */
+  instructions?: string;
+  /** Where answers go (default: stdout) */
+  write?: (line: string) => void;
 }
 
 export class McpServer {
   private agents = new Map<string, BasicAgent>();
   private serverInfo: McpServerInfo;
   private initialized = false;
+  private readonly instructions?: string;
+  private readonly write: (line: string) => void;
+  /** Who is at the other end, as it calls itself. */
+  client?: string;
 
   constructor(options?: McpServerOptions) {
     this.serverInfo = {
       name: options?.name ?? 'openrappter',
       version: options?.version ?? VERSION,
     };
+    this.instructions = options?.instructions;
+    this.write = options?.write ?? (line => { process.stdout.write(line); });
   }
 
   /** Register an agent as an MCP tool */
@@ -121,6 +131,8 @@ export class McpServer {
 
   private handleInitialize(request: JsonRpcRequest): JsonRpcResponse {
     this.initialized = true;
+    const { name } = (request.params?.clientInfo ?? {}) as { name?: unknown };
+    if (typeof name === 'string') this.client = name;
     return {
       jsonrpc: '2.0',
       id: request.id,
@@ -128,6 +140,7 @@ export class McpServer {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
         serverInfo: this.serverInfo,
+        ...(this.instructions ? { instructions: this.instructions } : {}),
       },
     };
   }
@@ -167,6 +180,7 @@ export class McpServer {
         id: request.id,
         result: {
           content: [{ type: 'text', text: typeof content === 'string' ? content : JSON.stringify(content, null, 2) }],
+          ...(content && typeof content === 'object' && (content as { ok?: unknown }).ok === false ? { isError: true } : {}),
         },
       };
     } catch (e) {
@@ -183,10 +197,11 @@ export class McpServer {
   }
 
   /** Start the stdio transport — reads JSON-RPC from stdin, writes to stdout */
-  async serve(): Promise<void> {
-    const rl = createInterface({ input: process.stdin, terminal: false });
+  async serve(input: NodeJS.ReadableStream = process.stdin): Promise<void> {
+    const rl = createInterface({ input, terminal: false });
 
-    rl.on('line', async (line) => {
+    const atWork = new Set<Promise<void>>();
+    const answer = async (line: string) => {
       const trimmed = line.trim();
       if (!trimmed) return;
 
@@ -203,6 +218,7 @@ export class McpServer {
         return;
       }
 
+      if (!request || typeof request !== 'object' || Array.isArray(request)) return this.writeLine(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'One request on each line' } }));
       // Handle notifications (no id) — just ignore
       if (request.id === undefined || request.id === null) {
         // It's a notification, no response needed
@@ -212,14 +228,16 @@ export class McpServer {
 
       const response = await this.handleRequest(request);
       this.writeLine(JSON.stringify(response));
-    });
+    };
+    rl.on('line', line => { const one = answer(line).finally(() => atWork.delete(one)); atWork.add(one); });
 
     // Wait until stdin closes
     await new Promise<void>((resolve) => rl.on('close', resolve));
+    await Promise.all(atWork); // What was asked before that is still answered.
   }
 
   private writeLine(data: string): void {
-    process.stdout.write(data + '\n');
+    this.write(data + '\n');
   }
 
   /** Get the number of registered agents/tools */

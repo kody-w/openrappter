@@ -20,10 +20,4 @@ import './components/presence.js';
 import './components/waiting.js';
 import './components/debug.js';
 
-// An iPhone or iPad enlarges the page when somebody taps a field with small letters, and leaves it so. With this it does not,
-// and two fingers still enlarge it there. Elsewhere it would take that away, so only there.
-if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
-  document.querySelector('meta[name=viewport]')?.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0');
-}
-
 console.log('OpenRappter UI initialized');

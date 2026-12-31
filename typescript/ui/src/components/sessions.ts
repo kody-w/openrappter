@@ -4,6 +4,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 import type { ChatSessionSummary } from '../types.js';
 
@@ -11,7 +12,7 @@ const day = 86_400_000;
 
 @customElement('openrappter-sessions')
 export class OpenRappterSessions extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: block; padding: 1.5rem; max-width: 60rem; }
     p { margin: 0 0 1rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; }
     input {
@@ -29,7 +30,7 @@ export class OpenRappterSessions extends LitElement {
     .small:hover { border-color: var(--accent); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .wrong { color: var(--error); }
-  `;
+  `, fields];
 
   @state() private chats: ChatSessionSummary[] = [];
   @state() private loading = true;

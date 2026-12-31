@@ -1161,7 +1161,9 @@ export class GatewayServer {
     this.registerMethod('connection.identify', async (params: { deviceId?: string; deviceType?: string; metadata?: Record<string, unknown> }, conn) => {
       conn.deviceId = params.deviceId;
       conn.deviceType = params.deviceType;
-      conn.metadata = { ...conn.metadata, ...params.metadata };
+      // What it called itself at the door stays: nobody becomes the menu bar app afterwards.
+      const later = Object.entries(params.metadata ?? {}).filter(([key]) => !key.startsWith('client'));
+      conn.metadata = { ...conn.metadata, ...Object.fromEntries(later) };
       return { identified: true };
     });
 

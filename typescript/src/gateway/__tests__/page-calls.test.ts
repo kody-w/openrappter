@@ -51,6 +51,10 @@ it('tells what each connection calls itself, in short words', async () => {
       client: { id: 'tui', version: '1', platform: 'darwin', mode: 'tui', displayName: 'x'.repeat(500) } } }));
     expect(await answered).toMatchObject({ ok: true });
     expect((await ask('connections.list')).result).toEqual([expect.objectContaining({ authenticated: true, client: { id: 'tui', name: 'x'.repeat(60), platform: 'darwin', version: '1' } })]);
+    const renamed = new Promise(done => socket.on('message', data => { if (JSON.parse(String(data)).id === 'i') done(0); }));
+    socket.send(JSON.stringify({ type: 'req', id: 'i', method: 'connection.identify', params: { deviceType: 'phone', metadata: { clientId: 'openrappter-bar', room: 'den' } } }));
+    await renamed;
+    expect((await ask('connections.list')).result).toEqual([expect.objectContaining({ deviceType: 'phone', client: expect.objectContaining({ id: 'tui' }) })]);
   } finally { socket.close(); }
 });
 

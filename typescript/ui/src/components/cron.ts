@@ -5,6 +5,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 
 interface CronJob { id: string; name: string; schedule: string; message?: string; enabled: boolean; agentId?: string; lastRun?: string | null; nextRun?: string | null }
@@ -131,7 +132,7 @@ const PRESET_JOBS: PresetJob[] = [
 
 @customElement('openrappter-cron')
 export class OpenRappterCron extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: block; padding: 1.5rem 2rem; }
 
     .page-header { margin-bottom: 1.25rem; }
@@ -349,7 +350,7 @@ export class OpenRappterCron extends LitElement {
       background: var(--accent);
       color: white;
     }
-  `;
+  `, fields];
 
   @state() private jobs: CronJob[] = [];
   @state() private agents: string[] = [];

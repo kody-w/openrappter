@@ -105,6 +105,35 @@ it('lists for "my next reminder" and for what it was told', async () => {
   for (const words of ['what did I ask you to remember?', 'what have I told you to remember']) { expect(await asked(words, tools), words).toBe('Memory'); expect(tools.get('Memory')!.execute).toHaveBeenLastCalledWith({ action: 'list' }); }
 });
 
+it('tells in a chat what works without an AI, and does every line of it', async () => {
+  const did = (name: string) => [name, { metadata: name === 'Memory' ? new MemoryAgent().metadata : {}, execute: vi.fn().mockResolvedValue(JSON.stringify({ status: 'success', message: `${name} did it`, disk: { free_gb: 50, total_gb: 100 } })) } as unknown as BasicAgent] as const;
+  const tools = new Map(['ThisComputer', 'WeekNote', 'Memory', 'Reminder', 'Weather'].map(did)), list = (await plainChat('What can you do?', tools))!;
+  const lines = [...list.matchAll(/^- (.*)$/gm)].map(m => m[1]); expect(lines).toHaveLength(9);
+  for (const line of lines) expect(await plainChat(line, tools), line).toBeTruthy();
+  expect(await plainChat('help me', new Map())).toMatch(/one:\n- what is 15% of 80\?\n\nAnything else you ask is kept/);
+  await askedIn.run({ channel: 'telegram', conversationId: '1', sessionId: 't1' }, async () => {
+    expect(await plainChat('help me', tools)).toBeUndefined(); expect(await plainChat('what can you do?', tools)).not.toContain('what needs me');
+  });
+});
+
+it('knows the time, the disk and the weather in a chat, but no folder', async () => {
+  const say = (answer: unknown) => ({ metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify(answer)) }) as unknown as BasicAgent;
+  const shell = say({ status: 'success', message: 'files' }), weather = say({ status: 'success', message: 'Paris: sun' });
+  const tools = new Map([['ThisComputer', say({ now: 'Thursday, December 31, 2026 at 8:00 AM', time_zone: 'Europe/Paris', disk: { free_gb: 50, total_gb: 100 } })], ['Weather', weather], ['Shell', shell]]);
+  const first = async (words: string) => (await plainChat(words, tools))?.split('\n')[0];
+  expect(await first('what time is it?')).toBe('It is Thursday, December 31, 2026 at 8:00 AM (Europe/Paris).'); expect(await first('what day is it')).toBe('It is Thursday, December 31, 2026.');
+  expect(await first('how much space is left?')).toBe('50 GB of 100 GB are free on this computer.');
+  expect(await first('weather in Paris, France')).toBe('Paris: sun'); expect(weather.execute).toHaveBeenCalledWith({ place: 'Paris, France' });
+  expect(await first("what's the weather?")).toBe('Which place? For example: "weather in Paris, France"');
+  // What did not work is kept for the AI, and the service was asked once.
+  vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'error', message: 'The weather could not be read: fetch failed' }));
+  for (const words of ['weather in Oslo, Norway', "what's the weather in Paris, should I take an umbrella?", 'what is the weather for Kim']) expect(await plainChat(words, tools), words).toBeUndefined();
+  expect(weather.execute).toHaveBeenCalledTimes(3);
+  vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'success', message: 'Oslo: snow' })); expect(await first('weather in Oslo')).toBe('Oslo: snow'); expect(weather.execute).toHaveBeenCalledOnce();
+  expect(await plainChat('who are you?', tools)).toBeUndefined();
+  expect(await plainChat('list my downloads', tools)).toBeUndefined(); expect(shell.execute).not.toHaveBeenCalled();
+});
+
 it('takes one thing off a list, and only what stands there in these words', async () => {
   for (const thing of ['milk', 'almond milk', 'eggs and bread']) await basics(`add ${thing} to my shopping list`, agents);
   await basics('add call Bob to my to-do list', agents); await tell({ action: 'remember', message: 'the shopping list app is called Bring' });

@@ -1,5 +1,3 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copilot-check.js';
@@ -7,7 +5,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, own, readable, isBasic, basics, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
+import { ALONE, asked, meant, command, own, readable, isBasic, basics, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -86,36 +84,6 @@ export const didIt = () => acted;
 export const isError = (result: string) => { try { return JSON.parse(result)?.status === 'error'; } catch { return false; } };
 const failed = (text: string, as: 'message' | 'response' = 'message') => { without = true; return JSON.stringify({ status: 'error', [as]: text }); };
 
-/** "Weather tomorrow in the morning", "for my trip", "for hiking": a time or a purpose, for the AI. "The Hague" and "the Bronx" are places. */
-const NO_PLACE = /^(?:[Tt]he (?![Hh]ague)\p{Ll}|(?:[Mm]y|[Oo]ur|[Yy]our|[Hh]is|[Hh]er|[Tt]heir|[Tt]his|[Tt]hat|an?) \p{Ll}|(?:me|us|here|home|now|work|school|general|golf|travel|hiking|running|biking|cycling|camping|fishing|swimming|sailing|walking|skiing|driving|flying|gardening)$)/u;
-
-/** "For Friday", "tomorrow night in Oslo". Friday Harbor is a place. */
-const A_TIME = /^(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: (?:morning|afternoon|evening|night))?(?: in\b.*)?$/i;
-
-/** Sentences that can mean only one thing, done without an AI. They only look. */
-export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
-  const text = said(message);
-  // The clock and the disk of this computer know it better than any AI.
-  const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
-    : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'
-    : /^how much (?:(?:free |disk )?space|free disk space|room)(?: is left| is free| do i have(?: left)?)?(?: on (?:this|my) (?:computer|mac|pc|disk))?$/i.test(text) ? 'space' : undefined;
-  if (fact && agents.has('ThisComputer')) {
-    // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
-    const it = await agents.get('ThisComputer')!.execute({}).then(said => JSON.parse(said) as { now?: unknown; time_zone?: unknown; disk?: { free_gb?: unknown; total_gb?: unknown } } | null).catch(() => null);
-    if (fact !== 'space' && typeof it?.now === 'string' && typeof it.time_zone === 'string') return `It is ${fact === 'day' ? it.now.replace(/(\d{4}).*$/, '$1') : `${it.now} (${it.time_zone})`}.`;
-    if (fact === 'space' && typeof it?.disk?.free_gb === 'number' && typeof it.disk.total_gb === 'number') return `${it.disk.free_gb} GB of ${it.disk.total_gb} GB are free on this computer.`;
-  }
-  const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
-  if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
-  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:for\s+)?(?:today|now|right now|tonight|(?<before>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?\s+(?:in|for)\s+(?<where>[\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:for\s+)?(?:today|now|right now|tonight|(?<after>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text.replace(/\s+/g, ' '))?.groups;
-  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place.where) && !NO_PLACE.test(place.where) && !A_TIME.test(place.where)) return agents.get('Weather')!.execute({ place: place.where, ...(place.before || place.after ? { days: 7 } : {}) }); // So that the day asked for is among them.
-  if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
-    return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
-  return undefined;
-}
-
-/** What it says of itself when no AI answers. Each line is something to type that works then. */
-const ALONE = /^\s*(?:help|help me|i need help|what can you do(?: (?:without|with no) (?:an )?(?:ai|a\.i\.|model))?|what works without (?:an )?ai|what do you do|who are you|what are you)[?.!\s]*$/i;
 /** The same for these, but only while the AI service is closed: who is not signed in is better helped by signing in. */
 const GREETING = /^\s*(?:hello|hi|hey|hi there|hello there|how do i (?:start|begin|get started|use (?:this|you))|where do i (?:start|begin))[?.!\s]*$/i;
 const alone = (agents: Map<string, BasicAgent>, why?: unknown, inChat = false) => [`${why instanceof ModelClosedError ? why.message : 'No AI answers right now'}, so I cannot think things over. These work without an AI:`,

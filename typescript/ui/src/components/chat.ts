@@ -47,7 +47,7 @@ interface AttachmentPreview {
 
 /** What one can try first. The plain ones name a tool, or are understood without a model. */
 const THINKING = ['How is this computer doing?', 'What can you do for me?', 'Remember that my car is due for service in May'];
-const PLAIN = ['How is this computer?', 'Remember that my car is due for service in May', 'What do you remember about my car?'];
+const PLAIN = ['How is this computer?', 'What needs me?', 'Set a timer for 5 minutes', 'Remember that my car is due for service in May', 'What do you remember about my car?', 'What can you do?'];
 
 @customElement('openrappter-chat')
 export class OpenRappterChat extends LitElement {

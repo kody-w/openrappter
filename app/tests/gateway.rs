@@ -129,6 +129,12 @@ fn what_only_the_window_can_do_comes_back_and_is_done_here() {
     assert_eq!(q[3]["meanwhile"][0]["assistant"], "you said am I free on Friday?");
     assert!(!q[3].to_string().contains("oncologist"), "{}", q[3]);
     r.seen.lock().unwrap().clear();
+    // A talk that is new to the gateway goes on from the window's history: there it is held back, too.
+    post(r.port, "/chat", json!({"user_input": "and what is there to eat?", "session_id": "s9", "conversation_history": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"},
+        {"role": "user", "content": "free on Friday?"}, {"role": "assistant", "content": "No: chemo at 3 pm with Dr. Weber."}]}));
+    let h = asked(&r)[0]["conversation_history"].clone();
+    assert!(h.as_array().unwrap().len() == 4 && h[1]["content"] == "hi" && !h.to_string().contains("chemo") && !h.to_string().contains("Friday"), "{h}");
+    r.seen.lock().unwrap().clear();
     // This mind broke off in the middle: it may have done something, so nobody is asked a second time.
     assert_eq!(post(r.port, "/chat", json!({"user_input": "break free on Friday", "session_id": "s1"})).0, 502);
     assert_eq!(asked(&r).len(), 1);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Once } from '../once.js';
@@ -8,7 +8,7 @@ import { BasicAgent } from '../../agents/BasicAgent.js';
 import { offering } from '../../agents/hands.js';
 import type { Message, Tool } from '../../providers/types.js';
 import { GatewayServer } from '../server.js';
-import { readTranscript } from '../transcript.js';
+import { asMessages, asTranscript, readTranscript } from '../transcript.js';
 import type { AgentRequest } from '../types.js';
 
 let server: GatewayServer, home: string, asked: AgentRequest[];
@@ -207,4 +207,15 @@ it('leaves out a hand that is not right, and answers', async () => {
   expect(sent[0].tools).toEqual(['HandBack', 'Shell']);
   await ask('hi', { hands: [{ name: 'a b' }] }, 'window-3');
   expect(sent[1].tools).toEqual(['Shell']);
+});
+
+it('hears of it too when only the file of the talk is left, and leaves out one that is not right', async () => {
+  const { sent } = thinking();
+  mkdirSync(join(home, 'transcripts'), { recursive: true });
+  writeFileSync(join(home, 'transcripts', 'window-1.json'), JSON.stringify(asTranscript('window-1', asMessages(turns('hi', 'hello')))));
+  const meanwhile = [null, { id: 'x' }, { id: 'a', user: 'am I free?', assistant: 'Yes.' }];
+  await ask('good', { meanwhile });
+  expect(sent[0].said).toEqual(['hi', 'hello', 'am I free?', 'Yes.', 'good']);
+  await ask('bye', { meanwhile });
+  expect(sent[1].said).toEqual(['hi', 'hello', 'am I free?', 'Yes.', 'good', 'ok', 'bye']);
 });

@@ -75,10 +75,15 @@ pub struct Door {
 /// A sign-in under way: GitHub's code, when it was last looked at, and how it ended.
 struct Signing { with: crate::login::Started, began: Instant, looked: Instant, ended: Option<crate::login::Step> }
 
+/// What the gateway hears in the place of an exchange that could be private.
+const WITHHELD: (&str, &str) = ("(Something the person asked in the window.)", "(Answered in the window. What it was about stays there: give a question that goes on from it back.)");
+/// Marks a question for this mind alone. Whoever says it only keeps the question here.
+const STAYS: &str = "stays_here";
+
 /// How a chat went, beside its answer: what its abilities did, whether no account at all could think, whether it was too
-/// private for any outside, and the question as the gateway had it when that one gave it back.
+/// private for any outside, what was asked in the person's own words, and the question as the gateway had it when that one gave it back.
 #[derive(Default)]
-struct Went { calls: Value, nobody: bool, stayed: bool, back: Option<Value> }
+struct Went { calls: Value, nobody: bool, stayed: bool, asked: String, back: Option<Value> }
 
 /// One send that carries a key (`idempotency_key`): what was asked, and the answer once there is one.
 struct Once { asked: String, at: Instant, answer: Mutex<Option<(u16, Value)>> }
@@ -325,13 +330,17 @@ impl Door {
             if !gone.is_empty() {
                 *self.health.lock().unwrap() = None;
                 self.sy.log("ability.taken_back", json!({"names": gone}));
-                if went.calls.as_array().is_none_or(|c| c.is_empty()) { return self.answer_once(ask, stop).0; }
+                if went.calls.as_array().is_none_or(|c| c.is_empty()) {
+                    let (out, went) = self.answer_once(ask, stop);
+                    if let (Some(q), 200) = (&went.back, out.0) { self.tell_later(q, &went.asked, &out.1, went.stayed); }
+                    return out;
+                }
             }
         }
         // It was given back, and nobody here could think either. The gateway does what it can, sooner than nobody.
         // Only when it is certain that nothing was done here: a mind that broke off may have done something first.
         let nobody = went.nobody || [401, 503].contains(&out.0);
-        if let (Some(q), 200) = (&went.back, out.0) { self.tell_later(q, &words, &out.1, went.stayed); }
+        if let (Some(q), 200) = (&went.back, out.0) { self.tell_later(q, &went.asked, &out.1, went.stayed); }
         if let (Some(mut q), true) = (went.back, nobody && out.0 != 200 && !off && went.calls.as_array().is_none_or(|c| c.is_empty())) {
             if let Some(q) = q.as_object_mut() { q.remove("hands"); }
             let asked = q.clone();
@@ -360,7 +369,7 @@ impl Door {
         if said.is_empty() { return; }
         let may = !stayed && !crate::bring::about_what_stayed(&self.home, words) && !crate::bring::about_what_stayed(&self.home, said)
             && each_plain(&[words, said], &self.python).is_some_and(|m| m.iter().all(|m| *m));
-        let (user, said) = if may { (words, said) } else { ("(Something the person asked in the window.)", "(Answered in the window. What it was about stays there: give a question that goes on from it back.)") };
+        let (user, said) = if may { (words, said) } else { WITHHELD };
         let id = crate::premium::sha256_hex(format!("{talk} {words} {:?}", std::time::SystemTime::now()).as_bytes())[..24].to_string();
         let mut all = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner());
         if all.len() > 200 { all.clear(); }
@@ -368,6 +377,18 @@ impl Door {
         here.push(json!({"id": id, "user": user, "assistant": said}));
         let much = here.len().saturating_sub(20);
         here.drain(..much);
+    }
+    /// Where the gateway does not know a talk, it goes on from the window's history: that is more than it was told (`tell_later`),
+    /// so the same rule holds for each exchange in it.
+    fn withhold(&self, q: &mut Value) {
+        let Some(talk) = q["conversation_history"].as_array_mut().filter(|t| !t.is_empty()) else { return };
+        let may = each_plain(&talk.iter().map(|m| m["content"].as_str().unwrap_or("")).collect::<Vec<_>>(), &self.python).unwrap_or_else(|| vec![false; talk.len()]);
+        let mut from = 0;
+        while from < talk.len() {
+            let to = (from + 1..talk.len()).find(|i| talk[*i]["role"] == "user").unwrap_or(talk.len());
+            if may[from..to].iter().any(|m| !m) { for m in &mut talk[from..to] { m["content"] = json!(if m["role"] == "user" { WITHHELD.0 } else { WITHHELD.1 }); } }
+            from = to;
+        }
     }
     /// It has heard what went along with `q`.
     fn told(&self, q: &Value) {
@@ -397,6 +418,7 @@ impl Door {
         let files = ask.remove("files").map(|f| crate::chat::list(&f)).unwrap_or_default();
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
         let mut ask = Value::Object(ask.clone());
+        let stays = ask.as_object_mut().and_then(|a| a.remove(STAYS)).is_some();
         let home = crate::synapse::guid_home(&ask).unwrap_or_else(|| self.me.clone());
         if home != self.me {
             if !self.sy.homes_dir().join(&home).join("card.json").is_file() { return (404, json!({"error": format!("I don't have a home called {home}.")})); }
@@ -405,10 +427,11 @@ impl Door {
             }
         }
         // With the gateway as the one mind, it answers what may leave this program and what it can take (gateway.rs).
-        if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::in_use(&self.home) {
+        if !stays && rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::in_use(&self.home) {
             // What is known here goes along the first time. When that fails nothing is lost: it is tried at the next question.
             if let Err(e) = crate::bring::bring(&self.home, |lines| each_plain(lines, &self.python)) { eprintln!("What I know could not be copied to the gateway: {e}"); }
             if let Some(mut q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)).filter(|_| !crate::bring::about_what_stayed(&self.home, ask["user_input"].as_str().unwrap_or(""))) {
+                self.withhold(&mut q);
                 if let Some(m) = q["session_id"].as_str().and_then(|t| self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).get(t).cloned()) { q["meanwhile"] = json!(m); }
                 self.keep_in_step(); // Whether somebody is signed in here now.
                 // What this mind can do and that one can't. Only when somebody here could answer: not the small AI, which has no hands.
@@ -488,6 +511,7 @@ impl Door {
             if how["minds"]["stayed"].is_string() { crate::given::made_in_private(&self.home, &home, &crate::mind::files_made(out["agent_logs"].as_str().unwrap_or(""))); }
             crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
             if rank == PERSON { self.grow.asked_again(&format!("{home} {id}"), &asked, &out, &went.calls); }
+            went.asked = asked.clone();
             // What came too late for this answer is asked right after it, and both answers go back as one.
             if !late.is_empty() && !stop.is_some_and(Path::exists) {
                 let said = out["response"].as_str().unwrap_or("").to_string();
@@ -497,6 +521,8 @@ impl Door {
                 before.extend(crate::mind::history_messages(&[turn("user", &asked, ""), turn("assistant", &said, out["agent_logs"].as_str().unwrap_or(""))]));
                 ask["conversation_history"] = json!(before);
                 ask["user_input"] = json!(late.join("\n\n"));
+                ask[STAYS] = json!(true); // It goes on from what was only said here.
+                went.asked = [asked.as_str(), &late.join("\n\n")].join("\n\n");
                 if ask["message"].is_string() { ask["message"] = ask["user_input"].clone(); }
                 let mut then = Went::default();
                 let next = self.answer_into(ask.as_object_mut().unwrap_or(&mut Default::default()), stop, &mut then);

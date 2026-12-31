@@ -61,12 +61,13 @@ const MAX_PAYLOAD = 5_000_000;
 const UNAUTHENTICATED_PAYLOAD = 65_536;
 
 const words = z.string().refine(text => !!text.trim());
+const exchange = z.object({ id: words, user: words, assistant: words });
 const chatQuestion = z.object({
   user_input: words.optional(), message: words.optional(), query: words.optional(),
   conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
   session_id: z.string().trim().min(1).max(200).nullish(),
   hands: z.array(z.unknown()).nullish().transform((list): Hand[] => fit(list ?? [])),
-  meanwhile: z.array(z.object({ id: words, user: words, assistant: words })).max(40).nullish().transform(list => list ?? []),
+  meanwhile: z.array(z.unknown()).nullish().transform(list => (list ?? []).flatMap(one => { const read = exchange.safeParse(one); return read.success ? [read.data] : []; }).slice(-40)),
 }).refine(q => q.user_input ?? q.message ?? q.query);
 
 const turnsOf = (one: { user: string; assistant: string }) => [{ role: 'user' as const, content: one.user }, { role: 'assistant' as const, content: one.assistant }];
@@ -1256,12 +1257,13 @@ export class GatewayServer {
     };
     // Whoever keeps the conversation (a Brainstem's own page does) tells what was said before, or goes on from a question that stood alone.
     const goesOn = !!id && this.sessionStore.has(id);
-    const earlier = goesOn ? [] : asMessages(id && readTranscript(this.home(), id)?.turns || (told.length ? told : meanwhile.flatMap(turnsOf)));
+    const file = id && !goesOn ? readTranscript(this.home(), id)?.turns : undefined;
+    const earlier = goesOn ? [] : asMessages(file || (told.length ? told : meanwhile.flatMap(turnsOf)));
     if (!id) said.push(...earlier);
     else if (earlier.length) this.storeSession({ ...this.newSession(id), messages: earlier });
-    // Handed back since, and answered there. Each is taken in once, however often it is told; a talk that begins here has it in what was said before.
+    // Handed back since, and answered there. Each is taken in once, however often it is told. Where the window's own history is what the talk goes on from, it is in there.
     const now = id && meanwhile.length ? this.sessionStore.get(id) : undefined, heard = (now?.metadata.heard ?? []) as string[];
-    const missed = goesOn ? meanwhile.filter(one => !heard.includes(one.id)).flatMap(turnsOf) : [];
+    const missed = goesOn || file && !told.length ? meanwhile.filter(one => !heard.includes(one.id)).flatMap(turnsOf) : [];
     if (now) this.storeSession({ ...now, metadata: { ...now.metadata, heard: [...new Set([...heard, ...meanwhile.map(one => one.id)])].slice(-100) },
       messages: [...now.messages, ...asMessages(missed).map(m => ({ ...m, elsewhere: true as const }))] });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];

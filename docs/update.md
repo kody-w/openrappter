@@ -117,13 +117,14 @@ raptr "Renew take"      # put it in; it asks you first
 raptr "Renew back"      # return to the versions from before
 ```
 
-While idle, the gateway looks every six hours, or every hour where it takes them by itself. `update.mode` counts here as well: one card for each set of
-files, or none on `auto`. To choose for agent files alone, set `update.agents` to `ask`, `auto` or `off`; "Always" on the card sets it to `auto`.
+While idle, the gateway looks every six hours and asks with one card for each set of files. "Always" on that card, or `update.agents: "auto"`, takes
+them without asking, every hour. `mode: "auto"` alone does not: that is a yes to builds, which go one machine at a time, and agent files come to each
+machine by itself. `update.agents` can be `ask`, `auto` or `off`, and when it is set it counts for agent files whatever `mode`, `onlyProven` and `channel` say.
 
 - The files are those of one exact commit of the main branch, compared with what the repository lists for it. Each has to load in a run
   of its own and still hold the agents that the old one had. One that does not is left out, and the old one stays.
-- A file you changed or took out stays so. A restart does not bring an older one back.
-- With `onlyProven` or the `stable` channel, for a copy from npm (unless `update.agents` is set), and in a copy with its own commits, nothing comes in by itself.
+- A file you changed or took out stays so. A restart, or a build from before, does not bring an older one back; a build that has gone past it brings its own.
+- Left out, `update.agents` means none with `mode: "off"`, with `onlyProven`, on the `stable` channel and for a copy from npm. A copy with its own commits never takes any by itself.
 - It is for agent files only. A change to OpenRappter's own program (`typescript/`) still comes as a build, with the short restart above.
 
 ## What it needs

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -8,10 +9,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { bodyDir, layBody } from '../agents/body.js';
 import { takeInPython } from '../agents/python.js';
-import { answer, listOpen } from '../needs/index.js';
+import { answer, listOpen, prune } from '../needs/index.js';
 import { renew } from './renew.js';
 
-let home: string, rapp: string, server: Server, repo: Record<string, string>, sent: Record<string, string>, asked: string[], agents: Map<string, BasicAgent>;
+let home: string, rapp: string, server: Server, repo: Record<string, string>, sent: Record<string, string>, asked: string[], agents: Map<string, BasicAgent>, down: boolean, meanwhile: (() => void) | undefined;
 const blob = (text: string) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
 const at = (name: string) => join(bodyDir(rapp), name), read = (name: string) => readFileSync(at(name), 'utf8');
 const settings = (update: object) => writeFileSync(join(rapp, 'config.json'), JSON.stringify({ update }));
@@ -24,97 +25,142 @@ const agent = (name: string, says: string) => `class A:
 /** What the running copy answers to the next message. Nothing is started anew: these are the same agents all along. */
 const next = async (name: string) => { await takeInPython(agents); return agents.get(name)?.perform({}); };
 const HOUR = 3_600_000, START = Date.now();
+/** The repository, and a build from it: a checkout at one of its commits. */
+const build = () => join(home, 'build'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd: build(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+const publish = (files: Record<string, string>) => { repo = { ...repo, ...files }; for (const [name, text] of Object.entries(repo)) writeFileSync(join(build(), name), text); git('add', '-A'); git('commit', '-qm', 'x', '--allow-empty'); return git('rev-parse', 'HEAD'); };
+const start = (commit: string) => { git('checkout', '-q', '--detach', commit); layBody(rapp, build()); git('checkout', '-q', 'main'); };
+const look = (at: number, installed = true) => renew(rapp, at, installed, home);
+/** Renew in a chat, where a person says yes on its card. */
+const ask = async (args: object) => { await takeInPython(agents); return JSON.parse(await agents.get('Renew')!.perform({ ...args })) as { message: string; approval?: string; out?: string[] }; };
+const yes = async (args: object) => { expect((await ask(args)).approval).toBe('pending'); await answer((await listOpen()).find(c => c.source !== 'renew')!.id, 1, 'cli'); return ask(args); };
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'renew-')); rapp = join(home, '.openrappter'); mkdirSync(rapp);
-  sent = {}; asked = [];
+  sent = {}; asked = []; repo = {}; down = false; meanwhile = undefined;
   server = createServer((q, r) => {
     asked.push(q.url!);
-    if (q.url!.endsWith('/commits/main')) return void r.end('a'.repeat(40));
+    if (down) return void r.writeHead(500).end();
+    if (q.url!.endsWith('/commits/main')) return void r.end(git('rev-parse', 'main'));
     if (q.url!.includes('/contents/')) return void r.end(JSON.stringify(Object.entries(repo).map(([name, text]) => ({ name, type: 'file', sha: blob(text) }))));
-    const name = q.url!.split('/').at(-1)!; r.end(sent[name] ?? repo[name]);
+    const name = q.url!.split('/').at(-1)!; r.end(sent[name] ?? repo[name]); meanwhile?.();
   });
   await new Promise<void>(go => server.listen(0, '127.0.0.1', go));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   for (const [k, v] of Object.entries({ HOME: home, USERPROFILE: home, OPENRAPPTER_HOME: rapp, OPENRAPPTER_NEEDS_DIR: join(home, 'needs'), OPENRAPPTER_RENEW_API: url, OPENRAPPTER_RENEW_RAW: url, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' })) vi.stubEnv(k, v);
   // This build came with one more agent, in its first version.
-  layBody(rapp); const from = join(home, 'build'); mkdirSync(from);
-  writeFileSync(join(from, 'greet_agent.py'), agent('Greet', 'one')); layBody(rapp, from);
-  repo = { 'greet_agent.py': agent('Greet', 'one') };
+  layBody(rapp); mkdirSync(build()); git('init', '-q', '-b', 'main'); start(publish({ 'greet_agent.py': agent('Greet', 'one') }));
   agents = new Map();
 });
 afterEach(async () => { vi.unstubAllEnvs(); await new Promise(done => server.close(done)); rmSync(home, { recursive: true, force: true }); });
 
-it('a newer file in the repository answers the next message, in the copy that runs, and a restart keeps it', async () => {
-  settings({ mode: 'auto' });
+it('a newer file in the repository answers the next message, in the copy that runs, and only a newer build changes it again', async () => {
+  settings({ agents: 'auto' });
+  const one = git('rev-parse', 'main');
   expect(await next('Greet')).toBe('one');
-  expect(await renew(rapp, START, true)).toEqual([]);
-  repo = { 'greet_agent.py': agent('Greet', 'two'), 'brand_new_agent.py': agent('BrandNew', 'hello') };
-  expect(await renew(rapp, START + HOUR / 2, true)).toEqual([]); // Not yet time to look.
+  expect(await look(START)).toEqual([]);
+  const two = publish({ 'greet_agent.py': agent('Greet', 'two') });
+  publish({ 'greet_agent.py': agent('Greet', 'three'), 'brand_new_agent.py': agent('BrandNew', 'hello') });
+  expect(await look(START + HOUR / 2)).toEqual([]); // Not yet time to look.
   expect(await next('Greet')).toBe('one');
-  expect(await renew(rapp, START + HOUR, true)).toEqual([]);
-  expect(await next('Greet')).toBe('two');
+  expect(await look(START + HOUR)).toEqual([]);
+  expect(await next('Greet')).toBe('three');
   expect(await next('BrandNew')).toBe('hello');
   expect(await listOpen()).toEqual([]);
-  layBody(rapp, join(home, 'build')); // It starts again, from the build that holds the first version.
-  expect(await next('Greet')).toBe('two');
-  writeFileSync(join(home, 'build', 'greet_agent.py'), agent('Greet', 'three')); layBody(rapp, join(home, 'build')); // And a newer build goes on from there.
-  expect(await next('Greet')).toBe('three');
+  for (const older of [one, two]) { start(older); expect(await next('Greet')).toBe('three'); } // Also one that lies between.
+  start(publish({ 'greet_agent.py': agent('Greet', 'four') }));
+  expect(await next('Greet')).toBe('four');
 }, 60_000);
 
-it('one card asks for each set, a no holds, and Always is kept', async () => {
-  repo['greet_agent.py'] = agent('Greet', 'two');
-  expect(await renew(rapp, START, true)).toEqual(['Waiting for your answer: newer agents']);
+it('one card asks for each set, a no outlives its card, and Always counts once', async () => {
+  settings({ mode: 'auto' }); // A yes to builds is none to this.
+  publish({ 'greet_agent.py': agent('Greet', 'two') });
+  expect(await look(START)).toEqual(['Waiting for your answer: newer agents']);
   const [card] = await listOpen();
   expect(card.title).toMatch(/No restart/); expect(await next('Greet')).toBe('one');
-  await answer(card.id, 2, 'cli');
-  expect(await renew(rapp, START + 60_000, true)).toEqual([]);
-  expect(await renew(rapp, START + 7 * HOUR, true)).toEqual([]);
+  down = true; expect((await look(START + 7 * HOUR)).join()).toMatch(/check the network/); expect(await listOpen()).toHaveLength(1); down = false;
+  settings({ mode: 'off' }); await look(START + 7 * HOUR); expect(await listOpen()).toEqual([]);
+  settings({}); await look(START + 14 * HOUR); await answer((await listOpen())[0].id, 2, 'cli');
+  expect(await look(START + 14 * HOUR + 60_000)).toEqual([]);
+  await prune(0); expect(await look(START + 21 * HOUR)).toEqual([]);
   expect(await listOpen()).toEqual([]); expect(await next('Greet')).toBe('one');
-  repo['greet_agent.py'] = agent('Greet', 'three');
-  await renew(rapp, START + 14 * HOUR, true);
-  await answer((await listOpen())[0].id, 3, 'cli');
-  await renew(rapp, START + 14 * HOUR + 60_000, true);
+  // One of this set can be used and one cannot, so it stays on offer.
+  publish({ 'greet_agent.py': agent('Greet', 'three'), 'broken_agent.py': 'def (' });
+  await look(START + 28 * HOUR); await answer((await listOpen())[0].id, 3, 'cli');
+  expect((await look(START + 28 * HOUR + 60_000)).join()).toMatch(/broken/);
   expect(await next('Greet')).toBe('three');
-  expect(JSON.parse(readFileSync(join(rapp, 'config.json'), 'utf8')).update).toEqual({ agents: 'auto' });
+  const now = () => (JSON.parse(readFileSync(join(rapp, 'config.json'), 'utf8')) as { update: object }).update;
+  expect(now()).toEqual({ agents: 'auto' });
+  publish({ 'greet_agent.py': agent('Greet', 'four') }); await look(START + 35 * HOUR); expect(await next('Greet')).toBe('four');
+}, 60_000);
+
+it('Always, once taken back by hand, stays taken back while the same set is on offer', async () => {
+  publish({ 'broken_agent.py': 'def (' });
+  await look(START); await answer((await listOpen())[0].id, 3, 'cli'); await look(START + 60_000);
+  expect(readFileSync(join(rapp, 'config.json'), 'utf8')).toMatch(/auto/);
+  settings({ agents: 'ask' }); await look(START + 7 * HOUR); await look(START + 14 * HOUR);
+  expect(readFileSync(join(rapp, 'config.json'), 'utf8')).not.toMatch(/auto/);
 }, 60_000);
 
 it('what is broken, damaged on the way, changed here or taken out here is left alone', async () => {
-  settings({ mode: 'auto' });
-  const first = read('greet_agent.py');
+  settings({ agents: 'auto' });
+  const first = read('greet_agent.py'), good = agent('Greet', 'two');
   const bad: [string, string | undefined, RegExp][] = [['def (', undefined, /cannot be read/], ['import no_such_thing_x\n', undefined, /no_such_thing_x/],
-    [agent('Other', 'x'), undefined, /missing from it/], [agent('Greet', 'two'), agent('Greet', 'evil'), /not what the repository lists/]];
+    [agent('Other', 'x'), undefined, /missing from it/], [good, agent('Greet', 'evil'), /not what the repository lists/],
+    [good.replace('"type": "object"', '"type": "array"'), undefined, /not an object schema/], [good + good.replace('class A', 'class B'), undefined, /two agents/], [good.replace('"description": "x"', '"description": " "'), undefined, /what it does/]];
   for (const [n, [text, arrives, why]] of bad.entries()) {
-    repo['greet_agent.py'] = text; if (arrives) sent['greet_agent.py'] = arrives;
-    expect((await renew(rapp, START + n * HOUR, true)).join()).toMatch(why);
+    publish({ 'greet_agent.py': text }); if (arrives) sent['greet_agent.py'] = arrives; else sent = {};
+    expect((await look(START + n * HOUR)).join()).toMatch(why);
     expect(read('greet_agent.py')).toBe(first);
   }
-  sent = {}; repo['greet_agent.py'] = agent('Greet', 'two');
-  writeFileSync(at('greet_agent.py'), agent('Greet', 'mine'));
-  expect(await renew(rapp, START + 9 * HOUR, true)).toEqual([]);
-  expect(await next('Greet')).toBe('mine');
+  // A Renew that cannot go back would be the last one.
+  const renews = read('renew_agent.py'); publish({ 'greet_agent.py': first, 'renew_agent.py': renews.replace('def back(', 'def gone(') });
+  expect((await look(START + 10 * HOUR)).join()).toMatch(/renew/); expect(read('renew_agent.py')).toBe(renews);
+  // Saved, or taken out, while the newer one is on its way and tried.
+  publish({ 'renew_agent.py': renews });
+  meanwhile = () => setTimeout(() => writeFileSync(at('greet_agent.py'), agent('Greet', 'mine')), 20);
+  publish({ 'greet_agent.py': `import time\ntime.sleep(1)\n${good}` });
+  expect((await look(START + 12 * HOUR)).join()).toMatch(/changed here just now/);
+  meanwhile = undefined; expect(await next('Greet')).toBe('mine');
+  expect(await look(START + 14 * HOUR)).toEqual([]); expect(await next('Greet')).toBe('mine');
   unlinkSync(at('greet_agent.py'));
-  expect(await renew(rapp, START + 18 * HOUR, true)).toEqual([]);
+  expect(await look(START + 18 * HOUR)).toEqual([]);
   expect(existsSync(at('greet_agent.py'))).toBe(false);
-}, 60_000);
+}, 90_000);
 
-it('in a chat a person says yes on a card, and can go back; what they went back from is not offered again', async () => {
-  repo['greet_agent.py'] = agent('Greet', 'two');
-  await takeInPython(agents);
-  const ask = async (args: object) => JSON.parse(await agents.get('Renew')!.perform({ ...args })) as { message: string; approval?: string; out?: string[] };
-  const yes = async (args: object) => { expect((await ask(args)).approval).toBe('pending'); await answer((await listOpen())[0].id, 1, 'cli'); return ask(args); };
-  expect((await ask({ action: 'look' })).out).toEqual(['greet_agent.py']);
+it('in a chat a person says yes on a card, and can go back; what they went back from stays away, also with a build', async () => {
+  const two = publish({ 'greet_agent.py': agent('Greet', 'two'), 'brand_new_agent.py': agent('BrandNew', 'hello') });
+  expect((await ask({ action: 'look' })).out).toEqual(['brand_new_agent.py', 'greet_agent.py']);
   expect((await ask({ action: 'take', approved: 'x' })).approval).toBe('pending'); // A model cannot say yes.
   expect((await yes({ action: 'take' })).message).toMatch(/without a restart/);
-  expect(await next('Greet')).toBe('two');
+  expect(await next('Greet')).toBe('two'); start(two);
   expect((await yes({ action: 'back' })).message).toMatch(/Back to the versions/);
-  expect(await next('Greet')).toBe('one');
+  expect(await next('Greet')).toBe('one'); expect(await next('BrandNew')).toBeUndefined();
+  start(two); expect(await next('Greet')).toBe('one'); expect(await next('BrandNew')).toBeUndefined();
   expect((await ask({ action: 'look' })).out).toEqual([]);
+  publish({ 'greet_agent.py': agent('Greet', 'three') }); expect((await ask({ action: 'look' })).out).toEqual(['greet_agent.py']);
+}, 90_000);
+
+it('cut off between the file and the note, it is still known as put in and not as changed here', async () => {
+  settings({ agents: 'auto' }); publish({ 'greet_agent.py': agent('Greet', 'two') });
+  const before = read('laid.json'); await look(START); writeFileSync(at('laid.json'), before);
+  publish({ 'greet_agent.py': agent('Greet', 'three') }); await look(START + HOUR);
+  expect(await next('Greet')).toBe('three');
+  writeFileSync(at('laid.json'), before); start(publish({ 'greet_agent.py': agent('Greet', 'four') })); expect(await next('Greet')).toBe('four');
 }, 60_000);
 
-it('nothing is looked for where the owner keeps new things out, or in a copy run from source', async () => {
-  for (const [update, installed] of [[{ mode: 'off' }, true], [{ mode: 'auto', onlyProven: true }, true], [{ mode: 'auto', channel: 'stable' }, true], [{ agents: 'off' }, true], [{ mode: 'auto' }, false]] as const) {
-    settings(update); expect(await renew(rapp, START, installed)).toEqual([]);
+it('line ends as Git for Windows writes them are no other version', async () => {
+  const crlf = agent('Greet', 'one').replaceAll('\n', '\r\n');
+  writeFileSync(join(build(), 'greet_agent.py'), crlf); layBody(rapp, build()); expect(read('greet_agent.py')).toBe(agent('Greet', 'one'));
+  writeFileSync(at('greet_agent.py'), crlf); writeFileSync(at('laid.json'), JSON.stringify({ ...JSON.parse(read('laid.json')) as object, 'greet_agent.py': createHash('sha256').update(crlf).digest('hex') }));
+  expect(await look(START)).toEqual([]); expect(await listOpen()).toEqual([]);
+}, 60_000);
+
+it('nothing is looked for where the owner keeps new things out, or in a copy run from source or with its own commits', async () => {
+  for (const [update, installed] of [[{ mode: 'off' }, true], [{ mode: 'auto', onlyProven: true }, true], [{ mode: 'auto', channel: 'stable' }, true], [{ agents: 'off' }, true], [{ agents: 'auto' }, false]] as const) {
+    settings(update); expect(await look(START, installed)).toEqual([]);
   }
+  settings({ agents: 'auto' }); git('update-ref', 'refs/remotes/origin/main', 'main'); publish({ 'greet_agent.py': agent('Greet', 'mine') });
+  expect(await renew(rapp, START, true, build())).toEqual([]);
   expect(asked).toEqual([]);
-});
+  git('update-ref', 'refs/remotes/origin/main', 'main'); await renew(rapp, START + HOUR, true, build()); expect(asked).not.toEqual([]);
+}, 60_000);

@@ -1,6 +1,7 @@
 """Renew: newer agent files from the project's repository, in use at the next message. Nothing restarts, and it needs no model."""
 import ast
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -29,9 +30,11 @@ API = os.environ.get("OPENRAPPTER_RENEW_API", "https://api.github.com")  # Anoth
 RAW = os.environ.get("OPENRAPPTER_RENEW_RAW", "https://raw.githubusercontent.com")
 NAME = re.compile(r"[A-Za-z]\w*_agent\.py")
 MOST = 1024 * 1024
-# A run of its own, with the names an agent file imports: what does not load, or has no agent in it, is never put in place.
+TROUBLE = (OSError, ValueError, KeyError, TypeError, http.client.HTTPException)  # No network, a line cut off, or an answer that is none.
+# A run of its own, with the names an agent file imports, and the rules of python-host.ts (load) and BasicAgent.ts (unfit): what
+# OpenRappter would set aside is never put in place. Renew itself also has to answer, or nothing could go back any more.
 TRIAL = """
-import json, os, sys, types
+import inspect, json, os, re, sys, types
 class BasicAgent:
     def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata
 for name in ("agents", "agents.basic_agent", "basic_agent"):
@@ -40,8 +43,24 @@ for name in ("agents", "agents.basic_agent", "basic_agent"):
 module = sys.modules["trial"] = types.ModuleType("trial")
 module.__file__ = os.path.abspath(sys.argv[1])
 exec(compile(sys.stdin.buffer.read(), sys.argv[1], "exec"), module.__dict__)
-found = [kind() for key, kind in list(vars(module).items()) if isinstance(kind, type) and kind.__module__ == "trial" and key != "BasicAgent" and callable(getattr(kind, "perform", None))]
-print("\\n" + json.dumps(sorted(a.name for a in found if a.metadata["description"])), flush=True)
+found = {}
+for key, kind in list(vars(module).items()):
+    if not (isinstance(kind, type) and kind.__module__ == "trial" and callable(getattr(kind, "perform", None))) or key.startswith("_") or key == "BasicAgent" or inspect.isabstract(kind): continue
+    agent = kind()
+    name, about = str(getattr(agent, "name", key)), agent.metadata
+    if name in found and type(found[name]) is not kind: sys.exit("two agents in it are called " + name)
+    if not isinstance(about, dict) or not re.fullmatch("[A-Za-z0-9_-]{1,64}", str(about.get("name"))): sys.exit("its name is not one word of letters and digits")
+    if not isinstance(about.get("description"), str) or not about["description"].strip(): sys.exit("it does not say what it does (description)")
+    takes = about.get("parameters")
+    if takes is not None and (not isinstance(takes, dict) or takes and takes.get("type") != "object"): sys.exit("its parameters are not an object schema")
+    json.dumps(about)
+    found[name] = agent
+if "Renew" in found:
+    os.makedirs("body")
+    with open("body/laid.json", "w") as f: f.write("{}")
+    os.environ["AGENTS_PATH"] = os.path.abspath("agents")
+    if json.loads(found["Renew"].perform(action="back"))["status"] != "success" or not {"take", "back"} <= set(found["Renew"].metadata["asks_first"]): sys.exit("it could not go back")
+print("\\n" + json.dumps(sorted(found)), flush=True)
 os._exit(0)
 """
 
@@ -55,7 +74,8 @@ def sha(data):
 
 
 def blob(data):
-    """Git's own name for these bytes: what the list of the commit says a file is."""
+    """Git's own name for these bytes: what the list of the commit says a file is. Git for Windows can have written the line ends its own way."""
+    data = data.replace(b"\r\n", b"\n")
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
@@ -104,15 +124,21 @@ def trial(name, data):
 
 
 class Body:
-    """The folder that OpenRappter reads anew for every message, and its two notes: what was laid down, and what came in here since."""
+    """The folder that OpenRappter reads anew for every message, and its two notes: laid.json says what was laid down, fresh.json what came in here
+    since. For each file that is `from`, the commit it came from; `put`, the last bytes meant for it; `refused` and `left`, what the person went
+    back from, as git and as sha256 name it; and `back`, whether there is something to go back to."""
     def __init__(self):
         home = Path(os.environ["AGENTS_PATH"]).parent if os.environ.get("AGENTS_PATH") else Path(os.environ.get("OPENRAPPTER_HOME") or Path.home() / ".openrappter")
         self.dir = home / "body"
-        self.laid = json.loads((self.dir / "laid.json").read_text(encoding="utf-8"))
+        self.laid, self.fresh = self.read("laid.json"), self.read("fresh.json", {})
+
+    def read(self, note, none=None):
         try:
-            self.fresh = json.loads((self.dir / "fresh.json").read_text(encoding="utf-8"))
+            return json.loads((self.dir / note).read_text(encoding="utf-8"))
         except FileNotFoundError:
-            self.fresh = {}
+            if none is None:
+                raise
+            return none
 
     def has(self, name):
         try:
@@ -120,10 +146,30 @@ class Body:
         except FileNotFoundError:
             return None
 
-    def note(self):
-        # fresh.json first: cut off in between, a file counts as changed here and stays, which loses nothing.
-        put(self.dir / "fresh.json", (json.dumps(self.fresh, indent=2) + "\n").encode())
-        put(self.dir / "laid.json", (json.dumps(self.laid, indent=2) + "\n").encode())
+    def ours(self, name, here):
+        """As it was laid down or put in, and so not the person's work. Cut off between file and note, `put` still knows it."""
+        return here is not None and sha(here) in (self.laid.get(name), self.fresh.get(name, {}).get("put"))
+
+    def note(self, file, name, value):
+        # Read anew: a start of OpenRappter can have laid down another file meanwhile.
+        notes = self.read(file, {})
+        notes[name] = value
+        if value is None:
+            del notes[name]
+        put(self.dir / file, (json.dumps(notes, indent=2) + "\n").encode())
+        setattr(self, file[:-5], notes)
+
+    def set(self, name, was, data, about):
+        """Puts these bytes in place of `was`, or takes the file out, unless somebody worked on it meanwhile."""
+        self.note("fresh.json", name, {**self.fresh.get(name, {}), **about, "put": sha(data) if data is not None else None})
+        if self.has(name) != was:
+            return False
+        if data is None:
+            (self.dir / name).unlink()
+        else:
+            put(self.dir / name, data)
+        self.note("laid.json", name, sha(data) if data is not None else None)
+        return True
 
     def news(self):
         """-> (commit, {name: git's name for the newer bytes}, [names that were changed or taken out here])"""
@@ -138,7 +184,7 @@ class Body:
             here = self.has(name)
             if here is not None and blob(here) == f["sha"] or f["sha"] in self.fresh.get(name, {}).get("refused", []):
                 continue
-            if name in self.laid and (here is None or sha(here) != self.laid[name]) or name not in self.laid and here is not None:
+            if (here is not None or name in self.laid) and not self.ours(name, here):
                 own.append(name)
             else:
                 out[name] = f["sha"]
@@ -170,7 +216,7 @@ class RenewAgent(BasicAgent):
             return self.back(body, approved)
         try:
             commit, out, own = body.news()
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except TROUBLE as e:
             return answer(f"I could not look in the repository: {e}. Nothing changed.", "error")
         stays = f" Changed or taken out here, so left alone: {called(own)}." if own else ""
         if not out:
@@ -180,7 +226,7 @@ class RenewAgent(BasicAgent):
             return answer(f"Newer in the repository: {called(out)}. No restart is needed: Renew take.{stays}", out=sorted(out), code=code, commit=commit)
         if approved != code:
             return self.ask(f"Take newer versions of {len(out)} agent file{'s' if len(out) > 1 else ''}?",
-                            f"{called(out)}, from {REPO} at {commit[:8]}. Each is tried first. No restart: the next message uses them, and Renew back returns to these.{stays}", code)
+                            f"{called(out)}, from the main branch of {REPO}. Each is tried first. No restart: the next message uses them, and Renew back returns to these.{stays}", code)
         return self.take(body, commit, out)
 
     def ask(self, title, detail, code):
@@ -193,7 +239,7 @@ class RenewAgent(BasicAgent):
         for name, want in sorted(out.items()):
             try:
                 data = fetch(f"{RAW}/{REPO}/{commit}/{FOLDER}/{name}")
-            except (OSError, ValueError) as e:
+            except TROUBLE as e:
                 left.append(f"{called([name])}: {e}")
                 continue
             if blob(data) != want:
@@ -205,39 +251,39 @@ class RenewAgent(BasicAgent):
             if wrong:
                 left.append(f"{called([name])}: {wrong}")
                 continue
-            if old is not None and sha(old) != body.laid.get(name):  # Somebody worked on it in these seconds.
-                left.append(f"{called([name])}: it was changed here just now")
-                continue
-            about = body.fresh.setdefault(name, {})
-            # Those that it takes the place of: a restart must not lay one of them down again (typescript/src/agents/body.ts).
-            about["over"] = [*about.get("over", []), *([sha(old)] if old is not None else [])][-50:]
             if old is not None:
                 put(body.dir / "before" / name, old)
-            about["back"] = old is not None
-            body.laid[name] = sha(data)
-            put(body.dir / name, data)
-            body.note()
+            else:
+                (body.dir / "before" / name).unlink(missing_ok=True)
+            if not body.set(name, old, data, {"from": commit, "back": True}):  # The trial takes seconds, and the person can work on it meanwhile.
+                left.append(f"{called([name])}: it was changed here just now")
+                continue
             took.append(name)
         said = (f"In use from the next message on, without a restart: {called(took)} (from {commit[:8]}). Renew back returns to the versions from before." if took else "Nothing was put in.") \
             + ("\nLeft as they were:\n- " + "\n- ".join(left) if left else "")
         return answer(said, "success" if took else "error", took=took, left=len(left))
 
     def back(self, body, approved):
-        can = {n: sha(old) for n, about in body.fresh.items() if about.get("back") and (body.has(n) is not None) and sha(body.has(n)) == body.laid.get(n)
-               for old in [self.kept(body, n)] if old is not None}
+        can = {}
+        for name, about in body.fresh.items():
+            here, old = body.has(name), self.kept(body, name)
+            if about.get("back") and body.ours(name, here) and here != old:
+                can[name] = (here, old)
         if not can:
             return answer("There is no version from before to go back to.")
-        code = sha(json.dumps([can, {n: body.laid[n] for n in can}], sort_keys=True).encode())[:16]
+        new = [n for n, (_, old) in can.items() if old is None]
+        code = sha(json.dumps({n: [sha(here), old and sha(old)] for n, (here, old) in can.items()}, sort_keys=True).encode())[:16]
         if approved != code:
-            return self.ask(f"Go back to the earlier version of {len(can)} agent file{'s' if len(can) > 1 else ''}?", f"{called(can)}. The newer ones are not offered again; later ones are.", code)
-        for name in can:
-            old, now, about = self.kept(body, name), body.has(name), body.fresh[name]
-            about["refused"] = [*about.get("refused", []), blob(now)][-50:]
-            about["back"], about["over"] = False, [h for h in about.get("over", []) if h != sha(old)]
-            body.laid[name] = sha(old)
-            put(body.dir / name, old)
-            body.note()
-        return answer(f"Back to the versions from before, from the next message on: {called(can)}.")
+            return self.ask(f"Go back to the earlier version of {len(can)} agent file{'s' if len(can) > 1 else ''}?",
+                            f"{called(can)}. {f'New, and so taken out: {called(new)}. ' if new else ''}The newer ones are not offered again; later ones are.", code)
+        done = []
+        for name, (here, old) in can.items():
+            about = body.fresh[name]
+            refused = {"refused": [*about.get("refused", []), blob(here)][-50:], "left": [*about.get("left", []), sha(here)][-50:]}
+            if body.set(name, here, old, refused):
+                body.note("fresh.json", name, {**body.fresh[name], "back": False})
+                done.append(name)
+        return answer(f"Back to the versions from before, from the next message on: {called(done)}." if done else "They were changed here just now, so I left them.")
 
     def kept(self, body, name):
         try:

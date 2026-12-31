@@ -283,8 +283,17 @@ describe('a reminder', () => {
     await say('cancel all timers'); expect(left()).toEqual(['call Sam', 'call the bank']);
     await askedIn.run(kim, async () => { await say('delete all reminders'); }); // Another chat has none of these.
     expect(left()).toEqual(['call Sam', 'call the bank']);
-    for (const words of ['delete all reminders from the code', 'remove all the reminder emails', 'do not delete all reminders']) expect(await say(words), words).toBeUndefined();
+    for (const words of ['delete all reminders from the code', 'remove all the reminder emails', 'do not delete all reminders', 'stop all reminders for an hour', 'turn off all timers for today']) expect(await say(words), words).toBeUndefined();
+    expect(await say('delete all reminders?')).toContain('Which one?'); expect(left()).toEqual(['call Sam', 'call the bank']);
     await say('cancel all reminders about the bank'); expect(left()).toEqual(['call Sam']);
+    // Who sits at the command line sees those of every chat, and takes only their own away with one sentence.
+    await askedIn.run(kim, async () => { await say('remind me tomorrow at 9 to feed the cat'); });
+    const jobs = scheduler.jobs; scheduler.jobs = undefined;
+    try {
+      expect(await say('delete all reminders')).toMatch(/^I will not remind you of that: call Sam\nOne was set in another chat and stays\./);
+      expect(await say('delete all reminders')).toMatch(/^Nothing was taken away\.\nOne was/);
+    } finally { scheduler.jobs = jobs; }
+    expect(left()).toEqual(['feed the cat']);
   });
 
   it('sets and cancels a timer in plain words, and takes nothing away that is not certain', async () => {

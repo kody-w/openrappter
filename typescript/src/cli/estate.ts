@@ -38,7 +38,7 @@ export function told(p: Plan, all = false): string {
   lines.push('', 'They would become these rappters:');
   for (const r of p.rappters) {
     const more = r.agents.length - MOST_TOOLS;
-    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand, ${more} kept beside them)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
+    lines.push(`  ${r.emoji} ${r.name}: ${many(r.agents.length, 'agent')}${more > 0 ? ` (the newest ${MOST_TOOLS} at hand; it finds the other ${more} when it needs one)` : ''} and ${many(r.skills.length, 'skill')}, for ${r.what}`);
     if (all) for (const f of [...r.agents, ...r.skills]) lines.push(`      ${f.name}  ${where(f)}`);
   }
   if (s.closed) lines.push('', `${many(s.closed, 'folder')} could not be read, so what is in there is not in this list.`);
@@ -260,9 +260,14 @@ export function registerEstateCommand(program: Command): void {
       const unless = (l: string[]) => l.length === 1 && l[0] === 'none' ? [] : l.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
       // A limit on a tool that is spelled wrong would hold nothing back, and nobody would know.
       const tools = [...(o.without ? unless(o.without) : []), ...(o.askFirst ? unless(o.askFirst) : [])].filter(t => t !== EVERYBODY);
+      if (o.askFirst && unless(o.askFirst).some(t => t.toLowerCase() === 'beside')) throw new Error('To look for a tool asks for nothing: what is used there does. To turn it off: --without Beside.');
       if (tools.length) {
-        const has = new Set(['Skill', 'HandOff']);
-        for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) for (const [key, a] of await agentsIn(c.agentsDir)) has.add(a.metadata.name ?? key);
+        const has = new Set(['Skill', 'HandOff']), { besideIn } = await import('../estate/beside-agent.js');
+        for (const c of mine) if ((!id || id === EVERYBODY || c.id === id) && c.agentsDir) {
+          const beside = besideIn(c.agentsDir, homeDir());
+          if (beside.files.length) has.add('Beside');
+          for (const agents of [await agentsIn(c.agentsDir), await agentsIn(beside.folder, beside.files)]) for (const [key, a] of agents) has.add(a.metadata.name ?? key);
+        }
         for (const c of mine) if (!id || id === EVERYBODY || c.id === id) c.agents?.forEach(a => has.add(a));
         // One that names no agents has all of them.
         if (mine.some(c => (!id || id === EVERYBODY || c.id === id) && !c.agentsDir && !c.skillsDir && !c.agents)) {

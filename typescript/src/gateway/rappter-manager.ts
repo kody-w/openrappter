@@ -25,7 +25,7 @@ import { HOME_DIR } from '../env.js';
 import { chosen, split } from './senses.js';
 import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from './limits.js';
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
-import { howTo, plainly, readable } from './plain.js';
+import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -173,6 +173,8 @@ export type SoulSummoner = (params: SummonParams, chain: string[]) => Promise<Su
 
 /** Maximum soul-to-soul summon nesting (root invoke = depth 1). */
 export const MAX_SOUL_SUMMON_DEPTH = 3;
+/** So many of the tools that lie beside a rappter come along because it used them lately. */
+const MOST_LATELY = 12;
 
 /** The sign-in and the model that the main chat has now. A rappter that thinks uses the same. */
 export type ThinksWith = () => { githubToken?: string; model?: string; waits?: Asker['waits'] };
@@ -276,8 +278,15 @@ export class RappterSoul {
 
   /** Answer as the chat does: the model reads the question and calls what it needs of this rappter's own agents and skills. */
   private async think(message: string, start: number, chain: string[], sessionId?: string): Promise<RappterInvokeResult> {
-    const [{ Assistant }, { agentsIn }, { SkillAgent }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js')]);
-    const own = this.config.agentsDir ? await agentsIn(this.config.agentsDir) : new Map<string, BasicAgent>();
+    const [{ Assistant }, { agentsIn }, { SkillAgent }, { BesideAgent, besideIn, namedIn }, { lately, noting }] = await Promise.all([import('../agents/Assistant.js'), import('../agents/python.js'), import('../estate/skill-agent.js'), import('../estate/beside-agent.js'), import('../estate/use.js')]);
+    const { agentsDir } = this.config, beside = agentsDir ? besideIn(agentsDir, this.home) : undefined;
+    const own = agentsDir ? await agentsIn(agentsDir) : new Map<string, BasicAgent>();
+    // What it used lately comes along from what lies beside it. The files stay where they are.
+    const late = beside ? lately(this.home, beside.files, MOST_LATELY) : [];
+    if (late.length) for (const [key, agent] of await agentsIn(beside!.folder, late)) if (!own.has(key) && !['Beside', 'Skill', 'HandOff'].includes(key)) own.set(key, agent);
+    const { basic } = this.traitsNow(), usual = basic && beside && !command(basic, own) ? await namedIn(beside.folder, beside.files, basic) : undefined;
+    if (usual && !own.has(usual.name)) own.set(usual.name, usual);
+    for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
@@ -285,6 +294,12 @@ export class RappterSoul {
     // Only to those that are here, and never back to one that is waiting for this answer.
     const ways = (traits.handoffs ?? []).filter(way => !chain.includes(way.to) && this.isHere(way.to));
     const handOff = ways.length ? new HandOffAgent(ways, (to, question) => this.handOver(to, question, chain)) : undefined;
+    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
+    const did: { tool: string; result: string }[] = [];
+    const counted = (agents: Map<string, BasicAgent>) => new Map([...agents].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
+      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
+      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
+    } } }) as BasicAgent]));
     const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
     const name = traits.name ?? this.config.name, character = { name, character: inWords({ ...traits, handoffs: ways }), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
@@ -297,12 +312,10 @@ export class RappterSoul {
       if (githubToken !== undefined && githubToken !== thinker.getGithubToken()) thinker.setGithubToken(githubToken);
     }
     const { modelUnavailable } = await import('./later.js');
-    // What the model has done in this turn. When it goes away in the middle, none of that is done a second time.
-    const did: { tool: string; result: string }[] = [];
-    thinker.setAgents(new Map([...tools].map(([key, agent]) => [key, Object.create(agent, { execute: { value: async (kwargs: Record<string, unknown> = {}) => {
-      const mine = { tool: agent.metadata.name, result: 'It began, and I do not know whether it was finished.' }; did.push(mine);
-      try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
-    } } }) as BasicAgent])));
+    // To look among the others is no work and asks for nothing: what is found there does. Without a model it is not there, for it takes thinking.
+    // It knows also those that came along, so that what worked once works again.
+    const looks = beside?.files.length ? kept(new Map<string, BasicAgent>([['Beside', new BesideAgent(beside.folder, beside.files, agents => counted(within(noting(agents, this.home), traits.limits, this.asker)))]]), traits.limits) : [];
+    thinker.setAgents(new Map([...looks, ...counted(tools)]));
     let answered: { content: string; agentLogs: string[] };
     try { answered = await thinker.getResponse(message, undefined, undefined, `rappter:${this.id}:${sessionId ?? randomUUID()}`, asking.getStore()?.signal); }
     catch (error) {

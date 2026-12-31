@@ -692,7 +692,9 @@ mod win {
         /// The keys that are held to talk (senses.rs, `follow_keys`), whether they are this program's, and where the words appear.
         keys: std::sync::mpsc::Sender<(TalkMode, bool)>, mine: bool, line: H, held: bool,
         /// The card its buttons were drawn for.
-        card: Option<openrappter::needs::Need> }
+        card: Option<openrappter::needs::Need>,
+        /// Since when it stands there.
+        came: Option<std::time::Instant> }
     impl App {
         /// Its line, naming the keys only when they are its own: another program may have them.
         fn says(&self, line: &str) -> String { let l = plain(&for_this_device(line)); if self.mine { l } else { l.replace("Hold Ctrl, Alt and Space", "Press Talk") } }
@@ -746,7 +748,9 @@ mod win {
         if std::env::var("OPENRAPPTER_SAY_CARD").is_ok() { println!("card: {:?}: {}", v.posture, v.need.as_ref().map_or_else(|| a.says(&v.line), |n| for_this_device(&n.title))); }
         let keep = typed(a);
         for p in a.parts.drain(..) { unsafe { DestroyWindow(p); } }
-        a.shown = key; a.edit = 0; a.line = 0; a.card = v.need.clone();
+        a.shown = key; a.edit = 0; a.line = 0; 
+        if a.card.as_ref().map(|c| &c.id) != v.need.as_ref().map(|n| &n.id) || unsafe { IsWindowVisible(a.hwnd) } == 0 { a.came = Some(std::time::Instant::now()); }
+        a.card = v.need.clone();
         if v.need.is_none() && !a.open { unsafe { ShowWindow(a.hwnd, SW_HIDE); } return; }
         let mut y = px(20);
         if let Some(n) = &v.need {
@@ -782,6 +786,7 @@ mod win {
 
     /// The card a press is for: the one that was drawn, while it still waits.
     fn on_screen(a: &App) -> Option<openrappter::needs::Need> {
+        if openrappter::steady::unread(a.came.map(|t| t.elapsed())) { return None; }
         let v = a.creature.view();
         openrappter::steady::meant(a.card.as_ref(), v.need.as_ref(), &v.waiting)
     }
@@ -868,7 +873,7 @@ mod win {
             let mine = RegisterHotKey(hwnd, 1, 0x4000 | 2 | 1, 0x20) != 0;
             if !mine { super::log_line("another program has Ctrl, Alt and Space"); }
             if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
-            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false, card: None }); });
+            APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new(), keys, mine, line: 0, held: false, card: None, came: None }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, 0, 0, 0) > 0 {

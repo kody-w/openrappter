@@ -92,12 +92,12 @@ struct App {
     /// U1 (steady.rs): the card on screen, when the person last acted, and swaps held back until they act.
     steady: Steady,
     /// The one chat window (chat.rs, ui/chat.html) once opened, and how many finished items wait in its inbox.
-    chat: Option<ChatWin>, chat_badge: usize, chat_seen: Vec<String>,
+    chat: Option<ChatWin>, chat_card: Option<openrappter::needs::Need>, chat_badge: usize, chat_seen: Vec<String>,
     /// The opening (opening.rs, ui/opening.html): how far it got, its window and its tile.
     opening: opening::State,
 }
 #[derive(Default)]
-struct Steady { shown_need: Option<String>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
+struct Steady { shown_need: Option<String>, came: Option<Instant>, card: Option<openrappter::needs::Need>, acted: Option<Instant>, held: usize, held_key: String, health: Option<openrappter::steady::Health>, health_at: Option<Instant> }
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -400,15 +400,20 @@ fn chat_hide(a: &App) {
     if !a.panel.isVisible() && openrappter::no_ui::allowed() { NSApplication::sharedApplication(mtm()).hide(None); }
 }
 
+/// What `chat_now` last told the page. Forgotten when the page says hello: one that was not loaded yet heard nothing.
+static TOLD: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
 /// What it is doing and the card that asks, for the window: told only when it changes.
-fn chat_now(a: &App) {
-    static TOLD: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
-    let front = chat_window(a).is_some_and(|w| w.isVisible() && w.isKeyWindow());
+fn chat_now(a: &mut App) {
+    let (seen, front) = chat_window(a).map_or((false, false), |w| (w.isVisible(), w.isVisible() && w.isKeyWindow()));
     CHAT_FRONT.store(front, std::sync::atomic::Ordering::SeqCst);
-    let v = a.creature.view();
+    let mut v = a.creature.view();
+    // As in the small window: the card they look at stays while it waits, and the steps of a sign-in follow in its place.
+    openrappter::steady::keep(&mut v, a.chat_card.as_ref(), seen);
     let state = match v.posture { Posture::Listening => "listening", Posture::Thinking => "thinking", Posture::Speaking => "speaking", _ => "awake" };
     // A suggestion stays out of the talk; it is in the dino's box when the person looks there.
-    let need = v.need.filter(|n| !n.is_quiet()).map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>()}));
+    a.chat_card = v.need.filter(|n| !n.is_quiet());
+    let need = a.chat_card.as_ref().map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>()}));
     let now = (openrappter::chat::event_script(&serde_json::json!({"type": "now", "state": state})), openrappter::chat::event_script(&serde_json::json!({"type": "need", "need": need})));
     let Ok(mut told) = TOLD.lock() else { return };
     if told.0 != now.0 { chat_js(a, &now.0); }
@@ -429,6 +434,7 @@ fn chat_js(a: &App, js: &str) { if let Some(c) = &a.chat { let _ = c.eval(js); }
 /// One message from ui/chat.html: thread_bridge.rs decides, the face only does what it is told.
 fn chat_msg(a: &mut App, raw: &str) {
     use openrappter::thread_bridge::Effect;
+    if serde_json::from_str::<serde_json::Value>(raw).is_ok_and(|m| m["t"] == "hello") { if let Ok(mut t) = TOLD.lock() { *t = Default::default(); } }
     for e in openrappter::thread_bridge::handle(&creature_home(), raw) {
         match e {
             Effect::Js(js) => chat_js(a, &js),
@@ -460,7 +466,8 @@ fn chat_msg(a: &mut App, raw: &str) {
                 chat_job(openrappter::thread_bridge::say_over(senses, creature_home(), words, id));
             }
             Effect::Answer { need, label } => {
-                if let Some(n) = a.creature.view().need.filter(|n| n.id == need) {
+                let v = a.creature.view();
+                if let Some(n) = openrappter::steady::meant(a.chat_card.as_ref(), v.need.as_ref(), &v.waiting).filter(|n| n.id == need) {
                     if let Some(o) = n.opts.iter().find(|o| o.label == label).cloned() { answer_need(a, &n, &o); }
                 }
             }
@@ -1091,7 +1098,9 @@ fn refresh(a: &mut App, focus: bool) {
         held_back(a, &next);
         return;
     }
-    a.steady.shown_need = next; a.steady.card = v.need.clone().filter(|_| a.perm.is_none()); // A permission is drawn over it.
+    let card = v.need.clone().filter(|_| a.perm.is_none());   // A permission is drawn over it.
+    if a.steady.card.as_ref().map(|c| &c.id) != card.as_ref().map(|c| &c.id) || !a.panel.isVisible() { a.steady.came = Some(Instant::now()); }
+    a.steady.shown_need = next; a.steady.card = card;
     // What they are typing: in the box itself while that is on the screen, else what the drawn card told of each letter.
     let seen = a.input.as_ref().filter(|t| t.window().is_some()).map(|t| t.stringValue().to_string());
     if let Some(t) = seen { a.draft = t; }
@@ -1857,6 +1866,7 @@ fn send_steer(a: &mut App, words: &str) {
 /// U1: the card on screen may have been handled elsewhere while it was held; its buttons never answer the next one.
 /// None (and the next card shown) when that happened.
 fn on_screen(a: &mut App) -> Option<openrappter::needs::Need> {
+    if openrappter::steady::unread(a.steady.came.map(|t| t.elapsed())) { println!("pressed as {:?} came: not taken", a.steady.shown_need); return None; }
     let v = a.creature.view();
     let card = openrappter::steady::meant(a.steady.card.as_ref(), v.need.as_ref(), &v.waiting);
     if card.is_none() && a.steady.shown_need.is_some() {
@@ -2098,7 +2108,7 @@ fn prove(a: &mut App) {
         if let Some(n) = &v.need {
             let at = *a.proof.card_at.get_or_insert_with(Instant::now);
             if !a.proof.told && at.elapsed().as_secs_f64() > 0.5 { println!("card: {}", n.title); tell_where(a); a.proof.told = true; }
-            if !a.proof.pressed && at.elapsed().as_secs_f64() > a.proof.hold {
+            if !a.proof.pressed && at.elapsed().as_secs_f64() > a.proof.hold.max(0.6) {   // As late as a person: a card that has just come takes no press.
                 if let (Some(w), true) = (a.proof.steer.clone(), n.steer.is_some()) { send_steer(a, &w); a.proof.pressed = true; }
                 else if let Some(i) = n.opts.iter().position(|o| o.label == p) { choose(a, i as isize); a.proof.pressed = true; }
             }
@@ -2247,7 +2257,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_badge: 0, chat_seen: vec![], opening: opening::State::load(&root) }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, pinned: false, rec_saved: None, rec_seen: (None, 0, (-1, -1)), web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new(), pops: Default::default(), wins: vec![], closing: vec![], steady: Default::default(), chat: None, chat_card: None, chat_badge: 0, chat_seen: vec![], opening: opening::State::load(&root) }));
     // The very first launch of a new install is the opening's (mac_opening.rs, `first`); it opens when the app is ready.
     // Where nothing may surface, the welcome waits in the card as before.
     if !openrappter::no_ui::allowed() && openrappter::onboard::first_launch(&creature_home()) { println!("first launch: the welcome is waiting"); }

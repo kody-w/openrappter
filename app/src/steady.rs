@@ -25,6 +25,13 @@ pub fn meant(shown: Option<&Need>, now: Option<&Need>, waiting: &[String]) -> Op
     shown.filter(|s| now.is_some_and(|n| n.id == s.id) || waiting.contains(&s.id)).cloned()
 }
 
+/// Nobody reads a card in less than this. The page of questions on the dashboard waits as long (waiting.ts).
+pub const UNREAD: Duration = Duration::from_millis(500);
+
+/// Is a press on this card too early to be meant for it? `came` is how long it has been on the screen. The one before it can
+/// be over, or the window can come up, just as the person presses something else in that place.
+pub fn unread(came: Option<Duration>) -> bool { came.is_some_and(|t| t < UNREAD) }
+
 /// What `keep` did: nothing, the card on screen stayed in front of the one that would come, or its next step came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept { No, Stays, GoesOn }
@@ -107,6 +114,11 @@ pub fn note_kept(root: &Path, name: &str, got: Option<&serde_json::Value>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_press_right_after_a_card_came_is_not_meant_for_it() {
+        assert!(unread(Some(Duration::ZERO)) && unread(Some(Duration::from_millis(499))));
+        assert!(!unread(Some(UNREAD)) && !unread(None));
+    }
     #[test]
     fn a_new_card_waits_while_one_is_on_screen() {
         assert!(hold(true, false, false, false, Some("a"), Some("b")));

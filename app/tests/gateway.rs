@@ -182,7 +182,7 @@ fn what_the_gateway_was_told_of_before_is_shown_once() {
 #[test]
 fn switched_off_nothing_goes_there() {
     let r = rig("off", true);
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     assert_eq!(post(r.port, "/chat", json!({"user_input": "hello"})).1["response"], "you said hello");
     assert!(r.seen.lock().unwrap().is_empty());
 }
@@ -193,7 +193,7 @@ fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
     let r = rig("apart", true);
     let old = r.home.join("transcripts/s1.json");
     // From before the switch, a private word in it.
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     post(r.port, "/chat", json!({"user_input": "my password is hunter2-Tr0ub4dor", "session_id": "s1"}));
     let before = std::fs::read(&old).unwrap();
     std::fs::write(r.home.join("settings.json"), r#"{"gateway": true}"#).unwrap();
@@ -207,7 +207,7 @@ fn what_stayed_here_lies_apart_and_the_window_still_shows_the_whole_talk() {
     assert_eq!(std::fs::read(&old).unwrap(), before, "the old file stays as it was");
     for f in std::fs::read_dir(r.home.join("transcripts")).unwrap().flatten() { assert!(!std::fs::read_to_string(f.path()).unwrap().contains("sw0rdfish"), "{:?} is the gateway's", f.path()); }
     // Switched off again, the older talk is all there.
-    std::fs::write(r.home.join("settings.json"), "{}").unwrap();
+    std::fs::write(r.home.join("settings.json"), r#"{"gateway": false}"#).unwrap();
     assert_eq!(transcript::said_before(&r.home, "s1", 40).len(), 2);
 }
 

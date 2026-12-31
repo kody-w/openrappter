@@ -3,9 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    # A save in a room (docs/workrooms.md) changes nothing that runs. It gets no run at all, and not a quick green one: that
-    # would be an answer to scripts/main_is_well.py, and a broken main would look well.
-    paths-ignore: ['rooms/**']
   pull_request:
     branches: [main]
 
@@ -33,10 +30,12 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           only=false
-          if files=$(git diff --name-only --no-renames "$BASE...HEAD") && [ -n "$files" ] && ! grep -qv '^rooms/' <<< "$files"; then only=true; fi
+          # What it would change on main, and what its own branch holds: that can be code which main took and undid since.
+          if files=$(git diff --name-only --no-renames "$BASE...HEAD" && git diff --name-only --no-renames "$BASE...$OWN") && [ -n "$files" ] && ! grep -qv '^rooms/' <<< "$files"; then only=true; fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          OWN: ${{ github.event.pull_request.head.sha }}
 
   # The lineage frames are generated. They must still be whole and still match git, or they mislead whoever reads them.
   # It fetches the RAPP/1 reference, so it stands alone: no other job waits for it.

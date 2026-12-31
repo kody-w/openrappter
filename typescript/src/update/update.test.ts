@@ -95,25 +95,6 @@ describe('self-update', () => {
     expect(await check(home, join(root, 'nowhere'))).toMatchObject({ status: 'no-checkout' });
   });
 
-  it('takes no save in a room for a new build, and still takes what comes after it', async () => {
-    const from = sh(install, 'rev-parse', 'HEAD');
-    commit(origin, 'rooms/one/room.json', '{}');
-    expect(await check(home, install)).toMatchObject({ status: 'current', current: from, target: from, behind: 0 });
-    expect(updateState(home).checked?.newer).toEqual([]);
-    const to = commit(origin, 'typescript/src.txt', 'two');
-    commit(origin, 'rooms/one/files/typescript/src.txt', 'broken');
-    expect(await check(home, install)).toMatchObject({ status: 'behind', target: to });
-    expect(updateState(home).checked?.newer).toEqual([to]);
-    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
-    expect(live()).toBe('two');
-    // Somebody who installs now stands on a save. That is no work of their own, and nothing is missing.
-    const fresh = join(root, 'fresh');
-    execFileSync('git', ['clone', '-q', origin, fresh]);
-    expect(await check(home, fresh)).toMatchObject({ status: 'current', behind: 0 });
-    const next = commit(origin, 'typescript/src.txt', 'three');
-    expect(await check(home, fresh)).toMatchObject({ status: 'behind', target: next, ahead: 0 });
-  });
-
   it('takes away the notices of updates that failed before, once one works, and no question', async () => {
     const put = (title: string, opts: string[], source: string) => create(title, opts, { class: 'other', source, gateway: false }, home);
     await put('Update to build 1111 was undone here', ['Got it'], 'update');

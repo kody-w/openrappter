@@ -13,7 +13,7 @@ raptr update --rollback # return to the build before the last update
 It does what a careful person does by hand, in this order, and stops at the first thing that is not right:
 
 1. Looks for a newer build. A build is always one exact commit: on the `main` channel the newest commit of the public
-   main branch that changed more than [`rooms/`](workrooms.md), on `stable` the newest release tag on it. The app's releases (4.x) lie in the same repository
+   main branch, on `stable` the newest release tag on it. The app's releases (4.x) lie in the same repository
    and are left out.
 2. Leaves a copy with its own commits, or with edits the new build would overwrite, exactly as it is and says so.
    Your work is never reset. Local edits that don't collide are kept as they are.

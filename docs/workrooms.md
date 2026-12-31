@@ -20,17 +20,22 @@ python3 scripts/workroom.py load ../both calmer-card other-room # try two togeth
 python3 scripts/workroom.py unload ../calmer-card               # main again, byte for byte
 ```
 
+What came off a folder stays in git on that computer as `refs/workrooms/...`, also when the room itself is gone.
+
 `rooms/<name>/room.json` says who works there, what was asked, which line of [the product](product.md) it brings closer, and which version of
 each file it began from. `files/` holds only the files that the room changes or adds, whole, where they would lie.
 
 - **Bringing a save to `main`:** a pull request with nothing in it but your room. Its checks look for private text and leave the tests out,
-  so it is quick. It changes nothing that runs, and no copy takes it for a new build.
+  so it is quick. On `main` it is a merge like any other: all tests run, and a copy that
+  follows `main` takes it as its next build, though nothing that runs has changed.
 - **`main` goes on, and so do you:** load again. git merges three ways, and the next save begins from there.
 - **Two that don't go together** are named with the file, while both are still being worked on.
 
 ## The rules
 
-- One room, one worker. To help somebody, open a room of your own and load it with theirs.
+- One room, one worker. A save over a room that somebody else changed meanwhile is refused.
+- A folder with two rooms in it is for trying them together. Nothing can be saved from there; work in a folder with your own room alone.
+- Don't commit or merge in the folder. `load` brings the newest `main`.
 - A room says what was asked. Without that it is not opened.
 - **This repository is public, and so is a room.** Private things don't go into one, not even for a minute.
 - Loading runs nothing. But testing a room runs its code: read a stranger's room before you do.
@@ -43,6 +48,7 @@ A new ability needs none of this. It is one agent.py, loaded and unloaded as it 
 ## What it can't do
 
 - Two rooms can fit line by line and still not work together. Only the tests with both loaded say so.
-- It holds plain files. Links are refused.
+- It holds plain files. Links are refused, and a name that changes only in upper and lower case is not seen on a Mac or on Windows.
+- What git ignores is not saved. `save` names it.
 - Nothing puts a finished room into `main` by itself yet. The plan is one plain program that takes one at a time, over the newest `main`,
   with all tests. That comes after the trial, and only with the owner's yes.

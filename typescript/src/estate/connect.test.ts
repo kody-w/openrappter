@@ -132,3 +132,12 @@ it('sees a table with a note behind it in a file with the line ends of Windows, 
   disconnect(home); expect(text('.codex', 'config.toml')).toContain('# my note\r\n[z]');
   const began = performance.now(); withEntry(`[${' '.repeat(50_000)}x`, start, true); expect(performance.now() - began).toBeLessThan(1000);
 });
+
+it('is not put into Claude Code twice when it is there as a plugin that is on', () => {
+  const plugin = (more: string, on: unknown) => { writeFileSync(at('.claude', 'plugins', 'installed_plugins.json'), `{"plugins": {"openrappter@openrappter": ${more}}}`); writeFileSync(at('.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'openrappter@openrappter': on } })); };
+  writeFileSync(at('.claude.json'), '{"a": 1}'); mkdirSync(at('.claude', 'plugins'), { recursive: true });
+  for (const [more, on] of [['[]', true], ['[{"scope": "project"}]', true], ['[{"scope": "user"}]', false], ['null', true]] as const) { plugin(more, on); expect(open(user), more).toHaveLength(1); }
+  connect(home, user, start); expect(text('.claude.json')).toContain('openrappter');
+  plugin('[{"scope": "user"}]', true); expect(open(user)).toEqual([]); // Chosen after it was connected: the entry goes.
+  expect(connect(home, user, start)[0]).toMatchObject({ done: true, why: 'has me as a plugin already' }); expect(text('.claude.json')).toBe('{"a": 1}'); expect(disconnect(home)).toEqual([]);
+});

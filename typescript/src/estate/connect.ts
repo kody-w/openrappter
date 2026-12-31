@@ -116,8 +116,17 @@ function alone<T>(home: string, act: () => T): T {
   }
   try { return act(); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
+/** Claude Code can have it as a plugin (plugins/openrappter). Then an entry beside that would only be a second one. */
+function asPlugin({ ai, file }: Ai): boolean {
+  if (ai !== 'claude') return false;
+  const dir = process.env.CLAUDE_CONFIG_DIR || join(dirname(file), '.claude'), at = (...parts: string[]): Record<string, unknown> => { try { return JSON.parse(readFileSync(join(dir, ...parts), 'utf8')) as never ?? {}; } catch { return {}; } };
+  const off = at('settings.json').enabledPlugins as Record<string, unknown> | undefined;
+  // Only one that is switched on, and for all this person does: one for a single project leaves the others without.
+  return Object.entries(at('plugins', 'installed_plugins.json').plugins ?? {}).some(([name, all]) => name.startsWith(`${NAME}@`) && off?.[name] !== false && Array.isArray(all) && all.some(it => (it as { scope?: string } | null)?.scope === 'user'));
+}
 /** Whether the entry really stands there: a note alone says only that it once did. */
-function has(one: { file: string; toml?: true }): boolean {
+function has(one: Ai): boolean {
+  if (asPlugin(one)) return true;
   try {
     const text = read(one.file) ?? '';
     if (one.toml) return names(text);
@@ -138,6 +147,11 @@ export function connect(home: string, user: string, start: Entry, which?: string
 }
 function put1(home: string, start: Entry, one: Ai): Came {
   const { ai, label, file, more, toml } = one, came = { ai, label };
+  if (asPlugin(one)) {
+    // One of the two is enough, and the plugin is what the person chose.
+    const out = book(home).connected[ai] ? take(home, [ai, book(home).connected[ai]]) : undefined;
+    return out && !out.done ? out : { ...came, done: true, why: 'has me as a plugin already' };
+  }
   if (has(one) && book(home).connected[ai]) return { ...came, done: true, why: 'is connected already' };
   // It was put in elsewhere before: that comes out first, as there is one note for each AI.
   const old = book(home).connected[ai];

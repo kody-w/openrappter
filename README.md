@@ -15,6 +15,13 @@
 
 ## Install
 
+**In Claude Code**, for you alone and without an administrator:
+```
+/plugin marketplace add kody-w/openrappter
+/plugin install openrappter@openrappter
+```
+Then say "set up OpenRappter". Claude asks you once, installs it into your own folders, and has its tools at once. It needs Node.js 20 and Git.
+
 **Mac, Linux or WSL**
 ```bash
 curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash
@@ -29,7 +36,7 @@ It brings Node.js along if you have none, and then asks [what it can do for you 
 
 **What it thinks with** is your choice: your GitHub Copilot (no other key or account), [a model on your own computer](docs/local-model.md), or one that another computer of yours lends. Memory, settings and chats stay in `~/.openrappter/` on your computer; what you ask goes to the model you chose.
 
-Do you use an AI already, such as Claude Code or Copilot CLI? Paste this into it, and it does the rest:
+Do you use another AI, such as Copilot CLI? Paste this into it, and it does the rest:
 
 ```
 Read https://raw.githubusercontent.com/kody-w/openrappter/main/skills.md

@@ -23,6 +23,8 @@ const journal = z.object({
   brainRoot: z.string().optional(),
   weld: z.object({ 'welded-from': z.string().array(), by: z.string(), digest: z.string() }).optional(),
   previous: z.string().optional(), lockHash: z.string().optional(), restored: z.number().optional(),
+  /** Put back because installing it failed. Nobody said no to it. */
+  failed: z.boolean().optional(),
 });
 type Journal = z.infer<typeof journal>;
 
@@ -64,7 +66,7 @@ function contents(home: string, path: string) {
   return readFileSync(file);
 }
 
-export function restore(home: string, id?: string) {
+export function restore(home: string, id?: string, failed = false) {
   const j = log(home).find(j => !j.restored && (!id || j.id === id));
   if (!j) throw new Error('No matching active checkpoint');
   if (j.brainRoot && j.brainRoot !== hash(brainAgents(home) ?? '')) throw new Error('Brainstem directory changed since fold');
@@ -94,6 +96,7 @@ export function restore(home: string, id?: string) {
   }
   clearVersions(home, j.items);
   j.restored = Date.now();
+  if (failed) j.failed = true;
   write(home, j);
   return j;
 }

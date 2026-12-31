@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 fn home(name: &str) -> PathBuf {
+    // Not the person's own Brainstem: on a computer that is signed in these would see that sign-in.
+    static NO_BRAINSTEM: std::sync::Once = std::sync::Once::new();
+    NO_BRAINSTEM.call_once(|| std::env::set_var("OPENRAPPTER_BRAINSTEM_DIR", std::env::current_dir().unwrap().join("target").join("no-brainstem-here")));
     let h = std::env::current_dir().unwrap().join("target").join(format!("bridge-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&h);
     std::fs::create_dir_all(h.join("onboarding")).unwrap();

@@ -7,6 +7,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
 import { matchAndExecuteAgent } from '../chat.js';
 import { asked, plainChat, readable, basics, recollect, remembered, own, said, sayings, typed } from './plain.js';
+import { reckon } from './sums.js';
 
 let dir: string, memory: MemoryAgent, agents: Map<string, BasicAgent>;
 const tell = async (kwargs: Record<string, unknown>) => JSON.parse(await memory.execute(kwargs));
@@ -24,7 +25,7 @@ it('answers a question from memory without an AI, and only when the memory is ab
   expect(await recollect('where is the spare key?', agents)).toBe('This is what I remember about that:\n- the spare key is with Sam');
   for (const other of ['what time is it?', 'where is the spare tyre?', 'give Sam the spare key']) expect(await recollect(other, agents), other).toBeUndefined();
   expect(await plainChat('remember when Sam came?', agents)).toBeUndefined(); // A question, and no fact.
-  expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false }]);
+  expect(await remembered('where is the spare tyre?', agents)).toEqual([{ message: 'the spare key is with Sam', all: false, full: false }]);
 });
 
 it('says in words how this computer is, what needs somebody first', async () => {
@@ -140,6 +141,49 @@ it('knows the time, the disk and the weather in a chat, but no folder', async ()
   vi.mocked(weather.execute).mockClear().mockResolvedValue(JSON.stringify({ status: 'success', message: 'Oslo: snow' })); expect(await first('weather in Oslo')).toBe('Oslo: snow'); expect(weather.execute).toHaveBeenCalledOnce();
   expect(await plainChat('who are you?', tools)).toBeUndefined();
   expect(await plainChat('list my downloads', tools)).toBeUndefined(); expect(shell.execute).not.toHaveBeenCalled();
+});
+
+describe('a day it remembers', () => {
+  /** The real memory, with these in it in this order. */
+  const kept = async (...all: string[]) => {
+    const own = mkdtempSync(join(dir, 'day-')), it: MemoryAgent = Object.assign(new MemoryAgent(), { memoryDir: own, memoryFile: join(own, 'memory.json') });
+    for (const message of all) await it.execute({ action: 'remember', message });
+    return new Map<string, BasicAgent>([['Memory', it]]);
+  };
+  const year = new Date().getFullYear() + 1, days = reckon(`how many days until January 20, ${year}`)!, concert = `the concert is on January 20, ${year}`;
+
+  it('is counted to, where nothing else is remembered about it', async () => {
+    const tools = await kept(concert, "Kim's birthday is March 3", 'my car is red');
+    for (const words of ['how many days until the concert?', 'How long is it until the concert', 'when is the concert?', 'how many days are left until the concert']) expect(await recollect(words, tools), words).toBe(`${days}\nThis is what I remember about that:\n- ${concert}`);
+    expect(await recollect('how many days until Kim’s birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- Kim's birthday is March 3$/);
+    for (const words of ['how many days until the wedding?', 'how many days until my car', 'when is the concert over?', 'how long is the concert?']) expect(await recollect(words, tools) ?? '', words).not.toMatch(/^\d/);
+    expect(await recollect('when does my vacation start?', await kept(`my vacation starts February 12, ${year}`))).toMatch(/^\d+ days?, until .*February 12/);
+  });
+
+  it.each([
+    [concert, 'the concert is moved to February 3', 'when is the concert?'], [concert, "the concert's been cancelled", 'when is the concert?'], [concert, 'The concert’s cancelled', 'when is the concert?'], [concert, 'no, the concert is on January 27', 'how many days until the concert?'],
+    [`the trip to Oslo is on January 20, ${year}`, 'the Oslo trip is cancelled', 'when is the trip to Oslo?'], ['my appointment with the dentist is on January 20', 'the dentist appointment is moved to March 1', 'when is my appointment with the dentist?'],
+    ["Kim's birthday is March 3", 'Kim has a birthday on March 4', "when is Kim's birthday?"], ['the birthday of Kim is March 3', "Kim's birthday is March 4", 'when is the birthday of Kim?'],
+  ])('is not counted to where more is remembered: %s / %s', async (first, later, question) => {
+    const said = await recollect(question, await kept(first, later)); expect(said).toMatch(/^This is what I remember/); expect(said).toContain(first); expect(said).toContain(later); });
+
+  it('"my birthday" is counted to beside those of others, and a cut list says so', async () => {
+    const tools = await kept("Bob's birthday is April 4", 'my birthday is March 3', 'Kim’s 40th birthday is on May 5');
+    expect(await recollect('how many days until my birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- my birthday is March 3$/);
+    expect(await recollect('how many days until my birthday?', await kept("Bob's birthday is April 4", 'my birthday is March 3', 'my birthday is really March 4'))).toMatch(/^This is[^]*March 3[^]*$/);
+    for (const later of ["the user's birthday is March 4", "The user's birthday is really March 4, not March 3", "it's my birthday on March 4", "Bob's birthday is April 4, and my birthday is March 4"]) {
+      const said = await recollect('how many days until my birthday?', await kept('my birthday is March 3', later)); expect(said, later).toMatch(/^This is/); expect(said).toContain(later);
+    }
+    expect(await recollect('how many days until my birthday?', await kept("The user's birthday is March 4", "Bob's birthday is April 4"))).toMatch(/^\d+ days?, until .*March 4/);
+    expect(await recollect('when is my exam?', await kept('my exam is on May 3', "tomorrow's exam is cancelled"))).toContain("- tomorrow's exam is cancelled");
+    const many = await recollect('when is the concert?', await kept(concert, ...Array.from({ length: 8 }, (_, i) => `the concert is on May ${i + 1}`))); expect(many).toMatch(/^This is[^]*\nand \d+ more$/);
+  });
+
+  it('that has gone by is not next year, but a birthday is; and "my" is not somebody else\'s', async () => {
+    const gone = new Date(Date.now() - 5 * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }), guest = { channel: 'telegram', conversationId: '-5', sessionId: 'telegram_-5', from: '7' };
+    expect(await recollect('when is the exam?', await kept(`the exam is on ${gone}`))).toBe(`This is what I remember about that:\n- the exam is on ${gone}`); expect(await recollect("when is Kim's birthday?", await kept(`Kim's birthday is ${gone}`))).toMatch(/^3\d\d days/);
+    const tools = await kept(concert, 'my birthday is March 3'); expect(await askedIn.run(guest, () => recollect('when is my birthday?', tools)) ?? '').not.toMatch(/^\d/); expect(await askedIn.run(guest, () => recollect('when is the concert?', tools))).toContain(days);
+  });
 });
 
 it('takes one thing off a list, and only what stands there in these words', async () => {

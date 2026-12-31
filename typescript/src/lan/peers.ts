@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { HOME_DIR } from '../env.js';
+import { HOME_DIR, readSettings } from '../env.js';
 
 export const homeDir = () => process.env.OPENRAPPTER_HOME || HOME_DIR;
 export const defaultPort = 18791;
@@ -31,7 +31,8 @@ export type Settings = z.infer<typeof settings>;
 
 function readConfig(home: string) {
   const path = join(home, 'config.json');
-  const data = existsSync(path) ? z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, 'utf8'))) : {};
+  const { data, fault } = readSettings(existsSync(path) ? readFileSync(path, 'utf8') : '');
+  if (fault) throw new Error(`The settings cannot be read (${path}): ${fault}. Mend that file; nothing in it was changed.`);
   return { path, data };
 }
 

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig } from '../../env.js';
+import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig, configFault } from '../../env.js';
 
 let tmpDir: string;
 
@@ -146,6 +146,24 @@ describe('saveConfig', () => {
     await saveConfig(original, file);
     const loaded = await loadConfig(file);
     expect(loaded).toEqual(original);
+  });
+
+  it('leaves nothing half written beside it', async () => {
+    const file = path.join(tmpDir, 'config.json');
+    await Promise.all([1, 2, 3].map(n => saveConfig({ n }, file)));
+    expect(await fs.readdir(tmpDir)).toEqual(['config.json']);
+    expect([1, 2, 3]).toContain((await loadConfig(file)).n);
+  });
+});
+
+describe('configFault', () => {
+  it('tells settings that cannot be read from none', async () => {
+    const file = path.join(tmpDir, 'config.json');
+    expect(await configFault(file)).toBeUndefined();
+    for (const [text, fault] of [['', undefined], ['{"a":1}', undefined], ['{"a":1', 'it is not valid JSON'], ['{"key":"hidden" // mine\n}', 'it is not valid JSON'], ['[]', 'it holds no settings'], ['null', 'it holds no settings']] as const) {
+      await fs.writeFile(file, text);
+      expect(await configFault(file), text).toBe(fault);
+    }
   });
 });
 

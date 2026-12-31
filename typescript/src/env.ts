@@ -38,7 +38,7 @@ export function parseEnv(data: string): Record<string, string> {
 }
 
 /** Whole or not at all: whoever reads it meanwhile finds the old file or the new one, and never half of one. */
-async function writeEnv(content: string, filePath: string): Promise<void> {
+async function writeWhole(content: string, filePath: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const file = await fs.realpath(filePath).catch(() => filePath), next = `${file}.${randomUUID()}.tmp`;
   // A folder that takes no new file, one file given to a container, or one held open by another program on Windows: such a
@@ -61,7 +61,7 @@ async function writeEnv(content: string, filePath: string): Promise<void> {
 
 /** The whole file anew. To set one thing in it, use `changeEnv`. */
 export async function saveEnv(env: Record<string, string>, filePath: string = ENV_FILE): Promise<void> {
-  await writeEnv(['# openrappter environment — managed by `raptr onboard`', '', ...Object.entries(env).map(([key, val]) => `${key}="${val}"`), ''].join('\n'), filePath);
+  await writeWhole(['# openrappter environment — managed by `raptr onboard`', '', ...Object.entries(env).map(([key, val]) => `${key}="${val}"`), ''].join('\n'), filePath);
 }
 
 let last: Promise<unknown> = Promise.resolve();
@@ -73,7 +73,7 @@ export function changeEnv(change: Record<string, string | undefined>, filePath: 
     for (const [key, value] of Object.entries(change)) if (/[\r\n]/.test(key + (value ?? ''))) throw new Error(`${key.trim()} has to be one line`);
     const kept = before.split(/\r?\n/).filter(line => !Object.hasOwn(change, line.split('=')[0].trim()) || !line.includes('='));
     while (kept.length && !kept.at(-1)!.trim()) kept.pop();
-    await writeEnv([...kept, ...Object.entries(change).flatMap(([key, value]) => value === undefined ? [] : [`${key}="${value}"`]), ''].join('\n'), filePath);
+    await writeWhole([...kept, ...Object.entries(change).flatMap(([key, value]) => value === undefined ? [] : [`${key}="${value}"`]), ''].join('\n'), filePath);
   });
   last = mine.catch(() => undefined);
   return mine;
@@ -89,7 +89,20 @@ export async function loadConfig(filePath: string = CONFIG_FILE): Promise<Record
 }
 
 export async function saveConfig(config: Record<string, unknown>, filePath: string = CONFIG_FILE): Promise<void> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(config, null, 2));
+  await writeWhole(JSON.stringify(config, null, 2), filePath);
+}
+
+/** Settings as they stand in the file, or why they are none. An empty file holds nothing to lose. */
+export function readSettings(text: string): { data: Record<string, unknown>; fault?: string } {
+  if (!text.trim()) return { data: {} };
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === 'object' && !Array.isArray(data) ? { data } : { data: {}, fault: 'it holds no settings' };
+  } catch { return { data: {}, fault: 'it is not valid JSON' }; } // Its own words would quote the file, and a key may stand in it.
+}
+
+/** Why the settings cannot be read, or undefined when they can, or when there are none yet. */
+export async function configFault(filePath: string = CONFIG_FILE): Promise<string | undefined> {
+  try { return readSettings(await fs.readFile(filePath, 'utf-8')).fault; }
+  catch (error) { const { code } = error as NodeJS.ErrnoException; return code === 'ENOENT' ? undefined : code ?? 'it cannot be opened'; }
 }

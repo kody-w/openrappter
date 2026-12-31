@@ -22,7 +22,7 @@ import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { askedHere, Chat, kept, setVoice } from '../terminal/chats.js';
 import { isCommand, Line, type Key } from './line.js';
 import { BESIDE, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
-import { markdownLine } from './markdown.js';
+import { markdownRows, whole as ready } from './markdown.js';
 import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
 
@@ -137,7 +137,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const left = new Promise<void>(done => { leave = done; });
 
   /** Who answers: a model of one's own where that is the only one. */
-  const who = () => { const local = localSettings(home); return local?.only ? local.model ?? 'your own model' : assistant.getModel(); };
+  const who = () => { const local = localSettings(home); return instead ?? (local?.only ? local.model ?? 'your own model' : assistant.getModel()); };
+  /** The one that answered in its place, for as long as it does. */
+  let instead: string | undefined;
+  /** `Qwen4-35B` says who it is: not who packed it, nor how. */
+  const called = (model: string) => clean(model).replace(/^.*\//, '').replace(/:[^:]*$/, '').replace(/[-_.]gguf$/i, '');
   /** A command that waits for the person here. */
   interface Card { command: string; why: string; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean) => void; /** A search stood open when it came. */ searching?: boolean }
   const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0, pasting: 'line' | 'nowhere' | undefined;
@@ -215,7 +219,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     else if (menu.length) for (const [row, one] of menu.slice(from, from + most).entries()) { const text = cut(finding ? `  ${clean(one.slice(0, 500)).split('\n').join(' ')}` : `  ${one.padEnd(18)}${one[0] === '/' ? OWN[one.slice(1)] ?? (one.includes(' ') ? '' : `raptr ${one.slice(1)}`) : ''}`, wide); lines.push(row + from === chosen ? mint(text) : chalk.dim(text)); }
     else {
       const keys = busy ? 'esc to interrupt' : '/help', place = `${folderName(cwd)}${on ? ` (${on})` : ''}`;
-      const rest = [[who(), place, keys], [who(), keys], [keys]].map(some => some.join(' · ')).find(some => width(plan.on ? 'plans, changes nothing' : rule) + width(some) + 20 <= wide) ?? '';
+      const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(plan.on ? 'plans, changes nothing' : rule) + width(some) + 20 <= wide) ?? '';
       lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? '‖ plans, changes nothing' : `▸▸ ${rule}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
     if (pet) for (const [row, part] of raptor(turn, !!busy, 'OpenRappter').entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
@@ -236,7 +240,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const under = (lines: string[]) => say(lines.flatMap(one => wrap(one, screen.wide - 7)).map((one, row) => `  ${row ? ' ' : chalk.dim('⎿')} ${one}`).join('\n'));
 
   const welcome = () => {
-    const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${who()} · /help · /rars for the other AIs`)];
+    const wide = Math.min(screen.wide - 1, 66), inside = [`${emoji} ${chalk.bold(`Welcome to ${name}`)}${version ? chalk.dim(` ${version}`) : ''}`, '', chalk.dim(short(cwd)), chalk.dim(`${called(who())} · /help · /rars for the other AIs`)];
     const found = notes(cwd);
     if (found.length) inside.push(chalk.dim(`Has read ${found.map(({ path }) => clean(near(path))).join(', ')}`));
     say([mint(`╭${'─'.repeat(wide - 2)}╮`), ...inside.map(one => { const text = cut(one, wide - 4); return `${mint('│')} ${text}${' '.repeat(wide - 4 - width(text))} ${mint('│')}`; }), mint(`╰${'─'.repeat(wide - 2)}╯`)].join('\n'));
@@ -293,7 +297,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         const count = await assistant.condense(chat.id, busy.stop.signal);
         say(chalk.dim(count ? `${count} messages are now one summary.` : 'There is not much to sum up yet.')); return false;
       }
-      case 'model': if (told) { assistant.setModel(told); say(chalk.dim(`${told} answers from now on, in this conversation.`)); } else say(`${COPILOT_DEFAULT_MODELS.map(one => `  ${one === assistant.getModel() ? '●' : '○'} ${one}`).join('\n')}\n${chalk.dim('Choose: /model gpt-4.1   Your own sign-in may have others.')}`); return false;
+      case 'model': if (told) { assistant.setModel(told); instead = undefined; say(chalk.dim(`${told} answers from now on, in this conversation.`)); } else say(`${COPILOT_DEFAULT_MODELS.map(one => `  ${one === assistant.getModel() ? '●' : '○'} ${one}`).join('\n')}\n${chalk.dim('Choose: /model gpt-4.1   Your own sign-in may have others.')}`); return false;
       case 'notes': { const found = notes(cwd); say(found.length ? found.map(({ path, text }) => `  ${short(path)} ${chalk.dim(`${text.split('\n').length} lines`)}`).join('\n') : 'None. Write an AGENTS.md in this folder, and every AI knows how to work here.'); return false; }
       case 'init': await ask(typed, askForNotes(cwd, told)); return false;
       case 'context': {
@@ -322,10 +326,10 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     let whole = '', out = 0, begun = false, spoke = '';
     /** Lines that are whole stay; the one that is still being written is drawn below. */
     const flush = (end = false) => {
-      const now = shown(whole).text, part = now.slice(out), at = end ? part.length : part.lastIndexOf('\n');
+      const now = shown(whole).text, part = now.slice(out), line = part.lastIndexOf('\n'), at = end ? part.length : line < 0 ? -1 : ready(part.slice(0, line), code);
       if (at >= 0 && (end ? part : true)) {
-        const ready = part.slice(0, at);
-        if (ready.trim() || begun) { settle(calls); const lines = clean(ready).split('\n').map(one => markdownLine(one, code)); const rows = lines.flatMap(one => wrap(one, screen.wide - 3)); say([...begun ? [] : [''], ...rows.map((one, row) => `${row || begun ? ' ' : '●'} ${one}`)].join('\n')); begun = true; }
+        const text = part.slice(0, at);
+        if (text.trim() || begun) { settle(calls); const rows = markdownRows(clean(text), code, screen.wide - 3); say([...begun ? [] : [''], ...rows.map((one, row) => `${row || begun ? ' ' : '●'} ${one}`)].join('\n')); begun = true; }
         out += at + (end ? 0 : 1);
       }
       mine.partial = end ? '' : now.slice(out);
@@ -360,7 +364,9 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       flush(true); settle(calls); beside = '';
       if (todo.some(one => one.state !== 'done')) say(`\n${listed(todo, 50, screen.wide - 1).join('\n')}`); // Not all of it was done.
       if (plan.on) hint = 'Shift+Tab, then say go: it does it';
-      if (answer.model && answer.model !== who()) say(chalk.dim(`  ${clean(answer.model)} on your own machines answered this.`));
+      const other = answer.model && answer.model !== assistant.getModel() && !localSettings(home)?.only ? answer.model : undefined;
+      if (other && other !== instead) say(chalk.dim(`  ${called(other)} on your own machines answered this, and does until ${clean(assistant.getModel())} is back.`));
+      instead = other;
       chat.add(typed, shown(answer.content).text, answer.agentLogs, answer.model);
       if (voice && process.platform === 'darwin' && spoke) void speakAloud(forSpeech(spoke));
     } catch (error) {

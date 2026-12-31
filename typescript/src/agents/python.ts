@@ -297,6 +297,7 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
     for (const agent of found) {
       if (now.has(agent.name) && body.includes(paths[n])) continue;
       const has = now.get(agent.name) ?? agents.get(agent.name);
+      if (has instanceof PythonAgent && !mine.has(has) && has.file === agent.file && !now.has(agent.name)) continue; // It is this one: these agents were handed on from others that have it.
       if (has && !now.has(agent.name) && (hidden.has(agent.name) || !mine.has(has as PythonAgent))) {
         if (agent.metadata.replaces !== agent.name) { why.push(`there is already an agent called ${agent.name}`); continue; }
         if (!hidden.has(agent.name)) hidden.set(agent.name, has);

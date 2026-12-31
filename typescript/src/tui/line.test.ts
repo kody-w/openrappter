@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Line } from './line.js';
 import { calm, clean, cut, Screen, tame, width, wrap } from './screen.js';
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, whole } from './markdown.js';
 
 const type = (line: Line, text: string) => { for (const letter of text) line.key(letter, { name: letter }); };
 
@@ -64,7 +64,21 @@ it('draws the lines below anew, and leaves what stands above', () => {
 });
 
 it('shows a block of code as it is', () => {
-  expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
+  expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n\n  x = "**no**"\n');
+});
+
+it('puts the columns of a table under each other, and where there is no room each row is a few lines', () => {
+  const text = '| | list | set |\n|---|:--|---|\n| ordered | **yes** | no |\n| `a \\| b` | O(n) | some words that are longer |\nEnd', plain = (wide: number) => renderMarkdown(text, wide).replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  expect(plain(60)).toEqual(['        │ list │ set', '────────┼──────┼───────────────────────────', 'ordered │ yes  │ no', 'a | b   │ O(n) │ some words that are longer', 'End']);
+  expect(plain(34).slice(3)).toEqual(['a | b   │ O(n) │ some words that', '        │      │ are longer', 'End']);
+  expect(plain(14).slice(0, 4)).toEqual(['ordered', 'list: yes', 'set: no', '']); for (const wide of [60, 34, 14]) expect(Math.max(...plain(wide).map(line => width(line)))).toBeLessThanOrEqual(wide);
+  // What only looks like one stays as it is.
+  expect(renderMarkdown('| a | b |\nno table\n```\n| a |\n|---|\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('| a | b |\nno table\n\n  | a |\n  |---|\n');
+});
+
+it('waits with a table until its last row is there', () => {
+  const code = { in: false };
+  expect([whole('a\n| x |\n|---|', code), whole('| x |', code), whole('a\nb', code), whole('```\n| x |', code), whole('| x |\nb', code)]).toEqual([1, -1, 3, 9, 7]);
 });
 
 it('keeps a question of an earlier session a question', () => {

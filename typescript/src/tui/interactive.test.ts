@@ -55,6 +55,12 @@ describe('the conversation in the terminal', () => {
     expect(again.out).toContain('make it polite');
   });
 
+  it('says once that a model of your own answers, names it below for as long as it does, and shows a table whole', async () => {
+    let mine = true; const getResponseStreaming = vi.fn(async (...[, onDelta]: Streams) => { for (const part of ['So:\n| a | b |\n', '|---|---|\n| 1', '1 | 2 |\n', 'End']) onDelta(part); return { ...answer('So:\n| a | b |\n|---|---|\n| 11 | 2 |\nEnd'), ...(mine ? { model: 'some/Qwen4-35B-GGUF:IQ3' } : {}) }; });
+    const { out } = await talk(async (type, seen) => { await type('one'); await type('\r'); await type('two'); await type('\r'); expect(seen().lastIndexOf('· Qwen4-35B ·')).toBeGreaterThan(seen().lastIndexOf('· gpt-4.1 ·')); mine = false; await type('three'); await type('\r'); expect(seen().lastIndexOf('· gpt-4.1 ·')).toBeGreaterThan(seen().lastIndexOf('· Qwen4-35B ·')); }, { getResponseStreaming });
+    expect(out.match(/Qwen4-35B on your own machines answered this/g)).toHaveLength(1); expect(out).not.toContain('IQ3'); expect(out).toContain('● So:'); expect(out).toMatch(/ a {2}│ b\s+───┼──\s+11 │ 2\s/); expect(out).not.toContain('|---|');
+  });
+
   it('stops at Esc, forgets what waited, and gives the question back', async () => {
     let signal: AbortSignal | undefined;
     const getResponseStreaming = vi.fn((...[, , , stop]: Streams) => new Promise((_, no) => { signal = stop; stop!.addEventListener('abort', () => no(new Error('aborted'))); }));

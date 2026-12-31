@@ -114,7 +114,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     // As the gateway does it: what the person removed stays removed.
-    build: p => { const { rappters } = build(homeDir(), p, new Date(), true); return { names: rappters.map(r => r.name), first: rappters[0]?.id }; },
+    build: p => { const { rappters: made, still } = build(homeDir(), p, new Date(), true), rappters = [...made, ...still.filter(one => !made.some(r => r.id === one.id))]; return { names: rappters.map(r => r.name), first: rappters[0]?.id }; },
     kept: () => chosen(homeDir()).keep,
     keep: () => { choose(homeDir(), { keep: true }); wake(homeDir()); },
     // Where a yes stands already, it is not asked again: Enter would take it back.

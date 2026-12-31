@@ -145,7 +145,7 @@ function inUseFirst(home: string, dir: string, agents: Found[], theirs: (path: s
   return [...agents].sort((a, b) => at(a) - at(b));
 }
 
-export type Built = { rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[]; /** The person took these out of a rappter, so they stay out. */ out: string[] };
+export type Built = { /** What counts as a download since and stays with these. */ still: { id: string; name: string }[]; rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[]; /** The person took these out of a rappter, so they stay out. */ out: string[] };
 /** Copies of what was found into rappters. The files themselves stay where they are. A copy from an earlier build gives way to a newer one, unless the
  *  person changed it, and what they took out stays out. `byItself` also leaves out whole rappters and rooms that they removed. */
 export const build = (home: string, p: Plan, now = new Date(), byItself = false): Built => alone(home, () => buildAlone(home, p, now, byItself), 'estate', BUSY);
@@ -174,12 +174,12 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   };
   const rappters = p.rappters.map(r => { const id = idIn(home, r.id); return { ...r, id, name: r.name + id.slice(r.id.length).replace('-', ' ') }; });
   const removed = new Set<string>();
-  // A file that counts as a download since is of no project any more. By itself it is not taken from the rappter that has it.
-  const lies = byItself ? [...ours.keys()].filter(path => path.startsWith(join(home, 'rappters') + sep) && untouched(path)) : [];
+  // A file that counts as a download since is of no project any more. By itself it is not taken from the rappter that has it, nor given to another when the person changed it there or took it out.
+  const lies = byItself ? [...ours.keys()].filter(path => path.startsWith(join(home, 'rappters') + sep)) : [], held = new Set<string>();
   const stays = (id: string) => (f: Found) => {
     const at = f.downloaded ? lies.filter(path => ours.get(path) === f.sha256 && called(path) === (f.kind === 'agent' ? `${f.name}.py` : `${f.name}/SKILL.md`)) : [];
     if (!at.length || at.some(path => path.startsWith(join(home, 'rappters', id) + sep))) return true;
-    for (const path of at) wanted.add(path);
+    for (const path of at) held.add(path);
     return false;
   };
   for (const r of rappters) {
@@ -203,7 +203,7 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   }
   // What now has its place elsewhere leaves the old one.
   const names = new Set([...wanted].filter(path => print(path)).map(called));
-  for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && names.has(called(path)) && untouched(path)) shift(path);
+  for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && !held.has(path) && names.has(called(path)) && untouched(path)) shift(path);
   // And what an earlier build put at hand makes room, the oldest first.
   for (const { id } of rappters) {
     const dir = join(home, 'rappters', id, 'agents'), here = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.py')) : [];
@@ -230,7 +230,8 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   const all = entries(home), past = all.filter(e => e.what === 'build' && !e.undone).slice(0, -BUILDS_BACK).filter(e => !e.past);
   if (past.length) { for (const e of past) e.past = true; write(home, all); }
   for (const e of past) rmSync(join(home, 'estate', 'aside', e.at.replace(/[:.]/g, '-'), 'before'), { recursive: true, force: true });
-  return { rappters: rappters.filter(r => !removed.has(r.id)), changed, out, rooms };
+  const still = [...new Set([...held].map(path => path.slice(join(home, 'rappters').length + 1).split(sep)[0]))].flatMap(id => { try { return [{ id, name: (JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig).name ?? id }]; } catch { return []; } });
+  return { still, rappters: rappters.filter(r => !removed.has(r.id)), changed, out, rooms };
 }
 
 /** Where a room lies that was used or changed when its build was taken back. */

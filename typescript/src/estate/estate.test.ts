@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
+import { build, entries, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
 import { downloadsOnWindows, isMade, search } from './find.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
@@ -240,6 +240,10 @@ it('a rappter keeps what it has, also when that counts as a download since', asy
   put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/src"\n'); put('src/shop/a0_agent.py', agent('A0', 'Does a thing', '# new\n'), 9); put('src/shop/new_agent.py', agent('New', 'Does a thing'));
   const again = async () => plan(withoutDownloads(home, await search(root, { skip: [home], home: root })));
   build(home, await again(), new Date(2), true); expect(has()).toHaveLength(6); expect(readdirSync(join(home, 'rappters'))).toEqual(['shop']); expect(readdirSync(join(home, 'souls'))).toEqual(['shop.json']);
+  // What the person took out or changed there is theirs to decide, and one they removed comes back under no other name.
+  rmSync(join(home, 'rappters/shop/agents/a1_agent.py')); writeFileSync(join(home, 'rappters/shop/agents/a2_agent.py'), 'mine'); const after = build(home, await again(), new Date(3), true);
+  expect(after).toMatchObject({ still: [{ id: 'shop' }], rappters: [] }); expect(has()).toHaveLength(5); expect(readdirSync(join(home, 'rappters'))).toEqual(['shop']); expect(entries(home)).toHaveLength(1);
+  rmSync(join(home, 'rappters/shop'), { recursive: true }); rmSync(join(home, 'souls/shop.json')); expect(build(home, await again(), new Date(4), true)).toMatchObject({ still: [], rappters: [] }); expect(readdirSync(join(home, 'souls'))).toEqual([]);
   mkdirSync(join(root, 'src/downloads/.git'), { recursive: true }); rmSync(join(root, '.config'), { recursive: true }); put('src/downloads/b_agent.py', agent('B', 'x')); // A repo that is called so is a project.
   expect((await search(root, { skip: [home], home: root })).found.filter(f => f.downloaded)).toEqual([]);
 });

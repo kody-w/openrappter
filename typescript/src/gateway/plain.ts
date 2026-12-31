@@ -209,10 +209,16 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
   // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
   const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
-  if (it) {
-    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the|my|our) /, '').trim();
-    const told = (await remembered(`when is ${it.thing}?`, agents)).flatMap(({ message }) => { const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(message) ?? [], days = day && same(what) === same(it.thing) && reckon(`how many days until ${day}`); return days ? [{ message, days }] : []; });
-    if (told.length) return `${told.length === 1 ? `${told[0].days}\n` : ''}This is what I remember about that:\n${told.map(one => `- ${one.message}`).join('\n')}`;
+  if (it && !(fromElsewhere() && /\b(?:my|our)\b/i.test(it.thing))) { // "My birthday", asked by somebody else in a chat, is not the owner's.
+    const plain = (one: string) => one.toLowerCase().replace(/’/g, "'"), same = (one: string) => plain(one).replace(/^(?:that )?(?:the|my|our) /, '').trim(), words = same(it.thing).split(/\s+/);
+    // All that is about it, not only the day: "the concert is moved" or "cancelled" may have come later.
+    const about = (await remembered(`when is ${it.thing}?`, agents)).map(m => m.message).filter(one => { const has = new Set(plain(one).split(/[^\p{L}\p{N}']+/u)); return words.every(word => has.has(word)); });
+    const days = about.map(one => {
+      const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(one) ?? [], left = day && same(what) === same(it.thing) ? reckon(`how many days until ${day}`) : undefined;
+      // A concert on December 30 was yesterday, and is not next year's. A birthday comes every year.
+      return left && !/\d{4}/.test(day) && !/\b(?:birthday|anniversary|christmas|holidays?)\b/i.test(what) && Number(/^\d+/.exec(left)?.[0] ?? 0) > 270 ? '' : left;
+    });
+    if (days.some(one => one !== undefined)) return `${about.length === 1 && days[0] ? `${days[0]}\n` : ''}This is what I remember about that:\n${about.map(one => `- ${one}`).join('\n')}`;
   }
   const known = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? await remembered(text, agents) : [], found = known.filter(m => m.all), more = found[0]?.more;
   return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}${more ? `\nand ${more} more` : ''}` : undefined;

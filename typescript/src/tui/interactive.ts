@@ -129,11 +129,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const who = () => { const local = localSettings(home); return local?.only ? local.model ?? 'your own model' : assistant.getModel(); };
   /** A command that waits for the person here. */
   interface Card { command: string; why: string; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean) => void }
-  const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0;
+  const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0, pasting: 'line' | 'nowhere' | undefined;
   /** Nothing in it stays unseen, and nothing steers the terminal. */
   const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
-  const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value; };
+  const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; };
   const mayRun = (turn: { over?: boolean }, stop: AbortSignal) => async (command: string, why: string) => {
     if (turn.over) return undefined;
     if (stop.aborted) return false;
@@ -348,7 +348,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     working = false;
   };
 
-  const LEAVE = 'Ctrl+C again to leave'; let pasting: 'line' | 'nowhere' | undefined, alone: NodeJS.Timeout | undefined;
+  const LEAVE = 'Ctrl+C again to leave'; let alone: NodeJS.Timeout | undefined;
   const heard = (typed: string | undefined, key: Key) => {
     if (away) return;
     const quiet = Date.now() - pressed; pressed = Date.now();

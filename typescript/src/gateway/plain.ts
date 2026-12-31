@@ -207,15 +207,30 @@ export async function plainChat(text: string, agents: Tools): Promise<string | u
 /** A question is answered from memory only when all it is about stands in one memory. That need not be the answer, so whoever
  * asked in a chat still gets one from the AI later. */
 export async function recollect(text: string, agents: Tools): Promise<string | undefined> {
+  // "How many days until the concert?", "when is the concert?", where the memory says "the concert is on January 20": of that and nothing else.
+  const it = /^(?:(?<count>how (?:many days|long)(?: (?:is it|are there|are left|left))? (?:until|till|til|to))|when (?:is|are|does|do)) (?<thing>[^?.!]{2,80}?)(?: starts?| begins?)?[?.!\s]*$/i.exec(text.trim())?.groups;
+  if (it && !(fromElsewhere() && /\b(?:my|our)\b/i.test(it.thing))) { // "My birthday", asked by somebody else in a chat, is not the owner's.
+    const same = (one: string) => one.toLowerCase().replace(/’/g, "'").replace(/^(?:that )?(?:the user's|the|my|our) /, '').trim();
+    // All that is about it, not only the day: "the concert is moved" or "cancelled" may have come later.
+    // "My birthday" is not Bob's. Only for these: "tomorrow's exam is cancelled" may well be about mine.
+    const others = /^(?:my|our) (?:birthday|anniversary)$/i.test(it.thing) ? /[\p{L}\p{N}]['’]s (?:[\p{L}\p{N}]+ )?(?:birthday|anniversary)\b/iu : undefined;
+    const known = (await remembered(`when is ${it.thing}?`, agents)).filter(m => m.full), more = known[0]?.more, about = known.map(m => m.message).filter(one => !others?.test(one) || /\b(?:my|our|user)\b/i.test(one)); // An AI writes "the user's birthday".
+    const days = about.map(one => {
+      const [, what, day] = /^(.+?) (?:is|are|starts?|begins?) (?:on )?([^,;]{3,30}?(?:, \d{4})?)[.!\s]*$/i.exec(one) ?? [], left = day && same(what) === same(it.thing) ? reckon(`how many days until ${day}`) : undefined;
+      // A concert on December 30 was yesterday, and is not next year's. A birthday comes every year.
+      return left && !/\d{4}/.test(day) && !/\b(?:birthday|anniversary|christmas|holidays?)\b/i.test(what) && Number(/^\d+/.exec(left)?.[0] ?? 0) > 270 ? '' : left;
+    });
+    if (days.some(one => one !== undefined)) return `${about.length === 1 && days[0] && !more ? `${days[0]}\n` : ''}This is what I remember about that:\n${about.map(one => `- ${one}`).join('\n')}${more ? `\nand ${more} more` : ''}`;
+  }
   const known = /\?\s*$|^\s*(?:who|what|where|when|which|how)\b/i.test(text) ? await remembered(text, agents) : [], found = known.filter(m => m.all), more = found[0]?.more;
   return found.length ? `This is what I remember about that:\n${found.map(m => `- ${m.message}`).join('\n')}${more ? `\nand ${more} more` : ''}` : undefined;
 }
 
 /** What its memory holds about these words. `all`: every word that says something stands in it, and there are two or more. */
-export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; more?: number }[]> {
+export async function remembered(text: string, agents: Tools): Promise<{ message: string; all: boolean; full: boolean; more?: number }[]> {
   try {
     const { matches = [], words = 0, more } = JSON.parse(await agents.get('Memory')!.execute({ action: 'recall', query: text })) as { matches?: { message: string; relevance: number }[]; words?: number; more?: number };
-    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, ...(more ? { more } : {}) }));
+    return matches.map(m => ({ message: m.message, all: words > 1 && m.relevance === 1, full: m.relevance === 1, ...(more ? { more } : {}) }));
   } catch { return []; }
 }
 

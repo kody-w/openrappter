@@ -230,6 +230,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   ) {
     const { fromOutside } = await import('./gateway/elsewhere.js');
     imessage.onMessage((incoming) => fromOutside.run(true, async () => {
+      const tries = new Tries(), tell = (text: string) => tries.tell(text, content => imessage.send(incoming.conversationId!, { channel: 'imessage', content }));
       try {
         const contactKey = (incoming.conversationId || '').toLowerCase();
         const isGroupChat = !!(incoming.metadata as any)?.isGroupChat;
@@ -290,15 +291,12 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
           // Give the persona context about who said what
           const groupPrompt = `[Group chat message from ${incoming.senderName || incoming.sender}]: ${incoming.content}`;
-          const result = await activeAssistant.getResponse(groupPrompt, undefined, undefined, chatKey);
+          const result = await tries.ask(() => activeAssistant.getResponse(groupPrompt, undefined, undefined, chatKey));
           let reply = result.content;
           const voiceIdx = reply.indexOf('|||VOICE|||');
           if (voiceIdx !== -1) reply = reply.substring(0, voiceIdx).trim();
 
-          await imessage.send(incoming.conversationId!, {
-            channel: 'imessage',
-            content: `${activeEmoji} ${personaName}: ${reply}`,
-          });
+          await tell(`${activeEmoji} ${personaName}: ${reply}`);
 
           log(`${activeEmoji} iMessage [group] → ${personaName}: ${reply.slice(0, 80)}...`);
           return;
@@ -326,7 +324,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
+        const { typed } = await import('./security/ask-first.js');
+        const result = await tries.ask(() => typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey)));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';
@@ -336,14 +335,12 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         }
 
         // Send text reply
-        await imessage.send(incoming.conversationId!, {
-          channel: 'imessage',
-          content: `${activeEmoji} ${reply}`,
-        });
+        await tell(`${activeEmoji} ${reply}`);
 
         // Send voice clip if there's voice text
         if (voiceText && voiceText.length > 5) {
-          await imessage.sendVoiceClip(incoming.conversationId!, voiceText);
+          // The words have arrived, so a clip that fails is no reason to say that all went wrong.
+          await imessage.sendVoiceClip(incoming.conversationId!, voiceText).catch(error => console.error(`${EMOJI} Voice clip not sent:`, (error as Error).message));
         }
 
         log(`${activeEmoji} iMessage → ${incoming.conversationId}: ${reply.slice(0, 80)}...`);
@@ -371,9 +368,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         const errMsg = (err as Error).message || 'Unknown error';
         console.error(`${EMOJI} iMessage reply error:`, errMsg);
 
-        const tries = new Tries(err);
+        tries.failed(err);
         const { signInRefused } = await import('./providers/copilot-token.js');
-        if (signInRefused(err)) {
+        if (!tries.answered && signInRefused(err)) {
           // ── Self-healing: auto-refresh token, or send device code via iMessage ──
           try {
             log(`${EMOJI} Auth error detected — attempting auto-refresh…`);
@@ -401,15 +398,12 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
                 let retryReply = retryResult.content;
                 const vi = retryReply.indexOf('|||VOICE|||');
                 if (vi !== -1) retryReply = retryReply.substring(0, vi).trim();
-                await imessage.send(incoming.conversationId!, {
-                  channel: 'imessage',
-                  content: `${EMOJI} ${retryReply}`,
-                });
+                await tell(`${EMOJI} ${retryReply}`);
                 log(`${EMOJI} iMessage → ${incoming.conversationId}: (retry) ${retryReply.slice(0, 80)}…`);
                 return; // Success — skip error message
               } catch (error) {
                 tries.failed(error);
-                if (!signInRefused(error)) throw error; // GitHub is out: a new sign-in would not help.
+                if (tries.answered || !signInRefused(error)) throw error; // GitHub is out: a new sign-in would not help.
                 log(`${EMOJI} Token refresh failed — falling back to device code flow`);
               }
             }
@@ -439,10 +433,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
             const retry = await tries.ask(() => assistant.getResponse(incoming.content, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`)).catch(error => { tries.failed(error); throw error; });
-            await imessage.send(incoming.conversationId!, {
-              channel: 'imessage',
-              content: `${EMOJI} ${retry.content.split('|||VOICE|||')[0].trim()}`,
-            });
+            await tell(`${EMOJI} ${retry.content.split('|||VOICE|||')[0].trim()}`);
             log(`${EMOJI} Token refreshed via iMessage device code flow`);
             return;
           } catch (refreshErr) {
@@ -451,9 +442,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         }
 
         const conversationId = incoming.conversationId || 'self';
-        const content = modelUnavailable(tries.why)
+        // An answer that did not arrive is sent once more. Asking the AI again would do all of it twice.
+        const content = tries.unsent ?? (modelUnavailable(tries.why)
           ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content }, tries.why)
-          : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
+          : `${EMOJI} Something went wrong processing that. Try again in a moment.`);
+        if (tries.unsent) await new Promise(done => setTimeout(done, 5_000));
         await imessage.send(conversationId, { channel: 'imessage', content });
       }
     }));

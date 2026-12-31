@@ -26,7 +26,8 @@ afterEach(() => {
 
 it('keeps what every try at a question had begun, and the last reason', async () => {
   const used = (message: string, ...tools: string[]) => Object.assign(new Error(message), { ran: tools.map(tool => ({ tool, args: { to: 'Kim' } })) });
-  const tries = new Tries(used('Copilot API error: HTTP 401', 'Message'));
+  const tries = new Tries();
+  tries.failed(used('Copilot API error: HTTP 401', 'Message'));
   tries.failed(new Error('Copilot token exchange failed: HTTP 503'));
   await expect(tries.ask(async () => { throw used('fetch failed', 'Git'); })).rejects.toThrow('fetch failed');
   tries.failed(used('fetch failed', 'Git'));
@@ -36,9 +37,14 @@ it('keeps what every try at a question had begun, and the last reason', async ()
 });
 
 it('keeps no question that was answered, also when the answer could not be sent', async () => {
-  const tries = new Tries(new Error('Copilot API error: HTTP 401'));
+  const tries = new Tries();
+  tries.failed(new Error('Copilot API error: HTTP 401'));
   expect(await tries.ask(async () => 'Hello')).toBe('Hello');
+  await expect(tries.tell('Hello', async () => { throw new Error('fetch failed'); })).rejects.toThrow();
   tries.failed(new Error('fetch failed'));
+  expect(tries.unsent).toBe('Hello'); // To be sent again, not worked out again.
+  await tries.tell('Hello', async () => {});
+  expect(tries.unsent).toBeUndefined();
   expect([tries.why, modelUnavailable(tries.why)]).toEqual([undefined, false]);
 });
 

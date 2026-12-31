@@ -62,14 +62,17 @@ export function modelUnavailable(error: unknown) {
 export class Tries {
   private ran: unknown[] = [];
   private last: unknown;
-  private answered = false;
-  constructor(first: unknown) { this.failed(first); }
+  answered = false;
+  /** An answer that has not arrived yet. */
+  unsent?: string;
   failed(error: unknown): void {
     if (this.answered) return;
     this.ran.push(...((error as { ran?: unknown[] } | null)?.ran ?? []));
     this.last = error;
   }
   async ask<T>(run: () => Promise<T>): Promise<T> { const said = await run(); this.answered = true; return said; }
+  /** Sends the answer. Until that has worked it stays in `unsent`. */
+  async tell(text: string, send: (text: string) => Promise<unknown>): Promise<void> { this.unsent = text; await send(text); this.unsent = undefined; }
   /** Undefined when it was answered. */
   get why(): unknown {
     if (this.answered) return;

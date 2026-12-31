@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 import { GatewayServer } from '../server.js';
 import { inWords } from '../settings-view.js';
 
@@ -39,6 +40,18 @@ it('answers everything the control panel asks for', async () => {
     if (!method_.methods.has(method)) missing.push(`${method} (${file})`);
   }
   expect(missing).toEqual([]);
+});
+
+it('tells what each connection calls itself, in short words', async () => {
+  const socket = new WebSocket(`ws://127.0.0.1:${server.getStatus().port}`);
+  try {
+    await new Promise((done, failed) => { socket.once('open', done); socket.once('error', failed); });
+    const answered = new Promise<{ ok: boolean }>(done => socket.on('message', data => { const said = JSON.parse(String(data)); if (said.id === 'c') done(said); }));
+    socket.send(JSON.stringify({ type: 'req', id: 'c', method: 'connect', params: { minProtocol: 3, maxProtocol: 3,
+      client: { id: 'tui', version: '1', platform: 'darwin', mode: 'tui', displayName: 'x'.repeat(500) } } }));
+    expect(await answered).toMatchObject({ ok: true });
+    expect((await ask('connections.list')).result).toEqual([expect.objectContaining({ authenticated: true, client: { id: 'tui', name: 'x'.repeat(60), platform: 'darwin', version: '1' } })]);
+  } finally { socket.close(); }
 });
 
 const writeSettings = (data: object) => { const text = JSON.stringify(data); writeFileSync(join(home, 'config.json'), text); return text; };

@@ -1147,10 +1147,15 @@ export class GatewayServer {
     this.registerMethod('cron.resume', (params: { jobId: string }) => enable(params, true), { requiresAuth: true });
 
     // Connection methods
+    // What a client said of itself when it connected. Its own words, so short ones only.
+    const says = (it: Record<string, unknown> = {}) => {
+      const of = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim().slice(0, 60) : undefined;
+      return { id: of(it.clientId), name: of(it.clientDisplayName), platform: of(it.clientPlatform), version: of(it.clientVersion) };
+    };
     this.registerMethod('connections.list', async () => {
       return this.getConnections().map((c) => ({
         id: c.id, connectedAt: c.connectedAt, authenticated: c.authenticated,
-        subscriptions: Array.from(c.subscriptions), deviceId: c.deviceId, deviceType: c.deviceType,
+        subscriptions: Array.from(c.subscriptions), deviceId: c.deviceId, deviceType: c.deviceType, client: says(c.metadata),
       }));
     });
     this.registerMethod('connection.identify', async (params: { deviceId?: string; deviceType?: string; metadata?: Record<string, unknown> }, conn) => {

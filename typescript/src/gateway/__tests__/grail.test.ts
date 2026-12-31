@@ -23,8 +23,10 @@ const python = agentPython();
 describe.skipIf(!python)('the Grail answers, and so does this engine', () => {
   const running: ChildProcess[] = [];
   let dir: string, home: string, at: string;
+  // Only what a program needs to start: a channel or a key of whoever runs the tests is not for it.
+  const bare = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|LANG|LC_\w+)$/i.test(name)));
   const free = () => new Promise<number>(done => { const one = createServer().listen(0, '127.0.0.1', () => { const { port } = one.address() as { port: number }; one.close(() => done(port)); }); });
-  const start = (command: string, args: string[], env: object = {}) => { const one = spawn(command, args, { cwd: root, env: { ...process.env, ...env }, stdio: 'ignore', windowsHide: true }); running.push(one); return one; };
+  const start = (command: string, args: string[], env: object = {}) => { const one = spawn(command, args, { cwd: root, env: { ...bare, ...env }, stdio: 'ignore', windowsHide: true }); running.push(one); return one; };
   const chat = async (body: object) => await (await fetch(`${at}/chat`, { method: 'POST', body: JSON.stringify(body) })).json() as { response: string; agent_logs: string };
 
   beforeAll(async () => {
@@ -32,8 +34,8 @@ describe.skipIf(!python)('the Grail answers, and so does this engine', () => {
     copyFileSync(its('echo_agent.py'), join(home, 'agents', 'echo_agent.py'));
     const [model, port] = [await free(), await free()]; at = `http://127.0.0.1:${port}`;
     start(python![0], [...python!.slice(1), its('fake_model.py'), String(model)]);
-    start(process.execPath, [join(root, 'node_modules/tsx/dist/cli.mjs'), 'src/index.ts', '--daemon'], { HOME: dir, USERPROFILE: dir, OPENRAPPTER_HOME: home, OPENRAPPTER_NEEDS_DIR: join(home, 'needs'), OPENRAPPTER_PORT: String(port), OPENRAPPTER_PYTHON: python!.length === 1 ? python![0] : '',
-      OPENRAPPTER_COPILOT_CAPI_URL: `http://127.0.0.1:${model}`, COPILOT_GITHUB_TOKEN: 'gho_fake', GITHUB_TOKEN: '', GH_TOKEN: '', OPENRAPPTER_MODEL: 'gpt-4o', OPENRAPPTER_NO_HOMEOSTASIS: '1', OPENRAPPTER_TOKEN: '', OPENRAPPTER_LOCAL: '', OPENRAPPTER_LOCAL_URL: '', NODE_ENV: '', VITEST: '' });
+    start(process.execPath, ['--import', 'tsx', 'src/index.ts', '--daemon'], { HOME: dir, USERPROFILE: dir, OPENRAPPTER_HOME: home, OPENRAPPTER_NEEDS_DIR: join(home, 'needs'), OPENRAPPTER_PORT: String(port), OPENRAPPTER_PYTHON: python!.length === 1 ? python![0] : '',
+      OPENRAPPTER_COPILOT_CAPI_URL: `http://127.0.0.1:${model}`, COPILOT_GITHUB_TOKEN: 'gho_fake', OPENRAPPTER_MODEL: 'gpt-4o', OPENRAPPTER_NO_HOMEOSTASIS: '1' });
     await vi.waitFor(async () => { expect((await fetch(`${at}/health`)).status).toBe(200); expect((await fetch(`http://127.0.0.1:${model}/models`)).status).toBe(200); }, { timeout: 90_000, interval: 300 });
   }, 100_000);
   afterAll(async () => { for (const one of running) one.kill(); await vi.waitFor(() => rmSync(dir, { recursive: true, force: true }), { timeout: 10_000 }); });

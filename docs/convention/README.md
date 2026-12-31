@@ -14,7 +14,8 @@ changed it is said below. Nothing here is in force until the owner merges it.
 | 36 calls compared | both, with the Grail's stand-in model | by guid here, by hand there |
 
 In the last one every answer was the same to the letter, whole and not only the words: what is kept, what is refused, and that a file taken out is
-gone. The files were the same bytes in both. The Grail's `brainstem.py` had the same hash before and after.
+gone ([4-same.txt](4-same.txt), with the hash of the Grail's `brainstem.py` before and after). The files were the same bytes in both: their hashes
+stand with each vote.
 
 ## Proposed
 
@@ -59,9 +60,18 @@ gone. The files were the same bytes in both. The Grail's `brainstem.py` had the 
 
 In the TypeScript engine Mover refused all eight articles. Its strongest point is right, and it stands open: the test suite runs the files in OpenRappter's engine and
 holds the answers against those the Grail gave. It does not start a real Grail. That is what `convene.py same` does, and somebody has to run it.
+Which model it was is known from how the engines were started. The files do not say it.
 
 An earlier vote was thrown away: some delegates call their tool once for each article, and `convene.py` had counted only the
 first call. In that one Mover had said yes to everything, which shows how much one vote of this model weighs.
+It is kept as [0-vote-thrown-away.json](0-vote-thrown-away.json).
+
+## After the vote
+
+The vote was on [this draft](draft-voted-on.md). Then an outside reader held every article against the code, and found four that claimed more
+than was true. Since then article 1 names the engine it means, article 4 speaks of calls that name an AI, article 6 knows the stand-ins
+that a person may name, and the test behind article 8 runs the others instead of looking for their names. What is not there yet has a list of its own. Nobody voted on
+these words; the owner decides.
 
 ## Hold it again
 

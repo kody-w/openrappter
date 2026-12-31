@@ -39,6 +39,10 @@ def sha(path):
 
 
 def lay(home):
+    home = home.resolve()
+    there = [str(path) for name in FILES for path in (home / "rappters" / name, home / "souls" / (name + ".json")) if path.exists()]
+    if there:
+        sys.exit("Somebody of that name is there already, and stays as it is. Take an empty folder.\n" + "\n".join(there))
     for name, file in FILES.items():
         own = home / "rappters" / name
         (own / "agents").mkdir(parents=True, exist_ok=True)
@@ -75,17 +79,24 @@ def ask(url, name, round_, text, **more):
             return {"delegate": name.capitalize(), "status": "nothing on the record", "words": answer["response"], "logs": answer["agent_logs"], "tries": tries}
 
 
+def free(folder):
+    there = [file.name for file in FILES.values() if (folder / file.name).exists()]
+    if there:
+        sys.exit("These are in %s already, and stay as they are: %s" % (folder, ", ".join(there)))
+
+
 def by_guids(url, home, round_, text):
     return [ask(url, name, round_, text, user_guid=(home / "rappters" / name / "guid").read_text().strip()) for name in FILES]
 
 
 def by_hands(url, folder, round_, text):
+    free(folder)
     told = []
     for name, file in FILES.items():
         tool = name.capitalize() + "Speaks"
-        shutil.copyfile(file, folder / file.name)
-        here = tool in call(url, "/health")["agents"]
         try:
+            shutil.copyfile(file, folder / file.name)
+            here = tool in call(url, "/health")["agents"]
             one = ask(url, name, round_, text)
         finally:
             (folder / file.name).unlink()
@@ -101,13 +112,14 @@ def same(url, home, plain, folder):
         "a rule without a proof": {"action": "propose", "title": "x", "rule": "Be good."},
         "an action there is none of": {"action": "dance"},
     }
+    free(folder)
     different = 0
     for name, file in FILES.items():
         guid, tool = (home / "rappters" / name / "guid").read_text().strip(), name.capitalize() + "Speaks"
         asks = {what: "CALL %s %s" % (tool, json.dumps({"action": what, **args}, ensure_ascii=False)) for what, args in said.items()}
         there = {what: call(url, "/chat", {"user_input": words, "session_id": "same", "user_guid": guid}) for what, words in asks.items()}
-        shutil.copyfile(file, folder / file.name)
         try:
+            shutil.copyfile(file, folder / file.name)
             here = {what: call(plain, "/chat", {"user_input": words, "session_id": "same"}) for what, words in asks.items()}
         finally:
             (folder / file.name).unlink()
@@ -120,7 +132,8 @@ def same(url, home, plain, folder):
         finally:
             (home / file.name).rename(moved)
         for what in asks:
-            equal = there[what] == here[what]
+            wanted = '"status": "on the record"' if what in ASK else "not found" if what == "taken out" else '"status": "refused"'
+            equal = there[what] == here[what] and wanted in here[what]["agent_logs"]  # Two that both do nothing are not the same thing done.
             different += not equal
             print(name.ljust(8), what.ljust(27), "same" if equal else "DIFFERENT\n  %s\n  %s" % (there[what], here[what]), "|", here[what]["agent_logs"][:70] if equal else "")
     print("%d answers compared, %d different" % (len(FILES) * (len(said) + 1), different))

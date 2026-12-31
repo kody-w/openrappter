@@ -22,8 +22,8 @@ Each has a rule, and a check that a machine runs and that fails when the rule is
 
 ### 1. The Grail's answer is the right one
 
-Every engine of OpenRappter that answers `/chat` answers the Grail's conformance suite as the pinned Grail does. The only difference allowed is
-one that adds: all that the Grail says is still there, unchanged, and what is more is named beside the test with its reason.
+The engine of OpenRappter that answers `/chat`, the TypeScript one, answers the Grail's conformance suite as the pinned Grail does. The only
+difference allowed is one that adds: all that the Grail says is still there, unchanged, and what is more is named beside the test with its reason.
 
 *Check:* `typescript/src/gateway/__tests__/grail.test.ts`, "the Grail answers, and so does this engine"
 
@@ -36,46 +36,61 @@ asks both and compares every answer to the letter.
 
 *Check:* `typescript/src/gateway/__tests__/grail.test.ts`, "a delegate is one agent.py: named by its guid it speaks, moved out it is gone, and it needs no model to do its work"
 
-### 3. Moving a file is the only switch
+### 3. Moving a file is the only switch for an agent
 
-A file put into a folder is there for the next call, and one taken away is gone: no restart, no list, no installing. A guid in the call says which
-AI, which agents and which memory are loaded for that one call, and nothing else comes along.
+An agent file put into an AI's folder is there for the next call, and one taken away is gone: no restart, no list, no installing. A guid in the call
+says which AI, which agents and which memory are loaded for that one call. OpenRappter's other agents do not come along, only the means to
+remember.
 
 *Check:* `typescript/src/gateway/__tests__/named.test.ts`, "a folder that is moved in is loaded for the next call, and one that is moved out is gone"
 
 ### 4. One AI, one room, one memory
 
-What an AI keeps lies in the room of its guid, as plain files, and is the same whichever engine was asked. No AI reaches the room of another. A
-guid says who is meant, and is no password.
+When a call names an AI, what its agents keep lies in the room of its guid, as plain files, and is the same whichever engine was asked. What
+OpenRappter hands an agent to store things with does not reach into another room. A guid says who is meant, and is no password; a room keeps things apart, and is no lock.
 
 *Check:* `typescript/src/gateway/__tests__/named.test.ts`, "each has a memory of its own, where the Brainstem keeps it, and no agent reaches another one"
 
 ### 5. The work goes on without a model
 
-What an agent file can do, it does when no model answers, and jobs go on by the clock. A model is there to judge, and only what needs
-judgment waits for one.
+What an agent file can do, it does when no model answers. Jobs go on by the clock, and a chat still answers what needs no judgment. A model is there
+to judge, and only that waits for one.
 
 *Check:* `typescript/src/cron/automation.test.ts`, "is done by the agents it names, and no model is asked"
+*Check:* `typescript/src/gateway/plain.test.ts`, "keeps a note without an AI, and reminds when a time is in it"
 
 ### 6. The yes is the person's
 
-Before something is deleted, sent, spent or switched off, the person says yes to exactly that. No model, no agent and no other AI says it for them.
-Time that passes is no yes, and a card that was withdrawn or has lapsed is none either.
+Before something is deleted, sent, spent or switched off, the person says yes to exactly that. A no is a no. Time that passes is no yes, and a card
+that was withdrawn or has lapsed is none either. Somebody else answers only where the person has let them, for the kinds of card they said
+([stand-ins](stand-in.md)), and only until they end it.
 
+*Check:* `typescript/src/security/ask-first.test.ts`, "a no runs nothing, and asking again brings a new card"
 *Check:* `typescript/src/security/ask-first.test.ts`, "declines withdrawn and expired cards, even if an answer exists"
 
 ### 7. Nobody has to know any of this
 
-Whoever uses OpenRappter asks for things in their own words. They need no guid, no engine and no command. What it says it can do, it does when it
-is asked for in just those words.
+Whoever uses OpenRappter asks for things in their own words. They need no guid and no engine for it. What it says it can do, it does when it is asked
+for in just those words.
 
 *Check:* `typescript/src/gateway/plain.test.ts`, "tells in a chat what works without an AI, and does every line of it"
 
 ### 8. A rule has a check, or it is no rule
 
-Every article here names a test that is there and runs. Whoever takes a test away, renames it or skips it has changed the article, and is stopped.
+Every article here names tests, and they are run and have to pass. Whoever takes one away, renames it, skips it or switches it off has changed the
+article, and the test suite says so. It cannot see that somebody emptied one. That is for whoever reads the change.
 
-*Check:* `typescript/src/constitution.test.ts`, "every article names a check, and that check exists"
+*Check:* `typescript/src/constitution.test.ts`, "every article names a check, and each of them runs and passes"
+
+## Not there yet
+
+What the owner wants and the articles therefore do not claim. Work that brings one of these closer goes before new things.
+
+- **The Python edition** (`python/`) has a `/chat` too, and gives 6 of the Grail's 25 answers. It is not at parity, and nobody may call it so.
+- **An AI that OpenRappter asks by itself**, with its Rappter tool, still uses the memory that all agents share, not its own room.
+- **Group rooms** answer over the Python Brainstem only.
+- **A real Grail in the test suite.** The suite holds our answers against those the pinned Grail gave. Asking one takes `convene.py same`, by hand.
+- **Rounds of tools:** the Grail stops after three. OpenRappter goes on as long as they find something new, up to ten. The 25 calls do not show it.
 
 ## Before a change is merged
 

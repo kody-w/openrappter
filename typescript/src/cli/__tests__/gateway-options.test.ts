@@ -34,8 +34,9 @@ describe('the options of the commands under gateway', () => {
     const { program: p, ran } = program();
     await p.parseAsync(['gateway', '--port', '8765'], { from: 'user' });
     expect(ran).toHaveBeenLastCalledWith('gateway', expect.objectContaining({ port: '8765' }));
-    await p.parseAsync(['gateway', 'stop', '--force'], { from: 'user' });
-    expect(ran).toHaveBeenLastCalledWith('stop', { force: true });
+    const next = program(); // One command line is read once.
+    await next.program.parseAsync(['gateway', 'stop', '--force'], { from: 'user' });
+    expect(next.ran).toHaveBeenLastCalledWith('stop', { force: true });
   });
 
   it('says what is wrong with a port or a bind before anything starts', async () => {

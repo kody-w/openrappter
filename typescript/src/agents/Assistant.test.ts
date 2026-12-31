@@ -1014,7 +1014,7 @@ describe('Assistant (direct Copilot API)', () => {
 
     // Should have called chat exactly 3 times (the max)
     expect(mockChat).toHaveBeenCalledTimes(3);
-    expect(result.content).toContain('ran out of tool-call rounds');
+    expect(result.content).toMatch(/I stopped here, after \d+ steps in a row\..*Say "go on"/);
   });
 
   // ── Workspace integration tests ──────────────────────────────────────────

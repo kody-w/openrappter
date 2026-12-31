@@ -391,7 +391,7 @@ const now = learn.getLoadedAgents();
     // Max rounds exceeded — return whatever we have
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
+      content: `${lastAssistant?.content ? `${lastAssistant.content}\n\n` : ''}I stopped here, after ${this.config.maxToolRounds ?? 10} steps in a row. It may not be finished. Say "go on", and I do.`,
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -556,7 +556,7 @@ const now = learn.getLoadedAgents();
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: lastAssistant?.content || 'I ran out of tool-call rounds. Please try again.',
+      content: `${lastAssistant?.content ? `${lastAssistant.content}\n\n` : ''}I stopped here, after ${this.config.maxToolRounds ?? 10} steps in a row. It may not be finished. Say "go on", and I do.`,
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }

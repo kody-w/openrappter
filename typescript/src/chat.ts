@@ -7,7 +7,7 @@ import { deviceCodeLogin } from './providers/copilot-auth.js';
 import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
-import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed } from './gateway/plain.js';
+import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed, said } from './gateway/plain.js';
 import { localSettings } from './providers/local-settings.js';
 import { modelUnavailable } from './gateway/later.js';
 import { ModelClosedError } from './providers/model-closed.js';
@@ -76,7 +76,7 @@ const failed = (text: string, as: 'message' | 'response' = 'message') => { witho
 
 /** Sentences that can mean only one thing, done without an AI. They only look. */
 export async function meant(message: string, agents: Map<string, BasicAgent>): Promise<string | undefined> {
-  const text = message.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  const text = said(message);
   // The clock and the disk of this computer know it better than any AI.
   const fact = /^(?:what(?:'s|’s| is) the time|what time is it)(?: now| right now)?$/i.test(text) ? 'time'
     : /^(?:what(?:'s|’s| is)(?: the| today(?:'s|’s))? date(?: today)?|what day is (?:it|today)(?: today)?)$/i.test(text) ? 'day'

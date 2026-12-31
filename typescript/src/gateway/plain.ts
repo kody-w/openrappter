@@ -156,14 +156,21 @@ export async function reminded(text: string, agents: Tools): Promise<string | un
 /** About its own week, and the note that tells it: for whoever sits here, not for a chat that others can write in. */
 function ofTheWeek(text: string): string | undefined {
   if ((askedIn.getStore()?.channel ?? 'webchat') !== 'webchat') return;
-  const words = text.trim().replace(/[?.!\s]+$/, '').replace(/^please\s+/i, '');
+  const words = said(text);
   return /^what (?:happened|did you do|have you done) (?:this|in the (?:last|past)|the (?:last|past)) week$/i.test(words) ? 'tell'
     : /^(?:(?:no|no more|stop|stop the|turn off|turn off the) weekly notes?|(?:turn )?(?:the )?weekly notes? off)$/i.test(words) ? 'off' : /^(?:turn on (?:the )?weekly notes?|(?:turn )?(?:the )?weekly notes? on)$/i.test(words) ? 'on' : undefined;
 }
 
-const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?[?.!]{0,3}$/i;
+/** A sentence without "please" and the marks at its end. From the end, letter by letter: as a pattern it took 30 seconds for a message with 200,000 spaces. */
+export function said(text: string): string {
+  let end = text.length;
+  while (end && /[?.!\s]/.test(text[end - 1])) end--;
+  return text.slice(0, end).trimStart().replace(/^please\s+/i, '');
+}
+
+const BATTERY = /^(?:how(?:'s|’s| is) (?:the|my) battery(?: doing)?|how (?:much battery (?:is left|do i have(?: left)?)|full is (?:the|my) battery)|(?:what(?:'s|’s| is) (?:the|my) )?battery(?: level| status| percentage)?)(?: on (?:this|my) (?:computer|mac|pc|laptop))?$/i;
 async function battery(text: string, agents: Tools): Promise<string | undefined> {
-  if (!BATTERY.test(text.trim())) return;
+  if (!BATTERY.test(said(text))) return;
   try {
     // Somebody's own agent of that name can answer in another way. Then this is a question like any other.
     const { battery: it } = JSON.parse(await agents.get('ThisComputer')!.execute({})) as { battery?: { percent?: unknown; state?: unknown } | string };
@@ -174,8 +181,8 @@ async function battery(text: string, agents: Tools): Promise<string | undefined>
 
 /** The few sentences that mean exactly one thing, done without asking an AI. */
 export async function asked(text: string, agents: Tools): Promise<string | undefined> {
-  const said = await reminded(text, agents);
-  if (said) try { return String((JSON.parse(said) as { message: unknown }).message); } catch { return readable(said); }
+  const reminder = await reminded(text, agents);
+  if (reminder) try { return String((JSON.parse(reminder) as { message: unknown }).message); } catch { return readable(reminder); }
   const its = ofTheWeek(text), told = its && await agents.get('WeekNote')?.execute({ action: its });
   if (told) return readable(told);
   const sum = reckon(text) ?? await battery(text, agents);

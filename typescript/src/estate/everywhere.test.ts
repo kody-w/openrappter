@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -106,12 +107,13 @@ it('shows nothing without a yes, and takes only what it asked for and what is wh
   choose(home('studio'), { share: 'all', not: [] }); expect(Object.keys((await ask({})).files)).toEqual([i.sha256]);
   put('studio', 'a/mail_agent.py', agent('Mail', 'Something else now')); expect((await ask({})).files).toEqual({});
 
-  choose(home('desk'), { keep: true }); const bad = agent('Bad', 'x', 'api_key = "abcdef123456"\n'), plain = 'print("no agent")', good = agent('Good', 'Sorts the mail');
-  const items = [bad, plain, good].map((text, n) => ({ ...i, name: `n${n}_agent`, sha256: hash(text) })), b64 = (text: string) => Buffer.from(text).toString('base64');
+  choose(home('desk'), { keep: true }); const bad = agent('Bad', 'x', 'api_key = "abcdef123456"\n'), plain = 'print("no agent")',
+    slack = agent('Slack', 'x', `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`), good = agent('Good', 'Sorts the mail');
+  const items = [bad, plain, good, slack].map((text, n) => ({ ...i, name: `n${n}_agent`, sha256: hash(text) })), b64 = (text: string) => Buffer.from(text).toString('base64');
   const send = (files: Record<string, string>) => receiveTrade(home('desk'), deskPeer(), tradeRequest.parse({ asks: false, list: { items, held: 0 }, files }));
   await send({ [hash(good)]: b64(good) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false); // Not asked for.
   await gather(home('desk'), await look('desk'));
-  await send({ [hash(bad)]: b64(bad), [hash(plain)]: b64(plain) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false);
+  await send({ [hash(bad)]: b64(bad), [hash(plain)]: b64(plain), [hash(slack)]: b64(slack) }); expect(existsSync(join(home('desk'), 'estate', 'files'))).toBe(false);
   await send({ [hash(good)]: b64(good) }); expect(readdirSync(join(home('desk'), 'estate', 'files'))).toEqual([hash(good)]);
   // Something else than it says: refused, and not asked for again until there is a new list.
   rmSync(join(home('desk'), 'estate', 'files', hash(good))); expect((await receiveTrade(home('desk'), deskPeer(), tradeRequest.parse({ asks: false }))).want).toEqual([hash(good)]);

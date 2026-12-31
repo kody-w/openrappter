@@ -1,6 +1,6 @@
 // A password or a key that really stands in a file. `secret` in lan/holding-files.ts is for leaving a file out, and rather takes one too many;
 // this is for telling the person, and so only takes what looks like a real one. It says where and what kind, never the thing itself.
-import { readRegular } from '../lan/holding-files.js';
+import { readRegular, secret } from '../lan/holding-files.js';
 
 export type Key = { path: string; line: number; what: string; /** Known by its name only, so the file is not left out. */ used?: true };
 /** Every pattern is bounded where it repeats, so that no file, however odd, takes long. */
@@ -64,6 +64,9 @@ export function keysIn(text: string): (Omit<Key, 'path' | 'used'> & { shape: boo
     return kind ? [{ line: n + 1, what: kind, shape: shape !== undefined }] : [];
   });
 }
+
+/** Must a file with this text stay where it is? On the computer that finds it, and the same on one that is sent it. */
+export const staysHome = (text: string, held = keysIn(text)) => held.some(key => key.shape) || secret.test(text);
 
 /** Which and where, for the person. `most`: so many lines. */
 export function tellKeys(keys: Key[], most = 10): string {

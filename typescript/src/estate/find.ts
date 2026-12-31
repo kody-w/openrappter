@@ -4,9 +4,9 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
-import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
+import { declaresAgent, readRegular } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
-import { keysIn, type Key } from './keys.js';
+import { keysIn, staysHome, type Key } from './keys.js';
 
 export type Kind = 'agent' | 'skill';
 export type Found = {
@@ -99,7 +99,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       try {
         const it = read(kind, path);
         if (!it || (kind === 'agent' && isCharacter(it.text))) continue; // A character card is worn, not used as a tool.
-        const held = keysIn(it.text), out = held.some(key => key.shape) || secret.test(it.text);
+        const held = keysIn(it.text), out = staysHome(it.text, held);
         for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
         if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }

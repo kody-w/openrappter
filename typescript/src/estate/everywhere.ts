@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { isCharacter } from '../gateway/traits.js';
 import { call, PeerError, unreachable } from '../lan/client.js';
 import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
+import { staysHome } from './keys.js';
 import { config, identity as pin, peers, save, type LocalPeer, type Peer } from '../lan/peers.js';
 import { hash, originLookup, ownerOf, permissions } from '../lan/repos.js';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
@@ -118,7 +119,7 @@ function take(home: string, peer: Peer, got: { list?: List; files: Record<string
   for (const [sha256, text] of Object.entries(got.files)) {
     const i = known.get(sha256), bytes = Buffer.from(text, 'base64'), words = bytes.toString();
     // Asked for, on their list, whole, and what it says it is. It is written as text and run by nobody.
-    if (!i || !asked.has(sha256) || bytes.length > MB || hash(bytes) !== sha256 || secret.test(words) || (i.kind === 'agent' && (!declaresAgent(words) || isCharacter(words)))) { if (i && asked.has(sha256)) not.push(sha256); continue; }
+    if (!i || !asked.has(sha256) || bytes.length > MB || hash(bytes) !== sha256 || staysHome(words) || (i.kind === 'agent' && (!declaresAgent(words) || isCharacter(words)))) { if (i && asked.has(sha256)) not.push(sha256); continue; }
     if ((size += bytes.length) > MOST_BYTES) break;
     mkdirSync(at(home, 'files'), { recursive: true, mode: 0o700 }); save(fileHere(home, sha256), bytes); came++;
   }

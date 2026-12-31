@@ -5,7 +5,7 @@ export interface Step { text: string; state: 'open' | 'doing' | 'done' }
 export function steps(args: Record<string, unknown>): Step[] {
   return (Array.isArray(args.steps) ? args.steps : []).flatMap((one: unknown): Step[] => {
     const { text, state } = (one ?? {}) as Record<string, unknown>;
-    return typeof text === 'string' && text.trim() ? [{ text: text.trim(), state: state === 'doing' || state === 'done' ? state : 'open' }] : [];
+    return typeof text === 'string' && text.trim() ? [{ text: text.trim().slice(0, 300), state: state === 'doing' || state === 'done' ? state : 'open' }] : [];
   }).slice(0, 50);
 }
 export class TodoAgent extends BasicAgent {

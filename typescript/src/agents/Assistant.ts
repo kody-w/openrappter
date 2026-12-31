@@ -720,7 +720,7 @@ const now = learn.getLoadedAgents();
 
       const asked = { ...params };
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked });
-      if (onlyPlans() && !(agent instanceof ShellAgent ? await agent.onlyLooks(params) : agent instanceof WebAgent || agent instanceof TodoAgent)) {
+      if (onlyPlans() && !(agent.constructor === ShellAgent ? await (agent as ShellAgent).onlyLooks(params) : agent.constructor === WebAgent || agent.constructor === TodoAgent)) {
         const said = notNow(agentName);
         this.agentLogs.push(ranLine(agentName, said)); this.stepsOf.get(this.agentLogs)?.push({ tool: agentName, args: asked, failed: true });
         this.hears.get(this.agentLogs)?.({ tool: agentName, args: asked, result: said, failed: true });

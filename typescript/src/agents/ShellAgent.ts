@@ -92,23 +92,12 @@ export class ShellAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    let action = kwargs.action as string | undefined;
-    let command = kwargs.command as string | undefined;
-    let filePath = kwargs.path as string | undefined;
+    const { action, command, path: filePath } = this.meant(kwargs);
     const content = kwargs.content as string | undefined;
     const query = kwargs.query as string | undefined;
-    const approvalId = kwargs.approval_id as string | undefined;
 
-    // Try to infer action from query if not specified
-    if (!action && query) {
-      const parsed = this.parseQuery(query);
-      action = parsed.action;
-      command = parsed.command || command;
-      filePath = parsed.path || filePath;
-    }
-
-    if (action === 'bash' || (command && !action)) {
-      return this.executeBash(command || query || '', approvalId);
+    if (action === 'bash') {
+      return this.executeBash(command || '', kwargs.approval_id as string | undefined);
     } else if (action === 'read') {
       return this.readFile(filePath || query || '', kwargs.offset as number | undefined, kwargs.limit as number | undefined);
     } else if (action === 'edit') {
@@ -120,10 +109,6 @@ export class ShellAgent extends BasicAgent {
     } else if (action === 'list') {
       return this.listDirectory(filePath || '.');
     } else {
-      // Default: try as bash command
-      if (query) {
-        return this.executeBash(query, approvalId);
-      }
       return JSON.stringify({
         status: 'error',
         message: 'No action specified. Use: bash, read, write, edit, search, or list',
@@ -131,11 +116,25 @@ export class ShellAgent extends BasicAgent {
     }
   }
 
+  /** What a call asks for. It is worked out here only, so that what is checked is what runs. */
+  private meant(kwargs: Record<string, unknown>): { action?: string; command?: string; path?: string } {
+    const query = kwargs.query as string | undefined;
+    let action = kwargs.action as string | undefined, command = kwargs.command as string | undefined, path = kwargs.path as string | undefined;
+    if (!action && query) {
+      const parsed = this.parseQuery(query);
+      action = parsed.action; command = parsed.command || command; path = parsed.path || path;
+    }
+    if (action === 'bash' || (command && !action)) return { action: 'bash', command: command || query };
+    if (['read', 'edit', 'search', 'write', 'list'].includes(action as string)) return { action, path };
+    return query ? { action: 'bash', command: query } : {}; // Not a word it knows: what is left is a command.
+  }
+
   /** Whether this call changes nothing: reading, searching, and commands nobody has to be asked about that only tell something. */
   async onlyLooks(kwargs: Record<string, unknown>): Promise<boolean> {
-    if (['read', 'list', 'search'].includes(String(kwargs.action))) return true;
-    if (typeof kwargs.command !== 'string' || (kwargs.action && kwargs.action !== 'bash')) return false;
-    const command = this.execSafety.normalizeCommand(kwargs.command), { safe, requiresApproval, binary } = this.execSafety.checkCommand(command);
+    const { action, command: asked } = this.meant(kwargs);
+    if (action === 'read' || action === 'list' || action === 'search') return true;
+    if (action !== 'bash' || typeof asked !== 'string') return false;
+    const command = this.execSafety.normalizeCommand(asked), { safe, requiresApproval, binary } = this.execSafety.checkCommand(command);
     return safe && !requiresApproval && (binary !== 'git' || (gitOnlyTells(command) && !await gitPlace(command)));
   }
 

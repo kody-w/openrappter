@@ -1219,7 +1219,7 @@ async function thinker(silent = false, person = true, once = false) {
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-    maxToolRounds: 200, // Work on a project takes many steps, and the person sees each and can stop it.
+    maxToolRounds: once ? 50 : 200, // Work on a project takes many steps. In a conversation the person sees each and can stop it.
     place: () => place(),
     ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
   }) };

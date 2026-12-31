@@ -67,6 +67,17 @@ it('shows a block of code as it is', () => {
   expect(renderMarkdown('# Title\n- **a** `b`\n```js\nx = "**no**"\n```').replace(/\x1b\[[0-9;]*m/g, '')).toBe('Title\n• a b\n  js\n  x = "**no**"\n');
 });
 
+it('sends again what was sent, and not what only looks like it', () => {
+  const line = new Line(), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
+  const up = () => line.key(undefined, { name: 'up' }), sign = '[Pasted text #1, 14 lines]', long = `!touch x #\n${'a\n'.repeat(12)}b`;
+  type(line, ' '); paste(long); expect(line.value).toBe(` ${sign}`); expect(line.pastedFirst).toBe(true); expect(line.take()).toBe(` ${long}`);
+  type(line, sign); expect(line.pastedFirst).toBe(false); expect(line.take()).toBe(sign); up(); expect(line.take()).toBe(sign);
+  const around = `${sign}\n${long}`; paste(around); expect(line.take()).toBe(around); up(); expect(line.take()).toBe(around);
+  line.value = `${long}c`; expect(line.value).toBe(`${long}c`); expect(line.pastedFirst).toBe(false); // Never pasted: as it is.
+  line.value = ''; type(line, '!'); paste(long); expect(line.pastedFirst).toBe(false);
+  line.value = 'begun '; paste(long); const begun = line.value; up(); expect(line.value).not.toBe(begun); line.key(undefined, { name: 'down' }); expect(line.take()).toBe(`begun ${long}`);
+});
+
 it('keeps a long paste as one sign, and sends all of it', () => {
   const line = new Line(), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
   const long = Array.from({ length: 30 }, (_, n) => `line ${n}`).join('\n');
@@ -74,7 +85,7 @@ it('keeps a long paste as one sign, and sends all of it', () => {
   expect(line.value).toBe('sum up: [Pasted text #1, 30 lines] pleaseshort\none');
   const said = line.take(); expect(said).toBe(`sum up: ${long} pleaseshort\none`);
   line.key(undefined, { name: 'up' }); expect(line.value).toContain('[Pasted text #1, 30 lines]'); expect(line.take()).toBe(said); // Sent before, and stopped: the same.
-  line.value = said; expect(line.value).toContain('up: [Pasted text #1, 30 lines] p');
+  line.value = said; expect(line.value).toContain('up: [Pasted text #1, 30 lines] p'); // Given back after Esc.
   line.value = 'a'; paste(long); paste('x'.repeat(200_000)); expect(line.value).toBe('a[Pasted text #1, 30 lines][Pasted text #2, 200000 letters]');
   line.key(undefined, { name: 'backspace' }); line.key(undefined, { name: 'backspace' }); expect(line.value).toBe('a'); // One key takes all of it.
   line.key(undefined, { name: 'y', ctrl: true }); paste('b\x9b2Jc\x85'); expect(line.value).toBe('ab2Jc');

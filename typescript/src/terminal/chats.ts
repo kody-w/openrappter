@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { asMessages, keepTranscript, readTranscript } from '../gateway/transcript.js';
 import type { ChatMessage } from '../gateway/types.js';
+import { secret } from '../lan/holding-files.js';
 import { save } from '../lan/peers.js';
 
 /** The conversations of the terminal, and what is set for it. What was said is a transcript like every other chat's. */
@@ -17,9 +18,9 @@ export function kept(home: string): Kept {
 const change = (home: string, how: (all: Kept) => void) => { const all = kept(home); how(all); save(file(home), `${JSON.stringify(all, null, 1)}\n`); };
 export const setVoice = (home: string, voice: boolean) => change(home, all => { all.voice = voice; });
 
-/** What was asked in this folder, the newest last. */
+/** What was asked in this folder, the newest last. Not what holds a key: a conversation can be taken along to another folder. */
 export const askedHere = (home: string, cwd: string) => kept(home).chats.filter(chat => chat.cwd === cwd).slice(0, 5).reverse()
-  .flatMap(chat => readTranscript(home, chat.id)?.turns.flatMap(({ role, content }) => role === 'user' && typeof content === 'string' ? [content] : []) ?? []).slice(-200);
+  .flatMap(chat => readTranscript(home, chat.id)?.turns.flatMap(({ role, content }) => role === 'user' && typeof content === 'string' && !secret.test(content) ? [content] : []) ?? []).slice(-200);
 
 export class Chat {
   messages: ChatMessage[] = [];

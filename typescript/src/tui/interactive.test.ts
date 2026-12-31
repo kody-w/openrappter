@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Assistant } from '../agents/Assistant.js';
-import type { BasicAgent } from '../agents/BasicAgent.js';
+import { BasicAgent } from '../agents/BasicAgent.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat } from '../terminal/chats.js';
@@ -240,6 +240,24 @@ let at = -1; // In this order; what is drawn anew stands between them.
     const later = vi.fn(async () => answer('ok'));
     await talk(async type => { await type('\x12'); await type('OVEN'); await type('\r'); await type(' again\r'); await type('\x12'); await type('nowhere'); await type('\x1b'); await type('\x03'); await type('\x1b[A'); await type('\x1b[A'); await type('\x1b[A'); await type('\r'); }, { getResponseStreaming: later });
     expect(later.mock.calls.map(([asked]: unknown[]) => asked)).toEqual(['mend the oven again', 'mend the oven']);
+  });
+
+  it('runs nothing out of a paste, and no key in one switches anything', async () => {
+    const getResponseStreaming = vi.fn(async () => { plans.push(onlyPlans()); return answer('ok'); }), plans: boolean[] = [];
+    const { out } = await talk(async type => {
+      await type(`\x1b[200~!echo ran-$((40+2)) #${'\nx'.repeat(13)}\x1b[201~`); await type('\r');
+      await type(`\x1b[200~/quit${'\nx'.repeat(13)}\x1b[201~`); await type('\r');
+      await type('\x1b[Z'); await type('\x1b[200~one\x1b[Ztwo\x12\x1b[201~'); await type('\r');
+      await type('\x12'); await type('\x1b[200~one\ttwo\x1b[201~'); await type('\x1b'); await type('\r');
+    }, { getResponseStreaming });
+    expect(out).not.toContain('ran-42'); expect(plans).toEqual([false, false, true, true]);
+    expect(getResponseStreaming.mock.calls.map(([asked]: unknown[]) => String(asked).slice(0, 5))).toEqual(['!echo', '/quit', expect.stringMatching(/^one/), 'one\tt']);
+  });
+
+  it('does nothing itself either when no AI answers a wish for a plan', async () => {
+    let ran = 0, before = -1; class Oven extends BasicAgent { constructor() { super('Oven', { name: 'Oven', description: 'x', parameters: { type: 'object', properties: { action: { type: 'string', description: 'x', enum: ['heat'] } }, required: [] } }); } async perform() { ran++; return '{"status":"success"}'; } }
+    const { out } = await talk(async type => { await type('\x1b[Z'); await type('Oven heat\r'); before = ran; await type('\x1b[Z'); await type('Oven heat\r'); }, { getResponseStreaming: vi.fn(async () => { throw new Error('No GitHub token found'); }) }, { agents: new Map([['Oven', new Oven()]]) } as never);
+    expect(before).toBe(0); expect(ran).toBe(1); expect(out).toContain('Nothing was done');
   });
 
   it('never lets an answer or a tool steer the terminal', async () => {

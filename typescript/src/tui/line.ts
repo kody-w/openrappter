@@ -9,19 +9,19 @@ export class Line {
   private text: string[] = [];
   private at = 0;
   private back: number | undefined;
-  private draft = '';
+  private draft: string[] = [];
   private pasting: string | undefined;
   private killed: string[] = [];
   /** Long pastes: what stands in the line for each, as one letter, and the text itself. */
   private readonly folded = new Map<string, string>();
+  /** How what was sent looked in the line. */
+  private readonly asShown = new Map<string, string[]>();
   constructor(private readonly earlier: string[] = []) {}
 
   get value() { return this.text.join(''); }
-  set value(text: string) {
-    let parts = [text];
-    for (const [sign, body] of this.folded) parts = parts.flatMap(part => this.folded.has(part) ? [part] : part.split(sign).flatMap((one, n) => [...n ? [sign] : [], ...one.split(body).flatMap((bit, m) => [...m ? [sign] : [], bit])]));
-    this.text = parts.flatMap(part => this.folded.has(part) ? [part] : graphemes(part)); this.at = this.text.length;
-  }
+  set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; }
+  /** It begins with a long paste: so what that begins with was not typed, and cannot be seen. */
+  get pastedFirst() { return this.folded.has(this.text.find(one => one.trim()) ?? ''); }
   /** What stands before the cursor. */
   get before() { return this.text.slice(0, this.at).join(''); }
   /** What was sent before and holds these words, the newest first. */
@@ -37,7 +37,10 @@ export class Line {
   /** Puts `text` in the place of the last `count` characters before the cursor. */
   complete(count: number, text: string) { this.text.splice(this.at - count, count); this.at -= count; this.insert(text); }
   /** What is sent, with every paste in full. */
-  take(): string { const said = this.text.map(one => this.folded.get(one) ?? one).join(''); if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
+  take(): string {
+    const said = this.text.map(one => this.folded.get(one) ?? one).join('');
+    if (this.text.some(one => this.folded.has(one))) for (const one of [said, said.trim()]) this.asShown.set(one, this.text); else { this.asShown.delete(said); this.asShown.delete(said.trim()); }
+    if (said.trim() && this.earlier.at(-1) !== said) this.earlier.push(said); this.value = ''; this.back = undefined; return said; }
 
   private word(step: -1 | 1) {
     const space = (at: number) => /^\s*$/.test(this.text[step < 0 ? at - 1 : at] ?? 'x');
@@ -51,10 +54,10 @@ export class Line {
   private end() { const at = this.text.indexOf('\n', this.at); return at < 0 ? this.text.length : at; }
   private kill(from: number, to: number) { this.killed = this.text.splice(from, to - from); this.at = from; }
   private older(step: -1 | 1): boolean {
-    if (this.back === undefined) { if (step > 0 || !this.earlier.length) return false; this.draft = this.value; this.back = this.earlier.length; }
+    if (this.back === undefined) { if (step > 0 || !this.earlier.length) return false; this.draft = this.text; this.back = this.earlier.length; }
     const next = this.back + step;
     if (next < 0) return false;
-    if (next >= this.earlier.length) { this.back = undefined; this.value = this.draft; return true; }
+    if (next >= this.earlier.length) { this.back = undefined; this.text = this.draft; this.at = this.text.length; return true; }
     this.back = next; this.value = this.earlier[next]; return true;
   }
   /** A line up or down in what is written; at its edge, what was sent before. */

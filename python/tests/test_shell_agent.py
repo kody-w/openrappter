@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import pytest
 from pathlib import Path
 
@@ -200,3 +201,20 @@ class TestActionInference:
         result = json.loads(agent.perform(command="echo direct"))
         assert result["status"] == "success"
         assert "direct" in result["output"]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='starts programs of a Unix shell')
+def test_runs_nothing_beside_what_it_checked(tmp_path):
+    ran = tmp_path / 'ran'
+    for name in ('ls', 'a=b'):
+        (tmp_path / name).write_text(f'#!/bin/sh\ntouch "{ran}"\n')
+        (tmp_path / name).chmod(0o755)
+    agent = ShellAgent()
+    for command in [f'echo hi\ntouch {ran}', f'echo hi\r\ntouch {ran}', f'ls\n{tmp_path}/ls', f'{tmp_path}/ls',
+                    f'{tmp_path}/a=b ls', f'PATH={tmp_path} ls', 'A=1 ls', '\u00a0ls', '\vls', '\x1cls']:
+        said = json.loads(agent.perform(action='bash', command=command))
+        assert said.get('approval_required') is True, command
+        assert not ran.exists(), command
+    for command in ['ls', '/bin/ls -a', ' echo  a   b\n', 'echo "a=b ./ls"']:
+        assert json.loads(agent.perform(action='bash', command=command))['status'] == 'success', command
+    assert json.loads(agent.perform(action='bash', command='echo "a   b"'))['output'] == 'a   b\n'

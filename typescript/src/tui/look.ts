@@ -1,0 +1,125 @@
+/** How the work of raptr looks in the terminal: what it did in a few words, changes to files with their line numbers, and the raptor beside the line one types in. */
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import chalk from 'chalk';
+import { clean, cut, width, wrap } from './screen.js';
+
+/** The green of the app's chat (app/ui/chat.html). */
+export const mint = chalk.hex('#6cc3a8');
+
+export interface Call { tool: string; args: Record<string, unknown>; result?: string; failed?: boolean }
+const kind = ({ tool, args }: Call) => tool !== 'Shell' ? tool : ['read', 'list', 'search', 'edit', 'write'].includes(String(args.action)) ? String(args.action) : 'run';
+export const isChange = (call: Call) => ['edit', 'write'].includes(kind(call)) && call.tool === 'Shell';
+/** It waits for a person, so nothing of it ran. */
+export const notRun = ({ result }: Call) => { try { return (JSON.parse(result ?? '') as { approval_required?: unknown } | null)?.approval_required === true; } catch { return false; } };
+
+const many = (n: number, one: string, more = `${one}s`) => `${chalk.bold(n)} ${n === 1 ? one : more}`;
+const WORDS: Record<string, [doing: string, did: string, what: (n: number) => string]> = {
+  run: ['running', 'ran', n => many(n, 'shell command')], read: ['reading', 'read', n => many(n, 'file')], list: ['listing', 'listed', n => many(n, 'folder')],
+  search: ['searching', 'searched', n => many(n, 'time')], edit: ['changing', 'changed', n => many(n, 'file')], write: ['writing', 'wrote', n => many(n, 'file')],
+};
+/** "Ran 2 shell commands, read 1 file, did not run 1 other call". */
+export function tally(calls: Call[], now = false): string {
+  const counts = new Map<string, number>(); let left = 0, bad = 0, stopped = 0;
+  for (const call of calls) {
+    if (!now && notRun(call)) left++;
+    else if (!now && call.result === undefined) stopped++; // Nobody knows how far it came.
+    else if (!now && call.failed && ['read', 'list', 'edit', 'write'].includes(kind(call))) bad++;
+    else counts.set(kind(call), (counts.get(kind(call)) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([name, n]) => { const it = Object.hasOwn(WORDS, name) ? WORDS[name] : undefined; return it ? `${it[now ? 0 : 1]} ${it[2](n)}` : `${now ? 'using' : 'used'} ${chalk.bold(clean(name))}${n > 1 ? ` ${n} times` : ''}`; });
+  if (bad) parts.push(`${chalk.bold(bad)} did not work`);
+  if (stopped) parts.push(`${chalk.bold(stopped)} did not come to an end`);
+  if (left) parts.push(`did not run ${parts.length ? many(left, 'other call') : many(left, 'command')}`);
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1) + (now ? '…' : '');
+}
+
+const ADDED = chalk.bgRgb(2, 40, 0), GONE = chalk.bgRgb(61, 1, 0), MOST = 24, TALL = 48, AROUND = 3;
+/** 0: which line it is, is not known. */
+type Row = [number: number, sign: ' ' | '+' | '-', text: string];
+/** The lines a change took away and put in, with those around them where the file still is as the change left it. */
+export function changed(before: string, after: string, place?: { line: number; column: number }, file?: string): Row[] {
+  let old = before.split('\n'), now = after.split('\n'), known = false;
+  const all = place && file !== undefined ? file.split('\n') : [];
+  if (place && all.length >= place.line) {
+    const at = all.slice(0, place.line - 1).reduce((sum, one) => sum + one.length + 1, 0) + place.column - 1;
+    if (known = file!.startsWith(after, at)) {
+      // Lines, whole ones: a change may begin and end within one.
+      const head = all[place.line - 1].slice(0, place.column - 1), end = file!.indexOf('\n', at + after.length), tail = file!.slice(at + after.length, end < 0 ? undefined : end);
+      old = (head + before + tail).split('\n'); now = (head + after + tail).split('\n');
+    }
+  }
+  let same = 0, last = 0;
+  while (same < old.length && same < now.length && old[same] === now[same]) same++;
+  while (last < old.length - same && last < now.length - same && old.at(-1 - last) === now.at(-1 - last)) last++;
+  const from = place ? place.line + same : 0, to = from + now.length - same - last, nr = (n: number) => place ? from + n : 0;
+  return [
+    ...known ? all.slice(Math.max(0, from - 1 - AROUND), from - 1).map((text, n): Row => [Math.max(1, from - AROUND) + n, ' ', text]) : [],
+    ...old.slice(same, old.length - last).map((text, n): Row => [nr(n), '-', text]),
+    ...now.slice(same, now.length - last).map((text, n): Row => [nr(n), '+', text]),
+    ...known ? all.slice(to - 1, to - 1 + AROUND).map((text, n): Row => [to + n, ' ', text]) : [],
+  ];
+}
+/** Of a line much longer than the window: the part where it was changed. */
+function around(rows: Row[], most: number): Row[] {
+  const gone = rows.filter(([, sign]) => sign === '-'), came = rows.filter(([, sign]) => sign === '+');
+  return rows.map(row => {
+    const [n, sign, text] = row;
+    if (text.length <= most) return row;
+    const other = sign === '-' ? came[gone.indexOf(row)]?.[2] : sign === '+' ? gone[came.indexOf(row)]?.[2] : undefined;
+    let same = 0;
+    if (other !== undefined) while (same < text.length && text[same] === other[same]) same++;
+    const from = Math.max(0, Math.min(same - 20, text.length - most));
+    return [n, sign, `${from ? '…' : ''}${text.slice(from, from + most)}${from + most < text.length ? '…' : ''}`];
+  });
+}
+/** As rows of the terminal, `wide` columns each: green for what came, red for what went. */
+export function painted(rows: Row[], wide: number): string[] {
+  const changes = rows.filter(([, sign]) => sign !== ' ').length, out: string[] = [];
+  let seen = 0;
+  const some = changes > MOST ? rows.filter(([, sign]) => sign !== ' ' && ++seen <= MOST) : rows, room = Math.max(3, String(some.at(-1)?.[0] ?? 0).length), text = Math.max(8, wide - room - 2);
+  let told = 0;
+  for (const [n, sign, line] of around(some, text * 3)) {
+    if (out.length >= TALL) break;
+    if (sign !== ' ') told++;
+    out.push(...wrap(clean(line).replace(/ /g, '\u00a0'), text).map((part, row) => {
+      const shown = part.replace(/\u00a0/g, ' '), number = (row || !n ? '' : String(n)).padStart(room);
+      if (sign === ' ') return `${chalk.dim(number)}  ${shown}`;
+      return (sign === '+' ? ADDED : GONE)(`${(sign === '+' ? chalk.green : chalk.red)(`${number} ${sign}`)}${shown}${' '.repeat(Math.max(0, text - width(shown)))}`);
+    }));
+  }
+  if (changes > told) out.push(chalk.dim(`${' '.repeat(room)} … ${changes - told} more line${changes - told === 1 ? '' : 's'}`));
+  return out;
+}
+/** What a change to a file did: a line that names it, and the lines. */
+export function change({ args, result }: Call, near: string, cwd: string, wide: number): string[] {
+  const before = String(args.old_text ?? '').replace(/\r\n/g, '\n'), after = String((args.action === 'write' ? args.content : args.new_text) ?? '').replace(/\r\n/g, '\n');
+  if (args.action === 'write') {
+    const lines = after.replace(/\n$/, '').split('\n');
+    return [`Wrote ${chalk.bold(near)} ${chalk.green(`${lines.length} line${lines.length === 1 ? '' : 's'}`)}`, ...painted(lines.map((text, n): Row => [n + 1, '+', text]), wide)];
+  }
+  let file: string | undefined, it: { line?: unknown; column?: unknown; places?: unknown } | null = null;
+  try { it = JSON.parse(result ?? ''); } catch { /* It is told without its line numbers. */ }
+  try { const path = resolve(cwd, String(args.path).replace(/^~(?=[\\/]|$)/, homedir())); if (statSync(path).size < 2_000_000) file = readFileSync(path, 'utf8').replace(/\r\n/g, '\n'); } catch { /* Without the lines around it. */ }
+  const places = typeof it?.places === 'number' ? it.places : 1, place = typeof it?.line === 'number' && typeof it.column === 'number' ? { line: it.line, column: it.column } : undefined;
+  const rows = changed(before, after, place, file), count = (sign: string) => rows.filter(row => row[1] === sign).length * places, came = count('+'), went = count('-');
+  return [`Updated ${chalk.bold(near)}${came ? ` ${chalk.green(`+${came}`)}` : ''}${went ? ` ${chalk.red(`-${went}`)}` : ''}${places > 1 ? chalk.dim(` in ${places} places, the first:`) : ''}`, ...painted(rows, wide)];
+}
+
+/** "7m 36s". */
+export const lasted = (ms: number) => { const s = Math.floor(ms / 1000), m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
+export const thousands = (n: number) => n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
+
+const DOES = ['Sniffing', 'Stalking', 'Tracking', 'Digging', 'Scratching', 'Foraging', 'Nesting', 'Hatching', 'Prowling', 'Pouncing', 'Head-tilting', 'Tail-swishing', 'Claw-tapping', 'Screeching softly'];
+export const something = (n: number) => DOES[n % DOES.length];
+
+/** The raptor. It blinks now and then, and runs while it works. */
+export const BESIDE = 16;
+export function raptor(turn: number, works: boolean, name: string): string[] {
+  const eye = works ? 'o' : turn % 24 === 23 ? '-' : 'o', step = works && turn % 2;
+  const art = ['  ___', ` / ${eye} \\_`, `${step ? ' VVv ' : ' \\VVv'}  \\__,-~`, step ? '   "\\_\\>_/' : '   "\\_/_/'];
+  const room = Math.max(...art.map(one => one.length)), label = cut(name, room);
+  return [...art.map(one => mint(one.padEnd(room))), mint(`${' '.repeat(Math.max(0, Math.floor((room - width(label)) / 2)))}${label}`)];
+}

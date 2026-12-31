@@ -14,7 +14,7 @@ export function page(content: string, from = 1, lines = 2000, room = 40_000) {
 }
 
 /** One text in the place of another. The old one must stand there exactly, and once unless `all`: nothing is guessed. */
-export function replaced(content: string, old: string, neu: string, all = false): { text: string; count: number } | { problem: string } {
+export function replaced(content: string, old: string, neu: string, all = false): { text: string; count: number; /** Where the first one stood, both counted from 1. */ line: number; column: number } | { problem: string } {
   if (!old) return { problem: 'Say which text to replace (old_text).' };
   if (old === neu) return { problem: 'old_text and new_text are the same.' };
   // A file from Windows ends its lines otherwise than a model writes them.
@@ -22,7 +22,8 @@ export function replaced(content: string, old: string, neu: string, all = false)
   const count = content.split(old).length - 1;
   if (!count) return { problem: 'old_text does not stand in the file. Read it again and copy the lines exactly, with their spaces.' };
   if (count > 1 && !all) return { problem: `old_text stands there ${count} times. Give more of the lines around it, or set replace_all.` };
-  return { text: content.split(old).join(neu), count };
+  const before = content.slice(0, content.indexOf(old)).split('\n');
+  return { text: content.split(old).join(neu), count, line: before.length, column: before.at(-1)!.length + 1 };
 }
 
 /** Folders with nothing in them that a person wrote. */

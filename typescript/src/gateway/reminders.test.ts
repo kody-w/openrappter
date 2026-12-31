@@ -360,6 +360,14 @@ describe('a reminder', () => {
     for (const words of ["what's up today", "what is happening today", "what's on tv today?", 'what do I have in my fridge today', 'what reminders do people use today', 'what is on my mind today', 'reminders app today']) { expect(isBasic(words), words).toBe(false); expect(await ask(words), words).toBeUndefined(); }
   });
 
+  it('tells how long is left', async () => {
+    const ask = async (words: string) => { const did = await reminded(words, tools); return did && JSON.parse(did).message as string; };
+    await say({ action: 'set', query: 'set a timer for 90 minutes' }); await say({ action: 'set', query: 'remind me at 4pm to feed the cat' }); vi.setSystemTime(new Date(2026, 11, 29, 14, 30, 20));
+    for (const words of ['how long is left on my timer?', 'how much time is left on my timer', 'how much time do I have left on my timer?', 'when does my timer end?', 'when will my timer go off']) expect(await ask(words), words).toContain('- today at 3:50 PM, in 1 hour and 20 minutes: time is up');
+    expect(await ask('my reminders')).toContain('- today at 4:00 PM: feed the cat');
+    for (const words of ['how long is the timer function?', 'how much time is left on the download', 'when does the timer event fire in this code?']) expect(await ask(words), words).toBeUndefined();
+  });
+
   it('leaves out only the one that is meant', async () => {
     const ask = async (words: string) => JSON.parse((await reminded(words, tools))!).message as string;
     vi.setSystemTime(new Date(2026, 11, 29, 21)); await say({ action: 'set', query: 'remind me tomorrow at 9 am to call the bank' }); await say({ action: 'set', query: 'remind me every day at 8pm to take the pill' }); const before = reminders();

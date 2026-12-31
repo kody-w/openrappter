@@ -397,6 +397,11 @@ export const spoken = (when: Date, now = new Date()) => {
   return `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : when.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', ...(when.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })} at ${time}`;
 };
 
+/** "6 hours and 43 minutes": a part of a minute counts as one. */
+export function spanOf(ms: number): string {
+  const all = Math.max(1, Math.ceil(ms / 60_000)), h = Math.floor(all / 60), m = all % 60;
+  return [h && `${h} hour${h === 1 ? '' : 's'}`, m && `${m} minute${m === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+}
 /** When it comes: "tomorrow at 9:00 AM", "every Monday and Thursday at 9:00 AM". */
 export function spokenOf(one: Pick<Reminder, 'due' | 'every' | 'paused'>, now = new Date()): string {
   const { due, every } = one;

@@ -8,6 +8,7 @@ Keep in step with typescript/src/security/protected-files.ts."""
 import json
 import os
 import re
+import socket
 import sys
 from pathlib import Path
 
@@ -18,9 +19,49 @@ if _CODE.name == 'python' and (_CODE.parent / 'typescript').is_dir():
     _CODE = _CODE.parent  # A checkout: the other runtime beside this one is code too.
 
 
+def one_spelling(path: str) -> str:
+    """Windows writes one place in several ways, and realpath can give back the long one. Paths of other systems stay as they are."""
+    return re.sub(r'^\\\\\?\\(?:(UNC\\)|(?=[A-Za-z]:))', lambda m: '\\\\' if m[1] else '', path, flags=re.I)
+
+
+def unplaced(path: str) -> bool:
+    """A path of Windows that does not say plainly where it lies: a device, a stream of a file, this same computer as if it were
+    another one, a file on its way out. No name there has a question mark, and only the drive has a colon."""
+    share = re.match(r'\\\\([^\\]*)', path)
+    if not share and not re.match(r'[a-z]:', path, re.I):
+        return False
+    if '?' in path or ':' in path[2:] or re.match(r'[a-z]:\\\$extend(\\|$)', path, re.I):
+        return True
+    names = ('.', 'localhost', socket.gethostname().lower())
+    return bool(share) and (share[1].lower() in names or share[1].startswith('127.'))
+
+
+def _is(path):
+    """Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers."""
+    try:
+        it = os.stat(path)
+        number = it.st_ino & 0xFFFFFFFFFFFFFFFF
+        return (it.st_dev & 0xFFFFFFFF, number) if number not in (0, 0xFFFFFFFFFFFFFFFF) else None  # Those two say that there is none.
+    except (OSError, ValueError):
+        return None
+
+
+def _lies_in(path: str, folders) -> object:
+    """The nearest folder above a path that is one of these, or None."""
+    known = {_is(folder): folder for folder in reversed(folders)}
+    known.pop(None, None)
+    up = os.path.dirname(path)
+    while known:
+        if (found := known.get(_is(up))) is not None:
+            return found
+        if os.path.dirname(up) == up:
+            return None
+        up = os.path.dirname(up)
+
+
 def _real(path) -> str:
     # realpath follows links, also when the file itself does not exist yet.
-    text = os.path.realpath(os.path.expanduser(str(path)))
+    text = one_spelling(os.path.realpath(os.path.expanduser(str(path))))
     return text.lower() if sys.platform in ('win32', 'darwin') else text
 
 
@@ -55,8 +96,11 @@ def holds_protected(folder) -> bool:
     """Whether the OpenRappter home, its cards or the running code lie somewhere below a folder."""
     try:
         at = _real(folder)
+        if unplaced(at):
+            return True
         places = [home_dir(), _CODE] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
-        return any(_within(_real(place), at) for place in places)
+        places = [_real(place) for place in places]
+        return any(_within(place, at) or _lies_in(os.path.join(place, '.'), [at]) for place in places)
     except Exception:
         return True
 
@@ -65,7 +109,7 @@ def is_protected_file(path) -> bool:
     """Whether a file is one an assistant's file tool must not write. What cannot be checked counts as protected."""
     try:
         at = _real(path)
-        if in_git_folder(at) or in_git_folder(path):
+        if unplaced(at) or in_git_folder(at) or in_git_folder(path):
             return True
         home = home_dir()
         root = _real(home)
@@ -81,11 +125,16 @@ def is_protected_file(path) -> bool:
             if '\0' in word or not word.strip():
                 continue
             place = _real(home / os.path.expanduser(word))
-            if place == at and not os.path.isdir(place):
+            if (place == at or _is(place) and _is(place) == _is(at)) and not os.path.isdir(place):
                 return True
         if _within(at, root):
             workspace = os.path.join(root, 'workspace')
             return at == workspace or not _within(at, workspace)
-        return _within(at, _real(_CODE))
+        code = _real(_CODE)
+        if _within(at, code):
+            return True
+        workspace = os.path.join(root, 'workspace')
+        near = _lies_in(at, [root, os.path.join(root, 'needs'), code, workspace] + ([_real(needs)] if needs else []))
+        return near is not None and near != workspace
     except Exception:
         return True

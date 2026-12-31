@@ -71,7 +71,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 | Python library and CLI: `raptr needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
 | Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `raptr needs install-claude-hook` | `python/openrappter/needs.py` |
 | iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card; `all` (or `approve all`, `all 2`) gives one choice to every open card that was texted, except cards that delete something | `python/openrappter/imessage/service.py` |
-| Dashboard: the page "Waiting for you", and a notice on every other page. A question that is over stays in its place until the page is left, so no button moves under the pointer; before it answers, the page reads the card again and answers only the one that was read | `typescript/ui/src/components/waiting.ts` |
+| Dashboard: the page "Waiting for you", and a notice on every other page. A question that is over stays in its place until the page is left, so no button moves under the pointer, and a click within half a second of the page changing its shape does not count; before it answers, the page reads the card again and answers only the one that was read | `typescript/ui/src/components/waiting.ts` |
 | TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |
 
 ## Telling the person (notify hook)

@@ -58,6 +58,17 @@ export class OpenRappterWaiting extends LitElement {
   /** Connected, and for a moment already: the page stands still again. */
   @state() private ready = false;
   private settling?: ReturnType<typeof setTimeout>;
+  /** When the page last changed its shape, whatever the reason: a wrapped line, a scrollbar, a window made smaller. */
+  private moved = -Infinity;
+  private watch?: ResizeObserver;
+
+  connectedCallback() {
+    super.connectedCallback();
+    if (typeof ResizeObserver === 'undefined') return;
+    this.watch = new ResizeObserver(() => { this.moved = performance.now(); });
+    this.watch.observe(this);
+    if (this.parentElement) this.watch.observe(this.parentElement);
+  }
   @state() private shown: Shown[] = [];
   private keys = 0;
 
@@ -72,6 +83,7 @@ export class OpenRappterWaiting extends LitElement {
 
   disconnectedCallback() {
     clearTimeout(this.settling);
+    this.watch?.disconnect();
     super.disconnectedCallback();
   }
 
@@ -91,7 +103,9 @@ export class OpenRappterWaiting extends LitElement {
     this.shown = this.shown.map(r => r.key === key ? { ...r, ...change } : r);
   }
 
-  private async press({ key }: Shown, choice: number) {
+  private async press({ key }: Shown, choice: number, event: MouseEvent) {
+    // A pointer aimed before the page moved may be on another button now. The keyboard (detail 0) goes with its button.
+    if (event.detail && performance.now() - this.moved < 500) return;
     const row = this.shown.find(r => r.key === key); // As it is now, not as it was when the button was drawn.
     if (!row || row.busy || row.over || !this.ready) return;
     this.set(row, { busy: true, note: undefined });
@@ -133,7 +147,7 @@ export class OpenRappterWaiting extends LitElement {
         <h2>${row.card.title}</h2>
         ${row.card.ctx ? html`<pre>${row.card.ctx}</pre>` : nothing}
         <div class="row">${row.card.opts.map((opt, i) => html`<button ?disabled=${row.busy || !!row.over || !this.ready}
-          @click=${() => this.press(row, i + 1)}>${opt.label}${opt.rec ? ' (suggested)' : ''}</button>`)}</div>
+          @click=${(event: MouseEvent) => this.press(row, i + 1, event)}>${opt.label}${opt.rec ? ' (suggested)' : ''}</button>`)}</div>
         <div class="said ${row.note ? 'wrong' : ''}" role=${row.note ? 'alert' : 'note'}>${row.note ?? row.over ?? this.until(row.card)}</div>
       </article>`)}
     `;

@@ -73,6 +73,9 @@ export class OpenRappterApp extends LitElement {
       background: var(--accent);
     }
 
+    /* The page with the questions keeps its width when a scrollbar comes (index.html does it for wide windows). */
+    @media (max-width: 720px) { .view-container.still { overflow-y: scroll; } }
+
     .asks {
       font: inherit; font-size: 0.875rem; padding: 0.375rem 0.75rem; cursor: pointer; border-radius: 0.375rem;
       color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--accent);
@@ -188,6 +191,10 @@ export class OpenRappterApp extends LitElement {
     this.currentView = view;
   }
 
+  protected updated() {
+    document.documentElement.toggleAttribute('data-still', this.currentView === 'waiting');
+  }
+
   private renderView() {
     switch (this.currentView) {
       case 'chat':
@@ -242,11 +249,11 @@ export class OpenRappterApp extends LitElement {
             this.cards.length === 1 ? '1 open question' : `${this.cards.length} open questions`}</button>` : ''}
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
-            ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: raptr gateway start'}
+            ${this.connected ? this.status && this.currentView !== 'waiting' /* It grows, and wraps. */ ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: raptr gateway start'}
           </div>
         </header>
 
-        <div class="view-container" @navigate=${this.handleNavigation}>
+        <div class="view-container ${this.currentView === 'waiting' ? 'still' : ''}" @navigate=${this.handleNavigation}>
           ${this.renderView()}
         </div>
       </div>

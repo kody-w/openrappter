@@ -115,6 +115,19 @@ it('takes no answer without a connection, nor in the moment after it is back', a
   await new Promise(r => setTimeout(r, 850)); expect(buttons()[0].disabled).toBe(false);
 });
 
+it('takes no click for half a second after the page changed its shape, but the keyboard still answers', async () => {
+  let changed!: () => void;
+  vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { changed = cb; } observe() {} disconnect() {} });
+  const { root, buttons, answers } = await open([card('a', 1)], () => ({ label: 'Allow' }));
+  vi.unstubAllGlobals();
+  expect(root.querySelector('.status')!.textContent!.trim()).toBe('Connected');
+  const click = () => buttons()[0].dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+  changed(); click(); await tick(); expect(answers()).toEqual([]);
+  await new Promise(r => setTimeout(r, 520)); changed();
+  buttons()[1].dispatchEvent(new MouseEvent('click', { detail: 0, bubbles: true })); await tick();
+  expect(answers()).toEqual([{ id: 'a', choice: 2 }]);
+});
+
 it('says so when nothing waits', async () => {
   const { root, page } = await open([]);
   expect(page().textContent).toContain('Nothing waits for you');

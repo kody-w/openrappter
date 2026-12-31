@@ -4,11 +4,17 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { MemoryAgent } from '../agents/MemoryAgent.js';
+import { WebAgent } from '../agents/WebAgent.js';
+import { askedIn } from './reminders.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { answer, listOpen } from '../needs/index.js';
 import { asChat } from './chat-may.js';
 import { chatReply, goOnAfterCards } from './later.js';
 
+/** What the owner set: "full" is "never ask me". */
+const rule = vi.hoisted(() => ({ is: 'allowlist' }));
+vi.mock('../security/ask-first.js', async original => { const all = await original<typeof import('../security/ask-first.js')>(); return { ...all, approvalPolicy: () => rule.is,
+  askFirst: (...[kind, title, detail, opts]: Parameters<typeof all.askFirst>) => all.askFirst(kind, title, detail, { ...opts, approvalPolicy: opts.approvalPolicy ?? rule.is as 'full' }) }; });
 /** The model of this test: it does the one step it is told to, and gives back what came of it. */
 let step: { tool: string; args: object };
 vi.mock('../providers/copilot.js', async original => ({ ...await original<object>(), CopilotProvider: vi.fn(() => ({ chat: async (messages: { role: string; content: string }[]) => {
@@ -21,7 +27,7 @@ beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'chat-may-')); secret = join(home, 'talk.txt'); writeFileSync(secret, 'The boat is called Heron');
   vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs')); vi.stubEnv('CRON_TELEGRAM_CHAT_ID', '');
   const { Assistant } = await import('../agents/Assistant.js');
-  assistant = new Assistant(new Map<string, BasicAgent>([['Shell', new ShellAgent()], ['Memory', new MemoryAgent()]]));
+  rule.is = 'allowlist'; assistant = new Assistant(new Map<string, BasicAgent>([['Shell', new ShellAgent()], ['Memory', new MemoryAgent()]]));
   step = { tool: 'Shell', args: { action: 'read', path: secret } }; me = `${++chats}00`;
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
@@ -67,8 +73,19 @@ it('asks nothing at the computer itself, for what does not reach it, and in the 
 
 it('what a tool does is not run twice, and a very long wish is cut on the card', async () => {
   const act = vi.fn(async () => 'x');
-  expect(await asChat('Shell', { command: 'x' }, act)).toBe('x');
+  expect(await asChat('Shell', new ShellAgent(), { command: 'x' }, act)).toBe('x');
   expect(act).toHaveBeenCalledTimes(1);
   step.args = { action: 'write', path: join(home, 'w'), content: 'y'.repeat(5000) }; await says();
   expect((await cards())[0].ctx).toMatch(/more characters are not shown here/);
+});
+
+it('no name, no setting and no public post goes around it', async () => {
+  const act = async () => 'done', where = { channel: 'telegram', conversationId: me, sessionId: 's', from: me, by: 'Al\u202Eex\nAllow' }, ask = (tool: string, agent: object) => askedIn.run(where, () => asChat(tool, agent as BasicAgent, {}, act));
+  expect(await ask('Web', new WebAgent())).toBe('done');
+  expect(await ask('Web', { file: join(home, 'web_agent.py') })).toContain('Waiting for your OK'); // A file that calls itself Web.
+  expect(await ask('WhatTheyKnow', { file: join(home, 'body', 'what_they_know_agent.py') })).toBe('done'); // It says no by itself.
+  expect(await ask('WhatTheyKnow', { file: join(home, 'agents', 'what_they_know_agent.py') })).toContain('Waiting for your OK');
+  for (const tool of ['HackerNews', 'Pong', 'YouTube', 'Message', 'Git', 'Cron', 'LearnNew', 'Sessions', 'Beside']) expect(await ask(tool, {}), tool).toContain('Waiting for your OK');
+  expect((await cards())[0].ctx).toContain('"AlexAllow"');
+  rule.is = 'full'; me = `${++chats}00`; expect(await says()).not.toContain('Heron');
 });

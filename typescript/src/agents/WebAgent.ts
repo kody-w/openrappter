@@ -9,6 +9,7 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { publicGet } from '../infra/public-get.js';
 
 export class WebAgent extends BasicAgent {
   constructor() {
@@ -79,39 +80,8 @@ export class WebAgent extends BasicAgent {
     }
   }
 
-  private validateUrl(url: string): void {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname;
-
-    // Block private IP ranges (SSRF protection)
-    const privatePatterns = [
-      /^10\./,
-      /^172\.(1[6-9]|2[0-9]|3[01])\./,
-      /^192\.168\./,
-      /^127\./,
-      /^0\./,
-      /^169\.254\./,
-      /^::1$/,
-      /^fc00:/,
-      /^fe80:/,
-    ];
-
-    for (const pattern of privatePatterns) {
-      if (pattern.test(hostname)) {
-        throw new Error(`Access to private IP range blocked: ${hostname}`);
-      }
-    }
-
-    // Block localhost
-    if (hostname === 'localhost' || hostname.endsWith('.local')) {
-      throw new Error(`Access to localhost blocked: ${hostname}`);
-    }
-  }
-
   private async fetchUrl(url: string): Promise<string> {
-    this.validateUrl(url);
-
-    const response = await fetch(url);
+    const response = await publicGet(url);
     if (!response.ok) {
       return JSON.stringify({
         status: 'error',
@@ -120,7 +90,7 @@ export class WebAgent extends BasicAgent {
       });
     }
 
-    let content = await response.text();
+    let content = response.text;
 
     // Strip HTML tags with regex
     content = content.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');

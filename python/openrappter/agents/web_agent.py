@@ -92,23 +92,35 @@ class WebAgent(BasicAgent):
         if hostname == 'localhost' or hostname.endswith('.local'):
             raise ValueError(f"Access to localhost blocked: {hostname}")
 
-        # Resolve hostname and check IP
-        try:
-            ip_str = socket.gethostbyname(hostname)
-            ip = ipaddress.ip_address(ip_str)
+        if parsed.scheme not in ('http', 'https'):
+            raise ValueError(f"Only http and https are opened: {parsed.scheme}")
 
-            if ip.is_private or ip.is_loopback or ip.is_link_local:
-                raise ValueError(f"Access to private IP range blocked: {hostname}")
+        # Every address the name leads to, IPv6 as well
+        try:
+            found = {info[4][0].split('%')[0] for info in socket.getaddrinfo(hostname, None)}
         except socket.gaierror:
             # If DNS resolution fails, let the fetch fail naturally
-            pass
+            return
+        for address in found:
+            ip = ipaddress.ip_address(address)
+            ip = getattr(ip, 'ipv4_mapped', None) or ip
+            if not ip.is_global or ip.is_multicast:
+                raise ValueError(f"Access to private IP range blocked: {hostname}")
 
     def _fetch_url(self, url):
         """Fetch a URL and return stripped text content."""
         self._validate_url(url)
 
+        judge = self._validate_url
+
+        class Onward(urllib.request.HTTPRedirectHandler):
+            # A page can send on to an address of this computer.
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                judge(newurl)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
         req = urllib.request.Request(url, headers={'User-Agent': 'OpenRappter/1.0'})
-        response = urllib.request.urlopen(req, timeout=10)
+        response = urllib.request.build_opener(Onward).open(req, timeout=10)
 
         if response.status != 200:
             return json.dumps({

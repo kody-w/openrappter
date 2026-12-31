@@ -48,6 +48,12 @@ function write(home: string, j: Journal) {
   invalidate(home);
 }
 
+/** These were refused: the rest of the fold goes on without them. */
+export function leaveOut(home: string, j: Journal, items: Item[]) {
+  j.items = j.items.filter(i => !items.some(o => o.sha256 === i.sha256));
+  write(home, j);
+}
+
 function checkParents(home: string, path: string) {
   let prefix = '';
   for (const part of path.split('/').slice(0, -1)) {

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { call, ownProgram, unreachable } from './client.js';
-import { checkpoint, install, log, restore } from './fold.js';
-import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
+import { checkpoint, install, leaveOut, log, restore } from './fold.js';
+import { canFold, carriesKey, freshHoldings, holdings, inventory, key, KeyHeld, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
 import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
@@ -141,6 +141,15 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
   return { available, summaries, missing, versions, details };
 }
 
+/** The versions that are not offered or fetched again, unless the owner names them. */
+function notAgain(home: string, more: string[] = []) {
+  const path = join(home, 'absorb', 'decisions.json');
+  const all = new Set([...stat(path)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(path, 'utf8'))) : [], ...more]);
+  if (more.length) save(path, JSON.stringify([...all]));
+  return all;
+}
+const heldNote = ': holds a key, use there only';
+
 async function compare(home: string, peer: Peer, remote: Inventory, only?: string[]) {
   const prior = scanned(home, peer);
   const auto = mode(home);
@@ -160,6 +169,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   for (const i of available) {
     if (!allowed(i) && materialOwner(i)) details.push(`${key(i)}: ${materialOwner(i)}, use there only`);
   }
+  details.push(...prior?.details.filter(d => d.endsWith(heldNote) && available.some(i => d === key(i) + heldNote)) ?? []);
   // Heartbeats refresh the pack view, not the selection on an approval card.
   const material = (v: Inventory) => listDigest(v.items.filter(i => !i.bench));
   const same = prior && (prior.remote.digest === remote.digest || material(prior.remote) === material(remote));
@@ -169,12 +179,11 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     // The other member's answer may have come in meanwhile, or a pull started on it: go on from what is there now.
     return record(home, peer, { ...(scanned(home, peer) ?? prior), remote, missing, versions, details });
   }
-  const decisions = join(home, 'absorb', 'decisions.json');
-  const deferred = new Set(stat(decisions)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(decisions, 'utf8'))) : []);
+  const deferred = notAgain(home);
   const answer = prior?.card && prior.status === 'waiting for an answer' ? await readAnswer(prior.card, home) : undefined;
   if (answer && answer.choice !== 1 && prior) {
     for (const h of prior.selected) deferred.add(h);
-    save(decisions, JSON.stringify([...deferred]));
+    notAgain(home, prior.selected);
   }
   const pendingElsewhere = new Set(peers(home).filter(p => p.id !== peer.id).flatMap(p => {
     const other = scanned(home, p);
@@ -293,7 +302,7 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');
   const local = (await freshHoldings(home)).items;
-  const items = wanted(home, peer, local);
+  let items = wanted(home, peer, local);
   const j = log(home).find(j => j.id === input.id && !j.restored);
   if (!items.length || !j || j.peer !== peer.id || j.paired !== peer.paired_at) throw new Error('No approved fold');
   // Two pulls can have been given the same batch when gathering it took longer than a check-in. The one that comes second
@@ -309,14 +318,29 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     const repo = (sha256: string) => j.items.find(i => i.sha256 === sha256)?.repo;
     return !!work && j.refs.some(r => r.tip === work && (!into?.repo || !repo(r.sha256) || sameRepo(repo(r.sha256)!, into.repo)));
   };
+  // One with a key in it is left out, and does not keep the good ones out with it.
+  const refused = (i: Item, payload: unknown) => { try { if (!i.repo) verify(i, payload); return false; } catch (error) { return error instanceof KeyHeld; } };
+  const held = input.payloads.length === items.length ? items.filter((i, n) => refused(i, input.payloads[n])) : [];
+  let { payloads } = input;
+  if (held.length) {
+    payloads = payloads.filter((_, n) => !held.includes(items[n]));
+    items = items.filter(i => !held.includes(i));
+    s.selected = s.selected.filter(h => !held.some(i => i.sha256 === h));
+    leaveOut(home, j, held);
+    notAgain(home, held.map(i => i.sha256));
+    for (const i of held) console.warn(`${i.name} of ${peer.name} holds a key, so it stays there.`);
+  }
   const others = j.items.filter(i => !i.repo?.wip && !items.some(w => w.sha256 === i.sha256));
-  const fits = input.payloads.length === items.length && input.payloads.every((p, n) => is(items[n], p) && !workIn(p, items[n]));
-  if (!fits && input.payloads.length && input.payloads.every(p => workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
+  const fits = payloads.length === items.length && payloads.every((p, n) => is(items[n], p) && !workIn(p, items[n]));
+  if (!fits && payloads.length && payloads.every(p => carriesKey(p) || workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
   try {
-    await install(home, j, items, input.payloads, s.versions, local);
+    await install(home, j, items, payloads, s.versions, local);
+    if (!j.items.length) restore(home, j.id, true); // Nothing came in, so there is nothing to take back.
     const added = j.items.filter(i => items.some(r => r.sha256 === i.sha256));
     const { missing, versions, details } = classify([...local, ...added], peer, s.remote);
     const selected = s.selected.filter(h => !items.some(i => i.sha256 === h));
+    // Kept from one batch to the next.
+    details.push(...new Set([...s.details.filter(d => d.endsWith(heldNote)), ...held.map(i => key(i) + heldNote)]));
     const next = { ...s, selected, missing, versions, details };
     if (!selected.length) {
       delete next.checkpoint;

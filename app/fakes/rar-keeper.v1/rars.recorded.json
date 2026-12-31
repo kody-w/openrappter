@@ -1,0 +1,25 @@
+{
+  "command": "rars",
+  "data": {
+    "muted": [],
+    "rars": [
+      {
+        "agents": 1,
+        "copies": 0,
+        "home": true,
+        "id": "local:~/.rar-keeper/home-rar",
+        "kind": "local",
+        "label": "~/.rar-keeper/home-rar (on this computer)",
+        "problem": null,
+        "role": null,
+        "trusted": true,
+        "upstream": null,
+        "visibility": null,
+        "watch": "follow"
+      }
+    ]
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

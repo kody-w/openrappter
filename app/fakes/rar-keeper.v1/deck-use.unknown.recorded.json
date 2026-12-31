@@ -1,0 +1,9 @@
+{
+  "command": "deck-use",
+  "data": {
+    "error": "There's no deck called Nope in your RAR. rar-keeper deck list shows them."
+  },
+  "exit": 2,
+  "ok": false,
+  "schema": "rar-keeper/1"
+}

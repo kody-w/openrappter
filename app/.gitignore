@@ -1,0 +1,14 @@
+target/
+/gen/schemas/
+.claude/worktrees/
+kernel/bundle*/
+
+# Own Python per chip, built by scripts/build-mind-bundle.sh; never committed.
+kernel/bundle-*/
+__pycache__/
+tests/.packs-scratch/
+
+# Mac packaging: build output and fresh-install test runs.
+dist/
+.scratch/
+e2e/.runs/

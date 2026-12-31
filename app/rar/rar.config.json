@@ -1,0 +1,18 @@
+{
+  "schema": "rar-config/1.0",
+  "role": "local",
+  "owner": "openrappter",
+  "repo": "kody-w/openrappter",
+  "path": "rar",
+  "kinds": {
+    "digest": "A product OpenRappter takes in: one Brainstem agent.py that is also a controller and sets the product up from scratch (CONTROLLERS.md). Deleting the file disconnects the product."
+  },
+  "upstream": {
+    "owner": "kody-w",
+    "repo": "RAR"
+  },
+  "federation": {
+    "accept_submissions": false,
+    "allow_upstream_sync": false
+  }
+}

@@ -1,0 +1,38 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "data",
+ "name": "Data Pack",
+ "for": "people who paste spreadsheets into a chat bot and get back confident, wrong totals",
+ "promise": "The model never does the arithmetic: the Analyst writes a small query, the Calculator runs it on every row of your file in a sandbox, and every number comes with the code that made it.",
+ "rooms": [
+  {
+   "role": "analyst",
+   "title": "Analyst",
+   "soul": "souls/analyst.md",
+   "agents": []
+  },
+  {
+   "role": "calculator",
+   "title": "Calculator",
+   "soul": "souls/calculator.md",
+   "agents": [
+    "calculator_agent.py",
+    "sandbox_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "calculator",
+  "how": "sources",
+  "what": "Your own CSV files; the Calculator runs queries on them where they are copied."
+ },
+ "first_run": {
+  "steps": [
+   "The Analyst turns \"total paid revenue in November\" into a small query over orders.csv (1,500 rows).",
+   "The Calculator runs it on every row in the sandbox and shows the exact total with the code beside it.",
+   "A query that tries to read a file outside your CSV is refused before it runs."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 30
+ }
+}

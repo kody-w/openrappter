@@ -1,0 +1,6 @@
+{
+ "name": "decide",
+ "line": "Asks you one thing at a time, in plain words, with my pick first.",
+ "status": "staging",
+ "public": true
+}

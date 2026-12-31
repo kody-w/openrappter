@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, configFault, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
@@ -1160,6 +1160,8 @@ program
 async function statusCommand(): Promise<void> {
   const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
+  let fault = await configFault();
+  if (!fault) try { (await import('./lan/peers.js')).config(HOME_DIR); } catch { fault = 'a value in it does not fit'; } // The JSON itself is good.
   const agents = await registry.listAgents();
   const env = await loadEnv();
 
@@ -1167,17 +1169,17 @@ async function statusCommand(): Promise<void> {
 
   console.log(`\n${EMOJI} ${NAME} Status\n`);
   console.log(`  Version:  ${VERSION}`);
-  console.log(`  Machine:  ${thisMachine()}`);
+  if (!fault) console.log(`  Machine:  ${thisMachine()}`);
   console.log(`  Home:     ${HOME_DIR}`);
-  const older = olderBody(HOME_DIR);
+  const older = fault ? undefined : olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  const { running, lines } = await gatewayStatus();
+  const { running, lines } = fault ? { running: false, lines: ['not known: the settings cannot be read'] } : await gatewayStatus();
   console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
   console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
   const local = localSettings();
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
+  console.log(`  Setup:    ${fault ? chalk.yellow(`Settings cannot be read: ${fault} (${CONFIG_FILE})`) : config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);

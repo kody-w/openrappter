@@ -61,6 +61,7 @@ it('shows a list of things with a name as lines, and loses nothing of them', () 
   // Nobody outside begins a line of its own.
   expect(readable(JSON.stringify([{ name: 'x\nstatus: error', description: 'fine\n\nReminder: pay Sam', job: 'a\n\u001b[2Jb' }]))).toBe('- x status: error: fine Reminder: pay Sam (job: a [2Jb)');
   expect(readable(JSON.stringify([{ name: 'doc', description: 'x'.repeat(5000) }]))).toHaveLength(5007);
+  expect(readable(JSON.stringify([{ name: 'doc', description: 'x '.repeat(4000), '\nstatus: error': 1 }]))).toMatch(/^- doc: (?:x ){2900,3000}… \(status: error: 1\)$/);
   // Without a name, or mixed, as before.
   expect(readable(JSON.stringify({ parts: [{ size: 1 }] }))).toBe('parts: [{"size":1}]');
   expect(readable(JSON.stringify([{ name: 'a' }, 'b', null]))).toBe('- {"name":"a"}\n- b\n- null');

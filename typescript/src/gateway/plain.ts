@@ -106,13 +106,13 @@ function named(list: unknown, most = Infinity): string | undefined {
     const called = flat(more[key]), told = typeof description === 'string' ? flat(description) : '';
     delete more[key];
     if (!told) more.description = description;
-    const rest = Object.entries(more).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${plain(k)}: ${flat(v)}`).join(', ');
+    const rest = Object.entries(more).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${flat(plain(k))}: ${flat(v)}`).join(', ');
     return `- ${called}${told ? `: ${short(told, most)}` : ''}${rest ? ` (${rest})` : ''}`;
   });
   if (!lines.every(Boolean)) return;
-  // Too long as a whole, its end would be cut off. Then rather the descriptions, so that every name stays.
+  // Too long as a whole, its end would be cut off. Then rather the descriptions, each by its share, so that every name stays.
   const text = lines.join('\n');
-  return text.length > MOST && most === Infinity ? named(list, 90) : text;
+  return text.length > MOST && most === Infinity ? named(list, Math.max(90, Math.floor(MOST / list.length) - 100)) : text;
 }
 /** The answer of a tool for somebody to read. */
 export function readable(result: unknown): string {

@@ -31,6 +31,9 @@ branch, home-relative worktree, intent (up to 200 characters), start
 and heartbeat. Keep these fields public to your pack. File names from
 the comparison, work bytes, close notes and leases stay local.
 
+For work on this repository itself you can use a [workroom](workrooms.md) instead of a long-lived branch: your changes lie on `main` in a
+folder of their own, so nobody loses them, and others can load them beside theirs. It is on trial.
+
 ## Before using a live resource
 
 ```sh

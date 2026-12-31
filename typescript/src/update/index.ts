@@ -83,10 +83,13 @@ function leftBehind(home: string, root: string): string | undefined {
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
 
+/** Work in progress lies on main in `rooms/` (docs/workrooms.md) and is no part of what runs. A save there is no new build. */
+const notRooms = ['--', ':(top)', ':(top,exclude)rooms'];
+
 /**
  * Where this copy stands against its channel. Fetches; changes nothing in the working tree. `current` is the build whose
  * files lie here, also where the checkout is ahead of them. A build is always an
- * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag on it. With `to` it
+ * exact commit: `main` is the newest commit on the public main branch that changed more than `rooms/`, `stable` the newest release tag on it. With `to` it
  * stands against that build instead, which must be part of the channel.
  */
 export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {
@@ -112,14 +115,17 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
     for (const [, tag] of tags) if (await succeeds(root, 'merge-base', '--is-ancestor', commitOf(tag), 'FETCH_HEAD')) { label = tag; newest = commitOf(tag); break; }
     if (!newest) throw new Error('No release is published yet; use the main channel');
     releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
-  } else newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  } else {
+    newest = await git(root, 'rev-list', '-1', '--first-parent', 'FETCH_HEAD', ...notRooms)
+      || await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  }
   const against = async (target: string) => ({ target, behind: Number(await git(root, 'rev-list', '--count', `${current}..${target}`)),
     ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
   const now = await against(newest);
   const s = updateState(home);
   // Files of one build under the checkout of a newer one: only what holds that one too can be put in.
   const past = current === head ? [] : [head];
-  s.checked = { at: Date.now(), ...now, newer: [...(await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${head}..${newest}`)).split('\n'), ...past]
+  s.checked = { at: Date.now(), ...now, newer: [...(await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${head}..${newest}`, ...(releases ? [] : notRooms))).split('\n'), ...past]
     .filter(sha => sha && (!releases || releases.has(sha))) };
   if (now.behind) s.seen[newest] ??= Date.now();
   storeState(home, s);

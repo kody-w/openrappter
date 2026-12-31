@@ -118,7 +118,7 @@ export class OpenRappterApp extends LitElement {
   @state()
   private status: { since: number; version?: string } | null = null;
 
-  /** The questions only the person may answer. */
+  /** The approval cards that are open. */
   @state()
   private cards?: Card[];
   private asked = 0;
@@ -217,7 +217,7 @@ export class OpenRappterApp extends LitElement {
       case 'showcase':
         return html`<openrappter-showcase></openrappter-showcase>`;
       case 'waiting':
-        return html`<openrappter-waiting .cards=${this.cards} @answered=${this.look}></openrappter-waiting>`;
+        return html`<openrappter-waiting .cards=${this.cards} .connected=${this.connected} @answered=${this.look}></openrappter-waiting>`;
       case 'accounts':
         return html`<openrappter-accounts></openrappter-accounts>`;
       default:
@@ -239,7 +239,7 @@ export class OpenRappterApp extends LitElement {
           <h1>${TITLES[this.currentView]}</h1>
           ${this.cards?.length && this.currentView !== 'waiting' ? html`<button class="asks" @click=${() =>
             this.handleNavigation(new CustomEvent('navigate', { detail: { view: 'waiting' as View } }))}>${
-            this.cards.length === 1 ? '1 question waits for you' : `${this.cards.length} questions wait for you`}</button>` : ''}
+            this.cards.length === 1 ? '1 open question' : `${this.cards.length} open questions`}</button>` : ''}
           <div class="status">
             <span class="status-dot ${this.connected ? 'connected' : ''}"></span>
             ${this.connected ? this.status ? `Running for ${this.formatUptime((Date.now() - this.status.since) / 1000)}` : 'Connected' : 'OpenRappter does not answer. Start it with: raptr gateway start'}

@@ -140,7 +140,7 @@ export class OpenRappterSidebar extends LitElement {
   @property({ type: String })
   version = '';
 
-  /** How many questions wait for the person. */
+  /** How many approval cards are open. */
   @property({ type: Number })
   waiting = 0;
 

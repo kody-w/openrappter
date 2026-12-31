@@ -33,7 +33,7 @@ async function open(needs: Card[], answer: (p: { id: string; choice: number }) =
 it('says on every page that a question waits, and takes the person there', async () => {
   const { root, page, world } = await open([card('a', 1)], undefined, '');
   const ask = root.querySelector<HTMLButtonElement>('.asks')!;
-  expect(ask.textContent).toBe('1 question waits for you');
+  expect(ask.textContent).toBe('1 open question');
   expect(root.querySelector('openrappter-sidebar')!.shadowRoot!.textContent).toContain('Waiting for you (1)');
   ask.click(); await tick();
   expect([location.hash, root.querySelector('h1')!.textContent, root.querySelector('.asks')]).toEqual(['#waiting', 'Waiting for you', null]);
@@ -51,7 +51,7 @@ it('sends the pressed choice once, and leaves the answered question where it was
   expect(titles()).toEqual(['May a?', 'May b?']);
   expect(page().textContent).toContain('You answered: No');
   expect(buttons().map(b => b.disabled)).toEqual([true, true, false, false]);
-  expect(page().querySelector('[role=status]')!.textContent).toContain('One question waits');
+  expect(page().querySelector('[role=status]')!.textContent).toContain('One open question');
 });
 
 it('moves no button when one is answered elsewhere and an older one arrives', async () => {
@@ -59,7 +59,7 @@ it('moves no button when one is answered elsewhere and an older one arrives', as
   world.needs = [card('a', 1), card('c', 3)]; tell('needs.changed'); await tick();
   expect(titles()).toEqual(['May b?', 'May c?', 'May a?']);
   expect(buttons().map(b => b.disabled)).toEqual([true, true, false, false, false, false]);
-  expect(page().textContent).toContain('This question is closed');
+  expect(page().textContent).toContain('Closed: answered elsewhere');
 });
 
 it('never answers a question that changed under the same id', async () => {
@@ -79,7 +79,7 @@ it('says when nothing was sent or nothing was confirmed, and lets the person pre
   expect(page().querySelector('[role=alert]')!.textContent).toBe('Nothing was sent: Connection closed');
   world.down = false; buttons()[0].click(); await tick();
   expect(answers()).toHaveLength(1);
-  expect(page().querySelector('[role=alert]')!.textContent).toContain('did not confirm this answer: Request timed out');
+  expect(page().querySelector('[role=alert]')!.textContent).toBe('Not confirmed. Press again if it is still open. (Request timed out)');
   expect(buttons()[0].disabled).toBe(false);
 });
 
@@ -93,6 +93,26 @@ it('keeps hold of the question when the list comes again while it is being answe
   done({ label: 'Allow' }); await tick();
   expect(answers()).toHaveLength(1);
   expect(page().textContent).toContain('You answered: Allow');
+});
+
+it('shows no second copy when an older list comes late, and takes back a question that is open after all', async () => {
+  const { page, titles, buttons, world } = await open([card('a', 1), card('b', 2)], () => ({ label: 'Allow' }));
+  buttons()[0].click(); await tick();
+  world.needs = [card('a', 1)]; tell('needs.changed'); await tick();
+  expect(titles()).toEqual(['May a?', 'May b?']);
+  expect(buttons().map(b => b.disabled)).toEqual([true, true, true, true]);
+  world.needs = [card('a', 1), card('b', 2)]; tell('needs.changed'); await tick();
+  expect(titles()).toEqual(['May a?', 'May b?']);
+  expect(page().textContent).toContain('You answered: Allow');
+  expect(buttons().map(b => b.disabled)).toEqual([true, true, false, false]);
+});
+
+it('takes no answer without a connection, nor in the moment after it is back', async () => {
+  const { buttons } = await open([card('a', 1)]);
+  const says = (gateway as unknown as { _onStatusChange(c: boolean): void })._onStatusChange;
+  says(false); await tick(); expect(buttons()[0].disabled).toBe(true);
+  says(true); await tick(); expect(buttons()[0].disabled).toBe(true);
+  await new Promise(r => setTimeout(r, 850)); expect(buttons()[0].disabled).toBe(false);
 });
 
 it('says so when nothing waits', async () => {

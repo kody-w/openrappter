@@ -1221,7 +1221,7 @@ fn refresh(a: &mut App, focus: bool) {
         // The words "needs you" live on the card (and in the tooltip), never in the bar. A job's receipt is not a need.
         // Quiet sources (habits, sense, check-ins, follow-ups) and FYIs only tell; the orange "Needs you" is kept for real decisions.
         if look(&v, false, false) == Look::NeedsYou {
-            let quiet = n.is_quiet() || n.id.starts_with("fyi-");
+            let quiet = n.is_quiet() || n.only_tells() || n.id.starts_with("fyi-");
             let (word, tone) = if quiet { ("For your info", "info") } else { ("Needs you", "attention") };
             let w = label(word, 12.0, false, 1);
             unsafe { let c = if quiet { NSColor::secondaryLabelColor() } else { NSColor::systemOrangeColor() }; let _: () = msg_send![&*w, setTextColor: &*c]; }

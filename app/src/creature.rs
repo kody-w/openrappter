@@ -269,9 +269,7 @@ impl CreatureStateMachine {
         // A line or a card nobody has to act on goes away by itself after eight seconds.
         let target = if self.turn.is_none() && !self.has_draft && !self.sleeping && !self.stopped {
             if let Some(need) = &self.presentation.need {
-                let informational = need.source.as_deref() == Some("openrappter") && need.id.starts_with("creature:")
-                    && !need.opts.is_empty() && need.opts.iter().all(|o| o.action.as_deref() == Some("creature:dismiss"));
-                if need.is_optional_permission() || informational { Some(NoticeTarget::Card(need.clone())) } else { None }
+                if need.is_optional_permission() || need.only_tells() { Some(NoticeTarget::Card(need.clone())) } else { None }
             } else { self.notice.clone().map(NoticeTarget::Line) }
         } else { None };
         if target != self.notice_target || (requested_again && target.is_some()) {

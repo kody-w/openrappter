@@ -623,6 +623,7 @@ fn a_mind_that_comes_back_takes_its_card_away() {
     assert!(lost.presentation.ready);
     let over = lost.presentation.need.clone().unwrap();
     assert_eq!((over.id.as_str(), over.title.as_str()), (card.id.as_str(), "I'm ready now."), "in its own place, or the Mac's small window keeps the old words");
+    assert!(over.only_tells() && !card.only_tells());
     lost.send(Ev::Answer(over.clone(), over.opts[0].clone()));
     assert!(lost.presentation.need.is_none());
     let later = waits(&out.send(Ev::Found(look, Ok(self::hungry())))).unwrap();

@@ -289,7 +289,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
           // Give the persona context about who said what
           const groupPrompt = `[Group chat message from ${incoming.senderName || incoming.sender}]: ${incoming.content}`;
-          const result = await activeAssistant.getResponse(groupPrompt, undefined, undefined, chatKey);
+          const result = await (await import('./gateway/elsewhere.js')).fromOutside.run(true, () => activeAssistant.getResponse(groupPrompt, undefined, undefined, chatKey));
           let reply = result.content;
           const voiceIdx = reply.indexOf('|||VOICE|||');
           if (voiceIdx !== -1) reply = reply.substring(0, voiceIdx).trim();
@@ -325,7 +325,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
+        const { typed } = await import('./security/ask-first.js'), { fromOutside } = await import('./gateway/elsewhere.js');
+        const result = await typed.run(incoming.content, () => fromOutside.run(true, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey)));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';

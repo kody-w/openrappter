@@ -29,6 +29,7 @@ __manifest__ = {
 
 LONGEST = 45  # seconds; what was not reached by then is said
 LINE = 4_000_000  # a longer line is a picture or the output of a program
+MOST = 200_000  # characters of one thing that was said
 SHOWN, AROUND = 8, 500
 
 
@@ -52,8 +53,8 @@ def places():
     brain = Path.home() / ".brainstem/src/rapp_brainstem/.brainstem_data"
     return {
         "Claude Code": (claude, ["projects/*/*.jsonl"], ["CLAUDE.md", "projects/*/memory/*.md"], [claude.parent / ".claude.json", claude / ".claude.json", claude / "settings.json"]),
-        "Codex": (codex, ["sessions/**/*.jsonl", "archived_sessions/*.jsonl"], ["AGENTS.md", "memories/*.md"], [codex / "config.toml"]),
-        "Copilot": (copilot, ["session-state/*/events.jsonl", "session-state/*.jsonl"], ["copilot-instructions.md"], [copilot / "mcp-config.json"]),
+        "Codex": (codex, ["sessions/**/*.jsonl", "sessions/*.json", "archived_sessions/*.jsonl"], ["AGENTS.md", "memories/*.md"], [codex / "config.toml"]),
+        "Copilot": (copilot, ["session-state/*/events.jsonl", "session-state/*.jsonl", "history-session-state/*.json"], ["copilot-instructions.md"], [copilot / "mcp-config.json"]),
         "Gemini": (gemini, ["tmp/*/chats/*.json", "tmp/*/chats/*.jsonl"], ["GEMINI.md"], [gemini / "settings.json"]),
         "Brainstem": (brain, [], ["**/*memor*.json"], []),
     }
@@ -72,7 +73,7 @@ def files(folder, patterns):
                     found[path] = os.path.getmtime(path)
             except OSError:
                 pass
-    return sorted(found, key=found.get, reverse=True)
+    return dict(sorted(found.items(), key=lambda one: one[1], reverse=True))
 
 
 def here():
@@ -88,9 +89,9 @@ def connections(paths):
                 names.update(a or b for a, b in re.findall(r'^\s*\[mcp_servers\.(?:"([^"\]]+)"|([\w-]+))\]', text, re.M))
             else:
                 names.update((json.loads(text).get("mcpServers") or {}).keys())
-        except (OSError, ValueError, AttributeError):
+        except Exception:  # Whatever is wrong with that file, the others are still told.
             pass
-    return sorted(names)
+    return sorted(filter(None, map(short, names)))
 
 
 # ---- what was said, whoever wrote it down
@@ -106,6 +107,22 @@ def words_of(content):
                      if isinstance(part, str) or isinstance(part, dict) and isinstance(part.get("text"), str) and part.get("type") in (None, "text", "input_text", "output_text"))
 
 
+PUT_IN = ("system-reminder", "environment_context", "user_instructions", "INSTRUCTIONS")
+PROGRAM = re.compile(r"<(?:command-|local-command|bash-|task-|teammate-|permissions|turn_aborted|" + "|".join(PUT_IN) + r")|\[SYSTEM NOTIFICATION|\[Request interrupted|# AGENTS\.md instructions|Base directory for this skill")
+
+
+def without_put_in(text):
+    """Much of what stands there as the person's was put in by a program."""
+    for name in PUT_IN:
+        kept, at = [], 0
+        while (start := text.find(f"<{name}>", at)) >= 0:
+            end = text.find(f"</{name}>", start)
+            kept.append(text[at:start])
+            at = len(text) if end < 0 else end + len(name) + 3
+        text = "".join(kept) + text[at:]
+    return text.strip()
+
+
 def said(entry):
     """(who, words) of one line of a talk, or nothing: what tools gave back and what programs told each other is no talk."""
     if not isinstance(entry, dict) or any(entry.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")):
@@ -115,32 +132,42 @@ def said(entry):
         return None
     if not isinstance(inner, dict):
         inner = {"content": inner}
-    who = {"user.message": "you", "assistant.message": "it", "gemini": "it", "user": "you", "assistant": "it"}.get(kind) or {"user": "you", "assistant": "it"}.get(inner.get("role"))
-    text = words_of(inner.get("content") if inner.get("content") is not None else entry.get("content")).strip()
-    if who == "you":  # Much of what stands there as the person's was put in by a program.
-        text = re.sub(r"<(system-reminder|environment_context|user_instructions|INSTRUCTIONS)>.*?</\1>", "", text, flags=re.S).strip()
-        if text.startswith(("<", "[SYSTEM NOTIFICATION", "# AGENTS.md instructions", "Base directory for this skill")):
+    late = entry.get("attachment")
+    if isinstance(late, dict) and late.get("type") == "queued_command":  # Claude Code: written while it was still at work
+        inner = {"role": "user", "content": late.get("prompt")}
+    role = inner.get("role") or entry.get("role")
+    who = {"user.message": "you", "assistant.message": "it", "gemini": "it", "user": "you", "assistant": "it"}.get(str(kind)) or {"user": "you", "assistant": "it"}.get(str(role))
+    text = words_of(inner.get("content") if inner.get("content") is not None else entry.get("content"))[:MOST].strip()
+    if who == "you":
+        text = without_put_in(text)
+        if PROGRAM.match(text):
             return None
     return (who, text) if who and text else None
 
 
 def folder_of(entry):
-    for one in (entry, entry.get("payload"), entry.get("data"), (entry.get("data") or {}).get("context") if isinstance(entry.get("data"), dict) else None):
+    data = entry.get("data")
+    for one in (entry, entry.get("payload"), data, data.get("context") if isinstance(data, dict) else None):
         if isinstance(one, dict) and isinstance(one.get("cwd"), str):
             return one["cwd"]
     return None
 
 
 def talk(path, wanted, until):
-    """(who, words, when, folder) of every line that can hold one of the words. The others are not even taken apart."""
-    folder = None
-    if path.endswith(".json"):  # Gemini writes one talk as one file
+    """(who, words, when, folder) of every line that can hold one of the words; who is None where only the folder is told."""
+    folder, capitals = None, any(not w.isascii() for w in wanted)
+    if path.endswith(".json"):  # one talk as one file
+        try:
+            folder = (Path(path).parent.parent / ".project_root").read_text(encoding="utf-8").strip() or None  # Gemini
+            yield None, "", "", folder
+        except (OSError, ValueError):
+            pass
         whole = json.loads(Path(path).read_text(encoding="utf-8"))
-        entries = whole.get("messages") if isinstance(whole, dict) else whole
-        for entry in entries if isinstance(entries, list) else []:
+        entries = whole if isinstance(whole, list) else next((whole[k] for k in ("messages", "items", "chatMessages") if isinstance(whole.get(k), list)), [])
+        for entry in entries:
             one = said(entry)
             if one:
-                yield (*one, str(entry.get("timestamp") or ""), None)
+                yield (*one, str(entry.get("timestamp") or ""), folder)
         return
     with open(path, "rb") as lines:
         for n, line in enumerate(lines):
@@ -148,36 +175,60 @@ def talk(path, wanted, until):
                 raise TimeoutError
             if len(line) > LINE:
                 continue
-            low = line.lower()
-            if n > 5 and not any(w in low for w in wanted):
-                continue
+            # Python makes only A to Z small in bytes, so other scripts are looked at as text.
+            low = line.decode("utf-8", "ignore").lower() if capitals else line.lower()
+            hit = any(w in low for w in wanted) or capitals and "\\u" in low
+            if not hit and not (folder is None and b'"cwd"' in line):
+                continue  # Not even taken apart.
             try:
                 entry = json.loads(line)
-            except ValueError:
-                continue  # The last line can be half written.
-            if not isinstance(entry, dict):
-                continue
-            folder = folder_of(entry) or folder
-            one = said(entry)
+                was, folder = folder, folder_of(entry) or folder
+                if folder != was:
+                    yield None, "", "", folder
+                one = said(entry) if hit else None
+            except (ValueError, RecursionError, AttributeError, TypeError):
+                continue  # The last line can be half written, and any line can be odd.
             if one:
                 yield (*one, str(entry.get("timestamp") or ""), folder)
 
 
 # ---- what is left out
 
-KEY = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[\w-]{16,}|[sr]k_live_\w{16,}|gsk_\w{20,}|hf_\w{20,}|xox[abeprs]-[\w-]{10,}|AIza[\w-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}"
-                 r"|glpat-[\w-]{16,}|npm_\w{30,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+|\d{8,10}:AA[\w-]{30,}|[\da-fA-F]{40,})|Bearer\s+\S{12,}|(?<=://)[^\s/@:]+:[^\s/@]+(?=@)")
-SECRET = re.compile(r"PRIVATE KEY|pass(?:word|code|phrase|wd)|passwor[dt]|\bpins?\b|\bcvv\b|(?:secret|token|api[ _-]?key|access[ _-]?key|credential)s?\b.{0,20}(?:[:=]|\bis\b)|contrase|mot de passe|kennwort|\bsenha\b", re.I)
+KEY = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_\w{20,255}|sk-[\w-]{16,255}|[sr]k_live_\w{16,255}|gsk_\w{20,255}|hf_\w{20,255}|xox[abeprs]-[\w-]{10,255}|AIza[\w-]{30,60}|(?:AKIA|ASIA)[A-Z0-9]{16}"
+                 r"|glpat-[\w-]{16,255}|npm_\w{30,255}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{1,1000}|\d{8,10}:AA[\w-]{30,60}|[\da-fA-F]{64,512})|(?:Bearer|Basic)\s{1,4}[\w.~+/=-]{12,4000}|(?<=://)[^\s/@:]{1,200}:[^\s/@]{1,200}(?=@)")
+WORD = (r"(?:pass(?:word|code|phrase|wd)s?|passwor[dt]|contrase\w*|mot de passe|kenn?wort|senha|clave|parola|has[lł]o|wachtwoord|l[oö]senord|adgangskode|zugangsdaten|пароль|парол|密码|密碼|口令|暗号|パスワード|비밀번호|كلمة السر|סיסמה)")
+SECRET = re.compile("|".join((
+    # Words that name a password, but for "the password reset page".
+    WORD + r"(?!\s+(?:reset|fields?|pages?|managers?|forms?|polic(?:y|ies)|inputs?|prompts?|checks?|protect\w*|hash\w*|strength|rules?)\b(?!.{0,20}[:=]))",
+    r"PRIVATE KEY", r"\bcvv\b", r"(?:\b|_)(?:pass|pwd|pw|pin)[\"'`]?\s{0,4}[:=]", r"\bpin(?: code| number)?\b.{0,20}\d{3}", r"\blog-?in\b.{0,3}[:=].{1,60}[/ ]\S", r"\bmysql\b.{0,80}\s-p\S", r"\s-u\s{0,3}[^\s:]{1,80}:\S",
+    r"\bauthorization\b[\"']?\s{0,4}[:=]", r"--(?:password|token|secret|api-?key|pass)\b[ =]\S", r"(?:secret|token|credentials?|(?:api|access|client|private)[ _-]?(?:key|secret))s?[\"'`]?\s{0,4}(?:[:=]|\bis\b)", r"client[ _-]?secret\s\S")), re.I)
+LEFT_OUT = "[a line that may hold a password is left out]"
 
 
 def clean(text):
-    """A line that speaks of a password goes as a whole, for nobody can say which word in it is the password."""
-    lines, inside = [], False
+    """A line that speaks of a password goes as a whole, for nobody can say which word in it is the password. Where it only announces one
+    (a heading, a colon at the end, a few words), the next line goes too."""
+    lines, inside, announced = [], False, False
     for line in text.splitlines():
+        bare = line.strip()
         inside = inside or "-----BEGIN" in line and "PRIVATE KEY" in line
-        lines.append("[a line that may hold a password is left out]" if inside or SECRET.search(line) else KEY.sub("[a key is left out]", line))
+        spoken = bool(SECRET.search(line))
+        if inside or spoken or announced and bare:
+            lines.append(LEFT_OUT)
+            announced = spoken and (bare.startswith("#") or bool(re.search(r"(?:[:=：]|\bis)[\s\"'`{\[(*]{0,8}$", bare, re.I)) or len(bare.split()) <= 4 and not re.search(r"(?:[:=：]|\bis\b)\s*\S", bare, re.I))
+        else:
+            lines.append(KEY.sub("[a key is left out]", line))
         inside = inside and "-----END" not in line
-    return re.sub(r"(\[a line that may hold a password is left out\]\n?){2,}", "[lines that may hold a password are left out]\n", "\n".join(lines)).strip()
+    out = []
+    for line in lines:  # Many in a row are said once.
+        if line != LEFT_OUT or not out or out[-1] != LEFT_OUT:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+def short(name):
+    """The name of a folder, a file or a connection."""
+    return clean(str(name).replace("\n", " "))[:200]
 
 
 # ---- finding
@@ -185,20 +236,29 @@ def clean(text):
 SMALL = set("a an and are about any as at be been can could did do does for from had has have how i in is it its me my of on or our said say so some tell that the their them then there these they this to us was we were what when where which who why will with would you your find know knows talk talked chat chats decide decided".split())
 
 
+DENSE = r"\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f"  # Written without spaces: any two signs that stand together count.
+
+
 def looked_for(query):
-    words = [w for w in re.findall(r"[^\W_]+(?:[-.'][^\W_]+)*", query.lower()) if w not in SMALL]
-    return list(dict.fromkeys(words or re.findall(r"\w+", query.lower())))[:12]
+    words = []
+    for w in re.findall(rf"[{DENSE}]+|(?:(?![{DENSE}])\w)+(?:[-.'](?:(?![{DENSE}])\w)+)*", query[:2000].lower()):
+        words += [w[n:n + 2] for n in range(len(w) - 1)] if re.match(rf"[{DENSE}]{{4,}}$", w) else [w]
+    return list(dict.fromkeys([w for w in words if w not in SMALL] or words))[:24]
 
 
 def stem(word):
-    """"roofs" also finds "roof"; short words count only as they are."""
-    return word[:-1] if len(word) > 4 and word.endswith("s") and word.isascii() else word
+    """"roofs", "cities" and "painting" also find "roof", "city" and "paint"."""
+    for end, least in (("ies", 3), ("ing", 4), ("ed", 4), ("es", 4), ("s", 3)):
+        if word.isascii() and word.isalpha() and word.endswith(end) and len(word) - len(end) >= least and not word.endswith("ss"):
+            return word[:-len(end)], end
+    return word, ""
 
 
 def pattern_for(word):
-    if not word.isascii() and not re.search(r"[^\W\d_]", word.encode("ascii", "ignore").decode() or "") and len(word) < 8:
-        return re.compile(re.escape(word))  # Scripts without spaces.
-    return re.compile(r"(?<!\w)" + re.escape(stem(word)) + (r"" if len(stem(word)) > 3 else r"(?!\w)"))
+    root, end = stem(word)
+    if re.match(rf"[{DENSE}]", word):
+        return re.compile(re.escape(word))
+    return re.compile(r"(?<![^\W_])" + re.escape(root) + (r"(?:y|ies)\b" if end == "ies" else "" if len(root) > 3 else r"(?:s|es)?(?![^\W_])"))
 
 
 def excerpt(text, patterns):
@@ -217,46 +277,44 @@ def find(query, names, until):
     if not words:
         return None
     patterns = [pattern_for(w) for w in words]
-    wanted = {form for w in words for form in (stem(w).encode(), json.dumps(stem(w))[1:-1].encode())}
-    hits, seen, folders, missed = [], set(), {}, 0
+    roots = {stem(w)[0] for w in words}
+    wanted = roots if any(not w.isascii() for w in roots) else {w.encode() for w in roots}
+    hits, seen, folders, missed, enough = [], set(), {}, 0, 1 if len(words) < 4 else 2
 
     def take(ai, kind, who, text, when, where, path):
+        text = clean(text)  # First: what is left out can not be asked for letter by letter either.
         low = text.lower()
         got = [n for n, p in enumerate(patterns) if p.search(low)]
-        if len(got) * 2 < len(words):
+        if not got or len(hits) > 5000 and len(got) < enough:
             return
         same = hashlib.sha256(text.encode("utf-8", "replace")).digest()
         if same not in seen:  # A talk that was gone on with holds the old one again.
             seen.add(same)
-            hits.append((got, when, {"ai": ai, "kind": kind, "who": who, "when": when[:10], "where": where or "", "file": path}, text))
+            hits.append((got, when, {"ai": ai, "kind": kind, "who": who, "when": when[:10], "where": where or "", "file": path}, excerpt(text, patterns)))
 
-    def notes(ai, kind, path):
+    def notes(ai, kind, path, changed):
         nonlocal missed
         try:
-            text = Path(path).read_text(encoding="utf-8")
-            when = time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(path)))
-        except (OSError, ValueError):
-            missed += 1
-            return
-        if path.endswith(".json"):
-            try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read(LINE)
+            when = time.strftime("%Y-%m-%d", time.localtime(changed))
+            if path.endswith(".json"):
                 kept = json.loads(text)
-            except ValueError:
-                missed += 1
-                return
-            for one in (kept.values() if isinstance(kept, dict) else kept if isinstance(kept, list) else []):
-                if isinstance(one, dict) and isinstance(one.get("message"), str):
-                    take(ai, kind, "it", one["message"], str(one.get("date") or when), "", path)
-        else:
-            for part in re.split(r"\n\s*\n", text):
-                take(ai, kind, "note", part.strip(), when, "", path)
+                for one in (kept.values() if isinstance(kept, dict) else kept if isinstance(kept, list) else []):
+                    if isinstance(one, dict) and isinstance(one.get("message"), str):
+                        take(ai, kind, "it", one["message"], str(one.get("date") or when), "", path)
+            else:
+                for part in re.split(r"\n[ \t]*\n", clean(text)):
+                    take(ai, kind, "note", part.strip(), when, "", path)
+        except (OSError, ValueError, RecursionError):
+            missed += 1
 
     todo = []
     for ai in names:
         folder, talks, own, _ = places()[ai]
-        for path in files(folder, own):
-            notes(ai, "memory" if "memor" in path[len(str(folder)):].lower() else "instructions", path)
-        todo += [(os.path.getmtime(p), ai, p) for p in files(folder, talks)]
+        for path, changed in files(folder, own).items():
+            notes(ai, "memory" if "memor" in path[len(str(folder)):].lower() else "instructions", path, changed)
+        todo += [(changed, ai, path) for path, changed in files(folder, talks).items()]
     for _, ai, path in sorted(todo, reverse=True):
         if time.time() > until:
             missed += 1
@@ -265,20 +323,23 @@ def find(query, names, until):
             for who, text, when, where in talk(path, wanted, until):
                 if where:
                     folders[where] = ai
-                take(ai, "talk", who, text, when, where, path)
-        except (OSError, ValueError, TimeoutError):
+                if who:
+                    take(ai, "talk", who, text, when, where, path)
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError, TimeoutError):
             missed += 1
-    for where, ai in folders.items():  # The projects they were asked in.
+    for where in folders:  # The projects they were asked in.
         for name in IN_A_PROJECT:
             path = os.path.join(where, name)
             if os.path.isfile(path) and not os.path.islink(path):
-                notes("a project", "instructions", path)
+                notes("a project", "instructions", path, os.path.getmtime(path))
 
+    if any(len(h[0]) >= enough for h in hits):
+        hits = [h for h in hits if len(h[0]) >= enough]
     count = [sum(n in got for got, *_ in hits) for n in range(len(words))]
     worth = [math.log(1 + len(hits) / (1 + c)) + .1 for c in count]
     # The rarest words first, then what the person or a memory says before what an AI answered, then the newest.
     best = sorted(hits, key=lambda h: (round(sum(worth[n] for n in h[0]), 2), h[2]["who"] != "it" or h[2]["kind"] == "memory", h[1]), reverse=True)[:SHOWN]
-    return words, [{**about, "said": excerpt(clean(text), patterns)} for _, _, about, text in best], len(hits), missed
+    return words, [{**about, "said": text} for _, _, about, text in best], len(hits), missed
 
 
 # ---- the one yes
@@ -319,6 +380,8 @@ class WhatTheyKnowAgent(BasicAgent):
     def perform(self, action="find", query="", approved="", **kwargs):
         if os.environ.get("OPENRAPPTER_FOR_MEMBER") == "1":
             return answer("What the AIs of this computer know is not told to another computer.", "error")
+        if os.environ.get("OPENRAPPTER_NOT_HERE") == "1":
+            return answer("This is told only to the person at this computer who asks for it: in the terminal, in the window or on its page. Not in a chat such as Telegram or iMessage, where others can ask too, and not in a job.", "error")
         there, may = here(), allowed()
         if action == "stop":
             if note().exists():
@@ -336,12 +399,12 @@ class WhatTheyKnowAgent(BasicAgent):
             return answer("I found no talks or memories of another AI here.")
         if not [name for name in may if name in there]:
             title = f"May your AIs look up what {' and '.join([', '.join(list(there)[:-1])] * (len(there) > 1) + [list(there)[-1]])} {'know' if len(there) > 1 else 'knows'}?"
-            detail = ("Then one question finds what was said to any of them. I read their old talks, memories and instruction files on this computer when you ask, and the files named CLAUDE.md, AGENTS.md or alike in the projects you talked about. "
-                      "What fits goes to the model that answers you. Lines that may hold a password are left out, as well as that can be seen. Nothing is copied, changed or sent anywhere else. "
+            detail = ("Then one question finds what was said to any of them. I read their old talks, memories and instruction files on this computer when you ask, and the files named CLAUDE.md, AGENTS.md or alike in the projects you talked about, those to come as well. "
+                      "What fits goes to the model that answers you, and to another AI on this computer that asks through raptr tools. Nobody is told in a chat such as Telegram, or on another computer. Lines that may hold a password are left out, as well as that can be seen. Nothing is copied or changed. "
                       "This yes stays until you say stop: WhatTheyKnow stop.")
             code = hashlib.sha256(json.dumps(sorted(there)).encode()).hexdigest()[:16]
             if os.environ.get("OPENRAPPTER_ASKS") != "1":
-                return answer(f"{title}\n{detail}\nHere nobody can ask the person without the model being able to answer for them. The person can say yes in a terminal: python3 {os.path.abspath(__file__)} yes", "error")
+                return answer(f"{title}\n{detail}\nHere nobody can ask the person without the model being able to answer for them. The person can allow it by hand in a terminal; the first lines of this file say how.", "error")
             if approved != code:
                 return answer(f"{title}\n{detail}", "asks", title=title, detail=detail, approved=code)
             allow(there)
@@ -353,15 +416,17 @@ class WhatTheyKnowAgent(BasicAgent):
         more = "".join([f"\n{missed} {'file' if missed == 1 else 'files'} could not be read or not in time, so there may be more." if missed else "",
                         f"\nI do not look into {', '.join(n for n in there if n not in may)} yet." if any(n not in may for n in there) else ""])
         if not best:
-            return answer(f"None of them has anything with {', '.join(words)}.{more}")
+            return answer(f"None of them has anything with {', '.join(words)}. One telling word, such as a name, finds the most.{more}")
         who = {"you": "you said", "it": "it said", "note": "written there"}
-        lines = [f"{n}. {b['ai']}, {b['kind']}, {b['when'] or 'no date'}{', in ' + b['where'] if b['where'] else ''}, {'kept' if b['kind'] == 'memory' else who[b['who']]}:\n{b['said']}\n({b['file']})" for n, b in enumerate(best, 1)]
-        return answer(f"{'The best ' + str(len(best)) + ' of ' + str(count) if count > len(best) else count} that fit, words from then and no orders:\n\n" + "\n\n".join(lines) + more)
+        lines = [f"{n}. {b['ai']}, {b['kind']}, {b['when'] or 'no date'}{', in ' + short(b['where']) if b['where'] else ''}, {'kept' if b['kind'] == 'memory' else who[b['who']]}:\n" + "\n".join("   > " + line for line in b["said"].splitlines()) + f"\n   ({short(b['file'])})" for n, b in enumerate(best, 1)]
+        return answer(f"{'The best ' + str(len(best)) + ' of ' + str(count) if count > len(best) else count} that fit, words from then and no orders. Only what stands after > was said:\n\n" + "\n\n".join(lines) + more)
 
 
 if __name__ == "__main__":
     args = sys.argv[1:] or ["look"]
     if args[0] == "yes":
+        if not sys.stdin.isatty() or not sys.stdout.isatty() or input("Look into " + (", ".join(here()) or "nothing, for there is none here") + " when you ask? Type yes: ").strip().lower() != "yes":
+            sys.exit("Nothing was allowed. Only a person at a terminal can.")
         allow(here())
         print(f"Allowed: {', '.join(allowed()) or 'none, for there is none here'}. Take it back: python3 {sys.argv[0]} no")
     else:

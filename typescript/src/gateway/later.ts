@@ -284,7 +284,7 @@ export async function drainLater(
           if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await typed.run(entry.text, () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; }));
+          entry.answer = await typed.run(entry.text, () => askedIn.run(from(entry), () => answer(assistant, { ...entry, text: goesOn(entry) }, undefined, undefined, logs => { entry.ran = logs; })));
           if (!update(path, id, { answer: entry.answer, ran: entry.ran, tries: undefined, next: undefined })) continue;
         }
         if (!connected()) continue;

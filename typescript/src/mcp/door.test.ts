@@ -17,7 +17,7 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const find = vi.fn(async (kwargs: object) => JSON.stringify({ status: 'success', message: `found ${JSON.stringify(kwargs)}` }));
 const tools = () => new Map<string, BasicAgent>([['Shell', new ShellAgent()], ['Memory', new MemoryAgent()], ['Reminder', new ReminderAgent()],
-  ['WhatTheyKnow', { name: 'WhatTheyKnow', file: join(home, 'body', 'what_they_know_agent.py'), metadata: { name: 'WhatTheyKnow', description: 'Finds. More.', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: find } as never]]);
+  ['WhatTheyKnow', { name: 'WhatTheyKnow', file: join(home, 'body', 'what_they_know_agent.py'), metadata: { name: 'WhatTheyKnow', description: 'Finds. More.', parameters: { type: 'object', properties: { action: { type: 'string' }, skill: { type: 'string' }, query: { type: 'string' } }, required: [] } }, execute: find } as never]]);
 async function client(name = 'claude-code', seconds = 0.3) {
   const server = door(async () => tools(), undefined, seconds); let id = 0;
   const ask = async (method: string, params: Record<string, unknown> = {}) => (await server.handleRequest({ jsonrpc: '2.0', id: ++id, method, params })).result as Record<string, never>;
@@ -31,6 +31,7 @@ it('another AI gets five tools and not all of them', async () => {
   expect((hello as unknown as { instructions: string }).instructions).toContain('OpenRappter');
   expect((await ask('tools/list') as unknown as { tools: { name: string }[] }).tools.map(one => one.name)).toEqual(['find', 'recall', 'remember', 'tools', 'use']);
   expect((await call('find', { words: 'boat' })).text).toContain('boat'); expect(find).toHaveBeenCalledWith({ action: 'find', query: 'boat' });
+  await call('find', { skill: 'letters' }); expect(find).toHaveBeenLastCalledWith({ action: 'find', skill: 'letters' });
   expect(await call('find')).toMatchObject({ isError: true, text: expect.stringContaining('needs') as string });
   expect((await call('tools')).text).toContain('WhatTheyKnow: Finds.'); expect((await call('tools', { name: 'shell' })).text).toContain('"command"');
   expect((await call('use', { tool: 'Shel' })).text).toContain('Shell');

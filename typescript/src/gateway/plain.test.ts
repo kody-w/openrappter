@@ -167,6 +167,14 @@ describe('a day it remembers', () => {
   ])('is not counted to where more is remembered: %s / %s', async (first, later, question) => {
     const said = await recollect(question, await kept(first, later)); expect(said).toMatch(/^This is what I remember/); expect(said).toContain(first); expect(said).toContain(later); });
 
+  it('"my birthday" is counted to beside those of others, and a cut list says so', async () => {
+    const tools = await kept("Bob's birthday is April 4", 'my birthday is March 3', 'Kim’s 40th birthday is on May 5');
+    expect(await recollect('how many days until my birthday?', tools)).toMatch(/^\d+ days?, until .*March 3[^]*- my birthday is March 3$/);
+    expect(await recollect('how many days until my birthday?', await kept("Bob's birthday is April 4", 'my birthday is March 3', 'my birthday is really March 4'))).toMatch(/^This is[^]*March 3[^]*$/);
+    expect(await recollect('when is my exam?', await kept('my exam is on May 3', "tomorrow's exam is cancelled"))).toContain("- tomorrow's exam is cancelled");
+    const many = await recollect('when is the concert?', await kept(concert, ...Array.from({ length: 8 }, (_, i) => `the concert is on May ${i + 1}`))); expect(many).toMatch(/^This is[^]*\nand \d+ more$/);
+  });
+
   it('that has gone by is not next year, but a birthday is; and "my" is not somebody else\'s', async () => {
     const gone = new Date(Date.now() - 5 * 86_400_000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }), guest = { channel: 'telegram', conversationId: '-5', sessionId: 'telegram_-5', from: '7' };
     expect(await recollect('when is the exam?', await kept(`the exam is on ${gone}`))).toBe(`This is what I remember about that:\n- the exam is on ${gone}`); expect(await recollect("when is Kim's birthday?", await kept(`Kim's birthday is ${gone}`))).toMatch(/^3\d\d days/);

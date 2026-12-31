@@ -515,6 +515,12 @@ export function registerGatewayCommand(program: Command): void {
       watchGatewayStop(server.getStatus().port, false);
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
+  // They belong to the gateway that runs here in front. Before start or stop they were taken and forgotten: "--port 5 stop" stopped the usual one,
+  // and "--token x start" gave one without a token.
+  gateway.hook('preSubcommand', (_, sub) => {
+    const said = ['port', 'bind', 'token'].filter(name => gateway.getOptionValueSource(name) === 'cli').map(name => `--${name}`);
+    if (said.length) gateway.error(`Nothing was done: "raptr gateway ${sub.name()}" is for this home's own gateway and takes no ${said.join(' or ')}. Those are for one that runs here in front, without "${sub.name()}".`);
+  });
   gateway.command('autostart <mode>')
     .description('Manage sign-in startup (on|off|status)')
     .option('--force', 'Override a gateway lease')

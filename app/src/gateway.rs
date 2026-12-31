@@ -18,7 +18,7 @@ const ANSWER: Duration = Duration::from_secs(600);
 /// How long a gateway that was just started gets, and how long nobody tries again after it did not come.
 const START: Duration = Duration::from_secs(40);
 const REST: Duration = Duration::from_secs(60);
-const AWAY: &str = "OpenRappter's gateway isn't running, and I couldn't start it. In a terminal: raptr gateway start";
+const AWAY: &str = "OpenRappter's gateway isn't running, and I couldn't start it. Ask me again in a minute: I'll try once more.";
 
 /// What a talk of the window's is called there. A name of its own: the gateway goes on from a file of that name if there is
 /// one, and the window's older ones may hold what was only said to the AI on this computer.
@@ -149,7 +149,7 @@ fn install(home: &Path) -> Result<(), String> {
         c
     } else {
         let mut c = Command::new("bash");
-        c.arg(&script).args(["--method", "npm", "--no-prompt", "--no-copilot", "--no-onboard", "--no-brainstem", "--no-gum"]);
+        c.arg(&script).args("--method npm --no-prompt --no-copilot --no-onboard --no-brainstem --no-gum".split(' '));
         c
     };
     if std::env::var_os("OPENRAPPTER_VERSION").is_none() { c.env("OPENRAPPTER_VERSION", env!("CARGO_PKG_VERSION")); }

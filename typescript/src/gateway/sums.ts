@@ -161,6 +161,8 @@ function convert(text: string): string | undefined {
   const a = UNITS.find(u => u.words.test(from)), b = UNITS.find(u => u.words.test(to));
   if (!a || !b || a === b || a.kind !== b.kind || (minus || many) && (a.kind === 'heat') === !!many) return;
   const it = value(count), much = minus ? make(-it.n, it.d) : it;
+  const coldest = a.one === '°F' ? 45967n : 27315n;
+  if (a.kind === 'heat' && much.n * 100n < -coldest * much.d) return; // Nothing is colder than that.
   const result = a.kind !== 'heat' ? DO['/'](DO['*'](much, value(a.size)), value(b.size))
     : a.one === '°F' ? DO['/'](DO['*'](DO['-'](much, value('32')), value('5')), value('9')) : DO['+'](DO['/'](DO['*'](much, value('9')), value('5')), value('32'));
   // Four digits after the point are enough here, unless it is less than one.

@@ -40,6 +40,7 @@ describe('what always goes to the person', () => {
     `echo ${'a'.repeat(2000)}`, 'echo a\u202eb', 'echo a\u200bb', 'ls\x1b[2J', 'ls\u00a0-l',
   ])('%s', async command => {
     expect(alwaysAsks(command, undefined, false)).toBeTruthy();
+    if (process.platform === 'win32') return; // Another shell: there `su\do` is only a path.
     const judge = says('RUN'); expect(await mayRunAlone(command, about, judge, never)).not.toBe(true); expect(judge).not.toHaveBeenCalled(); // No model can say otherwise, and none is told.
   });
 

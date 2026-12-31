@@ -186,8 +186,10 @@ it('a start of OpenRappter in between is no use of anything: all goes with the b
   await make(1); const ids = await start(); expect(ids).toContain('film-room'); for (const id of ids) expect(existsSync(join(homeOf(h, id), 'guid'))).toBe(true);
   const gone = undo(h, new Date(2)); expect(gone.rooms).toBeUndefined(); expect(gone.kept).toEqual([]); for (const id of ids) expect(existsSync(homeOf(h, id))).toBe(false);
   lay('Cuts a film much better'); await make(3); expect(readFileSync(join(homeOf(h, 'film-room.maker'), 'agents/video_agent.py'), 'utf8')).toContain('much better');
+  // A member that kept something: its room is put aside whole, and is back with the same name for it.
+  const cutter = homeOf(h, 'film-room.maker'), its = guidOf(cutter); await start(); mkdirSync(memoryOf(h, 'film-room.maker'), { recursive: true }); expect(undo(h, new Date(4)).rooms).toEqual(['film-room']); await make(5); expect(guidOf(cutter)).toBe(its);
   // Who kept something by it stays, name and all.
-  await start(); mkdirSync(memoryOf(h, 'maker'), { recursive: true }); const guid = guidOf(homeOf(h, 'maker')); undo(h, new Date(4)); expect(guidOf(homeOf(h, 'maker'))).toBe(guid);
+  await start(); mkdirSync(memoryOf(h, 'maker'), { recursive: true }); const guid = guidOf(homeOf(h, 'maker')); undo(h, new Date(6)); expect(guidOf(homeOf(h, 'maker'))).toBe(guid);
 });
 
 it('a room that was used is put aside whole with its build, and is back with the next one; what the person took out stays out', async () => {

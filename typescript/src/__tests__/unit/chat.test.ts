@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { chat, displayResult, matchAndExecuteAgent, resetChatProvider, meant } from '../../chat.js';
+import { chat, displayResult, matchAndExecuteAgent, resetChatProvider } from '../../chat.js';
+import { meant } from '../../gateway/plain.js';
 import { exactly, typed } from '../../gateway/plain.js';
 import { taskAnswer } from '../../cli/lan.js';
 import { form } from '../../lan/formation.js';

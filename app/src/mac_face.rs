@@ -1071,6 +1071,7 @@ fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool, in_box: bool)
 
 /// Another card waits behind the one on screen: counted once, and the icon says so.
 fn held_back(a: &mut App, next: &Option<String>) {
+    if next.is_none() { return; }   // The card on screen is over and stays until they act: nothing waits behind it.
     let held_key = format!("{next:?}");
     if a.steady.held_key == held_key { return; }
     a.steady.held_key = held_key; a.steady.held += 1;

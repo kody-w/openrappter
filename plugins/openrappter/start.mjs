@@ -49,9 +49,11 @@ else {
 function not() {
   const works = (command, ...args) => spawnSync(command, args, { stdio: 'ignore', shell: windows, windowsHide: true, cwd: homedir() }).status === 0;
   if (there().length) return 'There is an OpenRappter on this computer that is older than this plugin, and it stays as it is. The person can renew it in a terminal: raptr update. A copy from npm can be renewed once npm has a version after 3.9.1. Then start Claude Code again.';
+  // Git that lost its power leaves a folder that nothing can go on with. Only what the attempt itself began is taken away.
+  if (half() && existsSync(join(home, '.git')) && readdirSync(home).length === 1 && !works('git', '-C', home, 'rev-parse', 'HEAD')) rmSync(join(home, '.git'), { recursive: true, force: true });
   const own = half() && ['.git', 'source/.git'].some(name => existsSync(join(home, name))); // Its own, and not finished.
   const is = [...own ? [] : ['.git', 'typescript', 'source'].map(name => join(home, name)), launcher].find(it => existsSync(it));
-  if (is || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already, and it stays as it is: ${is ?? 'the package openrappter in npm'}. When the person no longer needs it, they can put it aside and ask again.`;
+  if (is || works('npm', 'ls', '-g', '--depth=0', 'openrappter')) return `Something of OpenRappter is here already, and it stays as it is: ${is ?? 'the package openrappter in npm'}. It can belong to the OpenRappter app or to another copy. Only when the person is sure that nothing needs it, they can put it aside and ask again.`;
   const lacks = [...Number(process.versions.node.split('.')[0]) < 20 || !works('npm', '--version') ? ['Node.js 20 or newer, with npm (nodejs.org)'] : [],
     // On a Mac, asking a Git that is not there opens a window.
     ...process.platform === 'darwin' && !works('xcode-select', '-p') && !['/opt/homebrew/bin/git', '/usr/local/bin/git'].some(git => existsSync(git)) || !works('git', '--version') ? ['Git (git-scm.com)'] : [],

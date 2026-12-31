@@ -368,6 +368,15 @@ impl Door {
                 return (403, json!({"error": format!("Nobody has let callers on this computer talk to {home} yet.")}));
             }
         }
+        // With the gateway as the one mind, it answers what may leave this program and what it can take (gateway.rs).
+        if rank == PERSON && home == self.me && deck.is_none() && window.is_none() && files.is_empty() && crate::gateway::on(&self.home) {
+            if let Some(q) = crate::gateway::may_go(&self.home, &ask, |talk| plain(talk, &crate::given::private_names(&self.home), &self.python)) {
+                // Whether something learned here is at fault is not said by an answer that came from there.
+                went.nobody = true;
+                // It keeps the talk, too.
+                return crate::gateway::chat(&self.home, q, ask["session_id"].as_str().filter(|s| !s.is_empty()), stop);
+            }
+        }
         let given = if files.is_empty() { vec![] } else { crate::given::hand(&self.home, &home, &files) };
         if !given.is_empty() { ask["user_input"] = json!(format!("{}{}{})", ask["user_input"].as_str().unwrap_or(""), crate::mind::NOTE, crate::given::note(&given))); }
         self.keep_in_step();
@@ -519,6 +528,12 @@ impl Door {
     }
 
     fn look_at_health(&self) -> (u16, Value) {
+        if crate::gateway::on(&self.home) {
+            // This program is well also while the gateway is away: a question starts it, and a look does not.
+            let seen = match crate::gateway::health(&self.home) { Some(v) => v, None => json!({"status": "ok", "version": env!("CARGO_PKG_VERSION"), "gateway": "away", "agents": []}) };
+            *self.health.lock().unwrap() = Some((Instant::now(), 200, seen.clone()));
+            return (200, seen);
+        }
         self.keep_in_step();
         let look = || self.sy.pass_through(&self.me, "GET", "/health", "", b"").map(|(code, t, body)| (code, t, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)));
         let tried = crate::brainstem::sign_in_in_use(&self.root);
@@ -571,6 +586,7 @@ impl Door {
                 answer(&mut s, c, &v);
                 self.slow(&path, came.elapsed(), json!({"read": (t - came).as_millis() as u64, "made": made.as_millis() as u64, "kept": kept}));
             }
+            ("POST", p @ ("/login" | "/login/poll")) if crate::gateway::on(&self.home) => answer(&mut s, 200, &crate::gateway::login(&self.home, p)),
             // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
             ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
             ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }
@@ -714,15 +730,21 @@ const FROM_INPUT: &str = "import sys\nexec(compile(sys.stdin.buffer.read(int(sys
 /// Why these words may only be answered on this computer (synapse/gate.py), for whoever would hand them to anything but
 /// `/chat`. When it cannot be told, they are treated as private.
 pub fn private(words: &str, python: &Path) -> bool {
-    let run = || -> std::io::Result<String> {
-        let mut c = std::process::Command::new(python).args(["-I", "-c", FROM_INPUT]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null()).spawn()?;
-        let mut to = c.stdin.take().unwrap();
-        to.write_all(format!("{}\n{GATE}{words}", GATE.len()).as_bytes())?;
-        drop(to);
-        Ok(String::from_utf8_lossy(&c.wait_with_output()?.stdout).trim().to_string())
-    };
-    !matches!(run().as_deref(), Ok("may go"))
+    !matches!(at_the_gate(&[], words, python).as_deref(), Ok("may go"))
+}
+fn at_the_gate(how: &[&str], input: &str, python: &Path) -> std::io::Result<String> {
+    let mut c = std::process::Command::new(python).args(["-I", "-c", FROM_INPUT]).args(how).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null()).spawn()?;
+    let mut to = c.stdin.take().unwrap();
+    to.write_all(format!("{}\n{GATE}{input}", GATE.len()).as_bytes())?;
+    drop(to);
+    Ok(String::from_utf8_lossy(&c.wait_with_output()?.stdout).trim().to_string())
+}
+/// The turns of a talk that a mind with no gate of its own may have as they are (gate.py, `plain`), or None when its last
+/// question has to be answered here. When it cannot be told, it stays.
+pub fn plain(talk: &[Value], made: &[String], python: &Path) -> Option<Vec<Value>> {
+    let said = at_the_gate(&["talk"], &json!({"messages": talk, "made": made}).to_string(), python).ok()?;
+    serde_json::from_str::<Option<Vec<Value>>>(&said).ok()?
 }
 
 /// `openrappter --mind-serve [--port N]`: the mind alone, with no face.

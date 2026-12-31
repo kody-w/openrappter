@@ -23,6 +23,8 @@ pub const DOWN_LINE: &str = "Your Brainstem isn't running";
 const PORT: u16 = 7071;
 /// The port OpenRappter's retired kernel copy answered on. Named only so the migration can say it is gone.
 pub const RETIRED_PORT: u16 = 18790;
+/// The usual port of OpenRappter's gateway (gateway.rs). The old kernel had the same one, and is gone from there.
+pub const GATEWAY_PORT: u16 = RETIRED_PORT;
 
 fn env(name: &str) -> Option<String> { std::env::var(name).ok().filter(|s| !s.trim().is_empty()) }
 

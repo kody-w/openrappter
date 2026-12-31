@@ -39,6 +39,10 @@ MASK = [
     ("PHONE", re.compile(r"(?<![\w.-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])|(?<![\w.])\+\d{9,14}(?!\w)")),
 ]
 ACCOUNT = re.compile(r"(?i)\b(?:account|acct|iban|routing|passport|licen[cs]e)\s*(?:no\.?|number|#)?\s*(?:is|[:#])?\s*((?=[A-Z0-9-]*\d{4})[A-Z0-9-]{6,})")
+# As it is written on paper, in groups of four. Its own check digits tell it from an order number.
+IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b")
+# {"password": "swordfish"}: what an ability is handed, and what it hands back.
+IN_JSON = re.compile(r"""(?i)"[\w -]*(?:password|passwd|passcode|passphrase|pin|api[_ -]?key|secret|token)"\s*:\s*"((?:[^"\\]|\\.){4,})\"""")
 WHO = r"(?:my|our|i|i'm|i’m|me|his|her|he|she|their|they|patient(?:'s|’s)?|mom(?:'s|’s)?|dad(?:'s|’s)?|wife(?:'s|’s)?|husband(?:'s|’s)?|son(?:'s|’s)?|daughter(?:'s|’s)?|partner(?:'s|’s)?|[A-Z][a-z]+(?:'s|’s))"
 ILL = (r"(?:diagnos(?:is|ed)|surgery|chemo\w*|cancer|tumou?r|hiv|aids|pregnan\w+|miscarriage|abortion|transplant|dialysis|overdose|rehab|therapist|"
        r"psychiatr\w+|depress(?:ed|ion)|anxiety|bipolar|suicid\w+|diabet\w+|medications?|prescri(?:bed|ption)|biopsy|blood (?:test|pressure|sugar)|std|"
@@ -70,6 +74,11 @@ WEB = re.compile(r"(?i)news|web|search|rss|wiki|weather")
 def _luhn(v):
     d = [int(c) for c in re.sub(r"\D", "", v)][::-1]
     return 13 <= len(d) <= 19 and sum(x if i % 2 == 0 else (x * 2 - 9 if x > 4 else x * 2) for i, x in enumerate(d)) % 10 == 0
+
+
+def _iban(v):
+    v = v.replace(" ", "")
+    return int("".join(str(int(c, 36)) for c in v[4:] + v[:4])) % 97 == 1
 
 
 def _secretish(v):
@@ -110,12 +119,14 @@ def hidden(text):
     said = [m.group(1) for m in SECRET.finditer(text)]
     if text.lstrip().startswith("{"):
         said = [re.split(r"""\\[nrt"]""", v)[0] for v in said]
+        out += [(v, "SECRET") for v in IN_JSON.findall(text) if v.lower() not in ABOUT and " " not in v]
     out += [(v.rstrip(".,;:!?)]}\"'"), "SECRET") for v in said if _secretish(v)]
     return out
 
 
 def contacts(text):
     out = [(m.group(0), k) for k, rx in MASK for m in rx.finditer(text)]
+    out += [(m.group(0), "ACCOUNT") for m in IBAN.finditer(text) if _iban(m.group(0))]
     return out + [(m.group(1).rstrip("-"), "ACCOUNT") for m in ACCOUNT.finditer(text)]
 
 
@@ -816,6 +827,34 @@ def marks(text):
     return sorted({hashlib.sha256(w.encode("utf-8")).hexdigest()[:16] for w in roots(text)})
 
 
+def plain(messages, made=()):
+    """For a mind that has no gate of its own (OpenRappter's gateway): the turns it may have, as they are, or None when the
+    last question has to be answered here. Nothing goes with placeholders: what would need one stays, and so does the whole
+    exchange it stands in, for an answer tells what was asked and what was read for it."""
+    g = Gate()
+    g.made_here(made)
+    if not messages or messages[-1].get("role") != "user" or g.stays(messages):
+        return None
+    out = g.outside(messages)
+    if g.out:   # the line that explains the placeholders
+        out.pop(next((i + 1 for i, m in enumerate(messages) if m.get("role") == "system"), 0))
+    turn, turns, held = 0, [], set()
+    for was, now in zip(messages, out):
+        turn += was.get("role") == "user"
+        turns.append(turn)
+        if was != now:
+            held.add(turn)
+    # What goes on from something that stayed goes on where it was said.
+    if turn in held or turn - 1 in held:
+        return None
+    return [{"role": m["role"], "content": m["content"]} for m, t in zip(messages, turns)
+            if t not in held and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"].strip()]
+
+
 if __name__ == "__main__":   # words on the input: may they be handed to something other than /chat?
     import sys
+    if sys.argv[1:] == ["talk"]:
+        asked = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        print(json.dumps(plain(asked["messages"], asked.get("made") or ())))
+        sys.exit()
     print(private(sys.stdin.buffer.read().decode("utf-8", "replace")) or "may go")

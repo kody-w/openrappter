@@ -98,8 +98,8 @@ export async function meant(message: string, agents: Map<string, BasicAgent>): P
   }
   const folder = /^(?:list|show(?: me)?|what(?:'s|’s| is| are)(?: the)?(?: files)? (?:in|on))\s+(?:(?:all\s+)?(?:the\s+)?files\s+(?:in|on)\s+)?my (downloads|desktop|documents)(?: folder)?$/i.exec(text);
   if (folder && agents.has('Shell')) return agents.get('Shell')!.execute({ action: 'list', path: join(homedir(), folder[1][0].toUpperCase() + folder[1].slice(1).toLowerCase()) });
-  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?\s+(?:in|for)\s+([\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text);
-  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place[1])) return agents.get('Weather')!.execute({ place: place[1], ...(place[2] ? { days: 7 } : {}) }); // So that the day asked for is among them.
+  const place = /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now|tonight|(?<before>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?\s+(?:in|for)\s+(?<where>[\p{L}][\p{L}\s.,'’-]*?)(?:\s+(?:today|now|right now|tonight|(?<after>tomorrow|this week|this weekend|(?:on |this )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)))?$/iu.exec(text)?.groups;
+  if (place && agents.has('Weather') && !/\b(?:and|or|if|when|because|so|next|days?|weeks?|months?)\b/i.test(place.where)) return agents.get('Weather')!.execute({ place: place.where, ...(place.before || place.after ? { days: 7 } : {}) }); // So that the day asked for is among them.
   if (agents.has('Weather') && /^(?:(?:what(?:'s|’s| is)|how(?:'s|’s| is)|show me)\s+)?(?:the\s+)?weather(?:\s+like)?(?:\s+(?:today|now|right now))?$/i.test(text))
     return JSON.stringify({ status: 'error', message: 'Which place? For example: raptr "weather in Paris, France"' });
   return undefined;

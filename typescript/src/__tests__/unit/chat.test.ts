@@ -532,7 +532,7 @@ describe('plain sentences, with no AI asked', () => {
     expect(all.get('Memory')!.execute).toHaveBeenCalledWith({ query: words });
   });
 
-  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
+  it.each([['what is the weather in Paris, France?', 'Paris, France'], ['weather for Oslo today', 'Oslo'], ['weather in Paris on Friday', 'Paris', 7], ['weather in Oslo tomorrow', 'Oslo', 7], ['weather tomorrow in Atlanta', 'Atlanta', 7], ["what's the weather on Friday in Oslo?", 'Oslo', 7], ['weather tonight in Oslo', 'Oslo'], ["What's the weather like in São Paulo", 'São Paulo']])('takes the place out of %s', async (words, place, days?: string | number) => {
     const all = agents();
     await chat(words, registry(all));
     expect(all.get('Weather')!.execute).toHaveBeenCalledWith({ place, ...(days ? { days } : {}) });

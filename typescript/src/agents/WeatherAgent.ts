@@ -53,8 +53,13 @@ export class WeatherAgent extends BasicAgent {
       const { current, daily } = weather.parse(await this.ask(`https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&timezone=auto&forecast_days=${days}`
         + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
         + (f ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : '')));
+      const named = [at.name, at.admin1, at.country].filter(Boolean).join(', '), degrees = (t: number) => `${Math.round(t) || 0}°${f ? 'F' : 'C'}`;
+      // The date is one of that place. Read as UTC, it stays the same day here.
+      const weekday = (day: string, i: number) => i ? new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }) : 'Today';
+      const message = [`${named}: ${degrees(current.temperature_2m)} and ${sky(current.weather_code)} now, feels like ${degrees(current.apparent_temperature)}, wind ${Math.round(current.wind_speed_10m)} ${f ? 'mph' : 'km/h'}.`,
+        ...daily.time.map((day, i) => `- ${weekday(day, i)}: ${sky(daily.weather_code[i])}, ${degrees(daily.temperature_2m_min[i])} to ${degrees(daily.temperature_2m_max[i])}, chance of rain ${daily.precipitation_probability_max[i] ?? 0}%`)].join('\n');
       return JSON.stringify({
-        status: 'success', place: [at.name, at.admin1, at.country].filter(Boolean).join(', '), units: f ? '°F, mph' : '°C, km/h',
+        status: 'success', message, message_has_all: true, place: named, units: f ? '°F, mph' : '°C, km/h',
         now: { at: current.time, sky: sky(current.weather_code), temperature: current.temperature_2m, feels_like: current.apparent_temperature, humidity: `${current.relative_humidity_2m}%`, wind: current.wind_speed_10m },
         days: daily.time.map((day, i) => ({ day, sky: sky(daily.weather_code[i]), high: daily.temperature_2m_max[i], low: daily.temperature_2m_min[i], chance_of_rain: `${daily.precipitation_probability_max[i] ?? 0}%` })),
         source: 'open-meteo.com',

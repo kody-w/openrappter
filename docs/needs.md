@@ -81,7 +81,8 @@ your phone as a numbered question. A broken notifier never affects the card. The
 `raptr needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
 A notifier listens for as long as the question looks open to the person: until the card's `expires`, and without one for as
 long as the phone takes a reply. One that stops earlier loses an answer nobody then knows of. It stops when
-`<id>.answer.json` is there or the card is gone.
+`<id>.answer.json` holds a numbered choice, when the card is gone, or when its `expires` has passed. Read the card again
+each time: `expires` can be moved forward to now.
 On Windows a `.mjs`, `.cjs` or `.js` notifier is run by Node and a `.ps1` by PowerShell, within that machine's own script
 policy: where unsigned scripts are blocked, use a Node script. A `.cmd` or `.bat` file cannot be a notifier.
 Notifier stdout and nonnumeric replies passed to `needs answer` are kept as private

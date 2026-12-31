@@ -85,6 +85,12 @@ it('a model cannot say yes for the person, a new AI waits for its own yes, and n
 const said = (...all: string[]) => put('.claude/projects/-boat/c.jsonl', lines(...all.map(content => ({ type: 'user', message: { role: 'user', content }, timestamp: '2026-11-07T10:00:00Z', cwd: project }))));
 const may = () => { mkdirSync(rapp, { recursive: true }); writeFileSync(join(rapp, 'what-they-know.json'), '{"may": ["Claude Code", "Codex", "Copilot", "Gemini", "Brainstem"]}'); };
 
+/** Many at once: to start Python for each takes long on a busy computer. */
+async function cleaned(texts: string[]): Promise<string[]> {
+  const { spawnSync } = await import('node:child_process'), { agentPython } = await import('./python.js'), [python, ...rest] = agentPython()!;
+  return JSON.parse(spawnSync(python, [...rest, '-c', 'import json, sys; sys.path.insert(0, sys.argv[1]); from what_they_know_agent import clean; print(json.dumps([clean(t) for t in json.loads(sys.stdin.buffer.read())]))', join(rapp, 'body')], { input: JSON.stringify(texts), encoding: 'utf8' }).stdout) as string[];
+}
+
 it('is told to the person at this computer only: not in a chat where others write, and not in a job', async () => {
   may(); const where = (channel: string) => ({ channel, conversationId: 'c', sessionId: 's' });
   for (const run of [(go: () => Promise<unknown>) => askedIn.run(where('telegram'), go), (go: () => Promise<unknown>) => fromOutside.run(true, go), (go: () => Promise<unknown>) => byItself.run(true, go)])
@@ -100,12 +106,13 @@ it('leaves out passwords as people and programs write them, and they cannot be g
     '"dbPassword": "X"', 'userPassword=X', 'adminpassword=X', 'Wifipasswort: X', 'Datenbankpasswort: X', 'DBPASS=X', 'la clave del wifi es X', 'a senha do wifi é X'];
   said(...forms.map((form, n) => `zeppelin ${n}\n${form.replace('X', 'Tr0ub4dorQ7zz')}`));
   put('.claude/CLAUDE.md', 'zeppelin\n\n## Wifi password\n\nTr0ub4dorQ7zz\n\nThe rest');
-  for (let n = 0; n < forms.length; n++) { const { message } = await ask({ query: `zeppelin ${n}` }); expect(message, forms[n]).toContain('zeppelin'); expect(message, forms[n]).not.toContain('Tr0ub4dor'); }
+  for (const [n, shown] of (await cleaned(forms.map(form => form.replace('X', 'Tr0ub4dorQ7zz')))).entries()) expect(shown, forms[n]).not.toContain('Tr0ub4dor');
+  for (const n of [0, 2, 3]) { const { message } = await ask({ query: `zeppelin ${n}` }); expect(message).toContain('zeppelin'); expect(message).not.toContain('Tr0ub4dor'); }
   expect(await known('Tr0ub4')).toContain('None of them');
   const fine = ['pass the salt', 'opinions differ', 'token count is 5', 'the token limit is 200k', 'pin the dependency versions', 'secret santa is on Friday', 'Fix the password reset page layout', 'commit 1b7859b6ba65ee49ab16b26f2dbf0ea40f9b9e3f',
     'ela desenha um barco', 'una parola gentile', 'la clave del éxito', 'an enclave', 'データの暗号化', 'tests pass = 40', 'pass: 12, fail: 0', 'passwordless login', 'the token is expired', 'docker run -u 1000:1000', 'mysql -port 3306'];
   said(...fine.map((form, n) => `balloon ${n} ${form}`));
-  for (const [n, form] of fine.entries()) expect(await known(`balloon ${n}`)).toContain(form);
+  expect(await cleaned(fine)).toEqual(fine);
 }, 120_000);
 
 it('is asked as people ask', async () => {

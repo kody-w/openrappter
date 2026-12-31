@@ -233,7 +233,7 @@ export function unchosen(home: string): Map<string, string> {
 }
 
 /** The agent files that the owner put here, or chose. One that came from another computer waits for that choice. */
-function files(home: string): string[] {
+export function files(home: string): string[] {
   const folder = join(home, 'agents');
   try { if (!lstatSync(folder).isDirectory()) return []; } catch { return []; }
   const here = readdirSync(folder).filter(name => /^[^_.].*_agent\.py(@[a-f0-9]{12})?$/.test(name) && !name.startsWith('basic_agent.py'));

@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { look, unwell } from '../device/index.js';
+import { agentPython } from '../agents/python.js';
 import { broken, type Broken } from '../estate/broken.js';
 import { entries } from '../estate/build.js';
 import { joinedIn } from '../estate/connect.js';
@@ -20,29 +22,30 @@ const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'l
 
 const MOST_NAMED = 5;
 /** What waits for the person. `known`: broken agents that they were told of before. */
-async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[], known: string[] = []): Promise<{ waits: string[]; titles: string[]; bad?: string[] }> {
+async function waiting(from: (what: string, tell: () => void | Promise<void>) => Promise<void>, asks: Asks, blind: string[], known: string[] = [], most = MOST_NAMED): Promise<{ waits: string[]; titles: string[]; bad?: string[] }> {
   let titles: string[] = [], bad: string[] | undefined;
   const waits: string[] = [];
   await from('the questions for you', async () => { titles = (await asks.cards()).map(card => card.title); const open = titles.length; if (open) waits.push(`${count(open, 'question waits', 'questions wait')} for your answer: raptr needs`); });
   await from('the background jobs of this computer', async () => { const { bad, all } = await asks.device(); if (!all) blind.push('some background jobs of this computer'); if (bad) waits.push(`${count(bad, 'background job fails or hangs', 'background jobs fail or hang')}: raptr device`); });
   await from('whether your agents can start', async () => {
     if (!asks.broken) return;
-    const all = await asks.broken(), fresh = all.filter(one => !known.includes(one.id)); bad = all.map(one => one.id);
-    if (fresh.length) waits.push(`${count(fresh.length, 'agent')} cannot start. ${fresh.slice(0, MOST_NAMED).map(one => `${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('; ')}${fresh.length > MOST_NAMED ? `; and ${fresh.length - MOST_NAMED} more` : ''}. Ask me to mend ${fresh.length === 1 ? 'it' : 'them'}`);
+    const all = await asks.broken(), fresh = all.filter(one => !known.includes(one.id)), named = fresh.slice(0, most);
+    bad = all.filter(one => !fresh.includes(one) || named.includes(one)).map(one => one.id); // The rest come next week.
+    if (fresh.length) waits.push(`${count(fresh.length, 'agent')} cannot start. ${named.map(one => `${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}${most > MOST_NAMED ? ` (${one.file})` : ''}`).join('; ')}${fresh.length > named.length ? `; and ${fresh.length - named.length} more` : ''}. ${most > MOST_NAMED ? `They run with ${(agentPython() ?? ['python3']).join(' ').replace(homedir(), '~')}` : `Ask me and I try to mend ${fresh.length === 1 ? 'it' : 'them'}`}`);
   });
   return { waits, titles, bad };
 }
 /** Only that, with what is asked. It says so when it could not look: "nothing" would be a guess then. */
 export async function needsYou(home: string, asks = real(home)): Promise<string> {
   const blind: string[] = [], from = async (what: string, tell: () => void | Promise<void>) => { try { await tell(); } catch { blind.push(what); } };
-  const { waits, titles } = await waiting(from, asks, blind), asked = titles.slice(0, 5).map(title => `    ${title.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 120) || '(no title)'}`);
+  const { waits, titles } = await waiting(from, asks, blind, [], 50), asked = titles.slice(0, 5).map(title => `    ${title.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim().slice(0, 120) || '(no title)'}`);
   if (titles.length > 5) asked.push(`    and ${titles.length - 5} more`);
   const lines = waits.flatMap((one, n) => [`- ${one}`, ...n === 0 ? asked : []]);
   return [lines.length ? `Needs you:\n${lines.join('\n')}` : blind.length ? '' : 'Nothing waits for you.', blind.length ? `Could not be read this time: ${blind.join(', ')}.` : ''].filter(Boolean).join('\n');
 }
 
 /** `worth`: something in it is news for the person. That it renewed itself, as it always does, is none. */
-export async function week(home: string, now = new Date(), asks = real(home), since = now.getTime() - WEEK, known: string[] = []): Promise<{ text: string; worth: boolean; /** All broken agents; undefined when nobody could look. */ bad?: string[] }> {
+export async function week(home: string, now = new Date(), asks = real(home), since = now.getTime() - WEEK, known: string[] = []): Promise<{ text: string; worth: boolean; /** The broken agents that are told now or were before; undefined when nobody could look. */ bad?: string[] }> {
   const until = now.getTime(), lines: string[] = [], blind: string[] = [];
   const within = (at: number) => at > since && at <= until;
   let worth = false;

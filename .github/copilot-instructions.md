@@ -1,5 +1,7 @@
 # Copilot Instructions for openrappter
 
+Every change keeps [the constitution](../docs/constitution.md): both engines answer as the Grail does, and an `agent.py` works in each of them and by hand.
+
 Before changing a part, read [the map](../CLAUDE.md#the-map): what each level is for, and what was tried and settled.
 
 ## Build, Test, and Lint

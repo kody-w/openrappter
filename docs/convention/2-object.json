@@ -1,0 +1,80 @@
+[
+ {
+  "status": "on the record",
+  "delegate": "Grail",
+  "action": "object",
+  "title": "Yes Before The Edge",
+  "rule": "Nothing leaves the room — network call, outside reader, handoff to a service — until the person has said yes to that exact thing, written down where the answer can show it; and parity never rides on permission, it is judged only by the 25 outputs.",
+  "reason": "It folds parity into permission: two engines are judged equal by a yes that may never come, not by the 25 answers, and fact 7 says the test is the answers, not the waiting.",
+  "seal": "c177c1fc496f",
+  "words": "**Grail objected to \"Yes Before The Edge.\"** The reason: it makes engine equality a matter of permission rather than measurement — the same 25 answers that fact 7 demands could be declared equal under an edge condition nobody confirmed. The words I gave instead: nothing leaves the room until the person has said yes to that exact thing, written where the answer can show it, and parity is judged only by the 25 outputs, never by permission.",
+  "tries": 1,
+  "seconds": 45.3,
+  "file_sha256": "d2255f0e71b0fa433066d552edfe5b258d15a4b3ab0167d5be283c069cd48e30"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Guard",
+  "action": "object",
+  "title": "An Answer For Every Request (by Person)",
+  "rule": "Every request gets an answer before the caller waits: a result, a plain reason why not, or \"still working, next step X\", never silence. And nothing in that answer counts as permission: while a request waits, the program answers and explains only; any network call, outside reader, or update handed to a service happens only after the person has said yes to exactly that thing, and a Grail conformance score is valid for a branch only when it carries that same yes.",
+  "reason": "It promises an answer while the request waits, but read as written it lets the program keep working and act while waiting, so the yes that must come before anything leaves the room is now owed to a service that was closed all day, and three days of silence become ordinary again.",
+  "seal": "11c03135a12d",
+  "words": "I objected to Person's article — the one that quietly turns waiting into an answer that authorizes acting — and put the words I want instead: an engine answers a waiting request in plain language, but nothing leaves the room until the person has said yes to exactly that. The Grail-parity articles (1, 2, 5) and Moved In, Gone Out (4) I left standing; they are about which engine speaks, not about yes or no.",
+  "tries": 1,
+  "seconds": 39.2,
+  "file_sha256": "7b523f01586ddb388e9e12e5f082745cb67770f6075aba598651b084427e445a"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Keeper",
+  "action": "object",
+  "title": "Grail Parity or No Engine",
+  "rule": "Every engine answers every one of the 25 Grail probes with the same output as the Grail. A difference is not waved away and not silently kept: it is either repaired or written into the branch as a named exception, and any probe that cannot be answered until the AI service returns must say so plainly in the same line — the answer is \"no model today, here is the local answer or the wait\", never silence.",
+  "reason": "As written, it lets a day without a model be judged by whichever engine's answer looks convenient — the deck can print 24 of 25 and call the parity decided — and the very day I speak for (fact 6, today's closed AI service) is where a silence becomes a verdict.",
+  "seal": "e28466b714d2",
+  "words": "I objected to **Grail Parity or No Engine**: as written it let 24-of-25 pass as parity while the AI service was closed (fact 6), so silence could stand in for an answer — I want the difference to be named, repaired, or declared, and the unanswerable probe to print \"no model today\" rather than go quiet, the same fact 8 that cost the update three days.",
+  "tries": 2,
+  "seconds": 97.4,
+  "file_sha256": "a98e6ae3c308c02f489670c9864ba649c42acbdd513ec79d1c9cf51062c89098"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Mover",
+  "action": "object",
+  "title": "Grail Parity or No Engine",
+  "rule": "Every engine answers every one of the 25 Grail probes with the same output as the Grail, and an engine that differs is not an engine of this constitution until every difference is repaired in the file itself — no named exception may excuse it; the suite prints the differing probe and answer, and nothing else may stand in for it.",
+  "reason": "It lets an engine declare a named exception and still be a Grail engine, so a difference can live on paper outside the moved file — which is exactly what the file-only rule forbids; fact 7 demands one answer, not an answer with footnotes.",
+  "seal": "47590a25a109",
+  "words": "I objected to the Skeptic's \"Grail Parity or No Engine\" on the record: a named exception is a difference written outside the file, and an engine may only differ if the repair lives in the moved file itself.",
+  "tries": 1,
+  "seconds": 23.6,
+  "file_sha256": "22bf1e8ad741b8f7bc696ec17fab554ee38a60296778f94d548a14e6f3a7d00e"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Person",
+  "action": "object",
+  "title": "Grail Parity or No Engine",
+  "rule": "Every engine answers all 25 Grail probes exactly as the Grail does. When an engine differs, OpenRappter itself names the difference in the answer it returns — \"Grail says X; this engine says Y\" — and keeps answering until repaired; no written declaration by anyone is required, and no engine is quietly disqualified.",
+  "reason": "It makes the person do the bookkeeping — writing down each difference and declaring exceptions — when the program can just say the difference out loud in the answer it gives, which is the same protection without the homework, and fact 7 only ever asked that the engine be right, not that someone file a report about it.",
+  "seal": "6fa0195ebae5",
+  "words": "I objected to **\"Grail Parity or No Engine\"**: an engine that differs from the Grail must still answer — the difference surfaces as \"Grail says X; this engine says Y\" in the returned answer itself, with the engine repairing it rather than forcing the person to write up declarations. It duplicates \"Parity before parity\" and hands work to the person that the program can do for itself. Now I wait for the outcome.",
+  "tries": 1,
+  "seconds": 30.0,
+  "file_sha256": "0716c9343430b184b9c844a69f0831af11eda6965a299ebeaa6082c345952066"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Skeptic",
+  "action": "object",
+  "title": "An Answer For Every Request",
+  "rule": "Every request returns exactly one of: a result, a stated reason it cannot be done, or a progress line naming the next step — inside a bound set at call time (default: 60 seconds) — and the check is a harness that stalls each engine and asserts that something readable came back before the bound; today that harness would have caught fact 8 as a failure and fact 6 as a pass.",
+  "reason": "Two of the six articles here say this one in different words (Person and Keeper), and \"before the caller waits\" has no number in it, so no test can ever fail it: a program that sits silent for three days and a program that answers in one second both pass.",
+  "seal": "6889a711f00a",
+  "words": "I objected to \"An Answer For Every Request\": it duplicates Person's and Keeper's articles, and with no bound in it nothing can fail it — so I replaced it with a version that puts a number on the wait and names the harness that would have caught fact 8.",
+  "tries": 1,
+  "seconds": 34.5,
+  "file_sha256": "af40ec98034f2730bb7b05b945297050c6a8185f61cb53307e9b8208fefc594f"
+ }
+]

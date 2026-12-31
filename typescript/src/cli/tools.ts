@@ -12,7 +12,7 @@ type Tools = Map<string, BasicAgent>;
 type Parameter = { type?: string; enum?: unknown[] };
 /** `bad_call`: nothing was done, and `use` says how. `not_allowed`: the owner said no, or nobody answered; nothing was done either. */
 export type Why = 'unknown_tool' | 'bad_call' | 'not_allowed' | 'failed';
-export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown; parts?: Outcome[] };
+export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown; parts?: Outcome[]; /** Its card is still out. */ waits?: true };
 const CODES: Record<Why, number> = { failed: 1, unknown_tool: 2, bad_call: 2, not_allowed: 75 };
 export const exitCode = (o: Outcome) => o.ok ? 0 : CODES[o.why] ?? 1;
 
@@ -97,7 +97,7 @@ export async function runTool(name: string, given: string[], tools: Tools, tell:
     if (answerUsed(card)) continue;
     tell('This needs the owner\'s yes. A card is out (raptr needs list), and I wait for the answer.');
     if (await answered(card, Math.max(0, (until - Date.now()) / 1000))) await go(again);
-    else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.' });
+    else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.', waits: true });
   }
   if (done.length < 2) return done[0] ?? { ok: false, tool, why: 'failed', error: 'It said nothing.' };
   const wrong = done.find(d => !d.ok);

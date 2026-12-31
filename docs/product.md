@@ -4,7 +4,7 @@
 
 The owner, 31 December 2026: "I want openrappter running my full distributed ai estate end to end fully autonomously so I don't have to worry about it anymore."
 
-That is its whole job. This page says what the job is and how we know that it is done. New work that does not bring one of the lines below closer waits. What [Growth](growth.md) puts first stays first: something that is broken is mended before anything new is built.
+The sentence in bold is its whole job. This page says what the job is and how we know that it is done. New work that does not bring one of the lines below closer waits. What [Growth](growth.md) puts first stays first: something that is broken is mended before anything new is built.
 
 ## Whom it is for
 

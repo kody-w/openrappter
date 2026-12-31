@@ -5,15 +5,16 @@ import type { Message } from '../types.js';
 
 vi.mock('../copilot-token.js', async original => ({ ...await original<object>(), resolveCopilotApiToken: async () => ({ token: 't', baseUrl: 'https://cloud.test', expiresAt: Date.now() + 1e7, source: 'test' }) }));
 const url = 'http://127.0.0.1:1/v1', data = 'QUJD', messages: Message[] = [{ role: 'user', content: 'what is "type":"image_url"?', images: [{ type: 'image/png', data }] }];
-let sent: { url: string; headers: Record<string, string>; body: { messages: { content: unknown }[] } }[], blind: boolean, most: number;
+let sent: { url: string; headers: Record<string, string>; body: { messages: { content: unknown }[] } }[], blind: boolean, most: number, starting: boolean;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const fetchImpl = (async (to: string, init: RequestInit = {}) => {
   if (String(to).endsWith('/models')) return json({ data: [{ id: 'small', context_length: 32_000 }] });
   const body = JSON.parse(String(init.body)); sent.push({ url: String(to), headers: init.headers as Record<string, string>, body });
+  if (starting) return json({ error: 'loading' }, 503);
   const count = String(init.body).split('"image_url":{').length - 1;
   return count > (blind ? 0 : most) ? json({ error: 'no pictures' }, 400) : json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] });
 }) as unknown as typeof fetch;
-beforeEach(() => { sent = []; blind = false; most = 99; }); afterEach(() => { vi.restoreAllMocks(); });
+beforeEach(() => { sent = []; blind = false; most = 99; starting = false; }); afterEach(() => { vi.restoreAllMocks(); });
 
 it('sends a picture beside the words, and says so in the head of the request only then', async () => {
   const provider = new CopilotProvider({ githubToken: 'gh', fetchImpl, local: null });
@@ -34,6 +35,12 @@ it('still shows the newest picture to a model that takes one at a time, and asks
   history.push({ role: 'user', content: 'and?' }); await provider.chat(history); expect(seen()).toEqual([2]); expect(sent).toHaveLength(4);
   history.push(show(3)); await provider.chat(history); expect(seen()).toEqual([3]); expect(sent).toHaveLength(6);
   blind = true; await provider.chat(history, { model: 'other' }); expect(seen()).toEqual([]); await provider.chat(history, { model: 'other' }); expect(sent).toHaveLength(10);
+});
+
+it('shows a picture again to a model on this computer that was only starting up', async () => {
+  starting = true; const provider = new CopilotProvider({ githubToken: 'gh', fetchImpl, local: { url, only: true } });
+  await expect(provider.chat(messages)).rejects.toThrow(); starting = false; sent = []; await provider.chat(messages);
+  expect(sent).toHaveLength(1); expect(JSON.stringify(sent[0].body)).toContain(`base64,${data}`);
 });
 
 it('leaves out earlier pictures first, and never the words', () => {

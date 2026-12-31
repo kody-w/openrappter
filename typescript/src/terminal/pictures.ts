@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Picture } from '../providers/types.js';
+import { isCommand } from '../tui/line.js';
 import { named } from './place.js';
 
 /** For one question, all together: what a model's service takes at once has to hold the conversation too. */
@@ -18,6 +19,8 @@ export function kindOf(bytes: Buffer): Picture['type'] | undefined {
   return undefined;
 }
 
+/** What a picture needs to be drawn. Everything else in it is a note, and nobody knows what those say. */
+const needed = { png: /^(?:[A-Z]...|tRNS|gAMA|cHRM|sRGB|iCCP|cICP|sBIT|pHYs|bKGD|acTL|fcTL|fdAT)$/, webp: /^(?:VP8[ LX]|ALPH|ANIM|ANMF|ICCP)$/ };
 /** Only the picture: where and with what it was taken stays here. Undefined when it breaks off. */
 export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
   const parts: Buffer[] = [];
@@ -26,7 +29,7 @@ export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
     for (let at = 8; at + 12 <= bytes.length;) {
       const next = at + 12 + bytes.readUInt32BE(at), name = bytes.toString('latin1', at + 4, at + 8);
       if (next > bytes.length) return undefined;
-      if (!/^(?:eXIf|[tzi]TXt|tEXt|tIME)$/.test(name)) parts.push(bytes.subarray(at, next));
+      if (needed.png.test(name)) parts.push(bytes.subarray(at, next));
       if (name === 'IEND') return Buffer.concat(parts);
       at = next;
     }
@@ -39,7 +42,7 @@ export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
       const size = bytes.readUInt32LE(at + 4), next = at + 8 + size + size % 2, name = bytes.toString('latin1', at, at + 4), part = Buffer.from(bytes.subarray(at, next));
       if (at + 8 + size > end) return undefined;
       if (name === 'VP8X' && size) part[8] &= ~0x0c; // It says which notes follow.
-      if (!/^(?:EXIF|XMP )$/.test(name)) parts.push(part);
+      if (needed.webp.test(name)) parts.push(part);
       at = next;
     }
     const all = Buffer.concat([bytes.subarray(0, 12), ...parts]); all.writeUInt32LE(all.length - 8, 4);
@@ -60,7 +63,7 @@ export function bare(bytes: Buffer, type: Picture['type']): Buffer | undefined {
     }
     if (next > bytes.length) return undefined;
     if (mark === 0xe1) turned = whichWay(bytes.subarray(at + 4, next)) ?? turned;
-    else if (mark !== 0xed && mark !== 0xfe) parts.push(bytes.subarray(at, next)); // Notes of programs, and comments.
+    else if (mark < 0xe0 || mark === 0xe0 || mark === 0xee || (mark === 0xe2 && bytes.toString('latin1', at + 4, at + 15) === 'ICC_PROFILE')) parts.push(bytes.subarray(at, next)); // How to draw it, and its colours.
     at = next;
   }
   return undefined;
@@ -110,7 +113,7 @@ export async function picturesIn(text: string, cwd = process.cwd(), signal?: Abo
 
 /** Files that are dragged into a terminal arrive as their paths. Pictures then stand there as if somebody had named them. `before` is what stands in the line. */
 export function dropped(text: string, cwd = process.cwd(), before = ''): string {
-  if (/^\s*[!/]/.test(before) || !/^\s*['"~/\\A-Z]/i.test(text)) return text; // A command wants the path itself.
+  if (isCommand(before.trimStart()) || !/^\s*['"~/\\A-Z]/i.test(text)) return text; // A command wants the path itself.
   const windows = process.platform === 'win32', all = text.trim().match(windows ? /"[^"\n]+"|[^\s"]+/g : /'[^'\n]+'|"[^"\n]+"|(?:\\.|[^\s\\'"])+/g) ?? [];
   const paths = all.map(one => /^['"]/.test(one) ? one.slice(1, -1) : windows ? one : one.replace(/\\(.)/g, '$1'));
   const picture = (path: string) => { try { return /^(?:\/|~\/|[A-Za-z]:\\)/.test(path) && !/["\n]/.test(path) && asks.test(path) && statSync(resolve(cwd, path.replace(/^~(?=\/)/, homedir()))).isFile(); } catch { return false; } };

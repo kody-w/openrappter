@@ -36,20 +36,21 @@ it.skipIf(process.platform !== 'darwin')('makes a large one smaller, of a kind n
 it('tells nobody where a picture was taken, and keeps which way up it is', () => {
   const exif = (turned: number) => { const b = Buffer.from('45786966000049492a000800000002001201030001000000000000002588040001000000990000000000', 'hex'); b.writeUInt16LE(turned, 24); return Buffer.concat([b, Buffer.from('GPS 52.1 N')]); };
   const part = (mark: number, body: Buffer) => { const head = Buffer.from([0xff, mark, 0, 0]); head.writeUInt16BE(body.length + 2, 2); return Buffer.concat([head, body]); };
-  const jpeg = (turned: number) => Buffer.concat([Buffer.from('ffd8', 'hex'), part(0xe0, Buffer.from('JFIF')), part(0xe1, exif(turned)), part(0xe1, Buffer.from('http://ns.adobe.com GPS')), part(0xfe, Buffer.from('GPS')), part(0xda, Buffer.from('xx')), Buffer.from('0102ffd9', 'hex')]);
-  const clean = bare(jpeg(6), 'image/jpeg')!; expect(clean.toString('latin1')).not.toContain('GPS'); expect(clean.toString('latin1')).toContain('JFIF'); expect(clean.toString('hex')).toMatch(/0102ffd9$/);
+  const jpeg = (turned: number) => Buffer.concat([Buffer.from('ffd8', 'hex'), part(0xe0, Buffer.from('JFIF')), part(0xe1, exif(turned)), part(0xe1, Buffer.from('http://ns.adobe.com GPS')), part(0xfe, Buffer.from('GPS')), part(0xeb, Buffer.from('GPS')), part(0xe2, Buffer.from('MPF GPS')), part(0xe2, Buffer.from('ICC_PROFILE xx')), part(0xda, Buffer.from('xx')), Buffer.from('0102ffd9', 'hex')]);
+  const clean = bare(jpeg(6), 'image/jpeg')!; expect(clean.toString('latin1')).not.toContain('GPS'); expect(clean.toString('latin1')).toContain('JFIF'); expect(clean.toString('latin1')).toContain('ICC_PROFILE xx'); expect(clean.toString('hex')).toMatch(/0102ffd9$/);
   expect(clean.subarray(2, 38).toString('hex')).toBe('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000');
   expect(bare(clean, 'image/jpeg')).toEqual(clean); expect(bare(jpeg(1), 'image/jpeg')!.toString('latin1')).not.toContain('Exif');
   for (const cut of [10, 40, 90]) expect(bare(jpeg(6).subarray(0, cut), 'image/jpeg')).toBeUndefined();
   expect(bare(Buffer.concat([jpeg(6), jpeg(6)]), 'image/jpeg')).toEqual(clean);
   const riff = (...all: [string, string][]) => { const body = Buffer.concat(all.map(([name, hex]) => { const b = Buffer.from(hex, 'hex'), h = Buffer.alloc(8); h.write(name, 'latin1'); h.writeUInt32LE(b.length, 4); return Buffer.concat([h, b, Buffer.alloc(b.length % 2)]); })), h = Buffer.from('RIFF0000WEBP'); h.writeUInt32LE(body.length + 4, 4); return Buffer.concat([h, body]); };
   const web = riff(['VP8X', '1c00'], ['VP8 ', '010203'], ['EXIF', '47505301'], ['XMP ', '475053']); expect(bare(web, 'image/webp')).toEqual(riff(['VP8X', '1000'], ['VP8 ', '010203'])); expect(bare(web.subarray(0, 40), 'image/webp')).toBeUndefined();
-  const noted = Buffer.concat([png.subarray(0, 33), chunk('eXIf', Buffer.from('GPS')), chunk('iTXt', Buffer.from('GPS')), png.subarray(33)]); expect(bare(noted, 'image/png')).toEqual(png);
+  const noted = Buffer.concat([png.subarray(0, 33), chunk('eXIf', Buffer.from('GPS')), chunk('iTXt', Buffer.from('GPS')), chunk('caBX', Buffer.from('GPS')), png.subarray(33)]); expect(bare(noted, 'image/png')).toEqual(png);
 });
 
 it('knows pictures that were dragged into the window, and leaves every other paste', () => {
   if (process.platform !== 'win32') { expect(dropped(`${at('my shot.PNG').replace(/ /g, '\\ ')} `)).toBe(`@"${at('my shot.PNG')}" `); expect(dropped(`${at('a.png')} ${at('my shot.PNG').replace(/ /g, '\\ ')}`, dir, 'what is this:')).toBe(` @"${at('a.png')}" @"${at('my shot.PNG')}" `); }
   if (process.platform !== 'win32') expect(dropped(`'${at('my shot.PNG')}'`)).toBe(`@"${at('my shot.PNG')}" `); expect(dropped(at('a.png'))).toBe(`@"${at('a.png')}" `);
   for (const text of ['a.png', at('gone.png'), `${at('a.png')}\nmore`, `${at('a.png')} and more`, 'some words', at('.'), '', "it's /x"]) expect(dropped(text, dir)).toBe(text);
+  expect(dropped(at('a.png'), dir, '/a/b.txt and ')).toBe(`@"${at('a.png')}" `);
   for (const before of ['!ls ', '/tools ', ' !']) expect(dropped(at('a.png'), dir, before)).toBe(at('a.png'));
 });

@@ -97,3 +97,8 @@ it('keeps a long paste as one sign, and sends all of it', () => {
   line.key(undefined, { name: 'y', ctrl: true }); paste('b\x9b2Jc\x85'); expect(line.value).toBe('ab2Jc');
   expect(line.view(40, 5).lines).toEqual(['ab2Jc']);
 });
+
+it('folds a long paste, but not the names that many dragged files stand for', () => {
+  const names = '@"/a/b.png" '.repeat(200), line = new Line([], text => text === 'files' ? names : text), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
+  paste('files'); expect(line.written).toBe(names); paste('x'.repeat(2000)); expect(line.written.trim()).toBe(names.trim()); expect(line.value).toContain('[Pasted text #1');
+});

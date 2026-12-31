@@ -87,7 +87,7 @@ export class Line {
 
   key(typed: string | undefined, key: Key): Did {
     if (key.name === 'paste-start') { this.pasting = ''; return undefined; }
-    if (key.name === 'paste-end') { this.paste(this.meant((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''), this.before)); this.pasting = undefined; return 'redraw'; }
+    if (key.name === 'paste-end') { const text = (this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''), meant = this.meant(text, this.before); if (meant === text) this.paste(text); else this.insert(meant); this.pasting = undefined; return 'redraw'; }
     if (this.pasting !== undefined) { this.pasting += key.sequence ?? typed ?? ''; return undefined; } // Enter in a paste sends nothing.
     const { name, ctrl, meta } = key;
     if (name === 'return' && !meta && !key.shift) {

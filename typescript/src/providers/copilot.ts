@@ -361,9 +361,10 @@ export class CopilotProvider implements LLMProvider {
   private refuse(one: Message, model: string) { if (one.images) this.refused.set(one.images, (this.refused.get(one.images) ?? new Set()).add(model)); }
   private allowed(messages: Message[], model: string): Message[] { return withoutPictures(messages, UNSEEN, one => !this.refused.get(one.images!)?.has(model)); }
   /** After a refusal: without the earlier pictures, for some take only a few, and then without any, for not every model can see. */
-  private fewer(messages: Message[], model: string): Message[] | undefined {
+  private fewer(messages: Message[], model: string, sure = true): Message[] | undefined {
     const all = messages.filter(one => one.images?.length), newest = all.at(-1);
     if (!newest) return undefined;
+    if (!sure) return withoutPictures(messages, UNSEEN, one => all.length > 1 && one === newest); // It may only be starting up: the next question shows them again.
     for (const one of all.length > 1 ? all.slice(0, -1) : all) this.refuse(one, model);
     return this.allowed(messages, model);
   }
@@ -376,7 +377,7 @@ export class CopilotProvider implements LLMProvider {
     const local = this.local;
     const ask = async (why?: string, asked = this.allowed(messages, 'local')): Promise<T> => {
       let less: Message[] | undefined;
-      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (!options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) less = this.fewer(asked, 'local'); if (!less) throw error; return undefined; });
+      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (!options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) less = this.fewer(asked, 'local', !/^HTTP 5/.test((error as Error).message)); if (!less) throw error; return undefined; });
       if (!res) return ask(why, less);
       const answer = await take(res);
       options.answered?.({ model: local!.name ?? 'the local model', why });

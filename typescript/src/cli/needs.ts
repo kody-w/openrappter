@@ -57,7 +57,7 @@ export function registerNeedsCommand(program: Command): void {
   });
   needs.command('show <id>').description('One card as JSON').action(async (id: string) => {
     const card = await get(id);
-    if (!card) { process.exitCode = 1; return console.error('No such card'); }
+    if (!card) { process.exitCode = 1; return console.error(`There is no card ${id}. Those that wait: raptr needs`); }
     console.log(JSON.stringify(card));
   });
   needs.command('answer <id> <choice>').description('Choose an option number or record a text reply')

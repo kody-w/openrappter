@@ -11,6 +11,8 @@ import { where, writeMap } from '../estate/map.js';
 import { config, homeDir, localPeer, peers } from '../lan/peers.js';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+/** Somebody was named who is not there: say who is. */
+const nobody = (id: string, all: { id: string }[]) => new Error(`There is no rappter called ${id}. Yours: ${all.map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
 /** Longest search. A computer with network disks in the home folder could take for ever. */
 const LONGEST_MS = 120_000;
 
@@ -125,7 +127,7 @@ function registerOverBrainstem(program: Command): void {
         : `\nNothing is loaded: this is the plain Brainstem. ${(await store.list()).length ? 'Load one: raptr load <name>' : 'Make rappters of the agents you have: raptr estate'}`);
     }
     const soul = await store.load(id);
-    if (!soul) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
+    if (!soul) throw nobody(id, await store.list());
     const { name, guid, took, left, kept, others, history } = await loadAll(soul);
     console.log(`${soul.emoji ?? '🦖'} ${name} is loaded over your Brainstem${others.length ? `, beside ${others.join(', ')}` : ''}. It counts from the next message, without a restart.`);
     if (took.length) console.log(`It brought: ${took.join(', ')}`);
@@ -155,7 +157,7 @@ function registerOverBrainstem(program: Command): void {
   }));
   program.command('screen <rappter>').description("Open the computer of this rappter's room: the applications you put there, for you and for it").action(safe(async (id: string) => {
     const { loaded } = await over(), soul = await (await souls()).load(id), { agentPython } = await import('../agents/python.js'), python = agentPython();
-    if (!soul) throw new Error(`There is no rappter called ${id}.`);
+    if (!soul) throw nobody(id, await (await souls()).list());
     if (!python) throw new Error('Python 3 is not on this computer.');
     if (!loaded()?.raptrs[id]) await (await import('../estate/rooms.js')).loadAll(soul);
     const { folder, raptrs } = loaded()!, { spawn } = await import('node:child_process');
@@ -226,7 +228,7 @@ export function registerEstateCommand(program: Command): void {
   cmd.command('ask <rappter> <question>').description('Ask one of your rappters').action(safe(async (id: string, question: string) => {
     const { RappterManager } = await import('../gateway/rappter-manager.js'), { SoulStore } = await import('../gateway/soul-store.js');
     const store = new SoulStore(join(homeDir(), 'souls')), config = await store.load(id);
-    if (!config) throw new Error(`There is no rappter called ${id}. Yours: ${(await store.list()).map(c => c.id).join(", ") || "none yet, make some with raptr estate"}.`);
+    if (!config) throw nobody(id, await store.list());
     const { loadEnv } = await import('../env.js'), { localSettings } = await import('../providers/local-settings.js');
     for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ??= value;
     // As in the chat: the sign-in that is saved, and none is looked for when only the local model answers.
@@ -252,7 +254,7 @@ export function registerEstateCommand(program: Command): void {
     .action(safe(async (id: string | undefined, o: { voice?: string; speaker?: string; style?: string; senses?: string; persona?: string; withoutAi?: string; never?: string[]; without?: string[]; askFirst?: string[]; handoff?: string[]; reset?: boolean }) => {
       const [{ EVERYBODY, ownTraits, setTraits, traitsOf }, { sensesIn }, { SoulStore }, { agentsIn }] = await Promise.all([import('../gateway/traits.js'), import('../gateway/senses.js'), import('../gateway/soul-store.js'), import('../agents/python.js')]);
       const mine = await new SoulStore(join(homeDir(), 'souls')).list();
-      if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw new Error(`There is no rappter called ${id}. Yours: ${mine.map(c => c.id).join(', ') || 'none yet, make some with raptr estate'}.`);
+      if (id && id !== EVERYBODY && !mine.some(c => c.id === id)) throw nobody(id, mine);
       if (o.voice !== undefined && o.voice !== 'on' && o.voice !== 'off') throw new Error('--voice is on or off.');
       const senses = o.senses === undefined ? undefined : o.senses === 'none' ? [] : o.senses.split(',').map(s => s.trim().toLowerCase()).filter(Boolean), worn = mine.find(c => c.id === id), there = sensesIn(homeDir(), undefined, worn && traitsOf(homeDir(), worn.id, worn.traits).brings);
       const unknown = senses?.find(s => !there.has(s));
@@ -303,8 +305,8 @@ export function registerEstateCommand(program: Command): void {
   const cards = cmd.command('card').description('A character as one file: save it, look at it, and let a rappter wear it');
   cards.command('save <rappter> [file]').description('Make a card of how a rappter is now, to keep or to share').option('--name <name>', 'What the character is called').action(safe(async (id: string, to: string | undefined, o: { name?: string }) => {
     const [{ cardOf, keepCard }, { cardFile, traitsOf }, { SoulStore }, { existsSync, writeFileSync }, { staysHome }, { unfolded }] = await Promise.all([import('../gateway/character.js'), import('../gateway/traits.js'), import('../gateway/soul-store.js'), import('node:fs'), import('../estate/keys.js'), import('../lan/key-shapes.js')]);
-    const config = await new SoulStore(join(homeDir(), 'souls')).load(id);
-    if (!config) throw new Error(`There is no rappter called ${id}.`);
+    const store = new SoulStore(join(homeDir(), 'souls')), config = await store.load(id);
+    if (!config) throw nobody(id, await store.list());
     const { shut, ...traits } = traitsOf(homeDir(), id, config.traits);
     if (shut) throw new Error(shut);
     const { name, source } = cardOf(homeDir(), { ...config, name: o.name ?? config.name }, { ...traits, persona: traits.persona ?? config.systemPrompt, ...(o.name ? { name: o.name } : {}) });
@@ -321,7 +323,8 @@ export function registerEstateCommand(program: Command): void {
   cards.command('show <file>').description('What is in a card; nothing in it runs').action(safe(async (file: string) => showCard((await import('../gateway/character.js')).opened(await cardAt(file)))));
   cards.command('wear <rappter> <card>').description('Let a rappter be this character. Its tools and memory stay its own').action(safe(async (id: string, file: string) => {
     const [{ keepCard, opened }, { ownTraits, setTraits }, { SoulStore }] = await Promise.all([import('../gateway/character.js'), import('../gateway/traits.js'), import('../gateway/soul-store.js')]);
-    if (!await new SoulStore(join(homeDir(), 'souls')).load(id)) throw new Error(`There is no rappter called ${id}.`);
+    const store = new SoulStore(join(homeDir(), 'souls'));
+    if (!await store.load(id)) throw nobody(id, await store.list());
     const card = opened(await cardAt(file)), { name, stayed } = keepCard(homeDir(), card.source), { card: _before, limits: _hold, ...own } = ownTraits(homeDir(), id);
     await showCard(card);
     setTraits(homeDir(), id, { card: name });

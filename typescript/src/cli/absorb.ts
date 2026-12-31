@@ -10,7 +10,7 @@ import { choiceLog } from '../lan/choices.js';
 import { holdings, key, route, useVersion } from '../lan/holdings.js';
 import { addRepo, discoverRepos } from '../lan/repos.js';
 import { config, homeDir, localPeer, peers, save } from '../lan/peers.js';
-import { paired } from './lan.js';
+import { NOT_CONNECTED, paired } from './lan.js';
 import { line } from './visit.js';
 
 async function check(name?: string, only?: string[]) {
@@ -19,7 +19,7 @@ async function check(name?: string, only?: string[]) {
   }
   const home = homeDir();
   const { lan } = config(home);
-  if (!lan.enabled) throw new Error('Run raptr lan on first.');
+  if (!lan.enabled) throw new Error(NOT_CONNECTED);
   const targets = name ? [paired(name)] : peers(home);
   if (!targets.length) return line('No paired machines.');
   const local = await localPeer(home, lan);

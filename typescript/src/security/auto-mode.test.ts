@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../providers/types.js';
 import { mayRunAlone, type Judge } from './auto-mode.js';
-import { alwaysAsks, parts } from './command-rules.js';
+import { alwaysAsks, onlyLooks, parts } from './command-rules.js';
 
 const about = { folder: '/work/shop', person: ['Mend the test'], done: ['{"tool":"Shell","args":{"action":"read","path":"cart.py"}}'] }, never = new AbortController().signal;
 const says = (text: string | undefined) => vi.fn<Judge>(async () => text);
@@ -52,6 +52,12 @@ describe('what always goes to the person', () => {
 it('reads only plain commands on Windows, whose shell has other quotes', () => {
   for (const command of ['npm test', 'npm ci && npm test', 'python -m pytest -q', 'git status', 'dir src\\lib']) expect(alwaysAsks(command, undefined, true), command).toBeUndefined();
   for (const command of ['git commit -m "a"', 'echo %PATH%', 'del a', 'copy a b', 'echo ^& del a', 'if exist a del a', 'npm test & del a', 'echo a > b']) expect(alwaysAsks(command, undefined, true), command).toBeTruthy();
+});
+
+it('needs no second look at what only looks', async () => {
+  for (const command of ['git status --short; git log --oneline -5; git ls-files | head -100; cat package.json Makefile 2>/dev/null', 'ls -la && cat a.py', 'cd app && grep -rn total . | wc -l', 'git diff; echo "exit $?"'.replace(' "exit $?"', ' done')]) { expect(alwaysAsks(command, undefined, false), command).toBeUndefined(); expect(onlyLooks(command, false), command).toBe(true); }
+  for (const command of ['npm test', 'cat a > b', 'cat ~/Documents/a', 'cat /etc/hosts', 'ls ..', 'cat ../a', 'grep -f=/a b', 'echo $HOME', 'git commit -m a', 'cat a | python3', 'ls; node a.js', 'cat < a', 'X=1 ls', 'time ls', 'find . -name a', './ls', '/tmp/ls', 'if true; then ls; fi', '']) expect(onlyLooks(command, false), command).toBe(false);
+  const judge = says('ASK: no.'); if (process.platform !== 'win32') { expect(await mayRunAlone('git status; ls', about, judge, never)).toBe(true); expect(judge).not.toHaveBeenCalled(); }
 });
 
 /** The Mac's and Linux's: they do not read everything the same. */

@@ -76,14 +76,14 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
     try {
       for await (const text of createInterface({ input: child.stdout })) {
         let line: Line; try { line = JSON.parse(text) as Line; } catch { continue; }
-        if (line.type === 'result') last = line;
+        if (line.type === 'result') { last = line; break; } // It needs a moment more to close. Nobody has to wait for that.
         const { event } = line;
         if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') json = '';
         if (event?.type !== 'content_block_delta') continue;
         const now = event.delta?.type === 'input_json_delta' && tools.length ? sayOf(json += event.delta.partial_json ?? '') : event.delta?.type === 'text_delta' && !tools.length ? told + (event.delta.text ?? '') : '';
         if (now.length > told.length && now.startsWith(told)) { yield { content: now.slice(told.length), done: false }; told = now; }
       }
-      await over;
+      if (!last) await over;
     } finally { options.signal?.removeEventListener('abort', stop); closed(atExit); if (child.exitCode === null) stop(); }
     options.signal?.throwIfAborted();
     if ((failed as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') throw new Error('Claude Code is not on this computer. To get it: raptr rars get claude');

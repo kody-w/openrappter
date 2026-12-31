@@ -336,6 +336,15 @@ export function alwaysAsks(command: string, about?: About, windows = process.pla
   return textAsks(windows ? command.replaceAll('\\', '/') : command, { about, at: about?.folder ?? '/', deep: 0 });
 }
 
+const ONLY_LOOKS = new Set(['cat', 'ls', 'grep', 'egrep', 'fgrep', 'head', 'tail', 'wc', 'cut', 'diff', 'cmp', 'stat', 'du', 'echo', 'pwd', 'which', 'cd', 'test', 'true', 'false']);
+/** Whether it does nothing but look at what lies in the folder. Asked only after `alwaysAsks` had nothing to say. Then nobody needs to think about it. */
+export function onlyLooks(command: string, windows = process.platform === 'win32'): boolean {
+  const all = windows ? undefined : parts(command); // The names there mean other programs.
+  return !!all?.length && all.every(({ words: [name = '', ...rest], into, from, given }) => given === undefined && !from.length && into.every(({ file }) => file === '/dev/null')
+    && !rest.some(one => /^[/~]|(?:^|[/=])\.\.(?:\/|$)|\$|=[/~]/.test(one))
+    && (ONLY_LOOKS.has(name) || (name === 'git' && /^(?:status|diff|log|show|ls-files|blame|rev-parse)$/.test(rest[0] ?? ''))));
+}
+
 /** The files the AI made by what it did, as full paths: written anew by its own tool or by a plain command that worked. */
 export function madeBy(done: string[], folder: string): Set<string> {
   const all = new Set<string>();

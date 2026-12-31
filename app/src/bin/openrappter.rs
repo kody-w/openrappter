@@ -733,10 +733,11 @@ mod win {
     /// Draw what the creature wants seen: a card that needs an answer, or (after a click on the icon) its line and
     /// a box to type in. Called whenever the creature says something changed.
     fn refresh(a: &mut App, focus: bool) {
-        let v = a.creature.view();
+        let mut v = a.creature.view();
+        openrappter::steady::renew(&mut v, a.card.as_ref(), !focus && unsafe { IsWindowVisible(a.hwnd) } != 0);
         // U1 (steady.rs): another card does not take the place of the one they are looking at while that one still waits.
         let on = a.card.as_ref().is_some_and(|c| v.waiting.contains(&c.id) && v.need.as_ref().is_some_and(|n| n.id != c.id));
-        let held = on && !focus && !openrappter::steady::outdated(a.card.as_ref(), v.own.as_ref()) && unsafe { IsWindowVisible(a.hwnd) } != 0;
+        let held = on && !focus && unsafe { IsWindowVisible(a.hwnd) } != 0;
         let tip = if held { "OpenRappter: another card waits behind this one" } else if v.need.is_some() { "OpenRappter: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
         if held { return; }

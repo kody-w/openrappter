@@ -1063,14 +1063,15 @@ fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool) -> Retained<N
 
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
-    let v = a.creature.view();
+    let mut v = a.creature.view();
+    openrappter::steady::renew(&mut v, a.steady.card.as_ref(), a.panel.isVisible() && !focus);
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
     // U1: a different card never replaces the one the person is looking at by itself; it waits for their next act.
     let next = v.need.as_ref().map(|n| n.id.clone());
     let acted = a.steady.acted.map(|t| t.elapsed() < openrappter::steady::ACTED_GRACE).unwrap_or(false);
-    if !openrappter::steady::outdated(a.steady.card.as_ref(), v.own.as_ref()) && openrappter::steady::hold(a.panel.isVisible(), focus, acted, a.pinned, a.steady.shown_need.as_deref(), next.as_deref()) {
+    if openrappter::steady::hold(a.panel.isVisible(), focus, acted, a.pinned, a.steady.shown_need.as_deref(), next.as_deref()) {
         let held_key = format!("{next:?}");
         if a.steady.held_key != held_key {
             a.steady.held_key = held_key; a.steady.held += 1;

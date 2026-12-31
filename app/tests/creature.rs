@@ -532,7 +532,7 @@ fn a_card_still_waits_while_it_talks_and_behind_another() {
 
 #[test]
 fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed() {
-    use openrappter::steady::{meant, outdated};
+    use openrappter::steady::{hold, meant, renew};
     let other = Need::new("b", "b", vec![NeedOption::new("Allow"), NeedOption::new("Not now")]);
     // "I can't think yet": Sign in works, whatever came before it meanwhile.
     let mut hungry = ready_with(self::hungry());
@@ -542,14 +542,18 @@ fn its_own_card_can_be_pressed_with_another_before_it_and_says_when_it_changed()
     let now = &hungry.presentation;
     assert_eq!(now.need.as_ref().unwrap().id, "b");
     assert_eq!(meant(Some(&drawn), now.need.as_ref(), &now.waiting).unwrap().id, "creature:mind");
-    assert!(!outdated(Some(&drawn), now.own.as_ref()));
     assert!(!hungry.send(Ev::Answer(drawn.clone(), drawn.opts[0].clone())).is_empty(), "the press does something");
-    // The card without a code is not kept on the screen once the code is there.
+    // A card drawn before its code came is drawn again with it, in its own place: nothing else comes under the pointer.
     let mut state = ready_with(self::hungry());
     let id = effect_id(&state.send(Ev::SignIn));
     let early = state.presentation.need.clone().unwrap();
     state.send(Ev::NeedsChanged(vec![other]));
-    assert!(!outdated(Some(&early), state.presentation.own.as_ref()));
+    let seen = |state: &CreatureStateMachine, shown: &Need, looking| { let mut v = state.presentation.clone(); renew(&mut v, Some(shown), looking); v.need.unwrap() };
+    assert_eq!(seen(&state, &early, true).id, "b", "nothing changed yet, so stillness decides");
     state.send(Ev::LoginStarted(id, Ok(code())));
-    assert!(outdated(Some(&early), state.presentation.own.as_ref()));
+    let late = seen(&state, &early, true);
+    assert!(late.id == early.id && late.title.contains("ABCD-1234"), "{late:?}");
+    assert_eq!(seen(&state, &early, false).id, "b", "nobody looks: the first in line is shown");
+    let next = seen(&state, &late, true);
+    assert!(next.id == "b" && hold(true, false, false, false, Some(&late.id), Some(&next.id)), "drawn once, then still");
 }

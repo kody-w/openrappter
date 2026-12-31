@@ -30,7 +30,7 @@ const execFileAsync = promisify(execFile);
 const mayAsk = () => { try { return approvalPolicy() !== 'deny'; } catch { return false; } };
 const asked = async (command: string, signal: AbortSignal) => {
   try {
-    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000 }); // Tests and builds take their time.
+    const { output, code, stopped } = await runAsked(command, { cwd: process.cwd(), signal, timeout: 600_000, heard: asksHere.getStore()?.heard }); // Tests and builds take their time.
     if (stopped) return JSON.stringify({ status: 'error', message: stopped === 'person' ? 'The person stopped it.' : 'Command timed out after 10 minutes', output });
     return JSON.stringify(code === 0 ? { status: 'success', command, output: output || '(no output)', return_code: 0 } : { status: 'error', message: `It ended with code ${code}.${output ? `\n${output}` : ''}`, return_code: code });
   } catch (error) { return JSON.stringify({ status: 'error', message: (error as Error).message }); }

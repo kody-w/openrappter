@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { stripVTControlCharacters as bare } from 'node:util';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ShellAgent } from '../agents/ShellAgent.js';
-import { BESIDE, change, changed, lasted, painted, raptor, tally, thousands, type Call } from './look.js';
+import { BESIDE, change, changed, lasted, lastLines, painted, raptor, tally, thousands, type Call } from './look.js';
 import { width } from './screen.js';
 
 let dir: string;
@@ -59,4 +59,10 @@ it('no row is wider than there is room, and a long change is cut', () => {
 it('the raptor keeps its size, whatever it does', () => {
   for (let turn = 0; turn < 48; turn++) for (const works of [true, false]) { const it = raptor(turn, works, 'OpenRappter'); expect(it).toHaveLength(5); for (const row of it) expect(width(row)).toBeLessThan(BESIDE); }
   expect(lasted(456_000)).toBe('7m 36s'); expect(lasted(4000)).toBe('4s'); expect(lasted(3_720_000)).toBe('1h 2m'); expect(thousands(25_300)).toBe('25.3k'); expect(thousands(64)).toBe('64');
+});
+
+it('shows the last lines a command printed, as they stand now', () => {
+  expect(lastLines('one\r\ntwo\n\n10%\r55%\r100%\r\nlast\x1b[2J', 3, 40).map(bare)).toEqual(['    two', '    100%', '    last']);
+  expect(lastLines('one', -2, 40)).toEqual([]); expect(lastLines('', 5, 40)).toEqual([]);
+  for (const row of lastLines('界'.repeat(80), 3, 40)) expect(width(row)).toBeLessThanOrEqual(40);
 });

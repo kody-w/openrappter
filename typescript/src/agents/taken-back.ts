@@ -1,7 +1,7 @@
 /** What the file tools changed for one question, so that the person can take it back. It lives as long as the conversation in the terminal. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { chmod, copyFile, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export interface Change {
@@ -28,19 +28,21 @@ export async function put(path: string, text: string): Promise<void> {
   if (!list || before === undefined) return writeFile(path, text);
   const change: Change = { path, before, after: Buffer.from(text) };
   list.push(change); // Before it is written: one that breaks off half way has changed the file too.
-  try { await writeFile(path, text); change.whole = true; } finally { change.real = await realpath(path).catch(() => undefined); }
+  try { await writeFile(path, text); change.whole = true; } catch (error) {
+    const now = await standing(path);
+    if (now === before || (now && before?.equals(now))) list.splice(list.indexOf(change), 1); // Refused, so nothing changed.
+    throw error;
+  } finally { change.real = await realpath(path).catch(() => undefined); }
 }
 
-/** Puts a whole file in the place of another. Its text is safe beside it before anything is touched. */
-async function restore(file: string, text: Buffer): Promise<void> {
-  const info = await stat(file), beside = join(dirname(file), `.before-${randomUUID().slice(0, 8)}`);
-  try { await writeFile(beside, text, { flag: 'wx', mode: 0o600 }); await chmod(beside, info.mode & 0o7777); } catch (error) { await rm(beside, { force: true }); throw error; }
-  if (info.nlink === 1 && (!process.getuid || info.uid === process.getuid())) {
-    try { await rename(beside, file); } catch (error) { await rm(beside, { force: true }); throw error; }
-    return;
+/** Writes the old text back into the same file, so that its rights, its marks and whoever watches it stay. A copy is safe beside it before anything is touched. */
+async function restore(file: string, text: Buffer, now: Buffer): Promise<void> {
+  const beside = join(dirname(file), `.before-${randomUUID().slice(0, 8)}`);
+  try { await writeFile(beside, text, { flag: 'wx', mode: 0o600 }); } catch (error) { await rm(beside, { force: true }); throw error; }
+  try { await writeFile(file, text); } catch (error) {
+    if ((await standing(file))?.equals(now)) { await rm(beside, { force: true }); throw error; } // Refused, so nothing changed.
+    throw new Error(`its old text is in ${beside} (${(error as Error).message})`);
   }
-  // It has another name too, or another owner: that stays only when it is the same file.
-  try { await copyFile(beside, file); } catch (error) { throw new Error(`its old text is in ${beside} (${(error as Error).message})`); }
   await rm(beside, { force: true });
 }
 
@@ -57,17 +59,17 @@ const leftBy = (now: Buffer | null, { after, whole }: Change) => !!now && (whole
 /** Only what is still as the AI left it: nobody's own work is lost. */
 export async function takeBack(changes: Change[]): Promise<Back> {
   const told: Back = { back: [], partly: [], gone: [], kept: [], failed: [], again: [] };
-  for (const path of new Set(changes.map(one => one.path))) {
-    const mine = changes.filter(one => one.path === path), last = mine.at(-1)!, file = last.real;
-    const now = file && await realpath(path).catch(() => undefined) === file ? await standing(file) : undefined;
-    if (!file || !now || !leftBy(now, last)) { told.kept.push(path); continue; }
+  for (const file of new Set(changes.map(one => one.real ?? one.path))) { // One file can have several names.
+    const mine = changes.filter(one => (one.real ?? one.path) === file), last = mine.at(-1)!, { path } = last;
+    const now = await realpath(path).catch(() => undefined) === file ? await standing(file) : undefined;
+    if (!now || !leftBy(now, last)) { told.kept.push(path); continue; }
     let to: Buffer | null = now, left = mine.length;
     while (left && leftBy(to, mine[left - 1])) {
       to = mine[--left].before;
       if (!to && left) to = mine[left - 1].after; // A command removed it in between. What stood there first is not lost for that.
     }
     try {
-      if (to) await restore(file, to); else await rm(file);
+      if (to) await restore(file, to, now); else await rm(file);
       (left ? told.partly : to ? told.back : told.gone).push(path);
     } catch (error) { told.failed.push({ path, why: (error as Error).message }); told.again.push(...mine); }
   }

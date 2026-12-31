@@ -17,7 +17,7 @@ class Ends {
 export const ends = (text: string) => { const it = new Ends(); it.add(text); return it.text; };
 
 export interface Ended { output: string; code: number | null; stopped?: 'person' | 'time' }
-export function runAsked(command: string, { cwd, signal, timeout }: { cwd: string; signal: AbortSignal; timeout: number }): Promise<Ended> {
+export function runAsked(command: string, { cwd, signal, timeout, heard }: { cwd: string; signal: AbortSignal; timeout: number; /** What it prints, as it comes. */ heard?: (text: string) => void }): Promise<Ended> {
   return new Promise((done, fail) => {
     const windows = process.platform === 'win32', out = new Ends(); let stopped: Ended['stopped'];
     // Nothing to read from: a command that asks something ends instead of waiting for ever.
@@ -37,7 +37,7 @@ export function runAsked(command: string, { cwd, signal, timeout }: { cwd: strin
       child.stdout.destroy(); child.stderr.destroy();
       if (error) fail(error); else done({ output: out.text, code, ...(stopped ? { stopped } : {}) });
     };
-    for (const from of [child.stdout, child.stderr]) from.setEncoding('utf8').on('data', (text: string) => out.add(text));
+    for (const from of [child.stdout, child.stderr]) from.setEncoding('utf8').on('data', (text: string) => { out.add(text); if (!over) heard?.(text); });
     child.on('error', error => finish(null, error)); child.on('close', code => finish(code));
     signal.addEventListener('abort', person, { once: true });
     if (signal.aborted) person();

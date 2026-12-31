@@ -3,6 +3,20 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { gateLabel, holds, type FindResults, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
 import { gateway } from '../services/gateway.js';
 
+/** What a computer reports about itself (ladder() in lan/homeostasis.ts), for a person. */
+const doing: Record<string, string> = {
+  'owner active': 'in use right now, so its own work waits',
+  'short of memory': 'little memory is free, so its own work waits',
+  'short of disk': 'its disk is nearly full, so its own work waits',
+  'gateway down': 'OpenRappter does not run there',
+  'safekeeping needs attention': 'something about its copies needs a look',
+  'no live pairing': 'does not reach all the others right now',
+  'inventory due': 'well, about to look at what it has',
+  'digest due': 'well, about to tell the others what is new',
+  ready: 'well',
+  harvesting: 'well, and doing a job of its own',
+};
+
 @customElement('openrappter-pack')
 export class OpenRappterPack extends LitElement {
   static styles = css`
@@ -139,6 +153,8 @@ export class OpenRappterPack extends LitElement {
 
   private panels({ local, peers, versions = [], benches = [], visits, unavailable, openCards, hatchery, resting }: PackStatus) {
     const waits = openCards + visits.length;
+    // Open cards and visits have their own lines above.
+    const noticed = resting?.waiting.filter(w => !/^Review (absorb )?approval in needs$/.test(w.text) && !visits.some(v => w.text === `${v.machine}: ${v.what}`)) ?? [];
     return html`
       <section>
         <h3>Waiting for you · ${waits}</h3>
@@ -148,7 +164,7 @@ export class OpenRappterPack extends LitElement {
           <strong>At ${v.machine}${v.waiting ? ' (it does not know yet)' : ''}</strong>
           <div>${v.what}</div>${v.why ? html`<small>${v.why}</small>` : ''}
         </article>`)}
-        ${waits ? '' : 'Nothing. All goes on without you.'}
+        ${waits ? '' : noticed.length ? 'No question for you. Further down is what it noticed.' : 'Nothing. All goes on without you.'}
         ${unavailable.map(name => html`<small>${name} could not be asked what waits there.</small>`)}
       </section>
       <section>
@@ -167,10 +183,10 @@ export class OpenRappterPack extends LitElement {
       ${resting ? html`<section>
         <h3>What they do by themselves</h3>
         ${resting.members.map(m => html`<article>${m.name}: ${m.time
-          ? html`${m.level}, ${m.reason}<small>${new Date(m.time).toLocaleString()}</small>` : 'nothing reported yet'}</article>`)}
-        <small>${resting.changes} changes today</small>
-        ${resting.waiting.length ? html`<details><summary>Waiting (${resting.waiting.length})</summary>
-          ${resting.waiting.map(w => html`<article>${w.text}</article>`)}
+          ? html`${m.reason === 'no live pairing' && !peers.length ? 'looks after itself' : doing[m.reason ?? ''] ?? `${m.level}, ${m.reason}`}<small>${new Date(m.time).toLocaleString()}</small>` : 'nothing reported yet'}</article>`)}
+        <small>${resting.changes} ${resting.changes === 1 ? 'change' : 'changes'} today</small>
+        ${noticed.length ? html`<details ?open=${noticed.length < 6}><summary>What it noticed (${noticed.length})</summary>
+          ${noticed.map(w => html`<article>${w.text}</article>`)}
         </details>` : ''}
         ${resting.harvest.length ? html`<details><summary>Finished jobs (${resting.harvest.length})</summary>
           ${resting.harvest.map(j => html`<article>${j.name}: ${j.code ? 'failed' : 'draft ready'}

@@ -27,14 +27,14 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
       visits: [{ machine: 'Desk', what: 'Attach drive' }], unavailable: ['Desk'],
       openCards: 2, hatchery: { Linux: 'install --join' },
       resting: { members: [{ name: 'Studio', level: 'thriving', reason: 'harvesting', time: 123 }],
-        changes: 3, waiting: [{ text: 'Check pairing' }], harvest: [{ name: 'render', code: 0, finished: 456 }] },
+        changes: 3, waiting: [{ text: 'Check pairing' }, { text: 'Desk: Attach drive' }, { text: 'Review absorb approval in needs' }], harvest: [{ name: 'render', code: 0, finished: 456 }] },
     };
   });
   const app = document.body.appendChild(new OpenRappterApp());
   await vi.advanceTimersByTimeAsync(0);
   const page = app.shadowRoot!.querySelector('openrappter-pack')!;
   for (const text of ['Studio', 'Desk · Checks in by itself', 'Attach drive', '2 open approval cards', '--join',
-    'Waiting for you · 3', 'thriving, harvesting', '3 changes today', 'Waiting (1)', 'Check pairing', 'render: draft ready']) {
+    'Waiting for you · 3', 'well, and doing a job of its own', '3 changes today', 'What it noticed (1)', 'Check pairing', 'render: draft ready']) {
     expect(page.shadowRoot!.textContent).toContain(text);
   }
   page.shadowRoot!.querySelector('input')!.value = 'clouds';
@@ -53,4 +53,18 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
   app.remove();
   await vi.advanceTimersByTimeAsync(15_000);
   expect(call.mock.calls.filter(([method]) => method === 'pack.status')).toHaveLength(3);
+});
+
+it('says to somebody with one computer in plain words how it is', async () => {
+  vi.spyOn(gateway, 'call').mockImplementation(async method => method !== 'pack.status' ? null : {
+    local: { name: 'Studio', lan: false, os: 'darwin', version: '1.0.0', autostart: true }, peers: [], visits: [], unavailable: [], openCards: 0, hatchery: {},
+    resting: { members: [{ name: 'Studio', level: 'safe', reason: 'no live pairing', time: 123 }], changes: 1, harvest: [],
+      waiting: [{ text: '1 background job on this device fails or hangs: raptr device' }] },
+  });
+  const page = document.body.appendChild(Object.assign(document.createElement('openrappter-pack'), { connected: true }));
+  await vi.waitFor(() => expect(page.shadowRoot!.textContent).toContain('looks after itself'));
+  const text = page.shadowRoot!.textContent!;
+  for (const words of ['Waiting for you · 0', 'No question for you.', 'What it noticed (1)', 'fails or hangs', '1 change today']) expect(text).toContain(words);
+  for (const words of ['pairing', 'All goes on without you', '1 changes']) expect(text).not.toContain(words);
+  page.remove();
 });

@@ -221,6 +221,7 @@ it('does not raise a card, install, select or write outside homeostasis; repeats
   expect(snapshot()).toEqual(after);
   expect(history(home).find(d => d.name === item.name)?.change).toBe('new');
   expect(vitals(home)?.level).toBe('safe');
+  expect(resting(home, [], s => s).waiting.map(w => w.text)).not.toContainEqual(expect.stringMatching(/pair|reached/i)); // One computer alone lacks nothing.
 });
 
 it('keeps ask and automatic folds out of a tending pass', async () => {

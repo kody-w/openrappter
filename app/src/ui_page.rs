@@ -311,8 +311,9 @@ pub fn window(mut part: Value) -> String {
 
 /// What makes two cards the same drawing (focus aside), so an unchanged card is never reloaded.
 /// What a page keeps (its localStorage) is not part of it: a page that saves is never reloaded for saving.
+/// Nor are the words being typed in the box: they came from the card itself, and a page in it is not reloaded for them.
 pub fn card_key(parts: &[Value]) -> String {
-    let drawn: Vec<Value> = parts.iter().map(|p| { let mut p = p.clone(); if let Some(o) = p.as_object_mut() { o.remove("storage"); } p }).collect();
+    let drawn: Vec<Value> = parts.iter().map(|p| { let mut p = p.clone(); if let Some(o) = p.as_object_mut() { o.remove("storage"); if o.get("draft") == Some(&json!(true)) { o.remove("value"); } } p }).collect();
     crate::premium::sha256_hex(Value::from(drawn).to_string().as_bytes())
 }
 
@@ -633,6 +634,9 @@ mod tests {
         assert_ne!(card_key(&one), card_key(&[json!({"kind": "button", "text": "Done", "tag": 56})]));
         let mut saved = page(false); saved["storage"] = json!("{\"visits\":\"2\"}");
         assert_eq!(card_key(&[page(false)]), card_key(&[saved]), "a page that saves is not reloaded for it");
+        let typed = |tag: i64, draft: bool, words: &str| card_key(&[json!({"kind": "input", "tag": tag, "draft": draft, "value": words})]);
+        assert_eq!(typed(50, true, ""), typed(50, true, "half a"), "nor is a card for the words typed in its box");
+        assert_ne!(typed(50, false, ""), typed(50, false, "half a"));
     }
 
     #[test]

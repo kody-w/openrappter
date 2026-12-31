@@ -1276,8 +1276,9 @@ fn refresh(a: &mut App, focus: bool) {
     put_button(a, &mut parts, &mut spec, if openrappter::trace::on() { "\u{23F9} Save recording" } else { "\u{23FA} Record" }, REC, false);
     if let Some((t, at)) = &a.rec_saved { if at.elapsed().as_secs() < 20 { let t = t.clone(); put_label(&mut parts, &mut spec, &t, 12.0, false, 2); } else { a.rec_saved = None; } }
     if openrappter::trace::on() { openrappter::trace::card(&serde_json::json!({"need": v.need.as_ref().map(|n| &n.id), "line": v.line, "pinned": a.pinned, "parts": spec})); }
+    // A card that came in place of the box never gets the cursor: its line for an answer waits for a click.
     // The HTML card: the shell draws every part (the past-asks view, already HTML, sits above it).
-    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus, in_box)); v } else { parts };
+    let parts = if html { let mut v = embeds; let still = in_box && a.input.is_some(); v.push(card_show(a, &spec, focus, still)); v } else { parts };
     let views = NSArray::from_retained_slice(&parts);
     let stack = NSStackView::stackViewWithViews(&views, mtm());
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -1684,7 +1685,7 @@ fn check_layers_and_updates() {
 /// "Name me…": the box opens with the start of the line already typed; the person adds the name and presses Return.
 fn name_me(a: &mut App) {
     open_box(a);
-    match a.input.clone().filter(|t| t.window().is_some()) { Some(t) => t.setStringValue(&NSString::from_str("Call yourself ")), None => { a.draft = "Call yourself ".into(); a.shown.clear(); refresh(a, true); } }
+    match a.input.clone().filter(|t| t.window().is_some()) { Some(t) => t.setStringValue(&NSString::from_str("Call yourself ")), None => { a.draft = "Call yourself ".into(); a.page.key.clear(); a.shown.clear(); refresh(a, true); } }
 }
 
 /// "What I remember about you": the fact book, opened in TextEdit, one fact per line, to read and fix.

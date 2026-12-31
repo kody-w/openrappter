@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -331,6 +331,12 @@ it.each([[true], [false]])('asks the owner about a member\'s version that wins w
       return;
     }
     expect(last).toMatchObject({ card, class: 'collapse', decision: 'deferred', reason: 'You took this back before' });
+    // Where Windows lets others into the temporary folder, the switch rightly stays off. A home folder is closed to them.
+    if (process.platform === 'win32') {
+      const system = (exe: string) => join(process.env.SystemRoot!, 'System32', exe);
+      const me = /S-1-[\d-]+/.exec(execFileSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![0];
+      execFileSync(system('icacls.exe'), [join(home, 'needs'), '/inheritance:r', '/grant:r', `*${me}:(OI)(CI)F`], { stdio: 'ignore' });
+    }
     await switchAuto('on');
     expect(await readAnswer(card, home)).toBeNull();
     expect(active()).toBe(name);

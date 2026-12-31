@@ -5,7 +5,7 @@
  * at that moment: a folder that is put there is there, and one that is taken away is gone. A guid says who is meant, and is no password.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Room } from '../agents/room.js';
 import { guidOf, homeOf, memoryOf } from '../estate/homes.js';
@@ -16,11 +16,14 @@ const GUID = /^(?:guid[:=\s]+)?([0-9a-z]{8}(?:-[0-9a-z]{4}){3}-[0-9a-z]{12})$/i;
 const guidIn = (text: unknown) => typeof text === 'string' ? GUID.exec(text.trim())?.[1].toLowerCase() : undefined;
 const roomsOf = (home: string) => join(brainKernel(home), '.brainstem_data', 'rooms');
 
-/** The AI with this guid, by its name here. */
-function whose(home: string, guid: string): string | undefined {
-  let ids: string[] = []; try { ids = readdirSync(join(home, 'rappters')); } catch { /* None yet. */ }
-  return ids.sort().find(id => { try { return readFileSync(join(homeOf(home, id), 'guid'), 'utf8').trim() === guid; } catch { return false; } });
+/** Those with this guid, by their names here. A copy of a folder that nothing describes is nobody as long as there is another. */
+function all(home: string, guid: string): string[] {
+  let ids: string[] = []; try { ids = readdirSync(join(home, 'rappters')).sort(); } catch { /* None yet. */ }
+  const mine = ids.filter(id => { try { return readFileSync(join(homeOf(home, id), 'guid'), 'utf8').trim().toLowerCase() === guid; } catch { return false; } });
+  const known = mine.filter(id => existsSync(join(home, 'souls', `${id}.json`)));
+  return known.length ? known : mine;
 }
+const whose = (home: string, guid: string): string | undefined => all(home, guid)[0];
 
 /** Whom this call names -> its name here. Nobody, or somebody who is not here: OpenRappter itself answers, as the plain Brainstem would. */
 export function namedBy(home: string, asked: object): string | undefined {
@@ -51,6 +54,8 @@ export function roomOf(home: string, id: string): Room {
 export function closed(home: string, id: string): string | undefined {
   let soul: RappterSoulConfig & { room?: string[] };
   try { soul = JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as typeof soul; } catch { return `${id} cannot answer: there is no readable description of it.`; }
+  const same = all(home, guidOf(homeOf(home, id)).toLowerCase());
+  if (same.length > 1) return `${same.join(' and ')} have the same guid, so nobody can tell which one is meant. Delete the file "guid" in the folder of the copy, and it gets one of its own.`;
   if (soul.room) return `${soul.name ?? id} is a room of several AIs, and those answer over the Brainstem. Here you can name the guid of one of them.`;
   if (!soul.agentsDir && !soul.skillsDir) return `${soul.name ?? id} has no agents of its own to load.`;
 }

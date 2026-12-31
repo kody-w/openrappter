@@ -1038,8 +1038,7 @@ describe('Assistant (direct Copilot API)', () => {
     const assistant = new Assistant(makeAgents(new StubAgent('Shell', 'Run commands', 'secret of the tool'))), sent = () => JSON.stringify(mockChat.mock.calls.at(-1)![0].slice(1));
     for (const one of [{ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: '{}' } }] }, { content: 'Seen.|||VOICE|||Yes' }, { content: 'b' }, { content: 'c' }, { content: 'd' }]) mockChat.mockResolvedValueOnce(one);
     await assistant.getResponse('look', undefined, undefined, 'k');
-    const talk = [{ role: 'user' as const, content: 'look' }, { role: 'assistant' as const, content: 'Seen.' }];
-    assistant.recall('k', talk, [], true); await assistant.getResponse('more', undefined, undefined, 'k'); expect(sent()).toContain('secret of the tool');
+    assistant.recall('k', [{ role: 'user', content: '[Yesterday, 30 December]\nlook' }, { role: 'assistant', content: 'Seen.\n' }], [], true); await assistant.getResponse('more', undefined, undefined, 'k'); expect(sent()).toContain('secret of the tool');
     assistant.recall('k', [{ role: 'user', content: 'other' }], [], true); await assistant.getResponse('now', undefined, undefined, 'k'); expect(sent()).toContain('other'); expect(sent()).not.toContain('look');
     assistant.recall('k', [], [], true); await assistant.getResponse('alone', undefined, undefined, 'k'); expect(sent()).toMatch(/^\[{"role":"user","content":"alone"}/);
   });

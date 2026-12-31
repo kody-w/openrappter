@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RappterAgent } from '../../agents/RappterAgent.js';
 import { guidOf, homeOf, memoryOf } from '../../estate/homes.js';
+import { listOpen } from '../../needs/index.js';
+import { setTraits } from '../traits.js';
 import { GatewayServer } from '../server.js';
 
 let dir: string, home: string, model: Server, server: GatewayServer, maker: string, shop: string;
@@ -92,6 +94,23 @@ it('each has a memory of its own, where the Brainstem keeps it, and no agent rea
   expect((await post({ user_input: 'look', user_guid: shop })).agent_logs).toBe(`[Till] ${shop} ${shop} {} True`);
   expect(readFileSync(join(memoryOf(home, 'shop'), 'till.txt'), 'utf8')).toBe('5');
   expect(existsSync(join(home, 'brainstem'))).toBe(false); expect(readdirSync(join(memoryOf(home, 'shop'), '..')).sort()).toEqual(['data', 'locks']);
+}, 60_000);
+
+it('its own limits count for its memory too, and a path through a link stays in the room', async () => {
+  setTraits(home, 'maker', { limits: { without: ['ManageMemory'] } }); await post({ user_input: 'hi', user_guid: maker }); expect(has()).toEqual(['Saw']);
+  setTraits(home, 'shop', { limits: { ask: ['ManageMemory'] } }); answers.push(call('ManageMemory', { memory_type: 'fact', content: 'x' }));
+  await post({ user_input: 'keep x', user_guid: shop }); expect(existsSync(join(memoryOf(home, 'shop'), 'memory'))).toBe(false); expect((await listOpen()).map(one => one.title).join()).toContain('ManageMemory');
+  setTraits(home, 'maker', { limits: null });
+  mkdirSync(join(memoryOf(home, 'maker'), 'a/b/c'), { recursive: true }); symlinkSync(join(memoryOf(home, 'maker'), 'a/b/c'), join(memoryOf(home, 'maker'), 'link'), 'junction');
+  mkdirSync(memoryOf(home, 'shop'), { recursive: true }); writeFileSync(join(memoryOf(home, 'shop'), 'k.txt'), 'secret');
+  lay('maker', 'Saw', `return AzureFileStorageManager().read_file('link/../../../${shop}/data/k.txt')`); answers.push(call('Saw', {}));
+  const { agent_logs } = await post({ user_input: 'look', user_guid: maker }); expect(agent_logs).toContain('leaves the storage folder'); expect(agent_logs).not.toContain('secret');
+}, 60_000);
+
+it('a guid in capitals is the same one, a stray copy is nobody, and two that are both described are told apart by nobody', async () => {
+  writeFileSync(join(homeOf(home, 'maker'), 'guid'), `${maker.toUpperCase()}\n`); mkdirSync(homeOf(home, 'aaa')); writeFileSync(join(homeOf(home, 'aaa'), 'guid'), maker);
+  await post({ user_input: 'hi', user_guid: maker }); expect(prompt()).toContain('You are Maker');
+  writeFileSync(join(homeOf(home, 'shop'), 'guid'), maker); expect(await post({ user_input: 'hi', user_guid: maker })).toMatchObject({ status: 503, error: expect.stringContaining('maker and shop have the same guid') });
 }, 60_000);
 
 it('a room of several, or an AI whose description is gone, says so, and nobody answers in its name', async () => {

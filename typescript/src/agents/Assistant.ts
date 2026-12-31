@@ -110,9 +110,9 @@ const ofRun = Symbol('ofRun');
 type Tagged = { [ofRun]?: symbol };
 
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
-/** Whether the end of what is in mind is this whole history, by what was said to each other. */
+/** Whether the end of what is in mind is this whole history, by what was said to each other. The Mac app writes the day above the first words of each (app/src/transcript.rs), and blank space says nothing. */
 function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Message, 'role' | 'content'>[]): boolean {
-  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
+  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
   const all = said(mind), told = said(history);
   return told.length > 0 && told.length <= all.length && told.every((one, n) => one === all[all.length - told.length + n]);
 }
@@ -637,9 +637,7 @@ const now = learn.getLoadedAgents();
   }
   /** One answer without tools, from what there is. */
   private async breakOff(history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<AssistantResponse> {
-    let content = '';
-    try { content = (await this.provider.chat(history, { model: this.config.model, ...this.turn(signal) })).content?.trim() ?? ''; } catch { signal?.throwIfAborted(); }
-    content ||= NO_END;
+    const content = (await this.provider.chat(history, { model: this.config.model, ...this.turn(signal) })).content?.trim() || NO_END;
     add(history, { role: 'assistant', content }); onDelta?.(content);
     return { content, agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model };
   }

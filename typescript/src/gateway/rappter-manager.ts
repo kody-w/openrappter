@@ -297,6 +297,7 @@ export class RappterSoul {
     for (const [key, agent] of noting(own, this.home)) own.set(key, agent);
     const skills = this.config.skillsDir ? SkillAgent.from(this.config.skillsDir) : undefined;
     if (skills) own.set(skills.name, skills);
+    if (room && !own.has('ManageMemory')) own.set('ManageMemory', new RememberAgent()); // Before its limits, which count for this one too.
     const { githubToken, model } = this.thinksWith?.() ?? {}, traits = this.traitsNow(), { voice = false, speaker } = traits, senses = chosen(this.home, traits.senses, traits.brings);
     this.agents = kept(own, traits.limits);
     // Only to those that are here, and never back to one that is waiting for this answer.
@@ -309,7 +310,6 @@ export class RappterSoul {
       try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
     } } }) as BasicAgent]));
     const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
-    if (room && !tools.has('ManageMemory')) tools.set('ManageMemory', new RememberAgent());
     const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), room ? toldIn(room) : ''].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.

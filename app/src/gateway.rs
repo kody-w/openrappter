@@ -90,7 +90,12 @@ fn places(home: &Path) -> Vec<PathBuf> {
 pub fn in_use(home: &Path) -> bool {
     if !on(home) { return false; }
     let ours = env!("CARGO_PKG_VERSION");
-    if let Some(v) = health(home) { return !before_one(v["version"].as_str().unwrap_or(""), ours); }
+    if let Some(v) = health(home) {
+        let theirs = v["version"].as_str().unwrap_or("");
+        let one = !before_one(theirs, ours);
+        if one && behind(theirs, ours) { keep_pace(home, ours); }
+        return one;
+    }
     // One that sleeps is asked for its version before it is woken: an older one is not started, told or given anything.
     if let Some(r) = raptr(home) { return !before_one("4", ours) || version(home, &r).is_some_and(|v| !before_one(&v, ours)); }
     if !old_command(home) { bring_it(home); }
@@ -114,6 +119,47 @@ fn version(home: &Path, raptr: &Path) -> Option<String> {
 fn before_one(theirs: &str, ours: &str) -> bool {
     let major = |v: &str| v.split('.').next().and_then(|n| n.parse::<u32>().ok());
     major(ours) >= Some(5) && major(theirs).is_some_and(|n| n < 5)
+}
+
+fn behind(theirs: &str, ours: &str) -> bool {
+    let three = |v: &str| { let p: Vec<u32> = v.split('-').next().unwrap_or("").split('.').filter_map(|n| n.parse().ok()).collect(); (p.len() == 3).then_some(p) };
+    matches!((three(theirs), three(ours)), (Some(t), Some(o)) if t < o)
+}
+/// The gateway this program brought follows it to its version: the person's yes was for OpenRappter, not for half of it. It
+/// does so itself (`update`), which puts the old one back when anything is worse and does not try that release again. One
+/// that the person installed is theirs to update, and who switched updates off keeps them off.
+fn keep_pace(home: &Path, ours: &str) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if !for_real() || !home.join("mind").join("gateway-brought").exists() || updates_off(home) || declined(home, ours) { return; }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < LONGEST) { return; }
+    *last = Some(Instant::now());
+    let (home, ours) = (home.to_path_buf(), ours.to_string());
+    std::thread::spawn(move || {
+        // Not into the middle of an answer: it comes when the gateway has had nothing to do for a while.
+        let mut quiet = 0;
+        for _ in 0..240 {
+            std::thread::sleep(Duration::from_secs(15));
+            quiet = if health(&home).is_some_and(|v| v["checks"]["busy"] == false) { quiet + 1 } else { 0 };
+            if quiet >= 2 { if !updates_off(&home) && !declined(&home, &ours) { bring_along(&home, &ours); } return; } // Asked again: it was a while.
+        }
+    });
+}
+fn bring_along(home: &Path, ours: &str) {
+    let Some(raptr) = raptr(home) else { return };
+    let log = std::fs::create_dir_all(home.join("logs")).and_then(|_| std::fs::File::create(home.join("logs").join("gateway-update.log")));
+    let Ok((out, err)) = log.and_then(|f| Ok((f.try_clone()?, f))) else { return };
+    let mut c = ask_raptr(home, &raptr);
+    c.args(["update", "--to", ours]).env("OPENRAPPTER_HOME", home).env("OPENRAPPTER_PORT", port(home).to_string()).stdin(Stdio::null()).stdout(out).stderr(err);
+    if let Ok(mut child) = crate::procs::own_group(&mut c).spawn() { let _ = child.wait(); }
+}
+/// "Not now" on the card for this release (update/package.ts) holds here too.
+fn declined(home: &Path, ours: &str) -> bool {
+    std::fs::read(home.join("update").join("state.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .is_some_and(|v| v["declined"].as_array().is_some_and(|a| a.iter().any(|d| d == ours)))
+}
+fn updates_off(home: &Path) -> bool {
+    std::fs::read(home.join("config.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["update"]["mode"] == "off")
 }
 
 /// Its installer comes with this program, so nothing is fetched to be run that was not signed with it.
@@ -175,6 +221,8 @@ fn install(home: &Path) -> Result<(), String> {
     if let Some(at) = String::from_utf8_lossy(&said).lines().find_map(|l| l.split_once("openrappter binary found at ").map(|(_, p)| PathBuf::from(p.trim()))) {
         if let Some(d) = at.parent() { std::fs::write(dir.join("raptr-at"), d.display().to_string()).map_err(say)?; }
     }
+    // Not one that lay there already.
+    if String::from_utf8_lossy(&said).contains("npm install succeeded") { std::fs::write(dir.join("gateway-brought"), env!("CARGO_PKG_VERSION")).map_err(say)?; }
     if raptr(home).is_none() && !old_command(home) { return Err("it was installed, and I can't find it".into()); }
     Ok(())
 }
@@ -289,6 +337,19 @@ mod tests {
         assert!(!old_command(&home));
         put("openrappter", "#!/usr/bin/env node\n");
         assert!(old_command(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    #[test]
+    fn it_follows_to_a_newer_version_only() {
+        for (theirs, ours, is) in [("5.0.0", "5.1.0", true), ("5.0.9", "5.0.10", true), ("5.1.0", "5.1.0", false), ("5.2.0", "5.1.0", false), ("", "5.1.0", false), ("5.0.0-rc.1", "5.0.0", false)] { assert_eq!(behind(theirs, ours), is, "{theirs} {ours}"); }
+        let home = std::env::temp_dir().join(format!("gateway-off-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(!updates_off(&home));
+        std::fs::write(home.join("config.json"), r#"{"update":{"mode":"off"}}"#).unwrap();
+        assert!(updates_off(&home));
+        std::fs::create_dir_all(home.join("update")).unwrap();
+        std::fs::write(home.join("update/state.json"), r#"{"declined":["5.1.0"]}"#).unwrap();
+        assert!(declined(&home, "5.1.0") && !declined(&home, "5.2.0"));
         let _ = std::fs::remove_dir_all(&home);
     }
     #[test]

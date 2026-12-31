@@ -90,7 +90,7 @@ starts with the computer. Both programs already use the same names in `~/.openra
 | 4.x program for the terminal on a Mac | is overwritten, without a copy to go back to | cannot keep the old one, which is gone by the time it starts. The way back is to fetch 4.27.0 again from its release; the note of the release says how |
 | 4.x on Windows and Linux | only prints that there is something newer | the page for the download says how; nobody is told by the program |
 | 3.x from the installer | builds beside, checks, goes back by itself | comes this way |
-| 3.x from npm | is told to run the installer again | the same |
+| 3.x from npm | is told to run the installer again | the same, once. From then on `raptr update` takes releases, and goes back by itself |
 
 **Going back brings the data back too,** because step 4 only copies: the old app finds its own files as it left them. What was said since stays with the
 gateway. The copied originals are not cleared before the owner says so.

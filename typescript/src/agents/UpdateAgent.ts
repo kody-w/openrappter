@@ -65,6 +65,15 @@ export class UpdateAgent extends BasicAgent {
   private async look(take: boolean): Promise<string> {
     const home = homeDir();
     const { check, installRoot, short, tried, updateState } = await import('../update/index.js');
+    const npm = await import('../update/package.js');
+    if (!this.root && npm.packageRoot()) {
+      const { databaseState } = await import('../storage/native.js');
+      const news = await npm.packageNews(home, npm.realShop(databaseState)).catch(() => undefined);
+      if (!news) return JSON.stringify({ status: 'error', message: 'Could not look for a newer release. Check the network.' });
+      if (take && news.out) (await import('../update/follow.js')).startUpdate(home, news.to);
+      return JSON.stringify({ status: take ? 'success' : news.out ? 'update_available' : 'up_to_date', message: take && news.out
+        ? `Updating to ${news.to} in the background. The gateway restarts; if that goes wrong, ${news.from} is put back.` : news.message });
+    }
     const found = await check(home, this.root ?? installRoot()).catch(() => undefined);
     if (!found) return JSON.stringify({ status: 'error', message: 'Could not look for a newer build. Check the network.' });
     if (found.status === 'no-checkout') {

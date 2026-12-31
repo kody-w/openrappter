@@ -60,6 +60,11 @@ export function readWords(words: string[], commands: string[], under: (command: 
   return { message };
 }
 
+/** As one word of a shell: a folder can have a space in its name. */
+export const shellWord = (text: string, windows = process.platform === 'win32') => /^[\w./:-][\w./:@+=-]*$/.test(text) ? text
+  // A backslash before the last quote would make that quote part of the name.
+  : windows ? `"${/^[a-z]:\\$/i.test(text) ? `${text}.` : text.replace(/\\+$/, '')}"` : `'${text.replace(/'/g, `'\\''`)}'`;
+
 /**
  * `help`, and `help lease take`, as `--help` says them. Without this they went to the AI, and to nobody when that has no credits.
  * `help me move house` is still something to say.
@@ -68,6 +73,8 @@ export function helpWords(args: string[], program: Command): string[] {
   // An AI writes `tools --json run Memory`. What these two answer is JSON anyway.
   if (args[0] === 'tools' && args[1] === '--json' && (args[2] === 'run' || args[2] === 'show')) return ['tools', ...args.slice(2)];
   if (args[0] === 'tools' && args[1] === '--json' && args[2] === 'list') return ['tools', 'list', '--json', ...args.slice(3)];
+  // `raptr estate ~/work`: that folder is meant.
+  if (args[0] === 'estate' && !args[1]?.startsWith('-') && /[\\/]|^\.{1,2}$/.test(args[1] ?? '')) return ['estate', 'look', '--in', ...args.slice(1)];
   if (args[0]?.toLowerCase() !== 'help') return args;
   if (args.length === 2 && args[1] === '--all') return ['--help', '--all'];
   let at: Command | undefined = program;

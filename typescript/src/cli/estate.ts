@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +10,7 @@ import { unchosen } from '../agents/python.js';
 import { chosen, choose, due, forget, round, share, wake } from '../estate/everywhere.js';
 import { where, writeMap } from '../estate/map.js';
 import { config, homeDir, localPeer, peers } from '../lan/peers.js';
+import { shellWord } from '../words.js';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** Longest search. A computer with network disks in the home folder could take for ever. */
@@ -16,8 +18,9 @@ const LONGEST_MS = 120_000;
 
 /** A search of this computer, and with it what your other computers have. One folder alone is only looked at here. */
 async function look(root?: string, say: (line: string) => void = console.log): Promise<Plan> {
-  const home = homeDir(), at = root ? resolve(root) : userInfo().homedir, { lan } = config(home), others = root || !lan.enabled ? [] : peers(home);
-  say(`Searching ${at} for agent.py and SKILL.md files${others.length ? `, and asking ${others.map(p => p.name).join(', ')}` : ''}. Nothing is changed.`);
+  if (root !== undefined && !statSync(resolve(root), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`There is no folder ${resolve(root)}.`);
+  const home = homeDir(), at = root !== undefined ? resolve(root) : userInfo().homedir, { lan } = config(home), others = root !== undefined || !lan.enabled ? [] : peers(home);
+  say(`Searching ${at} for agent.py and SKILL.md files${others.length ? `, and asking ${others.map(p => p.name).join(', ')}` : ''}. The search changes nothing.`);
   const s = await search(at, { stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
   if (!others.length) return plan(s);
   if (!s.whole) { say('  The search ran out of time, so your other computers do not count this time.'); return plan(s); }
@@ -78,7 +81,7 @@ export async function estateTour(root?: string, all?: boolean): Promise<void> {
   const p = await look(root);
   console.log(told(p, all));
   if (!p.rappters.length) return;
-  if (!process.stdin.isTTY) return console.log('\nMake them: raptr estate build --yes');
+  if (!process.stdin.isTTY) return console.log(`\nMake them: raptr estate build ${root !== undefined ? `--in ${shellWord(root)} ` : ''}--yes`);
   if (!await yes('Make these rappters? The files stay where they are.')) return console.log('Nothing was changed. Any time: raptr estate');
   doBuild(p);
   if (p.tidy.length && await yes(`Move ${many(p.tidy.length, 'loose copy').replace('copys', 'copies')} aside? Nothing is deleted.`)) doTidy(p);

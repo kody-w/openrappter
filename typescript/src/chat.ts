@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import { AgentRegistry, BasicAgent } from './agents/index.js';
 import { hasCopilotAvailable, resolveGithubToken, saveDeviceLogin } from './copilot-check.js';
 import { deviceCodeLogin } from './providers/copilot-auth.js';
+import { signInRefused } from './providers/copilot-token.js';
 import { runTool } from './cli/tools.js';
 import { fromPack } from './lan/call.js';
 import { asked, command, own, readable, recollect, reminded, remembered, sayings, typed } from './gateway/plain.js';
@@ -208,7 +209,7 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
     if (err.message.includes('timeout')) {
       return failed('The AI did not answer in time. Look whether this computer is online, or ask again.');
     }
-    if (err.message.includes('404') || err.message.includes('401') || err.message.includes('403')) {
+    if (signInRefused(err)) {
       // Auth error — try inline re-auth if TTY available
       if (process.stdin.isTTY) {
         const token = await inlineAuth();
@@ -217,12 +218,12 @@ async function chatWithProvider(message: string, context: string, forMember?: Ma
         }
       }
       if (fromMemory) return fromMemory;
-      return failed('GitHub token expired or invalid. Run: raptr onboard', 'response');
+      return failed('GitHub did not accept your sign-in, or that account has no Copilot. Sign in again: raptr login', 'response');
     }
     if (fromMemory) return fromMemory;
     return failed(err instanceof ModelClosedError && !localSettings()
       ? `${err.message}. A model on your own computer can answer meanwhile: raptr local setup\nWhat works without any: raptr "what can you do?"`
-      : `That did not work: ${err.message}`);
+      : `That did not work: ${err.message}${/^(?!.*local model).*\bHTTP 404\b/i.test(err.message.split(' \u2014 ')[0]) && process.env.OPENRAPPTER_MODEL ? `\nThe model you set may be gone: ${process.env.OPENRAPPTER_MODEL} (OPENRAPPTER_MODEL). Without it I choose one myself.` : ''}`);
   }
 }
 

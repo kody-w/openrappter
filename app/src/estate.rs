@@ -248,7 +248,15 @@ pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
         let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
         f.write_all(json!({"access_token": token}).to_string().as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
     }
-    std::fs::rename(&tmp, own.join(".copilot_token")).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })
+    // Windows lets nobody take the place of a file while another program reads it. That takes a moment only.
+    let mut left = if cfg!(windows) { 50 } else { 0 };
+    loop {
+        match std::fs::rename(&tmp, own.join(".copilot_token")) {
+            Ok(()) => return Ok(()),
+            Err(_) if left > 0 => { left -= 1; std::thread::sleep(std::time::Duration::from_millis(20)); }
+            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e.to_string()); }
+        }
+    }
 }
 
 /// No second sign-in: let the creature's own Brainstem use the GitHub sign-in this person already made in another

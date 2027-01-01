@@ -272,13 +272,14 @@ pub fn turned_down(home: &Path) -> bool {
 /// counts too; of two, the newer one that GitHub has not refused. Returns the model choice as saved, to tell when it changed.
 pub fn borrow_sign_in(from: &Path, root: &Path) -> Vec<u8> {
     let own = own_kernel(root);
+    // Held until it is written: two looks run side by side, and one that chose before the other heard a "no" would put the refused one back.
     let no = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
     let token = sign_ins(from, root).into_iter().max_by_key(|(at, t)| (!no.contains(&(root.to_path_buf(), t.clone())), *at)).map(|(_, t)| t);
-    drop(no);
     match token {
         Some(t) => if crate::estate::access_of(&own).as_deref() != Some(&t) { let _ = crate::estate::write_access(&own, &t); },
         None => { let _ = std::fs::remove_file(own.join(".copilot_token")); }   // signed out everywhere is signed out here
     }
+    drop(no);
     let model = std::fs::read(from.join(".brainstem_model")).unwrap_or_default();
     let mine = own.join(".brainstem_model");
     if model.is_empty() { let _ = std::fs::remove_file(&mine); }

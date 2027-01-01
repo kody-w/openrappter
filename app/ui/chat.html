@@ -116,7 +116,7 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--think); animation: dot 1.2s infinite ease-in-out; }
 .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
-/* An egg: it rocks while the raptr is really being made, cracks, and lets it out. */
+/* An egg: three taps, as in AI Raptr. Each cracks it a little more; it rocks while the raptr is really being made, and lets it out. */
 #herd .other.new { border-style: dashed; background: none; }
 .nest { position: relative; display: grid; place-items: center; width: 150px; height: 175px; }
 .nest .egg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -130,6 +130,11 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .nest.open .top { transform: translate(46px, -74px) rotate(64deg); opacity: 0; transition: transform .6s cubic-bezier(.2, .7, .4, 1), opacity .3s .3s; }
 .nest.open .bottom { transform: translateY(18px) scale(1.06, .82); opacity: 0; transition: transform .5s .3s, opacity .35s .5s; }
 .nest.open .face { opacity: 1; transform: none; transition: transform .62s cubic-bezier(.3, 1.7, .5, 1) .08s, opacity .15s .08s; }
+button.nest { all: unset; position: relative; display: grid; place-items: center; width: 150px; height: 175px; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
+button.nest:focus-visible { outline: 2px solid var(--focus); outline-offset: 10px; } button.nest:disabled { cursor: default; }
+.nest.tap1 .crack { stroke-dashoffset: 92; } .nest.tap2 .crack { stroke-dashoffset: 46; } .nest.tap1 .crack, .nest.tap2 .crack { transition: stroke-dashoffset .18s ease-out; }
+.nest.whole .egg { animation: rock 2.6s infinite ease-in-out; transform-origin: 50% 94%; } .nest.hit .egg { animation: hit .42s ease-out; transform-origin: 50% 94%; }
+@keyframes hit { 0% { transform: scale(1.08, .9); } 30% { transform: rotate(-11deg); } 60% { transform: rotate(9deg); } 100% { transform: rotate(0); } }
 @keyframes rock { 0%, 55%, 100% { transform: rotate(0); } 12% { transform: rotate(-7deg); } 26% { transform: rotate(7deg); } 40% { transform: rotate(-3deg); } }
 #herd .nest { width: 58px; height: 58px; }
 .meet.born { min-height: 0; padding: 44px 0 4px; } .meet .nest .face { margin: 0; background: none; font-size: 88px; }
@@ -853,7 +858,9 @@ body.dragging #drop { display: grid; }
     });
   }
   function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 140) + "px"; document.body.classList.toggle("typed", !!box.value.trim()); showNow(); }
-  function sendBox() { var w = box.value.trim(); if (!w || now.kind === "egg") return; box.value = ""; grow(); ask(w); }
+  // Whoever writes to an egg sees it stir: it has no ears yet, it wants to be tapped.
+  function stir() { var n = thread.querySelector("button.nest"); if (!n || n.disabled) return; n.classList.remove("whole", "hit"); void n.offsetWidth; n.classList.add("hit"); }
+  function sendBox() { var w = box.value.trim(); if (now.kind === "egg") { stir(); return; } if (!w) return; box.value = ""; grow(); ask(w); }
   box.addEventListener("input", grow);
   box.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(); } });
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); sendBox(); });
@@ -885,7 +892,7 @@ body.dragging #drop { display: grid; }
     });
   }
   function quietEars() { here.listening = false; latched = false; box.placeholder = hint(); showNow(); }
-  function hint() { return now.kind === "egg" ? "Something is hatching…" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
+  function hint() { return now.kind === "egg" ? now.out ? "Something is hatching…" : "" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
   // In the calm first sight the empty line says, one after another, what one could ask. Never while somebody writes or talks.
   var ASKS = [/Mac/.test(navigator.platform) ? "What is on my week?" : "Remind me on Friday to call the bank", "Fill in this form. (Drop it here.)", "Is this mail real?", "When a bill lands in my Downloads, tell me", "Put the dates on this flyer in my calendar", "What did heating cost me, year by year?", "Every Monday at 8, look at the prices"], asked = 0;
   if (!still.matches) setInterval(function () {
@@ -1082,9 +1089,20 @@ body.dragging #drop { display: grid; }
   // No form: it hatches, and then it asks its person itself what it is for (herd.rs), in the talk, where one can also say it.
   function hatchOne() {
     meet({ key: "egg", kind: "egg", name: "An egg" });
-    var egg = now, n = nest(null), frame = el("div", { cls: "meet born" }, [n]);
-    thread.replaceChildren(frame); n.classList.add("rock"); n.setAttribute("role", "img"); n.setAttribute("aria-label", "An egg. Something is hatching.");
-    Promise.all([send({ t: "hatch" }), after(1700)]).then(function (all) {
+    var egg = now, n = el("button", { type: "button", cls: "nest whole" }, [].slice.call(nest(null).childNodes)), taps = 0;
+    n.style.setProperty("--egg", 158); n.setAttribute("aria-label", "An egg. Tap it three times.");
+    thread.replaceChildren(el("div", { cls: "meet born" }, [n, el("p", { cls: "small", "aria-hidden": "true", text: "Tap the egg" })]));
+    // Until the third tap nobody is made: who leaves before it finds a whole egg again.
+    n.addEventListener("click", function () {
+      if (taps > 2) return;
+      taps++; n.classList.remove("whole", "hit"); void n.offsetWidth;   // so that it wobbles anew
+      n.classList.toggle("tap1", taps === 1); n.classList.toggle("tap2", taps === 2);   // the crack only ever grows
+      if (taps < 3) { n.classList.add("hit"); n.setAttribute("aria-label", taps === 1 ? "It cracked a little. Two more taps." : "It cracked more. One more tap."); return; }
+      n.disabled = true; n.setAttribute("aria-label", "An egg. Something is hatching."); n.classList.add("rock", "cracked"); n.nextSibling.style.visibility = "hidden"; egg.out = true; box.placeholder = hint(); box.focus(); comesOut(egg, n);
+    });
+  }
+  function comesOut(egg, n) {
+    Promise.all([send({ t: "hatch" }), after(300)]).then(function (all) {
       var r = all[0];
       if (!r.key) { if (now === egg) meet(ME); toast(r.sentence || OFFLINE); return; }
       r.kind = "here"; r.own = true; r.turns = [];
@@ -1092,7 +1110,7 @@ body.dragging #drop { display: grid; }
       faceOf(r, n.querySelector(".face"));
       open(n).then(function () {
         if (now !== egg) return;
-        drafts[r.key] = box.value;   // what was typed meanwhile is for the newborn
+        drafts[r.key] = box.value; box.value = "";   // what was typed meanwhile is for the newborn, and not for the next egg
         load({ t: "open-raptr", key: r.key }, false);
       });
     });

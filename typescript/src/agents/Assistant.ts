@@ -122,6 +122,8 @@ function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Messa
 }
 /** So often the same call with the same result, one after the other, and the model is going in circles. */
 const CIRCLES = 3;
+/** Said to the model for one call, when its steps are used up and the person has been told nothing. */
+const LAST_WORD = '(Not written by the person: no more tools can be used for this request. Give the answer now, in words, from what you have. If something was not done or not found, say so.)';
 /** The Brainstem's own words when its steps are used up and nothing came of them. */
 const NO_END = "I couldn't finish that within the available tool steps. Try rephrasing, or breaking it into smaller steps.";
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
@@ -413,8 +415,11 @@ const now = learn.getLoadedAgents();
 
     // Max rounds exceeded — return whatever we have
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
+    const said = withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? '');
+    const content = this.usedUp(said || await this.lastWord(history, add, signal), key);
+    onDelta?.(content);
     return {
-      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
+      content,
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -597,17 +602,22 @@ const now = learn.getLoadedAgents();
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
+    const said = withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? '');
+    const content = this.usedUp(said || await this.lastWord(history, add, signal), key);
+    onDelta(said ? `\n\n${this.stopLine(key)}` : content); // What it said before was streamed already.
     return {
-      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
+      content,
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
 
+  /** A job that runs by itself has nobody to say "go on", and begins anew each time. */
+  private stopLine(key: string): string { return `I stopped here, after ${this.config.maxToolRounds ?? 10} steps in a row. It may not be finished.${key.startsWith('cron_') ? '' : ' Say "go on", and I do.'}`; }
+
   /** What stands there when its steps are used up. Before the spoken part, for what follows that is not shown. */
   private usedUp(said: string, key: string): string {
     const at = said.indexOf('|||VOICE|||'), shown = (at < 0 ? said : said.slice(0, at)).trimEnd();
-    // A job that runs by itself has nobody to say it, and begins anew each time.
-    const why = `I stopped here, after ${this.config.maxToolRounds ?? 10} steps in a row. It may not be finished.${key.startsWith('cron_') ? '' : ' Say "go on", and I do.'}`;
+    const why = this.stopLine(key);
     return `${shown ? `${shown}\n\n` : ''}${why}${at < 0 ? '' : `\n\n${said.slice(at)}`}`;
   }
 
@@ -670,6 +680,18 @@ const now = learn.getLoadedAgents();
     const content = (await this.provider.chat(history, { model: this.config.model, ...this.turn(signal) })).content?.trim() || NO_END;
     add(history, { role: 'assistant', content }); onDelta?.(content);
     return { content, agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model };
+  }
+
+  /** Its steps are used up and it has told the person nothing: what it can say from what there is. A small model can look around ten times and never begin. */
+  private async lastWord(history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal): Promise<string> {
+    try {
+      // Behind the last result and not as a message of its own: that would be the newest turn, and where room is short only the newest is kept.
+      const last = history[history.length - 1];
+      const said = (await this.provider.chat([...history.slice(0, -1), { ...last, content: `${last.content}\n\n${LAST_WORD}` }], { model: this.config.model, ...this.turn(signal) })).content?.trim() ?? '';
+      if (!said || /<tool_call>|<function=/.test(said)) return ''; // A call written out as words is no answer.
+      add(history, { role: 'assistant', content: said });
+      return said;
+    } catch (error) { if (signal?.aborted) throw error; return ''; } // What was done stays done, and that it stopped is still said.
   }
 
   /**

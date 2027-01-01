@@ -499,6 +499,7 @@ export class RappterManager {
   private souls = new Map<string, RappterSoul>();
   private defaultAgents: Map<string, BasicAgent>;
   private store: SoulStore;
+  private fromDisk = new Set<string>();
   /** Set by the gateway: what its main chat thinks with now. */
   thinksWith?: ThinksWith;
 
@@ -674,6 +675,7 @@ export class RappterManager {
       try {
         await this.loadSoul(config);
         await this.nameable(config.id);
+        this.fromDisk.add(config.id);
         result.restored.push(config.id);
       } catch (err) {
         result.errors.push({ id: config.id, error: (err as Error).message });
@@ -681,6 +683,13 @@ export class RappterManager {
     }
 
     return result;
+  }
+
+  /** As it is on the disk now, after some were made or taken back: the new ones start, those that are gone stop. */
+  async inStep(): Promise<void> {
+    const saved = new Set((await this.store.list()).map(one => one.id));
+    for (const id of this.fromDisk) if (!saved.has(id)) { await this.unloadSoul(id); this.fromDisk.delete(id); }
+    await this.restoreSouls();
   }
 
   /** Load all saved souls from disk and start them */

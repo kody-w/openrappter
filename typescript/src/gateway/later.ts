@@ -139,7 +139,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       const tell = async (said: string) => {
         told++;
         for (const { question, once } of asked()) try { // As they are now: one can have been deleted.
-          if (once) await create(said.length > 200 ? `${said.slice(0, 199)}…` : said, ['Got it'], { class: 'other', source: 'done', gateway: false, ...(said.length > 200 ? { ctx: said } : {}) });
+          if (once) { const [first, ...rest] = said.split('\n'), long = first.length > 200; await create(long ? `${first.slice(0, 199)}…` : first, ['Got it'], { class: 'other', source: 'done', gateway: false, ...(long || rest.length ? { ctx: long ? said : rest.join('\n') } : {}) }); }
           else if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
           else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
           news.set(place(question), [...news.get(place(question)) ?? [], `OpenRappter told the person here: ${said}`].slice(-5));

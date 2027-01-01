@@ -9,6 +9,10 @@ import { alone, loaded, unload, within } from './over-brainstem.js';
 import { codeIn, makeRoom } from './rooms.js';
 import { lately } from './use.js';
 
+/** Who wants to hear that rappters were made or taken back: the gateway, which has them running. */
+export const estateHears = new Set<() => Promise<unknown>>();
+export const estateChanged = async () => { for (const hear of estateHears) await hear().catch(error => console.error('The rappters here could not be brought in step:', error)); };
+
 /** A model picks well among this many tools. More are kept in the rappter's `more` folder. */
 export const MOST_TOOLS = 24;
 const themes = [

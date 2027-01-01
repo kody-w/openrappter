@@ -5,3 +5,4 @@
 ### Fixed
 
 - After Allow on a card that came from a question in the app's window, what the card names is done by itself, and a note says so. Before, it had to be asked for a second time.
+- Rappters that were just made are there at once, without a restart, and a small AI that calls one by its name reaches it.

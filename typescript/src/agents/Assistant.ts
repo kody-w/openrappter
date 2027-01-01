@@ -792,6 +792,14 @@ const now = learn.getLoadedAgents();
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
+    // A small model calls the rappter itself, as if it were a tool. It is asked the way it can be.
+    const by = agent ? undefined : [...this.agents.values()].find((one): one is RappterAgent => one instanceof RappterAgent && offered(one)), whom = by?.called(agentName);
+    if (by && whom) {
+      let given: unknown; try { given = JSON.parse(tc.function.arguments || '{}'); } catch { /* Then what the person said. */ }
+      const words = Object.values(given && typeof given === 'object' ? given : {}).filter((it): it is string => typeof it === 'string' && !!it.trim()).join('\n') || typed.getStore();
+      return this.executeToolCall({ ...tc, function: { name: by.metadata.name, arguments: JSON.stringify({ to: whom, question: words }) } }, signal, after);
+    }
+
     if (!agent) {
       const msg = `Agent '${agentName}' not found.`;
       this.agentLogs.push(msg);

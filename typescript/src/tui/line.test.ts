@@ -155,6 +155,10 @@ it('is not held up by what was pasted, and a changed paste names no file either'
   const see = start(); see.paste('See'); see.line.insert(' '); see.paste(article); expect(see.line.written.trim()).toBe('See');
   const again = start([article]); again.line.value = article; expect(again.line.written).toContain('@secret.txt'); again.line.value = ''; again.paste(article); expect(again.line.written.trim()).toBe('');
   const long = `${article}\n`.repeat(40); for (const first of ['look ', '']) { const gone = start(); gone.line.insert(first); gone.paste(long); gone.line.key('', { name: 'backspace' }); gone.line.insert(' at @a.txt'); expect(gone.line.written).toBe(`${first} at @a.txt`); gone.paste(long); expect(gone.line.written).not.toContain('@secret'); }
+  // One that comes back letter by letter can be changed in part: pasted in two halves and then whole, or of a session before.
+  const half = `${'x '.repeat(400)}See @secret.txt `, both = half + half, cutShort = (it: ReturnType<typeof start>) => { for (let press = 0; press < 2; press++) it.line.key('', { name: 'backspace' }); return it.line.written; };
+  const parts = start(); parts.paste(half); parts.paste(half); parts.line.insert(' '); const first = parts.line.take(); parts.paste(both); parts.line.take(); parts.line.value = first; expect(cutShort(parts)).not.toContain('@secret');
+  const before = start([both]); before.line.value = both; before.line.insert(' '); before.paste(both); before.line.key('', { name: 'backspace' }); expect(cutShort(before)).not.toContain('@secret');
   const own = start(); own.line.insert('look at @'); own.paste('a.txt'); expect(own.line.written).toBe('look at @a.txt');
   const odd = start(); odd.paste('@"a @b.png" @c.png'); expect(odd.line.written).toBe('@"a @b.png" @c.png');
 });

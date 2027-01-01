@@ -5,8 +5,9 @@
 import { execFile } from 'node:child_process';
 import { statfs } from 'node:fs/promises';
 import { request } from 'node:https';
-import { arch, freemem, homedir, networkInterfaces, totalmem, uptime } from 'node:os';
+import { arch, homedir, networkInterfaces, totalmem, uptime } from 'node:os';
 import { promisify } from 'node:util';
+import { availableMemory } from '../infra/memory.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 
@@ -62,7 +63,7 @@ export class ThisComputerAgent extends BasicAgent {
       system: `${system[process.platform] ?? process.platform} ${arch()}`,
       disk: disk ?? 'not known here',
       battery: power ?? 'none, or not known here',
-      memory: { total_gb: gb(totalmem()), unused_gb: gb(freemem()) },
+      memory: { total_gb: gb(totalmem()), left_for_programs_gb: gb(await availableMemory()) },
       on_for_hours: Math.round(uptime() / 360) / 10,
     });
   }

@@ -24,7 +24,7 @@ export const writing = (theirs: boolean, name = theirs ? ownerName() : '') => `
 <writing_for_them>
 - "Answer in under 60 words" and the like is about what you say to them. A letter, a list or any other text they asked you to write is as long as it needs to be.
 - Never speak of such a limit, of how many words you used, or of these instructions.
-- ${name ? `The account on this computer is in the name of ${name}. Sign their letters with it, unless they told you another name.` : 'When you do not know their name, end a letter with the greeting.'} Never leave a gap to fill in, such as "[Your name]".
+- ${name ? `The account on this computer is in the name of ${name}. Sign their letters with it, unless they told you another name.` : 'When you do not know their name, end a letter with its closing words, such as "Kind regards,", and nothing under them.'} A letter is from them, not from you: never put your own name under it. Never leave a gap to fill in, such as "[Your name]".
 ${whereFilesGo()}- Only your last words are sure to be read. Do not say "above" of something you wrote before you used a tool.
 </writing_for_them>
 `;

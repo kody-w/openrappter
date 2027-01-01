@@ -371,7 +371,7 @@ it('says how long this computer has been on, and how much memory it has', async 
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 12, 0), toFake: ['Date'] });
   try {
     const known = (facts: object) => new Map([['ThisComputer', { metadata: {}, execute: vi.fn().mockResolvedValue(JSON.stringify(facts)) } as unknown as BasicAgent]]);
-    const it = known({ on_for_hours: 49, memory: { total_gb: 17.2, unused_gb: 2 } });
+    const it = known({ on_for_hours: 49, memory: { total_gb: 17.2, left_for_programs_gb: 2 } });
     for (const words of ['how long has this computer been on?', 'How long has my mac been running', 'uptime', 'when was this computer last restarted?']) expect(await asked(words, it), words).toMatch(/^This computer has been on for about 2 days and 1 hour, since .*11:00/);
     expect(await asked('uptime', known({ on_for_hours: 0.5 }))).toContain('about 30 minutes, since');
     expect(await asked('uptime', known({ on_for_hours: 24 }))).toContain('about 1 day, since');

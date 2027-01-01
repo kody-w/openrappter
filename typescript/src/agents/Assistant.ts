@@ -24,6 +24,7 @@ import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js'
 import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
 import { asTheySaid } from '../gateway/app-words.js';
+import { withEarlier, writing } from './owner-name.js';
 import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
@@ -338,6 +339,7 @@ const now = learn.getLoadedAgents();
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     const circles = this.circling();
+    const earlier: string[] = []; // What it wrote before it used a tool: who waits for the whole answer has not seen that.
     let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
@@ -376,6 +378,7 @@ const now = learn.getLoadedAgents();
           content: response.content ?? '',
           tool_calls: response.tool_calls,
         });
+        earlier.push(response.content ?? '');
 
         // Execute each tool call
         for (const tc of response.tool_calls) {
@@ -384,7 +387,7 @@ const now = learn.getLoadedAgents();
         }
         if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
-        if (circles(response.tool_calls, history)) return await this.breakOff(history, add, signal, onDelta);
+        if (circles(response.tool_calls, history)) { const end = await this.breakOff(history, add, signal, onDelta); return { ...end, content: withEarlier(earlier, end.content) }; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -399,10 +402,11 @@ const now = learn.getLoadedAgents();
         history = this.keep(key, history, truncateHistory(history, 40));
       }
 
-      if (onDelta) onDelta(content);
+      const all = withEarlier(earlier, content);
+      if (onDelta) onDelta(all);
 
       return {
-        content,
+        content: all,
         agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
@@ -410,7 +414,7 @@ const now = learn.getLoadedAgents();
     // Max rounds exceeded — return whatever we have
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(lastAssistant?.content ?? '', key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -483,6 +487,7 @@ const now = learn.getLoadedAgents();
     let rounds = 0;
     let maxRounds = this.config.maxToolRounds ?? 10;
 
+    const earlier: string[] = []; // What it wrote before it used a tool: who waits for the whole answer has not seen that.
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     const circles = this.circling();
     while (rounds < maxRounds) {
@@ -561,6 +566,7 @@ const now = learn.getLoadedAgents();
           content: fullContent || '',
           tool_calls: assembledToolCalls,
         });
+        earlier.push(fullContent);
 
         if (fullContent.trim() && !fullContent.endsWith('\n') && assembledToolCalls.every(tc => this.opens(tc.function.name))) onDelta('\n'); // Nothing is shown of that, and what it says next is a new sentence.
         for (const [at, tc] of assembledToolCalls.entries()) {
@@ -568,7 +574,7 @@ const now = learn.getLoadedAgents();
           add(history, await this.executeToolCall(tc, signal, assembledToolCalls.slice(at + 1)));
         }
         if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
-        if (circles(assembledToolCalls, history)) return await this.breakOff(history, add, signal, onDelta);
+        if (circles(assembledToolCalls, history)) { const end = await this.breakOff(history, add, signal, onDelta); return { ...end, content: withEarlier(earlier, end.content) }; }
 
         continue;
       }
@@ -585,14 +591,14 @@ const now = learn.getLoadedAgents();
       }
 
       return {
-        content: fullContent,
+        content: withEarlier(earlier, fullContent), // Streamed already, and kept as the whole answer.
         agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(lastAssistant?.content ?? '', key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -899,7 +905,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${who}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${who}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${writing(!who && !forMember())}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

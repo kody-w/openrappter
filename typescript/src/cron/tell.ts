@@ -11,8 +11,10 @@ import type { CronEvent, CronJob } from './types.js';
  * who asked there. Only a job that was asked for in such a chat is told (`tell`): one of a guest's chat would carry what is the owner's out of the house.
  * One that goes wrong each morning isn't told each morning: the first time, the second with what happens now, then each seventh, and when it works again.
  */
-interface Told { wrong?: number; waits?: boolean; said?: string; at?: number; card?: string; /** The last fault that was told, and when. */ fault?: string; faultAt?: number }
+interface Told { wrong?: number; waits?: boolean; said?: string; at?: number; card?: string; /** The last fault that was told, and when. */ fault?: string; faultAt?: number; /** It was told that it goes on, and when that was last said. */ down?: boolean; downAt?: number }
 const DAY = 86_400_000;
+/** The same fault, also when it took 1002 ms this time and 998 the last. */
+const kind = (why: string) => why.replace(/\d+/g, '#').slice(0, 300);
 export const ways = { show: showHere, chat: putInChat, screen: onScreen };
 
 export class TellJobs {
@@ -38,21 +40,22 @@ export class TellJobs {
       return before.waits ? { next: before } : { title: `${name}: waits for an AI`, said: data.result, next: { ...before, waits: true } };
     }
     if (event.type === 'job:quiet') {
-      const next: Told = { ...before, wrong: 0, waits: false };
-      return (before.wrong ?? 0) > 1 ? { title: name, said: 'It works again. There is nothing to tell just now.', next } : { next };
+      const next: Told = { ...before, wrong: 0, waits: false, down: false };
+      return before.down ? { title: name, said: 'It works again. There is nothing to tell just now.', next } : { next };
     }
     if (event.type === 'job:error') {
       const wrong = (before.wrong ?? 0) + 1, next: Told = { ...before, wrong, waits: false };
       if (wrong > 2 && wrong % 7) return { next };
       const why = data.error?.trim() || 'It did not say why.';
       // One that comes and goes is not told each time it comes.
-      if (wrong === 1 && before.fault === why.slice(0, 300) && now - (before.faultAt ?? 0) < DAY / 2) return { next };
-      Object.assign(next, { fault: why.slice(0, 300), faultAt: now });
+      const last = wrong === 1 ? before.faultAt : wrong === 2 ? before.downAt : undefined;
+      if (last !== undefined && before.fault === kind(why) && now - last < DAY / 2) return { next };
+      Object.assign(next, { fault: kind(why), faultAt: now, ...(wrong > 1 ? { down: true, downAt: now } : {}) });
       return { title: `${name}: that did not work`, next, said: wrong === 1 ? why : `${why}\n\nIt has not worked ${wrong} times in a row. I try it again each time it is due, and tell you when it works again.` };
     }
     const result = readable(data.result ?? '').split('|||VOICE|||')[0].trim() || 'Done.', said = createHash('sha256').update(result).digest('hex');
-    const again = (before.wrong ?? 0) > 1;
-    const next: Told = { ...before, wrong: 0, waits: false, said, at: now };
+    const again = !!before.down;
+    const next: Told = { ...before, wrong: 0, waits: false, down: false, said, at: now };
     // The same words each morning are an answer each morning. Each five minutes they are not.
     if (!again && before.said === said && now - (before.at ?? 0) < DAY * 0.8) return { next: { ...next, at: before.at } };
     return { title: name, said: again ? `It works again.\n\n${result}` : result, next };

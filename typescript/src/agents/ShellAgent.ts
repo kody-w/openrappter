@@ -20,6 +20,7 @@ import { shellWords } from '../security/git-safety.js';
 import { put } from './taken-back.js';
 import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
+import { thereAgain } from './their-place.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
 
@@ -94,6 +95,7 @@ export class ShellAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
+    thereAgain();
     const { action, command, path: filePath } = this.meant(kwargs);
     const content = kwargs.content as string | undefined;
     const query = kwargs.query as string | undefined;

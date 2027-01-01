@@ -29,3 +29,9 @@ describe('the wish to have the agents organized', () => {
     for (const broken of ['oops', 'null', JSON.stringify({ status: 'error', message: 'x' })]) expect(toldOf('build', broken)).toBeUndefined();
   });
 });
+
+it('gets what the agents need when that is all they want', () => {
+  for (const s of ['get what my agents need', 'Please get the missing packages that my agents need.', 'install the packages my agents need to start']) expect(wished(s), s).toBe('mend');
+  for (const s of ['get what my agents need to book a flight', 'get what my team needs', 'what do my agents need?', 'do not get what my agents need']) expect(wished(s), s).toBeUndefined();
+  expect(toldOf('mend', JSON.stringify({ status: 'success', message: 'All your agents can start.' }))).toBe('All your agents can start.');
+});

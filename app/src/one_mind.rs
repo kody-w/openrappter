@@ -765,7 +765,7 @@ pub fn serve(door: &Arc<Door>, port: u16) -> std::io::Result<u16> {
     std::thread::spawn(move || for s in l.incoming().flatten() {
         if d.stopped.load(Ordering::SeqCst) { break; }
         let d = Arc::clone(&d);
-        std::thread::spawn(move || d.handle(s, port));
+        std::thread::spawn(move || crate::procs::and_hang_up(s, |s| d.handle(s, port)));
     });
     let d = Arc::clone(door);
     std::thread::spawn(move || { d.health(); });

@@ -943,7 +943,7 @@ pub fn serve_tcp_listener(sy: Arc<Synapse>, l: std::net::TcpListener, port: u16,
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             let (sy, fixed) = (Arc::clone(&sy), fixed.clone());
-            std::thread::spawn(move || handle(sy, s, Some(port), fixed, crate::synapse_wake::LOCAL_TCP));
+            std::thread::spawn(move || crate::procs::and_hang_up(s, |s| { handle(sy, s, Some(port), fixed, crate::synapse_wake::LOCAL_TCP); }));
         }
     });
 }

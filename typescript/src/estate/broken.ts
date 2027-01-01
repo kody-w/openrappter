@@ -82,5 +82,5 @@ export async function brokenWords(home: string): Promise<string> {
   const all = await broken(home).catch(() => []);
   // What is told here need not stand beside every answer (agents/python.ts).
   try { mkdirSync(join(home, 'estate'), { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'estate', 'told.json'), JSON.stringify(all.map(one => one.file))); } catch { /* Then it is said more often. */ }
-  return all.length ? `${all.length === 1 ? '1 agent' : `${all.length} agents`} cannot start yet, the others do not mind:\n${all.slice(0, 20).map(one => `  ${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('\n')}${all.length > 20 ? `\n  and ${all.length - 20} more` : ''}${all.some(one => one.lacks?.length) ? '\nTo get the packages they need: raptr estate mend' : ''}` : '';
+  return all.length ? `${all.length === 1 ? '1 agent' : `${all.length} agents`} cannot start yet, the others do not mind:\n${all.slice(0, 20).map(one => `  ${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('\n')}${all.length > 20 ? `\n  and ${all.length - 20} more` : ''}${all.some(one => one.lacks?.length) ? '\nTo get the packages they need, say: get what my agents need' : ''}` : '';
 }

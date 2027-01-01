@@ -28,7 +28,7 @@ beforeEach(async () => {
   server = createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }).on('end', () => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url?.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
-    asked.push(JSON.parse(body)); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...answers.shift() } }] }));
+    asked.push(JSON.parse(body)); if (answers[0] && 'down' in answers[0]) { answers.shift(); res.statusCode = 503; res.end('{}'); return; } res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...answers.shift() } }] }));
   }); });
   await new Promise<void>(r => { server.listen(0, '127.0.0.1', r); });
   Object.assign(process.env, { OPENRAPPTER_LOCAL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, OPENRAPPTER_LOCAL: 'only', OPENRAPPTER_HOME: dir, OPENRAPPTER_NEEDS_DIR: join(dir, 'needs') });
@@ -354,6 +354,8 @@ class Mail(BasicAgent):
     const { RappterManager } = await import('../gateway/rappter-manager.js'), manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))); await manager.loadSoul(soul); const kitchen = manager.getSoul('kitchen')!;
     answers.push({ content: 'B.' }, { content: 'C.' }); await kitchen.invoke('Make a recipe card for pancakes', { sessionId: 's' }); expect(last()).toContain('Title in capitals.');
     await kitchen.invoke('Make a recipe card for waffles', { sessionId: 's' }); expect(last()).toBe('Make a recipe card for waffles'); expect(JSON.stringify(asked.at(-1)!.messages).split('Title in capitals.')).toHaveLength(2);
+    answers.push({ down: true }, { down: true }, { down: true }); const gone = await kitchen.invoke('Make a recipe card for soup', { sessionId: 'f' }); expect(gone.result).toContain('No AI answers'); answers.length = 0; // The AI was away: that question is given back, and its skill with it.
+    answers.push({ content: 'D.' }); await kitchen.invoke('Make a recipe card for soup', { sessionId: 'f' }); expect(last()).toContain('Title in capitals.');
   });
 
   it('also to one that was made a moment ago, and says nothing of it where there is none', async () => {

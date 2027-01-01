@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const NAME = 'OpenRappter Files';
-let there = false;
+let there: string | undefined;
 /**
  * In a terminal, "letter.txt" lies in the folder somebody stands in. The gateway stands nowhere: it was started by the app or by the computer, in the root of
  * the disk or in a hidden folder, and a letter kept there is never found again. So it works in a folder of its own that they see beside their others: files,
@@ -12,8 +12,12 @@ let there = false;
  */
 export function workWhereTheyLook(home: string, theirs = homedir()): boolean {
   if (resolve(home) !== resolve(theirs, '.openrappter')) return false;
-  try { const folder = join(theirs, NAME); mkdirSync(folder, { recursive: true }); process.chdir(folder); return there = true; }
+  // Windows looks for a program in the working folder first, and here lie files of others: a gh.cmd among them would run by itself.
+  if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
+  try { const folder = join(theirs, NAME); mkdirSync(folder, { recursive: true }); process.chdir(folder); there = folder; return true; }
   catch (error) { console.error(`${NAME} could not be made, so files without a place stay where I was started:`, error); return false; }
 }
+/** They see the folder, so they may tidy it away or move it. Before each file and command it is there again. */
+export function thereAgain(): void { if (there) try { mkdirSync(there, { recursive: true }); process.chdir(there); } catch { /* What is done next says what is wrong. */ } }
 /** No path in it: that would name the account to whoever asks. */
 export const whereFilesGo = () => there ? `- A file made without a place they named lies in the folder "${NAME}" in the home folder. Tell them so in these words.\n` : '';

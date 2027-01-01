@@ -29,13 +29,15 @@ ${whereFilesGo()}- Only your last words are sure to be read. Do not say "above" 
 </writing_for_them>
 `;
 
-const bare = (text: string) => text.split(/\|\|\|[A-Z]+\|\|\|/)[0].trim(), words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-/** Most of its words stand in the other one: an earlier draft of the same. */
-const within = (a: string, b: string) => { const mine = [...words(a)], there = words(b); return b.includes(a) || mine.filter(w => there.has(w)).length >= mine.length * 0.7; };
-const plan = /^\W*(?:(?:my|the|here(?:'s| is) (?:my|the)) plan\b|plan:|let me\b|first\b|i(?:'ll| will|'m going to)\b|(?:mein )?plan\b|ich (?:werde|schaue)\b)/i;
-/** A letter that was written out before it was saved belongs to the answer; "Let me look that up", a plan, and a draft that came again do not. */
+const bare = (text: string) => text.split(/\|\|\|[A-Z][A-Z0-9_]*\|\|\|/)[0].trim(), words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+const top = (text: string) => text.split('\n')[0].trim().toLowerCase();
+/** An earlier draft of the same: to the same person, in mostly the same words. Two letters to two people are two. */
+const within = (a: string, b: string) => { const mine = [...words(a)], there = words(b); return b.includes(a) || b.toLowerCase().split('\n').some(line => line.trim() === top(a)) && mine.filter(w => there.has(w)).length >= mine.length * 0.7; };
+/** Nothing but what it means to do. With anything after it, it stays: too much is better than a lost letter. */
+const plan = (text: string) => !/\n\s*\n/.test(text) && /^\W*(?:(?:my|the|here(?:'s| is) (?:my|the)) plan\b|plan:|let me (?!know)|mein plan\b)/i.test(text);
+/** A letter that was written out before it was saved belongs to the answer; "Let me look that up" does not. */
 export function withEarlier(earlier: string[], last: string): string {
-  const all = earlier.map(bare), texts = all.filter((text, at) => (text.length >= 200 || text.split('\n').filter(line => line.trim()).length >= 4) && !plan.test(text)
+  const all = earlier.map(bare), texts = all.filter((text, at) => (text.length >= 200 || text.split('\n').filter(line => line.trim()).length >= 4) && !plan(text)
     && ![...all.slice(at + 1), last].some(later => within(text, later)));
   return [...texts, last].filter(Boolean).join('\n\n');
 }

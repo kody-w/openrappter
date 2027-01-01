@@ -17,5 +17,8 @@ it('keeps a letter that was written before it was saved, and no small talk', () 
   const other = 'Уважаемая госпожа Линд,\n\nотопление сломано.\n\nПожалуйста, почините.\n\nС уважением'; expect(withEarlier([other], 'Готово.')).toBe(`${other}\n\nГотово.`);
   expect(withEarlier(['My plan:\n1. look\n2. write\n3. save\n4. tell'], 'Done.')).toBe('Done.');
   expect(withEarlier([`${letter}|||TWIN|||x`], 'Saved.|||TWIN|||y')).toBe(`${letter}\n\nSaved.|||TWIN|||y`);
+  for (const text of [`I'll write the letter and save it.\n\n${letter}`, `Let me write that for you:\n\n${letter}`, letter.replace('the heating', 'First of all, thank you. The heating'), `First of all, thank you for the evening.\n\n${letter}`]) expect(withEarlier([text], 'Saved.')).toBe(`${text}\n\nSaved.`);
+  const ben = letter.replace('Ms Lind', 'Ben').replace('Monday', 'Friday'); expect(withEarlier([letter, ben], 'Both are saved.')).toBe(`${letter}\n\n${ben}\n\nBoth are saved.`);
+  expect(withEarlier([`${letter}|||MY_SENSE2|||x`], 'Saved.')).toBe(`${letter}\n\nSaved.`);
   expect(withEarlier(['I look at the calendar first.'], 'Nothing today.')).toBe('Nothing today.');
 });

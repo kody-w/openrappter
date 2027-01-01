@@ -193,14 +193,14 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
         }
     }
     if has(&["tidy up", "clean up", "free up"]) { return Some(("tidy", "tidy", json!({}))); }
+    if has(&["frozen", "is slow", "so slow", "running slow"]) { return Some(("tidy", "slow", json!({}))); }
+    if has(&["free help", "left this month", "usage left"]) { return Some(("tidy", "usage", json!({}))); }
     // To look from now on is more than to look once. Nothing here comes back by itself, so a single look may not answer as if it did.
-    if has(&["keep an eye", "keep watch", "keep track", "watch my disk", "watch the disk", "watch disk", "watch my free", "watch my computer", "guard my", "monitor ", "notify me", "alert me", "warn me", "warn when", "tell me when", "tell me as soon", "tell me once", "let me know when", "let me know as soon",
+    if has(&["keep an eye", "keep watch", "keep track", "watch my disk", "watch the disk", "watch disk", "watch my free", "watch my computer", "guard my", "monitor my", "notify me", "alert me", "warn me", "warn when", "tell me when", "tell me as soon", "let me know when", "let me know as soon",
              "let me know whether", "every day", "every morning", "every evening", "every night", "every hour", "every week", "each day", "each morning", "from now on"]) { return None; }
     if has(&["free space", "disk space", "space left", "room left", "how much space", "how much room"]) {
         return Some(("tidy", "health", json!({})));
     }
-    if has(&["frozen", "is slow", "so slow", "running slow"]) { return Some(("tidy", "slow", json!({}))); }
-    if has(&["free help", "left this month", "usage left"]) { return Some(("tidy", "usage", json!({}))); }
     None
 }
 

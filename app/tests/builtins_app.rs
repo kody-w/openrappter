@@ -24,7 +24,7 @@ fn built_ins_answer_with_no_account_and_one_yes_at_a_time() {
     let undone = answer(&oh, "Undo the change you made to tidy.").unwrap();
     assert!(undone.contains("back the way it came") && !oh.join("controllers/tidy/fit.json").exists(), "{undone}");
     assert!(answer(&oh, "Is this plain: You have 3 gigabytes free.").unwrap() == "That line is plain.");
-    for now in ["Tell me if I have enough free space for a 20 GB game", "Remind me how much free space I have"] { assert!(answer(&oh, now).unwrap().contains("gigabytes free"), "{now}"); }
+    for now in ["Tell me if I have enough free space for a 20 GB game", "Remind me how much free space I have", "Tell me once more how much free space I have"] { assert!(answer(&oh, now).unwrap().contains("gigabytes free"), "{now}"); }
     for from_now_on in ["Keep an eye on my disk space.", "watch my disk", "Tell me when there is less than 5 GB disk space left", "Notify me when disk space is low", "Check my disk space every day", "Monitor my disk space"] {
         assert!(answer(&oh, from_now_on).is_none(), "one look is no answer to: {from_now_on}");
     }

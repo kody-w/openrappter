@@ -45,22 +45,25 @@ jobs:
         working-directory: typescript
         run: npm test
 
-      # On a build machine `npm run build` leaves the control panel out (scripts/build-page.mjs). People get it with the package.
-      - name: The package has the page
+      # One file is packed, looked at and published. `npm publish` in the folder would build it anew (`prepare`), and on a build
+      # machine that leaves the control panel out (scripts/build-page.mjs): so the page would be missing, and nothing would say so.
+      - name: Pack it, with the page
         working-directory: typescript
+        env:
+          CI: ''
         run: |
-          npm run build:page
-          npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/pack.json"
-          node -e '
-            const files = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files.map(one => one.path);
-            for (const needs of ["dist/ui/index.html", "dist/index.js", "bin/openrappter.mjs"]) if (!files.includes(needs)) throw new Error(`The package lacks ${needs}`);
-            console.log(`${files.length} files, ${files.filter(one => one.startsWith("dist/ui/")).length} of them the page`);
-          ' "$RUNNER_TEMP/pack.json"
+          find ../organs -name __pycache__ -type d -prune -exec rm -rf {} +
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+          tar -tzf "$RUNNER_TEMP"/package/openrappter-*.tgz > "$RUNNER_TEMP/files.txt"
+          for needs in dist/ui/index.html dist/index.js bin/openrappter.mjs dist/lan/basic_agent.py dist/organs/hatch; do
+            grep -q "^package/$needs" "$RUNNER_TEMP/files.txt" || { echo "The package lacks $needs" >&2; exit 1; }
+          done
+          echo "$(wc -l < "$RUNNER_TEMP/files.txt") files, $(grep -c '^package/dist/ui/' "$RUNNER_TEMP/files.txt") of them the page"
 
       - name: Publish (dry run)
         if: inputs.dry_run == true
-        working-directory: typescript
-        run: npm publish --dry-run --provenance --access public
+        run: npm publish "$RUNNER_TEMP"/package/openrappter-*.tgz --dry-run --provenance --access public
 
       # The same tag makes the release page (release.yml). A number on npm can never be used again.
       - name: The tag names the version in the package
@@ -72,7 +75,19 @@ jobs:
           # The app carries the same number, or that release never comes (app/scripts/set-version.py).
           grep -q "^version = \"${TAG#v}\"$" app/Cargo.toml
 
+      # A number on npm is used up for good. So the release page comes first (release.yml, started by the same tag); when that fails, nothing is published here.
+      - name: The release is there
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for try in $(seq 1 90); do
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null | grep -qx false && exit 0
+            sleep 60
+          done
+          echo "No release $TAG after 90 minutes; not publishing." >&2; exit 1
+
       - name: Publish to npm
-        if: inputs.dry_run != true
-        working-directory: typescript
-        run: npm publish --provenance --access public
+        if: inputs.dry_run != true && github.ref_type == 'tag'
+        run: npm publish "$RUNNER_TEMP"/package/openrappter-*.tgz --provenance --access public

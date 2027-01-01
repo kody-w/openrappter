@@ -8,6 +8,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
 import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
+import { brokenWords } from '../estate/broken.js';
 import { build } from '../estate/build.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
@@ -123,6 +124,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     }),
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
+    broken: () => brokenWords(homeDir()),
     build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
     others: () => open(userInfo().homedir).map(one => one.label),
     joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); return kept(true) ? said : `${said}\nI could not write down that this is for those you add later too. For those: raptr connect`; },

@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { unchosen } from './python.js';
+import { brokenWords } from '../estate/broken.js';
 import { build, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { chosen, choose, everywhere } from '../estate/everywhere.js';
 import { search } from '../estate/find.js';
@@ -43,8 +44,8 @@ export class EstateAgent extends BasicAgent {
     if (action === 'build') {
       if (!p.rappters.length) return say('There is nothing here to make a rappter from.');
       return this.asked('build', 'Make these rappters?', `${this.summary(p, true)}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
-        const { rappters, changed } = build(home, p); writeMap(home, p);
-        return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''} The gateway knows new ones after its next start.`);
+        const { rappters, changed } = build(home, p); writeMap(home, p); const wrong = forMember() ? '' : await brokenWords(home);
+        return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''} The gateway knows new ones after its next start.${wrong ? `\n${wrong}` : ''}`);
       });
     }
     if (action === 'tidy') {

@@ -27,7 +27,7 @@ import {
 } from './copilot-token.js';
 import { ModelClosedError } from './model-closed.js';
 import { noteClosed, noteOpen } from './closed-note.js';
-import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
+import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, NO_SIGN_IN, type LocalModelOptions } from './local-model.js';
 import { localSettings } from './local-settings.js';
 import { chatClaude, claudeModel, readyClaude, streamClaude } from './claude-code.js';
 
@@ -399,7 +399,8 @@ export class CopilotProvider implements LLMProvider {
       } catch (error) {
         const why = local && !options.signal?.aborted && cloudIsOut(error);
         if (!why) throw error;
-        if (!out) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
+        // Who never signed in has only the local one, and need not hear it with each question.
+        if (!out && why !== NO_SIGN_IN) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
         this.out = out = { why, until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
       }
     }

@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
@@ -224,10 +224,15 @@ const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();
 /** What came with OpenRappter and has its place taken by a file, to come back when that file goes. */
 const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 
+/** What the look of estate/broken.ts told of this very file. Every other reason shows only when one is started, so it is told then. */
+const toldOnce = (file: string, why: string) => { try { return wasFound.test(why) && (JSON.parse(readFileSync(join(homeDir(), 'estate', 'told.json'), 'utf8')) as unknown[]).includes(file.slice(homeDir().length + 1)); } catch { return false; } };
+const wasFound = /^(?:SyntaxError|IndentationError|TabError)\b|^it needs the Python packages? /;
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
 function aside(file: string, why: string) {
-  if (setAside.get(file) !== why) console.warn(`${basename(file)} is not used: ${why}.`);
+  // What was told when the rappter was made, and is once a week, does not stand beside every answer.
+  const told = process.stderr.isTTY && toldOnce(file, why) && file.startsWith(join(homeDir(), 'rappters') + sep);
+  if (setAside.get(file) !== why && !told) console.warn(`${basename(file)} is not used: ${why}.`);
   setAside.set(file, why);
 }
 

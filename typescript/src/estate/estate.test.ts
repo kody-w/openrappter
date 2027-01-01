@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
+import { fitting, rappters } from '../agents/RappterAgent.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -38,6 +39,51 @@ it('finds agents and skills, and leaves out copies, builds, tests, links and wha
   expect(p.search).toMatchObject({ copies: 1, whole: true }); expect(p.search.private).toHaveLength(1);
   expect(p.rappters.map(r => [r.id, r.agents.length, r.skills.length]).sort()).toEqual([['maker', 1, 0], ['organizer', 0, 1]]);
   expect(told(p)).toContain('may hold a password'); expect(existsSync(home)).toBe(false);
+});
+
+it('finds an agent whatever its file is called, and gives its copy a name that a Brainstem loads', async () => {
+  const tip = agent('TipAgent', 'Works out the tip');
+  for (const file of ['tip_agent.py', 'tip_agent (1).py', 'tip_agent(2).py', 'tip_agent copy.py', 'tip_agent copy 2.py', 'tip_agent 3.py', 'tip_agent - Copy (2).py']) put(`Downloads/${file}`, tip);
+  put('garden/agent.py', agent('HousePlantsAgent', 'Says when to water')); put('tides/agent.py', agent('Agent', 'Knows the tide'));
+  put('work/BirthdayAgent.py', agent('BirthdayAgent', 'Knows the birthdays')); put('work/RSSNewsAgent.py', agent('RSSNewsAgent', 'x'));
+  put('work/BasicAgent.py', agent('BasicAgent', 'x')); put('work/agent copy of mine.py', tip); put('other/agent.py', '# no agent at all'); put('work/TestAgent_notes.py', tip);
+  const p = await look(), names = p.search.found.map(f => f.name);
+  expect(names.filter(n => n === 'tip_agent')).toHaveLength(7); expect(p.search.copies).toBe(6);
+  expect([...new Set(names)].sort()).toEqual(['birthday_agent', 'house_plants_agent', 'rss_news_agent', 'tides_agent', 'tip_agent']);
+  build(home, p);
+  const has = p.rappters.flatMap(r => readdirSync(join(home, 'rappters', r.id, 'agents'))).sort();
+  expect(has).toEqual(['birthday_agent.py', 'house_plants_agent.py', 'rss_news_agent.py', 'tides_agent.py', 'tip_agent.py']);
+});
+
+it('keeps different agents apart, prefers the one that is called so, and tidies nothing that a script can import', async () => {
+  const plain = (what: string) => agent('Agent', what);
+  put('tides/src/agent.py', plain('tides')); put('bees/src/agents/agent.py', plain('bees')); put('Café Mitte/2025/agent.py', plain('coffee')); put('7/agent.py', plain('seven')); put('8/agent.py', plain('eight'));
+  put('invoices/invoice_agent.py', agent('InvoiceAgent', 'mine'), 1); put('tutorial/agent.py', agent('InvoiceAgent', 'a lesson'), 9);
+  const tip = agent('TipAgent', 'Works out the tip'), script = put('Desktop/TipAgent.py', tip), copy = put('Desktop/rate_agent (1).py', agent('RateAgent', 'Rates')); put('work/rate_agent.py', agent('RateAgent', 'Rates')); put('work/tip_agent.py', tip);
+  const p = await look(), names = p.rappters.flatMap(r => r.agents.map(f => f.name)).sort();
+  expect(names.filter(n => !/^agent_[\da-f]{8}_agent$/.test(n))).toEqual(['bees_agent', 'cafe_mitte_agent', 'invoice_agent', 'rate_agent', 'tides_agent', 'tip_agent']); expect(names).toHaveLength(8);
+  expect(p.rappters.flatMap(r => r.agents).find(f => f.name === 'invoice_agent')!.description).toBe('mine');
+  expect(p.tidy.map(f => f.path)).toEqual([copy]); expect(existsSync(script)).toBe(true);
+});
+
+it('takes the own file before one of another computer, also when only its name was made, and finds every way to write a name', async () => {
+  put('a/WeatherAgent.py', agent('WeatherAgent', 'mine')); put('b/SQLAgent.py', agent('SQLAgent', 'sql')); put('crm/Agent.py', agent('Agent', 'customers'));
+  put('Downloads/agent.py', agent('Agent', 'one')); put('Downloads/agent (1).py', agent('Agent', 'two'));
+  const s = await search(root, { skip: [home], home: root }), own = s.found.find(f => f.name === 'weather_agent')!;
+  expect(s.found.map(f => f.name).filter(n => !/^agent_[\da-f]{8}_agent$/.test(n)).sort()).toEqual(['crm_agent', 'sql_agent', 'weather_agent']); expect(new Set(s.found.map(f => f.name)).size).toBe(5);
+  const p = plan({ ...s, found: [{ ...own, derived: undefined, path: '/there/weather_agent.py', on: 'studio', sha256: 'f'.repeat(64), changed: 1 }, ...s.found] });
+  expect(p.rappters.flatMap(r => r.agents).find(f => f.name === 'weather_agent')!.path).toBe(own.path);
+});
+
+it('knows by its words which agent or skill a question is for, and lets small talk be', async () => {
+  put('a/tip_agent.py', agent('TipAgent', 'Works out the tip for a restaurant bill')); put('b/agent.py', agent('PlantsAgent', 'Says how often a house plant needs water'));
+  put('c/stock_agent.py', agent('StockAgent', 'Counts bolts')); put('d/report_agent.py', agent('ReportAgent', 'Reads a table'));
+  put('.claude/skills/thank-you-note/SKILL.md', '---\nname: thank-you-note\ndescription: Write a short note after a gift\n---\nx');
+  build(home, await look());
+  const first = (question: string) => fitting(question, rappters(home)).map(it => it.name);
+  expect(first('What is the tip for a bill of 50?')).toEqual(['tip']); expect(first('how often does my cactus need watering')).toEqual(['plants']);
+  expect(first('a thank-you note to Ada')).toEqual(['thank-you-note']); expect(first('two reports please')).toEqual(['report']);
+  for (const other of ['hello', 'thanks', 'fix the failing test', 'what can you do for me?', 'house', '', '___']) expect(first(other)).toEqual([]);
 });
 
 it('takes the newest version, and touches none of them', async () => {

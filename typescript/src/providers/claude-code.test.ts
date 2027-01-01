@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { byItself } from '../gateway/elsewhere.js';
 import { askedIn } from '../gateway/reminders.js';
 import { CopilotProvider } from './copilot.js';
-import { asClaude, asked, atTerminal, claudeModel, nobodyWaits, readyClaude, sayOf } from './claude-code.js';
+import { asClaude, asked, askedWithPictures, atTerminal, claudeModel, nobodyWaits, readyClaude, sayOf } from './claude-code.js';
 import type { Message, StreamDelta, Tool } from './types.js';
 
 let dir: string;
@@ -112,6 +112,14 @@ it.skipIf(windows)('the next one stands ready, was told nothing, and goes when n
   expect(given().stdin).toContain('second'); expect(given().stdin).not.toContain('first'); await vi.waitFor(() => { expect(starts()).toHaveLength(3); expect(alive(second)).toBe(false); }, { timeout: 5000 });
   await all([{ role: 'system', content: 'Be brief' }, { role: 'user', content: 'third' }]); expect(given().system).toContain('Be brief'); // Told something else, it is another one.
   await vi.waitFor(() => { expect(starts()).toHaveLength(5); }, { timeout: 5000 }); nobodyWaits(); await vi.waitFor(() => { expect(starts().filter(alive)).toEqual([]); }, { timeout: 5000 });
+});
+
+it('shows the pictures that went along, each where it belongs, and leaves out the oldest for want of room', () => {
+  const png = (data: string) => ({ type: 'image/png' as const, data }), seen = askedWithPictures([{ role: 'user', content: 'one', images: [png('AAA'), png('BBB')] }, { role: 'assistant', content: 'yes' }, { role: 'user', content: 'two', images: [png('CCC')] }]) as { type: string; text?: string; source?: { data: string } }[];
+  expect(seen.flatMap(one => one.source ? [one.source.data] : [])).toEqual(['AAA', 'BBB', 'CCC']); expect(seen[0].text).toMatch(/one.*Picture 1 .*Picture 2 [\s\S]*two.*Picture 3 /); expect(seen[0].text).not.toContain('AAA'); expect(seen[5].text).toBe('Picture 3:');
+  const long = 'x'.repeat(15_000_000), less = askedWithPictures([{ role: 'user', content: 'old', images: [png(long)] }, { role: 'user', content: 'new', images: [png(long)] }]) as typeof seen;
+  expect(less.filter(one => one.type === 'image')).toHaveLength(1); expect(less[0].text).toMatch(/old.*left out for want of room[\s\S]*new.*Picture 1 /);
+  expect(askedWithPictures([{ role: 'user', content: 'none' }])).toBe(asked([{ role: 'user', content: 'none' }]));
 });
 
 it.skipIf(windows)('stands ready before the question is there, is not told what is being written, and only for the person at the terminal', async () => {

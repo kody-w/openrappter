@@ -6,6 +6,13 @@ export type Did = 'send' | 'stop' | 'leave' | 'redraw' | undefined;
 /** What the person runs, and not the AI: `!ls` or `/help`. A path is no command. */
 export const isCommand = (text: string) => text[0] === '!' || (text[0] === '/' && !/^\/\S*\//.test(text));
 
+/** Nothing but names with an @. Straight through, one after the other: a pasted text can hold thousands of them. */
+function onlyNames(text: string): boolean {
+  const one = /\s*@(?:"[^"\n]+"|[^\s"]\S*)(?=\s|$)/y, all = text.trimEnd();
+  do if (!one.test(all)) return false; while (one.lastIndex < all.length);
+  return true;
+}
+
 /** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
 export class Line {
   /** One entry for each character as a person sees it. */
@@ -21,7 +28,7 @@ export class Line {
   /** How what was sent looked in the line. */
   private readonly asShown = new Map<string, string[]>();
   /** `earlier`: what the AI was asked in sessions before. One that would be a command now stands there as a paste does, for it was none. Only /init is kept as it was typed, and does the same again. */
-  constructor(private readonly earlier: string[] = []) {
+  constructor(private readonly earlier: string[] = [], /** What a paste stands for. */ private readonly meant = (text: string, _before: string) => text) {
     for (const text of earlier) if (isCommand(text.trim()) && !/^\/init(?: [^\n]{0,200})?$/.test(text.trim())) this.asShown.set(text, [this.fold(text)]);
   }
 
@@ -29,6 +36,19 @@ export class Line {
   set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; this.pastes = this.heldBefore(text); }
   /** It begins with a long paste: so what that begins with was not typed, and cannot be seen. */
   get pastedFirst() { return this.folded.has(this.text.find(one => one.trim()) ?? ''); }
+  /** Without what was pasted, unless that is nothing but names: only what is written here names a file. */
+  get written() {
+    let left = this.text.map(one => this.folded.has(one) ? ' ' : one).join('');
+    const held = this.pastes.filter(one => /(?:^|\s)@/.test(one) && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
+    for (const one of held) if (!names.includes(one) && !this.isFolded(one)) {
+      if (!left.includes(one)) return names.filter(name => left.includes(name.trim())).join(' '); // It was changed, and nobody can tell it from the rest any more.
+      left = left.replaceAll(one, ' ');
+    }
+    return left;
+  }
+  private isFolded(text: string) { return this.text.some(one => this.folded.get(one) === text); }
+  /** Sent in a session before: how much of it was pasted, nobody knows any more. */
+  private readonly unsure = new Set<string>();
   /** What stands before the cursor. */
   get before() { return this.text.slice(0, this.at).join(''); }
   /** What was sent before and holds these words, the newest first. */
@@ -39,7 +59,7 @@ export class Line {
   private pastes: string[] = [];
   private killedPastes: string[] = [];
   private readonly sentPastes = new Map<string, string[]>();
-  private heldBefore(text: string): string[] { return /^\s*(?:\/\S*)?\s*$/.test(text) ? [] : this.sentPastes.get(text.trim()) ?? [text]; } // Of a session before nobody knows any more.
+  private heldBefore(text: string): string[] { return /^(?:\/\S*)?$/.test(text.trim()) ? [] : this.sentPastes.get(text.trim()) ?? (this.unsure.add(text), [text]); } // Of a session before nobody knows any more.
   /** What of a line that was sent the person typed, and what was pasted. A line whose paste was changed is all pasted: nobody can tell any more. */
   typedIn(said: string): { typed: string; pasted: string[] } {
     let typed = said.trim(); const held = this.sentPastes.get(typed) ?? [], pasted = [...new Set(held)].map(one => one.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -48,7 +68,7 @@ export class Line {
   }
   private paste(text: string) {
     if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
-    this.pastes = [...this.pastes, text];
+    this.unsure.delete(text); this.pastes = [...this.pastes, text];
   }
   private fold(text: string): string {
     const lines = text.split('\n').length;
@@ -99,7 +119,7 @@ export class Line {
 
   key(typed: string | undefined, key: Key): Did {
     if (key.name === 'paste-start') { this.pasting = ''; return undefined; }
-    if (key.name === 'paste-end') { this.paste((this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')); this.pasting = undefined; return 'redraw'; }
+    if (key.name === 'paste-end') { const text = (this.pasting ?? '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''), meant = this.meant(text, this.before); if (meant === text) this.paste(text); else { this.insert(meant); this.pastes = [...this.pastes, meant]; } this.pasting = undefined; return 'redraw'; }
     if (this.pasting !== undefined) { this.pasting += key.sequence ?? typed ?? ''; return undefined; } // Enter in a paste sends nothing.
     const { name, ctrl, meta } = key;
     if (name === 'return' && !meta && !key.shift) {

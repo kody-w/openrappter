@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { withoutPictures } from './messages.js';
 import type { ChatOptions, Message, ProviderResponse, StreamDelta, Tool, ToolCall } from './types.js';
 
 const MARK = 'claude:';
@@ -35,6 +36,17 @@ const asObject = (text: string): unknown => { try { return JSON.parse(text) as u
 export function asked(messages: Message[]): string {
   const rest = messages.filter(one => one.role !== 'system');
   return `The conversation so far, a message on each line. Go on from the last one.\n${rest.map(({ role, content, tool_calls, tool_call_id }) => JSON.stringify({ role, content, ...(tool_calls ? { tool_calls: tool_calls.map(call => ({ id: call.id, name: call.function.name, arguments: asObject(call.function.arguments) })) } : {}), ...(tool_call_id ? { result_of: tool_call_id } : {}) }).replaceAll('@', '\\u0040')).join('\n')}`;
+}
+
+const ROOM = 20_000_000;
+/** The same with the pictures that went along, each named where it belongs. The newest first, as long as there is room. */
+export function askedWithPictures(messages: Message[]): string | object[] {
+  let room = ROOM; const keep = new Set<Message>();
+  for (const one of [...messages].reverse()) if (one.images?.length && (room -= one.images.reduce((sum, { data }) => sum + data.length, 0)) >= 0) keep.add(one);
+  const blocks: object[] = [];
+  const told = withoutPictures(messages, 'had to be left out for want of room', one => keep.has(one)).map(one => !one.images?.length ? one : { ...one, content: `${one.content}\n${one.images.map(({ type, data }) => {
+    blocks.push({ type: 'text', text: `Picture ${blocks.length / 2 + 1}:` }, { type: 'image', source: { type: 'base64', media_type: type, data } }); return `[Picture ${blocks.length / 2} went along here: you see it below.]`; }).join('\n')}` });
+  return blocks.length ? [{ type: 'text', text: asked(told) }, ...blocks] : asked(told);
 }
 
 /** What stands in `say` so far, of JSON that is still coming in. */
@@ -127,7 +139,7 @@ export async function* streamClaude(messages: Message[], options: ChatOptions = 
     const { child } = mine;
     const stop = () => { child.kill('SIGTERM'); };
     options.signal?.addEventListener('abort', stop, { once: true });
-    child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content: asked(messages) } })}\n`);
+    child.stdin.end(`${JSON.stringify({ type: 'user', message: { role: 'user', content: askedWithPictures(messages) } })}\n`);
     let json = '', told = '', last: Line | undefined;
     try {
       for await (const text of createInterface({ input: child.stdout })) {

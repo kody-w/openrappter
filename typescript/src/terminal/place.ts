@@ -52,13 +52,23 @@ function beginning(path: string): string {
   try { return new StringDecoder('utf8').write(bytes.subarray(0, readSync(file, bytes, 0, bytes.length, 0))); } finally { closeSync(file); }
 }
 
-/** The files somebody names with an @, as part of the question. */
-export function withFiles(text: string, cwd = process.cwd()): { text: string; read: string[] } {
+/** The files somebody names with an @. */
+/** Without the stops a sentence ends with. */
+function withoutStops(name: string): string { let end = name.length; while (end && '.,;:?!)'.includes(name[end - 1])) end--; return name.slice(0, end); }
+export function named(text: string, cwd = process.cwd()): string[] {
+  const all = new Set<string>();
+  for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
+    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, withoutStops(name)].map(one => resolve(cwd, one)).find(one => existsSync(one));
+    if (path) all.add(path);
+  }
+  return [...all];
+}
+
+/** What stands in them, as part of the question. `written`: what the person wrote of it, for a name in a pasted text was not theirs. */
+export function withFiles(text: string, cwd = process.cwd(), written = text): { text: string; read: string[] } {
   const read: string[] = [];
   let more = '';
-  for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
-    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, name.replace(/[.,;:?!)]+$/, '')].map(one => resolve(cwd, one)).find(one => existsSync(one));
-    if (!path || read.includes(path)) continue;
+  for (const path of named(written, cwd)) {
     try {
       const it = statSync(path), body = it.isDirectory() ? readdirSync(path).sort().slice(0, 200).join('\n') : it.isFile() ? beginning(path) : '\0'; // A pipe or a device could keep it waiting for ever.
       if (body.includes('\0')) continue; // No text.

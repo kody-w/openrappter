@@ -615,6 +615,8 @@ pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_ag
 pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents/long_job_agent.py"));
 /// Look something up: read a page, or search the web (look_up.rs).
 pub const WEB: (&str, &str) = ("web_agent.py", include_str!("../agents/web_agent.py"));
+/// Where is it, and what does it say: their own files, by the words in them. They are asked once before it runs (synapse/worker.py).
+pub const FIND: (&str, &str) = ("find_agent.py", include_str!("../agents/find_agent.py"));
 /// Read a file the person handed over: a PDF, a photo, a Word or Excel file (given.rs).
 pub const READ_FILE: (&str, &str) = ("read_file_agent.py", include_str!("../agents/read_file_agent.py"));
 /// Propose where files go; the person says yes in the window (filing.rs).

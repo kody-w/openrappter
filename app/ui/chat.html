@@ -153,12 +153,13 @@ button.nest:focus-visible { outline: 2px solid var(--focus); outline-offset: 10p
 .from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
-.box h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.box h3 { margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .box p { margin: 0; white-space: pre-wrap; }
 .from.each { flex-direction: column; align-items: flex-start; } .from .one { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .box.letter p { white-space: pre-wrap; }
 .box.letter { margin-top: 10px; align-self: stretch; } .box.letter p { font-size: 15px; overflow-wrap: anywhere; }
 .box .preview { color: var(--muted); font-size: 14px; }
+.asks .whole-why { max-height: 34vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .box.asks { border-color: var(--asks); box-shadow: inset 4px 0 0 var(--asks); }
 #askMore { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; } #askMore:empty { display: none; }
 .box.wrong { box-shadow: inset 4px 0 0 var(--asks); }
@@ -1408,7 +1409,7 @@ body.dragging #drop { display: grid; }
     var more = n.more ? (n.more === 1 ? "One more question" : n.more + " more questions") + " after this one." : "", same = JSON.stringify([n.id, n.line, n.why, n.options]);
     if (same === drawnAsk) { $("askMore").textContent = more; return; }
     drawnAsk = same;
-    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: hidePaths(n.line) }), n.why ? el("p", { cls: "preview", text: clip(hidePaths(n.why), 5, 420) }) : null,
+    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: n.line }), n.why ? el("p", { cls: "preview whole-why", tabindex: "0", text: n.why }) : null,   // whole, and with its places: they say yes to what stands here
       el("div", { cls: "row" }, (n.options || []).map(function (o, i) { return btn(o, function () {
         if (performance.now() - cardCame.at < 500) return;
         // One press, one answer. A card that stays after it, as while they sign in on GitHub, can be pressed again.

@@ -17,6 +17,7 @@ import { homeDir } from '../lan/peers.js';
 import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
 
 const LONGEST_MS = 90_000;
+const n = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`;
 export class EstateAgent extends BasicAgent {
   private readonly session = new ApprovalSession();
   constructor(private readonly root = homedir()) {
@@ -64,8 +65,8 @@ export class EstateAgent extends BasicAgent {
     // That a real one lies here is for its own person only.
     const keys = onCard || forMember() || elsewhere() ? '' : tellKeys(p.search.keys ?? []);
     const s = p.search, unique = p.rappters.reduce((n, r) => n + r.agents.length + r.skills.length, 0);
-    return [`${s.found.length} agents and skills, ${s.copies} of them exact copies and ${p.older.length} other versions: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
-      ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${r.agents.length} agents, ${r.skills.length} skills`)),
+    return [`${s.found.length} agents and skills, ${[...(s.copies ? [`${s.copies} of them exact ${s.copies === 1 ? 'copy' : 'copies'}`] : []), ...(p.older.length ? [`${n(p.older.length, 'other version')}`] : [])].join(' and ') || 'no copies'}: ${unique} different ones.${s.whole ? '' : ' It stopped before it had seen everything.'}`,
+      ...(forMember() ? [`They make ${p.rappters.length} rappters.`] : p.rappters.map(r => `- ${r.emoji} ${r.name}: ${[...(r.agents.length ? [n(r.agents.length, 'agent')] : []), ...(r.skills.length ? [n(r.skills.length, 'skill')] : [])].join(' and ')}`)),
       ...(p.rappters.some(r => [...r.agents, ...r.skills].some(f => f.on)) ? [`${p.rappters.flatMap(r => [...r.agents, ...r.skills]).filter(f => f.on).length} of them came from your other computers. As part of a rappter they can run here.`] : []),
       ...(s.private.length ? [`${s.private.length} may hold a password or a key and are left out.`] : []),
       ...(keys ? [keys] : [])].join('\n');

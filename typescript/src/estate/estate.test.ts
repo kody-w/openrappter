@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
 import { downloadsOnWindows, isMade, search } from './find.js';
 import { fitting, rappters } from '../agents/RappterAgent.js';
+import { choose, chosen } from './everywhere.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -299,6 +300,32 @@ it('what lies only in Downloads stays out where nobody looks at the plan, until 
   expect(names(all)).toEqual(['bill_agent', 'film_agent']); const calm = withoutDownloads(home, all); expect(names(calm)).toEqual(['film_agent']); expect(calm.left).toBe(1);
   build(home, plan(all)); expect(names(withoutDownloads(home, all))).toEqual(['bill_agent', 'film_agent']); // Built with the person looking on: chosen.
   put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice', '# newer\n'), 9); const newer = withoutDownloads(home, await search(root, { skip: [home], home: root })); expect(newer.left).toBe(1); expect(names(newer)).toEqual(['bill_agent', 'film_agent']);
+});
+it('the same file in Downloads, where its name would be another, neither comes beside it nor back after it was taken out', async () => {
+  const same = agent('', 'Waters the plants').replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('work/garden/agent.py', same, 9); put('Downloads/garden-main/agent.py', same, 1);
+  const has = () => readdirSync(join(home, 'rappters')).flatMap(id => readdirSync(join(home, 'rappters', id, 'agents'))).sort(), again = async () => plan(withoutDownloads(home, await look().then(p => p.search)));
+  build(home, await again(), new Date(1), true); expect(has()).toEqual(['garden_agent.py']);
+  rmSync(join(root, 'work/garden'), { recursive: true }); build(home, await again(), new Date(2), true); expect(has()).toEqual(['garden_agent.py']);
+  const [id] = readdirSync(join(home, 'rappters')); rmSync(join(home, 'rappters', id, 'agents/garden_agent.py')); build(home, await again(), new Date(3), true); expect(has()).toEqual([]);
+});
+it('no agent is called after a folder for downloads, whatever that is called', async () => {
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/Descargas"\n');
+  const bare = (words: string) => agent('', words).replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('Descargas/agent.py', bare('one')); put('Descargas/agent (1).py', bare('two')); put('Descargas/garden/agent.py', bare('three'));
+  const names = (await look()).search.found.map(f => f.name).sort(); expect(names).toHaveLength(3); expect(new Set(names).size).toBe(3); expect(names.join()).not.toContain('descargas'); expect(names).toContain('garden_agent');
+});
+it('asked in a chat to make rappters, it says what it leaves out: downloads nobody chose, and what the person removed', async () => {
+  vi.stubEnv('OPENRAPPTER_HOME', home); mkdirSync(home, { recursive: true });
+  try {
+    const estate = new EstateAgent(root), ask = async (action: string) => (JSON.parse(await estate.perform({ action })) as { message: string }).message, made = () => readdirSync(join(home, 'rappters')).sort();
+    put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); expect(await ask('build')).toMatch(/nothing here[\s\S]*1 more lies in Downloads/); expect(await listOpen()).toEqual([]);
+    put('work/film_agent.py', agent('Film', 'Makes a video')); put('work/mail_agent.py', agent('Mail', 'Sorts the e-mail'));
+    const go = async () => { await ask('build'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); return { card: JSON.stringify(card), said: await ask('build') }; };
+    const first = await go(); expect(first.card).toContain('1 more lies in Downloads'); expect(made()).toEqual(['maker', 'organizer']);
+    rmSync(join(home, 'rappters/maker'), { recursive: true }); rmSync(join(home, 'souls/maker.json')); put('work/post_agent.py', agent('Post', 'Sorts the e-mail too'));
+    const second = await go(); expect(second.card).toContain('Maker you removed, so it stays out'); expect(second.said).not.toContain('Maker'); expect(made()).toEqual(['organizer']);
+    choose(home, { keep: true }); for (let i = 0; i < 3; i++) { await ask('undo'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); await ask('undo'); } expect(chosen(home).keep).toBe(false);
+    choose(home, { keep: true }); await ask('undo'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); expect(await ask('undo')).toBe('There is nothing to take back. It no longer keeps itself in order.'); expect(chosen(home).keep).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });
 it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
   const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);

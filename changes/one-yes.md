@@ -6,3 +6,4 @@
 - Setting up makes no rappters from a look that ran out of time, and does not bring back those you removed.
 - An undo no longer leaves empty folders of rooms behind, and stops the sorting also when there was nothing to take back.
 - On Linux without a systemd of your own, a failed `raptr gateway autostart on` no longer leaves a file behind that looks as if it were on, and `off` takes away one that is there.
+- Asked in the chat or on the app's first card to organize your agents, OpenRappter now says how many lie only in Downloads and leaves them out until you choose them, and a rappter that you removed stays removed.

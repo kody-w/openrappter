@@ -59,7 +59,7 @@ const plainFolder = /^(?:\W*|\d[\d\W_]*|src|source|code|main|app|lib|python|py|a
 const asName = (folder: string) => folder.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z\d]+/g, '_').replace(/^[\d_]+|_+$/g, '');
 /** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies.
  *  `derived`: its file is not called so, the name was made from what stands in it or from where it lies. */
-function agentName(path: string, text?: string, home = userInfo().homedir): { name: string; derived?: true } | undefined {
+function agentName(path: string, text?: string, home = userInfo().homedir, /** Whether what lies there is a download. */ isDownload: (path: string) => boolean = () => false): { name: string; derived?: true } | undefined {
   let stem = basename(path, '.py');
   while (copyMark.test(stem)) stem = stem.replace(copyMark, '');
   if (proper.test(stem)) return { name: stem };
@@ -68,12 +68,12 @@ function agentName(path: string, text?: string, home = userInfo().homedir): { na
   if (text === undefined || camel) return { name: camel ? snake(stem) : 'nameless_agent', derived: true };
   const inIt = /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? '';
   let name = /^_*(?:My)?_*Agent$/i.test(inIt) ? '' : snake(inIt);
-  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at; at = dirname(at)) if (!plainFolder.test(basename(at))) { name = snake(asName(basename(at))); break; }
+  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at; at = dirname(at)) if (!plainFolder.test(basename(at)) && !(isDownload(join(at, '_')) && !isDownload(at))) { name = snake(asName(basename(at))); break; }
   return { name: proper.test(name) ? name : `agent_${hash(Buffer.from(text)).slice(0, 8)}_agent`, derived: true };
 }
 
-function about(kind: Kind, path: string, text: string, home?: string) {
-  if (kind === 'agent') return { ...agentName(path, text, home) ?? { name: basename(path, '.py') }, description: quoted(text, 'description'), category: quoted(text, 'category') };
+function about(kind: Kind, path: string, text: string, home?: string, isDownload?: (path: string) => boolean) {
+  if (kind === 'agent') return { ...agentName(path, text, home, isDownload) ?? { name: basename(path, '.py') }, description: quoted(text, 'description'), category: quoted(text, 'category') };
   const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
@@ -143,7 +143,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
         for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
         if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
-        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text, home), downloaded: downloaded(path), loose: loose.has(dir), project: project(dir) });
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text, home, downloaded), downloaded: downloaded(path), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };

@@ -127,8 +127,11 @@ function made(home: string) {
 }
 /** Without what only lies in Downloads: it may be somebody else's, so what is done without a look by the person leaves it out. What they built from before stays. */
 export function withoutDownloads(home: string, s: Search): Search {
-  const known = new Set([...made(home).files.values(), ...s.found.filter(f => !f.downloaded).map(f => f.sha256)]), found = s.found.filter(f => !f.downloaded || known.has(f.sha256));
-  return { ...s, found, left: new Set(s.found.filter(f => !found.includes(f)).map(f => `${f.kind}:${f.sha256}`)).size };
+  // One that also lies elsewhere is a copy of that, and under another name it would be there twice.
+  const before = new Set(made(home).files.values()), own = new Map<string, Set<string>>(), of = (f: Found) => `${f.kind}:${f.sha256}`;
+  for (const f of s.found) if (!f.downloaded) own.set(of(f), (own.get(of(f)) ?? new Set()).add(f.name));
+  const found = s.found.filter(f => !f.downloaded || (own.get(of(f))?.has(f.name) ?? before.has(f.sha256)));
+  return { ...s, found, left: new Set(s.found.filter(f => f.downloaded && !own.has(of(f)) && !before.has(f.sha256)).map(of)).size };
 }
 /** The rappter of this theme: its own name, or the next free one where the person has a rappter called so. */
 function idIn(home: string, theme: string) {
@@ -138,6 +141,8 @@ function idIn(home: string, theme: string) {
     try { if ((JSON.parse(readFileSync(file, 'utf8')) as RappterSoulConfig).agentsDir === join(home, 'rappters', id, 'agents')) return id; } catch { /* Not one of these. */ }
   }
 }
+/** Which of these the person removed after an earlier build. By itself none of them is made again. */
+export const removedBefore = (home: string, p: Plan) => { const { away } = made(home); return p.rappters.filter(r => away.has(join(home, 'souls', `${idIn(home, r.id)}.json`))); };
 const under = (dir: string): string[] => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? under(join(dir, e.name)) : [join(dir, e.name)]) : [];
 const called = (path: string) => basename(path) === 'SKILL.md' ? `${basename(dirname(path))}/SKILL.md` : basename(path);
 const print = (path: string) => { try { return lstatSync(path).isFile() ? hash(readFileSync(path)) : undefined; } catch { return undefined; } };
@@ -182,8 +187,9 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   // A file that counts as a download since is of no project any more. By itself it is not taken from the rappter that has it, nor given to another when the person changed it there or took it out.
   const lies = byItself ? [...ours.keys()].filter(path => path.startsWith(join(home, 'rappters') + sep)) : [], held = new Set<string>();
   const stays = (id: string) => (f: Found) => {
-    const at = f.downloaded ? lies.filter(path => ours.get(path) === f.sha256 && called(path) === (f.kind === 'agent' ? `${f.name}.py` : `${f.name}/SKILL.md`)) : [];
-    if (!at.length || at.some(path => path.startsWith(join(home, 'rappters', id) + sep))) return true;
+    // By what is in it: a name that is made from the folder can be another one in Downloads.
+    const at = f.downloaded ? lies.filter(path => ours.get(path) === f.sha256) : [], name = f.kind === 'agent' ? `${f.name}.py` : `${f.name}/SKILL.md`;
+    if (!at.length || at.some(path => path.startsWith(join(home, 'rappters', id) + sep) && called(path) === name)) return true;
     for (const path of at) held.add(path);
     return false;
   };

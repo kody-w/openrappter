@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { asksHere } from '../security/ask-first.js';
-import { runAsked } from './asked-command.js';
+import { runAsked, stillRunning } from './asked-command.js';
 import { ShellAgent } from './ShellAgent.js';
 
 const run = (command: string, more = {}) => runAsked(command, { cwd: tmpdir(), signal: new AbortController().signal, timeout: 20_000, ...more });
@@ -41,4 +41,12 @@ it.skipIf(process.platform === 'win32')('keeps what a command nobody was asked a
   const stop = new AbortController(), from = Date.now(); setTimeout(() => stop.abort(), 300);
   const stopped = await asksHere.run({ ask: async () => false, signal: stop.signal }, () => run('tail -f /etc/hosts'));
   expect(stopped).toMatchObject({ status: 'error', message: 'The person stopped it.' }); expect(Date.now() - from).toBeLessThan(5000);
+});
+
+it.skipIf(process.platform === 'win32')('knows what a command left running, as it was asked, until it ends', async () => {
+  const before = stillRunning().length, asked = 'PLACE=behind; nohup node -e "setTimeout(() => {}, 31000)" "$PLACE" > /dev/null 2>&1 & echo started';
+  await run('echo over'); await run('sleep 20 & sleep 20', { timeout: 300 }); // One that ended, one that was stopped with all of it.
+  await expect.poll(() => stillRunning().length).toBe(before);
+  await run(asked); const mine = stillRunning().find(one => one.command === asked); expect(mine).toBeDefined();
+  process.kill(-mine!.group); await expect.poll(stillRunning, { timeout: 5000 }).not.toContainEqual(mine);
 });

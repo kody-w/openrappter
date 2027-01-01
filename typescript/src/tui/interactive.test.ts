@@ -8,6 +8,7 @@ import * as config from '../config/loader.js';
 import { askedHere } from '../terminal/chats.js';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { Assistant } from '../agents/Assistant.js';
+import { runAsked, stillRunning } from '../agents/asked-command.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
@@ -100,6 +101,19 @@ describe('the conversation in the terminal', () => {
     }, { getResponseStreaming: () => new Promise(() => {}) });
     expect(left).toBe(true); expect(out).toContain('Ctrl+C again to leave'); expect(out).not.toContain('undefined');
   }, 10_000);
+
+  it.skipIf(process.platform === 'win32')('says what a command left running: as it was asked, and no key', async () => {
+    const go = (command: string) => runAsked(command, { cwd: home, signal: new AbortController().signal, timeout: 9000 });
+    vi.stubEnv('BEHIND', 'the-hidden-word'); let mine: { group: number; command: string }[] = [];
+    try {
+      const { out } = await talk(async (type, seen) => {
+        await go('sleep 33 "$BEHIND" > /dev/null 2>&1 & sleep 33 > /dev/null 2>&1 &'); await go('TOKEN=abcdefgh sleep 33 > /dev/null 2>&1 &');
+        mine = stillRunning(); await type('a'); await type('\x03'); expect(seen()).toContain(`${mine.length} still running`);
+      });
+      expect(mine).toHaveLength(2); expect(out).toContain('sleep 33 "$BEHIND"'); expect(out).not.toContain('the-hidden-word');
+      expect(out).toContain('a command with a key in it'); expect(out).not.toContain('abcdefgh'); for (const { group } of mine) expect(out).toContain(`kill -- -${group}`);
+    } finally { for (const { group } of mine) try { process.kill(-group); } catch { /* It has ended. */ } }
+  });
 
   it('leaves only while the hint for it stands there', async () => {
     let end = () => {}, left = true;

@@ -116,7 +116,7 @@ type Tagged = { [ofRun]?: symbol };
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 /** Whether the end of what is in mind is this whole history, by what was said to each other. The Mac app writes the day above the first words of each (app/src/transcript.rs), and blank space says nothing. */
 function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Message, 'role' | 'content'>[]): boolean {
-  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
+  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? asTheySaid(content).split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
   const all = said(mind), told = said(history);
   return told.length > 0 && told.length <= all.length && told.every((one, n) => one === all[all.length - told.length + n]);
 }

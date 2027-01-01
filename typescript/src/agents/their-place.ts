@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
@@ -22,7 +22,9 @@ export function thereAgain(): void { if (there) try { mkdirSync(there, { recursi
 /** Where a path leads that an AI gave. It works in that folder already, and often names it once more: then it means this one, and no second one in it. */
 export function theirPath(path: string): string {
   const at = path.replace(/^~/, homedir());
-  return resolve(there && !isAbsolute(at) ? at.replace(/^(?:\.[/\\])?OpenRappter Files(?:[/\\]+|$)/, './') : at);
+  if (!there || isAbsolute(at)) return resolve(at);
+  const here = resolve(at.replace(/^(?:\.[/\\])?OpenRappter Files(?:[/\\]+|$)/i, './'));
+  return !existsSync(here) && existsSync(at) ? resolve(at) : here; // One that an earlier version made in there.
 }
 /** No path in it: that would name the account to whoever asks. */
 export const whereFilesGo = () => there ? `- A file made without a place they named lies in the folder "${NAME}" in the home folder. You work in that folder already, so a path is the file's name alone. Tell them where it lies in these words.\n` : '';

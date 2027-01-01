@@ -8,4 +8,4 @@ export const asTheAiReads = (message: string): string => message.replace(SHORT, 
   + `all of it, as long as it needs to be, here in the answer, with no gap to fill in such as "[Your name]".${voice ? ` Then end with ${voice}.` : ''}`);
 export const asTheySaid = (message: string): string => message
   .replace(/^\(Your owner named you [^\n]{1,200} in the notch\.\)\n/, '')
-  .replace(SHORT, '');
+  .replace(SHORT, '').replace(/\n\nWhat you say to me yourself: under \d{1,3} words, and nothing about that\. [^\n]*$/, '');

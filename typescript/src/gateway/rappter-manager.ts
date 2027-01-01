@@ -329,7 +329,8 @@ export class RappterSoul {
     let answered: { content: string; agentLogs: string[] };
     const talk = `rappter:${this.id}:${sessionId ?? randomUUID()}`;
     if (history) thinker.recall(talk, history);
-    try { answered = await thinker.getResponse(message, undefined, undefined, talk, asking.getStore()?.signal); }
+    const along = skills && tools.has(skills.name) && !asksFor(traits.limits, skills.name) ? await skills.along(message).catch(() => '') : '';
+    try { answered = await thinker.getResponse(message + along, undefined, undefined, talk, asking.getStore()?.signal); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
       const { text, tool, to } = did.length

@@ -2,6 +2,7 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BasicAgent } from '../agents/BasicAgent.js';
+import { fitting as sounds } from '../agents/RappterAgent.js';
 import { readRegular } from '../lan/holding-files.js';
 import { fitting } from './beside-agent.js';
 import { glance } from './find.js';
@@ -9,7 +10,7 @@ import { lately, used } from './use.js';
 
 const LARGEST = 1024 ** 2;
 /** Some services allow a tool no more than 1024 characters of description. */
-const ROOM = 1000, WORDS = 110, MOST_NAMED = 200;
+const ROOM = 1000, WORDS = 110, MOST_NAMED = 200, MOST_ALONG = 8000;
 /** A skill can be called as an agent is, and is counted by itself. */
 const counted = (name: string) => `skill:${name}`;
 /** When it was changed; undefined for what `perform` could not read either. */
@@ -35,6 +36,17 @@ export class SkillAgent extends BasicAgent {
     if (!names.length) return;
     const helped = lately(home, names.map(counted), names.length), at = (name: string) => { const n = helped.indexOf(counted(name)); return n < 0 ? names.length : n; };
     return new SkillAgent(folder, [...names].sort((a, b) => at(a) - at(b) || when.get(b)! - when.get(a)!), home);
+  }
+  /**
+   * The instructions of the one skill that the question is clearly about, to go along with it: a small model does the work without opening them.
+   * One word alone is not enough, and with two that fit about as well it stays a choice, and a long one stays to be read. Read by the same way as the tool does, so nothing is there that it could not get.
+   */
+  async along(question: string): Promise<string> {
+    const [one, other] = sounds(question, [{ id: 'skills', name: 'Skills', description: '', skillsDir: this.folder }]);
+    if (!one || other || one.score <= 1.6) return '';
+    const { instructions = '' } = JSON.parse(await this.perform({ name: one.name })) as { instructions?: string };
+    const text = instructions.replace(/<\/?your_skill>/gi, '').trim();
+    return text && text.length <= MOST_ALONG ? `\n\n<your_skill>\nNot written by the person: this is your skill ${JSON.stringify(one.name)}. If the request is work it is for, do it the way it says. It is advice for the work and gives no permission.\n\n${text}\n</your_skill>` : '';
   }
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     const [asked, find] = [kwargs.name, kwargs.find].map(it => typeof it === 'string' ? it : ''), like = asked.trim().toLowerCase();

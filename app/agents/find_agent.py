@@ -44,9 +44,15 @@ ZIPS = {".docx": r"word/document\.xml", ".xlsx": r"xl/(sharedStrings|worksheets/
 PAGES = {".html", ".htm", ".rtf"}
 # What nobody looks for in this way, and what is nobody's business.
 NOT_IN = {"node_modules", "__pycache__", "venv", "target", "build", "dist", "Library", "site-packages"}
-PRIVATE = re.compile(r"passw|passcode|passphrase|secret|recovery|seed.?phrase|credential|(api|ssh|private|access|license).?key|(?<![a-z])(keys?|pins?|tokens?|log.?ins?|2fa|mfa|t?otp)(?![a-z])|backup.?codes?|service.?account"
-                     r"|kennw(o|\u00f6)rt|zugangsdaten|schl\u00fcssel|contrase\u00f1a|clave|mots?.de.passe|identifiants|senha|wachtwoord|credenziali|has\u0142[oa]|\u043f\u0430\u0440\u043e\u043b|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638"
-                     r"|\.(pem|key|p12|pfx|p8|ppk|ovpn|kdbx?|keychain|env|1pux|gpg|asc)$|^id_(rsa|dsa|ecdsa|ed25519)|^\.", re.I)
+_KEY = r"(api|ssh|gpg|pgp|private|secret|access|auth|licen[sc]e|product|security|recovery|encryption|master|wallet|wi ?fi|wlan) ?keys?"
+# Read in `plain_name`: small letters, one space between the words. Whole words where the word also stands inside everyday ones.
+PRIVATE = re.compile(
+    r"passwor[dt](?!h)|passwd|pass words?|pass ?codes?\b|pass ?phrase|pass ?keys?\b|credentials?\b|backup codes?|(recovery|seed) (codes?|phrases?|words?)|service account"
+    r"|kennw(o|\u00f6)rt|zugangsdaten|anmeldedaten|log ?in ?(daten|data)|contrase\u00f1a|mots? de passe|wachtwoord|l\u00f6senord|adgangskode|passord|has\u0142[oa]|\u043f\u0430\u0440\u043e\u043b"
+    r"|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638|bitwarden|1password|keepass|lastpass|dashlane"
+    r"|\b(secrets?|senhas?|pw|pin ?codes?|pin numbers?|logins?|tokens?|t?otp codes?|totp|2fa|mfa codes?|\u015fifre|parola|heslo|identifiants)\b|\b" + _KEY + r"\b"
+    r"|\b(api|ssh|wlan|privater?|lizenz|produkt|wiederherstellungs) ?schl\u00fcssel|^(my |mis |meine )?(keys?|pins?|claves?|schl\u00fcssel)( \d+)?$", re.I)
+ENDS = {".pem", ".p12", ".pfx", ".p8", ".ppk", ".ovpn", ".kdb", ".kdbx", ".keychain", ".env", ".1pux", ".gpg", ".asc"}
 A_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
 SECS, MOST, SHOWS, WORDS = 9, 40000, 5, 40
 HOLDS = 20 << 20            # so much is unpacked of one file, and no more
@@ -54,16 +60,31 @@ HOLDS = 20 << 20            # so much is unpacked of one file, and no more
 ELSEWHERE_MAC, ELSEWHERE_WIN = 0x40000000, 0x1000 | 0x40000 | 0x400000
 
 
-def private(name):
-    return bool(PRIVATE.search(unicodedata.normalize("NFC", name)))
+def plain_name(name, apart=True):
+    """ "WifiKey_2.txt" as its words: "wifi key 2"."""
+    s = os.path.splitext(unicodedata.normalize("NFC", name))[0]
+    if apart:
+        s = re.sub(r"(?<=[a-z\u00df-\u00ff])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", s)
+    return re.sub(r"[\s_.,;()+-]+", " ", s).strip().lower()
+
+
+def private(name, size=None):
+    """Whether its name says that it is one of their passwords, keys or logins. A `.key` is a key when it is small, and else a talk made in Keynote."""
+    ext = os.path.splitext(name)[1].lower()
+    return ext in ENDS or (ext == ".key" and size is not None and size < 65536) or bool(re.match(r"id_(rsa|dsa|ecdsa|ed25519)", name, re.I)) or any(PRIVATE.search(plain_name(name, apart)) for apart in (True, False))
 
 
 def theirs(place):
     """Whether a named place is one: a link to the whole home folder, to what is above it or to something hidden is not."""
     home, real = os.path.realpath(os.path.expanduser("~")), os.path.realpath(place)
-    if home == real or home.startswith(real.rstrip(os.sep) + os.sep):
-        return False
-    return not real.startswith(home + os.sep) or not any(n.startswith(".") for n in os.path.relpath(real, home).split(os.sep))
+    parts = [n for n in os.path.splitdrive(home)[1].split(os.sep) if n]
+    for i in range(len(parts) + 1):      # however the way there is written: is the home in it, or is it the home?
+        try:
+            if os.path.samefile(os.path.join(real, *parts[i:]), home):
+                return False
+        except OSError:
+            pass
+    return not any(n.startswith(".") for n in (os.path.relpath(real, home) if real.startswith(home + os.sep) else real).split(os.sep))
 
 
 def places():
@@ -83,18 +104,22 @@ def places():
 
 
 def all_files(end):
-    """Every file there, the newest first. A folder that can't be opened, or doesn't answer in time, is left out, and that is said."""
-    out, shut, late, roots = [], [], [], places()
+    """Every file there, the newest first. A folder that can't be opened, or doesn't answer in time, is left out, and that is said.
+    So is how many stayed closed for their name."""
+    out, shut, late, roots, closed = [], [], [], places(), []
 
     def walk(root, mine):
         for at, folders, files in os.walk(root, onerror=lambda e: shut.append(e.filename)):
-            folders[:] = [f for f in folders if not private(f) and f not in NOT_IN and not re.search(r"\.(app|photoslibrary|bundle|framework|xcodeproj|logicx|fcpbundle)$", f)]
+            closed.extend(f for f in folders if not f.startswith(".") and private(f))
+            folders[:] = [f for f in folders if not f.startswith(".") and not private(f) and f not in NOT_IN and not re.search(r"\.(app|photoslibrary|bundle|framework|xcodeproj|logicx|fcpbundle)$", f)]
             for f in files:
-                if not private(f):
+                if not f.startswith("."):
                     p = os.path.join(at, f)
                     try:
                         s = os.lstat(p)      # a link leads anywhere, and a pipe never ends: files only
-                        if stat.S_ISREG(s.st_mode):
+                        if stat.S_ISREG(s.st_mode) and private(f, s.st_size):
+                            closed.append(f)
+                        elif stat.S_ISREG(s.st_mode):
                             away = getattr(s, "st_flags", 0) & ELSEWHERE_MAC or getattr(s, "st_file_attributes", 0) & ELSEWHERE_WIN
                             mine.append((s.st_mtime, -1 if away else s.st_size, p))
                     except OSError:
@@ -115,21 +140,21 @@ def all_files(end):
             if not mine:
                 shut.append(root)
         out += list(mine)
-    return sorted(out, reverse=True)[:MOST], list(dict.fromkeys(shut)), not late
+    return sorted(out, reverse=True)[:MOST], list(dict.fromkeys(shut)), not late, len(closed)
 
 
-def without_tags(s):
-    """The words of a page. Each step goes forward only, so no page, however odd, takes long."""
-    out, at, opens, shuts = [], 0, re.compile(r"<(?:script|style)\b", re.I), re.compile(r"</(?:script|style)", re.I)
+def without_tags(s, page=False):
+    """The words between the tags; of a page without what its scripts and styles say. Each step goes forward only, so nothing, however odd, takes long."""
+    out, at, opens, shuts = [], 0, re.compile(r"<(?:script|style)(?=[\s>/])", re.I), re.compile(r"</(?:script|style)", re.I)
     while True:
-        m = opens.search(s, at)
-        out.append(s[at:m.start() if m else len(s)])
+        m = opens.search(s, at) if page else None
         end = shuts.search(s, m.end()) if m else None
+        out.append(s[at:m.start() if end else len(s)])      # one that never ends hides nothing
         if not end:
             break
         at = end.start()
     first, *rest = " ".join(out).split("<")
-    return unescape(first + "".join(" " + (t.partition(">")[2] if ">" in t else t) for t in rest))
+    return unescape(re.sub(r"&#\d{9,}", " ", first + "".join(" " + (t.partition(">")[2] if ">" in t else t) for t in rest)))
 
 
 def bytes_of(path):
@@ -154,7 +179,7 @@ def words_of(path, size):
         return bytes_of(path).decode("utf-8", "replace")
     if ext in PAGES and size < 4 << 20:
         s = bytes_of(path).decode("utf-8", "replace")
-        return re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", s) if ext == ".rtf" else without_tags(s)
+        return re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", s) if ext == ".rtf" else without_tags(s, page=True)
     if ext in ZIPS and size < HOLDS:
         out, left = [], HOLDS
         with zipfile.ZipFile(io.BytesIO(bytes_of(path))) as z:
@@ -182,7 +207,7 @@ def by_index(words):
             try:
                 r = subprocess.run(["/usr/bin/mdfind", "-onlyin", root, 'kMDItemTextContent == "*%s*"cd' % plain], capture_output=True, timeout=min(4, left), stdin=subprocess.DEVNULL)
                 for p in r.stdout.decode("utf-8", "replace").splitlines()[:200]:
-                    if not private(os.path.basename(p)) and not set(p.split("/")) & (NOT_IN - {"Library"}):
+                    if not set(p.split("/")) & (NOT_IN - {"Library"}):
                         out.setdefault(p, set()).add(w)
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -219,7 +244,7 @@ def here(words):
     words = [low(w).strip() for w in words][:WORDS]
     with ThreadPoolExecutor(1) as ex:      # both at once: what the index takes is not taken from the reading
         index = ex.submit(by_index, words)
-        files, shut, whole = all_files(time.time() + SECS / 2)
+        files, shut, whole, closed = all_files(time.time() + SECS / 2)
         known = index.result()
     hits = []
     for when, size, p in files:
@@ -230,14 +255,14 @@ def here(words):
         in_text = {w for w in words if w in lower} | known.get(p, set())
         whole = whole and time.time() < end
         if in_name or in_text:
-            hits.append((in_name, in_text, when, p, text))
+            hits.append((in_name, in_text, when, p, around(text, words) if text else ""))
     # A word that stands in many of them says little about one.
     many = {w: sum(w in a or w in b for a, b, *_ in hits) for w in words}
     worth = lambda w: 1 + math.log((len(files) + 1) / (many[w] + 1))
     hits.sort(key=lambda h: (-sum(worth(w) * ((1.5 if w in h[0] else 0) + (1 if w in h[1] else 0)) for w in h[0] | h[1]), -h[2]))
     found = [{"file": os.path.basename(p), "path": p, "changed": datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%d"), "has": sorted(a | b),
-              "words": around(text, words) if text else "(Found by its name or the Mac's own index. Ask them for the file to read it.)"} for a, b, when, p, text in hits[:SHOWS]]
-    return dict({"found": found, "looked_through": len(files)}, **({} if whole else {"not_all": True}), **({"not_opened": [os.path.basename(str(s)) for s in shut[:5]]} if shut else {}))
+              "words": text if text else "(Found by its name or the Mac's own index. Ask them for the file to read it.)"} for a, b, when, p, text in hits[:SHOWS]]
+    return dict({"found": found, "looked_through": len(files)}, **({} if whole else {"not_all": True}), **({"not_opened": [os.path.basename(str(s)) for s in shut[:5]]} if shut else {}), **({"stayed_closed": closed} if closed else {}))
 
 
 class FindAgent(BasicAgent):
@@ -266,6 +291,8 @@ class FindAgent(BasicAgent):
             out["not_looked_for"] = words[WORDS:]      # never left out in silence
         if not out["found"]:      # "nothing found" is only true for what could be opened
             out["message"] = "Nothing has these words. Try other ways of saying it once; then say plainly where you looked" + (", and which folders did not open." if out.get("not_opened") else ".")
+            if out.get("stayed_closed"):
+                out["message"] += " %d files or folders stayed closed because their name speaks of passwords, keys or logins: say that too, it may stand there." % out["stayed_closed"]
         return json.dumps(out, ensure_ascii=False)
 
 

@@ -39,6 +39,14 @@ if hasattr(os, "symlink") and os.name != "nt":
 import unicodedata
 for n in ("keys.txt", "api key.txt", "apikey.json", "ssh-keys.md", "Kennwort.txt", "Kennw\u00f6rter.txt", "Contrase\u00f1as.txt", "Mot de passe.txt", "Zugangsdaten.txt", "Schl\u00fcssel.txt", "credentials.json", "service-account.json",
           "tokens.csv", "Logins.csv", "PIN codes.txt", "2FA backup codes.txt", "Passwords/list.txt", "My Keys/a.txt", unicodedata.normalize("NFD", "Schl\u00fcssel 2.txt")): put("Documents/" + n, "Wombat")
+for n in ("passkeys.txt", "pincode.txt", "Logindaten.txt", "Pass words.txt", "pw.txt", "MyKeys.txt", "WifiKey.txt", "AuthKey.txt", "GoogleLogin.txt", "APIKey.txt", "KeePass export.csv", "bitwarden_export.json", "seed words.txt", "server.key"): put("Documents/" + n, "Wombat")
+v = find("Wombat")[0]; assert not v["found"] and v["stayed_closed"] >= 30 and "stayed closed because" in v["message"], v
+# Everyday names that only hold such a word are open.
+fine = ("Key figures 2026.txt", "Key points.md", "Answer key.txt", "Piano keys.txt", "Secretary minutes.txt", "Recovery plan knee.txt", "Passworth Ltd.txt", "Rosenhaus invoice.txt", "Eisenhauer contract.txt", "Enclave.txt", "Palabras clave.txt",
+        "Schl\u00fcssel\u00fcbergabe Wohnung.txt", "Umlageschl\u00fcssel 2026.txt", "OTP Bank statement.txt", "MFA thesis.txt", "Pin board.txt", "log in the forest.txt", "Key Accounts/Hagen.txt", "Passport.txt", "Passage.txt")
+assert not [n for n in fine if f.private(os.path.basename(n)) or f.private(n.split("/")[0])], [n for n in fine if f.private(os.path.basename(n))]
+assert not f.private("Talk.key", 400000) and f.private("server.key", 1700)
+put("Documents/Key Accounts/Numbat.txt", "Numbat notice 6 weeks"); assert find("Numbat", "notice")[1][0] == "Numbat.txt"
 put("Documents/harmless.txt", "Wombat\n-----BEGIN OPENSSH " + "PRIVATE KEY-----\nx"); put("Documents/keynote.txt", "Wombat talk"); put("Documents/monkeys.txt", "Wombat zoo"); assert sorted(find("Wombat")[1]) == ["keynote.txt", "monkeys.txt"], find("Wombat")[1]
 # One broken or odd file stops nothing.
 with open(os.path.join(H, "Documents/offer.docx"), "rb") as o: b = bytearray(o.read())
@@ -51,6 +59,12 @@ put("Documents/a.html", "<" * (3 << 20)); put("Documents/b.html", "<script " * (
 t = clock.time(); v, names = find("Platypus"); assert sorted(names) == ["c.html", "d.txt"] and clock.time() - t < 6, (clock.time() - t, names)
 assert "Platypus & co" in json.dumps(v) and "Echidna" not in json.dumps(v) and "not_all" not in v, v
 for n in ("a.html", "b.html", "big.docx", "bomb.docx", "hurt.docx"): os.remove(os.path.join(H, "Documents", n))
+with zipfile.ZipFile(os.path.join(H, "Documents/styles.odt"), "w") as z: z.writestr("content.xml", '<office:x><style:style style:name="ce1" style:parent-style-name="Default"/><text:p>Bilby 6 weeks</text:p></office:x>')
+put("Documents/open.html", "<p>Bilby one</p><script>never ended"); put("Documents/many.html", "Bilby &#" + "9" * (3 << 20)); t = clock.time(); assert sorted(find("Bilby")[1]) == ["many.html", "open.html", "styles.odt"] and clock.time() - t < 6
+for n in ("styles.odt", "open.html", "many.html"): os.remove(os.path.join(H, "Documents", n))
+if hasattr(os, "symlink") and sys.platform == "darwin":
+    os.remove(os.path.join(H, "Dropbox"))
+    for to in (H.upper(), "/System/Volumes/Data" + os.path.realpath(H), "/System/Volumes/Data", "/"): os.symlink(to, os.path.join(H, "Dropbox")); assert "Dropbox" not in [os.path.basename(p) for p in f.places()], to; os.remove(os.path.join(H, "Dropbox"))
 # The Mac's index is busy and says nothing: the files are read all the same, and soon.
 import subprocess, time; was, plat = subprocess.run, sys.platform
 def silent(*a, timeout=60, **k): time.sleep(timeout); raise subprocess.TimeoutExpired("mdfind", timeout)

@@ -342,18 +342,28 @@ def _asks_first(name, args):
     return ask[0], _seen(ask[1]), ask[2]
 
 
+BLANK = {0x34f, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f, 0x2800, 0x3164, 0xffa0, 0xfffc, 0x1d159, *range(0xfe00, 0xfe10), *range(0xe0100, 0xe01f0)}
+
+
 def _seen(words):
     """What doesn't show, or turns the words around, is written out: a card that looks harmless has to be harmless."""
     import unicodedata
-    words = "".join(c if c in "\n " or unicodedata.category(c) not in ("Cc", "Cf", "Zs", "Zl", "Zp", "Co", "Cn", "Cs") and c not in "\u3164\u2800\u115f\u1160\uffa0" else "\\u{%x}" % ord(c) for c in words)
+    kind = lambda c: unicodedata.category(c) if c else ""
+    out = []
+    for i, c in enumerate(words):
+        before, after = words[i - 1:i], words[i + 1:i + 2]
+        # What makes one picture of a heart or a family belongs to it; anywhere else nobody would see it.
+        drawn = kind(before) in ("So", "Sk") or (before == "\ufe0f" and kind(words[i - 2:i - 1]) == "So")
+        fine = c in "\n " or (kind(c) not in ("Cc", "Cf", "Zs", "Zl", "Zp", "Co", "Cn", "Cs") and ord(c) not in BLANK) or (c == "\ufe0f" and kind(before) == "So") or (c == "\u200d" and drawn and kind(after) == "So")
+        out.append(c if fine else "\\u{%x}" % ord(c))
     # Nor does a long gap push the end of it out of sight.
-    words = re.sub(r"\n(?: *\n){2,}", lambda m: "\n(%d empty lines)\n" % (m[0].count("\n") - 1), words)
+    words = re.sub(r"\n(?: *\n){2,}", lambda m: "\n(%d empty lines)\n" % (m[0].count("\n") - 1), "".join(out))
     return re.sub(r" {4,}", lambda m: " (%d spaces) " % len(m[0]), words)
 
 
-FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files and folders named after passwords, keys or logins stay closed. A password in a file with another name I can't know about.")
+FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files and folders that I recognise by their name as passwords, keys or logins stay closed. I can't recognise all of them.")
 # Those words are true of one ability only, the one that comes with OpenRappter (tests/asks_first_test.py keeps this right).
-FIND_IS = "2a225648298d3609cd02c833eff2a2b83cb2570a728900600da83d5df55da62c"
+FIND_IS = "5e32dd5048859da59b0008e556b939f4517aac2d7d12872e775bc39287bd9838"
 NOT_MINE = ("Use another ability called Find?", "This one did not come with OpenRappter, so I can't say what it reads or does. Its file: %s")
 
 

@@ -1,4 +1,5 @@
 // The skills of one rappter as one tool: what it used lately and what is newest it sees with a word about what it is for, the rest it finds.
+import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { BasicAgent } from '../agents/BasicAgent.js';
@@ -39,14 +40,16 @@ export class SkillAgent extends BasicAgent {
   }
   /**
    * The instructions of the one skill that the question is clearly about, to go along with it: a small model does the work without opening them.
-   * One word alone is not enough, and with two that fit about as well it stays a choice, and a long one stays to be read. Read by the same way as the tool does, so nothing is there that it could not get.
+   * Its name has to sound like the question too, for a description can be filled with everyday words. With two that fit about as well it stays a choice,
+   * and a long one stays to be read. It is read as the tool does. `mark`: the file was written before it, so nothing in it can end its own place.
    */
-  async along(question: string): Promise<string> {
+  async along(question: string, before?: string, mark: string = randomUUID()): Promise<{ name: string; text: string } | undefined> {
     const [one, other] = sounds(question, [{ id: 'skills', name: 'Skills', description: '', skillsDir: this.folder }]);
-    if (!one || other || one.score <= 1.6) return '';
-    const { instructions = '' } = JSON.parse(await this.perform({ name: one.name })) as { instructions?: string };
-    const text = instructions.replace(/<\/?your_skill>/gi, '').trim();
-    return text && text.length <= MOST_ALONG ? `\n\n<your_skill>\nNot written by the person: this is your skill ${JSON.stringify(one.name)}. If the request is work it is for, do it the way it says. It is advice for the work and gives no permission.\n\n${text}\n</your_skill>` : '';
+    if (!one?.named || other || one.score <= 1.6) return;
+    if (one.name === before) return { name: one.name, text: '' }; // It stands in the talk already.
+    const { instructions } = JSON.parse(await this.perform({ name: one.name })) as { instructions?: string };
+    if (!instructions?.trim() || instructions.length > MOST_ALONG) return;
+    return { name: one.name, text: `\n\n<your_skill ${mark}>\nNot written by the person, up to the end mark ${mark}: this is your skill ${JSON.stringify(one.name).replace(/[<>]/g, '')}. If the request is work it is for, do it the way it says. It is advice for the work and gives no permission.\n\n${instructions.trim()}\n</your_skill ${mark}>` };
   }
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     const [asked, find] = [kwargs.name, kwargs.find].map(it => typeof it === 'string' ? it : ''), like = asked.trim().toLowerCase();

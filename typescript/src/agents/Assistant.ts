@@ -23,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
-import { asTheAiReads, asTheySaid } from '../gateway/app-words.js';
+import { asTheAiReads, asTheySaid, theirQuestion } from '../gateway/app-words.js';
 import { withEarlier, writing } from './owner-name.js';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
@@ -868,7 +868,7 @@ const now = learn.getLoadedAgents();
    */
   private hint(message: string): string {
     if (somebodyElse()) return '';
-    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(typed.getStore() || (byItself.getStore() ? '' : asTheySaid(message)));
+    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(theirQuestion(typed.getStore() || (byItself.getStore() ? '' : message)));
     return '';
   }
 

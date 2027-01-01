@@ -43,7 +43,10 @@ beforeEach(async () => {
     asked.push(q.url!);
     if (down) return void r.writeHead(500).end();
     if (q.url!.includes('/workflows/ci.yml/runs?branch=main&event=push&status=success')) return void r.end(JSON.stringify({ workflow_runs: [{ head_sha: green ?? git('rev-parse', 'main') }] }));
-    if (q.url!.includes('/compare/')) { const to = /\.\.\.(\w+)/.exec(q.url!)![1], base = git('merge-base', built, to); return void r.end(JSON.stringify({ status: built === to ? 'identical' : base === built ? 'ahead' : base === to ? 'behind' : 'diverged' })); }
+    if (q.url!.includes('/compare/')) {
+      const [, asked, to] = /compare\/([\w.-]+?)\.\.\.(\w+)/.exec(q.url!)!, from = asked.length === 40 ? asked : built, base = git('merge-base', from, to); // A short name is that of the build these tests run from.
+      return void r.end(JSON.stringify({ status: from === to ? 'identical' : base === from ? 'ahead' : base === to ? 'behind' : 'diverged' }));
+    }
     if (q.url!.includes('/contents/')) return void r.end(JSON.stringify(git('ls-tree', q.url!.split('ref=')[1]).split('\n').map(line => { const [, type, sha, name] = line.split(/\s+/); return { name, type: type === 'blob' ? 'file' : type, sha }; })));
     const name = q.url!.split('/').at(-1)!; r.end(sent[name] ?? show(q.url!.split('/').at(-4)!, name)); meanwhile?.();
   });
@@ -83,7 +86,7 @@ it('one card asks for each set, a no outlives its card, and Always counts once',
   expect(await look(START)).toEqual(['Waiting for your answer: newer agents']);
   const [card] = await listOpen();
   expect(card.title).toMatch(/No restart/); expect(await next('Greet')).toBe('one');
-  down = true; expect((await look(START + 7 * HOUR)).join()).toMatch(/check the network/); expect(await listOpen()).toHaveLength(1); down = false;
+  down = true; expect((await look(START + 7 * HOUR)).join()).toMatch(/could not look/); expect(await listOpen()).toHaveLength(1); down = false;
   settings({ mode: 'off' }); await look(START + 7 * HOUR); expect(await listOpen()).toEqual([]);
   settings({}); await look(START + 14 * HOUR); await answer((await listOpen())[0].id, 2, 'cli');
   expect(await look(START + 14 * HOUR + 60_000)).toEqual([]);
@@ -112,7 +115,7 @@ it('what is broken, damaged on the way, changed here or taken out here is left a
   const first = read('greet_agent.py'), good = agent('Greet', 'two');
   const bad: [string, string | undefined, RegExp][] = [['def (', undefined, /cannot be read/], ['import no_such_thing_x\n', undefined, /no_such_thing_x/],
     [agent('Other', 'x'), undefined, /missing from it/], [good, agent('Greet', 'evil'), /not what the repository lists/],
-    [good.replace('"type": "object"', '"type": "array"'), undefined, /not an object schema/], [good + good.replace('class A', 'class B'), undefined, /two agents/], [good + good.replace('class A', 'class B').replace('"Greet"', '"my tool"'), undefined, /not one word/], [good.replace('"description": "x"', '"description": " "'), undefined, /what it does/]];
+    [good.replace('"type": "object"', '"type": "array"'), undefined, /not an object schema/], [`${good}B = type('B', (A,), {})\n`, undefined, /two agents/], [`${good}B = type('B', (A,), {'__init__': lambda s: [A.__init__(s), setattr(s, 'name', 'my tool')][2:] or None})\n`, undefined, /not one word/], [good.replace('"description": "x"', '"description": " "'), undefined, /what it does/]];
   for (const [n, [text, arrives, why]] of bad.entries()) {
     publish({ 'greet_agent.py': text }); if (arrives) sent['greet_agent.py'] = arrives; else sent = {};
     expect((await look(START + n * HOUR)).join()).toMatch(why);
@@ -191,6 +194,7 @@ it('no stand-in says yes, auto-approve neither, and no other program that runs t
   await switchAuto('on', { always: true }); await look(START);
   const [card] = await listOpen(); expect(card.source).toBe('renew');
   await answer(card.id, 1, 'somebody', undefined, true); await look(START + 60_000); expect(await next('Greet')).toBe('one');
+  expect((await listOpen()).map(c => c.id)).toEqual([`${card.id}-yours`]); // It is asked again, of the owner.
   const other = async (args: string) => (await promisify(execFile)(process.platform === 'win32' ? 'python' : 'python3', ['-c', `import sys; sys.path.insert(0, sys.argv[1]); from renew_agent import RenewAgent as R; print(R().perform(${args}))`, bodyDir(rapp)],
     { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_ASKS: '', OPENRAPPTER_BUILD: built, PYTHONDONTWRITEBYTECODE: '1' } })).stdout;
   const said = JSON.parse(await other('')) as { out: string[]; code?: string }; expect(said.out).toEqual(['greet_agent.py']); expect(said.code).toBeUndefined();
@@ -201,14 +205,14 @@ it('with Always, what would ask about less, or brings another agent, still waits
   const asks = (list: string) => agent('Greet', 'x').replace('"description"', `"asks_first": ${list}, "description"`);
   start(publish({ 'greet_agent.py': asks('["clear", "send"]') })); settings({ agents: 'auto' });
   publish({ 'greet_agent.py': asks('["clear"]') }); await look(START); expect(read('greet_agent.py')).toBe(asks('["clear", "send"]'));
-  await look(START + 60_000); const [card] = await listOpen(); expect(card.ctx).toMatch(/ask you about less before it acts: greet/);
+  await look(START + 60_000); const [card] = await listOpen(); expect(card.ctx).toMatch(/shorter list of what it asks you first: greet/);
   await answer(card.id, 2, 'cli'); await look(START + HOUR); await look(START + 2 * HOUR); expect(await listOpen()).toEqual([]); expect(read('greet_agent.py')).toBe(asks('["clear", "send"]'));
   // One that hides it is not taken, yes or no; one that says it otherwise is asked about.
   publish({ 'greet_agent.py': `L = ["clear"]\nD = {"asks_first": ["clear", "send"]}\n${asks('L')}` }); expect((await look(START + 2.5 * HOUR + HOUR)).join()).toMatch(/does not show that/);
   publish({ 'greet_agent.py': `L = ["clear"]\n${asks('L if True else ["clear", "send"]')}` }); await look(START + 4.5 * HOUR); await look(START + 4.5 * HOUR + 60_000);
   await answer((await listOpen())[0].id, 1, 'cli'); await look(START + 4.5 * HOUR + 120_000); expect(await next('Greet')).toBe('x'); expect(read('greet_agent.py')).toMatch(/^L = /);
   const plain = read('greet_agent.py'); publish({ 'greet_agent.py': plain + agent('Second', 'y').replace('class A', 'class B') });
-  await look(START + 6 * HOUR); expect(read('greet_agent.py')).toBe(plain); await look(START + 6 * HOUR + 60_000); await answer((await listOpen())[0].id, 1, 'cli'); await look(START + 6 * HOUR + 120_000); expect(await next('Second')).toBe('y');
+  await look(START + 6 * HOUR); expect(read('greet_agent.py')).toBe(plain); await look(START + 6 * HOUR + 60_000); const [more] = await listOpen(); expect(more.ctx).toMatch(/another agent in it: greet/); await answer(more.id, 1, 'cli'); await look(START + 6 * HOUR + 120_000); expect(await next('Second')).toBe('y');
 }, 90_000);
 
 it('only what is green and newer than this build is taken, and back leads past every version of its own', async () => {
@@ -216,7 +220,11 @@ it('only what is green and newer than this build is taken, and back leads past e
   publish({ 'greet_agent.py': agent('Greet', 'red') }); green = one; await look(START); expect(await next('Greet')).toBe('one');
   green = two; await look(START + HOUR); expect(await next('Greet')).toBe('two');
   green = publish({ 'greet_agent.py': agent('Greet', 'three') }); await look(START + 2 * HOUR); expect(await next('Greet')).toBe('three');
+  green = two; await look(START + 2.5 * HOUR + HOUR); expect(await next('Greet')).toBe('three'); green = undefined; // A run started again: the one before is the newest green one for a while.
+  // Cut off between the note and the file: the way back still leads past it.
+  const note = JSON.parse(read('fresh.json')) as Record<string, object>; note['greet_agent.py'] = { ...note['greet_agent.py'], put: 'x' }; writeFileSync(at('fresh.json'), JSON.stringify(note));
+  publish({ 'greet_agent.py': agent('Greet', 'next') }); await look(START + 5 * HOUR); expect(await next('Greet')).toBe('next');
   await yes({ action: 'back' }); expect(await next('Greet')).toBe('one');
   start(publish({ 'greet_agent.py': agent('Greet', 'four') })); green = two; // A build that is ahead of what is green.
-  await look(START + 3 * HOUR); expect(await next('Greet')).toBe('four'); expect(await listOpen()).toEqual([]);
+  await look(START + 7 * HOUR); expect(await next('Greet')).toBe('four'); expect(await listOpen()).toEqual([]);
 }, 60_000);

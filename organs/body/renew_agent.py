@@ -30,7 +30,7 @@ REPO, FOLDER = "kody-w/openrappter", "organs/body"
 def address(key, real):
     """Another address is for a test, and only on this computer: the card names the repository."""
     other = os.environ.get(key, "")
-    return other if other.startswith("http://127.0.0.1:") else real
+    return other if re.fullmatch(r"http://127\.0\.0\.1:\d+", other) else real
 
 
 API, RAW = address("OPENRAPPTER_RENEW_API", "https://api.github.com"), address("OPENRAPPTER_RENEW_RAW", "https://raw.githubusercontent.com")
@@ -138,14 +138,22 @@ def asks(data):
     return {one.value for k, v in nodes if isinstance(k, ast.Constant) and k.value == "asks_first" and isinstance(v, (ast.List, ast.Tuple)) for one in v.elts if isinstance(one, ast.Constant)}
 
 
+def kinds(data):
+    """The agents that a file shows, by their classes. Only read, never run."""
+    try:
+        return {c.name for c in ast.parse(data).body if isinstance(c, ast.ClassDef) and c.name != "BasicAgent" and c.name[0] != "_"}
+    except (SyntaxError, ValueError):
+        return set()
+
+
 class Body:
     """The folder that OpenRappter reads anew for every message, and its two notes: laid.json says what was laid down, fresh.json what came in here
-    since. For each file that is `from`, the commit it came from; `put`, the last bytes meant for it; `refused` and `left`, what the person went
+    since. For each file that is `from`, the commit it came from; `put`, the last bytes meant for it; `mine`, all that Renew put there; `refused` and `left`, what the person went
     back from, as git and as sha256 name it; and `back`, whether there is something to go back to."""
     def __init__(self):
         home = Path(os.environ["AGENTS_PATH"]).parent if os.environ.get("AGENTS_PATH") else Path(os.environ.get("OPENRAPPTER_HOME") or Path.home() / ".openrappter")
         self.dir = home / "body"
-        self.got, self.less = {}, []
+        self.got, self.less, self.more = {}, [], []
         self.laid, self.fresh = self.read("laid.json"), self.read("fresh.json", {})
 
     def read(self, note, none=None):
@@ -196,13 +204,20 @@ class Body:
         build = os.environ.get("OPENRAPPTER_BUILD", "")
         if not re.fullmatch(r"[0-9a-f]{8,40}|v[\w.+-]+", build):
             raise ValueError("I cannot tell which build of OpenRappter this is, and so not what is newer")
+        # Newer than this build, and not older than what came in here already: a run that is started again is not green for a while.
+        if self.stands(build, commit) != "ahead":
+            return None
+        since = {about["from"] for about in self.fresh.values() if about.get("from")} - {commit}
+        return commit if all(self.stands(one, commit) == "ahead" for one in since) else None
+
+    def stands(self, one, commit):
         try:  # The second page leaves out the files, which can be many.
-            stands = json.loads(fetch(f"{API}/repos/{REPO}/compare/{build}...{commit}?per_page=1&page=2"))["status"]
+            said = json.loads(fetch(f"{API}/repos/{REPO}/compare/{one}...{commit}?per_page=1&page=2"))["status"]
         except urllib.error.HTTPError as e:
             raise ValueError("this build is not one of the repository's, so I cannot tell what is newer" if e.code == 404 else str(e)) from e
-        if stands == "diverged":
+        if said == "diverged":
             raise ValueError("this build has commits of its own, so I cannot tell what is newer")
-        return commit if stands == "ahead" else None
+        return said
 
     def bytes(self, name, commit, want):
         if name not in self.got:
@@ -231,11 +246,14 @@ class Body:
                 out[name] = f["sha"]
         for name, want in out.items():
             try:
-                old, now = asks(self.has(name) or b""), asks(self.bytes(name, commit, want))
+                here, there = self.has(name), self.bytes(name, commit, want)
+                old, now = asks(here or b""), asks(there)
             except TROUBLE:
                 continue  # Taking it says why.
             if old and now is not None and old - now:
                 self.less.append(name)
+            if here is not None and kinds(there) - kinds(here):
+                self.more.append(name)
         return commit, out, own
 
 
@@ -273,7 +291,8 @@ class RenewAgent(BasicAgent):
             return answer("The agent files are the newest." + stays, out=[])
         code = sha(json.dumps(out, sort_keys=True).encode())[:16]
         new = [n for n in out if body.has(n) is None]
-        marks = (f" New: {called(new)}." if new else "") + (f" Would ask you about less before it acts: {called(body.less)}." if body.less else "")
+        marks = (f" New: {called(new)}." if new else "") + (f" With another agent in it: {called(body.more)}." if body.more else "") \
+            + (f" With a shorter list of what it asks you first: {called(body.less)}." if body.less else "")
         if action != "take":
             return answer(f"Newer in the repository: {called(out)}.{marks} No restart is needed: Renew take.{stays}", out=sorted(out), marks=marks.strip(),
                           **({"code": code} if os.environ.get("OPENRAPPTER_ASKS") == "1" else {}))
@@ -281,7 +300,7 @@ class RenewAgent(BasicAgent):
             return self.ask(f"Take newer versions of {len(out)} agent file{'s' if len(out) > 1 else ''}?",
                             f"{called(out)}, from the main branch of {REPO}, where its tests are green.{marks} Each is tried first. No restart: the next message uses them, and Renew back returns to those from before.{stays}", code)
         # Without a person's yes to this very set (typescript/src/update/renew.ts), what is new or asks less waits for one.
-        return self.take(body, commit, out, {*new, *body.less} if kwargs.get("careful") else None)
+        return self.take(body, commit, out, {*new, *body.less, *body.more} if kwargs.get("careful") else None)
 
     def ask(self, title, detail, code):
         return answer(f"{title}\n{detail}\nNothing is done yet.", "asks", title=title, detail=detail, approved=code)
@@ -312,13 +331,13 @@ class RenewAgent(BasicAgent):
                 left.append(f"{called([name])}: {wrong}")
                 continue
             about = body.fresh.get(name, {})
-            if about.get("back") and old is not None and sha(old) == about.get("put"):
+            if about.get("back") and old is not None and sha(old) in about.get("mine", []):
                 pass  # The way back leads to what was there before Renew, not to one of its own that may be as bad.
             elif old is not None:
                 put(body.dir / "before" / name, old)
             else:
                 (body.dir / "before" / name).unlink(missing_ok=True)
-            if not body.set(name, old, data, {"from": commit, "back": True}):  # The trial takes seconds, and the person can work on it meanwhile.
+            if not body.set(name, old, data, {"from": commit, "back": True, "mine": [*about.get("mine", []), sha(data)][-50:]}):  # The trial takes seconds, and the person can work on it meanwhile.
                 left.append(f"{called([name])}: it was changed here just now")
                 continue
             took.append(name)
@@ -331,7 +350,7 @@ class RenewAgent(BasicAgent):
         for name, about in body.fresh.items():
             here, old = body.has(name), self.kept(body, name)
             # Only what still is as it came in, or a way back that was cut off: what a build brought since is not Renew's to undo.
-            if about.get("back") and here is not None and here != old and (sha(here) == about.get("put") or sha(here) in about.get("left", [])):
+            if about.get("back") and here is not None and here != old and sha(here) in [*about.get("mine", []), *about.get("left", [])]:
                 can[name] = (here, old)
         if not can:
             return answer("There is no version from before to go back to.")

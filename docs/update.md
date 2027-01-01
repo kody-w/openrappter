@@ -118,13 +118,14 @@ raptr "Renew back"      # return to the versions from before
 ```
 
 While idle, the gateway looks every six hours and asks with one card for each set of files. "Always" on that card, or `update.agents: "auto"`, takes
-newer versions of the agents you have without asking, every hour. It still asks about a new agent, and about one that would ask you about less before it acts. `mode: "auto"` alone does not: that is a yes to builds, which go one machine at a time, and agent files come to each
+newer versions of the agents you have without asking, every hour. It still asks about a new agent, about a file with another agent in it, and about one
+whose list of what it asks you first (`asks_first`) gets shorter. It compares that list, not what the code does: for that there are only the project's tests. `mode: "auto"` alone does not: that is a yes to builds, which go one machine at a time, and agent files come to each
 machine by itself. `update.agents` can be `ask`, `auto` or `off`, and when it is set it counts for agent files whatever `mode`, `onlyProven` and `channel` say.
 
 - The files are those of the newest commit of the main branch whose tests are green, and only when this build is older than that commit. They are compared with what the repository lists for it. Each has to load in a run
   of its own and still hold the agents that the old one had. One that does not is left out, and the old one stays.
 - A file you changed or took out stays so. A restart, or a build from before, does not bring an older one back, and `Renew back` leads to what was there before `Renew`, also after several; a build that has gone past it brings its own.
-  Auto-approve (`raptr needs auto on`) does not answer these cards, and another program that runs the file cannot take anything.
+  Auto-approve (`raptr needs auto on`) does not answer these cards, and outside OpenRappter's own host `Renew` takes nothing.
   In a copy without git, such as one from npm, nobody can tell which of the two is newer: a file that `Renew` took there is renewed by `Renew` alone.
 - Left out, `update.agents` means none with `mode: "off"`, with `onlyProven`, on the `stable` channel and for a copy from npm. A copy with its own commits never takes any by itself.
 - It is for agent files only. A change to OpenRappter's own program (`typescript/`) still comes as a build, with the short restart above.

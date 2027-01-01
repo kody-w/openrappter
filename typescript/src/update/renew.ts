@@ -35,15 +35,15 @@ export async function renew(home: string, now = Date.now(), installed = isInstal
   };
   if (now - seen.at >= (how === 'auto' ? hour : 6 * hour)) {
     const found = ofItsOwn(root) ? undefined : await ask({ action: 'look' }); // Undefined, too: the owner took the agent out, and that is an answer.
-    if (found && found.status !== 'success') { keep({ at: now }); return ['Could not look for newer agent files; check the network']; } // An open card stays.
+    if (found && found.status !== 'success') { keep({ at: now }); return [found.message]; } // An open card stays.
     keep({ at: now, code: found?.out?.length ? found.code : undefined, out: found?.out, marks: found?.marks });
   }
-  const { code, out = [], always: used = [], declined = [] } = seen, card = code && `renew-${code}`;
-  await clear(card);
-  if (!code || !card || (how === 'ask' || seen.rest === code) && declined.includes(code)) return [];
+  const { code, out = [], always: used = [], declined = [] } = seen, alone = how === 'auto' && seen.rest !== code;
+  if (!code) { await clear(); return []; }
   // Nobody answers this for the owner, nor does auto-approve: there is no trial that puts a bad one back by itself.
-  const answered = await readAnswer(card, home), said = answered?.standIn && answered.choice !== 2 ? null : answered;
-  const alone = how === 'auto' && seen.rest !== code;
+  const first = await readAnswer(`renew-${code}`, home), card = `renew-${code}${first?.standIn ? '-yours' : ''}`, answered = await readAnswer(card, home), said = answered?.standIn ? null : answered;
+  if (!alone) await clear(card); // What still waits is asked about once, also when another file comes in meanwhile.
+  if ((how === 'ask' || seen.rest === code) && declined.includes(code)) return [];
   if (said?.choice === always && how === 'ask' && !used.includes(code)) {
     const { path, data } = config(home); // Only the owner's own word changes what happens from now on.
     save(path, JSON.stringify({ ...data, update: { ...(data.update as object | undefined), agents: 'auto' } }, null, 2));
@@ -53,7 +53,7 @@ export async function renew(home: string, now = Date.now(), installed = isInstal
     if (said) { keep({ declined: [...declined, code].slice(-50) }); return []; }
     if (!await get(card, home)) await create('Take newer agents? No restart.', ['Take', 'Not now', ...(how === 'ask' ? ['Always'] : [])], { id: card, class: 'other', source: 'renew', gateway: false,
       ctx: [`Newer in the repository, where its tests are green: ${out.map(name => name.replace(/_agent\.py$/, '').replaceAll('_', ' ')).join(', ')}.`, seen.marks, 'Each is tried first, and the next message uses it. To return: raptr "Renew back".',
-        how === 'ask' && 'Always: from now on this computer takes newer versions of the agents it has without asking. It still asks about a new agent, and about one that would ask you about less before it acts.'].filter(Boolean).join(' ') }, home);
+        how === 'ask' && 'Always: from now on this computer takes newer versions of the agents it has without asking. It still asks about a new agent, about one with another agent in it, and about one whose list of what it asks you first gets shorter. What else a new version does, only its tests have looked at.'].filter(Boolean).join(' ') }, home);
     return ['Waiting for your answer: newer agents'];
   }
   keep({ at: now, code: undefined, out: undefined }); // Tried once: one that cannot be used here is not fetched again every minute.

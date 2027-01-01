@@ -140,7 +140,6 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     }
     if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
     if matches!(l.trim().trim_end_matches('.'), "done" | "i'm done" | "i signed in" | "am i signed in") { return Some(("switch", "signed_in", json!({}))); }
-    if has(&["watch my disk", "guard my disk", "protect my disk"]) { return Some(("tidy", "guard", json!({}))); }
     if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
     if l.starts_with("teach me") || l.contains("teach yourself") || l.contains("learn this job") {
         let src = ["teach me a new job", "teach me", "teach yourself", "learn this job"].iter().map(|k| after(k)).find(|s| !s.is_empty()).unwrap_or_default();
@@ -194,11 +193,14 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
         }
     }
     if has(&["tidy up", "clean up", "free up"]) { return Some(("tidy", "tidy", json!({}))); }
+    if has(&["frozen", "is slow", "so slow", "running slow"]) { return Some(("tidy", "slow", json!({}))); }
+    if has(&["free help", "left this month", "usage left"]) { return Some(("tidy", "usage", json!({}))); }
+    // To look from now on is more than to look once. Nothing here comes back by itself, so a single look may not answer as if it did.
+    if has(&["keep an eye", "keep watch", "keep track", "watch my disk", "watch the disk", "watch disk", "watch my free", "watch my computer", "guard my", "monitor my", "notify me", "alert me", "warn me", "warn when", "tell me when", "tell me as soon", "let me know when", "let me know as soon",
+             "let me know whether", "every day", "every morning", "every evening", "every night", "every hour", "every week", "each day", "each morning", "from now on"]) { return None; }
     if has(&["free space", "disk space", "space left", "room left", "how much space", "how much room"]) {
         return Some(("tidy", "health", json!({})));
     }
-    if has(&["frozen", "is slow", "so slow", "running slow"]) { return Some(("tidy", "slow", json!({}))); }
-    if has(&["free help", "left this month", "usage left"]) { return Some(("tidy", "usage", json!({}))); }
     None
 }
 

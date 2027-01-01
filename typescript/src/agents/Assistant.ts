@@ -23,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
-import { asTheySaid } from '../gateway/app-words.js';
+import { asTheAiReads, asTheySaid } from '../gateway/app-words.js';
 import { withEarlier, writing } from './owner-name.js';
 import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
@@ -116,7 +116,7 @@ type Tagged = { [ofRun]?: symbol };
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 /** Whether the end of what is in mind is this whole history, by what was said to each other. The Mac app writes the day above the first words of each (app/src/transcript.rs), and blank space says nothing. */
 function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Message, 'role' | 'content'>[]): boolean {
-  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
+  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? asTheySaid(content).split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
   const all = said(mind), told = said(history);
   return told.length > 0 && told.length <= all.length && told.every((one, n) => one === all[all.length - told.length + n]);
 }
@@ -328,7 +328,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Add user message
-    let userMessage: Message = { role: 'user', content: message + this.hint(message) };
+    let userMessage: Message = { role: 'user', content: asTheAiReads(message) + this.hint(message) };
     add(history, userMessage);
     const plain = await this.byItself(message, history, add, signal, onDelta);
     if (plain) return plain;
@@ -479,7 +479,7 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    let userMessage: Message = { role: 'user', content: message + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
+    let userMessage: Message = { role: 'user', content: asTheAiReads(message) + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
     const plain = pictures.length ? undefined : await this.byItself(message, history, add, signal, onDelta);
     if (plain) return plain;

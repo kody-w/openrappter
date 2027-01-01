@@ -6,6 +6,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Chat } from './chats.js';
 import { doing, outcome, shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
+import { LOOK, planOnly } from '../security/plan-only.js';
 import { typed } from '../security/ask-first.js';
 import { clean, tame } from '../tui/screen.js';
 import { didIt, withoutAi, WITHOUT } from '../chat.js';
@@ -27,13 +28,13 @@ export async function piped(input: NodeJS.ReadStream = process.stdin, patience =
 }
 
 /** One question to the AI with all its tools, kept as a conversation that `raptr -c` goes on with. It throws what the AI throws. */
-export async function answerOnce(assistant: Assistant, chat: Chat, task: string, hear?: Hear, given = '') {
-  const all = (words: string) => [given, words].filter(part => part.trim()).join('\n\n');
-  assistant.setCharacter({ voice: false });
+export async function answerOnce(assistant: Assistant, chat: Chat, task: string, hear?: Hear, given = '', look = false) {
+  const all = (words: string) => [given, words, look ? LOOK : ''].filter(part => part.trim()).join('\n\n');
+  assistant.setCharacter({ voice: false }); process.env.OPENRAPPTER_THINKER = assistant.getModel(); // For helpers an agent starts.
   assistant.recall(chat.id, chat.messages.map(({ role, content }) => ({ role: role as 'user' | 'assistant', content })));
-  const { content, steps = [], agentLogs, model } = await typed.run(task, () => atTerminal.run(true, () => assistant.getResponseStreaming(all(withFiles(task).text), () => {}, chat.id, undefined, hear))), answer = tame(shown(content).text).trim();
+  const { content, steps = [], agentLogs, model } = await typed.run(task, () => planOnly.run({ on: look }, () => atTerminal.run(true, () => assistant.getResponseStreaming(all(withFiles(task).text), () => {}, chat.id, undefined, hear)))), answer = tame(shown(content).text).trim();
   if (!answer) throw new Error('The AI sent back an empty answer.');
-  chat.add(all(task), answer, agentLogs, model);
+  if (!look) chat.add(all(task), answer, agentLogs, model);
   return { answer, steps, model };
 }
 /** Each step as it is done, for somebody who waits at a terminal. */
@@ -43,20 +44,22 @@ export const tellSteps = (write: (line: string) => void): Hear => ({ tool, args,
 };
 
 /** One task, with all its tools, and only the answer on standard output: for scripts, and for other AIs. -> whether it was answered. */
-export async function printAnswer({ assistant, agents, task, given = '', chat, json, write = text => { process.stdout.write(text); } }: {
+export async function printAnswer({ assistant, agents, task, given = '', chat, json, look = false, write = text => { process.stdout.write(text); } }: {
   assistant: Assistant; agents?: Map<string, BasicAgent>; task: string;
   /** What was piped in. Only the person names files with an @; an @ in this is only text. */
-  given?: string; chat: Chat; json?: boolean; write?: (text: string) => void;
+  given?: string; chat: Chat; json?: boolean;
+  /** It changes nothing, and leaves no conversation behind. */
+  look?: boolean; write?: (text: string) => void;
 }): Promise<boolean> {
   const from = Date.now();
   try {
-    const { answer, steps, model } = await answerOnce(assistant, chat, task, undefined, given);
-    write(json ? `${JSON.stringify({ status: 'success', answer, steps, model: model ?? assistant.getModel(), ms: Date.now() - from, chat: chat.id })}\n` : `${answer}\n`);
+    const { answer, steps, model } = await answerOnce(assistant, chat, task, undefined, given, look);
+    write(json ? `${JSON.stringify({ status: 'success', answer, steps, model: model ?? assistant.getModel(), ms: Date.now() - from, ...(look ? {} : { chat: chat.id }) })}\n` : `${answer}\n`);
     return true;
   } catch (error) {
     const steps = (error as { ran?: unknown[] }).ran;
     // A timer, or a memory: done for good without an AI. A script that is told it failed would do it twice.
-    const did = steps?.length || given.trim() || !agents ? undefined : await withoutAi(task, agents, error, false, false).catch(() => undefined);
+    const did = steps?.length || given.trim() || look || !agents ? undefined : await withoutAi(task, agents, error, false, false).catch(() => undefined);
     if (did && didIt()) { write(json ? `${JSON.stringify({ status: 'success', answer: tame(did).trim(), steps: [], model: null, ms: Date.now() - from })}\n` : `${tame(did).trim()}\n`); return true; }
     const message = clean(did ?? await whenNoAnswer(task, error) + (modelUnavailable(error) && agents?.size && !steps?.length ? WITHOUT : '')).trim();
     if (json) write(`${JSON.stringify({ status: 'error', message, ...(steps ? { steps } : {}), ms: Date.now() - from })}\n`); else console.error(message);

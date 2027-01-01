@@ -711,7 +711,7 @@ def a_list_of_theirs_can_be_changed_without_asking(ctx):
     ask(pg, "yes"); assert not sent(pg, "file-yes"), "there is no open question"
 @journey
 def a_card_that_asks_shows_all_it_is_about(ctx):
-    pg = page(ctx); why = "The command: echo " + "a b " * 300 + "; rm -rf /Users/anna/Documents/taxes ~/Pictures"
+    pg = page(ctx); why = "The command: echo " + "a b " * 300 + "; rm -rf ~/Documents/taxes ~/Pictures"
     tell(pg, {"type": "need", "need": dict(NEED, line="Run a command in ~/Work?", why=why)}); assert pg.inner_text(".asks h3") == "Run a command in ~/Work?"
     assert pg.evaluate("document.querySelector('.whole-why').textContent") == why; shot(pg, "12b-whole")
     box = pg.evaluate("(function(){var w=document.querySelector('.whole-why'),b=[].slice.call(document.querySelectorAll('.asks button'));return [w.scrollHeight>w.clientHeight, b.every(function(x){return x.getBoundingClientRect().bottom<=innerHeight})]})()"); assert box == [True, True], box

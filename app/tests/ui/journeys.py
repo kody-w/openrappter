@@ -555,7 +555,8 @@ def let_one_go_and_bring_it_back(ctx):
 @journey
 def it_hatches_and_asks_what_it_is_for(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "The garden, then. What grows there now?"}, learned={"name": "Fern", "about": "Garden"}); pg.click("#newOne")
-    egg = "button.nest"; pg.wait_for_selector(egg + ".whole .egg"); assert pg.get_attribute("#box", "placeholder") == "Tap the egg" and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg")
+    egg = "button.nest"; pg.wait_for_selector(egg + ".whole .egg"); assert pg.inner_text(".meet.born") == "Tap the egg" and pg.get_attribute("#box", "placeholder") == "" and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg")
+    pg.keyboard.type("hello"); pg.press("#box", "Enter"); assert pg.is_visible(egg + ".hit") and pg.is_visible("text=Tap the egg") and pg.input_value("#box") == "hello" and not sent(pg, "desk"), "it stirs, and still says what it wants"; pg.fill("#box", "")
     pg.click(egg); pg.wait_for_timeout(450); pg.click(egg); pg.wait_for_timeout(450); shot(pg, "8a-two-taps"); assert pg.is_visible(egg + ".tap2") and "One more" in pg.get_attribute(egg, "aria-label")
     pg.click("#who"); pg.click("#others .other >> nth=0"); pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(egg + ".whole"); assert not sent(pg, "hatch"), "who leaves before the third tap finds a whole egg, and nobody was made"
     far = "parseFloat(getComputedStyle(document.querySelector('.nest .crack')).strokeDashoffset)"; seen = []
@@ -567,6 +568,7 @@ def it_hatches_and_asks_what_it_is_for(ctx):
     until(pg, "/What am I here for/.test(document.getElementById('thread').innerText)"); assert pg.inner_text("#name") == "Fern" and pg.is_visible(".meet .face"); shot(pg, "8d-asks"); plain(pg)
     assert pg.get_attribute("#box", "placeholder") == "Tell Fern what it is for" and pg.evaluate("document.activeElement.id") == "box"
     assert pg.input_value("#box") == "half" and not sent(pg, "desk") and not sent(pg, "ask-raptr"), "words typed meanwhile wait for the newborn"
+    pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(egg + ".whole"); assert pg.input_value("#box") == "", "and not for the next egg"; pg.click("#who"); pg.click("#others .other:has-text('Fern')"); until(pg, "document.getElementById('name').textContent === 'Fern'")
     ask(pg, "You're for my garden", ".msg:last-child .words"); until(pg, "/What grows/.test(document.getElementById('thread').innerText)"); assert pg.get_attribute("#box", "placeholder") == "Ask me anything"
     pg = page(ctx); pg.click("#who"); pg.click("text=New dino"); [pg.click("button.nest") for _ in range(3)]; pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
     pg.wait_for_timeout(3600); assert pg.inner_text("#name") == "Rappter" and not pg.errors

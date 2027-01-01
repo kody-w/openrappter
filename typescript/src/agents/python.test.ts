@@ -295,6 +295,11 @@ return json.dumps(s.update_json(lambda d: {**d, kwargs["who"]: 1}))`, 'import js
     expect(existsSync(mark)).toBe(false);
   }, 25_000);
 
+  it.skipIf(process.platform === 'win32')('keeps its answer when it stops a child it forked', async () => {
+    put('fork_agent.py', agent('Fork', 'child = os.fork()\nif child == 0:\n    time.sleep(20)\n    os._exit(0)\ntime.sleep(0.2)\nos.kill(child, signal.SIGTERM)\nos.waitpid(child, 0)\nreturn "one answer"', 'import os, signal, time'));
+    await takeInPython(agents); expect(await ask('Fork')).toBe('one answer');
+  });
+
   it('is stopped by the person at the terminal, with what it started, and only they are told the folder', async () => {
     const mark = join(home, 'mark'), began = join(home, 'began'), tidy = join(home, 'tidy'), stop = new AbortController();
     put('slow_agent.py', agent('Slow', `try: subprocess.Popen([sys.executable, "-c", "import time; open(" + repr(${JSON.stringify(began)}) + ", 'w').close(); time.sleep(3); open(" + repr(${JSON.stringify(mark)}) + ", 'w').close()"]).wait()\nfinally: open(${JSON.stringify(tidy)}, "w").close()\nreturn ""`, 'import subprocess, sys'));

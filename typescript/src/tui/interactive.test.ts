@@ -416,7 +416,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('says which command waits for a person, and does not run it', async () => {
     expect(stripVTControlCharacters(outcome('Shell', { action: 'bash', command: 'npm test' }, '{"status":"error","blocked":true,"approval_required":true,"approval_id":"x"}', true).join())).toMatch(/^Not run: this one needs a person/);
-    expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)');
+    expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)'); expect([doing('Helpers', { questions: ['a', 'b'] }), doing('Helpers', { questions: ['a'] })]).toEqual(['Helpers(2 questions)', 'Helpers(1 question)']);
     expect([doing('Shell', { action: 'read', path: join(process.cwd(), 'src', 'a.ts') }), doing('Shell', { action: 'read', path: `${process.cwd()}-old/a.ts` })]).toEqual([`Read(${join('src', 'a.ts')})`, `Read(${process.cwd()}-old/a.ts)`]);
     const cwd = process.cwd(); for (const [action, path] of [['write', `${cwd}//etc/hosts`], ['write', `${cwd}/~/.zshrc`], ['list', `${cwd}/`]]) expect(doing('Shell', { action, path })).toContain(`(${path})`); // The short name would be another file.
     expect(doing('Shell', { command: `${cwd}/git push` })).toBe(`Run(${cwd}/git push)`);

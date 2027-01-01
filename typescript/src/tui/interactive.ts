@@ -75,7 +75,7 @@ export function shown(text: string): { text: string; spoken?: string } {
 const firstLine = (text: unknown) => clean(String(text ?? '')).trim().split('\n')[0];
 /** What an agent is about to do, in one line. */
 export function doing(tool: string, args: Record<string, unknown>): string {
-  const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object').map(([name, value]) => name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
+  const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object' || Array.isArray(value)).map(([name, value]) => Array.isArray(value) ? `${value.length} ${value.length === 1 ? name.replace(/s$/, '') : name}` : name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
     : args.action === 'read' ? ['Read', args.offset ? `${args.path}, from line ${args.offset}` : args.path ?? args.query] : args.action === 'write' ? ['Write', args.path] : args.action === 'edit' ? ['Edit', args.path]
       : args.action === 'list' ? ['List', args.path ?? '.'] : args.action === 'search' ? ['Search', `${args.pattern ?? args.query}${args.path ? ` in ${args.path}` : ''}`] : ['Run', args.command ?? args.query];
   // A file in this folder by its short name, as the person would say it. Never where that would name another one, and never a command.
@@ -522,7 +522,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const quiet = Date.now() - pressed; pressed = Date.now();
     // The end of a paste can get lost. Ctrl+C by itself gives the keys back; within a paste more follows at once.
     clearTimeout(alone);
-    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) alone = setTimeout(() => { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; draw(); }, 60);
+    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) alone = setTimeout(() => { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; hint = ''; draw(); }, 60);
     // What is pasted goes where it began: into the line, or nowhere while a question stands there.
     if (key.name === 'paste-start') pasting = cards.length ? 'nowhere' : 'line';
     const into = pasting;

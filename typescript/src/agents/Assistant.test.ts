@@ -1028,6 +1028,19 @@ describe('Assistant (direct Copilot API)', () => {
     expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop', undefined, undefined, 'cron_x')).content).not.toContain('go on');
   });
 
+  it('the last answer is asked for with the question and what was found, and who reads along sees that it stopped', async () => {
+    let n = 0; const shell = new StubAgent('Shell', 'Run commands', 'ok'); shell.execute = async () => `found ${n++} ${'x'.repeat(4000)}`;
+    const look = (text: string | null = null) => ({ content: text, tool_calls: [{ id: `c${n}`, type: 'function' as const, function: { name: 'Shell', arguments: '{"query":"ls"}' } }] });
+    for (const it of [look(), look(), look(), { content: 'Dear Ben.\n|||VOICE|||\nWritten.' }]) mockChat.mockResolvedValueOnce(it);
+    const seen: string[] = [], { content } = await new Assistant(makeAgents(shell), { maxToolRounds: 3 }).getResponse('QUESTION a note to Ben', text => seen.push(text), undefined, 'w');
+    const sent = mockChat.mock.calls.at(-1)![0] as { role: string; content: string }[];
+    expect(content).toMatch(/^Dear Ben\.\n\nI stopped here[^|]*\|\|\|VOICE\|\|\|\nWritten\.$/); expect(seen.join('')).toBe(content);
+    expect(sent.filter(one => one.role === 'user')).toHaveLength(1); expect(sent.at(-1)).toMatchObject({ role: 'tool', content: expect.stringMatching(/^found 2 [^]*no more tools can be used/) });
+    // Where room is short the question and the newest results still go along, and the word about it at their end.
+    const { compactMessagesToBudget } = await import('../providers/messages.js'), small = JSON.stringify(compactMessagesToBudget(sent as never, 6000).messages);
+    expect(small).toContain('QUESTION'); expect(small).toContain('found 2'); expect(small).toContain('say so.)');
+  });
+
   it('stops a model that goes in circles, and asks it once more for an answer without tools', async () => {
     const again = { content: null, tool_calls: [{ id: 'c', type: 'function' as const, function: { name: 'Shell', arguments: '{"query":"ls"}' } }] };
     for (const [last, said] of [['There is nothing new.', 'There is nothing new.'], ['', "I couldn't finish that within the available tool steps. Try rephrasing, or breaking it into smaller steps."]]) {
